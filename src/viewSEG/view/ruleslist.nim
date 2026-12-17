@@ -127,7 +127,7 @@ func selectedWords*(n: int): string =
   if n == 0: "No rules ticked." else: $n & (if n == 1: " rule" else: " rules") & " ticked."
 
 func historyLabel*(label: string; count: int; said = ""): string =
-  ## "Undo rules: Remove 3 rules (2)", or "Undo rules (0)" when nothing is named.
+  ## "Undo rules: remove 3 rules (2)", or "Undo rules (0)" when nothing is named.
   if said.len == 0: label & " (" & $count & ")"
   else: label & ": " & said & " (" & $count & ")"
 

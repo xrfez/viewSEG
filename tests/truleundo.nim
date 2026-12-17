@@ -15,7 +15,7 @@
 ## applied was refused"). Without the empty-history words, that Undo said nothing of its own.
 ## Without counting kept rules only when the store is writable, a read-only group's words said
 ## "to keep". Without the description on the rule step, "Undo names the agent's change" failed
-## ("Remove 3 rules" stayed after the agent edit).
+## ("remove 3 rules" stayed after the agent edit).
 
 import std/[assertions, importutils, json, os, strutils, tables]
 from parseSEG/model/traceindex import stationKey
@@ -286,11 +286,11 @@ proc described() =
     var keys: seq[RuleKey]
     for rule in state.traceRules: keys.add rule.ruleKey
     state.rulesAction(traSetOff, keys)
-    doAssert state.rulesUndoWords == "Set 3 rules off", state.rulesUndoWords
+    doAssert state.rulesUndoWords == "set 3 rules off", state.rulesUndoWords
     state.rulesAction(traSetOn, keys)
-    doAssert state.rulesUndoWords == "Set 3 rules on", state.rulesUndoWords
+    doAssert state.rulesUndoWords == "set 3 rules on", state.rulesUndoWords
     state.rulesAction(traRemove, keys)
-    doAssert state.rulesUndoWords == "Remove 3 rules", state.rulesUndoWords
+    doAssert state.rulesUndoWords == "remove 3 rules", state.rulesUndoWords
     state.useLiveAgentLevel(alKeep)
     state.apply ruleCmd(9, coAgent)
     doAssert state.rulesUndoWords == "agent: kill 9/1",
@@ -298,7 +298,7 @@ proc described() =
     let said = state.rulesUndoWords
     doAssert state.undoTraceRules()
     doAssert state.rulesRedoWords == said, state.rulesRedoWords
-    doAssert state.rulesUndoWords == "Remove 3 rules", state.rulesUndoWords
+    doAssert state.rulesUndoWords == "remove 3 rules", state.rulesUndoWords
 
   block atTheCap:
     var state = initAppState()
@@ -348,6 +348,7 @@ proc groups(root: string) =
     "a group did not advance each revision once"
   doAssert state.recRequests.len == 1, "a group did not queue exactly one list write"
   doAssert state.said("1 to keep, 1 for this session", serial)
+  doAssert state.rulesUndoWords == "set 2 rules off", "a rule in both lists was counted twice"
   doAssert not state.traceRules[0].on and not state.traceRules[1].on
   doAssert state.traceRules[0].filter == liveBefore[0].filter
   doAssert state.project.doc.traceRules.len == 1
@@ -495,6 +496,8 @@ proc main*() =
     doAssert state.redoKeptEdit()
     doAssert not state.traceRules[0].on and state.project.doc.traceRules[0].on,
       "redo of an overlay-only change wrote the kept list"
+    state.rulesAction(traSetOff, @[state.traceRules[0].ruleKey])
+    doAssert state.rulesUndoWords == "set 1 rule off", "a kept-only change was not counted"
     state.apply ruleCmd(2, coAgent)
     state.apply ruleCmd(2, forget = true)
     doAssert state.traceRules.lines == @[1.0]

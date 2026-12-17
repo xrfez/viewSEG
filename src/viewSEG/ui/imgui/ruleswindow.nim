@@ -161,49 +161,55 @@ proc groupCommand(action: TraceRulesAction; keys: seq[RuleKey]; revision: int): 
   Command(kind: ckTraceRulesAction, rulesAction: action, rulesKeys: keys,
     rulesRevision: revision)
 
-proc historyText(label: string; count: int; said: string; room: float32):
-    tuple[shown, tip: string] =
-  ## The button's words, and a tooltip when that label is wider than the window.
-  let full = historyLabel(label, count, said)
-  if said.len == 0: return (full, "")
-  let pad = igGetStyle().FramePadding.x * 2
-  let need = igCalcTextSize(full.cstring, nil, false, -1).x + pad
-  if need <= room: (full, "") else: (historyLabel(label, count), full)
+proc historyWidth(text: string): float32 =
+  result = igCalcTextSize(text.cstring, nil, false, -1).x + igGetStyle().FramePadding.x * 2
+
+proc drawHistoryButton(ui: RulesUi; marks: var Marks; commands: var seq[Command];
+    action: TraceRulesAction; count: int; name, said, shown, full: string) =
+  igBeginDisabled(count == 0)
+  if igButton(shown.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+    commands.add groupCommand(action, @[], 0)
+  marks.mark("rules." & name & " " & $count)
+  marks.mark("rules." & name & ".label " & shown)
+  if said.len > 0: marks.mark("rules." & name & ".said " & said)
+  if shown != full: tip(full)
+  igEndDisabled()
 
 proc drawTools(ui: var RulesUi; st: AppState; marks: var Marks; commands: var seq[Command]) =
-  ## The group buttons and the history buttons. A button acts only when the window had the
-  ## focus; the group ones send one command for the whole selection.
+  # Group buttons apply one command for the whole selection.
   let keys = ui.ticked.selectedKeys(ui.rows)
   igTextUnformatted(selectedWords(keys.len).cstring, nil)
   marks.mark("rules.selected " & $keys.len)
   igBeginDisabled(keys.len == 0)
-  for (label, action, name) in [(ClearSelectionLabel, traUndo, "clear"),
-      (RemoveSelectedLabel, traRemove, "removeSelected"), (SetOnLabel, traSetOn, "setOn"),
-      (SetOffLabel, traSetOff, "setOff")]:
+  igSameLine(0, -1)
+  if igButton(ClearSelectionLabel.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+    ui.ticked.clear()
+  marks.mark("rules.clear")
+  for (label, action, name) in [(RemoveSelectedLabel, traRemove, "removeSelected"),
+      (SetOnLabel, traSetOn, "setOn"), (SetOffLabel, traSetOff, "setOff")]:
     igSameLine(0, -1)
     if igButton(label.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
-      if name == "clear": ui.ticked.clear()
-      else: commands.add groupCommand(action, keys, ui.built[0])
+      commands.add groupCommand(action, keys, ui.built[0])
     marks.mark("rules." & name)
   igEndDisabled()
   igNewLine()
   let room = igGetContentRegionAvail().x
-  let (undos, redos) = (st.rulesUndoable, st.rulesRedoable)
+  let spacing = igGetStyle().ItemSpacing.x
+  let undos = st.rulesUndoable
+  let redos = st.rulesRedoable
   let undoSaid = st.rulesUndoWords
   let redoSaid = st.rulesRedoWords
-  for (label, action, count, said, name) in [(UndoRulesLabel, traUndo, undos, undoSaid, "undo"),
-      (RedoRulesLabel, traRedo, redos, redoSaid, "redo")]:
-    let text = historyText(label, count, said, room)
-    igBeginDisabled(count == 0)
-    if igButton(text.shown.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
-      commands.add groupCommand(action, @[], 0)
-    marks.mark("rules." & name & " " & $count)
-    marks.mark("rules." & name & ".label " & text.shown)
-    if said.len > 0: marks.mark("rules." & name & ".said " & said)
-    if text.tip.len > 0: tip(text.tip)
-    igEndDisabled()
+  let undoFull = historyLabel(UndoRulesLabel, undos, undoSaid)
+  let redoFull = historyLabel(RedoRulesLabel, redos, redoSaid)
+  var undoShown = undoFull
+  var redoShown = redoFull
+  if historyWidth(undoFull) + spacing + historyWidth(redoFull) > room:
+    undoShown = historyLabel(UndoRulesLabel, undos)
+    redoShown = historyLabel(RedoRulesLabel, redos)
+  ui.drawHistoryButton(marks, commands, traUndo, undos, "undo", undoSaid, undoShown, undoFull)
+  if historyWidth(undoShown) + spacing + historyWidth(redoShown) <= room:
     igSameLine(0, -1)
-  igNewLine()
+  ui.drawHistoryButton(marks, commands, traRedo, redos, "redo", redoSaid, redoShown, redoFull)
 
 proc historyKeys(ui: RulesUi; st: AppState; commands: var seq[Command]) =
   if ui.focused and not igGetIO_Nil().WantTextInput:

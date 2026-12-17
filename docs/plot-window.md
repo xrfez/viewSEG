@@ -898,8 +898,9 @@ window is hidden). Above the table, a line counts the ticked rules, and **Clear 
 **Remove selected**, **Set on** and **Set off** act on them: one change for the whole selection
 and one step to undo, refused whole when the rules changed since the table was drawn.
 **Undo rules** and **Redo rules** name the next rule edit and how many each can still move
-("Undo rules: Remove 3 rules (2)", "Redo rules: agent: kill 1001/101 (1)"); a description
-wider than the window is in the button's tooltip instead. They work even when the table is
+("Undo rules: remove 3 rules (2)", "Redo rules: agent: kill 1001/101 (1)"). Group
+descriptions count the rules that changed. When the descriptions need more room, hover
+over either button to read the full description. They work even when the table is
 empty. **Ctrl+Z**, **Ctrl+Shift+Z** and **Ctrl+Y** use the rules history while this window
 has focus, even with no file open. A key does nothing when its direction has no rule step.
 A click on the window while another has the focus only focuses it. The list follows every

@@ -31,6 +31,10 @@
 ## agent's change" failed. With the hide reset left out, "a hidden window kept its tick".
 ## With the history buttons left enabled at a count of 0, "a zero-count Undo rules was not
 ## ignored".
+## Without blur, "a hidden window kept its focus". Without shortening both labels, they
+## did not fit together. Without a new line at the smaller width, Redo rules did not fit.
+## With the selected count or an uppercase verb, the description was "set 3 rules on" or
+## "Set 1 rule on" instead of "set 1 rule on". Without the clear action, it kept the ticks.
 ##
 ## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
 ## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
@@ -40,7 +44,7 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
@@ -56,6 +60,7 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
+    minFrames: int
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
@@ -86,8 +91,9 @@ proc main*() =
     var steps: seq[Step]
     var wait = 0
     var since = getMonoTime()
-    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
-      steps.add Step(name: name, act: act, done: done)
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool;
+        minFrames = 3) =
+      steps.add Step(name: name, act: act, done: done, minFrames: minFrames)
     proc noop(f: FrameInfo) = discard
     template keysAt(f: FrameInfo; t: int): untyped = f.core.sessions[0].file.index.keys[t]
     proc shot(f: FrameInfo; name: string) =
@@ -268,24 +274,82 @@ proc main*() =
         ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
     step("the filled list of an id-less project says session only", makeFixed,
       proc (f: FrameInfo): bool = f.hasMark("rules.count 1") and f.hasMark("rules.session"))
+    var wideLayout = ""
+    proc prepareHistoryLabels(f: FrameInfo) =
+      for line in [87654321.12, 87654320.12]:
+        f.apply Command(kind: ckTraceRule, origin: coAgent, ruleLine: line, rulePoint: line,
+          ruleIndex: 2, ruleComponent: 2, ruleKind: rkExcluded, ruleAlways: true)
+      f.apply Command(kind: ckTraceRulesAction, rulesAction: traUndo)
+      wideLayout = f.layoutText
+      f.arrangeWindows(wideLayout & "[Window][###rules]\nPos=200,180\nSize=520,480\n" &
+        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n")
+    step("both history buttons fit a window with room for one full label", prepareHistoryLabels,
+      proc (f: FrameInfo): bool =
+      let window = f.markOf("rules")
+      if window.size.x < 510 or window.size.x > 530: return false
+      let undo = f.markOf("rules.undo " & $f.core.rulesUndoable)
+      let redo = f.markOf("rules.redo " & $f.core.rulesRedoable)
+      doAssert undo.size.x > 0 and redo.size.x > 0 and undo.pos.y == redo.pos.y,
+        "Undo rules and Redo rules did not fit together"
+      doAssert redo.pos.x + redo.size.x < window.pos.x + window.size.x,
+        "Redo rules was clipped beside Undo rules"
+      doAssert f.hasMark("rules.redo.label Redo rules (" & $f.core.rulesRedoable & ")")
+      true)
+    step("history buttons use two lines when needed", proc (f: FrameInfo) =
+      f.arrangeWindows(wideLayout & "[Window][###rules]\nPos=200,180\nSize=170,480\n" &
+        "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n"),
+        proc (f: FrameInfo): bool =
+        let window = f.markOf("rules")
+        if window.size.x < 160 or window.size.x > 180: return false
+        let undo = f.markOf("rules.undo " & $f.core.rulesUndoable)
+        let redo = f.markOf("rules.redo " & $f.core.rulesRedoable)
+        doAssert redo.pos.y > undo.pos.y and
+          redo.pos.x + redo.size.x < window.pos.x + window.size.x,
+          "Redo rules did not fit on its own line"
+        true)
+    proc restoreWideLayout(f: FrameInfo) =
+      f.apply Command(kind: ckTraceRulesAction, rulesAction: traUndo)
+      f.arrangeWindows(wideLayout)
+    step("restore the wider rules window and its history", restoreWideLayout,
+      proc (f: FrameInfo): bool = f.hasMark("rules.count 1") and f.windowPlace("rules").docked)
     proc makeGroup(f: FrameInfo) =
       f.apply Command(kind: ckTraceRule, ruleLine: 6, rulePoint: 1, ruleComponent: 2,
         ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
       f.apply Command(kind: ckTraceRule, ruleLine: 7, rulePoint: 1, ruleComponent: 2,
-        ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+        ruleKind: rkKilled, ruleOn: false, ruleAlways: true)
     step("three rules are listed for the named undo", makeGroup, proc (f: FrameInfo): bool =
       f.hasMark("rules.count 3") and f.hasMark("rules.selected 0"))
-    step("the three rules are ticked", noop, proc (f: FrameInfo): bool =
+    proc tickThree(f: FrameInfo): bool =
       if wait mod 6 == 3 and not f.hasMark("rules.selected 3"):
         let n = if f.hasMark("rules.selected 0"): 0
                 elif f.hasMark("rules.selected 1"): 1 else: 2
         f.click(f.markOf("rules.tick " & $n).centre)
-      wait > 8 and f.hasMark("rules.selected 3"))
+      result = wait > 8 and f.hasMark("rules.selected 3")
+    step("the three rules are ticked", noop, tickThree)
+    var beforeClear: int
+    step("Clear selection only clears the ticks", proc (f: FrameInfo) =
+      beforeClear = f.core.rulesRevision
+      f.click(f.markOf("rules.clear").centre), proc (f: FrameInfo): bool =
+        doAssert f.core.rulesRevision == beforeClear, "Clear selection changed trace rules"
+        if wait < 8: return false
+        doAssert f.hasMark("rules.selected 0"), "Clear selection kept the ticks"
+        true)
+    step("the three rules are ticked for Set on", noop, tickThree)
+    step("Set on counts one changed rule among three ticks", noop, proc (f: FrameInfo): bool =
+      if f.hasMark("rules.selected 0"):
+        doAssert f.hasMark("rules.undo.said set 1 rule on"),
+          "the Set on description should say set 1 rule on: " & $f.markNames("rules.undo.said")
+        return true
+      if wait == 3: f.click(f.markOf("rules.setOn").centre)
+      false)
+    step("the three rules are ticked again", noop, tickThree)
     step("Remove selected is what Undo names", noop, proc (f: FrameInfo): bool =
       if f.core.traceRules.len == 0 and wait > 7:
-        return f.hasMark("rules.undo.said Remove 3 rules") and
-          f.hasMark("rules.undo.label Undo rules: Remove 3 rules (" &
-            $f.core.rulesUndoable & ")")
+        doAssert f.hasMark("rules.undo.said remove 3 rules"),
+          "the Remove selected description should say remove 3 rules"
+        doAssert f.hasMark("rules.undo.label Undo rules: remove 3 rules (" &
+          $f.core.rulesUndoable & ")")
+        return true
       if wait mod 6 == 3 and f.hasMark("rules.removeSelected"):
         f.click(f.markOf("rules.removeSelected").centre)
       false)
@@ -303,22 +367,18 @@ proc main*() =
       if wait mod 6 == 3 and not f.hasMark("rules.selected 1"):
         f.click(f.markOf("rules.tick 0").centre)
       f.hasMark("rules.selected 1"))
-    var hid = false
-    step("View hides the ticked window", noop, proc (f: FrameInfo): bool =
-      if awRules in f.hiddenWindows and not f.hasMark("rules"): return true
-      let item = f.markOf("menu.window.rules")
-      if item.size.x > 0 and not hid:
-        f.click(item.centre)
-        hid = true
-      elif wait mod 8 == 1 and f.hasMark("menu.View"):
-        f.click(f.markOf("menu.View").centre)
-      false)
-    openWindow()
-    step("a hidden window comes back with no tick", noop, proc (f: FrameInfo): bool =
-      if not f.hasMark("rules.tick 0") or wait < 6: return false
-      doAssert f.hasMark("rules.selected 0"), "a hidden window kept its tick"
-      doAssert awRules notin f.hiddenWindows
-      true)
+    var visibleLayout = ""
+    step("a layout hides the focused window", proc (f: FrameInfo) =
+      doAssert f.hasMark("rules.focused")
+      visibleLayout = f.layoutText
+      f.arrangeWindows(visibleLayout & "[viewSEG][Windows]\nHidden=rules\n"),
+        proc (f: FrameInfo): bool = awRules in f.hiddenWindows and not f.hasMark("rules"))
+    step("a hidden window returns without its old focus or ticks", proc (f: FrameInfo) =
+      f.arrangeWindows(visibleLayout), proc (f: FrameInfo): bool =
+        if not f.hasMark("rules.tick 0"): return false
+        doAssert not f.hasMark("rules.focused"), "a hidden window kept its focus"
+        doAssert f.hasMark("rules.selected 0"), "a hidden window kept its tick"
+        true, minFrames = 1)
     step("the first click after a hide only focuses", noop, proc (f: FrameInfo): bool =
       if wait == 3: f.click(vec2(200, 400))
       if wait == 8: f.click(f.markOf("rules.tick 0").centre)
@@ -342,7 +402,7 @@ proc main*() =
         since = getMonoTime()
       else:
         inc wait
-        if wait >= 3 and steps[at].done(f):
+        if wait >= steps[at].minFrames and steps[at].done(f):
           inc at
           started = false
         elif overdue(wait, 600, since):

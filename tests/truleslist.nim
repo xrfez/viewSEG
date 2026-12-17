@@ -48,7 +48,7 @@ proc main*() =
     doAssert historyLabel("Undo rules", 0) == "Undo rules (0)"
     doAssert historyLabel("Undo rules", 2, "agent: kill 1001/101") ==
       "Undo rules: agent: kill 1001/101 (2)"
-    doAssert historyLabel("Redo rules", 1, "Remove 3 rules") == "Redo rules: Remove 3 rules (1)"
+    doAssert historyLabel("Redo rules", 1, "remove 3 rules") == "Redo rules: remove 3 rules (1)"
     doAssert countWords(1) == "1 trace rule in this project."
     doAssert countWords(4) == "4 trace rules in this project."
 

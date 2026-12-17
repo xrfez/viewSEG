@@ -78,9 +78,9 @@ func oneSaid(origin: CommandOrigin; verb, station: string): string =
 func groupSaid(action: RuleAction; n: int): string =
   let rules = countSaid(n)
   case action
-  of raRemove: "Remove " & rules
-  of raSetOn: "Set " & rules & " on"
-  of raSetOff: "Set " & rules & " off"
+  of raRemove: "remove " & rules
+  of raSetOn: "set " & rules & " on"
+  of raSetOff: "set " & rules & " off"
 
 proc replaceTraceRules*(overlay, kept: var TraceRules; on: var bool;
     rules: TraceRules; storing: bool; origin: CommandOrigin): Option[RuleStep] =
@@ -176,7 +176,8 @@ func changes(rule: TraceRule; action: RuleAction): bool {.inline.} =
 proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
     keys: openArray[RuleKey]; action: RuleAction; writable: bool): RuleEdit =
   ## Applies one window edit to all selected live entries and their kept counterparts.
-  ## The step says "Remove N rules", "Set N rules on" or "Set N rules off".
+  ## The step counts the distinct changed rules, including kept-only changes, and says
+  ## "remove N rules", "set N rules on" or "set N rules off".
   ## A missing live key refuses the entire group. A live-only entry remains session-only.
   ## `writable` is false when the records store cannot keep the change: a kept entry that
   ## changes is then counted for this session, not as kept.
@@ -201,17 +202,18 @@ proc editRuleGroup*(overlay, kept: var TraceRules; on: var bool;
   var keptNext = kept
   if keptKeys.len > 0:
     discard keptNext.changeGroup(keptKeys, action)
-  var sessionOnly = if writable: 0 else: keptChanged.len
+  var changed = keptChanged.len
   for rule in live:
     let key = rule.ruleKey
     if key in selected and key notin keptChanged and rule.changes(action):
-      inc sessionOnly
+      inc changed
 
   result.step = applyRuleEdit(overlay, kept, on, liveNext, keptNext,
-    groupSaid(action, keys.len))
+    groupSaid(action, changed))
   result.words = case action
     of raRemove: "Removed trace rules"
     of raSetOn: "Set trace rules on"
     of raSetOff: "Set trace rules off"
+  let sessionOnly = if writable: changed - keptChanged.len else: changed
   let keptWords = if writable: $keptChanged.len & " to keep, " else: ""
   result.words.add " (" & keptWords & $sessionOnly & " for this session)"
