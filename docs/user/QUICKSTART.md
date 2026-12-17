@@ -1964,20 +1964,23 @@ kept, filling only those the headers lack (the default), or replaced by the surv
 and how the Records window matches a record and its traces to the X records (automatic by
 default).
 
+The **Overwrite the whole survey** box is off each time the window opens. With the box
+off, Import merges receiver and source stations and replaces any relation domain the
+import supplies. Turn it on to replace the entire project survey with the selected SPS
+or SEG P1 files. Before you press **Import**, the window shows the counts of receiver
+and source stations and X files it will replace. If the import reads neither X nor O
+records, the resulting project holds no relations. A refused import leaves the held
+survey as it was.
+
 Press **Import**. The SPS and P1 files not on the map yet are loaded onto it, and the
 survey files are read and matched to the traces while the plot goes on; only then, for
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. Import reads each survey file again, even
 when it is on the map and the folder list has yet to show a change. The map shows the
-records just read. If a file cannot be read, Messages names it and says why. Its
-old layer leaves the map while the project finishes copying the readable files. Check
-Messages or the import report after the map reloads. For example, you might see
-"The project's kept copy of land.s is shown with 6 source points." If another file
-supplied those sources instead, you see "Nothing from land.s is shown." If copying
-fails, Messages tells you why and the map returns to the previously saved survey.
-Points you selected on a layer that leaves the map are no longer
-selected. The other readable files are still imported. If none can be read, the import
-fails.
+records the project holds after the import. If the project import cannot read a
+selected file, Messages names it and says why, and the project keeps its previous
+survey. Check Messages or the import report after the map reloads. Points you selected
+on a layer that leaves the map are no longer selected.
 A map that showed all it had shows the whole survey then. A map you zoomed in stays
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves

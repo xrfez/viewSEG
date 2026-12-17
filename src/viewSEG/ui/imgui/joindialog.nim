@@ -12,9 +12,10 @@
 ## mapped to numbers, several channels per station, the headers'
 ## coordinates kept or replaced, how the records are checked against the
 ## relation records); Import; then what the import did, in plain words,
-## with "Select unmatched traces". **Units and the CRS come from the
-## headers first:** each dropdown starts at what the headers say, and the
-## user only confirms or corrects; the units the survey is imported with
+## with "Select unmatched traces". The window opens in merge mode and previews
+## what the project will replace when overwrite is selected.
+## **Units and the CRS come from the headers first:** each dropdown starts at
+## what the headers say, and the user only confirms or corrects. The import's units
 ## label the map and the status bar. A survey file's headers are read as soon
 ## as it is chosen (its first bytes, on a job: `ckSurveyUnits`), so the
 ## survey's box shows what they say, and the files that disagree are named;
@@ -45,6 +46,7 @@ type
     bringUp: bool               ## bring it forward next frame
     placeAgain: bool            ## put it back at its first place and size next frame
     focus: FocusClicks
+    overwrite: bool
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
     added: seq[JoinFile]        ## the files added with "Add files..."
     unticked: seq[string]       ## loaded survey files left out (their paths)
@@ -76,7 +78,8 @@ func kindByName*(path: string): JoinFileKind =
   else: jkSps
 
 proc open*(ui: var JoinUi) =
-  ## Shows the window, in front.
+  ## Shows the window in front with merge selected.
+  ui.overwrite = false
   ui.shown = true
   ui.bringUp = true
 
@@ -281,6 +284,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     if target < 0 and st.sessions.len > 0: target = 0
     if target >= 0: ui.learn(st, target)
     let key = if target >= 0: st.sessions[target].path else: ""
+    discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
+    marks.marked("join.overwrite")
+    if ui.overwrite:
+      dim(overwriteSurveyWords(st.project.doc) &
+        " If the import reads no relations, the project then holds no relations.", t)
+      marks.mark("join.replacement")
     # The window's content scrolls; Import, Close and the progress stay below
     # it, in sight. Tab goes through both (a flattened child).
     let footer = igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y
@@ -516,7 +525,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
         can:
       result.commands.add Command(kind: ckJoin, joinFile: (if target >= 0:
         st.sessions[target].id else: NoSession), joinFiles: files, joinOptions: opts,
-        joinUnits: units)
+        joinUnits: units, overwrite: ui.overwrite)
     igEndDisabled()
     marks.marked("join.run")
     tip(if busy: "An import is under way" elif files.len == 0: "Choose the survey's files first"

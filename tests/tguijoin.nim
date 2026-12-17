@@ -24,6 +24,8 @@
 ##   survey;
 ## - with no seismic file open, Import puts the survey on the map, and says
 ##   that no trace was matched.
+## - overwrite previews the replacement, leaves the held survey on refusal,
+##   and returns to merge when the window reopens.
 ##
 ## Seen to fail: with `marked` not marking the focused control, "Tab moves
 ## between the controls" found no focused control; with the status bar's
@@ -35,16 +37,20 @@
 ## S file is not on the map"; with Import disabled while no file is open (as
 ## before), "Import, no file open did not happen".
 ## Without the relation-file check, Import starts when two X files are selected.
+## Without the overwrite checkbox, the project import offers no overwrite.
+## Without its notice, the choice gives no preview. Without sending overwrite, the
+## unselected S and X stay. Without resetting on open, the notice remains on reopening.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png there, and with the example
-## files present the private land record joined with its S, R and X files
+## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
+## With the example files present it also saves the land record joined with its S, R and X files
 ## (`join-land-1.png`: the record beside its map, a trace hovered;
 ## `join-land-2.png`: the window with what the join did).
 
-import std/[math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state]
+from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
@@ -71,7 +77,7 @@ proc focused(f: FrameInfo): string =
   for n in ["join.file", "join.file units", "join.survey survey.s", "join.survey survey.r",
       "join.survey survey.x", "join.add", "join.survey units", "join.options",
       "join.trailing digits", "join.line names", "join.components", "join.coordinates",
-      "join.run", "join.close"]:
+      "join.overwrite", "join.run", "join.close"]:
     if f.markOf("join.focused " & n).size.x > 0: return n
   ""
 
@@ -241,15 +247,18 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
     f.core.survey.layers[r].points[prReceiver].len == Channels
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
-proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
-  ## Project > Import survey..., Add files... (the test's dialog answers),
-  ## then Import, until `done`.
-  var frames = 0
-  steps.add Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
+proc openImport(): Step =
+  result = Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
     f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
     let item = f.markOf("menu.Import survey...")
     if item.size.x > 0: f.click(item.centre)
     f.markOf("join.add").size.x > 0)
+
+proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
+  ## Project > Import survey..., Add files... (the test's dialog answers),
+  ## then Import, until `done`.
+  var frames = 0
+  steps.add openImport()
   steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
     f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
     inc frames
@@ -316,6 +325,83 @@ proc refuseTwoRelations() =
         if e.text == "Name one relation file: a.x and b.x both hold relations": return true
       result = false)
     drive(steps, @[], fx.dir, dialogs = answer)
+
+proc overwriteSurvey() =
+  withFixtures fx:
+    let sps = fx.surveySps()
+    let validReceivers = readFile(sps.r)
+    let choices = some(initSpsChoices(readAs = sraReceivers))
+    var serial = 0
+    var steps: seq[Step] = @[]
+    proc ready(f: FrameInfo): bool =
+      f.core.inProject and f.core.recordsReady and f.core.jobs.active.len == 0
+    proc finished(f: FrameInfo): bool =
+      result = ready(f) and not f.core.importing and f.core.joinReport.serial > serial
+      if result: serial = f.core.joinReport.serial
+    proc clickMark(name: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+    proc mergeShown(f: FrameInfo): bool =
+      doAssert f.markOf("join.overwrite").size.x > 0, "the project import offers no overwrite"
+      doAssert f.markOf("join.replacement").size.x == 0, "opening selected overwrite"
+      result = true
+    steps.add Step(name: "open the default project", act: proc (f: FrameInfo) = discard,
+      done: ready)
+    steps.add Step(name: "seed the held survey", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckJoin, joinFiles: @[JoinFile(path: sps.s),
+        JoinFile(path: sps.r, choices: choices), JoinFile(path: sps.x)],
+        joinUnits: JoinUnits(survey: suMetres))), done: finished)
+    steps.add openImport()
+    steps.add Step(name: "leave sources out", act: clickMark("join.survey " &
+      sps.s.extractFilename), done: mergeShown)
+    steps.add Step(name: "leave relations out", act: clickMark("join.survey " &
+      sps.x.extractFilename), done: proc (f: FrameInfo): bool =
+      if f.mergeShown() and shots.len > 0:
+        createDir(shots)
+        doAssert f.savePng(shots / "import-survey-merge.png")
+      result = true)
+    steps.add Step(name: "merge with the box off", act: clickMark("join.run"),
+      done: proc (f: FrameInfo): bool =
+      result = f.finished()
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly
+        doAssert f.core.project.doc.store.sources == Shots and
+          f.core.project.doc.store.relations > 0, "merge cleared unselected survey records"
+        doAssert f.core.log.allIt("Replaces the whole survey" notin it.text),
+          "merge sent an overwrite")
+    steps.add Step(name: "preview the overwrite", act: clickMark("join.overwrite"),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.replacement").size.x > 0, "overwrite gave no preview"
+      if shots.len > 0:
+        doAssert f.savePng(shots / "import-survey-overwrite.png")
+      result = true)
+    steps.add Step(name: "refuse an overwrite whose kept layout no longer fits",
+      act: proc (f: FrameInfo) =
+      writeFile(sps.r, "R\n")
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.finished()
+      if result:
+        doAssert f.core.joinReport.outcome == joFailed and
+          "nothing imported" in f.core.joinReport.words.join(" ")
+        doAssert f.core.project.doc.store.receivers == Channels and
+          f.core.project.doc.store.sources == Shots and
+          f.core.project.doc.store.relations > 0, "refusing the overwrite changed the survey")
+    steps.add Step(name: "overwrite with the box on", act: proc (f: FrameInfo) =
+      writeFile(sps.r, validReceivers)
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.finished()
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly
+        doAssert f.core.project.doc.store.receivers == Channels and
+          f.core.project.doc.store.sources == 0 and
+          f.core.project.doc.store.relations == 0,
+          "overwrite kept the unselected survey records"
+        doAssert f.core.log.anyIt("the project then holds no relations" in it.text))
+    steps.add Step(name: "close Import survey", act: clickMark("join.close"),
+      done: proc (f: FrameInfo): bool = f.markOf("join.run").size.x == 0)
+    steps.add openImport()
+    steps.add Step(name: "reopened in merge mode", act: proc (f: FrameInfo) = discard,
+      done: mergeShown)
+    drive(steps, @[], fx.dir, persist = true)
 
 proc importPointCodes() =
   ## The import window used to drop the distinct codes of one receiver station.
@@ -440,6 +526,7 @@ proc landSurvey(dir: string) =
 
 proc main*() =
 
+  overwriteSurvey()
   joinWindow()
   importAdded()
   importNoFile()
