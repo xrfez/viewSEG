@@ -471,7 +471,7 @@ proc initRunner(opts: Options): Runner =
     if result.xvfb.len == 0 or key notin ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"]:
       result.runEnv.add key & "=" & value
   if "-d:addressSanitizer" in opts.flags:
-    let suppression = getCurrentDir() / "tests/times-lsan.supp"
+    let suppression = testDir / "times-lsan.supp"
     let lsanOptions = getEnv("LSAN_OPTIONS")
     let lsanEnv = "LSAN_OPTIONS=suppressions=\"" & suppression & "\"" &
       (if lsanOptions.len > 0: ":" & lsanOptions else: "")
