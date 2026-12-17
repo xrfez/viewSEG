@@ -2226,6 +2226,9 @@ one-trace spectrum's phase) is plain seqs, moved through the inbox. The frontend
 window into a `CurvePlot` (`view/spectrumview`: dB on one reference for both curves, or
 linear) and draws it with `ui/imgui/curveplot`, a plot of named curves over one axis that
 can be drawn turned (`CurvePlot.along`), for the vibrator analysis's plots too.
+The controls' words (label, tooltip, value, availability, the command that sets each) are one
+table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOptions` part
+reads it.
 
 **Killed traces hidden** (`Settings.hideKilled`): the reader leaves them out of the
 positions as it applies the trace filter (`ReaderSource.hidden`); after every change,

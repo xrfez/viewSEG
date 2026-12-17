@@ -83,10 +83,6 @@ func spectrumPlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
       add(called, sp.processed, colours[1])
   if result.curves.len == 0: result.note = "The curves are hidden: tick Raw, Processed or Response."
 
-func hasPhase*(w: SpectrumWindow): bool {.inline.} =
-  ## Whether `w` has a phase to draw: a spectrum of one trace.
-  w.spectrum.rawPhase.len > 0
-
 func phasePlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
   ## A one-trace window's phase, in degrees against frequency, its raw and
   ## processed curves as its amplitude plot draws them, in the picture the

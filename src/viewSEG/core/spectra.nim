@@ -380,6 +380,10 @@ func filterText*(w: SpectrumWindow): string =
   if sp.reverseNote.len > 0: result.add ". " & sp.reverseNote
   if sp.shiftNote.len > 0: result.add ". " & sp.shiftNote
 
+func hasPhase*(w: SpectrumWindow): bool {.inline.} =
+  ## Whether `w` has a phase to draw: a spectrum of one trace.
+  w.spectrum.rawPhase.len > 0
+
 func auxUnfiltered*(w: SpectrumWindow): bool {.inline.} =
   ## Whether auxiliary traces of `w`'s spectrum were left unfiltered because
   ## the plot's Aux toggle is off (a click can tick it).

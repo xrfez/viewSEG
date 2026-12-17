@@ -15,7 +15,8 @@
 
 import std/[math, sequtils, strutils, tables]
 import imguin/cimgui
-import ../../core/[explain, state]
+import ../../core/[explain, optiondocs, spectrumdocs, state]
+export responseTip
 import ../../view/[curveplot, spectrumview, theme]
 import chrome, curveplot as curves, explainmenu, icons, marks, overflow, placement, style
 from windows import awSpectrum, beginClosable
@@ -68,28 +69,6 @@ func fftTitle*(w: SpectrumWindow): string =
 
 const GroupGap = 14'f32 ## between the spectrum line's groups, as on the Seismic strip
 
-func processedReady(w: SpectrumWindow): bool =
-  ## Whether Processed can be ticked: a processed curve is there, or the
-  ## plot's filters change the samples and the answer in hand has not
-  ## already said they produced none. A trace's own filter is part of the
-  ## raw curve, not processing, so it does not unlock the box.
-  if w.spectrum.processed.len > 0: return true
-  if not w.processing.hasFilters: return false
-  if w.spectrum.raw.len > 0 and not w.waiting: return false
-  true
-
-func responseTip*(w: SpectrumWindow): string =
-  ## The Response box's tooltip: the plot's filters' response. A trace's own
-  ## filter is named in the window's line of words, not drawn as this curve.
-  if w.spectrum.hasResponse:
-    "Under the curves, the gain the plot's filters apply at each frequency (an impulse " &
-      "put through them, as the traces are), 0 dB at the top of the curves: what they do, " &
-      "where the processed curve shows what the data and the window make of it"
-  elif not w.processing.hasFilters: "No filter is on in the plot"
-  elif w.spectrum.response.len > 0:
-    "The filters reached none of these traces: their response is not drawn"
-  else: "The plot has no pass band or notch to draw"
-
 proc drawControls(w: SpectrumWindow; name: string; t: Theme;
     widths: var array[4, float32]; marks: var Marks; res: var SpectraOutput) =
   ## The controls in groups that wrap as wholes (the scale, the curves,
@@ -109,47 +88,46 @@ proc drawControls(w: SpectrumWindow; name: string; t: Theme;
     body
     igEndGroup()
     widths[i] = igGetItemRectSize().x
+  template row(o: SpectrumOption): OptionDoc = w.spectrumRow(o)
   group(0):
-    if igRadioButton_Bool("dB", d.scale == ssDb):
+    let dbRow = row(soDb)
+    if igRadioButton_Bool(dbRow.label.cstring, d.scale == ssDb):
       d.scale = ssDb
       changed = true
     marks.mark(name & ".db")
-    tip("Amplitude in dB, 0 dB at the largest of the curves (raw and processed on one scale); " &
-      "a sine between two bins reads up to about 3 dB low")
+    tip(dbRow.explain)
     igSameLine(0, -1)
-    if igRadioButton_Bool("Linear", d.scale == ssLinear):
+    let linearRow = row(soLinear)
+    if igRadioButton_Bool(linearRow.label.cstring, d.scale == ssLinear):
       d.scale = ssLinear
       changed = true
     marks.mark(name & ".linear")
-    tip("Amplitude in the file's sample units: a sine of amplitude A on a bin reads A; " &
-      "between two bins it reads up to about 3 dB (a factor of 0.71) low")
+    tip(linearRow.explain)
     igSameLine(0, -1)
-    if igCheckbox("Log frequency", addr d.logFrequency): changed = true
+    let logRow = row(soLog)
+    if igCheckbox(logRow.label.cstring, addr d.logFrequency): changed = true
     marks.mark(name & ".log")
-    tip("The frequency axis logarithmic (0 Hz left out)")
+    tip(logRow.explain)
   group(1):
-    if igCheckbox("Raw", addr d.raw): changed = true
+    let rawRow = row(soRaw)
+    if igCheckbox(rawRow.label.cstring, addr d.raw): changed = true
     marks.mark(name & ".raw")
-    tip("The trace with its own filter, before the plot's filters")
+    tip(rawRow.explain)
     igSameLine(0, -1)
-    let processedOn = w.processedReady
-    if lockedCheck("Processed", d.processed, processedOn): changed = true
+    let processedRow = row(soProcessed)
+    if lockedCheck(processedRow.label, d.processed, processedRow.available): changed = true
     marks.mark(name & ".processed")
-    tip(if processedOn and w.spectrum.filters.len > 0: "Through the plot's filters: " &
-          w.spectrum.filters
-        elif not w.processing.hasFilters: "No filter is on in the plot"
-        elif w.spectrum.filters.len > 0: "No processed curve: " & w.filterText
-        else: "No filter is on in the plot")
+    tip(processedRow.explain)
     igSameLine(0, -1)
-    let responseOn = w.spectrum.hasResponse
-    if lockedCheck("Response", d.response, responseOn): changed = true
+    let responseRow = row(soResponse)
+    if lockedCheck(responseRow.label, d.response, responseRow.available): changed = true
     marks.mark(name & ".response")
-    tip(w.responseTip)
+    tip(responseRow.explain)
     igSameLine(0, -1)
-    if lockedCheck("Phase", d.phase, w.hasPhase): changed = true
+    let phaseRow = row(soPhase)
+    if lockedCheck(phaseRow.label, d.phase, phaseRow.available): changed = true
     marks.mark(name & ".phase")
-    tip(if w.hasPhase: "The phase of this trace, under its amplitude. " & PhaseHelp
-        else: "The phase is drawn for the spectrum of one trace")
+    tip(phaseRow.explain)
     igSameLine(0, -1)
     let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
       igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
@@ -161,28 +139,24 @@ proc drawControls(w: SpectrumWindow; name: string; t: Theme;
           (d.phasePicture, changed) = (v, true)
       igEndCombo()
     marks.mark(name & ".phase picture")
-    tip(phasePictureTip(d.phasePicture))
+    tip(row(soPhasePicture).explain)
   group(2):
+    let timeRow = row(soTime)
     var visible = d.time == stVisible
-    if igCheckbox("Visible time", addr visible):
+    if igCheckbox(timeRow.label.cstring, addr visible):
       d.time = if visible: stVisible else: stWhole
       changed = true
     marks.mark(name & ".time")
-    tip(if w.id == LiveSpectrum or not w.frozen:
-          "The time the Seismic window shows; off: the whole trace"
-        else: "The time this window is frozen on (" &
-          valueText(w.visibleMs.lo) & " to " & valueText(w.visibleMs.hi) &
-          " ms); off: the whole trace")
+    tip(timeRow.explain)
   if w.id != LiveSpectrum:
     group(3):
-      if igSmallButton("Reset options##reset"):
+      let resetRow = row(soReset)
+      if igSmallButton((resetRow.label & "##reset").cstring):
         d = SpectrumDisplay()
         changed = true
       marks.mark(name & ".reset")
-      tip("Back to the built-in options for an FFT window. They are then what a new FFT " &
-        "window opens with")
-  const sentence = "keep these traces while the plot moves on"
-  if line.drawFreeze(name, sentence, name & ".freeze", frozen, t, marks):
+      tip(resetRow.explain)
+  if line.drawFreeze(name, FreezeSentence, name & ".freeze", frozen, t, marks):
     frozen = not frozen
     changed = true
   if changed:
@@ -194,18 +168,14 @@ proc drawFilterAux(st: AppState; w: SpectrumWindow; name: string; marks: var Mar
   ## When auxiliary traces of the spectrum were not filtered (the plot's Aux
   ## toggle off) and the window follows the plot: a button that ticks the
   ## toggle on the plot (`ckProcessing`), which the window then follows.
-  if not w.auxUnfiltered or w.frozen: return
-  let k = st.findPanel(w.panel)
-  if k < 0 or st.panels[k].layers.len == 0: return
-  var pr = st.panels[k].layers[0].processing
-  if pr.aux: return # ticked already: the answer is on its way
-  if igSmallButton("Filter the Aux traces too"):
+  if not st.auxOffered(w): return # or ticked already: the answer is on its way
+  var pr = st.panels[st.findPanel(w.panel)].layers[0].processing
+  let auxRow = w.spectrumRow(soAux)
+  if igSmallButton(auxRow.label.cstring):
     pr.aux = true
     res.commands.add Command(kind: ckProcessing, panel: w.panel, processing: pr)
   marks.mark(name & ".filter aux")
-  tip("Ticks \"Filter the Aux traces too\" in the Seismic window's Filters, so its " &
-    "auxiliary traces go through the filters in the plot and in the spectra (untick it " &
-    "there to undo)")
+  tip(auxRow.explain)
 
 const HeldNote* = "Held · "
   ## before the readout while the keys hold the cursor (its tooltip says how

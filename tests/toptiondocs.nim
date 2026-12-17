@@ -26,6 +26,13 @@
 ##
 ## Reopen rows with no `change` or `refused` ("neither: ...") failed before they were filled.
 ##
+## Spectrum, broken one at a time: with the window's dB radio given a literal label,
+## "Spectrum must draw the dB label and tip from its option row" failed; with Processed's
+## tip taken from the row of Response, "the Processed row says why it is locked" failed; with
+## a locked box's value read from the stored choice, "a locked box reads off" failed; with
+## the Reset row listed for the live panel, "Reset is for FFT windows" failed; with the
+## frozen window's time left out of the tip, "a frozen window's tip names its time" failed.
+##
 ## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
 ## time line label and tip from its option row" failed.
 ## With the trace filter's Pass band heading taking the DC removal row, "own filter
@@ -33,7 +40,7 @@
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-    sigtypes, state, traceorder, underlaystate, underlays, windowbook]
+    processing, sigtypes, spectra, spectrumdocs, state, traceorder, underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 import viewSEG/view/filetable
@@ -459,6 +466,80 @@ proc main*() =
     st.apply Command(kind: ckSettings, settings: set)
     doAssert st.mapDocs(MapInputs()).rowOf("map.template.inline").value == "12.2",
       "the half-width reads with the box's one decimal"
+
+  block spectrumRowsAreWhatTheWindowDraws:
+    const window = staticRead("../src/viewSEG/ui/imgui/spectrumwindow.nim").replace("\r\n", "\n")
+    for (o, widget) in [("soDb", "igRadioButton_Bool("), ("soLinear", "igRadioButton_Bool("),
+        ("soLog", "igCheckbox("), ("soRaw", "igCheckbox("), ("soProcessed", "lockedCheck("),
+        ("soResponse", "lockedCheck("), ("soPhase", "lockedCheck("),
+        ("soTime", "igCheckbox("), ("soReset", "igSmallButton((")]:
+      let name = o[2 .. ^1].toLowerAscii & "Row"
+      doAssert (widget & name & ".label") in window and ("tip(" & name & ".explain)") in window,
+        "Spectrum must draw the " & o & " label and tip from its option row"
+    doAssert "tip(phasePictureRow.explain)" in window or
+      "tip(row(soPhasePicture).explain)" in window
+    doAssert "drawFreeze(name, FreezeSentence," in window
+    doAssert "igSmallButton(auxRow.label.cstring)" in window and "tip(auxRow.explain)" in window
+    for literal in ["\"dB\"", "\"Linear\"", "\"Log frequency\"", "\"Raw\"", "\"Processed\"",
+        "\"Response\"", "\"Phase\"", "\"Visible time\"", "Reset options", "Filter the Aux"]:
+      doAssert (literal & ",") notin window and (literal & ")") notin window,
+        "Spectrum writes " & literal & " again in the window"
+
+  block spectrumRowsSayWhatTheyDo:
+    var st = initAppState()
+    defer: st.shutdown()
+    let fft = SpectrumWindow(id: 1, frozen: true, visibleMs: Span(lo: 100, hi: 350))
+    doAssert st.spectra.len == 1, "the live panel is the one window of a new state"
+    let rows = st.spectrumDocs & st.spectrumRows(fft)
+    var ids: HashSet[string]
+    for r in rows:
+      doAssert r.id notin ids and r.label.len > 0 and r.id.startsWith("spectrum."), r.id
+      ids.incl r.id
+      doAssert (r.change.len > 0) xor (r.refused.len > 0), "neither or both: " & r.id
+      doAssert r.change.len == 0 or offeredKind(r.change), r.change
+      doAssert r.available == (r.whyNot.len == 0), r.id
+    var order: seq[string]
+    for r in rows: order.add r.id
+    doAssert order == ["spectrum.0.db", "spectrum.0.linear", "spectrum.0.log", "spectrum.0.raw",
+      "spectrum.0.processed", "spectrum.0.response", "spectrum.0.phase",
+      "spectrum.0.phase.picture", "spectrum.0.time", "spectrum.0.freeze", "spectrum.1.db",
+      "spectrum.1.linear", "spectrum.1.log", "spectrum.1.raw", "spectrum.1.processed",
+      "spectrum.1.response", "spectrum.1.phase", "spectrum.1.phase.picture",
+      "spectrum.1.time", "spectrum.1.reset", "spectrum.1.freeze"],
+      "Reset is for FFT windows: " & $order
+    doAssert rows.rowOf("spectrum.0.db").value == "on" and
+      rows.rowOf("spectrum.0.linear").value == "off"
+    doAssert "spectrumShow (scale: \"linear\")" in rows.rowOf("spectrum.1.linear").change and
+      "spectrum (the window's id: 1)" in rows.rowOf("spectrum.1.linear").change
+    doAssert rows.rowOf("spectrum.0.time").value == "on" and
+      rows.rowOf("spectrum.1.time").value == "off"
+    let processed = rows.rowOf("spectrum.0.processed")
+    doAssert not processed.available and processed.whyNot == "No filter is on in the plot" and
+      processed.explain == processed.whyNot, "the Processed row says why it is locked"
+    doAssert processed.value == "off", "a locked box reads off"
+    doAssert st.spectra[0].display.processed, "the stored choice stays"
+    var filtered = SpectrumWindow(id: 1, processing: Processing(band: pbBandPass))
+    filtered.spectrum.processed = @[1.0, 2.0]
+    filtered.spectrum.filters = "4-8-60-80 Hz"
+    let filteredRows = st.spectrumRows(filtered)
+    doAssert filteredRows.rowOf("spectrum.1.processed").available and
+      filteredRows.rowOf("spectrum.1.processed").explain ==
+      "Through the plot's filters: 4-8-60-80 Hz", "the Processed row says what it went through"
+    doAssert filteredRows.rowOf("spectrum.1.response").whyNot ==
+      "The plot has no pass band or notch to draw", "the Response row says why it is locked"
+    doAssert not rows.rowOf("spectrum.0.phase").available and
+      rows.rowOf("spectrum.0.phase").whyNot == "The phase is drawn for the spectrum of one trace"
+    doAssert "is frozen on (100 to 350 ms)" in rows.rowOf("spectrum.1.time").explain,
+      "a frozen window's tip names its time"
+    doAssert rows.rowOf("spectrum.0.time").explain ==
+      "The time the Seismic window shows; off: the whole trace"
+    doAssert rows.rowOf("spectrum.1.freeze").explain ==
+      "Freeze: keep these traces while the plot moves on" and
+      "frozen (true or false)" in rows.rowOf("spectrum.1.freeze").change
+    doAssert rows.rowOf("spectrum.1.freeze").value == "on"
+    doAssert rows.rowOf("spectrum.1.reset").refused.len > 0
+    doAssert "Magnitude" in rows.rowOf("spectrum.0.phase.picture").change
+    doAssert rows.rowOf("spectrum.0.phase.picture").value == "Unwrapped"
 
   echo "toptiondocs: ok"
 

@@ -1,0 +1,18 @@
+## A number as the plots' readouts and tips say it.
+
+import std/[math, strutils]
+
+func valueText*(x: float64; digits = 3): string =
+  ## `x` with `digits` significant digits at least, and none past the point
+  ## it does not need ("12.5", "0.0123", "4000"); "-" for NaN.
+  if x.isNaN: return "-"
+  if x.classify == fcInf: return "inf"
+  if x.classify == fcNegInf: return "-inf"
+  let a = abs(x)
+  let decimals = if a == 0 or a >= pow(10.0, float64(digits - 1)): 0
+                 else: digits - 1 - int(floor(log10(a)))
+  result = formatFloat(x, ffDecimal, min(decimals, 12))
+  if '.' in result:
+    result = result.strip(leading = false, chars = {'0'})
+    if result.endsWith("."): result.setLen result.len - 1
+  if result == "-0": result = "0"

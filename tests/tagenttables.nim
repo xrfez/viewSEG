@@ -83,6 +83,9 @@
 ## Without registration of `seismicOptions`, "the named seismicOptions part was refused".
 ## With the part included in the overview, "the overview includes Seismic options".
 ## With the read using the rounded readout formatter, it reports 1.23 for 1.234.
+## Without registration of `spectrumOptions`, "the named spectrumOptions part was refused"; with
+## a row dropped from `spectrumDocs`, "the named read dropped a Spectrum row"; with the part in the
+## overview, "the overview includes Spectrum options".
 ## Without registration of `mapOptions`, "the named mapOptions part was refused"; with a row
 ## dropped from `mapDocs`, "the named read dropped a Map row"; with the part in the overview,
 ## "the overview includes Map options".
@@ -114,7 +117,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state,
   viewport]
-import viewSEG/core/[foldjobs, mapdocs, optiondocs, seismicdocs]
+import viewSEG/core/[foldjobs, mapdocs, optiondocs, seismicdocs, spectrumdocs]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
@@ -643,6 +646,26 @@ proc main*() =
     let map = st.stateReport(Frontend(), """{"parts":["map"]}""").body["map"]["options"]
     for row in map:
       doAssert not row["id"].getStr.startsWith("map.zoom"), "the map part grew Map rows"
+
+  block spectrumOptionsNamed:
+    var st = initAppState()
+    defer: st.shutdown()
+    const part = """{"parts":["spectrumOptions"]}"""
+    let named = st.stateReport(Frontend(), part)
+    doAssert not named.isError, "the named spectrumOptions part was refused"
+    let rows = named.body["spectrumOptions"]["options"]
+    let expected = st.spectrumDocs
+    doAssert rows.len == 10 and rows.len == expected.len, "the named read dropped a Spectrum row"
+    for i, row in rows.elems:
+      let doc = expected[i]
+      doAssert row["id"].getStr == doc.id and row["label"].getStr == doc.label, doc.id
+      doAssert row["value"].getStr == doc.value and row{"explain"}.getStr == doc.explain
+      doAssert row["available"].getBool == doc.available and row{"whyNot"}.getStr == doc.whyNot
+      doAssert (row{"change"}.getStr.len > 0) xor (row{"refused"}.getStr.len > 0), $row
+    doAssert not st.stateReport(Frontend(), """{"parts":["program"]}""").body.hasKey(
+      "spectrumOptions"), "a different named part includes Spectrum options"
+    doAssert not st.stateReport(Frontend(), "{}").body.hasKey("spectrumOptions"),
+      "the overview includes Spectrum options"
 
   block reopenOptionsNamed:
     var st = initAppState()
