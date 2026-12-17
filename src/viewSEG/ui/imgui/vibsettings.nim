@@ -3,10 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
-import ../../core/plotoptions
-import ../../core/state
-import ../../core/units
-import ../../core/vibprofile
+import ../../core/[plotoptions, state, units, vibprofile]
 import ../../view/analysisview
 import ../../view/theme
 import ../../view/vibfolderwords
