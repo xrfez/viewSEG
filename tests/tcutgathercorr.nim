@@ -21,6 +21,8 @@
 ## (the samples differed at trace 0: "0.0 vs -7.916242e-9"); the correlated flag left out of
 ## the SEG-Y write ("correlated flag of trace 0"); the refusal of a record not longer than
 ## the sweep left out (the library's own sentence came back, not the one asserted).
+## Without the sweep name passed to the default slice header, the one-step SEG-Y
+## header lost its correlation line with the sweep name and listen length.
 
 import std/[assertions, math, options, os, sequtils, strutils, sets]
 import parseSEG
@@ -190,6 +192,8 @@ proc same(one, two: string; segy: bool; traces, listen: int; what: string) =
     if segy:
       doAssert first == firstTwo and ba.len == bb.len, what & " sizes"
       doAssert d.len > 0 and d.allIt(it < TextHeaderSize), what & " header bytes " & $d
+      doAssert "CORRELATED WITH SWEEP test sweep, LISTEN " & $listen & " SAMPLES" in
+        a.textHeader, what & " one-step header lost the sweep name or listen length"
       doAssert b.textHeader.startsWith("C 1 SOURCE: ") and
         "REFERENCE: loaded sweep" in b.textHeader, what & " Output provenance"
     else:

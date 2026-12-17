@@ -22,6 +22,8 @@
 ## that a trace excludes. The first interval check failed with filters above
 ## Nyquist reported as applied. The output text command reaches the generated
 ## header through the same dispatcher the client uses.
+## Without forwarding the reference to the template renderer, the stored
+## sweep and both record-trace references appeared as "REFERENCE: none".
 ##
 ## Runs on a copy of samples/land/shots.sgy and samples/land/shots.sgd and on
 ## small files written here.
@@ -31,6 +33,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, jobs, outputbatch, outputjobs, outputtext, processing, state,
   vendormaps]
+from viewSEG/core/references import PilotRule
 from viewSEG/core/versions import ViewSEGVersion
 import viewSEG/remote/tools
 import utils/[vendorfile, waiting]
@@ -232,6 +235,28 @@ proc main*() =
     doAssert cardsOf(custom)[0] == padded("C 1 polarity reversals, time shifts, killed traces omitted")
     doAssert cardsOf(custom)[1] == padded("C 2 none")
     doAssert cardsOf(custom)[2] == padded("C 3 " & ViewSEGVersion)
+
+  block correlatedReference:
+    let source = inDir / "reference.sgy"
+    writeSmall(source, teAscii, [5.0, 5.0, 5.0, 5.0], aux = 3)
+    let header = tpl(teAscii, "C 1 REFERENCE: {reference}")
+    let stored = OutputCorrelation(reference: @[0.0'f32, 1.0, 0.5], referenceDtMs: 2.0,
+      referenceName: "Stored sweep")
+    let auxiliary = OutputCorrelation(pilot: some(PilotRule(name: "First auxiliary", aux: true,
+      trace: 1, spanMs: 6.0)))
+    let position = OutputCorrelation(pilot: some(PilotRule(name: "First auxiliary",
+      trace: 4, spanMs: 6.0)))
+    var cards: seq[string] = @[]
+    for i, correlation in [stored, auxiliary, position]:
+      let dest = dir / ("reference-" & $i & ".sgy")
+      let r = runOne(source, dest, OutputOptions(format: ofSegy, headerText: header,
+        correlation: some(correlation)))
+      doAssert r.ok, r.reason
+      cards.add cardsOf(dest)[0]
+    doAssert cards == @[
+      padded("C 1 REFERENCE: Stored sweep"),
+      padded("C 1 REFERENCE: auxiliary trace 1 of the record: First auxiliary"),
+      padded("C 1 REFERENCE: trace 4 of the record: First auxiliary")], $cards
 
   block agentChoosesDefault:
     var st = initAppState()
