@@ -389,14 +389,14 @@ func treatedJson(e: FileEntry): JsonNode =
       "sort": tpSubSort in e.treatPending}}
 
 proc fileListJson(state: AppState; limit: int): JsonNode =
-  let l = state.fileList
+  template l: untyped = state.fileList
   result = %*{"title": l.title, "folder": l.folder, "scanning": l.scanning,
     "chosen": l.chosen, "subfolders": l.recursive, "capped": l.capped,
     "looked": l.looked, "count": l.entries.len, "others": l.others,
     "unreadable": l.unreadable, "failed": l.failed, "error": l.error}
   var entries = newJArray()
   for i in 0 ..< min(l.entries.len, limit):
-    let e = l.entries[i]
+    template e: untyped = l.entries[i]
     var row = %*{"name": e.name, "path": e.path, "kind": $e.kind, "size": e.size,
       "status": $e.status, "new": e.isNew, "folder": e.folder}
     if e.kind in SignatureFileKinds: row["sweep"] = sweepJson(state, e)

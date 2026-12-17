@@ -59,9 +59,9 @@ func filesLabel*(o: FilesOption): string =
 
 func upState*(st: AppState): tuple[ok: bool, words: string] =
   ## Whether the folder above can be listed, and the words that say it or why not.
-  let f = st.fileList
-  if f.folder.len == 0: (false, "The list holds chosen files, not a folder")
-  elif f.folder.isRootDir: (false, "The folder is at the top of its drive")
+  let folder = st.fileList.folder
+  if folder.len == 0: (false, "The list holds chosen files, not a folder")
+  elif folder.isRootDir: (false, "The folder is at the top of its drive")
   else: (true, "List the folder above this one")
 
 func filesTip*(o: FilesOption; st: AppState): string =
@@ -96,9 +96,10 @@ func filesTip*(o: FilesOption; st: AppState): string =
       "takes it from the .dat of its sweep)"
 
 func signatureEntries(st: AppState): int =
-  ## How many signature files the listing holds.
-  for e in st.fileList.entries:
-    if e.kind in SignatureFileKinds: inc result
+  # Index through the borrowed listing. Iterating its entries by value copies the sequence.
+  template entries: untyped = st.fileList.entries
+  for i in 0..<entries.len:
+    if entries[i].kind in SignatureFileKinds: inc result
 
 func onOff(on: bool): string =
   if on: "on" else: "off"
@@ -106,7 +107,7 @@ func onOff(on: bool): string =
 func filesDocs*(st: AppState): seq[OptionDoc] =
   ## The Files window's options in the order the window draws them, with their value now.
   let book = st.windows.files
-  let list = st.fileList
+  template list: untyped = st.fileList
   let sweeps = st.settings.files.listSignatureFiles and st.signatureEntries > 0
   let sweepWhy = if not st.settings.files.listSignatureFiles: "Signature files is off"
     else: "the listing holds no signature files"
