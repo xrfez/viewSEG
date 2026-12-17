@@ -310,6 +310,27 @@ proc runCases(fx: Fixtures; outDir: string) =
     back.close()
     g.close()
 
+  block keysJoinedSourceRenamed:
+    # A joined receiver already stores a position; a joined source station beside it must
+    # not make the write reopen the input by its path (renamed after the open here).
+    let src = segdAt(fx.dir, "moved-src.sgd", 1.0, 1)
+    var g = openSeismic(src, keys = true)
+    markReceiver(g, 500_000)
+    g.mindex.keys[0].srcPoint = 77.0
+    g.mindex.markJoined(0, {jgReceiverXy, jgSourceStation})
+    let gone = fx.dir / "moved-src-gone.sgd"
+    moveFile(src, gone)
+    let dest = outDir / "moved-src.sgy"
+    let got = runWrite(g, src, dest, OutputOptions(format: ofSegy))
+    doAssert got.st == jsDone, "joined source write aborted: " & got.error & " / " &
+      got.wrote.reason
+    var back = openSeismic(dest, keys = true)
+    doAssert "POSITIONS: from the project's survey" in back.textHeader,
+      "joined source write lost the survey positions card"
+    back.close()
+    g.close()
+    moveFile(gone, src)
+
   block keysSession:
     let src = segdAt(fx.dir, "session-x.sgd", 1.0, 2)
     var g = openSeismic(src, keys = true)

@@ -792,9 +792,11 @@ proc segyKeysPositionsStored(file: SeismicFile; source: string; edits: FileEdits
   for t, groups in file.index.joinedTraces:
     if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)):
       let k = file.traceKeys(t)
-      let moved = jgSourceStation in groups and abs(k.srcPoint) < Inf and
-        sourcePointDiffers(file, source, own, t, k)
-      if surveyPositionsStored(pwKeys, k, groups, opts.revision != orSegy0, moved):
+      let cmp = opts.revision != orSegy0
+      # Reopen the input only when no other position already decides.
+      if surveyPositionsStored(pwKeys, k, groups, cmp) or
+          (jgSourceStation in groups and abs(k.srcPoint) < Inf and
+          sourcePointDiffers(file, source, own, t, k)):
         return true
   result = false
 
