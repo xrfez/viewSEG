@@ -11,8 +11,8 @@
 ## export and reset), Close project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows. The undo and redo keys go to a focused text field, Trace rules
 ## or editable Shot log when one takes them. Edit also imports and exports the file's trace
-## edits and opens File memory (what is remembered about
-## files: it is about files on disk); View shows, hides and brings forward each
+## edits (open a source file when showing a receiver gather) and opens File memory.
+## View shows, hides and brings forward each
 ## window and holds the theme; Analysis makes new plots, compares two traces and
 ## holds the references; Tools holds the vendor maps, the messages' export and
 ## Agent control; Window puts
@@ -110,6 +110,7 @@ type
     editsWait*: string
       ## why the file shown cannot be edited yet (`editsWaitTip`); "" when it can: the Edit
       ## menu's edit items and their keys are off meanwhile
+    gatherEditsWhy*: string ## the import refusal on a receiver gather, or "" on a file
     memoryShown*: bool ## the File memory window is open
     trayIcon*: bool ## Window > Icon in the tray is checked
     trayMinimize*: bool ## Window > Minimize to the tray is checked
@@ -531,13 +532,18 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   tip("Select every trace the Seismic window shows (as its Seismic / Aux switches and the " &
     "hidden killed traces leave them)")
   igSeparator()
-  let ready = input.editsWait.len == 0
+  let ready = input.editsWait.len == 0 and input.gatherEditsWhy.len == 0
   item(maImportEdits, res, ready)
-  tip(if ready: "Apply trace edits from a CSV or NIF list to the file shown. Edit > Undo takes " &
-      "the import back in one step." else: input.editsWait)
+  tip(if input.gatherEditsWhy.len > 0: input.gatherEditsWhy
+      elif ready: "Apply trace edits from a CSV or NIF list to the file shown. Edit > Undo takes " &
+        "the import back in one step."
+      else: input.editsWait, "menu." & $maImportEdits)
   item(maExportEdits, res, ready)
-  tip(if ready: "Write the file's trace edits as a CSV table or a NIF document. " &
-      "Edit > Import trace edits opens either format." else: input.editsWait)
+  tip(if input.gatherEditsWhy.len > 0:
+        "the file on disk is not open. Show a source file to export its edits."
+      elif ready: "Write the file's trace edits as a CSV table or a NIF document. " &
+        "Edit > Import trace edits opens either format."
+      else: input.editsWait, "menu." & $maExportEdits)
   if igMenuItem_Bool(label(maClearEdits).cstring, nil, false,
       input.edited and input.editsWait.len == 0):
     res.actions.incl maClearEdits

@@ -2150,29 +2150,34 @@ the record's level taken again, so that the gain leaves the killed trace out.
 #### Handing a list over
 
 **Edit > Export trace edits...** writes the file edits kept for the file shown in Seismic.
-Choose `.csv` for a spreadsheet or `.nif` for a list with the file's identity. Messages
-counts any session-only edits left out of the export. Open an individual source file
-to export its edits when working in a receiver gather. Project trace rules stay in the
-project's database.
+A name ending in `.nif` (in any case) selects NIF, which carries the file's identity.
+Other names select CSV, and the save dialog adds `.csv` to an extensionless name.
+Messages counts any session-only edits left out of the export. In a receiver gather,
+both transfer commands are disabled. Open a source file to transfer its edits.
+Project trace rules stay in the project's database.
 
 The CSV columns start with `trace,record,channel,edit,file`. Trace numbers start at 1.
 The record and channel come from each trace's headers, and `all` means reverse all
 traces. An own filter uses a `filtered` row with filter columns. A `shifted` row gives
 the time shift in `ms`. Auxiliary rows use the one-based auxiliary position in `trace`,
 with `auxMarked` and its shift in `ms`, or `auxUnmarked` for an explicit unmark.
+Exports preserve the precision of shift values and own-filter corners. Shift rows
+from older exports with a missing filter cell can also be imported.
 
-**Edit > Import trace edits...** applies either format to the file shown in one step.
-**Edit > Undo** takes it back. A CSV needs a `trace` column near the top. Without an
-`edit` column, it kills the listed traces. Quoted cells, a UTF-8 byte order mark, tabs,
-and semicolon separators are accepted. Messages reports traces beyond the end of the
-file. Reading and writing run in the background. The transfer commands are available once the file's
-edits have been checked.
+**Edit > Import trace edits...** uses the same extension rule and applies the list
+to the file shown in one step. **Edit > Undo** takes it back. A CSV needs a `trace`
+column near the top. Without an `edit` column, it kills the listed traces. Quoted
+cells, a UTF-8 byte order mark, tabs, and semicolon separators are accepted. Messages
+reports unusable rows, including invalid trace numbers, and traces beyond the last
+trace. Reading and writing run in the background. The transfer commands are available
+once the file's edits have been checked.
 
-Messages warns when the CSV's `file` column names another file or when the NIF's
-identity differs from the checked file. The import still applies the edits by trace
-number or auxiliary position. If the records database cannot open, Messages says the
-edits are kept for this session only. In that state, the CSV name check still works
-and a NIF import proceeds without a file identity warning.
+Messages reports the first different name it finds in the CSV's `file` column,
+ignoring ASCII case on Windows. A renamed copy can therefore give a name warning.
+For a NIF, Messages warns if the stored size differs from the open file's size, or
+if the available content hashes differ. If the records database cannot open, Messages
+says the edits are kept for this session only and the NIF comparison uses file size.
+The import still applies edits by trace number or auxiliary position.
 
 ## Spectra
 

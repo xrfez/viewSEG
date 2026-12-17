@@ -13,7 +13,8 @@
 ## file"; with the killed
 ## trace left out of the gather (as before it was kept), "the gather has 2 traces, not 3". With
 ## the header-position choice on a gather still saying the header is being read, "the header tip
-## still says it is being read".
+## still says it is being read". With the trace-edit transfer items enabled on the
+## gather, "a trace edits picker opened on the gather".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rcvgather-menu.png and rcvgather-shown.png there.
@@ -27,6 +28,7 @@ import utils/[fixtures, waiting]
 const
   Shots = 3
   ItemMark = "plot.menu.gather"
+  TransferItems = ["menu.Import trace edits...", "menu.Export trace edits..."]
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -64,6 +66,9 @@ proc main*() =
     var at: Vec2
     var problem = ""
     var killedBefore = 0
+    var transferIndex = 0
+    var transferTip = false
+    var picked = false
     proc shot(f: FrameInfo; name: string) =
       if shots.len > 0:
         createDir(shots)
@@ -204,7 +209,30 @@ proc main*() =
             else:
               f.moveMouse(vec2(4, 4))
               next 23
-      of 23: f.stop()
+      of 23:
+        f.leftClick(vec2(4, 4))
+        if wait > 8 and f.markOf("plot.menu.kill").size.x == 0: next 24
+      of 24:
+        f.leftClick(f.markOf("menu.Edit").centre)
+        if wait > 7 and f.markOf(TransferItems[transferIndex]).size.x > 0: next 25
+      of 25:
+        let item = TransferItems[transferIndex]
+        let expected = if transferIndex == 0: "a receiver gather takes no list of edits"
+                       else: "the file on disk is not open"
+        if wait == 1: f.moveMouse(f.markOf(item).centre)
+        for tip in f.markNames(item & ".tip:"):
+          if expected in tip: transferTip = true
+        if transferTip or wait > 60: next 26
+      of 26:
+        f.leftClick(f.markOf(TransferItems[transferIndex]).centre)
+        if wait > 10:
+          if picked: problem = "a trace edits picker opened on the gather"
+          elif not transferTip: problem = "the gather transfer tooltip did not say why"
+          else:
+            inc transferIndex
+            transferTip = false
+            next (if transferIndex == TransferItems.len: 27 else: 25)
+      of 27: f.stop()
       else: f.stop()
       if overdue(wait, 600, since) and problem.len == 0:
         problem = "stopped at stage " & $stage
@@ -212,10 +240,13 @@ proc main*() =
       if problem.len > 0: f.stop()
     let code = run(RunOptions(openPaths: @[dir / names[0]], windowSize: (1600, 1000),
       theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
-      indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
+      indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame,
+      dialogs: proc (kind: DialogKind; location: string): seq[string] =
+      picked = true
+      result = @[]))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
-    doAssert stage == 23, "stopped at stage " & $stage
+    doAssert stage == 27, "stopped at stage " & $stage
     echo "tguireceivergather: done"
 
 when isMainModule:

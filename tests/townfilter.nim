@@ -27,7 +27,8 @@
 ## "the live panel did not re-ask"; with a filter step not releveled, "a
 ## trace filter did not relevel".
 ## The CSV test fails with a short shift row, with auxiliary rows left out,
-## or with the reader ignoring those rows.
+## or with the reader ignoring those rows. Formatting shift values to three decimals
+## or filter corners to four changed the values on reimport.
 ##
 ## Runs on samples/land/shots.sgy.
 
@@ -125,8 +126,9 @@ proc main*() =
     doAssert ahead.edits.filters.len == 1 and ahead.later.len >= 1, $ahead.later.len
     doAssert "futureNote" in memoryDocument(ahead)
     # CSV round trip
+    rec.edits.filters[0].filter = band(8.123456789012345, 60.123456789012345)
     rec.edits.allReversed = true
-    rec.edits.shifts = @[ShiftEntry(trace: 2, ms: -12.5)]
+    rec.edits.shifts = @[ShiftEntry(trace: 2, ms: -1.0625)]
     rec.edits.auxMarks = @[AuxMarkEntry(position: 1, marked: true, ms: 0.0),
       AuxMarkEntry(position: 3, marked: true, ms: 1.2345678901234567), AuxMarkEntry(position: 5)]
     let csv = editsCsv(rec.edits, [1.0, 1.0, 1.0], [3.0, 5.0, 3.0], "shots.sgy")
@@ -137,7 +139,9 @@ proc main*() =
     let fromAuxTable = readEditsCsv(auxTable, "aux.csv", auxProblems)
     var failures: seq[string]
     if fromCsv.shifts != rec.edits.shifts:
-      failures.add("the shift row has no value in the ms column")
+      failures.add("the CSV changed the shift")
+    if fromCsv.filters != rec.edits.filters:
+      failures.add("the CSV changed the own-filter corners")
     if "auxMarked" notin csv or "auxUnmarked" notin csv:
       failures.add("the CSV omits auxiliary marks")
     if fromAuxTable.auxMarks != rec.edits.auxMarks:

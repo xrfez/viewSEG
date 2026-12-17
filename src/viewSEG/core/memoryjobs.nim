@@ -168,14 +168,16 @@ proc lookWork*(folders: seq[LookFolder]; to: Poster): JobWork {.jobMaker.} =
 
 proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string;
     to: Poster): JobWork {.jobMaker.} =
-  ## Posts `mkEditsList`: `r`'s edits as the text of `dest` (CSV when its
-  ## name ends in `.csv`, else NIF), with each edited trace's field record
+  ## Posts `mkEditsList`: `r`'s edits as the text of `dest` (NIF when its
+  ## name ends in `.nif`, else CSV), with each CSV trace's field record
   ## number and channel from `file`'s keys (in memory). Submitted with the
   ## file in `reads`, so no close takes it away meanwhile.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "writing the list"
     var text = ""
-    if dest.toLowerAscii.endsWith(".csv"):
+    if dest.toLowerAscii.endsWith(MemorySuffix):
+      text = memoryDocument(r)
+    else:
       let rows = csvRows(r.edits)
       var records, channels = newSeq[float64](rows.len)
       var keys = newSeq[TraceKeys](min(rows.len, 4096))
@@ -189,8 +191,6 @@ proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string;
         i += n
         if not ctx.progress(i, rows.len): raise newException(JobCancelledError, "cancelled")
       text = editsCsv(r.edits, records, channels, r.name)
-    else:
-      text = memoryDocument(r)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkEditsList, listText: move text, listDest: dest,
       listName: r.name)
@@ -215,7 +215,7 @@ proc importEditsWork*(path, target: string; traces: int; to: Poster): JobWork {.
         let name = path.extractFilename
         var doc: seq[NifNode]
         var docError = ""
-        if name.toLowerAscii.endsWith(".nif"):
+        if name.toLowerAscii.endsWith(MemorySuffix):
           try: doc = parseNif(text, name, MaxMemoryBytes)
           except NifError as e: docError = e.msg
         # cut at the file's last trace before a run is expanded: a list

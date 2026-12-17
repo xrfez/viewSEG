@@ -2982,8 +2982,9 @@ AI agent makes through agent control are remembered like yours at agent level ke
 Use **Edit > Export trace edits...** to save the shown file's edits as CSV or NIF.
 **Edit > Import trace edits...** applies a list to the shown file in one undo step.
 Wait for the file's edits to finish being checked before transferring a list. Messages
-warns if a CSV names a different file. See [Handing a list over](../plot-window.md#handing-a-list-over)
-for file identity checks and the CSV columns.
+reports differences in CSV file names and in the file information stored in a NIF.
+Open a source file to transfer its edits when working in a receiver gather.
+See [Handing a list over](../plot-window.md#handing-a-list-over) for format and comparison details.
 
 **Edit > File memory...** lists what is remembered: each file's name when you last saw
 it, when you last opened it, what is kept, its size, the entry's size, and whether the

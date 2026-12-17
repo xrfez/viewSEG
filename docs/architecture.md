@@ -1930,10 +1930,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `autoLook` reads the plan for it (none at 0) on the background lane, so a file opened
   while the store is busy never waits behind it, and one holding an older file is said in
   the log and opens the window (`RecordsPage.offers`), nothing removed. **A file's list** (`ckExportEdits`:
-  CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
-  `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
-  `importEditsWork`, one step). Edit > Export trace edits and Edit > Import trace edits
+  NIF for a `.nif` name (`memoryDocument`), otherwise CSV with each trace's record and
+  channel from its keys, read on a job) and back (`ckImportEdits`, read and taken apart on
+  a job, `importEditsWork`, one step). Import compares CSV names and NIF sizes, and compares
+  NIF content hashes when available. Edit > Export trace edits and Edit > Import trace edits
   send those commands after the user chooses a list. Both commands require the user.
+  The menus disable these transfers while a receiver gather is shown.
   The Project window's Apply them to this file sends `ckImportEdits` with an offer's key.
 - **The project** (`project.md`; `core/project`, `core/projectnif`,
   `core/projectjobs`, `ui/imgui/projectwindow`). `core/projectjobs/jobpost.nim` holds

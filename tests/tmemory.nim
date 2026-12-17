@@ -37,6 +37,8 @@
 ## "the link does not share the edits".
 ## With the CSV reader ignoring the file column, "the other CSV file was not named in a warning".
 ## Without `exportEdits` checking whether edits wait, "the export did not say why it must wait".
+## With NIF export as the fallback, a .txt export could not be imported. Without comparing
+## sizes for a session-only file, the NIF carrying a different size gave no warning.
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -236,18 +238,21 @@ proc main*() =
       st.openFile(b)
       doAssert st.editsOf(0).has(teKilled, 3)
       let csv = fx.dir / "list.csv"
-      let nif = fx.dir / "list.nif"
+      let nif = fx.dir / "list.NIF"
+      let otherExt = fx.dir / "list.txt"
+      let sizeOnly = fx.dir / "size-only.nif"
       st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: csv)
       st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: nif)
+      st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: otherExt)
       st.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: b)
       doAssert "never writes over" in st.lastWarning, st.lastWarning
-      doAssert st.settle(fileExists(csv) and fileExists(nif))
+      doAssert st.settle(fileExists(csv) and fileExists(nif) and fileExists(otherExt))
       let text = readFile(csv)
       doAssert text.startsWith(CsvHeader & "\nall,,,reversed,renamed.sgy\n" &
         "4,11,4,killed,renamed.sgy\n6,11,6,reversed,renamed.sgy\n"), text
       doAssert "(killed \"4\")" in readFile(nif) and "renamed.sgy" in readFile(nif)
       let other = fx.dir / "other.csv"
-      writeFile(other, text.replace("renamed.sgy", "\"another, shot.sgy\""))
+      writeFile(other, text.replace(b.extractFilename, a.extractFilename))
       let otherNif = fx.dir / "other.nif"
       var otherDoc = readFile(nif)
       const quick = "(quick \""
@@ -256,25 +261,40 @@ proc main*() =
       let firstDigit = hashAt + quick.len
       otherDoc[firstDigit] = if otherDoc[firstDigit] == '0': '1' else: '0'
       writeFile(otherNif, otherDoc)
+      let fullNif = readFile(nif)
+      writeFile(sizeOnly, fullNif[0..<firstDigit] & repeat('0', 16) &
+        fullNif[firstDigit + 16..^1])
       st.apply Command(kind: ckClearEdits, panel: MainPanel)
-      for list in [csv, nif, other, otherNif]:
-        let warnings = st.said("was made on another file", sevWarning)
+      for list in [otherExt, csv, nif, other, otherNif, sizeOnly]:
+        let nameWarnings = st.said("names another file", sevWarning)
+        let warnings = st.said("file identity differs", sevWarning)
         st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: list)
-        doAssert st.settle(st.editsOf(0).has(teKilled, 3)), "not imported: " & list
+        doAssert st.settle(st.editsOf(0).has(teKilled, 3) or "Cannot import" in st.lastError)
+        doAssert st.editsOf(0).has(teKilled, 3), "not imported: " & list & " " & st.lastError
         if list == other:
-          doAssert st.said("was made on another file", sevWarning) == warnings + 1 and
-            "another, shot.sgy" in st.lastWarning and "renamed.sgy" in st.lastWarning,
+          doAssert st.said("names another file", sevWarning) == nameWarnings + 1 and
+            a.extractFilename in st.lastWarning and b.extractFilename in st.lastWarning,
             "the other CSV file was not named in a warning"
+          doAssert st.said("was made on another file", sevWarning) == 0,
+            "a CSV name comparison claimed the data differed"
         elif list == otherNif:
-          doAssert st.said("was made on another file", sevWarning) == warnings + 1
+          doAssert st.said("file identity differs", sevWarning) == warnings + 1
         else:
-          doAssert st.said("was made on another file", sevWarning) == warnings
+          doAssert st.said("file identity differs", sevWarning) == warnings,
+            "unexpected warning on " & list.extractFilename
         doAssert st.editsOf(0).has(teReversed, 5) and st.editsOf(0).allReversed and
           st.panel(MainPanel).layers[0].reversed
         doAssert "3 edits imported from " & list.extractFilename in
           describe(st.editsOf(0).nextUndo)
         st.apply Command(kind: ckUndoEdit, panel: MainPanel)
         doAssert st.editsOf(0).isEmpty, "the import is not one step"
+      let oversized = fx.dir / "oversized.csv"
+      writeFile(oversized, "trace,edit\n9223372036854775808,kill\n4,kill\n")
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: oversized)
+      doAssert st.settle(st.editsOf(0).has(teKilled, 3))
+      doAssert "line 2" in st.lastWarning and "is not a trace number" in st.lastWarning,
+        "the CSV did not explain the skipped trace number"
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       writeFile(fx.dir / "bad.csv", "station,edit\n1,kill\n")
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: fx.dir / "bad.csv")
       doAssert st.settle("Cannot import" in st.lastError), st.lastError
@@ -311,7 +331,19 @@ proc main*() =
       let nif = fx.dir / "other.nif"
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
       doAssert st.settle(st.editsOf(0).has(teKilled, 3))
-      doAssert st.said("was made on another file", sevWarning) == 0
+      doAssert st.said("file identity differs", sevWarning) == 0
+      doAssert st.said("stored file size differs", sevWarning) == 0
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      let sizeList = fx.dir / "different-size.nif"
+      let size = getFileSize(b)
+      let exported = readFile(nif)
+      let sizeField = "(size " & $size & ")"
+      doAssert sizeField in exported
+      writeFile(sizeList, exported.replace(sizeField, "(size " & $(size + 1) & ")"))
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: sizeList)
+      doAssert st.settle(st.editsOf(0).has(teKilled, 3))
+      doAssert st.said("stored file size differs", sevWarning) == 1 and
+        sizeList.extractFilename in st.lastWarning, "the session-only NIF size mismatch was silent"
       st.shutdown()
     block driveDoesNotAnswer:
       var st = start(config)

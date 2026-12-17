@@ -111,11 +111,11 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
     else: ""),
     editsWait: (if shownAt >= 0: ui.core.editsWaitTip(ui.core.sessions[shownAt].path) else: ""),
+    gatherEditsWhy: (if gather: GatherReadOnly else: ""),
         memoryShown: ui.memory.shown, themes: ui.look.themes, theme: ui.look.selected,
     follows: DefaultThemeNames[resolveTheme(ui.look.choice, ui.look.system)],
     recent: ui.core.settings.recentFiles, recentFolders: ui.core.settings.recentFolders,
-    canClose: shownAt >= 0, canReopen: shownAt >= 0 and not ui.core.sessions[shownAt].gathered,
-    layouts: ui.core.layouts,
+    canClose: shownAt >= 0, canReopen: shownAt >= 0 and not gather, layouts: ui.core.layouts,
     signature: signatureWord(ui.core), pairName: pairNameOf(ui.core),
     keepsLayouts: ui.layout.keepsLayouts, followLatest: ui.core.settings.files.followLatest,
     agentOn: ui.agent.running, agentSocket: ui.agentSocket,

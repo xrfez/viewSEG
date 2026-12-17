@@ -3149,11 +3149,11 @@ proc takeImported(state: var AppState; m: sink Msg) =
       ". Import them again once that is done.")
     return
   let at = state.rememberedAt(path)
-  if hasId and at >= 0 and state.remembered[at].state notin {rsReading, rsSession} and
-      not sameData(id, state.remembered[at].identity):
-    state.log.add(sevWarning, "edits", name & " was made on another file than " & target &
-      " (its size or its bytes differ): its edits are applied by trace number all the same; " &
-      "Edit > Undo (Ctrl+Z) takes them away.")
+  if hasId and (id.size != s.size or (id.quick != 0 and at >= 0 and
+      state.remembered[at].state notin {rsReading, rsSession} and
+      not sameData(id, state.remembered[at].identity))):
+    state.log.add(sevWarning, "edits", name & (if id.size != s.size: "'s stored file size"
+      else: "'s file identity") & " differs from " & target & ". Edit > Undo takes it back.")
   template e: untyped = state.edits.mgetOrPut(state.keyOf(path), FileEdits())
   let given = l.minus(e.shown).count
   let takenOff = e.shown.minus(l).count

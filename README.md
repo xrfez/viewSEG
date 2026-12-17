@@ -76,7 +76,7 @@ kill, reverse, filter or shift traces there and the edit goes to the file each c
 to a receiver's component from a record on, or in all records. Project rule changes have
 a history separate from each file's trace edits. Undo and redo shortcuts follow focus in
 the Trace rules window.
-The Edit menu [imports and exports a file's trace edits](docs/plot-window.md#handing-a-list-over)
+The Edit menu [transfers a source file's trace edits](docs/plot-window.md#handing-a-list-over)
 as CSV or NIF.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws

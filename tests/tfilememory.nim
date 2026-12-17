@@ -15,6 +15,9 @@
 ## having no trace column; with the runs expanded first and cut at the file's last trace
 ## after, "the runs were expanded before the cut: 39 MB more" (merged; as `readRuns` was, each
 ## run on its own, 320 MB).
+## With the integer parsing exception uncaught, an oversized trace aborted the CSV.
+## Without the old shift layout fallback, its row was rejected. With the original
+## filename warning, a different name was reported as proof of different data.
 
 import std/[os, strutils, times]
 import viewSEG/core/[edits, filememory, identity, nif]
@@ -132,6 +135,34 @@ proc main*() =
       let fromNif = readEdits("", "x.nif", parseNif(memoryDocument(rec), "x.nif"), "", high(int),
         problems, fid, has, outside)
       doAssert fromNif == rec.edits and has and fid == id and outside == 0
+    block csvOversizedTrace:
+      var problems: seq[string]
+      let huge = "9223372036854775808"
+      let table = "trace,edit,ms\n1,kill,\n" & huge & ",kill,\n" &
+        huge & ",auxMarked,1\n2,reverse,\n"
+      let got = readEditsCsv(table, "large.csv", problems)
+      doAssert got == lists([0], [1]), "an oversized trace kept the usable rows from importing"
+      doAssert problems == @[
+        "large.csv line 3: \"" & huge & "\" is not a trace number",
+        "large.csv line 4: \"" & huge & "\" is not an auxiliary trace position"], $problems
+    block csvLegacyShift:
+      var problems: seq[string]
+      let header = CsvHeader & ",place,band,dc,f1,f2,f3,f4,notches,ms\n"
+      let prefix = "2,,,shifted,shot.sgy"
+      let old = readEditsCsv(header & prefix & repeat(',', 8) & "1.0625\n", "old.csv", problems)
+      doAssert old.shifts == @[ShiftEntry(trace: 1, ms: 1.0625)] and problems.len == 0,
+        "the legacy short shift row did not import: " & $problems
+      let current = readEditsCsv(header & prefix & repeat(',', 9) & "1.125\n", "current.csv",
+        problems)
+      doAssert current.shifts == @[ShiftEntry(trace: 1, ms: 1.125)] and problems.len == 0,
+        "a current shift row lost its ms value"
+      for (columns, row) in [(header, prefix & repeat(',', 7) & "1.0625\n"),
+          (header.replace("notches,ms", "notes,ms"), prefix & repeat(',', 8) & "1.0625\n"),
+          (header.replace("ms\n", "ms,note\n"), prefix & repeat(',', 8) & "1.0625\n")]:
+        problems.setLen(0)
+        doAssert readEditsCsv(columns & row, "short.csv", problems).isEmpty and
+          problems.len == 1 and "is not a shift in milliseconds" in problems[0],
+          "an unrelated short row was treated as a legacy shift"
     block csvAuxPositions:
       var problems: seq[string]
       var outside = 0
@@ -166,8 +197,17 @@ proc main*() =
       let mixed = "file;edit;trace\nshot.sgy;kill;1\nfirst.sgy;kill;2\nlast.sgy;kill;3\n"
       doAssert readEditsCsv(mixed, "list.csv", problems, 10, outside, "shot.sgy") ==
         lists([0, 1, 2], [])
-      doAssert problems.len == 1 and "first.sgy" in problems[0],
-        "the warning did not name the first mismatched file: " & $problems
+      doAssert problems == @["list.csv names another file (first.sgy) in its file column. " &
+        "The open file is shot.sgy."], "the CSV warning did not describe the name comparison"
+      problems.setLen(0)
+      let changedCase = "trace,edit,file\n1,kill,SHOT.SGY\n"
+      doAssert readEditsCsv(changedCase, "list.csv", problems, 10, outside, "shot.sgy") ==
+        lists([0], [])
+      when defined(windows):
+        doAssert problems.len == 0, "the CSV compared filenames case-sensitively on Windows"
+      else:
+        doAssert problems.len == 1 and "names another file (SHOT.SGY)" in problems[0],
+          "the CSV missed a different spelling of the name"
     block bounded:
       # a list from elsewhere naming far more traces than the file has: cut
       # at the file's last trace before anything is expanded (eight runs of
