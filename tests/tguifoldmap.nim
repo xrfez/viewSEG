@@ -57,6 +57,9 @@
 ## Seen to fail: with the Fit button's maFit request removed, both Fit presses were seen
 ## but left the map cropped.
 ##
+## Seen to fail: without the offsets error row, submitting ", 5" left the gap above the
+## class picker unchanged.
+##
 ## Seen to fail: without the platform focus filter, the In metres tip and the
 ## wrapped fold tip each opened a window on mouse-down. Dear ImGui followed
 ## keyboard focus to it on release, clearing the pressed item (release seen
@@ -200,6 +203,12 @@ proc typeWhenFocused(f: FrameInfo; mark, text: string; t: var Typed): bool =
     f.typeText(text)
     t.sent = true
   result = t.sent
+
+proc offsetPickerGap(f: FrameInfo): float64 =
+  let field = f.markOf("map.fold offsets")
+  let picker = f.markOf("map.fold offsets pick")
+  doAssert field.size.x > 0 and picker.size.x > 0, "the offsets field and class picker are visible"
+  picker.pos.y - (field.pos.y + field.size.y)
 
 func near(a, b: Rgba; by = 6): bool =
   abs(int(a.r) - int(b.r)) <= by and abs(int(a.g) - int(b.g)) <= by and
@@ -673,13 +682,18 @@ proc main*() =
         f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
         f.typeWhenFocused("map.fold offsets", ", 5", box))
       var refused = false
+      var beforeError = 0.0
       step("refused entered", proc (f: FrameInfo) =
         doAssert f.typing, "the offset field does not have the keyboard"
+        beforeError = f.offsetPickerGap()
         f.enter()
         refused = true, proc (f: FrameInfo): bool =
         result = refused and not f.typing
         if result:
           doAssert f.core.settings.map.foldOffsets == "0, 1000, 2000", "the last good edges stay"
+          let gap = f.offsetPickerGap()
+          doAssert gap > beforeError,
+            &"the offsets error should increase the gap ({beforeError} -> {gap})"
           f.desktop("map-fold-offset-refused.png")
           f.pressKey(skEscape, true)
           f.pressKey(skEscape, false))
