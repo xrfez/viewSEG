@@ -110,6 +110,8 @@
 ## Removing the no-file return indexed an empty session list. Removing the receiver-gather
 ## return failed "the option read offers to reopen a receiver gather".
 
+## Correlation options fail when the named part is absent, the overview includes it, or its
+## lags are not read from the window.
 ## Phase options fail when the named part is absent, the overview includes it, or the
 ## picture's tip is not read from the window.
 ## Envelope options fail when the named part is absent, another window's rows are included,
@@ -821,6 +823,60 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("phaseOptions")
       doAssert not st.stateReport(fe, "{}").body.hasKey("phaseOptions"),
         "the overview includes Phase options"
+
+  block correlationOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const part = """{"parts":["correlationOptions"]}"""
+      let fe = Frontend()
+      let empty = st.stateReport(fe, part)
+      doAssert not empty.isError, "the named correlationOptions part was refused"
+      doAssert empty.body["correlationOptions"]["options"].len == 0
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+      doAssert st.settle(st.panel(MainPanel).laidOut), "the record was not shown"
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      for view in ["cross-correlation", "envelope", "cross-correlation"]:
+        let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
+          "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
+        doAssert applied and not opened.isError, opened
+      let first = st.plots[0].id
+      let second = st.plots[2].id
+      proc check(rows: JsonNode; plot: int; start: int; values: array[7, string]) =
+        const ids = ["reference", "references", "filereference", "lags", "show", "reset",
+          "freeze"]
+        for i, id in ids:
+          let row = rows[start + i]
+          doAssert row["id"].getStr == "correlation." & $plot & "." & id, "the named read " &
+            "dropped or reordered " & id & ": " & $row
+          doAssert row["value"].getStr == values[i] and row["explain"].getStr.len > 0, $row
+          let change = row{"change"}.getStr
+          if id in ["reference", "references", "reset"]:
+            doAssert change.len == 0 and row{"refused"}.getStr.len > 0, $row
+          else:
+            doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
+              $plot & ")") and row{"refused"}.getStr.len == 0, $row
+      let initial = st.stateReport(fe, part).body["correlationOptions"]["options"]
+      doAssert initial.len == 14, "the named read must include only the two Correlation windows"
+      check(initial, first, 0, ["Project's reference: none", "", "off", "250", "Absolute", "",
+        "off"])
+      doAssert initial[3]["label"].getStr == "lags ±" and initial[3]{"unit"}.getStr == "ms"
+      doAssert not initial[2]["available"].getBool and initial[2]["whyNot"].getStr.len > 0,
+        "the record has no reference trace"
+      let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
+        "plotParams": {"maxLagMs": 40.5, "phaseShow": "Signed"}, "plotFrozen": true}), applied)
+      doAssert applied and not edited.isError, edited
+      let changed = st.stateReport(fe, part).body["correlationOptions"]["options"]
+      check(changed, first, 0, ["Project's reference: none", "", "off", "40.5", "Signed", "",
+        "on"])
+      check(changed, second, 7, ["Project's reference: none", "", "off", "250", "Absolute", "",
+        "off"])
+      doAssert changed[4]["explain"].getStr == PhaseShowTip and
+        changed[5]["explain"].getStr == ResetTip and changed[6]["explain"].getStr == FreezeTip
+      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("correlationOptions")
+      doAssert not st.stateReport(fe, "{}").body.hasKey("correlationOptions"),
+        "the overview includes Correlation options"
 
   block spectrumOptionsNamed:
     var st = initAppState()

@@ -197,3 +197,64 @@ func phaseDocs*(st: AppState): seq[OptionDoc] =
     if w.view == avPhase:
       for option in PhaseOption:
         result.add w.phaseRow(option)
+
+type
+  CorrelationOption* = enum ## A control of a Correlation window, in draw order.
+    cwReference
+    cwReferences
+    cwFileReference
+    cwLags
+    cwShow
+    cwReset
+    cwFreeze
+
+const CorrelationWords: array[CorrelationOption, OptionDoc] = [
+  cwReference: OptionDoc(id: "reference", label: "Reference",
+    explain: "The reference the traces are correlated against: the project's (chosen in " &
+      "References) or this record's own"),
+  cwReferences: OptionDoc(id: "references", label: "References",
+    explain: "Open References, where the project's reference is chosen",
+    refused: "The button opens the References window. Choose the project's reference with " &
+      "`select reference`"),
+  cwFileReference: OptionDoc(id: "filereference"),
+  cwLags: OptionDoc(id: "lags", label: "lags ±", unit: "ms",
+    explain: "The lags shown either side of 0, ms"),
+  cwShow: OptionDoc(id: "show", label: PhaseLabel, explain: PhaseShowTip),
+  cwReset: OptionDoc(id: "reset"),
+  cwFreeze: OptionDoc(id: "freeze")]
+
+func correlationWords*(option: CorrelationOption): OptionDoc {.inline.} =
+  ## The label, unit and tooltip of a Correlation window's control as drawn, without its value.
+  CorrelationWords[option]
+
+func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption): OptionDoc =
+  ## The control as drawn for Correlation window `w`, with its value, availability and command.
+  let prefix = "correlation." & $w.id
+  case option
+  of cwReset: result = resetRow(prefix, avCorrelation)
+  of cwFreeze: result = freezeRow(prefix, w)
+  of cwFileReference: result = st.fileReferenceRow(w, "correlation", true, "")
+  else:
+    result = CorrelationWords[option]
+    result.id = prefix & "." & result.id
+    result.available = true
+    case option
+    of cwReference:
+      result.value = if w.reference.len > 0: w.referenceText else: "Project's reference: none"
+      result.refused = "Choose the project's reference with `select reference`; this row " &
+        "only reads it"
+    of cwLags:
+      result.value = boxNumber(w.params.maxLagMs)
+      result.change = w.plotChange("plotParams (maxLagMs: " & LagMsRange.words & ")")
+    of cwShow:
+      result.value = $w.params.phaseShow
+      result.change = w.plotChange("plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" &
+        $psSigned & "\")")
+    else: discard
+
+func correlationDocs*(st: AppState): seq[OptionDoc] =
+  ## The controls of each open Correlation window, in window order.
+  for w in st.plots:
+    if w.view == avCorrelation:
+      for option in CorrelationOption:
+        result.add st.correlationRow(w, option)

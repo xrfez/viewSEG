@@ -40,6 +40,7 @@
 
 ## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
 ## draw checks. Drawing the Phase's box through literals fails `phaseDrawsOptionWords`.
+## Drawing the Correlation's lags through literals fails `correlationDrawsOptionWords`.
 ## Drawing the Envelope's Phase or reference through literals fails
 ## `envelopeDrawsOptionWords`.
 
@@ -557,6 +558,16 @@ proc main*() =
     let reset = resetRow("phase.1", avPhase)
     doAssert reset.explain == ResetTip and "phaseWithinDb 20" in reset.refused and
       "Unwrapped" in reset.refused, "Reset's refusal gives the built-in values: " & reset.refused
+
+  block correlationDrawsOptionWords:
+    const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
+    for needle in ["let references = correlationWords(cwReferences)",
+        "label(st.correlationRow(w, cwReference).value)", "tip(references.explain)",
+        "line.fileReferenceButton(st.correlationRow(w, cwFileReference))",
+        "let lags = correlationWords(cwLags)", "label(lags.label)", "tip(lags.explain)",
+        "unit(lags.unit)"]:
+      doAssert needle in window, "Correlation must draw from its option rows: " & needle
+    doAssert "The lags shown either side" notin window, "the Correlation tips live in core"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()

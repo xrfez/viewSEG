@@ -2236,7 +2236,7 @@ table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOp
 reads it. The Spectrogram window draws from `core/spectrogramdocs`. The named
 `spectrogramOptions` read uses the same table, with current values for each open window.
 `core/plotdocs` holds the Reset and Freeze words every plot window shares, and the Envelope
-window's table for its `envelopeOptions` read.
+window's, Phase window's and Correlation window's tables for their named reads.
 
 **Killed traces hidden** (`Settings.hideKilled`): the reader leaves them out of the
 positions as it applies the trace filter (`ReaderSource.hidden`); after every change,

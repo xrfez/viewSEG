@@ -221,21 +221,23 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       marks.mark(name & ".phase picture")
       tip(w.phaseRow(phPicture).explain)
     of avCorrelation:
-      label(if w.reference.len > 0: w.referenceText else: "Project's reference: none")
-      line.follow(buttonWidth("References"))
-      if igSmallButton("References##bar"): res.openReferences = true
+      let references = correlationWords(cwReferences)
+      label(st.correlationRow(w, cwReference).value)
+      line.follow(buttonWidth(references.label))
+      if igSmallButton((references.label & "##bar").cstring): res.openReferences = true
       marks.mark(name & ".references")
-      tip("Open References, where the project's reference is chosen")
-      line.fileReferenceButton(st.fileReferenceRow(w, "correlation", true, ""))
-      line.follow(textBoxWidth("lags ±", box) + igGetStyle().ItemSpacing.x +
-        igCalcTextSize("ms", nil, false, -1).x)
-      label("lags ±")
+      tip(references.explain)
+      line.fileReferenceButton(st.correlationRow(w, cwFileReference))
+      let lags = correlationWords(cwLags)
+      line.follow(textBoxWidth(lags.label, box) + igGetStyle().ItemSpacing.x +
+        igCalcTextSize(lags.unit.cstring, nil, false, -1).x)
+      label(lags.label)
       if numberBox("##lags", p.maxLagMs, box, typed) and LagMsRange.allows(typed):
         (p.maxLagMs, changed) = (typed, true)
       marks.mark(name & ".lags")
-      tip("The lags shown either side of 0, ms")
+      tip(lags.explain)
       igSameLine(0, -1)
-      unit("ms")
+      unit(lags.unit)
       line.phaseShowCombo(name, marks, p, changed)
     of avFk:
       label("From")

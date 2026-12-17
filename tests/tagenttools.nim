@@ -1835,6 +1835,8 @@ proc main*() =
         "the overview includes Spectrogram options"
       doAssert not all.hasKey("envelopeOptions"), "the overview includes Envelope options"
       doAssert not all.hasKey("phaseOptions"), "the overview includes Phase options"
+      doAssert not all.hasKey("correlationOptions"),
+        "the overview includes Correlation options"
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"
@@ -1963,7 +1965,8 @@ proc main*() =
       let s = st.stateReport(fe, "{}").body
       for part in StateParts:
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
-            "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions"]), part
+            "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
+            "correlationOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]
