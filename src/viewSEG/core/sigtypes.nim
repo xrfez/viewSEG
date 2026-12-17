@@ -316,11 +316,13 @@ func groupDigits*(n: int64): string =
     result.add c
   if n < 0: result = "-" & result
 
+const MaxVibWeightLb = 1_000_000.0 ## Maximum usable .vib weight magnitude in pounds.
+
 template judgedWeightText*(lb: float64; numberText: string): string =
   ## Appends " lb" to the caller's number text. Evaluates `numberText` only when
-  ## the magnitude of `lb` is below 9e18, so rounding to int64 is safe.
-  ## Otherwise returns "unavailable", including for NaN and infinities.
-  if abs(lb) < 9.0e18:
+  ## the magnitude of `lb` is at most 1,000,000 lb. Returns "unavailable" for
+  ## larger magnitudes, NaN and infinities.
+  if abs(lb) <= MaxVibWeightLb:
     numberText & " lb"
   else: "unavailable"
 

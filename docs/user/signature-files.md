@@ -412,16 +412,16 @@ share one value (same unit, same curve).
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
   or rescaled. While the sweep has a verdict, the settings wheel flags the finding and includes
   it in its tooltip. The flag and tooltip finding disappear if the sweep can no longer be judged.
-  The settings wheel, fleet lines and Properties show non-finite weights and
-   weights too large to format as “unavailable”. The 100 % force taken from the hold-down
-   uses that judge too: an unusable hold-down gives no 100 % force, and the note says
-   unavailable. Folder QC uses the same wording when it
-  reports a weight mismatch. Properties and agent reads preserve the precision of usable
-  weights. The file table, its clipboard and File headers > Vendor show the raw values.
+  The settings wheel, fleet lines and Properties show a header weight as “unavailable” if it is
+  non-finite or its magnitude exceeds 1,000,000 lb. A weight of exactly 1,000,000 lb is usable.
+  The 100 % force taken from the hold-down uses that judge too: an unavailable hold-down gives
+  no 100 % force, and the note says unavailable. Folder QC uses the same wording when it reports
+  a weight mismatch. Properties and agent reads preserve the precision of usable weights. The
+  file table, its clipboard and File headers > Vendor show the raw values.
 - **The force note.** The ground-force analysis describes the header weights used to compute
-  the ground force. Weights too large to format read “unavailable”. If the baseplate or
-  reaction-mass weight is non-finite, zero or negative, the open is refused and the error
-  quotes the header's weights.
+  the ground force. The note uses the same weight limit, and the made-force analysis uses
+  only usable weights. If the baseplate or reaction-mass weight is non-finite, zero or
+  negative, the open is refused and the error quotes the header's weights.
 - **A typed 100 % force** keeps the unit it was typed in (counts, pound-counts or newtons) and
   belongs to its window. It is converted only from the file's own unit (counts for a `.dat`,
   pound-counts for a `.vib`) to newtons when a scale is given. A value in pound-counts belongs to

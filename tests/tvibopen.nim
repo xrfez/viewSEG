@@ -24,6 +24,8 @@
 ## With the shared weight check removed, `headerWeights` raises OverflowDefect on an infinite
 ## weight read from a .vib header. With the hold-down taken as a 100 % force before the
 ## judge, `headerWeights` shows an overflow text and a finite hundredN for a 1e30 hold-down.
+## With the old 9e18 limit restored, `headerWeights` sets hundredN for hold-down weights
+## of 1,000,001 lb and 3e15 lb.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
@@ -57,7 +59,7 @@ proc shownPath(st: AppState): string =
   if i >= 0: st.sessions[i].path else: ""
 
 func unusableWeight(lb: float64): bool =
-  lb != lb or lb == Inf or lb == NegInf or lb >= 9.0e18 or lb <= -9.0e18
+  lb != lb or lb > 1_000_000.0 or lb < -1_000_000.0
 
 proc scaledAsk(weights: VibWeights): SignatureAsk =
   result = SignatureAsk()
@@ -358,6 +360,9 @@ proc main*() =
           (NaN, "unavailable", "unavailable", "unavailable", false),
           (NegInf, "unavailable", "unavailable", "unavailable", false),
           (1e30, "unavailable", "unavailable", "unavailable", true),
+          (1_000_001.0, "unavailable", "unavailable", "unavailable", true),
+          (3e15, "unavailable", "unavailable", "unavailable", true),
+          (1_000_000.0, "1 000 000 lb", "1000000 lb", "1000000 lb", true),
           (0.0, "0 lb", "0 lb", "0 lb", true),
           (-5.0, "-5 lb", "-5 lb", "-5 lb", true),
           (1800.5, "1 801 lb", "1800.5 lb", "1801 lb", true)]:
