@@ -190,9 +190,10 @@ where.
 
 An index written by a newer viewSEG (a higher index version than this program writes) is
 refused whole: the archive lists no reference, and the message says why: "…index.nif was
-written by a newer viewSEG (version N): none of it is loaded, and it is not changed". Every
-change is refused with that same reason (store, generate, rename, delete and copy, from the
-window or an agent), no Overwrite is offered, and nothing is moved aside or written. A
+written by a newer viewSEG (version N): none of it is loaded, and it is not changed". With a
+project open, the Main archive shows that reason in place of "The main archive is empty."
+Every change is refused with that same reason (store, generate, rename, delete and copy,
+from the window or an agent), no Overwrite is offered, and nothing is moved aside or written. A
 viewSEG of that version or a later one reads the archive as it was.
 
 A store (the plot's Store as reference) or a Generate from the window that meets such an

@@ -382,6 +382,7 @@ const ConfirmId = "Delete this reference?###refs.confirm"
 proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
     marks: var Marks): ReferencesOutput =
   ## The archive window: the list, the project's main archive, and delete confirmation.
+  ## A newer main archive shows its problem instead of "The main archive is empty."
   if not ui.shown: return
   let vp = igGetMainViewport()
   if ui.placeAgain or ui.bringUp:
@@ -441,7 +442,13 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
       if ui.mainOpen:
         marks.mark("references.main")
         igTextDisabled("Read-only. Copy one into the project to use it.")
-        if st.mainReferences.entries.len == 0: igTextDisabled("The main archive is empty.")
+        if st.mainReferences.newer:
+          for p in st.mainReferences.problems:
+            igTextWrapped("%s", p.cstring)
+            marks.mark("references.main.problem " & p)
+        elif st.mainReferences.entries.len == 0:
+          igTextDisabled("The main archive is empty.")
+          marks.mark("references.main.empty")
         else:
           ui.drawTable(st.mainReferences, true, st, marks, result, mainHeight,
             "references.main")

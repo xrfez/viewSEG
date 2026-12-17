@@ -8,7 +8,8 @@
 ##
 ## Seen to fail: with the rows' selectable drawn without the selection, "a click did not
 ## select the second row"; with the table's height fixed (as it was), "the table did not grow
-## with the window".
+## with the window". With a newer Main index drawn as empty, "the empty label hides the
+## refusal".
 
 import std/[algorithm, math, monotimes, options, os, strutils]
 import imguin/cimgui
@@ -31,6 +32,8 @@ proc click(f: FrameInfo; q: Vec2; button = 1) =
   f.moveMouse(q)
   f.pressMouse(q, true, button)
   f.pressMouse(q, false, button)
+
+proc newerMain()
 
 proc main*() =
   withFixtures fx:
@@ -294,6 +297,87 @@ proc main*() =
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
     echo "tguiarchive: ", steps.len, " steps"
+  newerMain()
+
+proc newerMain() =
+  ## A newer Main index shows its refusal in the Main archive, not "The main
+  ## archive is empty." Seen to fail when that label is drawn for version 2.
+  withFixtures fx:
+    let path = root / "samples" / "land" / "shots.sgy"
+    doAssert fileExists(path), path
+    let config = fx.dir / "config"
+    let refs = referencesFolder(config)
+    createDir(refs)
+    writeFile(indexPath(refs), ("""(.nif27)
+(.vendor "viewSEG")
+(references
+  (version REFVER)
+  (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
+    (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
+""").replace("REFVER", $(ReferenceVersion + 1)))
+    var steps: seq[Step]
+    var at = 0
+    var started = false
+    var wait = 0
+    var since: MonoTime
+    var failed = ""
+
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+
+    proc noop(f: FrameInfo) = discard
+
+    step("the newer main archive is loaded", noop, proc (f: FrameInfo): bool =
+      f.core.referencesLoaded and f.core.inProject and f.core.mainReferences.newer and
+        f.markOf("menu.Analysis").size.x > 0)
+
+    step("Analysis > Reference archive...", proc (f: FrameInfo) =
+      click(f, f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
+      let it = f.markOf("menu.Reference archive...")
+      if it.size.x == 0:
+        if wait mod 8 == 0: click(f, f.markOf("menu.Analysis").centre)
+      elif wait mod 6 == 3: click(f, it.centre)
+      f.markOf("references").size.x > 0 and wait > 6)
+
+    step("the Main archive shows the refusal", noop, proc (f: FrameInfo): bool =
+      if f.markOf("references.main").size.x == 0:
+        let h = f.markOf("references.main.header")
+        if h.size.x > 0 and wait mod 6 == 3: click(f, h.centre)
+        return false
+      var saw = false
+      for n in f.markNames("references.main.problem"):
+        if "newer viewSEG" in n: saw = true
+      doAssert saw, "the empty label hides the refusal: " &
+        $f.markNames("references.main.problem")
+      doAssert f.markOf("references.main.empty").size.x == 0,
+        "the empty label hides the refusal"
+      true)
+
+    proc onFrame(f: FrameInfo) =
+      inc wait
+      if at >= steps.len: f.stop()
+      elif not started:
+        steps[at].act(f)
+        started = true
+        since = getMonoTime()
+      elif steps[at].done(f):
+        inc at
+        started = false
+        wait = 0
+      elif overdue(wait, 400, since):
+        failed = steps[at].name & " did not happen"
+        for e in f.core.log: echo "  log: ", e.text
+        discard f.savePng(shots / "archive-newer-failed.png")
+        f.stop()
+
+    let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000), theme: forceDark,
+      persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+      onFrame: onFrame))
+    doAssert code == 0, "run() exit code " & $code
+    doAssert failed.len == 0, failed
+    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    echo "tguiarchive newer: ", steps.len, " steps"
 
 when isMainModule:
   main()
