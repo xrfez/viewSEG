@@ -303,8 +303,11 @@ proc main*() =
 
     block firstRun:
       var steps: seq[Step]
+      var running = "" # the name of the step whose `done` is being asked
       proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
-        steps.add Step(name: name, act: act, done: done)
+        steps.add Step(name: name, act: act, done: proc (f: FrameInfo): bool =
+          running = name
+          done(f))
       proc noop(f: FrameInfo) = discard
       var tap = Press()
       proc startTap(f: FrameInfo) = tap = Press()
@@ -329,10 +332,10 @@ proc main*() =
           discard execShellCmd("scrot -o " & quoteShell(shots / name))
       var layers = Press()
       proc openLayers(f: FrameInfo) = layers = Press(at: f.markOf("map.layers").centre)
-      proc popoverOpen(f: FrameInfo; mark, step: string): bool =
+      proc popoverOpen(f: FrameInfo; mark: string): bool =
         ## One observed press on the layers button, and `mark` open; nothing is sent again.
         let released = f.pressRelease(f.markOf("map.layers"), layers)
-        pressDid(step, released, f.markOf(mark).size.x > 0)
+        pressDid(running, released, f.markOf(mark).size.x > 0)
       proc closePopover(f: FrameInfo) =
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false)
@@ -343,7 +346,7 @@ proc main*() =
         if result: ink = mapInk(f.theme, pcPaper))
 
       step("the popover without X", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold", "the popover without X"))
+        f.popoverOpen("map.fold"))
       var dim = Press()
       step("a click on the dim tick", proc (f: FrameInfo) =
         doAssert f.core.survey.foldReason == NoRelations
@@ -386,7 +389,7 @@ proc main*() =
       step("popover closed", closePopover, proc (f: FrameInfo): bool =
         wait > 4 and f.markOf("map.fold").size.x == 0)
       step("the popover again", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold totals", "the popover again"))
+        f.popoverOpen("map.fold totals"))
       step("the fold tip wraps", proc (f: FrameInfo) =
         f.moveMouse(f.markOf("map.fold").tick), proc (f: FrameInfo): bool =
         let row = f.markOf("map.fold")
@@ -491,7 +494,7 @@ proc main*() =
       step("the shot files listed", browse, proc (f: FrameInfo): bool =
         f.seismicListed == 6 and not f.core.fileList.scanning)
       step("the popover for the layers", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold actual", "the popover for the layers"))
+        f.popoverOpen("map.fold actual"))
       proc actualCounted(f: FrameInfo): bool =
         checkTipWidth("Actual fold ticked")
         let released = f.tapSeen("map.fold actual", true)
@@ -546,7 +549,7 @@ proc main*() =
       step("a shot file taken out", takeOut, proc (f: FrameInfo): bool =
         f.seismicListed == 5 and not f.core.fileList.scanning)
       step("the popover for the difference", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold difference", "the popover for the difference"))
+        f.popoverOpen("map.fold difference"))
       proc differenceCounted(f: FrameInfo): bool =
         checkTipWidth("Fold difference ticked")
         let released = f.tapSeen("map.fold difference", true)
@@ -602,7 +605,7 @@ proc main*() =
             $f.mapWindow.pointTexts
       step("hover on the difference", hoverDifference, differenceHovered)
       step("the popover once more", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold", "the popover once more"))
+        f.popoverOpen("map.fold"))
       step("Pre-plot fold ticked again", startTap, proc (f: FrameInfo): bool =
         checkTipWidth("Pre-plot fold ticked again")
         let released = f.tapSeen("map.fold", true)
@@ -621,7 +624,7 @@ proc main*() =
         f.pressKey(skEnter, false)
       var box = Typed()
       step("the popover for the restriction", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold offsets", "the popover for the restriction"))
+        f.popoverOpen("map.fold offsets"))
       step("edges typed", proc (f: FrameInfo) =
         box = Typed(press: Press(at: f.markOf("map.fold offsets").centre))
         f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
@@ -682,7 +685,7 @@ proc main*() =
             $f.mapWindow.pointTexts
       step("hover on the class", hoverClass, classHovered)
       step("the popover for the sectors", openLayers, proc (f: FrameInfo): bool =
-        f.popoverOpen("map.fold sectors", "the popover for the sectors"))
+        f.popoverOpen("map.fold sectors"))
       step("sectors typed", proc (f: FrameInfo) =
         box = Typed(press: Press(at: f.markOf("map.fold sectors").centre))
         f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
