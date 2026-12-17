@@ -556,7 +556,7 @@ type
         ## from 1e-6 to 1e12 in survey units. Use 0 for all offset classes or azimuth sectors.
         ## A pick past the classes or sectors in effect is refused. Setting one clears the other.
         ## Two picks above zero are refused. A zero beside a pick is accepted.
-        ## Stored fold with no layer turns the recorded fold on.
+        ## Stored fold turns the recorded fold on when no layer is named and no fold layer is on.
     of ckNoiseOptions:
       noiseOptions*: NoiseOptions ## choice, edgeMs and radius (omitted fields stay)
     of ckHeadersOptions:
