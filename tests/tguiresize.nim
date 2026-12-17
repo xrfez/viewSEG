@@ -19,7 +19,7 @@
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
-import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/[app, tracestrip]
 import utils/[fixtures, waiting]
 
 type
@@ -51,7 +51,7 @@ proc main*() =
     var failed = ""
     var images, quiet = 0
     var before: Viewport
-    var texts: (string, string)
+    var texts: ScaleTexts
     var size: (int, int)
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =

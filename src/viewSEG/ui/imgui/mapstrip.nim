@@ -12,12 +12,13 @@ const
   moreId = "##mapmore"
 
 type
-  MapStripUi* = object            ## Caches group widths, filter labels and tolerance input.
-    toleranceBuf: array[24, char] # The position tolerance as typed.
-    toleranceFor: float64         # The setting the input shows.
-    toleranceSet: bool            # Whether the input has been synchronized with the setting.
-    filterLabels: array[MapFilter, string]
-    stripWidths: array[4, float32]
+  MapStripUi* = object
+    ## Caches group widths, filter labels and tolerance input.
+    toleranceBuf: array[24, char]          # The position tolerance as typed.
+    toleranceFor: float64                  # The setting the input shows.
+    toleranceSet: bool                     # Whether the input has been synced with the setting.
+    filterLabels: array[MapFilter, string] # The filter labels the Layers popover last drew.
+    stripWidths: array[4, float32]         # Each group's width as drawn last frame.
 
   MapAskKind* = enum ## View changes requested by the strip.
     maNone,          ## Leave the view as it is.
@@ -441,12 +442,12 @@ proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
 
 proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView];
     marks: var Marks; hits: array[MapFilter, FilterHits]; t: Theme;
-    folds: var FoldUi; unders: var UnderlayUi): MapOutput =
+    folds: var FoldUi; unders: var UnderlayUi; res: var MapOutput) =
   ## The layers popover, in groups: the Preplot (the survey files), then the
   ## Recorded (the open files' own positions), each with its own toggle and
   ## its layers under it (each with its colour and toggle; greyed out while
   ## the group is hidden), then the highlight. Units the files disagree on
-  ## are said first.
+  ## are said first. Its commands and the underlay found go into `res`.
   let disagree = st.unitsDisagree
   if disagree.len > 0:
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
@@ -455,7 +456,7 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.units disagree")
-  drawColourBy(st, marks, result)
+  drawColourBy(st, marks, res)
   for g in MapGroup:
     var on = g notin st.settings.map.hiddenGroups
     let label = $g & (case g
@@ -465,7 +466,7 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     if igCheckbox(label.cstring, addr on):
       var s = st.settings
       if on: s.map.hiddenGroups.excl g else: s.map.hiddenGroups.incl g
-      result.commands.add Command(kind: ckSettings, settings: s)
+      res.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("map.group " & ($g).toLowerAscii)
     tip(groupTips[g])
     igIndent(0)
@@ -473,12 +474,12 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     igBeginDisabled(not on)
     if g == mgUnderlays:
       any = st.underlays.len > 0
-      unders.drawRows(st, marks, result.commands, t, result.findUnderlay)
+      unders.drawRows(st, marks, res.commands, t, res.findUnderlay)
     else:
       for i, l in layers:
         if l.key.kind notin {mlHighlight, mlShotLog} and l.group == g:
           any = true
-          layerRow(l, i, st.project.dir, marks, result)
+          layerRow(l, i, st.project.dir, marks, res)
     igEndDisabled()
     if not any and g == mgUnderlays:
       igPushTextWrapPos(igGetCursorPosX() + 34 * igGetFontSize())
@@ -491,9 +492,9 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
       igTextDisabled("%s", none.cstring)
     case g
     of mgPreplot:
-      drawTemplateRow(st, marks, result)
-      folds.drawFoldRow(st, marks, result.commands)
-    of mgRecorded: drawShotsRow(st, marks, result)
+      drawTemplateRow(st, marks, res)
+      folds.drawFoldRow(st, marks, res.commands)
+    of mgRecorded: drawShotsRow(st, marks, res)
     of mgUnderlays: discard
     igUnindent(0)
   var shotLogs = false # a log with positions only: no entry, not even an empty one, else
@@ -504,12 +505,12 @@ proc drawLayers(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     tip("The shot table's shots, when its columns give positions")
     igIndent(0)
     for i, l in layers:
-      if l.key.kind == mlShotLog: layerRow(l, i, st.project.dir, marks, result)
+      if l.key.kind == mlShotLog: layerRow(l, i, st.project.dir, marks, res)
     igUnindent(0)
-  p.drawFilters(st, hits, t, marks, result)
+  p.drawFilters(st, hits, t, marks, res)
   igSeparator()
   for i, l in layers:
-    if l.key.kind == mlHighlight: layerRow(l, i, st.project.dir, marks, result)
+    if l.key.kind == mlHighlight: layerRow(l, i, st.project.dir, marks, res)
 
 proc widest(texts: openArray[string]): float32 =
   for t in texts: result = max(result, igCalcTextSize(t.cstring, nil, false, -1).x)
@@ -587,9 +588,7 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     tip("Where the map describes the point under the pointer, and the unit of its lengths")
   placePopover(under[0], layersWidth(layers, noiseLines(st)))
   if igBeginPopup(layersId, 0):
-    let layersOutput = p.drawLayers(st, layers, marks, hits, t, folds, unders)
-    result.output.commands.add layersOutput.commands
-    result.output.findUnderlay = layersOutput.findUnderlay
+    p.drawLayers(st, layers, marks, hits, t, folds, unders, result.output)
     igEndPopup()
   placePopover(under[1], widest(["In US survey feet (ftUS: 1200/3937 m)",
     "As the survey gives them (US survey feet, ftUS)", "In a strip along the map's bottom"]))

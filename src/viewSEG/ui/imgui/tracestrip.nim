@@ -15,6 +15,14 @@ const
   gotoId = "Go to record##goto"
 
 type
+  ScaleTexts* = object ## What the trace and time scale boxes hold.
+    traceText*: string ## the trace scale box's text
+    timeText*: string  ## the time scale box's text
+
+  GatherPlace* = object ## The record (gather) a trace panel shows, and how many its file has.
+    current*: int       ## the record's index from 0; 0 when the panel shows none
+    count*: int         ## the number of records in its file; 0 when it shows none
+
   GoToUi = object
     ## The "Go to record" popup.
     open: bool                ## open it this frame (Ctrl+G, or the record's number clicked)
@@ -22,7 +30,8 @@ type
     ffid: array[16, char]     ## a field record number
     problem: string           ## why the last number typed went nowhere
 
-  TraceStripUi* = object                    ## Keeps strip inputs and layout between frames.
+  TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
+                                            ## frames, and the gear and Go to popups' state.
     traceBox, timeBox: ScaleBox
     gainBox: GainBox
     openSort: bool                          ## open the custom sort keys next frame
@@ -37,9 +46,9 @@ type
 func sortShown*(s: TraceStripUi): string {.inline.} = s.sortShown
   ## The sort drop-down's label, as drawn last (for tests).
 
-func scaleTexts*(s: TraceStripUi): (string, string) {.inline.} =
+func scaleTexts*(s: TraceStripUi): ScaleTexts {.inline.} =
   ## What the trace and time scale boxes hold (for tests).
-  (s.traceBox.typed, s.timeBox.typed)
+  ScaleTexts(traceText: s.traceBox.typed, timeText: s.timeBox.typed)
 
 proc askGoTo*(s: var TraceStripUi) {.inline.} =
   ## Opens the Go to record popup the next time it is drawn.
@@ -51,6 +60,7 @@ proc drawSortPopup*(s: var TraceStripUi; p: Panel; st: AppState; marks: var Mark
   s.sortKeys.drawSortKeys(p, st, marks, commands)
 
 proc button(label: string; t: Theme; marks: var Marks; mark: string): bool =
+  ## A push button of the strip, recorded in `marks` as `mark`; true when clicked.
   result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
   marks.mark(mark)
 
@@ -93,29 +103,30 @@ func shownSignature*(st: AppState; p: Panel): bool =
     let i = st.findSession(p.layers[0].source.file)
     result = i >= 0 and st.sessions[i].isSignature
 
-func recordOf*(st: AppState; p: Panel): (int, int) =
-  ## The record (gather) `p` shows and how many its file has; (0, 0) for
+func recordOf*(st: AppState; p: Panel): GatherPlace =
+  ## The record (gather) `p` shows and how many its file has; zeros for
   ## none.
-  result = (0, 0)
   if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
     let i = st.findSession(p.layers[0].source.file)
-    if i >= 0: result = (max(p.layers[0].source.gather, 0), st.sessions[i].gathers.len)
+    if i >= 0:
+      result = GatherPlace(current: max(p.layers[0].source.gather, 0),
+        count: st.sessions[i].gathers.len)
 
 proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
     res: var PanelOutput) =
   ## The "Go to record" popup: a place in the file, or a field record
   ## number (FFID); Enter or Go shows it.
-  let (current, count) = recordOf(st, p)
+  let rec = recordOf(st, p)
   if s.goto.open:
     igOpenPopup_Str(gotoId, 0)
     s.goto.open = false
     s.goto.problem = ""
-    let text = $(current + 1)
+    let text = $(rec.current + 1)
     zeroMem(addr s.goto.position[0], s.goto.position.len)
     copyMem(addr s.goto.position[0], text.cstring, min(text.len, s.goto.position.len - 1))
   if igBeginPopup(gotoId, 0):
     marks.markWindow("goto")
-    igTextUnformatted(("Go to a record of " & $count).cstring, nil)
+    igTextUnformatted(("Go to a record of " & $rec.count).cstring, nil)
     const flags = ImGui_InputTextFlags_EnterReturnsTrue.cint or
       ImGui_InputTextFlags_CharsDecimal.cint or ImGui_InputTextFlags_AutoSelectAll.cint
     if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
@@ -144,12 +155,12 @@ proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
           if to < 0: s.goto.problem = "No record has FFID " & typed & "."
         else:
           let n = parseInt(typed)
-          if n in 1 .. count: to = n - 1
-          else: s.goto.problem = "Type a place from 1 to " & $count & "."
+          if n in 1 .. rec.count: to = n - 1
+          else: s.goto.problem = "Type a place from 1 to " & $rec.count & "."
       except ValueError:
         s.goto.problem = "Type a number."
       if to >= 0:
-        if to != current: res.commands.add Command(kind: ckGather, panel: p.id, gather: to)
+        if to != rec.current: res.commands.add Command(kind: ckGather, panel: p.id, gather: to)
         igCloseCurrentPopup()
     if s.goto.problem.len > 0:
       igTextDisabled("%s", s.goto.problem.cstring)
@@ -204,7 +215,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   ## The strip at the top of the window, in groups that wrap onto more lines
   ## when the window is narrow. The gear stays at the right end of the first
   ## line: a group on that line wraps when it would reach the gear's place,
-  ## and the gear does not move when other groups wrap.
+  ## and the gear does not move when other groups wrap. `view` is the plot's
+  ## viewport, which the scale boxes describe.
   let icon = round(igGetFontSize() * IconScale + 2 * igGetStyle().FramePadding.y)
   let lift = round((icon - igGetFrameHeight()) / 2) # centres a text control on the symbols
   let origin = igGetCursorScreenPos()
@@ -218,7 +230,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   let turn = d.turn
   let turned = d.orientation == orTimeAcross # the plot's symbols turn with it
   let f = p.layers[0].filter
-  let (current, count) = recordOf(st, p)
+  let rec = recordOf(st, p)
   let u = st.settings.scale
   refreshScaleText(s.traceBox, s.timeBox, view, u, ppi)
   if s.openSort:
@@ -233,20 +245,20 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
     case g
     of sgRecord:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
-        igBeginDisabled(current <= 0)
+        igBeginDisabled(rec.current <= 0)
         if button(IconRecordBack & "##prevrecord", t, marks, "plot.previous record"):
-          res.commands.add Command(kind: ckGather, panel: p.id, gather: current - 1)
+          res.commands.add Command(kind: ckGather, panel: p.id, gather: rec.current - 1)
         igEndDisabled()
         tipAlways("Previous record (Page Up; Home: the first)")
         igSameLine(0, 2)
-        if button($(current + 1) & " / " & $count & "##record", t, marks, "plot.record"):
+        if button($(rec.current + 1) & " / " & $rec.count & "##record", t, marks, "plot.record"):
           s.goto.open = true
-        tip("Record " & $(current + 1) & " of " & $count &
+        tip("Record " & $(rec.current + 1) & " of " & $rec.count &
           " in the file: click to go to another (Ctrl+G)")
         igSameLine(0, 2)
-        igBeginDisabled(current >= count - 1)
+        igBeginDisabled(rec.current >= rec.count - 1)
         if button(IconRecordNext & "##nextrecord", t, marks, "plot.next record"):
-          res.commands.add Command(kind: ckGather, panel: p.id, gather: current + 1)
+          res.commands.add Command(kind: ckGather, panel: p.id, gather: rec.current + 1)
         igEndDisabled()
         tipAlways("Next record (Page Down; End: the last)")
     of sgZoom:

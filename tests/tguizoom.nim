@@ -312,7 +312,8 @@ proc runMain() =
 
     # The scale boxes: what they show, then a value typed into each.
     step("boxesShowTheScale", noop, proc (f: FrameInfo): bool =
-      let (tr, tm) = f.tracePanel.scaleTexts
+      let texts = f.tracePanel.scaleTexts
+      let (tr, tm) = (texts.traceText, texts.timeText)
       let v = f.panel.view
       let wantTr = significant(traceScale(v, DefaultDpi, ScaleUnits()), 4)
       let wantTm = significant(timeScale(v, DefaultDpi, ScaleUnits()), 4)

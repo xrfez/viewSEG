@@ -274,7 +274,7 @@ func textureLimit*(tp: TracePanelUi): int {.inline.} = tp.renderer.maxSize
 func sortShown*(tp: TracePanelUi): string {.inline.} = tp.stripUi.sortShown
   ## The sort drop-down's label, as drawn last (for tests).
 
-func scaleTexts*(tp: TracePanelUi): (string, string) {.inline.} = tp.stripUi.scaleTexts
+func scaleTexts*(tp: TracePanelUi): ScaleTexts {.inline.} = tp.stripUi.scaleTexts
   ## What the trace and time scale boxes hold (for tests).
 
 proc sync(tp: var TracePanelUi; tiles: openArray[Tile]; base: int; sel: Selection;
@@ -972,7 +972,7 @@ proc handleMouse(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot
       tp.drag = Drag()
 
 proc handleKeys(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot: Rect;
-    m: Turn; lim: ViewLimits; hovered: bool; p: Panel; selected: bool; record: (int, int);
+    m: Turn; lim: ViewLimits; hovered: bool; p: Panel; selected: bool; record: GatherPlace;
     sweep: bool; remember: var bool; res: var PanelOutput) =
   ## The plot's keys, while its window has the focus (docs/plot-window.md),
   ## in the screen's directions on a plot turned `m`.
@@ -1039,7 +1039,7 @@ proc handleKeys(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot:
       res.commands.add Command(kind: ckStepTrace, spectrumOf: p.id,
         stepBy: (if alongTraces > 0: 1 else: -1))
   # Records: Page Down / Up, Home / End, Ctrl+G.
-  let (current, count) = if p.caps.stepsRecords: record else: (0, 0)
+  let (current, count) = if p.caps.stepsRecords: (record.current, record.count) else: (0, 0)
   var to = current
   if held(ImGui_Key_PageDown.cint): to = current + 1
   if held(ImGui_Key_PageUp.cint): to = current - 1
