@@ -2,7 +2,7 @@
 ## A file replaces all codes of each station it names. The caller owns the
 ## transaction so the file, points and derived data can be committed together.
 
-import std/[assertions, options, strutils]
+import std/[assertions, math, options, strutils]
 import ../store/db
 
 type
@@ -65,6 +65,17 @@ proc bindReal(st: Statement; i: int; v: Option[float64]; field: string) =
 proc readReal(st: Statement; i: int): Option[float64] =
   if st.columnIsNull(i): none(float64) else: some(st.columnFloat(i))
 
+func numberText(v: Option[float64]): string =
+  ## A held coordinate as Messages writes a number: blank for none, no fraction when whole.
+  if v.isNone: ""
+  elif v.get == trunc(v.get) and abs(v.get) < 1e15: $int64(v.get)
+  else: $v.get
+
+proc positionText(st: Statement; first: int): string =
+  ## The easting, northing and elevation in columns `first` onwards, with their names.
+  "(easting: " & st.readReal(first).numberText & ", northing: " &
+    st.readReal(first + 1).numberText & ", elevation: " & st.readReal(first + 2).numberText & ")"
+
 type SurveyPointMerge* = object                ## Record totals for one point kind in an import.
   added*, updated*, repeated*, conflicts*: int ## Distinct keys added or updated and repeats.
   example*: string                             ## One conflicting repeat, if the file had one.
@@ -118,7 +129,7 @@ proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
   report.added = written - report.updated
   report.repeated = points.len - written
   if report.repeated > 0:
-    let conflicts = db.prepare("SELECT s.line_key,s.point_key,s.n,t.n," &
+    let conflicts = db.prepare("SELECT s.line_name,s.point_name,s.n,t.n," &
       "s.easting,s.northing,s.elevation,t.easting,t.northing,t.elevation" &
       " FROM temp.survey_stage s JOIN " & table &
       " t USING(line_key,point_key,idx,code) WHERE s.easting IS NOT t.easting OR" &
@@ -126,13 +137,10 @@ proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;
     while conflicts.step():
       inc report.conflicts
       if report.example.len == 0:
-        let kept = (easting: conflicts.readReal(7), northing: conflicts.readReal(8),
-          elevation: conflicts.readReal(9))
-        let skipped = (easting: conflicts.readReal(4), northing: conflicts.readReal(5),
-          elevation: conflicts.readReal(6))
         report.example = "station " & conflicts.columnText(0) & "/" & conflicts.columnText(1) &
           " has conflicting positions in station rows " & $conflicts.columnInt(3) & " and " &
-          $conflicts.columnInt(2) & ", kept " & $kept & ", skipped " & $skipped
+          $conflicts.columnInt(2) & ", kept " & conflicts.positionText(7) & ", skipped " &
+          conflicts.positionText(4)
   db.exec "DROP TABLE temp.survey_stage"
 
 proc mergeSurveyPoints*(db: Database; kind: SurveyPointKind; file: int64;

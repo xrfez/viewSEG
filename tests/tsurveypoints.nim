@@ -8,6 +8,8 @@
 ## the page. Clearing receivers alone left the source. Without dropping a staging
 ## table left by a merge that raised, the next merge in that transaction failed.
 ## Removing stale codes of every file, this one's too, lost a.r's own points.
+## The conflict example printed Nim's text of the positions ("some(40.0)", "none(float64)")
+## and the station's keys, not the line and point as read.
 
 ## Importing through the survey command used to strip point codes in survey.bin,
 ## omit header-only files, hide held sources, and leave X provenance behind.
@@ -24,9 +26,9 @@ import viewSEG/core/records/[schema, surveypoints]
 import viewSEG/core/store/db
 
 proc point(line, point, easting: float64; n: int; lineName = "1001";
-    code = ""; idx = 1): SurveyPoint =
+    code = ""; idx = 1; pointName = ""): SurveyPoint =
   SurveyPoint(line: some(line), point: some(point), easting: some(easting),
-    n: n, lineName: lineName, code: code, idx: idx)
+    n: n, lineName: lineName, pointName: pointName, code: code, idx: idx)
 
 proc addFile(db: Database; name: string): int64 =
   let ins = db.prepare("INSERT INTO survey_file(state,kind,contents,name,path," &
@@ -208,12 +210,17 @@ proc main*() =
     doAssert db.mergeSurveyPoints(spSource, a, [point(1001, 2001, 30, 1)]) == 0
   doAssert db.surveyPointPage(spReceiver, 10).len == 4, "a code or index in a.r was lost"
 
-  var conflicts: int
+  var merged = SurveyPointMerge()
   db.transaction:
     b = db.addFile("b.r")
-    conflicts = db.mergeSurveyPoints(spReceiver, b, [point(1001, 2001, 40, 1, code = "G2"),
-      point(1001, 2003, 60, 2, lineName = "1001.0"), point(1001, 2001, 50, 3, code = "G2"),
-      point(1001, 2001, 40, 4, code = "G2")])
+    db.mergeSurveyPoints(spReceiver, b, [point(1001, 2001, 40, 1, code = "G2"),
+      point(1001, 2003, 60, 2, lineName = "1001.0"),
+      point(1001, 2001, 50.25, 3, code = "G2", lineName = "1001.00", pointName = "2001.0"),
+      point(1001, 2001, 40, 4, code = "G2")], merged)
+  let conflicts = merged.conflicts
+  doAssert merged.example == "station 1001.00/2001.0 has conflicting positions in station " &
+    "rows 1 and 3, kept (easting: 40, northing: , elevation: ), skipped (easting: 50.25, " &
+    "northing: , elevation: )", merged.example
   let rows = db.surveyPointPage(spReceiver, 10)
   let first = point(1001, 2001, 40, 1, code = "G2")
   doAssert rows.len == 4, "merge lost a station or kept a stale code"
