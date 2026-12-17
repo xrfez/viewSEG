@@ -39,7 +39,8 @@
 ## - Drift (check d): a destination that mentions a type must reach, through
 ##   top-level `import` or `export` (lists, `lib/[a, b]` groups, any number of statements,
 ##   re-exports), every module that defines `==`, `<`, `<=`, `$`, `cmp` or `hash`
-##   for it. Operators in any branch of a module-level `when` count. Named
+##   for it. Operators in any branch of a module-level `when` count, and an
+##   `import` under a `when` reaches the operators under that same condition. Named
 ##   types anywhere in the operator's parameters count, with
 ##   operands of `typeof(...)` and `type(...)` skipped. `except` removes the
 ##   named operator from what a statement reaches. A split's destinations
@@ -219,7 +220,10 @@ proc feedLine(c: var Cursor, line: string) =
 const eqPrev = {'=', '<', '>', '!', '+', '-', '*', '/', '~', '&', '|', '%', '@', '$', '^', ':'}
 
 proc findBodyDelimiter(text: string; delimiter: char): int =
-  # Find the body delimiter outside grouping, strings and comments.
+  ## The index of the first `delimiter` outside grouping, strings and comments,
+  ## or -1. For `:` that is the first match at depth 0. Any other delimiter
+  ## matches only where it is not part of an operator (`==`, `<=`, ...), so `=`
+  ## finds the body `=` of a routine.
   result = -1
   var c: Cursor
   var paren, bracket, brace = 0
@@ -1421,57 +1425,158 @@ proc narrow(a, b: HashSet[string]): HashSet[string] =
     if name in b:
       result.incl name
 
-proc reachedModules(newRel, newText: string, known: HashSet[string],
-    exportOf: Table[string, seq[Edge]]): Table[string, HashSet[string]] =
-  ## Every module whose names `newText` sees. The value holds the names that
-  ## every path to the module keeps out (`import m except op`); empty means all.
-  result = initTable[string, HashSet[string]]()
-  let own = moduleId(newRel)
-  if own in known:
-    result[own] = initHashSet[string]()
-  var stack: seq[(string, HashSet[string])] = @[]
-  for kind in ["import", "export"]:
-    for spec in specsOf(kind, newText):
-      let id = resolveSpec(newRel, spec.name, known)
-      if id.len > 0:
-        stack.add (id, spec.blocked.toHashSet)
-  while stack.len > 0:
-    let (cur, blocked) = stack.pop
-    let before = result.getOrDefault(cur)
-    let now = if cur in result: narrow(before, blocked) else: blocked
-    if cur notin result or now.len < before.len:
-      result[cur] = now
-      for edge in exportOf.getOrDefault(cur):
-        stack.add (edge.id, now + edge.blocked.toHashSet)
+# The chain of a branch under `elif` or `else`: no operator is reached under it.
+const unknownChain = "?"
 
-type SrcMod = object
-  rel: string
-  exports: seq[Spec]
-  ops: seq[tuple[op, typeName: string]]
+type
+  Reach = object
+    ## One module a destination's imports reach. `chain` is "" for an
+    ## unconditional import, else the `when` conditions the import sits under.
+    id: string
+    chain: string
+    blocked: HashSet[string] ## normalised names that every path keeps out
+
+  Branch = object
+    ## The lines of one `when`, `elif` or `else` branch, nested ones included.
+    chain: string ## the conditions the branch runs under, joined with newlines
+    body: string  ## its lines, with the indentation of its header removed
 
 proc conditionalBody(text: string): string =
-  # A branch body can be indexed at column 0 after removing its indentation.
+  # The branch's lines: a body on the header line, then the lines below it.
+  # Lines below the header lose their indentation.
   result = ""
   let colon = findBodyDelimiter(text, ':')
+  if colon < 0:
+    return
   let newline = text.find('\n', colon + 1)
-  if colon >= 0 and newline >= 0:
-    let body = text.substr(newline + 1)
-    var scan: Cursor
-    for line in body.splitLines:
-      let indent = indentOf(line)
-      if not scan.inside and indent < line.len and line[indent] != '#':
-        return body.unindent(indent)
-      scan.feedLine(line)
+  let head = (if newline < 0: text.substr(colon + 1)
+    else: text.substr(colon + 1, newline - 1)).strip
+  let below = if newline < 0: "" else: text.substr(newline + 1)
+  if head.len > 0 and head[0] != '#':
+    return head & "\n" & below
+  var scan: Cursor
+  for line in below.splitLines:
+    let indent = indentOf(line)
+    if not scan.inside and indent < line.len and line[indent] != '#':
+      return below.unindent(indent)
+    scan.feedLine(line)
 
-proc collectOperatorItems(text: string; operators: var seq[Item]) =
+proc whenKey(text: string): string =
+  ## The condition of a `when` item: its header from after `when` to the colon,
+  ## with the whitespace removed. `unknownChain` when no header is found.
+  result = ""
+  let colon = findBodyDelimiter(text, ':')
+  var header = ""
+  var inHeader = false
+  if colon >= 0:
+    for line in text.substr(0, colon - 1).splitLines:
+      if not inHeader and line.strip.startsWith("when"):
+        inHeader = true
+        header.add line.strip.substr(4)
+      elif inHeader:
+        header.add "\n" & line
+  if not inHeader:
+    return unknownChain
+  for ch in header:
+    if ch notin Whitespace:
+      result.add ch
+
+proc joinChain(chain, key: string): string =
+  ## The conditions of a branch with condition `key` nested in a branch of `chain`.
+  if chain == unknownChain or key == unknownChain:
+    unknownChain
+  elif chain.len == 0:
+    key
+  else:
+    chain & "\n" & key
+
+proc branchesOf(text, chain: string): seq[Branch] =
+  ## Every `when`, `elif` and `else` branch of `text`, nested ones included. An
+  ## `elif` or `else` after another statement (an `if`) is not a branch.
+  result = @[]
   var inWhen = false
   for it in splitItems(text):
     if it.kind notin ["elif", "else"]:
       inWhen = it.kind == "when"
-    if inWhen:
-      collectOperatorItems(conditionalBody(it.text), operators)
-    elif it.kind in routineKinds and normIdent(it.name) in driftOps:
-      operators.add it
+    if not inWhen:
+      continue
+    let key = if it.kind == "when": whenKey(it.text) else: unknownChain
+    let branchChain = joinChain(chain, key)
+    let body = conditionalBody(it.text)
+    result.add Branch(chain: branchChain, body: body)
+    result.add branchesOf(body, branchChain)
+
+proc importSpecs(text: string): seq[tuple[spec: Spec, chain: string]] =
+  ## The `import` statements of `text`: unconditional ones with chain "", and
+  ## those under a `when` with that `when`'s chain. `elif` and `else` imports
+  ## are left out, since no operator is reached under them.
+  result = @[]
+  for spec in specsOf("import", text):
+    result.add (spec, "")
+  for br in branchesOf(text, ""):
+    if br.chain != unknownChain:
+      for spec in specsOf("import", br.body):
+        result.add (spec, br.chain)
+
+proc reachesOp(reached: seq[Reach], id, chain, op: string): bool =
+  ## True when some import reaches operator `op` of module `id`: an unconditional
+  ## import does, and an import under a `when` does when the operator's own
+  ## chain is that chain or sits under it.
+  for r in reached:
+    if r.id != id or normIdent(op) in r.blocked:
+      continue
+    if r.chain.len == 0 or chain == r.chain or chain.startsWith(r.chain & "\n"):
+      return true
+  false
+
+proc reachedModules(newRel, newText: string, known: HashSet[string],
+    exportOf: Table[string, seq[Edge]]): seq[Reach] =
+  ## Every module whose names `newText` sees, once for each chain it is reached
+  ## under. `blocked` holds the names that every path to the module keeps out
+  ## (`import m except op`); empty means all.
+  var seen: Table[string, Reach]
+  let own = moduleId(newRel)
+  if own in known:
+    seen[own & "\x01"] = Reach(id: own)
+  var stack: seq[Reach] = @[]
+  for (spec, chain) in importSpecs(newText):
+    let id = resolveSpec(newRel, spec.name, known)
+    if id.len > 0:
+      stack.add Reach(id: id, chain: chain, blocked: spec.blocked.toHashSet)
+  for spec in specsOf("export", newText):
+    let id = resolveSpec(newRel, spec.name, known)
+    if id.len > 0:
+      stack.add Reach(id: id, blocked: spec.blocked.toHashSet)
+  while stack.len > 0:
+    let cur = stack.pop
+    let key = cur.id & "\x01" & cur.chain
+    var now = cur.blocked
+    if key in seen:
+      now = narrow(seen[key].blocked, cur.blocked)
+    if key notin seen or now.len < seen[key].blocked.len:
+      seen[key] = Reach(id: cur.id, chain: cur.chain, blocked: now)
+      for edge in exportOf.getOrDefault(cur.id):
+        stack.add Reach(id: edge.id, chain: cur.chain,
+          blocked: now + edge.blocked.toHashSet)
+  for r in seen.values:
+    result.add r
+
+type SrcMod = object
+  rel: string
+  exports: seq[Spec]
+  ops: seq[tuple[op, typeName, chain: string]]
+
+proc operatorItems(text: string): seq[tuple[item: Item, chain: string]] =
+  ## The routines of `text` that define one of `driftOps`, each with the `when`
+  ## chain it sits under ("" outside any `when`).
+  result = @[]
+  for it in splitItems(text):
+    if it.kind in routineKinds and normIdent(it.name) in driftOps:
+      result.add (it, "")
+  for br in branchesOf(text, ""):
+    for it in splitItems(br.body):
+      if it.kind in routineKinds and normIdent(it.name) in driftOps:
+        result.add (it, br.chain)
 
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
     added: seq[Added]) =
@@ -1488,12 +1593,10 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
     known.incl moduleId(rel)
     let text = readNim(repo, headRev, root, rel)
     let exports = specsOf("export", text)
-    var operators: seq[Item] = @[]
-    collectOperatorItems(text, operators)
-    var ops: seq[tuple[op, typeName: string]] = @[]
-    for it in operators:
+    var ops: seq[tuple[op, typeName, chain: string]] = @[]
+    for (it, chain) in operatorItems(text):
       for ty in paramTypes(it.text):
-        ops.add (it.name, ty)
+        ops.add (it.name, ty, chain)
     mods.add SrcMod(rel: rel, exports: exports, ops: ops)
   var exportOf: Table[string, seq[Edge]]
   for m in mods:
@@ -1524,13 +1627,14 @@ proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: 
           continue
         if not mentionsType(moved[pair.newPath], op.typeName):
           continue
-        if id in reached and normIdent(op.op) notin reached[id]:
+        if reachesOp(reached, id, op.chain, op.op):
           continue
         let key = pair.newPath & "\0" & normIdent(op.typeName) & "\0" & id
         if key in reported:
           continue
         reported.incl key
-        let how = if id in reached: ", which it imports except " & op.op
+        let how = if reached.anyIt(it.id == id and it.chain.len == 0):
+            ", which it imports except " & op.op
           else: ", which it does not import"
         report.drift.add "drift: " & pair.newPath & " mentions " & op.typeName &
           ", whose " & op.op & " is defined in " & m.rel & how

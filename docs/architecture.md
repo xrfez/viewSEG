@@ -345,8 +345,9 @@ type in its parameter list, such as `ref Unit` or a type used in the second para
 The checker skips the operands of `typeof(...)` and `type(...)` in that list.
 
 A file reaches a module through top-level `import` or `export` statements, including comma lists,
-`lib/[a, b]` groups and re-exports. The checker ignores imports and exports inside
-`when` blocks, strings and comments. `from m import x` does not reach the module,
+`lib/[a, b]` groups and re-exports. An `import` inside a `when` reaches only the operators under
+that same `when` condition, and the checker ignores exports inside `when` blocks, strings and
+comments. `from m import x` does not reach the module,
 and `import m except ==` leaves out the named operator. A split is checked the same way: a
 destination that mentions a type must reach the module that defines its operator, even
 when that module is another destination.

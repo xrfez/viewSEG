@@ -830,6 +830,49 @@ proc `==`*(a, b: Unit): bool = true
           failures.add label & " " & kind & ": expected drift and exit 1, got exit " & $code
     doAssert failures.len == 0, failures.join("\n")
 
+  block drift_header_line_body_is_read:
+    # Breaks if the text after a `when` header's colon is ignored: the proc on
+    # that line is then never read, so b.nim (which does not import a) has no drift.
+    let a = "type Unit = object\nwhen defined(x): proc `==`*(a, b: Unit): bool = true\n"
+    let b = "proc alpha(u: Unit) = discard u == u\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let repo = filesRepo({"one.nim": a & b}, {"one.nim": "", "a.nim": a, "b.nim": b})
+    let got = checkMove(repo, "HEAD", "", splitMap, repo)
+    doAssert got.drift.len == 1, "expected one drift, got: " & got.drift.join("\n")
+    doAssert "whose == is defined in a.nim" in got.drift[0], got.drift[0]
+
+  block drift_conditional_import_reaches_same_condition:
+    # Breaks if an import under a `when` is never counted (the old behaviour): the
+    # first two rows would drift. The other rows pin what must still drift.
+    let a = "type Unit = object\nwhen defined(x):\n  proc `==`*(a, b: Unit): bool = true\n"
+    let uses = "proc alpha(u: Unit) = discard u == u\n"
+    let splitMap = "file one.nim -> a.nim\nfile one.nim -> b.nim\n"
+    let plainA = "type Unit = object\nproc `==`*(a, b: Unit): bool = true\n"
+    let elifA = "type Unit = object\nwhen defined(y):\n  discard\nelif defined(x):\n" &
+      "  proc `==`*(a, b: Unit): bool = true\n"
+    let elifNestedA = "type Unit = object\nwhen defined(y):\n  discard\nelif defined(x):\n" &
+      "  when defined(z):\n    proc `==`*(a, b: Unit): bool = true\n"
+    var failures: seq[string] = @[]
+    for (label, defs, head, drifts) in [
+        ("same condition", a, "when defined(x):\n  import a\n", false),
+        ("same condition on the header line", a, "when defined(x): import a\n", false),
+        ("other condition", a, "when defined(y):\n  import a\n", true),
+        ("except the operator", a, "when defined(x):\n  import a except ==\n", true),
+        ("elif branch", a, "when defined(y):\n  discard\nelif defined(x):\n  import a\n", true),
+        ("same elif condition", elifA, "when defined(y):\n  discard\nelif defined(x):\n  import a\n",
+          true),
+        ("nested when under an elif", elifNestedA,
+          "when defined(y):\n  discard\nelif defined(x):\n  when defined(z):\n    import a\n",
+          true),
+        ("comment after the colon", a, "when defined(x): # note\n  import a\n", false),
+        ("operator not under a when", plainA, "when defined(x):\n  import a\n", true)]:
+      let repo = filesRepo({"one.nim": defs & uses},
+        {"one.nim": "", "a.nim": defs, "b.nim": head & uses})
+      let got = checkMove(repo, "HEAD", "", splitMap, repo)
+      if (got.drift.len > 0) != drifts:
+        failures.add label & ": drift " & $got.drift.len & ": " & got.drift.join("; ")
+    doAssert failures.len == 0, failures.join("\n")
+
   block drift_finds_when_operators:
     let a = """
 type Unit = object
