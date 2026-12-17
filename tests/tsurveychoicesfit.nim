@@ -2,6 +2,7 @@
 ## With the fit refusal removed, a read under stale columns published an unplaced station.
 ## Without the coordinate and relation field predicates, incomplete records could open Import.
 ## Reporting binary lines separately gave two messages for the refused forced read.
+## With the unread records still staged, an Update blanked a held station's northing.
 
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -155,5 +156,26 @@ proc main*() =
       st.importFiles(@[JoinFile(path: headerOnly)])
       st.finished(serial)
       doAssert st.joinReport.outcome == joMapOnly, "a standard header-only file was refused"
+
+    block unfit_record_keeps_position:
+      # An Update whose line for a held station lacks the northing: the station keeps its
+      # position and the sentence counts the line as unread.
+      let positioned = "SELECT count(*) FROM preplot_receiver WHERE point=1 AND " &
+        "northing IS NOT NULL"
+      readDb(st.recordsFile, proc(db: Database) =
+        let q = db.prepare(positioned)
+        doAssert q.step() and q.columnInt(0) == 1, "the fixture station holds no position")
+      writeFile(original, Header21 & station(1, shifted = true, hasNorthing = false) &
+        station(2, shifted = true))
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      serial = st.joinReport.serial
+      let logStart = st.log.nextSerial
+      st.importFiles(@[JoinFile(path: original, choices: some(picked))])
+      st.finished(serial)
+      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread lines" in it.text),
+        "the line without a northing was not counted as unread"
+      readDb(st.recordsFile, proc(db: Database) =
+        let q = db.prepare(positioned)
+        doAssert q.step() and q.columnInt(0) == 1, "an unread line blanked a held position")
 
 when isMainModule: main()

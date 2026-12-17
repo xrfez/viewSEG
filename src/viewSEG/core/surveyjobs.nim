@@ -30,7 +30,7 @@
 ## that cannot be read, a named pipe, are refused with a message. A direct
 ## import can still match the other files. Everything else is read as far as it goes.
 
-import std/[cpuinfo, locks, options, os, strutils, tables, times]
+import std/[cpuinfo, locks, options, os, sequtils, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
 import app/surveyrequest
@@ -938,13 +938,14 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       parsed.draft.headers.add part.headers
       parsed.unread += part.others.len
       if selected:
-        var fits = 0
-        for q in part.points:
-          fits += ord(not (q.easting.isNaN or q.northing.isNaN))
-        for r in part.relations:
-          fits += ord(relationFits(r, part.revision))
-        fitting += fits
-        parsed.unread += part.points.len + part.relations.len - fits
+        # A record that does not fit the chosen columns is unread: it is not staged, so a
+        # held station keeps its position.
+        let before = part.points.len + part.relations.len
+        part.points.keepIf(proc (q: SpsPoint): bool = not (q.easting.isNaN or q.northing.isNaN))
+        let revision = part.revision
+        part.relations.keepIf(proc (r: SpsRelation): bool = relationFits(r, revision))
+        fitting += part.points.len + part.relations.len
+        parsed.unread += before - part.points.len - part.relations.len
       for q in part.points:
         inc ordinal
         let role = if q.kind == pkReceiver: spReceiver else: spSource
