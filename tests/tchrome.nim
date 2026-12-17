@@ -28,7 +28,8 @@
 ## tray's windows still searched for in the handler, "the signal handler's
 ## cleanup calls findWindowEx"; with
 ## `guardUnhandled` not
-## installing its hook, "the cleanup did not run for a worker's Defect".
+## installing its hook, "the cleanup did not run for a worker's Defect"; with the
+## limit in `noteOpened` removed, "1000 windows noted: 1000".
 ##
 ## Seen to fail under -d:addressSanitizer: with the fatal signal block run there, "UNKNOWN SIGNAL
 ## ... pc 0x000000000000" in the child.
@@ -185,6 +186,15 @@ proc main*() =
       doAssert framesNote(UnknownVersion).contains("unknown")
       doAssert framesNote(WindowsVersion(build: 22631)).contains("Windows 11")
       doAssert framesNote(WindowsVersion(build: 19045)).contains("Windows 10")
+
+  block openedWindowsAreBounded:
+    # every menu or tooltip that spills out is a window: the list is for the tests only
+    opened.setLen(0)
+    for i in 0 ..< 1000:
+      noteOpened OpenedWindow(viewportId: uint32(i + 1))
+    doAssert opened.len == MaxOpened, "1000 windows noted: " & $opened.len
+    doAssert opened[0].viewportId == 1, "the first window was dropped"
+    opened.setLen(0)
 
   block fatalSignalCleanup:
     # Not under AddressSanitizer: `-d:noSignalHandler` leaves no Nim handler, and the

@@ -31,6 +31,9 @@ func lookOf*(t: Theme): ChromeLook =
     inactiveText: chromeRgb(t.roles[rlTextDim]),
     inactiveBorder: chromeRgb(mix(t.roles[rlBorder], t.roles[rlBar], 0.5)))
 
+const MaxOpened* = 256
+  ## windows `opened` keeps: a long session makes menus and tooltips without end
+
 type OpenedWindow* = object
   ## A viewport window as it was created (tests).
   viewportId*: ImGuiID ## ID for looking up the live viewport without keeping its pointer
@@ -46,7 +49,8 @@ var
   backendCreate: proc (vp: ptr ImGuiViewport) {.cdecl.}
   backendFocus: proc (vp: ptr ImGuiViewport): bool {.cdecl.}
   dressed*: int              ## windows given a look since the start (tests)
-  opened*: seq[OpenedWindow] ## every window the backend opened for a viewport (tests)
+  opened*: seq[OpenedWindow] ## the first `MaxOpened` windows the backend opened since a
+                             ## test last cleared it (tests)
   mainFocusLost*: int        ## focus-lost events seen on the main window (tests)
 
 proc hwndOf(window: ptr SDL_Window): pointer =
@@ -74,6 +78,11 @@ proc dress(window: ptr SDL_Window; kind: FrameKind; redraw: bool) =
   if kind == fkFramed:
     discard setWindowIcons(hwnd)
 
+proc noteOpened*(w: OpenedWindow) =
+  ## Adds `w` to `opened` unless it already holds `MaxOpened` windows: only the tests
+  ## read it, and the program makes a window for every menu and tooltip that spills out.
+  if opened.len < MaxOpened: opened.add w
+
 proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
   ## A menu, popup or tooltip that spills out of its parent becomes a window of
   ## its own. Dear ImGui marks these `NoFocusOnAppearing` and `NoFocusOnClick`, but the
@@ -88,7 +97,7 @@ proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
   if window != nil and (vp.Flags and noFocus) == noFocus:
     discard SDL_SetWindowFocusable(window, false)
   if window != nil:
-    opened.add OpenedWindow(viewportId: vp.ID, viewportFlags: vp.Flags,
+    noteOpened OpenedWindow(viewportId: vp.ID, viewportFlags: vp.Flags,
       sdlFlags: uint64(SDL_GetWindowFlags(window)), parent: SDL_GetWindowParent(window) != nil)
 
 proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
