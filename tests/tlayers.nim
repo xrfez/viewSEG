@@ -30,6 +30,8 @@
 ## through the last indented line. Adding ten lines to drawUi, skipping the 60th line
 ## and accepting a different list each failed the check. Listing `run` at 323 after it
 ## measured 313 failed the check.
+## Seen to fail: a column-zero line in a multiline string ended its routine early;
+## routines nested in a top-level block or template body were omitted.
 
 import std/[algorithm, assertions, macros, os, sequtils, strutils]
 
@@ -176,21 +178,88 @@ const
 
 type Routine = (string, string, int)
 
-proc measure(stmts: NimNode; file: string; lines: seq[string];
+proc indentMultilineStrings(text: string): string {.compileTime.} =
+  ## Keep column-zero string content from looking like a routine boundary to parseStmt.
+  var inTriple = false
+  var tripleIndent = 0
+  for raw in text.splitLines:
+    var line = raw
+    if inTriple and line.indentation < tripleIndent:
+      line = " ".repeat(tripleIndent - line.indentation) & line
+    result.add line & "\n"
+    var i = 0
+    while i < line.len:
+      if inTriple:
+        if i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+          inTriple = false
+          i += 3
+        else:
+          inc i
+      elif line[i] == '#':
+        break
+      elif i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+        inTriple = true
+        tripleIndent = line.indentation
+        i += 3
+      elif line[i] == '"':
+        inc i
+        while i < line.len and line[i] != '"':
+          if line[i] == '\\': inc i
+          inc i
+        if i < line.len: inc i
+      else:
+        inc i
+
+proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
+  var inTriple = false
+  for line in text.splitLines:
+    var inLine = inTriple
+    var i = 0
+    while i < line.len:
+      if inTriple:
+        inLine = true
+        if i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+          inTriple = false
+          i += 3
+        else:
+          inc i
+      elif line[i] == '#':
+        break
+      elif i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+        inTriple = true
+        inLine = true
+        i += 3
+      elif line[i] == '"':
+        inc i
+        while i < line.len and line[i] != '"':
+          if line[i] == '\\': inc i
+          inc i
+        if i < line.len: inc i
+      else:
+        inc i
+    result.add inLine
+
+proc measure(stmts: NimNode; file: string; lines: seq[string]; stringLines: seq[bool];
     found: var seq[Routine]) {.compileTime.} =
   # Visit both sides of platform switches. Local routines count towards their parent.
   for stmt in stmts:
     case stmt.kind
     of nnkWhenStmt:
       for branch in stmt:
-        measure(branch[^1], file, lines, found)
+        measure(branch[^1], file, lines, stringLines, found)
+    of nnkBlockStmt:
+      measure(stmt[^1], file, lines, stringLines, found)
     of nnkProcDef, nnkFuncDef, nnkTemplateDef, nnkIteratorDef, nnkMethodDef,
         nnkConverterDef, nnkMacroDef:
+      if stmt.kind == nnkTemplateDef:
+        measure(stmt[^1], file, lines, stringLines, found)
       let start = stmt.lineInfoObj
       var last = start.line
       for i in start.line..<lines.len:
         let line = lines[i]
-        if not line.isEmptyOrWhitespace:
+        if stringLines[i]:
+          last = i + 1
+        elif not line.isEmptyOrWhitespace:
           if line.indentation > start.column:
             last = i + 1
           elif not line.strip.startsWith('#'):
@@ -203,7 +272,8 @@ proc measure(stmts: NimNode; file: string; lines: seq[string];
 
 proc longRoutinesIn(file, text: string): seq[Routine] {.compileTime.} =
   result = @[]
-  measure(parseStmt(text), file, text.splitLines, result)
+  let lines = text.splitLines
+  measure(parseStmt(indentMultilineStrings(text)), file, lines, multilineStringLines(text), result)
 
 func lengthsMatch(found, listed: openArray[Routine]): bool =
   found.sorted == listed.sorted
@@ -225,6 +295,24 @@ proc main*() =
     doAssert not lengthsMatch(found, [("part.nim", "draw", 61)]), "accepted shrinkage"
     doAssert not lengthsMatch([], [exact]), "accepted a stale length"
     doAssert not lengthsMatch(found, [exact, exact]), "lost an overload"
+
+  block routineLengthsIncludeStringsAndModuleBlocks:
+    const
+      nestedBody = "    discard\n".repeat(59)
+      stringSample = "proc stringBlock() =\n  let text = \"\"\"\nleft edge\n  \"\"\"\n" &
+        "  discard\n".repeat(58)
+      blockSample = "block:\n  proc blockRoutine() =\n" & nestedBody
+      templateSample = "template wrapper() =\n  proc templateRoutine() =\n" & nestedBody
+      stringFound = longRoutinesIn("part.nim", stringSample)
+      blockFound = longRoutinesIn("part.nim", blockSample)
+      templateFound = longRoutinesIn("part.nim", templateSample)
+    doAssert stringFound == @[("part.nim", "stringBlock", 62)],
+      "stopped a routine inside a column-zero multiline string: " & $stringFound
+    doAssert blockFound == @[ ("part.nim", "blockRoutine", 60)],
+      "missed a routine inside a module-level block: " & $blockFound
+    doAssert templateFound == @[
+      ("part.nim", "templateRoutine", 60), ("part.nim", "wrapper", 61)],
+      "missed a routine inside a top-level template body: " & $templateFound
 
   block longUiRoutines:
     const found = block:
