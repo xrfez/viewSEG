@@ -150,6 +150,9 @@ proc main*() =
       ## Text-coloured pixels in the right quarter of the all-traces item,
       ## where Dear ImGui draws a menu item's tick.
       let r = f.markOf("plot.menu.reverse all")
+      doAssert r.pos.x >= 0 and r.pos.y >= 0 and int(r.pos.x + r.size.x) <= f.width and
+        int(r.pos.y + r.size.y) <= f.height,
+        "the all-traces item lies outside the framebuffer, so its pixels cannot be read"
       for y in int(r.pos.y) ..< int(r.pos.y + r.size.y):
         for x in int(r.pos.x + r.size.x * 0.75) ..< int(r.pos.x + r.size.x):
           if distance(f.readPixel(x, y), theme.roles[rlText]) <= 60: inc result
