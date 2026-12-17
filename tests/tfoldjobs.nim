@@ -31,13 +31,13 @@
 ## key leaving the bin sizes out, "a bin size chosen again" found the first size's map
 ## for the second.
 ##
-## "pruned" holds the count at its first phase until it has seen "computing" (a count done before
-## `follow` polled again left it ready); with the hold left out, "the held count" found no job active.
+## "pruned" waits for the count to reach its hold at the first phase before checking "computing".
+## With the hold left out, the count finished and "the held count" found no job active.
 ## With the holds removed, pausing before the last poll in `follow` made "textureLimit" ready
 ## early. Pausing to let work finish before cancellation filled the sink in "cancel" and left
 ## "userCancel" with a ready map.
 
-import std/[math, os, strformat, strutils]
+import std/[assertions, math, os, strformat, strutils]
 import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning
@@ -192,9 +192,9 @@ proc main*() =
     var t: FoldTracker
     withFoldHeld:
       t.follow(st.jobs, st.survey, true, NaN, NaN)
-      # the worker is held at its first phase, so no poll of `follow` can find it done
-      sleep 300 # long enough for an ungated count of the sample to end
-      doAssert t.status == fmComputing and st.jobs.active.len == 1,
+      # Without the hold, wait for the count to finish so a slow worker still fails the check.
+      discard waitUntil(foldHoldReached() or st.jobs.active.len == 0)
+      doAssert foldHoldReached() and t.status == fmComputing and st.jobs.active.len == 1,
         "the held count: " & $t.status & ", " & $st.jobs.active.len & " active"
     doAssert waitUntil(st.jobs.active.len == 0) # nobody follows meanwhile
     for k in 0 ..< 150: # so many jobs after it that its record is forgotten
