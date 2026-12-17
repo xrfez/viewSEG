@@ -34,6 +34,14 @@
 ## (seen to fail: "the count was shown failed: the job is gone"), including when the list is
 ## cleared in the moment the count comes back, before the window has taken it.
 ##
+## The Slice the folder button is dim, its tip the reason and a press starting nothing, with no
+## source folder, an unusable record length and no shot log; enabled, with its own tip, when
+## every condition is met, and a press then starts the folder job. Seen to fail: with the
+## button's `igBeginDisabled(why.len > 0 or running)` changed to `igBeginDisabled(false)`, the
+## press on the dim button started the folder job ("a press on the dim button started the
+## folder job"). Not covered: a cut running (the file the cut needs is closed there) and a
+## correlation that is not possible (the tick is not drawn without a shown file).
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -43,6 +51,7 @@ import viewSEG/core/[cutfolderjobs, geometry, outputbinary, outputtext, referenc
   state, threads, windowbook]
 import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
 import viewSEG/view/[cutwords, outputwords]
+import imguin/cimgui
 
 import utils/[faultyfs, fixtures, waiting]
 
@@ -89,6 +98,48 @@ proc click(f: FrameInfo; at: Vec2) =
 
 proc hasMark(f: FrameInfo; name: string): bool =
   f.markOf(name).size.x > 0
+
+type
+  # aim: moving to the target; downQueued, upQueued: that half is sent; released: seen.
+  PressPhase = enum
+    aim, downQueued, upQueued, released
+  Press = object
+    phase: PressPhase
+    at: Vec2
+
+proc pointerFb(): Vec2 =
+  let m = igGetMousePos()
+  let s = igGetIO_Nil().DisplayFramebufferScale
+  let o = igGetMainViewport().Pos
+  vec2((m.x - o.x) * s.x, (m.y - o.y) * s.y)
+
+proc mouseDown(): bool = igIsMouseDown_Nil(ImGui_MouseButton_Left.cint)
+
+proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
+  ## One observed press: true once the release has been seen. Presses only when this
+  ## frame's pointer is inside `live`, and releases only once that press has been seen.
+  if p.phase == aim:
+    if live.size.x > 0 and live.contains(pointerFb()):
+      f.pressMouse(p.at, true)
+      p.phase = downQueued
+    elif live.size.x > 0:
+      f.moveMouse(p.at)
+  elif p.phase == downQueued and mouseDown():
+    f.pressMouse(p.at, false)
+    p.phase = upQueued
+  elif p.phase == upQueued and not mouseDown():
+    p.phase = released
+  result = p.phase == released
+
+proc tipIs(text: string): bool =
+  ## The tooltip drawn now is `text` on one line: its window is as wide as the text and
+  ## the window's padding.
+  for i in 0 .. 3:
+    let w = igFindWindowByName(("##Tooltip_0" & $i).cstring)
+    if w != nil and w.Active and (w.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
+      let want = igCalcTextSize(text.cstring, nil, false, -1).x +
+        2 * igGetStyle().WindowPadding.x
+      return abs(w.Size.x - want) < 1.5
 
 block the_first_open_takes_the_remembered_length:
   # A new session: the settings hold the length the last session left, and the window
@@ -609,6 +660,56 @@ proc main*() =
       proc (f: FrameInfo): bool = f.core.sessions.len == 0)
     step("the log again (making the project closed it)", logOnly, proc (f: FrameInfo): bool =
       f.core.shotTableListed and f.core.jobs.active.len == 0)
+    # The Slice the folder button: dim for each reason its tip gives, and a press then starts
+    # nothing; enabled with every condition met, and a press starts the folder job.
+    var press = Press(phase: aim)
+    var calm = 0
+    var outcomeBefore: seq[string] = @[]
+    proc inView(f: FrameInfo; mark: string): bool =
+      const TopMargin = 40
+      const BottomMargin = 8
+      let w = f.markOf("cut")
+      let r = f.markOf(mark)
+      let c = r.centre
+      let outOfView = c.y < w.pos.y + TopMargin or
+        c.y > w.pos.y + w.size.y - BottomMargin
+      if outOfView:
+        f.moveMouse(w.centre)
+        f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - BottomMargin: -3 else: 3)
+        return false
+      true
+    proc pressStep(name, mark: string; effect: proc (f: FrameInfo): bool) =
+      step(name & ": in view", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = f.inView(mark))
+      step(name, proc (f: FrameInfo) = press = Press(phase: aim),
+        proc (f: FrameInfo): bool =
+        let live = f.markOf(mark)
+        if press.phase == aim and live.size.x > 0: press.at = live.centre
+        f.pressRelease(live, press) and effect(f))
+    proc dimmed(label, reason: string; setup: proc (f: FrameInfo);
+        ready: proc (f: FrameInfo): bool) =
+      step(label, setup, ready)
+      step(label & ": the button is in view", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = f.inView("cut.runFolder"))
+      step(label & ": the tip is the reason",
+        proc (f: FrameInfo) = f.moveMouse(f.markOf("cut.runFolder").centre),
+        proc (f: FrameInfo): bool = tipIs(reason))
+      step(label & ": a press starts nothing", proc (f: FrameInfo) =
+        press = Press(phase: aim)
+        calm = 0
+        outcomeBefore = f.markNames("cut.folderOutcome "),
+        proc (f: FrameInfo): bool =
+        let live = f.markOf("cut.runFolder")
+        if press.phase == aim and live.size.x > 0: press.at = live.centre
+        if f.pressRelease(live, press):
+          inc calm
+          doAssert not f.core.cutRunning and not f.hasMark("cut.folderRunning") and
+            f.markNames("cut.folderOutcome ") == outcomeBefore,
+            label & ": a press on the dim button started the folder job"
+          calm >= 8
+        else: false)
+    dimmed("no source folder", NeedSourceFolder, proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = f.hasMark("cut.runFolder") and not f.hasMark("cut.srcFolder " & many))
     step("Choose folder", proc (f: FrameInfo) = f.click(f.markOf("cut.chooseFolder").centre),
       proc (f: FrameInfo): bool = f.hasMark("cut.srcFolder " & many))
     proc checked(f: FrameInfo): bool =
@@ -627,22 +728,13 @@ proc main*() =
         doAssert f.savePng(dir / "slicefolder.png"), "cannot save the dialog"
       folderShot = true
     step("the picture of the folder", folderPicture, proc (f: FrameInfo): bool = true)
-    proc folderRunInView(f: FrameInfo): bool =
-      const TopMargin = 40
-      const BottomMargin = 8
-      let w = f.markOf("cut")
-      let r = f.markOf("cut.runFolder")
-      let c = r.centre
-      let outOfView = c.y < w.pos.y + TopMargin or
-        c.y > w.pos.y + w.size.y - BottomMargin
-      if outOfView:
-        f.moveMouse(w.centre)
-        f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - BottomMargin: -3 else: 3)
-        return false
-      true
-    step("the folder slice button is in view", proc (f: FrameInfo) = discard, folderRunInView)
-    step("Slice the folder", proc (f: FrameInfo) = f.click(f.markOf("cut.runFolder").centre),
-      proc (f: FrameInfo): bool =
+    step("the enabled button is in view", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = f.inView("cut.runFolder"))
+    step("the tip of the enabled button says what it does",
+      proc (f: FrameInfo) = f.moveMouse(f.markOf("cut.runFolder").centre),
+      proc (f: FrameInfo): bool = tipIs("Slice every recording of the folder and write a file " &
+        "for each in the folder above; nothing is replaced"))
+    pressStep("Slice the folder", "cut.runFolder", proc (f: FrameInfo): bool =
       f.markNames("cut.folderOutcome Sliced 1 file").len == 1 and
         fileExists(fx.dir / "out" / "a_slice.sgy"))
     step("nothing else was written and the source is as it was", proc (f: FrameInfo) = discard,
@@ -650,6 +742,13 @@ proc main*() =
       doAssert not fileExists(fx.dir / "out" / "b_slice.sgy"), "a file without a shot was sliced"
       doAssert readFile(many / "a.sgy") == before, "the source changed"
       true)
+    pressStep("the length box is clicked", "cut.length", proc (f: FrameInfo): bool = true)
+    dimmed("a record length that is not usable", "The record length is not usable.",
+      proc (f: FrameInfo) = f.typeText("0"),
+      proc (f: FrameInfo): bool = f.hasMark("cut.recordMs 0.0"))
+    dimmed("no shot log", "Load a shot log first.", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClearShotLog)),
+      proc (f: FrameInfo): bool = not f.core.shotTableListed)
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =
