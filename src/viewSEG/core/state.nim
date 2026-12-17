@@ -238,7 +238,8 @@ export statewalk, latestSurveyPreviewProblem
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
-export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, SurveyRestore, VendorState
+export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, surveyHeld,
+  SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
 export readSettings.messagesFile, readSettings.startedAt, readSettings.logFile,
@@ -297,7 +298,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 # The station moves in effect, exported here before it moved to reads/survey (ui/imgui/ruleswindow,
 # outputwindow and remote/agenttables read it). Qualified: the bare name is also that of the
 # module `stationmoves`, which `export` would pass on whole.
-export readSurvey.stationMoves
+export readSurvey.stationMoves, readSurvey.crsLocked
 export readPanels.shownBreaks
 export readPanels.shownBreaksKept
 export SlowPer64, SlowChunkTraces
@@ -3863,7 +3864,7 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
     moves: state.stationMoves, cacheDir: state.indexCache, access: state.recordsAccess,
-    surveyNotLoaded: state.inProject and state.project.doc.hasSurvey and
+    surveyNotLoaded: state.inProject and state.project.surveyHeld and
       state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
   for i in 0 ..< state.fileList.entries.len:
     if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
@@ -4638,7 +4639,7 @@ proc lookAtOriginals(state: var AppState) =
   ## progress and a cancel (`originalsWork`): no open waits for them.
   template p: untyped = state.project
   if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
-  let held = state.heldCopies # the files the database lacks are not read
+  template held: untyped = p.doc.survey
   if held.len == 0:
     p.originals.setLen 0
     return
@@ -4831,12 +4832,14 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
-    folders: move news.folders, originals: move news.originals, by: by,
+    folders: move news.folders, by: by,
     userArrangement: userArrangement, userWindows: userWindows,
     userKeptWindows: userKeptWindows, userLayoutOnDisk: userLayoutOnDisk,
     userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  p.doc.unheld = move p.doc.survey
+  p.doc.store = StoreInfo()
   state.dropHeld()
   state.crs.voidCrsAsks()
   state.jobCounts.leavePreview(state.jobs)
@@ -4916,11 +4919,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.lastFolderTried = (start, if start != first: first else: "")
     state.startListing(@[start], start, "", by)
   if not news.created and state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
-  if news.created:
-    for s in state.sessions:
-      if state.surveyMatchable and not s.gathered and state.joinedOf(s.id) < 0:
-        p.queue.add s.id
-    state.queueOpenMoves()
+  if news.created: state.queueOpenMoves()
   if news.created and not wasIn: state.dropShotLogs()
   # The project's edits are in place. An open file whose marks are not those its
   # correlated view was made with is asked for again, as a mark changed by hand.
@@ -4954,6 +4953,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
       state.survey.joinReports.publish(JoinReport(outcome: joFailed, words: @[words]),
         replacesImport = true)
       if news.committed: state.adoptHeld(news, imported = true)
+    else: state.adoptHeld(news, imported = false)
     state.drainProjectMoves()
     return
   state.replaceHeldLayers(news.heldLayers)
@@ -6733,7 +6733,7 @@ proc dropKeys(state: var AppState; session: SessionId) =
 proc clearSurvey(state: var AppState; cmd: Command) =
   ## Clears the map, joined files, copies and tables.
   template p: untyped = state.project
-  let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
+  let keptInProject = state.inProject and (p.surveyHeld or p.doc.hasImport)
   let why = state.clearSurveyRefusal(cmd.origin)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
@@ -6758,7 +6758,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       p.layersAfterKeep = false
       if keptInProject:
         p.doc.survey.setLen 0
-        p.unheld.setLen 0
+        p.doc.unheld.setLen 0
         p.doc.importing.setLen 0
         p.doc.notes.setLen 0
         p.doc.units = JoinUnits()

@@ -55,7 +55,7 @@ proc main*() =
       JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
       JoinFile(path: survey.x, kind: jkSps)])
     doAssert st.settle(st.joinReport.serial > before and not st.importing)
-    doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore)
+    doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld)
     let joined = st.sessions[0].file.index.keys[5]
     doAssert joined.rcvX != 0
 

@@ -1266,7 +1266,7 @@ stops reading the file only for the moment its keys change:
 asked from the File menu, the Import survey window and the Project window). The keys of an open
 file hold the survey's coordinates in memory, so the file is read again (`dropKeys`: opened anew
 and swapped in as Reopen with options does, or closed when no panel shows it); the project's
-document and `survey/` folder lose the survey. Clear is refused while a survey operation is
+document and records database lose the survey. Clear is refused while a survey operation is
 active.
 
 1. **Read and plan** (`joinReadWork`, interactive lane, the file and the survey files in

@@ -193,15 +193,15 @@ proc main*() =
       doAssert st.settle(st.inProject)
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
-      doAssert st.settle(st.project.doc.hasSurvey and not st.importing), "the survey was not kept"
+      doAssert st.settle(st.project.surveyHeld and not st.importing), "the survey was not kept"
       st.agentLevel = alChange
       st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs keep"])
-      doAssert st.project.doc.hasSurvey, "a refused clear dropped the survey"
+      doAssert st.project.surveyHeld, "a refused clear dropped the survey"
       doAssert st.settle(not st.surveyBusy), "survey work did not finish"
       st.agentLevel = alKeep
       let (applied, answer) = st.give(fe, %*{"kind": "clear survey"})
       doAssert applied, answer
-      doAssert not st.project.doc.hasSurvey, "a keep-level clear left the survey: " & answer
+      doAssert not st.project.surveyHeld, "a keep-level clear left the survey: " & answer
       st.shutdown()
 
   block ignoredKeepWritesNothing:
@@ -219,7 +219,7 @@ proc main*() =
       doAssert st.settle(st.inProject)
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
-      doAssert st.settle(st.project.doc.hasSurvey and not st.importing), "the survey was not kept"
+      doAssert st.settle(st.project.surveyHeld and not st.importing), "the survey was not kept"
       st.flushFiles()
       let stray = job / "survey" / "files" / "stray.sps"
       copyFile(survey.s, stray)

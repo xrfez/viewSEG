@@ -350,7 +350,7 @@ func movesKey(moves: StationMoves): string =
 proc otherSurvey(st: AppState): bool =
   ## Whether the project has a stored survey and a survey file on the map is neither one of
   ## its copies nor one of their originals.
-  if not (st.inProject and st.project.doc.hasSurvey): return false
+  if not (st.inProject and st.project.surveyHeld): return false
   var own: HashSet[string]
   for c in st.project.doc.survey:
     own.incl normalizedPath(st.project.dir.partOf(c.copy))

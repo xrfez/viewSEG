@@ -241,6 +241,9 @@ proc restoreWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: F
       except CatchableError as e:
         news.surveyFailure = e.msg
         refusals.add e.msg
+        # A damaged part can prevent matching while its file is still held.
+        try: news.heldFiles = access.heldListing(dir).files
+        except CatchableError: discard # the restore already reports the failure
     to.postResult(ctx, move news, refusals.join("\n"))
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;

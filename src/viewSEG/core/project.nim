@@ -143,7 +143,8 @@ type
     name*: string
     created*: Time
     data*: seq[ProjectPath]        ## the data folders, the first listed when the project opens
-    survey*: seq[SurveyCopy]       ## the survey files imported, in the order imported
+    survey*: seq[SurveyCopy]       ## the listing on disk, only the database's files in an open project
+    unheld*: seq[SurveyCopy]       ## listed files kept apart until the database confirms them
     importing*: seq[ImportFile]    ## an import being copied in: taken up at the next open
     options*: JoinOptions          ## the import's options
     units*: JoinUnits              ## its units, as the user confirmed them or the headers said
@@ -404,17 +405,14 @@ func choicesFor*(kind: JoinFileKind; choices: SpsChoices): SpsChoices {.inline.}
   ## Only an SPS file keeps column choices. SEG P1 and CSV use their own readers.
   if kind == jkSps: choices else: SpsChoices()
 
-func hasSurvey*(d: ProjectDoc): bool {.inline.} =
-  ## Whether a survey was imported into the project.
-  d.survey.len > 0
+iterator listedFiles*(d: ProjectDoc): SurveyCopy =
+  ## All survey entries for saving the document and protecting paths from overwrite.
+  for file in d.survey: yield file
+  for file in d.unheld: yield file
 
 func hasImport*(d: ProjectDoc): bool {.inline.} =
   ## Whether an import is being copied into the project.
   d.importing.len > 0
-
-func hasStore*(d: ProjectDoc): bool {.inline.} =
-  ## Whether `survey.bin` was written for it.
-  d.store.bytes > 0
 
 func projectDirOf*(path: string): string =
   ## The project folder `path` names: the folder itself, or the folder of a
@@ -588,7 +586,7 @@ func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   if dir.len > 0:
     result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
-    for s in doc.survey:
+    for s in doc.listedFiles:
       if s.copy.len > 0: result.add partOf(dir, s.copy)
       result.add s.original.ownPlaces(dir)
     for f in doc.importing: result.add f.original.ownPlaces(dir)

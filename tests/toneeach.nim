@@ -64,7 +64,7 @@ proc assertTwoXRefused(st: AppState; before: int) =
     "the two-X import was not refused"
   doAssert not st.importing and st.jobs.active.len == 0, "the two-X import started work"
   doAssert st.surveyFiles.len == 0 and st.project.doc.survey.len == 0 and
-    not (st.project.doc.hasStore or st.project.doc.hasImport),
+    not (st.project.surveyHeld or st.project.doc.hasImport),
     "the refused import changed the survey"
 
 const SurveyBusy = "Survey work is running: try again when it ends"
@@ -194,7 +194,7 @@ proc main*() =
       JoinFile(path: ax, kind: jkSps)] & files)
     st.assertTwoXRefused(before)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
-    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasSurvey and
+    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
     # (the O file made from the X records is the third file)
     doAssert st.keepSettled(st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
@@ -290,7 +290,7 @@ proc main*() =
       JoinFile(path: ax, kind: jkSps), xFile])
     st.assertTwoXRefused(before)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[xFile])
-    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasSurvey and
+    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
     # (and the O file made from it)
     doAssert st.keepSettled(st.surveyFiles == @["b.x", "b.ops"]), $st.surveyFiles
@@ -314,7 +314,7 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
         JoinFile(path: sv.s, kind: jkSps), JoinFile(path: sv.r, kind: jkSps),
         JoinFile(path: sv.x, kind: jkSps)])
-      doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasSurvey and
+      doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
         not st.project.doc.hasImport)
       st.flushFiles()
       st.shutdown()

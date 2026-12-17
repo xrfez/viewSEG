@@ -345,7 +345,7 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let open = igCollapsingHeader_TreeNodeFlags("Coordinate system##crs", 0)
   marks.mark("project.crs")
   if not open: return
-  let locked = st.inProject and st.project.doc.hasSurvey
+  let locked = st.crsLocked
   let frozen = locked
   let crs = st.mapCrs
   if not st.inProject:
@@ -631,7 +631,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       let surveyOpen = igCollapsingHeader_TreeNodeFlags("Survey##survey", 0)
       marks.mark("project.survey.header")
       if surveyOpen:
-        if not p.doc.hasSurvey:
+        if not p.surveyHeld:
           igTextDisabled("None imported: Project > Import survey imports it into the " &
             "project, once.")
         else:
@@ -639,7 +639,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             of srNone: "not loaded"
             of srLoading: "loading from the project..."
             of srLoaded: "on the map; every file opened is matched to it"
-            of srKeeping: "being copied into the project..."
+            of srKeeping: "being imported into the database..."
             of srFailed: "could not be made: " & p.surveyNote
           igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
             " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
@@ -647,14 +647,15 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
           marks.mark("project.survey")
           if p.restoreMs > 0:
-            t.dim("Made from the project's copy in " & formatFloat(p.restoreMs, ffDecimal, 0) &
+            t.dim("Restored from the records database in " & formatFloat(p.restoreMs, ffDecimal,
+                0) &
               " ms, without reading a survey file.")
           for i, c in p.doc.survey:
             let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
             let line = c.copy.extractFilename & ": " & originalWords(o.state)
             if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
             else: igTextUnformatted(line.cstring, nil)
-            tip("Copied from " & c.original.absolute)
+            tip("Imported from " & c.original.absolute)
           if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
               ClearSurveyHelp, true, marks) and ui.focusProject.acts:
             res.clearSurvey = true

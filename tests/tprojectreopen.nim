@@ -22,10 +22,12 @@
 ## unchanged and unread, through a reopen's restore, an import and the save. Seen to fail:
 ## with the restore's held files written over the document's listing, the reopen dropped it.
 ##
+## Counting the listing as a survey left the receiver at X 0 after a move to 7100.
 ## Quick; headless.
 
 import std/[assertions, importutils, os, sequtils, strutils]
-import viewSEG/core/[appstate, jobs, join, project, projectnif, state]
+import viewSEG/core/[appstate, jobs, join, project, projectnif, state, stationmoves]
+import parseSEG
 import viewSEG/core/app/surveystate
 import viewSEG/core/records/storeprotocol
 from viewSEG/core/flows/files import surveyBusy
@@ -133,12 +135,12 @@ proc main*() =
         var st = reopenWithOld(job, held = true)
         doAssert st.project.survey == srLoaded
         doAssert st.project.doc.survey.mapIt(it.copy) ==
-          @["survey/files/land.s", old.copy, oldR.copy], "the reopen dropped the files its " &
-          "database lacks: " & $st.project.doc.survey.mapIt(it.copy)
+          @["survey/files/land.s"], "the reopen counted files the database lacks"
+        doAssert st.project.doc.unheld == @[old, oldR], "the reopen dropped the lacking entries"
         doAssert st.project.originals.len == 1, "a lacking file's original was looked at"
-        doAssert st.imported("land.r", 3), "land.r was not imported once: " &
+        doAssert st.imported("land.r", 2), "land.r was not imported once: " &
           $st.project.doc.survey.mapIt(it.copy)
-        doAssert st.project.doc.survey[^1] == old, "the import changed the lacking file's entry"
+        doAssert st.project.doc.unheld == @[old], "the import changed the lacking file's entry"
         st.shutdown()
         var problems: seq[string] = @[]
         let doc = readProject(readFile(documentOf(job)), "Old", problems)
@@ -147,11 +149,21 @@ proc main*() =
       block empty:
         var st = reopenWithOld(fx.dir / "OldEmpty", held = false)
         defer: st.shutdown()
-        doAssert st.imported("land.s", 3), "the import into an empty database dropped the " &
-          "files it lacks: " & $st.project.doc.survey.mapIt(it.copy)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        var moves = StationMoves()
+        moves.add StationMove(station: StationKey(line: RcvLine + 1, point: FirstRcvPoint),
+          x: 7100, y: OriginY)
+        st.setStationMoves(moves, coWindow)
+        doAssert st.stationMoves.len == 1
+        doAssert st.settle(st.sessions[0].file.index.keys[13].rcvX == 7100),
+          "a listed survey blocked the move to X 7100"
+        doAssert not st.crsLocked and not st.surveyInEffect
+        doAssert st.imported("land.s", 1) and st.project.doc.unheld == @[old, oldR],
+          "the import into an empty database lost the entries it lacks"
         st.apply Command(kind: ckClearSurvey)
-        doAssert st.settle(st.project.doc.survey.len == 0 and not st.surveyBusy and
-          st.jobs.active.len == 0), "Clear survey left the listing"
+        doAssert st.settle(not st.project.surveyHeld and st.project.doc.unheld.len == 0 and
+          not st.surveyBusy and st.jobs.active.len == 0), "Clear survey left the listing"
         doAssert st.imported("land.s", 1), "Clear survey left the lacking files to come back"
 
   withFixtures fx:

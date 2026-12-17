@@ -86,7 +86,7 @@ proc setNow(st: var AppState; code, words: string) =
   doAssert st.settle(st.said(words)), "no answer for " & code & ": " & st.story
 
 proc kept(st: var AppState; files: int): bool =
-  st.project.survey == srLoaded and st.project.doc.hasSurvey and
+  st.project.survey == srLoaded and st.project.surveyHeld and
     st.project.doc.survey.len == files and st.jobs.active.len == 0
 
 proc layerNamed(st: AppState; name: string): int =

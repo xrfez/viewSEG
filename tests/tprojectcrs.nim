@@ -666,7 +666,7 @@ proc main*() =
         doAssert "EPSG:32140" in readFile(documentOf(job)), "the file lost its system"
         # The survey files removed: the change works again.
         st.apply Command(kind: ckClearSurvey)
-        doAssert st.settle(not st.project.doc.hasSurvey), "the survey was not cleared"
+        doAssert st.settle(not st.project.surveyHeld), "the survey was not cleared"
         st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278")
         doAssert st.settle(st.mapCrs.get.code == "EPSG:2278"), "no change after the survey went"
         discard st.shutdown()

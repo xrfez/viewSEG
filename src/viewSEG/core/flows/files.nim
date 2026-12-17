@@ -142,7 +142,7 @@ func surveyInEffect*(state: AppState): bool =
   ## has something to take away).
   if state.survey.joins.len > 0 or state.survey.joining.job != NoJob or
       state.survey.joining.loads.len > 0 or state.survey.joining.waits or
-      state.project.doc.hasSurvey or state.project.doc.hasImport:
+      state.project.surveyHeld or state.project.doc.hasImport:
     return true
   for i in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
     if state.survey.layers.layers[i].origin == loSurveyFile: return true

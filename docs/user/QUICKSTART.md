@@ -2023,8 +2023,8 @@ survey, and is not named on the line.
 Clear survey**, the **Clear survey** button of the Import survey window, and in the Project
 window beside the project's survey). The traces show their own file's coordinates again (the
 open files joined with the survey are read again: their selection and windows stay), the map
-loses the survey's points, and a project keeps no survey (its copies of the survey files and
-its survey record are removed, so it does not come back when the project is opened again).
+loses the survey's points, and the project clears the survey from its records database and
+document. Any `survey/` folder from an earlier version stays on disk.
 While an import is running (of the survey, or **Project > Database > Import**), Clear survey is refused with "Survey work is running: try again when it ends". Ask again after the import finishes.
 Clear survey asks first, and says the survey files on disk are not touched; the
 seismic files are never changed. There is no undo: to have the survey again, import it again.

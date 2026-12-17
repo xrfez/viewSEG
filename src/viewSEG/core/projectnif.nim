@@ -16,9 +16,7 @@
 ##   (join (trailingDigits false) (multiComponent false) (coordinates fill) ...)
 ##   (units (survey usFeet) (file usFeet) (surveyFromHeaders false) (fileFromHeaders true))
 ##   (notes "H20 Description of grid units: US survey feet")
-##   (imported "2026-11-15T21:42:10Z")
-##   (store (format 1) (bytes 31457280) (hash "51f3...") (sources 1200) (receivers 3954)
-##    (relations 1200) (receiverRelations 0)))
+##   (imported "2026-11-15T21:42:10Z"))
 ##  (processing (dc none) (band bandPass) (f1 4.0) ...)
 ##  (displayPresets (preset "Section" (mode density) ...))
 ##  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
@@ -333,11 +331,11 @@ proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
 proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
   ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its copy's identity.
   var any = d.surveyCrsLater.len > 0
-  for f in d.survey:
+  for f in d.listedFiles:
     if f.crs.isSome and f.crs.get.def.hasCrs: any = true
   if any:
     w.open "surveycrs"
-    for f in d.survey:
+    for f in d.listedFiles:
       if f.crs.isSome and f.crs.get.def.hasCrs:
         w.open "of"
         w.add f.copy
@@ -623,9 +621,9 @@ proc writeProject(d: ProjectDoc): NifWriter =
     w.place f
     w.close
   w.close
-  if d.hasSurvey or d.hasImport:
+  if d.survey.len + d.unheld.len > 0 or d.hasImport:
     w.open "survey"
-    for f in d.survey:
+    for f in d.listedFiles:
       w.open "file"
       w.choice("kind", KindNames[f.kind])
       if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
@@ -653,16 +651,6 @@ proc writeProject(d: ProjectDoc): NifWriter =
       for n in d.notes: w.add n
       w.close
     if d.imported != Time(): w.value("imported", timeText(d.imported))
-    if d.hasStore:
-      w.open "store"
-      w.value("format", int64(d.store.format))
-      w.value("bytes", d.store.bytes)
-      w.value("hash", hex(d.store.hash))
-      w.value("sources", int64(d.store.sources))
-      w.value("receivers", int64(d.store.receivers))
-      w.value("relations", int64(d.store.relations))
-      w.value("receiverRelations", int64(d.store.receiverRelations))
-      w.close
     w.close
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
   w.writeSurveyCrs d
@@ -711,7 +699,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
   w
 
 proc projectDocument*(d: ProjectDoc): string =
-  ## `d` as the project document (the module's documentation).
+  ## Writes all listed files, including unheld entries. Counts come from the database.
   writeProject(d).finish
 
 proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =

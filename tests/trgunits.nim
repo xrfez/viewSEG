@@ -78,7 +78,7 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing)
     # (the O file made from the X records is kept as one more survey file: a gather asked for
     # while that copy runs is refused, so wait for it)
-    doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+    doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
       st.project.doc.survey.len == 3 and not st.oFileRunning and st.jobs.active.len == 0)
     st.apply Command(kind: ckBrowse, paths: @[dir])
     doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)

@@ -82,7 +82,7 @@ proc setNow(st: var AppState; code, words: string) =
   doAssert st.settle(st.said(words)), "no answer for " & code & ": " & st.story
 
 proc kept(st: var AppState; files: int): bool =
-  st.project.survey == srLoaded and st.project.doc.hasSurvey and
+  st.project.survey == srLoaded and st.project.surveyHeld and
     st.project.doc.survey.len == files and st.jobs.active.len == 0
 
 proc layerNamed(st: AppState; name: string): int =
@@ -715,7 +715,7 @@ proc main*() =
           "unload unlocked the choice"
         st.apply Command(kind: ckClearSurvey)
         # the clear's removal and table jobs end before the next step starts
-        doAssert st.settle(not st.project.doc.hasSurvey and st.jobs.active.len == 0),
+        doAssert st.settle(not st.project.surveyHeld and st.jobs.active.len == 0),
           "the survey was not cleared: " & st.story
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare,
           code: "EPSG:4326", byHand: true))

@@ -115,41 +115,37 @@ type
     owner*: Owner                   ## who holds its lock, when this program does not
     folders*: seq[PlaceLook]        ## where each data folder was found
     originals*: seq[OriginalLook]   ## each survey file's original against its copy
-    unheld: seq[SurveyCopy]
-      ## the document's survey files the records database lacks (an older project's, or ones
-      ## imported on another computer): kept in the document after the held ones, unread and
-      ## unchanged, until they are listed as not imported on this computer
     unused: seq[string] ## the copies of survey files of the document no layer uses (dropped at the next save)
     offer*: bool ## originals changed since they were copied: "Update from the original" is offered
     survey*: SurveyRestore
-    surveyNote*: string ## why the survey failed
-    restoreMs*: float64 ## how long its survey took to be made from the records database last
-    revision*: int ## bumped on every change
+    surveyNote*: string             ## why the survey failed
+    restoreMs*: float64             ## how long its survey took to be made from the records database last
+    revision*: int                  ## bumped on every change
     lock: FileLock
-    job: JobId = NoJob ## the open (or the making) of a project under way; `NoJob` for none
+    job: JobId = NoJob              ## the open (or the making) of a project under way; `NoJob` for none
     jobDir: string
     jobBy: CommandOrigin
-    useSurvey: bool ## the project being made takes the session's survey once open
-    surveyJob: JobId = NoJob ## its survey's job (made, kept, updated)
+    useSurvey: bool                 ## the project being made takes the session's survey once open
+    surveyJob: JobId = NoJob        ## its survey's job (made, kept, updated)
     lookJob: JobId = NoJob
-    originalsJob: JobId = NoJob ## the look at its survey originals (a job of their own)
-    geometry: ref SurveyGeometry ## its survey, as the joins read it; nil until made
+    originalsJob: JobId = NoJob     ## the look at its survey originals (a job of their own)
+    geometry: ref SurveyGeometry    ## its survey, as the joins read it; nil until made
     joinSurvey: JoinSurvey
     surveyGrids: SurveyGrids
-    queue: seq[SessionId] ## files opened, to be matched to its survey
-    rebuilding: bool ## survey.bin was rejected and is being made again from the copies
-    layersAfterKeep: bool ## restore map layers after the keep at open or after an unread file
+    queue: seq[SessionId]           ## files opened, to be matched to its survey
+    rebuilding: bool                ## survey.bin was rejected and is being made again from the copies
+    layersAfterKeep: bool           ## restore map layers after the keep at open or after an unread file
     docRev, savedRev: int
-    refusedRev: int ## the revision whose document was too large to save, said once
+    refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
-    userArrangement: string ## the user's own window arrangement, back when the project closes
-    userWindows: WindowBook ## the user's live window book, back when the project closes
-    userKeptWindows: WindowBook ## the book a save writes, back when the project closes
-    userLayoutOnDisk: bool ## the user's layout file was known to exist when it opened
+    userArrangement: string         ## the user's own window arrangement, back when the project closes
+    userWindows: WindowBook         ## the user's live window book, back when the project closes
+    userKeptWindows: WindowBook     ## the book a save writes, back when the project closes
+    userLayoutOnDisk: bool          ## the user's layout file was known to exist when it opened
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
-    userProcessing: Processing ## the plot's filters in effect before it opened, back when it closes
-    userBreakModel: BreakModel ## the first-break model in effect before it opened, back when it closes
-    by: CommandOrigin ## who opened it
+    userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
+    userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
+    by: CommandOrigin               ## who opened it
 
   Asked* = object
     ## What the Headers window's reader was asked for last.
@@ -929,6 +925,10 @@ func shownFile*(state: AppState; panelIndex: int): int =
   if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
     for i, s in state.sessions:
       if s.id == p.layers[0].source.file: return i
+
+func surveyHeld*(p: ProjectState): bool {.inline.} =
+  ## Whether the open project's records database holds any survey files.
+  p.doc.survey.len > 0
 
 func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.

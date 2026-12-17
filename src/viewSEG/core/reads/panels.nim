@@ -202,20 +202,20 @@ func projectSurvey*(state: AppState): ptr SurveyGeometry =
   ## none that can be matched (no project, none made yet, or it failed to be
   ## restored). The state keeps it alive; a job that reads it must end first
   ## when the project closes.
-  if state.project.dir.len > 0 and state.project.doc.hasSurvey and
+  if state.project.dir.len > 0 and state.project.surveyHeld and
       state.project.survey != srFailed and not state.project.geometry.isNil:
     cast[ptr SurveyGeometry](state.project.geometry)
   else: nil
 
 func projectSurveyLoading*(state: AppState): bool =
-  ## Whether the project has a survey that is not ready to be joined yet.
-  state.project.dir.len > 0 and state.project.doc.hasSurvey and
-    state.project.survey != srFailed and state.project.geometry.isNil
+  ## Whether matching must wait for the project's survey to be restored.
+  state.project.survey == srLoading or
+    (state.project.surveyHeld and state.project.survey != srFailed and state.project.geometry.isNil)
 
 func projectTableOnly*(state: AppState): bool =
   ## Whether the project's survey is CSV tables only, which a file joins with
   ## the table alone (`applyGeometry`), as the session decides it.
-  state.project.doc.survey.len > 0 and state.project.doc.survey.allIt(it.kind == jkCsv)
+  state.project.surveyHeld and state.project.doc.survey.allIt(it.kind == jkCsv)
 
 func surveyFilesAre*(s: Survey; ids: openArray[int]): bool =
   ## Whether the survey files' layers of `s` are those of `ids`, in order.
@@ -506,8 +506,7 @@ func guidedIndex*(state: AppState; k: int): tuple[exact, other: int] =
 func surveyMatchable*(state: AppState): bool =
   ## Whether a file can still be matched to the project's survey. Station
   ## moves do not wait for a survey that failed to be restored.
-  state.project.dir.len > 0 and state.project.doc.hasSurvey and
-    state.project.survey != srFailed
+  state.projectSurveyLoading or not state.projectSurvey.isNil
 
 func wantsTemplate*(state: AppState): bool =
   ## Whether a plot leaves out the traces the record's template does not list.

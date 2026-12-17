@@ -214,7 +214,7 @@ proc main*() =
     st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
       joinFiles: sps(survey.s, survey.r, survey.x))
     doAssert st.settle(st.joinReport.serial > before and not st.importing and
-      st.project.survey == srLoaded and st.project.doc.hasStore),
+      st.project.survey == srLoaded and st.project.surveyHeld),
       "the survey was not kept: " & $st.project.survey & " " & st.project.surveyNote
     # (the O file made from the X records is kept as one more survey file: the project is
     # closed once that copy has ended, or the next open would find it half made)

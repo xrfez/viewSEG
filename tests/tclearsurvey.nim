@@ -120,7 +120,7 @@ proc main*() =
         st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
         doAssert st.settle(st.inProject and st.projectOpening.len == 0)
         st.join(sps(survey.s, survey.r, survey.x))
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasSurvey and
+        doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
           st.jobs.active.len == 0),
           "the survey was not kept"
         let loose = job / "survey" / "files" / "survey.s"
@@ -132,7 +132,7 @@ proc main*() =
         # an agent's clear of what the project keeps is a keep, and applies
         st.apply Command(kind: ckClearSurvey, origin: coAgent)
         doAssert st.cleared(record), "an agent did not clear the kept survey"
-        doAssert not st.project.doc.hasSurvey and st.project.survey == srNone,
+        doAssert not st.project.surveyHeld and st.project.survey == srNone,
           "the project keeps the survey"
         doAssert st.surveyFiles == 0 and st.keys(5).rcvX == own.rcvX
         doAssert readFile(loose) == "old copy" and readFile(looseStore) == "old store",
@@ -148,7 +148,7 @@ proc main*() =
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
         for _ in 1 .. 20: discard st.drainInbox()
-        doAssert not st.project.doc.hasSurvey and not st.surveyInEffect and st.surveyFiles == 0,
+        doAssert not st.project.surveyHeld and not st.surveyInEffect and st.surveyFiles == 0,
           "the survey came back"
         doAssert st.keys(5).rcvX == own.rcvX, "the file was matched again"
         st.shutdown()

@@ -18,7 +18,7 @@ proc main*() =
   var underLine = -1
   for i, line in lines:
     let s = line.strip
-    if hasLine < 0 and s.startsWith("if not p.doc.hasSurvey"):
+    if hasLine < 0 and s.startsWith("if not p.surveyHeld"):
       hasLine = i
     elif hasLine >= 0 and elseLine < 0 and s == "else:":
       elseLine = i

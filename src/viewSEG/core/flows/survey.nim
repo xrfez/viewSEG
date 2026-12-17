@@ -766,7 +766,6 @@ proc takeHeldAsk*(state: var AppState; ans: Answer): bool =
   let access = state.projectSurveyAccess
   if not access.isNone and access.store == ans.store and state.project.surveyJob == NoJob:
     if ans.kind != akOk or ans.surveyFiles.len > 0: state.submitRestore(access, layers = true)
-    else: state.project.unheld = state.project.doc.survey
 
 proc reportUnread*(state: var AppState) =
   ## Completes the import report and Messages from the final copies and their map layers.
@@ -787,10 +786,9 @@ proc reportUnread*(state: var AppState) =
   state.survey.unread.setLen 0
 
 proc showKeptCopies(state: var AppState; keeping: bool) =
-  # A failed read can leave no files to copy. Restore the existing store in that case.
+  # Report unread files once any active survey work finishes.
   template p: untyped = state.project
   if keeping or p.surveyJob != NoJob: p.layersAfterKeep = true
-  elif p.doc.hasStore: state.restoreSurvey(layers = true)
   else: state.reportUnread()
 
 proc recoverImport(state: var AppState) =
@@ -811,15 +809,13 @@ func alreadyAsksAgain(why: string): bool =
 
 proc keepFailed*(state: var AppState; why: string) =
   ## Says that the survey could not be kept in the project, and `why`. An import's
-  ## report carries it, and its layers make way for the previous survey
-  ## (`recoverImport`); after a first keep there is none, so the survey must be
-  ## imported again. That advice is not repeated when `why` already ends with it.
+  ## report carries it and asks once for the import to be tried again.
   template p: untyped = state.project
   let imported = p.doc.hasImport
-  let sayAgain = imported and not p.doc.hasStore and not why.alreadyAsksAgain
+  let sayAgain = imported and not why.alreadyAsksAgain
   let tail =
     if sayAgain: ". Import the survey again."
-    elif imported and not p.doc.hasStore and why.len > 0 and why[^1] == '.': ""
+    elif imported and why.len > 0 and why[^1] == '.': ""
     else: "."
   let sentence = "The survey could not be kept in the project " & p.doc.name & ": " &
     why & tail
@@ -1039,24 +1035,16 @@ func names(files: openArray[SurveyCopy]; c: SurveyCopy): bool =
         (f.original.path.len > 0 and f.original.path == c.original.path):
       return true
 
-func heldCopies*(state: AppState): seq[SurveyCopy] =
-  ## The document's survey files the records database holds: those it lacks left out.
-  state.project.doc.survey.filterIt(not state.project.unheld.names(it))
-
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy])
 
 proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
-  ## The document takes the held survey files of `news`, and after an import, its options and
-  ## units. The files it named that the database lacks stay after them, unread: a reopen's
-  ## restore finds which (`unheld`); an import keeps those it did not bring in.
+  ## Only the database's files take part in the live survey. Preserve the other entries
+  ## for saving, including files absent from a replacement database.
   template p: untyped = state.project
-  if imported:
-    state.adoptSurveyOriginals(news.heldFiles)
-    p.unheld.keepItIf(not news.heldFiles.names(it))
-  else:
-    p.unheld = p.doc.survey.filterIt(not news.heldFiles.names(it))
+  if imported: state.adoptSurveyOriginals(news.heldFiles)
+  else: p.doc.unheld.add p.doc.survey
+  p.doc.unheld.keepItIf(not news.heldFiles.names(it))
   p.doc.survey = move news.heldFiles
-  p.doc.survey.add p.unheld
   if imported:
     p.doc.options = news.importOptions
     p.doc.units = news.importUnits

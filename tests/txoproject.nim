@@ -111,7 +111,7 @@ proc main*() =
         JoinFile(path: survey.x, kind: jkSps), JoinFile(path: ops, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       st.onSurveyLoaded "the survey was not kept"
-      doAssert st.settle(st.project.doc.hasStore)
+      doAssert st.settle(st.project.surveyHeld)
       let info = st.project.doc.store
       doAssert info.relations == wantX and info.receiverRelations == wantO,
         "both domains are counted apart: " & $info
@@ -210,7 +210,7 @@ proc main*() =
         JoinFile(path: survey.x, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       st.onSurveyLoaded "the first import did not come"
-      doAssert st.settle(st.project.doc.hasStore)
+      doAssert st.settle(st.project.surveyHeld)
       # an X-only import makes the O file from its X records and keeps it too: the survey is
       # the three files and the made one, and its O records are the ones the X records give
       doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
@@ -256,7 +256,7 @@ proc main*() =
         for q in paths: files.add JoinFile(path: q, kind: jkSps)
         st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
         doAssert st.settle(st.joinReport.serial > before and not st.importing)
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+        doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
           not st.surveyBusy)
       importFiles([survey.s, survey.r, survey.x])
       let xCount = st.project.doc.store.relations

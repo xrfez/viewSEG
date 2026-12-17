@@ -3,7 +3,7 @@
 ##
 ## - the project document read back as written (its data folders, its
 ##   survey's copies with their originals, the import's options and units,
-##   `survey.bin`'s size and hash, the plot's filters, the display presets,
+##   the absence of obsolete binary metadata, the plot's filters, the display presets,
 ##   the output name patterns and which one is chosen),
 ##   a later version's parts kept and written back, a newer version said, a
 ##   document that is not one refused;
@@ -23,6 +23,8 @@
 ## Locate reads past the available lookup results.
 ## With `localProjectPath.parentDir` taking the stored Locate parent, UNC and doubled-separator
 ## paths miss their siblings and locating `/data` re-points `/other`.
+## Omitting unheld entries from the survey node lost the only entry on save.
+## Writing the old binary survey metadata again left a store node in the document.
 ## With the folder's copy of the
 ## database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
@@ -114,7 +116,8 @@ proc main*() =
     doAssert back.name == d.name and back.created == d.created and back.data == d.data
     doAssert back.survey == d.survey, $back.survey
     doAssert back.options.trailingDigits and back.options.lineNames == d.options.lineNames
-    doAssert back.units == d.units and back.notes == d.notes and back.store == d.store
+    doAssert back.units == d.units and back.notes == d.notes
+    doAssert "(store " notin text and back.store == StoreInfo(), "legacy store written back"
     doAssert back.hasProcessing and back.processing.band == pbBandPass and back.processing.f3 == 50
     doAssert not back.hasPresets
     # A later version's part is kept and written back; a newer version is said.
@@ -128,6 +131,15 @@ proc main*() =
     problems.setLen 0
     discard readProject(text.replace("(size 4812733)", "(size big)"), "project.nif", problems)
     doAssert problems.len == 1 and "line" in problems[0], $problems
+
+  block unheldOnly:
+    let entry = SurveyCopy(kind: jkSps, copy: "survey/files/old.r",
+      original: ProjectPath(absolute: "/field/old.r"))
+    let doc = ProjectDoc(name: "Moved", unheld: @[entry])
+    var problems: seq[string] = @[]
+    let saved = readProject(projectDocument(doc), "project.nif", problems)
+    doAssert saved.survey == @[entry], "save lost the unheld listing"
+    doAssert entry.original.absolute in ownFiles("/project", doc), "unheld original unprotected"
 
   block projectId:
     let a = newProjectId()

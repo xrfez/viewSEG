@@ -304,7 +304,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   Survey files the document names that the records database lacks (an older version's, or
   ones imported on another computer) stay in the document after the held ones, unchanged:
   their originals are not looked at, a restore and an import keep them, and a save writes
-  them. Importing one of them again lists it once, as held. Clear survey removes them.
+  them. These entries do not count as a survey, lock the project's coordinate system
+  or delay station moves. Importing one again lists it once, as held. Clear survey
+  removes the entries when it clears a held survey.
 - **`shotlogs/`** is where an earlier version kept copies of imported shot logs. This
   version neither reads nor writes it. The shot log lives in the project's database only.
   A `(shotLogs ...)` node an earlier document wrote is not read; it is kept and written
@@ -382,9 +384,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (traceMatch auto) (lineNames (line "CLT4960" 4960)))
   (units (survey usFeet) (file usFeet) (surveyFromHeaders false) (fileFromHeaders true))
   (notes "H20 Description of grid units: US survey feet")
-  (imported "2026-11-15T21:42:10Z")
-  (store (format 1) (bytes 4096) (hash "51f3a0c4e2d4b6a7") (sources 6)
-   (receivers 96) (relations 6) (receiverRelations 0)))
+  (imported "2026-11-15T21:42:10Z"))
  (crs (code "EPSG:2278") (name "NAD83 / Texas South Central (ftUS)") (unit usFeet)
   (epsg "v13.102") (wkt "PROJCRS[...]"))
   (surveycrs (of "survey/files/land.s" (size 776) (quick "9a0c51f3e2d4b6a7")
@@ -673,11 +673,10 @@ join step). The log says "Matched ... to the project's survey". A file opened be
 survey is ready is matched once it is.
 
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
-project's survey: its document entries, and on a background job its `survey/` folder (the
-held records in its database). Survey originals stay on disk. A
-project must be writable to keep a survey. Clear is available once the
-current survey operation finishes. Closing the project after Clear waits for both the
-folder removal and the table clear.
+project's survey entries from the document and clears the held records from the database
+on a background job. Survey originals and any legacy `survey/` folder stay on disk.
+A project must be writable to keep a survey. Clear is available once the current survey
+operation finishes. Closing the project after Clear waits for the table clear.
 
 **Many files, one survey.** A project's data folders are its seismic data. The step after
 v1: a background scan of their headers (no samples) keeps each file's sources and
@@ -910,7 +909,7 @@ is, or by the path the project stores for it exactly as written, so a folder nam
 system or by hand can be removed as well), Add a data folder... (the star in the Files window adds the folder listed the same way, and
 a click on the filled star removes it; either removal forgets the folder listed last when it
 was under the one removed, and keeps it under a later data folder; `AppState.addFolderRefusal` says why an add would be
-refused), the survey (its counts; on the map, loading, being copied;
+refused), the survey (its counts; on the map, loading, being imported;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
 

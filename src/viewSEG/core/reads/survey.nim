@@ -298,8 +298,8 @@ func addFolderRefusal*(state: AppState; path: string): string =
 
 
 func crsLocked*(state: AppState): bool =
-  ## Whether the project's coordinate system is locked: a project is open and has a survey.
-  state.inProject and state.project.doc.hasSurvey
+  ## The project's coordinate system is locked while its database holds a survey.
+  state.inProject and state.project.surveyHeld
 
 func mapCrs*(state: AppState): Option[CrsDef] =
   ## The coordinate system the map is in: the project's when a project is open (none when it
@@ -319,7 +319,7 @@ func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =
   ## not held to a level. `clear survey` refuses with these words, and the locked
   ## survey-file sentence uses them.
   let kept = state.inProject and
-    (state.project.doc.hasSurvey or state.project.doc.hasImport)
+    (state.project.surveyHeld or state.project.doc.hasImport)
   if origin != coWindow:
     let need =
       if kept: alKeep

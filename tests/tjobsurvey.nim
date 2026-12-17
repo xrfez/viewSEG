@@ -1,3 +1,4 @@
+## Without the loading check, matching did not wait for the held files.
 ## An import populates held survey rows and template counts. Reopen builds the map
 ## from the held survey and preserves edits in the database. Clear empties the survey
 ## and template counts while keeping the shot log. Ordered imports and clears finish
@@ -226,7 +227,7 @@ proc main*() =
     finally:
       releaseStep(phase)
     doAssert st.settle(st.jobs.active.len == 0 and not st.importing)
-    doAssert not st.project.doc.hasSurvey
+    doAssert not st.project.surveyHeld
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96
@@ -281,7 +282,7 @@ proc main*() =
       applied)
     doAssert applied and not parseJson(kept)["isError"].getBool, kept
     doAssert st.settle(st.joinReport.serial > before and not st.importing and st.jobs.active.len == 0)
-    doAssert st.project.doc.hasSurvey, "the keep-level import left no held survey"
+    doAssert st.project.surveyHeld, "the keep-level import left no held survey"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") > 0
     doAssert cell(db, "SELECT count(*) FROM preplot_source") > 0
     doAssert cell(db, "SELECT count(*) FROM survey_part WHERE kind='o'") > 0
@@ -1006,7 +1007,8 @@ END;
     let db = st.recordsFile
     # The document still names the two files the new database lacks; nothing is restored.
     doAssert st.project.survey == srNone and st.survey.layers.len == 0 and
-      st.project.doc.survey.len == 2, "the new database unexpectedly restored survey layers"
+      not st.project.surveyHeld and st.project.doc.unheld.len == 2,
+      "the new database unexpectedly restored survey layers"
     doAssert st.jobs.list.allIt(it.spec.title != fillSurveySpec(db).title),
       "opening a project with a new database submitted a survey fill"
     for table in ["preplot_receiver", "preplot_source", "job_source", "job_receiver"]:
@@ -1100,6 +1102,7 @@ END;
       {.cast(gcsafe).}: gate.waitAt(ctx))
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.project.survey == srLoading), "survey restore was not requested"
+    doAssert st.projectSurveyLoading, "matching did not wait for the held files"
     let restore = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
     doAssert restore.len == 1 and restore[0].state == jsQueued, "survey restore was not queued"
     st.apply Command(kind: ckRemoveJob, job: restore[0].id)
