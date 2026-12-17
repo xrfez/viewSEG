@@ -244,6 +244,14 @@ drive goes away, viewSEG can still close when a read needs the drive. On the nex
 start, **Messages** quotes the fault's line if it was saved in a crash file. For an
 unmapped file, **Retry** reads again once the drive is back.
 
+### A removed disk (`platform/errormode`)
+
+At start the program sets `SEM_FAILCRITICALERRORS` for the process (the other
+bits of the error mode stay). A read or open on a removed disk or an empty drive
+then fails at once and is reported as any failed read is, instead of Windows
+showing a dialog box ("There is no disk in the drive") that waits for a click.
+`tests/terrormode.nim` checks the mode under wine.
+
 ### The first window
 
 On a screen too small for the default window (1280 x 800 at the screen's

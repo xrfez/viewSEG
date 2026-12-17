@@ -47,7 +47,7 @@ import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
 from viewSEG/core/app/relaunch import FullscreenOption, ProjectByAgentOption, ProjectOption
 from viewSEG/core/command import CommandOrigin, coAgent, coWindow
-import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
+import viewSEG/platform/[errormode, paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
 
 const frontend {.strdefine.} = "imgui"
@@ -282,6 +282,7 @@ proc coordsCheckReport*(c: PathContext): tuple[text: string; ok: bool] =
 proc runProgram*(params: seq[string]) =
   ## The program, with the command line's arguments `params`: it ends the
   ## process (`quit`) with the exit code.
+  discard failCriticalErrors() # a removed disk fails the read; no system dialog box waits
   let cmd = parseCommandLine(params)
   let folder = if cmd.action == caRun: instanceDataFolder() else: ""
   if instanceGate(cmd.action, folder) != 0:
