@@ -949,11 +949,15 @@ proc projectJson(state: AppState; limit: int): JsonNode =
   var files = newJArray()
   for i, c in p.doc.survey:
     let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
-    files.add %*{"copy": c.copy, "kind": $c.kind, "original": c.original.absolute,
+    files.add %*{"name": c.original.displayName, "kind": $c.kind, "original": c.original.absolute,
       "state": $o.state, "foundAt": o.path, "size": c.size}
+  var unheld = newJArray()
+  for c in p.doc.unheld:
+    unheld.add %*{"name": c.original.displayName, "kind": $c.kind,
+      "original": c.original.absolute, "path": c.original.path, "state": SurveyNotImported}
   result = %*{"open": true, "path": p.dir, "name": p.doc.name,
     "version": p.doc.version, "dataFolders": folders,
-    "survey": {"files": files, "state": $p.survey, "note": p.surveyNote,
+    "survey": {"files": files, "unheld": unheld, "state": $p.survey, "note": p.surveyNote,
       "updateOffered": p.offer, "options": toJson(p.doc.options), "units": toJson(p.doc.units),
       "sources": p.doc.store.sources, "receivers": p.doc.store.receivers,
       "relations": p.doc.store.relations, "receiverRelations": p.doc.store.receiverRelations,

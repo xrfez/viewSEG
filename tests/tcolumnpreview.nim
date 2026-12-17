@@ -3,6 +3,8 @@
 ## covered assigned columns, hit ranges, ruler tens, explicit and kept choices,
 ## regular files, open failure, empty buffers, the byte limit and record trimming,
 ## stale mail, cancelled work and replacement of a running request.
+## Without the held observation's bounds check, an unrelated preview reads past
+## the missing original lookup.
 ## An edit that reused a kept head returned the previous job after a same-size
 ## rewrite whose modification time was put back (`edited != first`).
 import std/[assertions, importutils, options, os, strutils, tempfiles, times]
@@ -118,14 +120,18 @@ proc main*() =
 
     privateAccess(AppState)
     state.project.dir = dir
-    state.project.doc.survey = @[SurveyCopy(kind: jkSps, copy: "kept.r",
+    state.project.doc.survey = @[SurveyEntry(kind: jkSps,
       original: ProjectPath(path: "survey.r", absolute: original), choices: choices)]
-    for path in [original, copy]:
-      let job = state.requestSurveyPreview(path)
-      doAssert state.waitFor(job).state == jsDone
-      doAssert settle(state, state.latestSurveyPreview.isSome)
-      doAssert state.latestSurveyPreview.get.lines[1][pfEasting].problem == east.problem,
-        "the preview starts with the project's kept choices"
+    let keptJob = state.requestSurveyPreview(original)
+    doAssert state.waitFor(keptJob).state == jsDone
+    doAssert settle(state, state.latestSurveyPreview.isSome)
+    doAssert state.latestSurveyPreview.get.lines[1][pfEasting].problem == east.problem,
+      "the preview starts with the project's kept choices"
+    let otherJob = state.requestSurveyPreview(copy)
+    doAssert state.waitFor(otherJob).state == jsDone
+    doAssert settle(state, state.latestSurveyPreview.isSome)
+    doAssert state.latestSurveyPreview.get.dataLines == 3,
+      "a same-content file at another path has its own choices"
 
     let override = state.requestSurveyPreview(original, some(initSpsChoices()))
     doAssert state.waitFor(override).state == jsDone

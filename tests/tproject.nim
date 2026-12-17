@@ -1,7 +1,7 @@
 ## A project's parts on their own (`core/project`, `core/projectnif`), without a window.
 ##
 ## - the project document read back as written (its data folders, its
-##   survey's copies with their originals, the import's options and units,
+##   survey's listed originals, the import's options and units,
 ##   the absence of obsolete binary metadata, the plot's filters, the display presets,
 ##   the output name patterns and which one is chosen),
 ##   a later version's parts kept and written back, a newer version said, a
@@ -19,6 +19,7 @@
 ## Locate reads past the available lookup results.
 ## With `localProjectPath.parentDir` taking the stored Locate parent, UNC and doubled-separator
 ## paths miss their siblings and locating `/data` re-points `/other`.
+## Omitting the relative branch of `matchesOriginal` lost the relative original.
 ## Omitting unheld entries from the survey node lost the only entry on save.
 ## Writing the old binary survey metadata again left a store node in the document.
 ## With the folder's copy of the
@@ -64,7 +65,7 @@
 ## the viewSEG default text header and a slice by shot log writes its own.
 ## With the id left out of the writer, the document held no `(id`.
 
-import std/[assertions, options, os, sequtils, strutils, times]
+import std/[assertions, options, strutils, times]
 import parseSEG
 import viewSEG/core/[join, nif, outputnames, outputtext, processing, project, projectjobs,
   projectnif, shotlog]
@@ -78,11 +79,11 @@ proc main*() =
   block document:
     var d = ProjectDoc(name: "Land 2026", created: initTime(1_763_240_400, 0))
     d.data = @[ProjectPath(path: "../field/day1", absolute: "/mnt/field/day1")]
-    d.survey = @[SurveyCopy(kind: jkSps, copy: "survey/files/a.sps",
-      original: ProjectPath(path: "../survey/a.sps", absolute: "/mnt/survey/a.sps"),
+    d.survey = @[SurveyEntry(kind: jkSps, original: ProjectPath(path: "../survey/a.sps",
+        absolute: "/mnt/survey/a.sps"),
       size: 4812733, modified: initTime(1_763_200_961, 120_000_000), quick: 0x9a0c51f3e2d4b6a7'u64),
-      SurveyCopy(kind: jkCsv, role: crReceivers, copy: "survey/files/b.csv",
-      original: ProjectPath(absolute: "D:\\survey\\b.csv"), size: 10, quick: 1)]
+      SurveyEntry(kind: jkCsv, role: crReceivers, original: ProjectPath(
+          absolute: "D:\\survey\\b.csv"), size: 10, quick: 1)]
     d.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
       line: 4960)])
     d.units = JoinUnits(survey: suUsFeet, file: suFeet, fileFromHeaders: true)
@@ -93,12 +94,12 @@ proc main*() =
     d.processing = Processing(band: pbBandPass, f1: 5, f2: 10, f3: 50, f4: 70)
     d.hasProcessing = true
     let text = projectDocument(d)
-    doAssert "(copy \"survey/files/a.sps\")" in text and "(path \"../field/day1\")" in text, text
+    doAssert "(copy " notin text and "(path \"../field/day1\")" in text, text
     var problems: seq[string]
     let back = readProject(text, "project.nif", problems)
     doAssert problems.len == 0, $problems
     doAssert back.name == d.name and back.created == d.created and back.data == d.data
-    doAssert back.survey == d.survey, $back.survey
+    doAssert back.survey.len == 0 and back.unheld == d.survey, $back.unheld
     doAssert back.options.trailingDigits and back.options.lineNames == d.options.lineNames
     doAssert back.units == d.units and back.notes == d.notes
     doAssert "(store " notin text and back.store == StoreInfo(), "legacy store written back"
@@ -117,12 +118,11 @@ proc main*() =
     doAssert problems.len == 1 and "line" in problems[0], $problems
 
   block unheldOnly:
-    let entry = SurveyCopy(kind: jkSps, copy: "survey/files/old.r",
-      original: ProjectPath(absolute: "/field/old.r"))
+    let entry = SurveyEntry(kind: jkSps, original: ProjectPath(absolute: "/field/old.r"))
     let doc = ProjectDoc(name: "Moved", unheld: @[entry])
     var problems: seq[string] = @[]
     let saved = readProject(projectDocument(doc), "project.nif", problems)
-    doAssert saved.survey == @[entry], "save lost the unheld listing"
+    doAssert saved.survey.len == 0 and saved.unheld == @[entry], "save lost the unheld listing"
     doAssert entry.original.absolute in ownFiles("/project", doc), "unheld original unprotected"
 
   block projectId:
@@ -386,12 +386,6 @@ proc main*() =
     doAssert projectDirOf(h"/a/b/project.nif") == h"/a/b" and projectDirOf(h"/a/b") == h"/a/b"
     doAssert projectNameProblem("").len > 0 and projectNameProblem("a/b").len > 0 and
         projectNameProblem("Job 1") == ""
-    doAssert copyName("a.sps", ["a.sps", "a-2.sps"]) == "a-3.sps"
-    doAssert copyName("CON", []) == "CON-2"
-    doAssert copyName("nul.txt", []) == "nul-2.txt"
-    doAssert copyName("COM1.csv", []) == "COM1-2.csv"
-    doAssert copyName("lpt9", []) == "lpt9-2"
-    doAssert copyName("end.", []) == "end" and copyName("end ", []) == "end"
 
   block locateStoredParent:
     let dir = h"/jobs/Land 2026"
@@ -421,16 +415,23 @@ proc main*() =
         failures.add stored & " with " & other & " moved " & $moved & " to " & doc.data[1].absolute
     doAssert failures.len == 0, "Locate used the wrong stored parent:\n" & failures.join("\n")
 
+  block originalIdentity:
+    let dir = h"/jobs/Land 2026"
+    let entry = SurveyEntry(original: ProjectPath(path: "../field/land.r",
+      absolute: h"/old/field/land.r"))
+    doAssert entry.matchesOriginal(dir, h"/old/field/land.r"), "lost the absolute original"
+    doAssert entry.matchesOriginal(dir, h"/jobs/field/land.r"), "lost the relative original"
+    doAssert not entry.matchesOriginal(dir, h"/jobs/Land 2026/survey/files/land.r"),
+      "a copy spelling matched the original"
+
   block ownFiles:
     # the files an export never writes over: each is asked for by its own name
     let dir = h"/jobs/Land 2026"
     var d = ProjectDoc()
-    d.survey.add SurveyCopy(copy: "survey/files/plan.s",
-      original: placeOf(dir, h"/jobs/field/plan.s"))
-    d.survey.add SurveyCopy(copy: "survey/files/plan.csv",
-      original: placeOf(dir, h"/media/usb/plan.csv"))
-    d.survey.add SurveyCopy(copy: "survey/files/old.s",
-      original: ProjectPath(path: "../field/old.s", absolute: h"/old/drive/old.s"))
+    d.survey.add SurveyEntry(original: placeOf(dir, h"/jobs/field/plan.s"))
+    d.survey.add SurveyEntry(original: placeOf(dir, h"/media/usb/plan.csv"))
+    d.survey.add SurveyEntry(original: ProjectPath(path: "../field/old.s",
+        absolute: h"/old/drive/old.s"))
     d.importing.add ImportFile(original: ProjectPath(absolute: h"/jobs/field/plan.x"))
     d.importing.add ImportFile(original: placeOf(dir, h"/media/usb/shots.csv"))
     d.importing.add ImportFile(original: ProjectPath(path: "../field/old.x",
@@ -440,16 +441,16 @@ proc main*() =
         "the windows' arrangement": "/jobs/Land 2026/layout.nif",
         "the records database's folder copy": "/jobs/Land 2026/records.vsdb",
         "the survey as imported": "/jobs/Land 2026/survey/survey.bin",
-        "a survey file's copy": "/jobs/Land 2026/survey/files/plan.s",
         "a survey file's original": "/jobs/field/plan.s",
         "a survey original resolved in the project": "/jobs/field/old.s",
         "a survey original where it was found": "/old/drive/old.s",
         "the imported station table": "/media/usb/plan.csv",
-        "the original of an import being copied": "/jobs/field/plan.x",
+        "the original of an interrupted import": "/jobs/field/plan.x",
         "an import original resolved in the project": "/jobs/field/old.x",
         "an import original where it was found": "/old/drive/old.x",
         "an import original": "/media/usb/shots.csv"}:
       doAssert h(path) in own, what & " is not among the project's files: " & $own
+    doAssert h"/jobs/Land 2026/survey/files/plan.s" notin own, "a synthetic copy was protected"
     doAssert h"/jobs/plan.csv" notin own, "/jobs/plan.csv is among the project's files"
     doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"
     doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"

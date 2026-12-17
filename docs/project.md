@@ -99,7 +99,8 @@ Land 2026/                  the project folder: this is what is opened
 
 Older projects may also have `cache/`, `files/`, `survey/` (with `files/`, `survey.bin` and
 `made/`) or `shotlogs/`; a new project makes none of them.
-These folders stay in place when the project is opened.
+These folders stay in place when the project is opened. Opening a project leaves the files
+inside its old `survey/` folder untouched.
 
 - **Logs/ holds the messages of each start of the program in the project**, one new file
   per start (a project change, a new start of the program, makes one too):
@@ -181,9 +182,12 @@ field record, source, channel range and receiver range.
 Opening a project rebuilds its map and match geometry from the database. If a held
 SEG P1 file cannot be placed in the project's coordinate system, the other layers
 still appear and Messages explains which file was left out and why. Reopening and
-importing a held file use its saved coordinate-system choice. An empty database
-has an empty survey. Bring a database backup or import the originals again when moving
-a project to another computer.
+importing a held file use its saved coordinate-system choice. When the local database lacks
+a survey file listed in `project.nif`, the Project window lists its original as “not imported on
+this computer”. Those entries contribute no layers or counts. The old loose survey files,
+generated O files and binary survey stay on disk. Opening the project reads survey records from
+the database alone. Bring a database backup or import the originals again when moving a
+project to another computer.
 
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation, and so does the check of the survey its database holds that runs just after a project opens. An Open can name several files. A second request is refused with
@@ -320,12 +324,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 - **`survey/`** may contain legacy copies and a binary survey from an older version.
   Import, Update, reopen and Clear survey leave that folder untouched. The project's
   records database holds the parsed survey, headers, reading choices and hashes of
-  the originals. It also holds the O records generated from X. The `copy` names in
-  `project.nif` identify entries and need no corresponding files on disk.
+  the originals. It also holds the O records generated from X.
   Survey files the document names that the records database lacks (an older version's, or
-  ones imported on another computer) stay in the document after the held ones, unchanged:
-  their originals are not looked at, a restore and an import keep them, and a save writes
-  them. These entries do not count as a survey, lock the project's coordinate system
+  ones imported on another computer) stay in the document after the held ones.
+  They are listed as “not imported on this computer”. A restore or an import leaves
+  these originals unread, and the next save keeps their original paths and import identity. These entries do not count as a survey, lock the project's coordinate system
   or delay station moves. Importing one again lists it once, as held. Clear survey
   removes the entries when it clears a held survey.
 - **`shotlogs/`** is where an earlier version kept copies of imported shot logs. This
@@ -397,7 +400,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
  (created "2026-11-15T21:40:00Z")
  (data (folder (path "../field/day1") (absolute "/mnt/field/day1")))
  (survey
-  (file (kind sps) (copy "survey/files/land.s")
+  (file (kind sps)
    (path "../samples/land/land.s") (absolute "/data/samples/land/land.s")
    (size 776) (modified 1763200961 120000000) (quick "9a0c51f3e2d4b6a7"))
   (join (trailingDigits false) (multiComponent false) (coordinates fill)
@@ -407,7 +410,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   (imported "2026-11-15T21:42:10Z"))
  (crs (code "EPSG:2278") (name "NAD83 / Texas South Central (ftUS)") (unit usFeet)
   (epsg "v13.102") (wkt "PROJCRS[...]"))
-  (surveycrs (of "survey/files/land.s" (size 776) (quick "9a0c51f3e2d4b6a7")
+  (surveycrs (of (path "../samples/land/land.s") (absolute "/data/samples/land/land.s")
+   (size 776) (quick "9a0c51f3e2d4b6a7")
    (crs (code "EPSG:4267") (from user))))
  (processing (dc none) (band bandPass) (f1 4.0) (f2 8.0) (f3 60.0) (f4 80.0) (aux false))
  (displayPresets (preset "Section" (mode density) ...))
@@ -422,7 +426,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (positionTolerance 0.0)))
  ```
 
-  On reopen, viewSEG checks any interrupted import listed under `importing` for
+  The document identifies survey entries by original paths and import identity. Older
+  documents may also contain copy names, which are dropped the next time the document is
+  saved. On reopen, viewSEG checks any interrupted import listed under `importing` for
   conflicting relation files. It restores the held survey from the database without
   replaying the interrupted import.
 
@@ -466,18 +472,18 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
   the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom
   true))`. The systems of the survey files are one node, `surveycrs`, beside it: an `of` for
-  each copy, giving its stored name and its identity (`size`, `quick`, and `full` when known) and
+  each original, giving its recorded paths and its identity (`size`, `quick`, and `full` when known) and
   its `crs` with `from`, which is `header` (the file says it), `user` (chosen by the user) or
   `assumed` (taken to be the project's), and `said`, what the header said. The program writes
   a system the user chose (`from user`) when the choice is applied, and leaves a file they did
   not choose with none: what the headers say is read from the file at every open, not stored.
-  An `of` belongs to the copy of that name with that identity: when the file was removed or
+  An `of` belongs to the original with those paths and that identity: when the file was removed or
   replaced by another
   under the same name, the entry is said and left out. Both nodes are at the top of the
   document, so an older program keeps them and writes them back. A `crs` with neither code nor
   wkt, a value of the wrong kind, or a file's with no or an unknown `from` is said and left
   out; the rest of the document is read. A child this version does not know is kept and
-  written back. A `crs` or `surveycrs` given twice, or an `of` for a copy that has one, is
+  written back. A `crs` or `surveycrs` given twice, or an `of` for an original that has one, is
   said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
   file's `crs` carries its WKT only when it has no code. The program does not save a project
   document the reader would refuse: larger than 4 MB, of more than 1,000,000 nodes or nested

@@ -1,15 +1,6 @@
-## Survey copy names in project.nif and their validation on open.
-##
-## - a survey `copy` that is not `survey/files/<plain name>` ("../victim.sps",
-##   "survey/files/../victim.sps", "." or "") is refused by the reader, so it
-##   never names a place outside `survey/files/`;
-## - a project whose document names such a copy is opened, and the file it
-##   names outside the project is still there afterwards.
-##
-## Seen to fail: with the reader's check left out, "a copy outside the
-## project is refused" (the problem list was empty) and "a file outside the
-## project was removed on open" (the file was deleted).
-import std/[os, strutils, times]
+## An older survey copy name is metadata. It cannot name a file to open, remove or protect.
+## Removing the original-path check admits an entry with only a legacy copy name.
+import std/[os, strutils]
 import viewSEG/core/[jobs, join, project, projectnif, state]
 import utils/[fixtures, waiting]
 
@@ -20,20 +11,15 @@ template settle(st: var AppState; cond: untyped): bool =
 proc main*() =
 
   block reader:
-    var problems: seq[string]
-    for bad in ["../victim.sps", "a.sps", "survey/files/../victim.sps",
-        "survey/files/a/b.sps", "survey/files/a\\b.sps", "survey/files/c:x.sps",
-        "survey/files/.", "survey/files/..", "survey/files/", ""]:
-      var d = ProjectDoc(name: "Job", created: getTime())
-      d.survey = @[SurveyCopy(kind: jkSps, copy: bad, size: 1, quick: 1)]
-      problems.setLen 0
-      discard readProject(projectDocument(d), "project.nif", problems)
-      doAssert problems.len == 1 and "copy" in problems[0], "refused: " & bad & " " & $problems
-    problems.setLen 0
-    var ok = ProjectDoc(name: "Job", created: getTime())
-    ok.survey = @[SurveyCopy(kind: jkSps, copy: "survey/files/a.sps", size: 1, quick: 1)]
-    let back = readProject(projectDocument(ok), "project.nif", problems)
-    doAssert problems.len == 0 and back.survey.len == 1, $problems
+    let doc = """(project (version 1) (survey
+      (file (kind sps) (copy "../victim.sps") (path "../field/land.s"))
+      (file (kind sps) (copy "survey/files/unknown.s"))))"""
+    var problems: seq[string] = @[]
+    let back = readProject(doc, "project.nif", problems)
+    doAssert back.survey.len == 0 and back.unheld.len == 1,
+      "a legacy copy with no original was listed"
+    doAssert problems.len == 1 and "names no original" in problems[0], $problems
+    doAssert "../victim.sps" notin projectDocument(back), "a hostile legacy name was written back"
 
   withFixtures fx:
     let sv = fx.surveySps()
@@ -41,10 +27,9 @@ proc main*() =
     copyFile(sv.s, victim)
     let job = fx.dir / "Job"
     createDir(job / "survey" / "files")
-    var d = ProjectDoc(name: "Job", created: getTime())
-    d.survey = @[SurveyCopy(kind: jkSps, copy: "../victim.sps",
-      original: ProjectPath(absolute: "/nowhere/x.sps"), size: 1, quick: 1)]
-    writeFile(job / ProjectFileName, projectDocument(d))
+    let legacy = """(project (version 1) (name "Job") (survey
+      (file (kind sps) (copy "../victim.sps") (absolute "/nowhere/x.sps"))))"""
+    writeFile(documentOf(job), legacy)
     var st = initAppState()
     st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckOpenProject, projectPath: job)

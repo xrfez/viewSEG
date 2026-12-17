@@ -146,7 +146,6 @@ func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.i
 
 const
   MadeFolder = "made" ## path component identifying generated O entries
-  MadeCopy = SurveyFolder & "/" & MadeFolder & "/"
 
 
 func madeIn(dir: string): string {.inline.} =
@@ -159,23 +158,15 @@ func holdsO*(l: SurveyLayer): bool {.inline.} =
   l.origin == loSurveyFile and l.relationRuns > l.xRuns
 
 
-func isMadeCopy(c: SurveyCopy): bool {.inline.} =
-  ## Whether the original path marks a generated O entry. The database assigns
-  ## this prefix without writing a file.
-  c.original.path.startsWith(MadeCopy)
-
-
 func isMadeO*(state: AppState; l: SurveyLayer): bool =
   ## Whether survey layer `l` is the generated O layer of the project: never one the
   ## user chose.
   if not l.holdsO or state.project.dir.len == 0: return false
-  if l.path.startsWith(state.project.dir.madeIn & DirSep): return true
-  for c in state.project.doc.survey:
-    if c.isMadeCopy and state.project.dir.partOf(c.copy) == l.path: return true
+  result = l.path.startsWith(state.project.dir.madeIn & DirSep)
 
 
 func isMadePath*(state: AppState; path: string): bool =
-  ## Whether the survey file `path` is the O file the program made for the project's X file.
+  ## Whether `path` identifies the O layer generated for the project's X file.
   let i = state.survey.layers.findFile(path)
   i >= 0 and state.isMadeO(state.survey.layers.layers[i])
 

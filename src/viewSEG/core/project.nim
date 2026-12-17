@@ -38,9 +38,9 @@ const
   ProjectVersion* = 1                    ## the document's format
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
   SurveyFolder* = "survey"               ## legacy survey folder and prefix of generated O paths
-  SurveyCopies* = "survey/files"         ## prefix of survey entry names in the document
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
   SurveyStoreName* = "survey/survey.bin" ## an older project's binary survey
+  SurveyNotImported* = "not imported on this computer" ## status of an entry missing from the database
   LockName* = ".lock"                    ## the lock between programs
   OwnerName* = "owner.nif"               ## who holds the lock
   MaxProjectData* = 64                   ## data folders a project keeps, at most
@@ -59,19 +59,16 @@ type
     path*: string ## relative to the project folder ("/" between parts); "" when there is none
     absolute*: string ## where it was last found
 
-  SurveyCopy* = object
-    ## A survey entry in the document or the database's held listing. Its copy name
-    ## identifies the entry even when no file exists at that path.
-    kind*: JoinFileKind ## format identified at import
-    role*: CsvRole ## CSV: which stations its rows are
-    choices*: SpsChoices ## How the SPS records were read. Default for SEG P1 and CSV.
+  SurveyEntry* = object            ## An original in the project's survey listing, identified at import.
+    kind*: JoinFileKind            ## format identified at import
+    role*: CsvRole                 ## CSV: which stations its rows are
+    choices*: SpsChoices           ## How the SPS records were read. Default for SEG P1 and CSV.
     onlyKinds*: set[SurveyContent] ## kinds held after a partial replacement
-    copy*: string ## name relative to the project folder ("survey/files/a.sps")
-    original*: ProjectPath
-    size*: int64 ## the original's size at import
-    modified*: Time ## its modification time then
-    quick*: uint64 ## its first and last 64 KiB's hash then (`quickIdentity`)
-    full*: uint64 ## the full hash of the original at import, or 0 when unknown
+    original*: ProjectPath         ## the paths recorded for the original or generated layer
+    size*: int64                   ## the original's size at import
+    modified*: Time                ## its modification time then
+    quick*: uint64                 ## its first and last 64 KiB's hash then (`quickIdentity`)
+    full*: uint64                  ## the full hash of the original at import, or 0 when unknown
     changedModified*: Time
       ## the original's modification time when it was found changed by a read of every
       ## byte: not read again until its time moves
@@ -84,7 +81,7 @@ type
 
   ImportFile* = object
     ## An interrupted import's original and reading choices, checked on reopen.
-    kind*: JoinFileKind  ## as the import told it (`SurveyCopy.kind`)
+    kind*: JoinFileKind  ## as the import told it (`SurveyEntry.kind`)
     role*: CsvRole
     choices*: SpsChoices ## SPS reading choices recorded for the original.
     original*: ProjectPath
@@ -138,8 +135,8 @@ type
     name*: string
     created*: Time
     data*: seq[ProjectPath]        ## the data folders, the first listed when the project opens
-    survey*: seq[SurveyCopy]       ## the listing on disk, only the database's files in an open project
-    unheld*: seq[SurveyCopy]       ## listed files kept apart until the database confirms them
+    survey*: seq[SurveyEntry]      ## the files confirmed by the records database
+    unheld*: seq[SurveyEntry]      ## document entries the local database has yet to confirm
     importing*: seq[ImportFile]    ## entries of an interrupted import, checked on reopen
     options*: JoinOptions          ## the import's options
     units*: JoinUnits              ## its units, as the user confirmed them or the headers said
@@ -323,7 +320,7 @@ type
       openProblem*: string               ## the startup refusal sentence, or "" when usable
     of pnSurvey:
       heldLayers*: seq[SurveyLayer]      ## Map layers of the held files, in import order.
-      heldFiles*: seq[SurveyCopy]        ## Descriptions of the held originals.
+      heldFiles*: seq[SurveyEntry]       ## Descriptions of the held originals.
       heldCounts*: StoreInfo
         ## What the held files hold, read with `heldFiles` in the same request.
       importOptions*: JoinOptions        ## Options from the import whose records were committed.
@@ -376,7 +373,7 @@ func choicesFor*(kind: JoinFileKind; choices: SpsChoices): SpsChoices {.inline.}
   ## Only an SPS file keeps column choices. SEG P1 and CSV use their own readers.
   if kind == jkSps: choices else: SpsChoices()
 
-iterator listedFiles*(d: ProjectDoc): SurveyCopy =
+iterator listedFiles*(d: ProjectDoc): SurveyEntry =
   ## All survey entries for saving the document and protecting paths from overwrite.
   for file in d.survey: yield file
   for file in d.unheld: yield file
@@ -412,12 +409,12 @@ func documentOf*(dir: string): string {.inline.} =
   dir / ProjectFileName
 
 func partOf*(dir, part: string): string {.inline.} =
-  ## A part of the project in `dir` (`SurveyStoreName`, `SurveyCopies`).
+  ## A project-relative path resolved under `dir`.
   dir / part.replace('/', DirSep)
 
-func joinFile*(c: SurveyCopy; dir: string): JoinFile {.inline.} =
-  ## The stored description and project-relative name resolved under `dir`.
-  JoinFile(path: dir.partOf(c.copy), kind: c.kind, role: c.role, choices: some(c.choices))
+func joinFile*(entry: SurveyEntry; path: string): JoinFile {.inline.} =
+  ## The held file's reading choices with the original's resolved path.
+  JoinFile(path: path, kind: entry.kind, role: entry.role, choices: some(entry.choices))
 
 func joinFile*(f: ImportFile): JoinFile {.inline.} =
   ## The interrupted entry's reading choices. The caller supplies the original's path.
@@ -511,12 +508,10 @@ proc placeOf*(dir, target: string): ProjectPath =
   except Exception:
     discard
 
-proc copyOf*(dir: string; c: SurveyCopy; path: string): bool =
-  ## Matches a survey copy by its own path or either recorded path of its original.
-  let original = placeOf(dir, path)
-  dir.partOf(c.copy) == path or
-    (original.path.len > 0 and original.path == c.original.path) or
-    (original.absolute.len > 0 and original.absolute == c.original.absolute)
+func matchesOriginal*(entry: SurveyEntry; dir, path: string): bool =
+  ## Whether the canonical `path` is a recorded location of the original.
+  path.len > 0 and (path == entry.original.absolute or
+    (entry.original.path.len > 0 and path == dir.partOf(entry.original.path)))
 
 func localProjectPath*(path: string): string =
   ## Use the host's separators in a temporary path for a project lookup. Preserves case.
@@ -552,19 +547,10 @@ func locateFolder*(doc: ProjectDoc; was: string): int =
     if was.sameFolder(d.absolute) or was.sameFolder(d.path) or was.sameFolder(d.displayName):
       return i
 
-func windowsDeviceName(name: string): bool =
-  ## Whether `name` (with or without an extension) is a name Windows keeps
-  ## for a device: `CON`, `NUL`, `COM1`, `LPT3`. Opening one reaches the
-  ## device, not a file.
-  let stem = name.split('.', 1)[0].strip(leading = false, trailing = true,
-    chars = {' ', '.'}).toUpperAscii
-  stem in ["CON", "PRN", "AUX", "NUL"] or
-    (stem.len == 4 and stem[0 .. 2] in ["COM", "LPT"] and stem[3] in {'1' .. '9'})
-
 func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
-  ## database, the legacy `survey.bin`, each entry name and its original (the path relative
+  ## database, the legacy `survey.bin`, each listed original (the path relative
   ## to the project, resolved there, and where it was last found), and the originals of an
   ## interrupted import in the same way. A shot log is not copied into the project.
   ## A file of the same name beside the project is not one of them. None for no project
@@ -574,30 +560,9 @@ func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
   if dir.len > 0:
     result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
-    for s in doc.listedFiles:
-      if s.copy.len > 0: result.add partOf(dir, s.copy)
-      result.add s.original.ownPlaces(dir)
+    for s in doc.listedFiles: result.add s.original.ownPlaces(dir)
     for f in doc.importing: result.add f.original.ownPlaces(dir)
     for path in result.mitems: path = normalizedPath(path)
-
-func copyName*(name: string; taken: openArray[string]): string =
-  ## A name for the copy of a file named `name` that none of `taken` has:
-  ## the name itself, else "name-2.ext" and on. Characters a file name cannot
-  ## have on every system (`\ / : * ? " < > |`, controls) are `_`. A trailing
-  ## dot or space is dropped (Windows drops them). A name Windows keeps for
-  ## a device gets a suffix, as a taken name does. The copy's place is a
-  ## file name in `survey/files`.
-  var clean = name
-  for c in mitems(clean):
-    if c in {'\\', '/', ':', '*', '?', '"', '<', '>', '|'} or c < ' ': c = '_'
-  while clean.len > 0 and clean[^1] in {'.', ' '}: clean.setLen(clean.len - 1)
-  if clean.len == 0: clean = "_"
-  result = clean
-  var n = 2
-  let (stem, ext) = (clean.changeFileExt(""), clean.splitFile.ext)
-  while result in taken or result.windowsDeviceName:
-    result = stem & "-" & $n & ext
-    inc n
 
 func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =
   ## `p` re-pointed when the folder `fromDir` it was under is now `toDir`

@@ -88,7 +88,7 @@ proc fillRest(d: var ProjectDoc) =
   for i in 0 ..< MaxProjectData:
     d.data.add ProjectPath(path: "../field/day" & $i, absolute: "/mnt/field/day" & $i)
   for i in 0 ..< 64:
-    d.survey.add SurveyCopy(kind: jkSps, copy: "survey/files/" & $i & ".sps",
+    d.survey.add SurveyEntry(kind: jkSps,
       original: ProjectPath(path: "../survey/" & $i & ".sps", absolute: "/data/" & $i & ".sps"),
       size: 10, quick: uint64(i + 1), full: uint64(i + 100))
   for i in 0 ..< MaxSensors:

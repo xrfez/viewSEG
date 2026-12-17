@@ -165,7 +165,7 @@ import reads/panels as readPanels
 import reads/survey as readSurvey
 from reads/helpers import onTheMap, plural, usable
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
-  checkingWords, copyAt, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
+  checkingWords, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
   gatherEditsWait, nextRefView, openTells, pendingShotEdit, recordsWanted, seismicAt,
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
   reversedOwnOrRule, traceKilled
@@ -4825,7 +4825,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
-  p.doc.unheld = move p.doc.survey
   p.doc.store = StoreInfo()
   state.dropHeld()
   state.crs.voidCrsAsks()
@@ -4936,7 +4935,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     if imported:
       state.crs.wantCrs(news.missingDatum)
       for path in state.crs.dropNotGeographic(news.surveyFailure, news.refusedCrsPaths):
-        state.dropChosenOnCopy(path)
+        state.dropChosenOnSurvey(path)
       state.survey.joinReports.publish(JoinReport(outcome: joFailed, words: @[words]),
         replacesImport = true)
       if news.committed: state.adoptHeld(news, imported = true)
@@ -5533,7 +5532,7 @@ proc chooseCrs(state: var AppState; cmd: Command) =
   let mayStore = stores(cmd.origin, knKeep, state.agentLevel)
   let drop = state.crs.chooseCrs(cmd, state.jobs, state.log, state.inbox, loaded, lockedWords,
     mayStore)
-  if drop.len > 0: state.dropChosenOnCopy(drop)
+  if drop.len > 0: state.dropChosenOnSurvey(drop)
 
 proc takeCrs(state: var AppState; m: Msg) =
   ## A system the job looked up: set as the project's (kept in the project; the run's with no
@@ -5547,13 +5546,13 @@ proc takeCrs(state: var AppState; m: Msg) =
       asked.origin) else: ""
   let tail = state.crs.takeCrs(m, state.log, state.mapCrs, state.crsLocked, state.inProject,
     loaded, lockedWords)
-  if tail.keepPath.len > 0: state.keepChosenOnCopy(tail.keepPath, tail.keepDef)
+  if tail.keepPath.len > 0: state.keepChosenOnSurvey(tail.keepPath, tail.keepDef)
   if tail.setProject:
     p.doc.crs = some(m.crsDef)
     state.projectChanged()
   if tail.say.len > 0: state.log.add(tail.sev, "project", tail.say)
   if tail.reopen: state.reopenUnderlays()
-  for path in tail.waited: state.keepChosenOnCopy(path, m.crsDef)
+  for path in tail.waited: state.keepChosenOnSurvey(path, m.crsDef)
   if tail.waited.len > 0 and not state.refuseSurveyWork():
     for path in tail.waited: state.loadSurvey(path)
 
@@ -6335,7 +6334,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
         of jsCancelled: state.log.add(sevInfo, name, "Loading " & name & " was cancelled.")
         else: discard
         for path in state.crs.loadEnded(x.path, job.error,
-            state.survey.layers.findFile(x.path) >= 0, state.log): state.dropChosenOnCopy(path)
+            state.survey.layers.findFile(x.path) >= 0, state.log): state.dropChosenOnSurvey(path)
         let dropped = state.survey.droppedLoads.find(job.id)
         if dropped >= 0: state.survey.droppedLoads.delete(dropped)
         state.loaded(job.id, NoSurveyLayer, x.path, job.error)

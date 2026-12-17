@@ -234,7 +234,7 @@ proc main*() =
       writeFile(src, original)
       var t: Time
       let id = quickIdentity(src, t)
-      let copy = SurveyCopy(kind: jkSps, copy: "survey/files/s.sps",
+      let copy = SurveyEntry(kind: jkSps,
         original: ProjectPath(absolute: src), size: id.size, modified: t, quick: id.quick,
         full: fullHash(src))
       setLastModificationTime(src, t + initDuration(seconds = 30))

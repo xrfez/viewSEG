@@ -8,9 +8,11 @@
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
 ## - a document with no system written as it always was;
-## - the files' systems as one node, each entry with its copy's name and identity: an
-##   entry whose copy is gone, or whose copy is another file under the same name, said
+## - the files' systems as one node, each entry with its original's paths and identity: an
+##   entry with a different path or identity is reported
 ##   and left out; the node kept as it was by a program that does not know it;
+##   without the path check, another name inherited the CRS, and without the
+##   legacy CRS key, the old entry lost its original's identity;
 ## - a node that cannot be used (no code and no wkt, an unknown origin, a
 ##   number where a string is needed) said and left out, the rest of the
 ##   document read;
@@ -98,8 +100,8 @@ const Before = """
  (data
   (folder (path "../field/day1") (absolute "/mnt/field/day1")))
  (survey
-  (file (kind sps) (copy "survey/files/a.sps") (path "../survey/a.sps") (size 10) (modified 0 0) (quick "0000000000000001"))
-  (file (kind csv) (role receivers) (copy "survey/files/b.csv") (size 20) (modified 0 0) (quick "0000000000000002"))
+  (file (kind sps) (path "../survey/a.sps") (size 10) (modified 0 0) (quick "0000000000000001"))
+  (file (kind csv) (role receivers) (path "../survey/b.csv") (size 20) (modified 0 0) (quick "0000000000000002"))
   (join (trailingDigits false) (multiComponent false) (coordinates fill) (traceMatch auto) (lineNames))
   (units (survey usFeet) (file feet) (surveyFromHeaders false) (fileFromHeaders false))
   (notes "H20 grid units: US survey feet"))
@@ -111,9 +113,10 @@ proc sample(): ProjectDoc =
   result.name = "Land 2026"
   result.created = initTime(1_763_200_961, 0)
   result.data = @[ProjectPath(path: "../field/day1", absolute: "/mnt/field/day1")]
-  result.survey = @[SurveyCopy(kind: jkSps, copy: "survey/files/a.sps",
-    original: ProjectPath(path: "../survey/a.sps"), size: 10, quick: 1),
-    SurveyCopy(kind: jkCsv, role: crReceivers, copy: "survey/files/b.csv", size: 20, quick: 2)]
+  result.survey = @[SurveyEntry(kind: jkSps, original: ProjectPath(path: "../survey/a.sps"),
+      size: 10, quick: 1),
+    SurveyEntry(kind: jkCsv, role: crReceivers, original: ProjectPath(path: "../survey/b.csv"),
+      size: 20, quick: 2)]
   result.units = JoinUnits(survey: suUsFeet, file: suFeet)
   result.notes = @["H20 grid units: US survey feet"]
 
@@ -135,7 +138,7 @@ proc main*() =
     doAssert text == Before, "a document with no system is written as it was: " & text
     let back = load(text, problems)
     doAssert problems.len == 0, $problems
-    doAssert back.crs.isNone and back.survey[0].crs.isNone
+    doAssert back.crs.isNone and back.unheld[0].crs.isNone
 
   block project_forms:
     var d = sample()
@@ -163,10 +166,22 @@ proc main*() =
       let text = projectDocument(d)
       let back = load(text, problems)
       doAssert problems.len == 0, $problems
-      doAssert back.survey[0].crs == d.survey[0].crs, "a file's system came back"
-      doAssert back.survey[1].crs == d.survey[1].crs, "the three origins " & $origin
-      doAssert back.survey == d.survey
+      doAssert back.unheld[0].crs == d.survey[0].crs, "a file's system came back"
+      doAssert back.unheld[1].crs == d.survey[1].crs, "the three origins " & $origin
+      doAssert back.unheld == d.survey
     doAssert "(from header)" in projectDocument(d)
+
+  block legacy_original:
+    var d = sample()
+    d.survey[0].crs = some(SourceCrs(def: TexasCode, origin: coUser))
+    let text = projectDocument(d)
+    let legacy = text.replace("(kind sps) (path",
+      "(kind sps) (copy \"survey/files/a.sps\") (path").replace(
+      "(of (path \"../survey/a.sps\")", "(of \"survey/files/a.sps\"")
+    let back = load(legacy, problems)
+    doAssert problems.len == 0 and back.unheld == d.survey,
+      "a legacy coordinate system lost its original's identity: " & $problems
+    doAssert projectDocument(back) == text, "legacy CRS key was written back"
 
   block odd_strings:
     var d = sample()
@@ -178,7 +193,7 @@ proc main*() =
     let back = load(projectDocument(d), problems)
     doAssert problems.len == 0, $problems
     doAssert back.crs == d.crs, "odd strings in the project's system"
-    doAssert back.survey[0].crs == d.survey[0].crs, "odd strings in a file's system"
+    doAssert back.unheld[0].crs == d.survey[0].crs, "odd strings in a file's system"
 
   block long_wkt:
     var d = sample()
@@ -198,31 +213,31 @@ proc main*() =
       let back = load(plain.replace("(survey", badCrs & "\n (survey"), problems)
       doAssert problems.len >= 1 and "left out" in problems.join("\n"), badCrs
       doAssert back.crs.isNone, "a node with nothing usable is left out: " & badCrs
-      doAssert back.survey.len == 2 and back.name == "Land 2026" and back.notes.len == 1,
+      doAssert back.unheld.len == 2 and back.name == "Land 2026" and back.notes.len == 1,
         "the rest is read: " & badCrs
     # A survey file's entry: an unknown origin, none, no code or wkt, a number for what it
-    # said, no identity, a copy that is not there, a copy of another identity.
+    # said, no identity, a different original, or an original with a different identity.
     var good = sample()
     good.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
     let goodText = projectDocument(good)
-    doAssert "(of \"survey/files/a.sps\"" in goodText, goodText
+    doAssert "(of (path \"../survey/a.sps\")" in goodText, goodText
     let entry = "(crs (code \"EPSG:4267\") (from user))"
     for badCrs in ["(crs (code \"EPSG:4267\") (from nowhere))", "(crs (code \"EPSG:4267\"))",
         "(crs (from user))", "(crs (code \"EPSG:4267\") (from user) (said 5))"]:
       let back = load(goodText.replace(entry, badCrs), problems)
       doAssert problems.len >= 1 and "left out" in problems.join("\n"), badCrs
-      doAssert back.survey.len == 2 and back.survey[0].crs.isNone and
-        back.survey[0].size == 10, "the file is read without it: " & badCrs
-    for (what, text) in [("another name", goodText.replace("(of \"survey/files/a.sps\"",
-          "(of \"survey/files/c.sps\"")),
-        ("another size", goodText.replace("(of \"survey/files/a.sps\" (size 10)",
-          "(of \"survey/files/a.sps\" (size 11)")),
+      doAssert back.unheld.len == 2 and back.unheld[0].crs.isNone and
+        back.unheld[0].size == 10, "the file is read without it: " & badCrs
+    for (what, text) in [("another name", goodText.replace("(of (path \"../survey/a.sps\")",
+          "(of (path \"../survey/c.sps\")")),
+        ("another size", goodText.replace("(of (path \"../survey/a.sps\") (size 10)",
+          "(of (path \"../survey/a.sps\") (size 11)")),
         ("another hash", goodText.replace("(quick \"0000000000000001\") (crs",
           "(quick \"0000000000000009\") (crs")),
-        ("no identity", goodText.replace("(of \"survey/files/a.sps\" (size 10)", "(of \"survey/files/a.sps\"")
+        ("no identity", goodText.replace("(of (path \"../survey/a.sps\") (size 10)", "(of (path \"../survey/a.sps\")")
           )]:
       let back = load(text, problems)
-      doAssert back.survey.len == 2 and back.survey[0].crs.isNone and back.survey[1].crs.isNone,
+      doAssert back.unheld.len == 2 and back.unheld[0].crs.isNone and back.unheld[1].crs.isNone,
         what
       doAssert problems.len >= 1 and "left out" in problems.join("\n"), what
 
@@ -233,22 +248,22 @@ proc main*() =
     var text = projectDocument(d)
     text = text.replace("(unit usFeet)", "(unit usFeet) (axisOrder \"enu\")")
     text = text.replace("(from header)", "(from header) (confidence 3 (why \"x\"))")
-    text = text.replace("(of \"survey/files/a.sps\"", "(of \"survey/files/a.sps\" (extra 1)")
+    text = text.replace("(of (path \"../survey/a.sps\")", "(of (path \"../survey/a.sps\") (extra 1)")
     text = text.replace("(surveycrs", "(surveycrs (other \"y\")")
     let back = load(text, problems)
     doAssert problems.len == 0, $problems
     doAssert back.crs == some(Texas) and back.crsLater.len == 1 and
       back.crsLater[0].tag == "axisOrder"
-    doAssert back.survey[0].crsLater.len == 1 and back.survey[0].crsLater[0].tag == "confidence"
-    doAssert back.survey[0].crsOfLater.len == 1 and back.surveyCrsLater.len == 1
+    doAssert back.unheld[0].crsLater.len == 1 and back.unheld[0].crsLater[0].tag == "confidence"
+    doAssert back.unheld[0].crsOfLater.len == 1 and back.surveyCrsLater.len == 1
     let again = projectDocument(back)
     doAssert "(axisOrder \"enu\")" in again, "an unknown child of a crs is kept"
     doAssert "(confidence 3 (why \"x\"))" in again, "an unknown child of a file's crs is kept"
     doAssert "(extra 1)" in again and "(other \"y\")" in again, "unknown children of of and surveycrs"
     let twice = load(again, problems)
     doAssert twice.crsLater == back.crsLater and
-      twice.survey[0].crsLater == back.survey[0].crsLater and
-      twice.survey[0].crsOfLater == back.survey[0].crsOfLater and
+      twice.unheld[0].crsLater == back.unheld[0].crsLater and
+      twice.unheld[0].crsOfLater == back.unheld[0].crsOfLater and
       twice.surveyCrsLater == back.surveyCrsLater
 
   block older_program:
@@ -284,8 +299,8 @@ proc main*() =
     older = older[0 ..< older.rfind(')')] & "\n " & moved.join("\n ") & ")\n"
     let back = load(older, problems)
     doAssert problems.len == 0, $problems
-    doAssert back.crs == d.crs and back.survey[0].crs == d.survey[0].crs and
-      back.survey[1].crs == d.survey[1].crs, "a document an older program wrote"
+    doAssert back.crs == d.crs and back.unheld[0].crs == d.survey[0].crs and
+      back.unheld[1].crs == d.survey[1].crs, "a document an older program wrote"
 
   block size_and_duplicates:
     var d = sample()
@@ -293,7 +308,7 @@ proc main*() =
     d.survey[0].crs = some(SourceCrs(def: Texas, origin: coUser))
     let text = projectDocument(d)
     doAssert text.count("PROJCRS") == 1, "a file's code identifies its system: no wkt again"
-    doAssert load(text, problems).survey[0].crs.get.def.code == "EPSG:2278"
+    doAssert load(text, problems).unheld[0].crs.get.def.code == "EPSG:2278"
     # A WKT over the limit is said and its node left out; the check is exported.
     doAssert wktProblem("x".repeat(MaxWktBytes)).len == 0
     doAssert wktProblem("x".repeat(MaxWktBytes + 1)).len > 0
@@ -313,15 +328,15 @@ proc main*() =
     d = sample()
     d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
     let doc = projectDocument(d)
-    let ofNode = "(of \"survey/files/a.sps\" (size 10) (quick \"0000000000000001\") " &
+    let ofNode = "(of (path \"../survey/a.sps\") (size 10) (quick \"0000000000000001\") " &
       "(crs (code \"EPSG:4267\") (from user)))"
     doAssert ofNode in doc
     back = load(doc.replace(ofNode, ofNode & "\n  " &
       ofNode.replace("EPSG:4267", "EPSG:9999")), problems)
-    doAssert back.survey[0].crs.get.def.code == "EPSG:4267" and problems.len == 1 and
+    doAssert back.unheld[0].crs.get.def.code == "EPSG:4267" and problems.len == 1 and
       "given twice" in problems[0], $problems
     back = load(doc.replace("(surveycrs", "(surveycrs)\n (surveycrs"), problems)
-    doAssert back.survey[0].crs.isNone and problems.len == 1 and "given twice" in problems[0],
+    doAssert back.unheld[0].crs.isNone and problems.len == 1 and "given twice" in problems[0],
       $problems
 
   block damaged_identity:
@@ -330,7 +345,7 @@ proc main*() =
     let doc = projectDocument(d)
     let back = load(doc.replace("(quick \"0000000000000001\") (crs", "(quick \"zz\") (crs"),
       problems)
-    doAssert back.survey[0].crs.isNone and problems.len == 1 and
+    doAssert back.unheld[0].crs.isNone and problems.len == 1 and
       "no longer" notin problems[0], $problems
     # `custom` is still refused after more problems than the worded list holds.
     var text = projectDocument(sample())
@@ -690,8 +705,7 @@ proc main*() =
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file, code: "EPSG:4326",
           byHand: true))
         # The look-up is in flight. The file is loaded before its answer is taken.
-        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/late.p1",
-          original: ProjectPath(absolute: file))]
+        st.project.doc.survey = @[SurveyEntry(kind: jkP1, original: ProjectPath(absolute: file))]
         doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
           "the late answer was not refused"
         doAssert st.settle(st.idle)
@@ -714,8 +728,7 @@ proc main*() =
         st.agentLevel = alChange
         st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: file,
           code: "EPSG:4326", byHand: true))
-        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/lateagent.p1",
-          original: ProjectPath(absolute: file))]
+        st.project.doc.survey = @[SurveyEntry(kind: jkP1, original: ProjectPath(absolute: file))]
         doAssert st.settle(st.said("\"clear survey\" needs keep; this run is at change.")),
           "an agent below keep was not told it needs keep"
         doAssert not st.said("clear the survey"), "an agent below keep was told to clear"
@@ -729,8 +742,7 @@ proc main*() =
         st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: file,
           code: "EPSG:4326", byHand: true))
         st.agentLevel = alKeep
-        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/lateagent.p1",
-          original: ProjectPath(absolute: file))]
+        st.project.doc.survey = @[SurveyEntry(kind: jkP1, original: ProjectPath(absolute: file))]
         doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
           "a raised level was still told it needs keep"
         doAssert not st.said("needs keep"), "a raised level was told it needs keep"
@@ -754,8 +766,8 @@ proc main*() =
           var st = start(config)
           st.newProject(job)
           if kept:
-            st.project.doc.survey = @[SurveyCopy(kind: jkSps,
-              copy: "survey/files/session.s", original: ProjectPath(absolute: file))]
+            st.project.doc.survey = @[SurveyEntry(kind: jkSps,
+              original: ProjectPath(absolute: file))]
           if not kept:
             st.apply Command(kind: ckLoadSurvey, paths: @[file])
             if not st.settle(st.survey.layers.findFile(file) >= 0 and st.jobs.active.len == 0):

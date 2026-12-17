@@ -21,13 +21,15 @@
 ## An older project's survey entry that its records database lacks stays in the document,
 ## unchanged and unread, through a reopen's restore, an import and the save. Seen to fail:
 ## with the restore's held files written over the document's listing, the reopen dropped it.
+## With the copy-name writer and the old project state report, the document named copies
+## and the listing did not show the original as "not imported on this computer".
 ##
 ## Counting the listing as a survey left the receiver at X 0 after a move to 7100.
 ## Without waiting for the database answer a saved move ran ahead of the join.
 ## Without draining the queue on an empty answer it stayed at the header position.
 ## Quick; headless.
 
-import std/[assertions, importutils, os, sequtils, strutils]
+import std/[assertions, importutils, json, os, sequtils, strutils]
 import viewSEG/core/[appstate, jobs, join, project, projectnif, state, stationmoves]
 import parseSEG
 import viewSEG/core/app/surveystate
@@ -35,6 +37,7 @@ from viewSEG/core/inbox import Msg, MsgKind
 from viewSEG/core/state {.all.} import takeRecords
 import viewSEG/core/records/storeprotocol
 from viewSEG/core/flows/files import surveyBusy
+from viewSEG/remote/tools import Frontend, stateReport
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -110,10 +113,10 @@ proc main*() =
       let config = fx.dir / "config"
       let field = fx.dir / "field"
       createDir(field)
-      let old = SurveyCopy(kind: jkSps, copy: "survey/files/old.s",
+      let old = SurveyEntry(kind: jkSps,
         original: ProjectPath(path: "../field/old.s", absolute: field / "old.s"), size: 123,
         quick: 7, full: 9)
-      let oldR = SurveyCopy(kind: jkSps, copy: "survey/files/land.r",
+      let oldR = SurveyEntry(kind: jkSps,
         original: ProjectPath(absolute: land / "land.r"), size: 5)
       proc imported(st: var AppState; name: string; files: int): bool =
         st.apply Command(kind: ckJoin, joinFile: NoSession,
@@ -129,33 +132,63 @@ proc main*() =
         var problems: seq[string] = @[]
         var doc = readProject(readFile(documentOf(job)), "Old", problems)
         doAssert problems.len == 0, $problems
-        doc.survey.add @[old, oldR]
-        writeFile(documentOf(job), projectDocument(doc))
+        doc.unheld.add @[old, oldR]
+        let legacy = projectDocument(doc).replace(
+          "(quick \"0000000000000007\")",
+          "(copy \"survey/files/old.s\") (quick \"0000000000000007\")").replace(
+          "(size 5) (modified 0 0)", "(copy \"survey/files/land.r\") (size 5) (modified 0 0)")
+        doAssert legacy.count("(copy ") == 2, "the fixture must use old copy names"
+        let copies = [job / "survey" / "files" / "old.s", job / "survey" / "files" / "land.r"]
+        createDir(copies[0].parentDir)
+        for copy in copies: copyFile(land / "land.r", copy)
+        let store = job / "survey" / "survey.bin"
+        let made = job / "survey" / "made" / "land.o"
+        createDir(made.parentDir)
+        writeFile(store, "an older binary survey")
+        writeFile(made, "an older generated relation")
+        writeFile(documentOf(job), legacy)
         result = start(config)
         result.apply(Command(kind: ckOpenProject, projectPath: job))
         doAssert result.settle(result.inProject and not result.surveyBusy and
           result.jobs.active.len == 0), "the reopen did not settle"
+        doAssert readFile(store) == "an older binary survey" and
+          readFile(made) == "an older generated relation", "reopen changed the legacy survey folder"
+        for copy in copies:
+          doAssert readFile(copy) == readFile(land / "land.r"),
+            "reopen changed a legacy survey copy"
+        let report = parseJson(result.stateReport(Frontend(), """{"parts":["project"]}"""))
+        let survey = parseJson(report["content"][0]["text"].getStr)["project"]["survey"]
+        doAssert survey.hasKey("unheld") and survey["unheld"].len == 2 and
+          survey["unheld"][0]["state"].getStr == "not imported on this computer" and
+          survey["unheld"][0]["original"].getStr == old.original.absolute and
+          survey["files"].len == ord(held),
+          "the project report did not list the legacy survey as not imported"
       block held:
         let job = fx.dir / "Old"
         var st = reopenWithOld(job, held = true)
         doAssert st.project.survey == srLoaded
-        doAssert st.project.doc.survey.mapIt(it.copy) ==
-          @["survey/files/land.s"], "the reopen counted files the database lacks"
+        doAssert st.project.doc.survey.mapIt(it.original.displayName) ==
+          @["land.s"], "the reopen counted files the database lacks"
         doAssert st.project.doc.unheld == @[old, oldR], "the reopen dropped the lacking entries"
         doAssert st.project.originals.len == 1, "a lacking file's original was looked at"
         doAssert st.imported("land.r", 2), "land.r was not imported once: " &
-          $st.project.doc.survey.mapIt(it.copy)
+          $st.project.doc.survey.mapIt(it.original.displayName)
         doAssert st.project.doc.unheld == @[old], "the import changed the lacking file's entry"
         st.shutdown()
         var problems: seq[string] = @[]
-        let doc = readProject(readFile(documentOf(job)), "Old", problems)
-        doAssert doc.survey.len == 3 and doc.survey[^1] == old,
+        let saved = readFile(documentOf(job))
+        doAssert "(copy " notin saved and "survey/files/" notin saved,
+          "the saved document still names survey copies"
+        let doc = readProject(saved, "Old", problems)
+        doAssert doc.survey.len == 0 and doc.unheld.len == 3 and doc.unheld[^1] == old,
           "the save dropped or changed the file its database lacks"
       block empty:
         let job = fx.dir / "OldEmpty"
         let record = fx.stationsSegd()
         var st = reopenWithOld(job, held = false)
         defer: st.shutdown()
+        doAssert not st.project.surveyHeld and st.survey.layers.len == 0 and
+          st.project.doc.store == StoreInfo(), "the old survey was read into the database"
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
         var moves = StationMoves()

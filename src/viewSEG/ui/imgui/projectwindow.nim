@@ -652,13 +652,16 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
               " ms, without reading a survey file.")
           for i, c in p.doc.survey:
             let o = if i < p.originals.len: p.originals[i] else: OriginalLook()
-            let line = c.copy.extractFilename & ": " & originalWords(o.state)
+            let line = c.original.displayName & ": " & originalWords(o.state)
             if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
             else: igTextUnformatted(line.cstring, nil)
             tip("Imported from " & c.original.absolute)
           if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
               ClearSurveyHelp, true, marks) and ui.focusProject.acts:
             res.clearSurvey = true
+        for c in p.doc.unheld:
+          t.dim(c.original.displayName & ": " & SurveyNotImported)
+          tip(c.original.absolute)
       let underlaysOpen = igCollapsingHeader_TreeNodeFlags("Underlays##underlays", 0)
       marks.mark("project.underlays.header")
       if underlaysOpen:

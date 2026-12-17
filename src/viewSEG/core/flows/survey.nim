@@ -22,7 +22,7 @@ import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, s
 import ../appstate
 from ../filekinds import fkP1, fkSps
 from ../projectjobs/surveyimport import importSurveyWork
-from ../reads/files import canonical, copyAt, readAs, recordsAccess, recordsOn,
+from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
 from ../reads/panels import joinedOf, joinedRelations, surveyLoading
@@ -253,9 +253,9 @@ func importRefusal(state: AppState; path: string): string =
     return "A survey import is under way: wait for it" & orCancel & ", then load " & name & "."
 
 proc placeOfSurvey*(state: AppState; path: string): FilePlace =
-  ## Uses the source chosen for the copy or original, or the system kept on the copy.
+  ## Uses the source chosen for the original, or the system kept on its held entry.
   result = state.crs.placeOf(path, state.mapCrs, state.gridFolders)
-  let i = state.copyAt(path)
+  let i = state.heldSurveyAt(path)
   if i < 0: return
   template c: untyped = state.project.doc.survey[i]
   if result.source.isNone and c.original.absolute.len > 0 and c.original.absolute != path:
@@ -263,36 +263,34 @@ proc placeOfSurvey*(state: AppState; path: string): FilePlace =
     if alt.source.isSome: result.source = alt.source
   if result.source.isNone and c.crs.isSome: result.source = c.crs
 
-proc putUserCrs(c: var SurveyCopy; chosen: SourceCrs): bool =
+proc putUserCrs(c: var SurveyEntry; chosen: SourceCrs): bool =
   ## Stores `chosen` on `c` when it is not there already. The result says it changed.
-  ## What the headers say is not stored.
   let next = some(chosen)
   if c.crs == next: return false
   c.crs = next
   c.crsLater = @[]
   result = true
 
-proc keepChosenOnCopy*(state: var AppState; path: string; def: CrsDef) =
-  ## The choice just applied for `path` is kept on that file's survey copy, when the
-  ## project holds one and can be written.
+proc keepChosenOnSurvey*(state: var AppState; path: string; def: CrsDef) =
+  ## Records the choice just applied for `path` on the held survey entry.
   if not state.inProject or path.len == 0: return
   let next = SourceCrs(def: def, origin: coUser)
   template p: untyped = state.project
   var changed = false
   for i in 0 ..< p.doc.survey.len:
     template c: untyped = p.doc.survey[i]
-    if c.original.absolute == path or p.dir.partOf(c.copy) == path:
+    if c.matchesOriginal(p.dir, path):
       if putUserCrs(c, next): changed = true
   if changed: state.projectChanged()
 
-proc dropChosenOnCopy*(state: var AppState; path: string) =
+proc dropChosenOnSurvey*(state: var AppState; path: string) =
   ## Removes a withdrawn choice for `path` from the corresponding project entries.
   if not state.inProject or path.len == 0: return
   template p: untyped = state.project
   var changed = false
   for i in 0 ..< p.doc.survey.len:
     template c: untyped = p.doc.survey[i]
-    if (c.original.absolute == path or p.dir.partOf(c.copy) == path) and
+    if c.matchesOriginal(p.dir, path) and
         c.crs.isSome and c.crs.get.origin == coUser:
       c.crs = none(SourceCrs)
       c.crsLater = @[]
@@ -338,11 +336,6 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     discard state.submitSurveyLoad(path, lines, place, ordered, userWrite)
-
-proc keepsCopy(state: AppState; path: string): bool =
-  ## Whether the project holds an entry for the survey file `path`.
-  template p: untyped = state.project
-  state.inProject and p.doc.survey.anyIt(p.dir.copyOf(it, path))
 
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
@@ -467,7 +460,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
         text.add " It replaces " & r.name & ": one " & kindsText(r.contents * nowHolds) &
           " file is loaded at a time."
         let orphans = (r.contents - nowHolds) - heldNow
-        if orphans != {} and not (ours and state.keepsCopy(r.path)):
+        if orphans != {} and not (ours and state.heldSurveyAt(r.path) >= 0):
           orphaned = true
           text.add " " & orphanText(r.name, r.contents, orphans, "went with it")
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
@@ -728,10 +721,8 @@ proc reportUnread(state: var AppState) =
   state.survey.unread.setLen 0
 
 proc keptChoices(state: AppState; path: string): SpsChoices =
-  template p: untyped = state.project
-  result = SpsChoices()
-  for i in countdown(p.doc.survey.high, 0):
-    if p.dir.copyOf(p.doc.survey[i], path): return p.doc.survey[i].choices
+  let at = state.heldSurveyAt(path)
+  result = if at < 0: SpsChoices() else: state.project.doc.survey[at].choices
 
 proc fileReads(state: AppState; files: var openArray[JoinFile];
     places: openArray[FilePlace] = []): SurveyRequest =
@@ -756,9 +747,7 @@ proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
     for i in 0..<min(p.doc.survey.len, p.originals.len):
       let original = p.originals[i]
       if original.state == osChanged:
-        var file = p.doc.survey[i].joinFile(p.dir)
-        file.path = original.path
-        inputs.add file
+        inputs.add p.doc.survey[i].joinFile(original.path)
   else:
     for entry in request.resume:
       var file = entry.joinFile
@@ -807,14 +796,14 @@ proc publishHeldMapImport*(state: var AppState; sentence: string) =
   state.survey.joinReports.publish(JoinReport(outcome: joMapOnly, words: words),
     replacesImport = true)
 
-func names(files: openArray[SurveyCopy]; c: SurveyCopy): bool =
+func names(files: openArray[SurveyEntry]; c: SurveyEntry): bool =
   ## Whether `files` names the original of `c` (by its path in the project, or where it was).
   for f in files:
     if f.original.absolute == c.original.absolute or
         (f.original.path.len > 0 and f.original.path == c.original.path):
       return true
 
-proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy])
+proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyEntry])
 
 proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
   ## Only the database's files take part in the live survey, with what they hold as the
@@ -833,7 +822,7 @@ proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
     p.doc.importing.setLen 0
     state.projectChanged()
 
-proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
+proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyEntry]) =
   ## Retains prior look results for the latest reading of each original and marks newly
   ## read originals without opening them again.
   template p: untyped = state.project
@@ -867,7 +856,7 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
     if file.path in paths: continue
     var place = state.placeOfSurvey(file.path)
     paths.add file.path
-    let kept = state.copyAt(file.path)
+    let kept = state.heldSurveyAt(file.path)
     let choices = if kept >= 0: p.doc.survey[kept].choices else: SpsChoices()
     if kept >= 0: place.source = p.doc.survey[kept].crs
     places[file.path] = place
@@ -945,7 +934,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     state.startHeldImport(files, cmd, if i >= 0: state.sessions[i].id else: NoSession)
     return
   if carried and not state.project.geometry.isNil and
-      files.allIt(state.copyAt(it.path) >= 0):
+      files.allIt(state.heldSurveyAt(it.path) >= 0):
     let id = state.sessions[i].id
     if id notin state.project.queue: state.project.queue.add id
     return
@@ -1104,7 +1093,8 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
     if not j.carried:
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
   of joFailed:
-    for path in state.crs.dropNotGeographic(error, j.files.mapIt(it.path)): state.dropChosenOnCopy(path)
+    for path in state.crs.dropNotGeographic(error, j.files.mapIt(
+        it.path)): state.dropChosenOnSurvey(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too
     elif j.leftOut.len == 0:
       words = @["The survey import failed: " & error & ". " & j.name & " is as it was, and " &
@@ -1245,8 +1235,7 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
     var files: seq[JoinFile] = @[]
     for i, original in p.originals:
       if original.state == osChanged and i < p.doc.survey.len:
-        let file = p.doc.survey[i]
-        files.add JoinFile(path: original.path, kind: file.kind, choices: some(file.choices))
+        files.add p.doc.survey[i].joinFile(original.path)
     let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
       joinUnits: p.doc.units)
     state.startHeldImport(files, request, NoSession)

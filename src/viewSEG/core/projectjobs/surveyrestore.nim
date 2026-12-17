@@ -65,15 +65,12 @@ proc headOf(draft: SurveyFileDraft): SurveyHead =
   SurveyHead(file: JoinFile(path: draft.path, kind: fmt), done: true,
     head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
 
-proc copyOf(dir: string; draft: SurveyFileDraft; copyNames: var seq[string]): SurveyCopy =
-  ## The document's entry for held file `draft`; `copyNames` keeps its name apart from the
-  ## ones before it.
+proc entryOf(dir: string; draft: SurveyFileDraft): SurveyEntry =
+  # The original and import identity of a file held in the database.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let crs = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
             else: none(SourceCrs)
-  copyNames.add copyName(draft.name, copyNames)
-  result = SurveyCopy(kind: fmt, copy: SurveyCopies & "/" & copyNames[^1],
-    original: placeOf(dir, draft.path), size: draft.size.get(0),
+  result = SurveyEntry(kind: fmt, original: placeOf(dir, draft.path), size: draft.size.get(0),
     modified: timeOfNs(draft.modified.get(0)), quick: draft.quick.get(0),
     full: draft.full.get(0), crs: crs)
   if draft.choices.len > 0: result.choices = parseJson(draft.choices).jsonTo(SpsChoices)
@@ -88,18 +85,17 @@ func storeOf(counts: HeldSurveyCounts): StoreInfo =
 
 type HeldListing* = object
   ## The held survey files as one request to the records database gives them.
-  files*: seq[SurveyCopy] ## the document's entries for the files
-  heads*: seq[SurveyHead] ## what their headers say of their units
-  counts*: StoreInfo      ## what they hold
+  files*: seq[SurveyEntry] ## the document's entries for the files
+  heads*: seq[SurveyHead]  ## what their headers say of their units
+  counts*: StoreInfo       ## what they hold
 
 proc heldListing*(access: RecordsAccess; dir: string): HeldListing =
   ## The document's entries for the held survey files, what their headers say of their
   ## units and what they hold, without reading their records.
   result = HeldListing()
   let answer = access.surveyAnswer(Request(kind: rqHeldSurveyFiles))
-  var copyNames: seq[string] = @[]
   for held in answer.surveyFiles:
-    result.files.add copyOf(dir, held.draft, copyNames)
+    result.files.add entryOf(dir, held.draft)
     result.heads.add held.draft.headOf
   result.counts = answer.surveyCounts.storeOf
 
@@ -131,7 +127,6 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   for line in opts.lineNames: g[].mapLine(line.name, line.line)
   let naming = opts.lineNaming
   var names: seq[string] = @[]
-  var copyNames: seq[string] = @[]
   var heads: seq[SurveyHead] = @[]
   var reports: typeof(result.survey.coords) = @[]
   for held in files:
@@ -144,7 +139,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     let headers = headerText(draft.headers)
     let header = if fmt == jkP1: draft.head else: headers
     heads.add draft.headOf
-    result.heldFiles.add copyOf(dir, draft, copyNames)
+    result.heldFiles.add entryOf(dir, draft)
     var fp = target
     fp.name = draft.name
     fp.source = result.heldFiles[^1].crs

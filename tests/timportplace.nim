@@ -16,8 +16,8 @@
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
 ## - After that file is closed and the project reopened, an import with shots.sgy
-##   open, of the original and of the project's copy, and File > Open of either,
-##   place it as the restore did, bit for bit. The choice kept on the copy is
+##   open, and File > Open of the original,
+##   place it as the restore did, bit for bit. The choice held for the original is
 ##   used; the one made this run is gone.
 ##
 ## Seen to fail: before the import placed a P1 file, land.p1 with shots.sgy open
@@ -111,12 +111,9 @@ proc withoutDatum(src, dst: string) =
     if not line.startsWith("H1500"): lines.add line
   writeFile(dst, lines.join("\n") & "\n")
 
-proc keptCopy(st: AppState; original: string): string =
-  ## The project's copy of `original`; "" when it keeps none.
-  let asked = canonical(original)
-  for c in st.project.doc.survey:
-    if c.original.absolute == original or c.original.absolute == asked:
-      return st.project.dir.partOf(c.copy)
+proc heldOriginal(st: AppState; path: string): bool =
+  let original = canonical(path)
+  st.project.doc.survey.anyIt(it.original.absolute == original)
 
 proc stationGap(got, want: seq[tuple[line, point, x, y: float]]): string =
   ## "" when `got` is `want`, station for station, bit for bit; else what differs.
@@ -256,8 +253,8 @@ proc main*() =
         st.importFor(@[JoinFile(path: p1, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
         doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
         doAssert st.settle(st.kept(2)), "the files were not kept: " & st.story
-        doAssert st.keptCopy(p1).len > 0, "The project lost the imported P1 provenance"
-        doAssert st.keptCopy(rcv).len > 0, "The project lost the imported SPS provenance"
+        doAssert st.heldOriginal(p1), "The project lost the imported P1 provenance"
+        doAssert st.heldOriginal(rcv), "The project lost the imported SPS provenance"
         let at = st.layerNamed("land.p1")
         doAssert at >= 0, "land.p1 is not a layer: " & st.story
         var worst = 0.0
@@ -491,7 +488,7 @@ proc main*() =
           if mode == "join":
             doAssert st.settle(st.kept(files.len)), st.story
             for file in files:
-              doAssert st.keptCopy(file.path).len > 0, "Missing provenance for " & file.path
+              doAssert st.heldOriginal(file.path), "Missing provenance for " & file.path
             let reports = st.project.joinSurvey.coords
             doAssert reports.len == files.len, "Missing kept coordinate reports"
             doAssert reports.mapIt(it.path) == files.mapIt(it.path),
@@ -708,14 +705,14 @@ proc main*() =
         doAssert st.settle(st.kept(1)), st.story
         let x = root / "samples" / "land" / "land.x"
         st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: x, kind: jkSps)])
-        doAssert st.settle(st.project.survey == srLoaded and st.keptCopy(x).len > 0 and
+        doAssert st.settle(st.project.survey == srLoaded and st.heldOriginal(x) and
           st.jobs.active.len == 0), st.story
         doAssert st.project.joinSurvey.coords.mapIt(it.name) == @["land.p1"],
           "A relation file got a coordinate report or displaced the point file's report"
         st.shutdown()
 
       block kept_after_reopen:
-        # The choice is on the copy. This run has none: import and File > Open must
+        # The choice is in the database. This run has none: import and File > Open must
         # still place the file as the restore did.
         let bare = fx.dir / "kept-nodatum.p1"
         withoutDatum(p1, bare)
@@ -739,8 +736,9 @@ proc main*() =
         doAssert at >= 0, "the restore placed nothing: " & st.story
         let want = st.survey.layers[at].stationsOf(prSource)
         doAssert want.len == sources.len, "restore placed " & $want.len
-        let copy = st.keptCopy(bare)
-        doAssert copy.len > 0 and not fileExists(copy), "the chosen file was copied"
+        doAssert st.project.doc.survey.anyIt(it.original.absolute == canonical(bare)),
+          "the held file lost the original path"
+        doAssert not dirExists(job / "survey"), "the chosen file was copied"
         st.shutdown()
 
         proc placed(st: AppState; how: string) =

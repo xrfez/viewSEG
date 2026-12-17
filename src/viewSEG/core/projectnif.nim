@@ -10,7 +10,7 @@
 ##  (created "2026-11-15T21:40:00Z")
 ##  (data (folder (path "../field/day1") (absolute "/mnt/field/day1")))
 ##  (survey
-##   (file (kind sps) (role column) (copy "survey/files/land.sps")
+##   (file (kind sps) (role column)
 ##    (path "../survey/land.sps") (absolute "/mnt/survey/land.sps")
 ##    (size 4812733) (modified 1763200961 120000000) (quick "9a0c51f3e2d4b6a7"))
 ##   (join (trailingDigits false) (multiComponent false) (coordinates fill) ...)
@@ -34,18 +34,15 @@
 ## `survey`; one with no code is `(crs (wkt "...") (name "...") (custom true))`. Strings may
 ## hold anything. `unit` is a word, `epsg` the dataset version
 ## the code was looked up in. The systems of the survey files are one node after it:
-## `(surveycrs (of "survey/files/a.sps" (size 10) (quick "...") (full "...") (crs (code
-## "EPSG:4267") (from user))))`. An `of` names a copy as stored and
-## gives its identity (`size`, `quick`, and `full` when known); it belongs to the copy with
-## that name and that identity, so another file under the same name does not inherit it.
-## `from` is one of `header`, `user` or `assumed`; `said` is what the header said (written
-## when there is any). The program stores a system the user chose (`from user`) and does not
-## store what the headers say; a copy with none has no system. An `of` that matches no copy
-## is said, naming the file, and left out. A `crs` with neither code nor wkt, a string child that is
-## not a string, `custom` that is not true or false, or a file's with no `from` or an unknown
-## one is said and left out, the rest read. A child this version does not know, of `crs`,
-## `of` or `surveycrs`, is kept and written back. A `crs` or `surveycrs` given twice, or an
-## `of` for a copy that has one, is said and skipped: the first counts. A WKT over
+## `(surveycrs (of (path "../survey/a.sps") (size 10) (quick "...") (full "...") (crs (code
+## "EPSG:4267") (from user))))`. An `of` gives the original's paths and its identity
+## (`size`, `quick`, and `full` when known), so another file at those paths does not inherit it.
+## `from` is one of `header`, `user` or `assumed`; `said` is what the header said.
+## The records database holds imported headers and coordinate systems. A legacy copy key
+## can match another entry in the document while reading; the writer uses the original's paths.
+## An unmatched or invalid `crs` or `of` is reported and skipped. A child this version does not
+## know, of `crs`, `of` or `surveycrs`, is kept and written back. For duplicate `crs` and
+## `surveycrs` nodes or duplicate systems for an original, the first counts. A WKT over
 ## `MaxWktBytes` is said and its `crs` left out; a file's `crs` repeats the WKT only when it has
 ## no code. A document the reader would refuse (over `MaxNifBytes`, `MaxNifNodes` or
 ## `MaxNifDepth`) is refused by `projectDocumentProblem`, so the program does not save what it
@@ -158,12 +155,11 @@
 ## written back without the node.
 
 import std/[algorithm, math, options, sequtils, strutils, times, unicode]
-from std/os import extractFilename
 import parseSEG
 import app/surveyrequest
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
-  qclimits, sensors, settingsnif, shotlayout, shotlog, stationindex, stationmoves, survey,
+  qclimits, sensors, settingsnif, shotlayout, shotlog, stationmoves, survey,
       tracerules,
       underlays,
   vendormaps, vibprofile
@@ -329,7 +325,7 @@ proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
   w.close
 
 proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
-  ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its copy's identity.
+  ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its original's identity.
   var any = d.surveyCrsLater.len > 0
   for f in d.listedFiles:
     if f.crs.isSome and f.crs.get.def.hasCrs: any = true
@@ -338,7 +334,7 @@ proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
     for f in d.listedFiles:
       if f.crs.isSome and f.crs.get.def.hasCrs:
         w.open "of"
-        w.add f.copy
+        w.place f.original
         w.value("size", f.size)
         w.value("quick", hex(f.quick))
         if f.full != 0: w.value("full", hex(f.full))
@@ -631,7 +627,6 @@ proc writeProject(d: ProjectDoc): NifWriter =
       var kinds = ""
       for kind in f.onlyKinds: kinds.add $kind
       if kinds.len > 0: w.value("onlyKinds", kinds)
-      w.value("copy", f.copy)
       w.place f.original
       w.value("size", f.size)
       w.modified f.modified
@@ -723,8 +718,9 @@ proc breaksDocument*(d: ProjectDoc): bool =
 type Reading = object
   name: string
   problems: seq[string]
-  said: int              ## every problem so far, the worded ones and the rest: `problems` stops wording
-  crsNodes: seq[NifNode] ## the `(surveycrs)` nodes, taken up once the survey is read
+  said: int                 ## every problem so far, the worded ones and the rest: `problems` stops wording
+  crsNodes: seq[NifNode]    ## the `(surveycrs)` nodes, taken up once the survey is read
+  legacyCopies: seq[string] ## old CRS keys in the order of the listed survey entries
 
 proc problem(r: var Reading; n: NifNode; text: string) =
   inc r.said
@@ -855,74 +851,68 @@ proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead;
   if not result: r.problem(n, "this (crs) is left out")
 
 proc surveyCrsOf(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  ## One `(of "copy" (size ..) (quick ..) [(full ..)] (crs ..))`: the system of the copy of
-  ## that name with that identity; said and left out when there is none, or it cannot be used.
-  var copy = ""
+  # Match an original and its identity. An older document keys the same entry by copy name.
+  var original = ProjectPath()
+  var legacyCopy = ""
   var size = -1'i64
   var quick, full = 0'u64
   var sawQuick = false
   var crs: Option[SourceCrs] = none(SourceCrs)
   var crsLater: seq[NifNode] = @[]
   var later: seq[NifNode] = @[]
-  var ok = n.kids.len > 0 and n.kids[0].kind == nkString
+  var ok = true
   var damaged = false ## a field of the identity said so itself
-  if ok: copy = n.kids[0].text
-  else: r.problem(n, "(of) needs the name of a copy")
   for i, k in n.kids:
-    if i > 0:
-      if k.kind != nkTree:
-        r.problem(k, "(of) holds trees")
-        ok = false
-      else:
-        case k.tag
-        of "size", "quick", "full":
-          let before = r.said
-          if k.tag == "size": r.integer(k, size)
-          elif k.tag == "quick":
-            r.hash(k, quick)
-            sawQuick = true
-          else: r.hash(k, full)
-          if r.said != before: damaged = true
-        of "crs":
-          var read: CrsRead
-          if r.readCrs(k, true, read):
-            crs = some(SourceCrs(def: read.def, origin: read.origin, said: read.said))
-            crsLater = read.later
-          else: ok = false
-        else: later.add k
+    if i == 0 and k.kind == nkString: legacyCopy = k.text
+    elif k.kind != nkTree:
+      r.problem(k, "(of) holds trees")
+      ok = false
+    elif r.place(k, original): discard
+    else:
+      case k.tag
+      of "size", "quick", "full":
+        let before = r.said
+        if k.tag == "size": r.integer(k, size)
+        elif k.tag == "quick":
+          r.hash(k, quick)
+          sawQuick = true
+        else: r.hash(k, full)
+        if r.said != before: damaged = true
+      of "crs":
+        var read: CrsRead
+        if r.readCrs(k, true, read):
+          crs = some(SourceCrs(def: read.def, origin: read.origin, said: read.said))
+          crsLater = read.later
+        else: ok = false
+      else: later.add k
+  let name = if legacyCopy.len > 0: legacyCopy else: original.displayName
   if damaged: ok = false
   elif ok and (size < 0 or not sawQuick or crs.isNone):
-    r.problem(n, "(of \"" & copy & "\") needs (size), (quick) and (crs); it is left out")
+    r.problem(n, "(of) for " & name & " needs (size), (quick) and (crs); it is left out")
     ok = false
   if ok:
     ok = false
-    for f in d.survey.mitems:
-      if f.copy == copy and f.size == size and f.quick == quick and
+    for i, f in d.unheld.mpairs:
+      let matches = if legacyCopy.len > 0: legacyCopy == r.legacyCopies[i]
+                    else: original == f.original
+      if matches and f.size == size and f.quick == quick and
           (f.full == 0 or full == 0 or f.full == full):
         ok = true
         if f.crs.isSome:
-          r.problem(n, "(of \"" & copy & "\") is given twice; the first counts.")
+          r.problem(n, "(of) for " & name & " is given twice; the first counts.")
         else:
           f.crs = crs
           f.crsLater = crsLater
           f.crsOfLater = later
         break
     if not ok:
-      r.problem(n, copy & " is no longer the file its coordinate system was stated for; " &
+      r.problem(n, name & " is no longer the file its coordinate system was stated for; " &
         "the system is left out")
 
 proc surveyCrs(r: var Reading; n: NifNode; d: var ProjectDoc) =
   for c in n.kids:
     if c.isTree("of"): r.surveyCrsOf(c, d)
     else: d.surveyCrsLater.add c
-
-proc isSurveyCopy(copy: string): bool =
-  ## `copy` is `survey/files/<name>` with `<name>` a plain file name: not
-  ## empty, not `.` or `..`, and without a separator or a drive colon.
-  const Prefix = SurveyCopies & "/"
-  if not copy.startsWith(Prefix): return false
-  let name = copy[Prefix.len .. ^1]
-  name.len > 0 and name notin [".", ".."] and name.find({'/', '\\', ':'}) < 0
 
 func spsNumber(n: NifNode; lo, hi: int): int =
   if n.kind != nkInt or n.intVal notin int64(lo)..int64(hi):
@@ -983,7 +973,8 @@ proc fileChoices(r: var Reading; n: NifNode; kind: JoinFileKind; name: string): 
     result = SpsChoices()
 
 proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  var f = SurveyCopy()
+  var f = SurveyEntry()
+  var legacyCopy = ""
   for k in n.kids:
     if k.kind != nkTree: r.problem(k, "(file) holds trees")
     elif r.place(k, f.original): discard
@@ -996,7 +987,7 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
         r.text(k, kinds)
         for kind in SurveyContent:
           if ($kind)[0] in kinds: f.onlyKinds.incl kind
-      of "copy": r.text(k, f.copy)
+      of "copy": r.text(k, legacyCopy)
       of "size": r.integer(k, f.size)
       of "modified":
         if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
@@ -1010,12 +1001,12 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
             k.kids[1].intVal in 0 ..< 1_000_000_000:
           f.changedModified = initTime(k.kids[0].intVal, int(k.kids[1].intVal))
       else: discard
-  if f.copy.len == 0: r.problem(n, "a survey file names no copy; it is left out")
-  elif not f.copy.isSurveyCopy:
-    r.problem(n, "a survey file's copy is not a file in survey/files; it is left out")
+  if f.original.path.len == 0 and f.original.absolute.len == 0:
+    r.problem(n, "a survey file names no original; it is left out")
   else:
-    f.choices = r.fileChoices(n, f.kind, f.copy.extractFilename)
-    d.survey.add f
+    f.choices = r.fileChoices(n, f.kind, f.original.displayName)
+    d.unheld.add f
+    r.legacyCopies.add legacyCopy
 
 proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
   for c in n.kids:
@@ -1996,6 +1987,7 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
 
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
+  ## Survey entries are listed in `unheld` until the records database confirms them.
   ## Raises `NifError` when it is not a project document.
   var r = Reading(name: name)
   result = ProjectDoc(version: 0)

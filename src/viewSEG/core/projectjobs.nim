@@ -53,7 +53,7 @@ proc lookPlace*(p: ProjectPath; dir: string): PlaceLook =
   for c in p.candidates(dir):
     if fs.dirExists(c): return PlaceLook(state: psFound, path: c)
 
-proc lookOriginal*(c: SurveyCopy; dir: string;
+proc lookOriginal*(c: SurveyEntry; dir: string;
     progress: proc (done, total: int64): bool {.gcsafe.} = nil): OriginalLook =
   ## Where survey file `c`'s original is now, and whether its content
   ## changed since it was imported into the project in `dir`: by its size and
@@ -450,7 +450,7 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
     news.originals.setLen 0
     to.post(ctx.id, news)
 
-func latestSurveyOriginals*(files: openArray[SurveyCopy]): seq[bool] =
+func latestSurveyOriginals*(files: openArray[SurveyEntry]): seq[bool] =
   ## Marks just the latest reading of each original in the held list's import order.
   result = newSeq[bool](files.len)
   var seen = initHashSet[(string, string)]()
@@ -458,7 +458,7 @@ func latestSurveyOriginals*(files: openArray[SurveyCopy]): seq[bool] =
     let original = files[i].original
     result[i] = not seen.containsOrIncl((original.absolute, original.path))
 
-proc originalsWork*(dir: string; files: seq[SurveyCopy]; to: Poster): JobWork {.jobMaker.} =
+proc originalsWork*(dir: string; files: seq[SurveyEntry]; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job (the lane of hashes) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
   ## and, when their time moved, every byte against the held hash, with

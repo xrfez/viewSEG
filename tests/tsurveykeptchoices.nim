@@ -26,18 +26,17 @@ import utils/[fixtures, waiting]
 
 const
   DefaultLine =
-    """(file (kind sps) (copy "survey/files/r.sps") (path "../survey/r.sps")""" &
+    """(file (kind sps) (path "../survey/r.sps")""" &
     """ (size 10) (modified 0 0) (quick "0000000000000001"))"""
   ForcedLine =
     """(file (kind sps) (readAs receivers) (headerLines 14)""" &
-    """ (copy "survey/files/r.txt") (path "../r.txt") (size 9) (modified 0 0)""" &
+    """ (path "../r.txt") (size 9) (modified 0 0)""" &
     """ (quick "00000000000000a2"))"""
   PickedLine =
     """(file (kind sps) (revision "1.0") (headerLines 3) (points (line 2 17)""" &
     """ (point 18 25) (index 26 26) (code 27 28) (staticCorrection 29 32)""" &
     """ (pointDepth 33 36) (seismicDatum 37 40) (upholeTime 41 42) (waterDepth 43 45)""" &
-    """ (easting 46 54) (northing 55 65) (elevation 66 71) (dayOfYear 72 74) (time))""" &
-    """ (copy "survey/files/s.sps")"""
+    """ (easting 46 54) (northing 55 65) (elevation 66 71) (dayOfYear 72 74) (time)) (path "../s.sps")"""
 
 func picked(): SpsChoices =
   var cols = specPointColumns(sps10)
@@ -51,11 +50,10 @@ proc checkDocument() =
   var doc = ProjectDoc(name: "Land")
   let r = ProjectPath(path: "../r.txt")
   let s = ProjectPath(path: "../s.sps")
-  doc.survey = @[SurveyCopy(copy: "survey/files/r.sps",
-    original: ProjectPath(path: "../survey/r.sps"), size: 10, quick: 1),
-    SurveyCopy(copy: "survey/files/r.txt", original: r, size: 9, quick: 0xa2,
+  doc.survey = @[SurveyEntry(original: ProjectPath(path: "../survey/r.sps"), size: 10, quick: 1),
+    SurveyEntry(original: r, size: 9, quick: 0xa2,
       choices: initSpsChoices(readAs = sraReceivers, headerLines = 14)),
-    SurveyCopy(copy: "survey/files/s.sps", original: s, choices: picked())]
+    SurveyEntry(original: s, choices: picked())]
   let both = initSpsChoices(sps10, picked().pointColumns, some(specRelationColumns(sps21)), 3)
   doc.importing = @[ImportFile(original: s, choices: both)]
   let text = doc.projectDocument
@@ -65,9 +63,9 @@ proc checkDocument() =
   var warnings: seq[string] = @[]
   let back = readProject(text, "project.nif", warnings)
   doAssert warnings.len == 0, $warnings
-  doAssert back.survey == doc.survey and back.importing == doc.importing, "changed choices"
+  doAssert back.unheld == doc.survey and back.importing == doc.importing, "changed choices"
   let p1 = readProject(text.replace("(kind sps)", "(kind p1)"), "project.nif", warnings)
-  doAssert p1.survey[1].choices == SpsChoices() and p1.importing[0].choices == SpsChoices(),
+  doAssert p1.unheld[1].choices == SpsChoices() and p1.importing[0].choices == SpsChoices(),
     "P1 kept SPS choices"
   for (old, bad) in [("(time)", "(unknown)"), ("(time)", ""), ("(time)", "(time) (time)"),
       ("(time)", "(line 2 17)"), ("(time)", "1"), ("(time)", "(time 0 0)"), ("(time)", "(time 75)"),
@@ -82,9 +80,9 @@ proc checkDocument() =
     doAssert warnings.len == 2, "expected one warning per entry for " & bad
     for warning in warnings:
       doAssert "columns kept for s.sps" in warning and "read by the specification" in warning
-    doAssert broken.survey.len == 3 and broken.survey[1] == doc.survey[1]
-    doAssert broken.survey[2].copy == doc.survey[2].copy and broken.importing.len == 1
-    doAssert broken.survey[2].choices == SpsChoices() and
+    doAssert broken.unheld.len == 3 and broken.unheld[1] == doc.survey[1]
+    doAssert broken.unheld[2].original == doc.survey[2].original and broken.importing.len == 1
+    doAssert broken.unheld[2].choices == SpsChoices() and
       broken.importing[0].choices == SpsChoices(), "partial choices for " & bad
 
 const Headers = """
@@ -224,9 +222,10 @@ proc checkReads(sample: Sample) =
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
       st.expect(sample, 2, kept, "Latest choices", files)
     let saved = readFile(document)
-    let broken = saved.replace("(copy \"survey/files/north.r\")",
-      "(points (line 2 11)) (copy \"survey/files/north.r\")")
-    doAssert broken != saved
+    let at = saved.find("(path \"../field/north.r\")")
+    doAssert at >= 0
+    var broken = saved
+    broken.insert("(points (line 2 11)) ", at)
     rewriteFile(document, broken)
     var st = start(config, job, field, reopen = true)
     defer: st.shutdown()

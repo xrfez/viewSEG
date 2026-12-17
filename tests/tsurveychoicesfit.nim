@@ -38,7 +38,7 @@ proc finished(st: var AppState; serial: int) =
   doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0),
     "the import did not end"
 
-proc refused(st: AppState; held: seq[SurveyCopy]; logStart: int; name, needs: string) =
+proc refused(st: AppState; held: seq[SurveyEntry]; logStart: int; name, needs: string) =
   doAssert st.joinReport.outcome == joFailed, "a file with no fitting line was imported"
   doAssert st.project.doc.survey == held, "a refused import changed the held files"
   doAssert st.project.doc.store.receivers == 1, "a refused import changed the held points"

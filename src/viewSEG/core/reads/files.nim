@@ -409,22 +409,24 @@ func readAs*(l: SurveyLayer; lines: JoinOptions): bool =
   ## trailing digits.
   l.sameLineNames(lines.lineNaming, lines.trailingDigits)
 
-proc copyAt*(state: AppState; path: string): int =
-  ## The survey copy whose copy or original is `path`; -1 when the project keeps none.
+func heldSurveyAt*(state: AppState; path: string): int =
+  ## The latest held survey entry for original `path`; -1 when none matches.
   result = -1
   if path.len == 0 or not state.inProject: return
   template p: untyped = state.project
   for i in countdown(p.doc.survey.high, 0):
     template c: untyped = p.doc.survey[i]
-    if p.dir.partOf(c.copy) == path or c.original.absolute == path: return i
+    if c.matchesOriginal(p.dir, path) or
+        (i < p.originals.len and p.originals[i].path == path):
+      return i
 
 proc surveyLoaded*(state: AppState; path: string): bool =
-  ## Whether survey file `path` is loaded: it is a survey layer, or the project keeps a
-  ## copy of it (that copy, or the original it was copied from).
+  ## Whether survey file `path` is loaded: it is a survey layer or an original held in
+  ## the project database.
   if path.len == 0: return false
-  if state.survey.layers.findFile(path) >= 0 or state.copyAt(path) >= 0: return true
+  if state.survey.layers.findFile(path) >= 0 or state.heldSurveyAt(path) >= 0: return true
   let asked = canonical(path)
-  asked != path and (state.survey.layers.findFile(asked) >= 0 or state.copyAt(asked) >= 0)
+  asked != path and (state.survey.layers.findFile(asked) >= 0 or state.heldSurveyAt(asked) >= 0)
 
 func showsOpen*(state: AppState; look: SourceLook): bool =
   ## Whether a receiver gather shows, for `look`'s file, its edits in this run: it holds what the
