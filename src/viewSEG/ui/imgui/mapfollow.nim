@@ -57,50 +57,50 @@ type
       # highlight holds
     drawnHidden: bool # the highlight was hidden when it was last made
 
-func selectedCount*(p: MapFollow): int {.inline.} =
+func selectedCount*(mf: MapFollow): int {.inline.} =
   ## Returns the number of selected points in the highlight after thinning.
-  p.selectedDrawn.len
+  mf.selectedDrawn.len
 
-func markCounts*(p: MapFollow; f: MapFilter): tuple[places, glyphs: int] {.inline.} =
+func markCounts*(mf: MapFollow; f: MapFilter): tuple[places, glyphs: int] {.inline.} =
   ## Returns the number of places and uploaded glyphs for filter `f`.
-  p.markCounts[f]
+  mf.markCounts[f]
 
-func activeMarked*(p: MapFollow): lent array[PointRole, seq[PointRef]] {.inline.} =
+func activeMarked*(mf: MapFollow): lent array[PointRole, seq[PointRef]] {.inline.} =
   ## Borrows the highlighted points of the gather on show, grouped by role.
-  p.active
+  mf.active
 
-func spreadShown*(p: MapFollow): lent PlannedSpread {.inline.} =
+func spreadShown*(mf: MapFollow): lent PlannedSpread {.inline.} =
   ## Borrows the cached planned spread of the gather on show.
-  p.spreadShown
+  mf.spreadShown
 
-func spreadHovered*(p: MapFollow): lent PlannedSpread {.inline.} =
+func spreadHovered*(mf: MapFollow): lent PlannedSpread {.inline.} =
   ## Borrows the cached planned spread of the point under the pointer.
-  p.spreadHovered
+  mf.spreadHovered
 
-func highlightRev*(p: MapFollow): int {.inline.} =
+func highlightRev*(mf: MapFollow): int {.inline.} =
   ## Returns the revision of the highlight sent to the renderer.
-  p.highlightRev
+  mf.highlightRev
 
-func marksRev*(p: MapFollow): int {.inline.} =
+func marksRev*(mf: MapFollow): int {.inline.} =
   ## Returns the revision of the marks sent to the renderer.
-  p.marksRev
+  mf.marksRev
 
-func hits*(p: MapFollow): lent array[MapFilter, FilterHits] {.inline.} =
+func hits*(mf: MapFollow): lent array[MapFilter, FilterHits] {.inline.} =
   ## Borrows the filter hits used by the strip to label its controls.
-  p.hits
+  mf.hits
 
-proc refreshHits*(p: var MapFollow; st: AppState) {.inline.} =
+proc refreshHits*(mf: var MapFollow; st: AppState) {.inline.} =
   ## Reads filter hits for the strip before any plot or mark rendering.
-  p.hits = st.filterHits
+  mf.hits = st.filterHits
 
-func filterLines*(p: MapFollow; st: AppState; point: PointRef): seq[string] {.inline.} =
+func filterLines*(mf: MapFollow; st: AppState; point: PointRef): seq[string] {.inline.} =
   ## Returns the filter descriptions of `point` from the cached hits and trace index.
-  st.filterLines(point, p.hits, p.hitIndex)
+  st.filterLines(point, mf.hits, mf.hitIndex)
 
-proc markedHere*(p: var MapFollow; at: MapPoint;
+proc markedHere*(mf: var MapFollow; at: MapPoint;
     reach: proc (f: MapFilter): float64 {.noSideEffect.}): seq[(MapFilter, int)] {.inline.} =
   ## Counts each filter's marks at `at`, reusing the last spot lookup when possible.
-  p.nearFound.markedHere(p.markSpots, at, reach)
+  mf.nearFound.markedHere(mf.markSpots, at, reach)
 
 func shownAt(st: AppState; p: PointRef): MapPoint =
   ## Where point `p` is drawn: NaN (not drawn) while its layer or its
