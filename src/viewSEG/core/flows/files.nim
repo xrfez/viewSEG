@@ -70,7 +70,9 @@ proc hashFile*(state: var AppState; i: int) =
       quick: r.identity.quick), r.modified, state.inbox.poster))
     state.memoryWork.add r.hashJob
 
-const SurveyBusyWords = "Survey work is running: try again when it ends"
+const
+  SurveyBusyWords = "Survey work is running: try again when it ends"
+  SurveyCheckWords = "The project's survey is being checked: try again in a moment"
 
 func surveyWorkRuns*(state: AppState): bool =
   ## Whether survey work a project close, a project open or the quit waits for is in
@@ -93,7 +95,10 @@ proc surveyRefused*(state: AppState): bool = state.surveyBusy or state.importRun
 proc refuseSurveyWork*(state: var AppState; busyAtOpen = false): bool =
   ## Warn and return true if the survey was busy at open or cannot accept work now.
   result = busyAtOpen or state.surveyRefused
-  if result: state.log.add(sevWarning, "commands", SurveyBusyWords)
+  if result:
+    let checking = state.survey.askingHeld and not (busyAtOpen or state.surveyWorkRuns or
+        state.importRunning)
+    state.log.add(sevWarning, "commands", if checking: SurveyCheckWords else: SurveyBusyWords)
 
 proc surveyOpen*(state: AppState): ref SurveyOpen =
   ## Record whether a new open can still be admitted as a survey file.

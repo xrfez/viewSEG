@@ -1346,7 +1346,7 @@ const
     "component (-1)"
   GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
     "when it is on the map"
-  GatherSurveyUpdating* = "the survey is being copied into the project: ask for the " &
+  GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
     "receiver gather again when it is done"
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"

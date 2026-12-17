@@ -3,7 +3,7 @@
 ## along) and "Project" (Project > Project...: the project open, its data
 ## folders, each with Remove, then List when found or Locate... when missing,
 ## before its path, its survey and whether each file
-## is as it was copied in, with Update from the original when one changed,
+## is as it was imported, with Update from the original when one changed,
 ## the underlays it keeps, its QC limits, its job counts, and Close project).
 ## Both float, as "File memory" does; the Project window comes forward by itself
 ## when an original changed, since the change is never taken unasked.
@@ -198,9 +198,9 @@ func stateWords(s: PlaceState): string =
 func originalWords(s: OriginalState): string =
   case s
   of osLooking: "looking..."
-  of osAsCopied: "as copied in"
-  of osChanged: "changed since it was copied in"
-  of osNotFound: "original not found: the copy is used"
+  of osAsCopied: "as imported"
+  of osChanged: "changed since it was imported"
+  of osNotFound: "original not found: the project uses the records it holds"
 
 proc lastOpened(c: FileRecord): string =
   if c.opened == Time(): "" else: " (last opened " & c.opened.utc.format("yyyy-MM-dd HH:mm") &
@@ -587,15 +587,15 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       if p.offer:
         igSeparator()
         igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  A survey file changed " &
-          "since it was copied into the project. The project uses its copy until you " &
+          "since it was imported. The project uses the records held at import until you " &
           "update it.").cstring)
         if button(IconSync & "  Update from the original", "project.update",
-            "Copy the originals that changed into the project again, and read them (in the " &
-            "background; not while the survey is being copied in)", p.survey != srKeeping,
+            "Read the originals that changed again and merge them into the project (in the " &
+            "background; not while the survey is being imported)", p.survey != srKeeping,
             marks) and ui.focusProject.acts:
           res.commands.add Command(kind: ckUpdateSurvey)
         igSameLine(0, -1)
-        igTextDisabled("or leave it: the copy stays")
+        igTextDisabled("or leave it: the held records stay")
       igSeparatorText("Data folders")
       for i, d in p.doc.data:
         igPushID_Int(cint(i))

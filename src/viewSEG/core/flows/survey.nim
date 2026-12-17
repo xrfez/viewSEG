@@ -1267,7 +1267,7 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
   elif not p.originals.anyIt(it.state == osChanged):
-    state.ignore(cmd, "no survey file of the project changed since it was copied in")
+    state.ignore(cmd, "no survey file of the project changed since it was imported")
   else:
     if state.refuseProjectImport(SurveyKeep(update: true)): return
     var files: seq[JoinFile] = @[]

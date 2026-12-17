@@ -186,7 +186,7 @@ has an empty survey. Bring a database backup or import the originals again when 
 a project to another computer.
 
 Import survey, Update survey, Clear survey and opening a survey file on the map share
-one active operation. An Open can name several files. A second request is refused with
+one active operation, and so does the check of the survey its database holds that runs just after a project opens. An Open can name several files. A second request is refused with
 “Survey work is running: try again when it ends”. These requests are also refused
 during Project > Database > Import. Close project, quit and project switching wait for
 active survey work. A map-only load or a session-only join leaves the project tables as
@@ -963,7 +963,7 @@ a click on the filled star removes it; either removal forgets the folder listed 
 was under the one removed, and keeps it under a later data folder; `AppState.addFolderRefusal` says why an add would be
 refused), the survey (what the records database holds, as "R 26 stations, S 5 stations, X 3 records,
 O 24 records": stations placed on the map or not; on the map, loading, being imported;
-each file as copied in, changed, or its original not found; how long it took to make from
+each file as imported, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
 
 ## Two programs, one project

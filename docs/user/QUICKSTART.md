@@ -535,7 +535,7 @@ records that have no relation record to be checked against, and (Folder tab) **N
 checked** the continuous recordings and the files whose kind is not told. A box narrows the rows by line or point. Click a
 column header to sort by it (again for the other way; Shift-click adds a column).
 **Export CSV...** writes the rows of the table on screen (`receiverLine,receiverPoint,missing`, or `sourceLine,sourcePoint,missing` for receiver gathers): with
-words in the filter box, only the rows they let through. It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file (the project's copies and the files they were read from), the project document. The window says the CSV was not written, and the file is left as it was. **statistics in a second file**
+words in the filter box, only the rows they let through. It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file the project imported, the project document. The window says the CSV was not written, and the file is left as it was. **statistics in a second file**
 also writes the figures of the whole result beside it, with `-statistics` before the
 extension and the filter text in its last column.
 
@@ -657,7 +657,7 @@ to sort by it (again for the other way; Shift-click adds a column). The sort's p
 small number after the header name. When a file or a trace could not be read, a line says
 how many; **Unread** opens that list, each with the reason.
 
-**Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file (the project's copies and the files they were read from), the project document. The window says the CSV was not written, and the file is left as it was.
+**Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file the project imported, the project document. The window says the CSV was not written, and the file is left as it was.
 **statistics in a second file** also writes the figures beside the one you save, with
 `-statistics` before the extension.
 

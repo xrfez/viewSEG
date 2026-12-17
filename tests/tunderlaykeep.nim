@@ -318,6 +318,11 @@ proc main*() =
 
     block map_limits:
       let sps = fx.mapSps()
+      if st.surveyBusy:
+        # a load sent during the project's own check is refused with the words that name it
+        st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r])
+        doAssert st.said("The project's survey is being checked"),
+          "a load during the project's survey check was not refused with its words"
       doAssert st.settle(not st.surveyBusy), "the project survey check did not finish"
       st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r])
       doAssert st.settle(st.survey.layers.len >= 2), "the survey was not loaded"
