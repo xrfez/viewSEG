@@ -102,6 +102,21 @@ proc main*() =
         f.core.shownFile(f.core.findPanel(MainPanel)) >= 0
     step("the folder is listed and a file shown", browse, listed)
 
+    var beforeReload = 0
+    var reloadFrom = 0
+    proc reloadMaps(f: FrameInfo): bool =
+      beforeReload = f.core.vendorGen
+      reloadFrom = f.core.log.nextSerial
+      clickWhen(f, "menu.Reload vendor maps")
+    proc vendorReminder(f: FrameInfo): bool =
+      if f.core.vendorGen <= beforeReload: return false
+      for entry in f.core.log.since(reloadFrom):
+        if entry.source == "vendor maps" and "keep the layout they were opened with" in entry.text:
+          return true
+    step("the Tools menu opens", proc (f: FrameInfo): bool = clickWhen(f, "menu.Tools"),
+      proc (f: FrameInfo): bool = f.markOf("menu.Reload vendor maps").size.x > 0)
+    step("Tools > Reload vendor maps reports the open file's layout", reloadMaps, vendorReminder)
+
     var opened = false
     proc openOutput(f: FrameInfo): bool =
       if opened: return true

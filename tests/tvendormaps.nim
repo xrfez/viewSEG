@@ -30,9 +30,13 @@
 ## note in a new project"; with the shipped map's record serial read as 8 bits instead of 12, "12-bit record
 ## serial"; with its phase error unsigned, "negative 24-bit phase error"; with extension 3 shown for every
 ## version, "version 2 with two blocks has no extension 3".
-import std/[os, sequtils, strutils]
+## With the layout reminder nested under a nonempty map load, it vanished after
+## the last map was removed. Suggesting reopen for every session also covered
+## gathers, which cannot use that command.
+import std/[assertions, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[filesystem, state, vendormaps]
+import viewSEG/core/[receivergather, state, vendormaps]
+import viewSEG/remote/tools
 import utils/[fixtures, waiting]
 
 const
@@ -125,6 +129,8 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 1), "the maps were not loaded"
       doAssert st.vendorLoad.maps.len == 2 and st.vendorLoad.maps[1].name == "same-name"
       doAssert st.vendorLoad.maps[1].origin == voProgram # (the files of a folder by name)
+      doAssert not st.lines.anyIt("keep the layout they were opened with" in it),
+        "layout reminder appeared with no open files"
       doAssert st.lines.len == 2, $st.lines # the count, the broken map
       doAssert st.lines[0] == "2 vendor header maps loaded: 2 beside the program.", $st.lines
       doAssert "broken.nif was not loaded" in st.lines[1], $st.lines
@@ -148,6 +154,54 @@ proc main*() =
       doAssert st.inspection.answer.vendor.blocks[0].map == "late"
       removeFile(program / "late.nif")
       st.shutdown()
+
+    block reloadLayoutReminder:
+      let dir = fx.dir / "reload"
+      let mapFile = dir / "last.nif"
+      dir.put "last.nif", map("last", "interval")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.agentLevel = alChange
+      proc reload(st: var AppState) =
+        var applied = false
+        let reply = st.runCommand(Frontend(), """{"kind":"reload vendor maps"}""", applied)
+        doAssert applied, reply
+      st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
+      doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 1)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+
+      removeFile(mapFile)
+      let beforeRemoval = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 0)
+      const Reminder = "The open files keep the layout they were opened with"
+      const Reopen = "File > Reopen with options..."
+      let removed = st.lines[beforeRemoval .. ^1]
+
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      let shot = fx.mapShotSegd(0, 0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == shot and
+        st.panel(MainPanel).laidOut)
+      dir.put "last.nif", map("last", "interval")
+      st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert st.settle(not st.fileList.scanning and st.fileList.folder == fx.dir)
+      st.apply Command(kind: ckReceiverGather, gatherLine: MapRcvLines[0], gatherPoint: 101.0,
+        gatherComponent: AnyComponent, gatherFamily: sfSegd)
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].gathered),
+        st.log[st.log.len - 1].text
+      let beforeGather = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 3 and st.vendorLoad.maps.len == 1)
+      let gathered = st.lines[beforeGather .. ^1]
+
+      var problems: seq[string] = @[]
+      if removed.countIt(Reminder in it and Reopen in it) != 1:
+        problems.add "removing the last map lost the layout reminder or reopen suggestion"
+      if gathered.countIt(Reminder in it) != 1 or gathered.anyIt(Reopen in it):
+        problems.add "a gather alone needs one layout reminder and no reopen suggestion"
+      doAssert problems.len == 0, problems.join("\n")
 
     block aProjectsMapsComeFirst:
       var st = initAppState()

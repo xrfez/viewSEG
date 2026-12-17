@@ -4689,14 +4689,14 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   state.rereadKinds()
   state.vendor.mismatched.setLen 0
   var said: seq[(Severity, string, string)] = @[]
-  if load.maps.len > 0:
-    said.add (sevInfo, load.summaryLine & ".", "")
-    if state.sessions.len > 0:
-      said.add (sevInfo, "The open files keep the layout they were opened with until they are " &
-        "reopened (File > Reopen with options...).", "")
+  if load.maps.len > 0: said.add (sevInfo, load.summaryLine & ".", "")
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")
+  if state.sessions.len > 0:
+    let ending = if state.sessions.anyIt(not it.gathered):
+      " until they are reopened (File > Reopen with options...)." else: "."
+    said.add (sevInfo, "The open files keep the layout they were opened with" & ending, "")
   for p in load.problems: said.add (sevWarning, p.problemLine, p.file)
   for line in load.shadowed: said.add (sevInfo, "The vendor header map " & line & ".", "")
   if state.missingMap: said.add (sevWarning, state.missingWords, "")

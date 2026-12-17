@@ -66,9 +66,11 @@ viewSEG carries that block in memory too. These two maps are the library's as we
 Opening or closing a project loads the maps again, and so does **Tools > Reload vendor maps**:
 a map dropped in while viewSEG runs is used without a restart, and the files already open
 show the new decode (the Vendor tab of the Headers window, File headers). Reading the folders
-happens in the background; the window does not wait for it. Reopen a seismic file to use a
-new vendor map layout for its own receiver and source positions in geometry checks and
-station moves: Messages says so for each open file after a reload that loads a map.
+happens in the background; the window does not wait for it. If files are open, Messages
+shows one reminder that they keep the layout they were opened with, even when the last
+map is removed. When an open file can be reopened, the reminder points to
+**File > Reopen with options...** to apply the current layout to its receiver and source
+positions in geometry checks and station moves.
 
 ## What the window shows
 
