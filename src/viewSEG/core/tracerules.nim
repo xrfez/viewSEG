@@ -61,11 +61,11 @@ type
   RuleKey* = object
     ## The identity of one entry: what `put` and `forget` find it by. The station is rounded
     ## by `ruleKey`; an `always` key has `fromTime` 0, so a dated zero is a different key.
-    station*: StationKey
-    component*: int
-    kind*: RuleKind
-    always*: bool
-    fromTime*: float64
+    station*: StationKey ## Receiver line and point rounded to 1/100, plus the station index.
+    component*: int ## Receiver component from 0 to 255 inclusive.
+    kind*: RuleKind ## Edit to match, regardless of its filter settings or on state.
+    always*: bool ## Selects the entry for all records.
+    fromTime*: float64 ## Start in UTC POSIX seconds, or 0 for `always`.
 
   RuleAction* = enum
     ## What `changeGroup` does to every entry of a group.

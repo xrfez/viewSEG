@@ -27,6 +27,8 @@
 ## Removing the key bounds check indexed past the group. Removing the exact-match check switched
 ## another entry for a dated-zero key. Removing the no-op check reported an applied change
 ## ("a no-op was applied").
+## Switching just the first selected entry failed in both directions
+## ("switching the group changed the wrong rules").
 ##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
@@ -595,7 +597,6 @@ proc main*() =
         rule(rkKilled, 100.0, station = other)]:
       doAssert rules.put(r)
     doAssert rules.len == 6
-    let before = rules.listOf
     # the key: rounded, and a dated zero is not the always entry
     doAssert ruleKey(all) == ruleKey(Station, Comp, rkKilled, 55.0, always = true)
     doAssert ruleKey(all) != ruleKey(rule(rkKilled, 0.0)), "a dated zero is a key of its own"
@@ -621,6 +622,17 @@ proc main*() =
     # a set already so changes nothing
     doAssert rules.changeGroup([ruleKey(notch)], raSetOff) == grUnchanged, "a no-op was applied"
     doAssert rules.changeGroup([ruleKey(all)], raSetOn) == grUnchanged
+    # The dated zero and notch start off. The rule on the other station starts on.
+    let selected = [ruleKey(notch), ruleKey(rule(rkKilled, 0.0)),
+      ruleKey(rule(rkKilled, 100.0, station = other))]
+    var expected = rules.listOf
+    for action in [raSetOn, raSetOff]:
+      for entry in expected.mitems:
+        if ruleKey(entry) in selected:
+          entry.on = action == raSetOn
+      let status = rules.changeGroup(selected, action)
+      doAssert rules.listOf == expected, "switching the group changed the wrong rules: " & $action
+      doAssert status == grApplied
     # a stale group (one key gone) is refused whole
     let stale = ruleKey(rule(rkKilled, 300.0))
     let kept = rules.listOf
