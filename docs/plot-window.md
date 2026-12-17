@@ -227,9 +227,10 @@
     Fixed's amplitude (typed, or taken from a record), Normalized's scope and level,
     Exponential's shape, dB per second, power of time and cutoff, and the gain amount.
     They are kept in the settings (`settings.nif`, with the rest of a new plot's
-    display) and come back in the next run; a settings file of an earlier build gives
-    what it does not hold its default. A new installation starts with settings meant
-    for land shot records:
+    display) and come back in the next run. The Fixed amplitude is always written as
+    `fixedClip`, with 0 meaning no amplitude is set yet. A missing setting in an older
+    file takes its site or built-in default. A new installation starts with settings
+    meant for land shot records:
 
     | Setting | Default |
     |---|---|
@@ -659,14 +660,14 @@ is still on). Hiding changes nothing else: the status bar, the tooltip, the coun
 agent's `firstBreaks` state are the same. The popover also has **Show picks** and **Show
 model** boxes at the top of its "Colours and size" part, and the small wheel at the key's end
 opens the popover (a click on the key's "given" or count part does too). The two switches are
-`breakShowPicks` and `breakShowModel` in `settings.nif` (written only when off), no display
+`breakShowPicks` and `breakShowModel` in `settings.nif` and are always written. No display
 preset carries them, and the agent's `display` command takes them.
 
 **Showing the weak picks.** The popover's "Colours and size" part has a **Show weak picks** box,
 off by default: a pick that is not compared with the model (low in confidence, or no break
 found near the model) is then left out of the picture, which shows the picks that mean
 something. Tick it to draw them faint as before. It is a drawing choice only (no new picking),
-kept as `breakShowWeak` in `settings.nif` (written only when on); no display preset carries it,
+kept as `breakShowWeak` in `settings.nif` and always written. No display preset carries it,
 and the agent's `display` command takes it.
 
 **Colours and size.** The key's popover has a colour box for each bar (the pick's and the
@@ -675,9 +676,9 @@ choice. Medium, the default, makes a bar about 80 % of one trace's width on the 
 (at least 7 pixels, at most about 40) and at least 3 pixels thick, with a halo so it reads
 over black fill and over white paper; Small is the thin short bar of before, Large a longer
 and thicker one. The joining line uses the pick's colour. Colours and size are kept with
-the plot's display (`breakPickColour`, `breakModelColour`, `breakSize` in `settings.nif`) and
-no display preset carries them; the agent's `display` command takes them, and a panel's
-`state` shows them in its display.
+the plot's display and always written as `breakPickColour`, `breakModelColour` and
+`breakSize` in `settings.nif`. No display preset carries them. The agent's `display`
+command takes them, and a panel's `state` shows them in its display.
 
 **Pick on.** The popover's "Picking" part chooses what the second (guided) pass reads: **Smoothed
 (high cut 60 Hz)**, the default, or **As recorded**. Smoothed picks on a zero-phase high-cut copy
@@ -690,8 +691,8 @@ actually used. When the record's sample interval leaves the cut below 40 Hz (an 
 10 ms), or its traces are too short for the filter, the picks are made on the samples as
 recorded and the popover says so. Changing the choice picks the record again once (the first
 pass does not change); the record's noisy-trace check, which uses the same picks, follows it
-while the overlay is on. Kept as `breakPickOn` in `settings.nif` (written only when "as
-recorded"); no display preset carries it, and the agent's `display` command takes it. Both
+while the overlay is on. The choice is always written as `breakPickOn` in `settings.nif`.
+No display preset carries it, and the agent's `display` command takes it. Both
 choices use a 40 ms window in the guided pass (the first pass keeps 20 ms). A trace holding a
 NaN or infinite sample is always picked as recorded (the filter would spread it over the whole
 trace). The key and the agent's `state` say what the picks shown were made on: when the first
@@ -820,9 +821,10 @@ of the compared traces are flagged. The velocity's unit is the offsets' (the
 file's, or the import's); a file that names none takes the project's survey's, when it
 names a length, and the tooltip says so (only the label: nothing is converted). **Use this record's fit** copies the fitted numbers of the record shown into
 the boxes and switches to Given: a model calculated once on a good record and held for the
-others. It is kept in the project when one is open, else in the settings (`breakModel` inside
-the plot's display in `settings.nif`; a preset does not carry it). The noisy-trace test's
-exclusion area keeps using the fitted model.
+others. It is kept in the project when one is open. The settings always write the saved
+`breakModel` inside the plot's display in `settings.nif`, including the default fitted
+model. A preset does not carry it. The noisy-trace test's exclusion area keeps using the
+fitted model.
 
 ## Polarity
 

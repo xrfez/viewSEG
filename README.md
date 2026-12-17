@@ -99,7 +99,8 @@ project folder, so it can travel with the job, and Import loads it on another co
 reuse survey files' reading options and how to maintain the database.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
-override site defaults even when you turn an option off or clear a value.
+and saved [Seismic display choices](docs/plot-window.md) override site defaults even when
+you turn an option off or clear a value.
 
 **Work across screens.** Panels dragged out of the main window get system
 frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels
