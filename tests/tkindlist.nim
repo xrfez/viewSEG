@@ -21,7 +21,9 @@
 ## maps was kept"; with one kinds job for the whole folder (no `KindBatch` in `startKinds` and
 ## `kindsWork`), "one job read the folder" and, past that, "the peek waited for every kind of
 ## the folder"; with the finished kinds job not removed, "the Jobs window keeps every kinds
-## job".
+## job". With the live folder watch running and a pause after changing the session time,
+## "the file was reopened during the time check". With only the time comparison removed
+## from `takeKinds`, "a probe for an older file of the same size was kept".
 
 import std/[importutils, options, os, sequtils, strutils, times]
 import parseSEG
@@ -29,6 +31,7 @@ import parseSEG/model/traceindex
 import viewSEG/core/state {.all.}
 import viewSEG/core/[filejobs, filelist, filekinds, inbox, jobs, recordingkind, session,
   traceorder, vendormaps]
+from viewSEG/core/watch import stop
 import utils/[faultyfs, fixtures, kindfiles, waiting]
 
 privateAccess(AppState)
@@ -72,10 +75,10 @@ proc main*() =
     let cont = writeSpecs(dir, "a", [spec(0, 0), spec(0, 1000), spec(0, 2000)])
     let sliced = writeSpecs(dir, "b", [spec(0, 0), spec(0, 1000), spec(0, 2150), spec(0, 3150)])
     let shot = writeSpecs(dir, "c", [spec(0, 0), spec(1, 0), spec(2, 0)])
-    # (the folder watch looks once at a listing or an open file, then not again: the blocks post
-    # what the watch would report themselves, and a late report must not meet a session whose
-    # time a block has set)
-    var st = initAppState(watchEvery = initDuration(hours = 1))
+    var st = initAppState()
+    # The test posts its own watch reports. Opening a file triggers a look regardless of the
+    # interval, and a late report would reopen the file while its session time is changed.
+    st.folderWatch.stop()
 
     block listedFilesGetTheirKinds:
       st.apply Command(kind: ckBrowse, paths: @[dir])
@@ -118,6 +121,16 @@ proc main*() =
       doAssert st.kindOf(shot) == some(rkShotGather), "an answer for a changed file was kept"
       doAssert st.orderOf(shot) == TraceOrder(grouping: tgNone, subSort: tsByStation),
         "the order of an answer for a changed file was kept"
+
+    block anOlderProbeOfTheSameSizeIsNotKept:
+      let e = st.fileList.entries[st.fileList.find(canonical(shot))]
+      st.mailbox.post Msg(kind: mkKinds, kindsGen: st.fileList.gen,
+        kindsVendors: st.vendorGen, kinds: @[KindAnswer(path: e.path, size: e.size,
+        modified: e.modified - initDuration(seconds = 3), state: ksKnown,
+        kind: rkReceiverContinuous)])
+      discard st.drainInbox()
+      doAssert st.kindOf(shot) == some(rkShotGather),
+        "a probe for an older file of the same size was kept"
 
     block anAnswerForAnotherListingIsNotKept:
       let i = st.fileList.find(canonical(shot))
@@ -184,9 +197,11 @@ proc main*() =
       # the file was opened at another time than the one listed
       st.probeSays(rkShotGather)
       let k = st.sessions.len - 1
+      let id = st.sessions[k].id
       let opened = st.sessions[k].modified
       st.sessions[k].modified = opened - initDuration(seconds = 3)
       st.readAgain()
+      doAssert st.sessions[k].id == id, "the file was reopened during the time check"
       st.sessions[k].modified = opened
       doAssert st.kindOf(sliced) == some(rkShotGather),
         "a session of another time of the file gave the row its kind: " &
