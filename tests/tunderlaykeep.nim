@@ -42,9 +42,12 @@
 
 ## Seen to fail: with the project's grid paths left out of underlay placement,
 ## the reprojected picture reported 11 m accuracy with the 0.15 m grid present.
+## Without waiting for the records database on reopen, Load survey was refused as busy
+## and the map limits check failed with "the survey was not loaded".
 
 import std/[json, options, os, sequtils, strutils, times]
 import viewSEG/core/[coords, mapdocs, project, projectnif, spatial, state, underlayplace]
+from viewSEG/core/flows/files import surveyBusy
 import viewSEG/core/underlayrows
 import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
@@ -315,6 +318,7 @@ proc main*() =
 
     block map_limits:
       let sps = fx.mapSps()
+      doAssert st.settle(not st.surveyBusy), "the project survey check did not finish"
       st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r])
       doAssert st.settle(st.survey.layers.len >= 2), "the survey was not loaded"
       let surveyBox = st.survey.bounds
