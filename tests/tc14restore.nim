@@ -9,7 +9,8 @@
 ##   files, matched by line and point.
 ## - A kept P1 file of latitude and longitude whose headers name no datum is refused
 ##   in the map load's words and fails the restore job. The project still opens with
-##   its usable layers.
+##   its usable layers. So is an SPS receiver file of degrees with no datum: it alone is
+##   refused, named once in Messages, and land.s comes back.
 ## - A datum-less copy of land.p1, after the user chooses EPSG:4326, is kept with that
 ##   choice: a spread in the same session and the layer after close and reopen land
 ##   within 1 US survey foot, and project.nif holds the choice. land.p1, whose headers
@@ -32,6 +33,8 @@
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
 ## When one unplaceable P1 file aborted restore, reopening lost the usable receiver layer.
+## With the SPS file's placement not caught per file (`readHeldSurvey`), the reopen failed
+## whole: "could not be read", no land.s layer.
 ## Skipping that file during import marked a failed map rebuild as a successful import.
 ## Taking the source from the session let a below-keep choice replace the held choice.
 ## With restore not placing a P1 file, the land.p1 reopen found no
@@ -293,6 +296,45 @@ proc main*() =
               "headers name no datum" in st.joinReport.words.join(" "), st.story
             doAssert st.layerNamed("land.r") >= 0, "the failed rebuild removed the existing map"
           st.shutdown()
+
+      block refusedSps:
+        # An SPS receiver file of degrees whose headers name no datum, held beside land.s
+        # while the project had no system: once the project has one, the reopen refuses that
+        # file alone, names it once, and land.s comes back.
+        let bare = field / "degrees.r"
+        var text = "H00 SPS format version num.     SPS 2.1;\n" &
+          "H20 Description of grid units   degrees;\n"
+        for i, a in [(-97.5, 28.0), (-97.4, 28.1)]:
+          let station = "R   1001.00" & align(formatFloat(float(101 + i), ffDecimal, 2), 10) &
+            "  1G1"
+          text.add alignLeft(station, 46) & align(formatFloat(a[0], ffDecimal, 1), 9) &
+            align(formatFloat(a[1], ffDecimal, 1), 10) & " 820.0\n"
+        writeFile(bare, text)
+        let job = fx.dir / "refused-sps"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        let files = @[JoinFile(path: bare, kind: jkSps), JoinFile(path: src, kind: jkSps)]
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
+        doAssert st.settle(st.kept(files.len)), "the two files were not kept: " & st.story
+        st.shutdown()
+        let nif = job / "project.nif"
+        var doc = readFile(nif)
+        let at = doc.rfind(')')
+        doAssert at > 0, "the project document has no end"
+        doc = doc[0 ..< at] & "(crs (code \"EPSG:2278\"))\n" & doc[at .. ^1]
+        writeFile(nif, doc)
+        st = openAgain(config, job)
+        doAssert st.project.surveyNote.len == 0, st.story
+        doAssert st.layerNamed("degrees.r") < 0, "the refused file became a layer"
+        doAssert st.layerNamed("land.s") >= 0, "the usable source layer was lost: " & st.story
+        doAssert not st.said("could not be read"), st.story
+        let restore = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
+        doAssert restore.len == 1 and restore[0].state == jsFailed and
+          "degrees.r" in st.log.toSeq.filterIt(restore[0].error in it.text).mapIt(it.text).join,
+          "the restore did not name the refused file: " & st.story
+        doAssert st.log.countIt(restore[0].error in it.text) == 1, st.story
+        st.shutdown()
 
       block chosen:
         let bare = fx.dir / "nodatum.p1"

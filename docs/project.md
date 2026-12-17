@@ -589,7 +589,9 @@ Each file's stored coordinates are placed in the project's coordinate system whe
 its layer and match geometry are built. Placement uses the system chosen for that
 original or the system in its held headers. A latitude and longitude file with no
 datum needs a source system when a project system is set. With no project system,
-its map positions are drawn in degrees.
+its map positions are drawn in degrees. A held file that cannot be placed when the project
+is reopened (a system set since, another computer) is refused alone: Messages names it once,
+the restore job fails with that reason, and the other files' layers come back.
 
 **When an original changes.** After open, a separate background job checks the
 originals. The Project window offers **Update from the original** for a changed

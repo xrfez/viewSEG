@@ -69,7 +69,8 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
   ## Sources in the database are placed into the current project system here.
-  ## `refusePlacement` receives an unplaceable P1 file before the reader skips its layer.
+  ## `refusePlacement` receives a file that cannot be placed (an SPS R or S file, a P1 file)
+  ## before the reader skips it: its points and layer are left out, the other files' kept.
   ctx.setPhase "making the survey kept in the project"
   let began = getMonoTime()
   result = ProjectNews(dir: dir, kind: pnSurvey)
@@ -123,7 +124,11 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     var sps = readHeaderRecords(headers)
     sps.name = draft.name
     if fmt == jkSps and ('R' in draft.contents or 'S' in draft.contents):
-      beginPlace(false)
+      try:
+        beginPlace(false)
+      except CoordError as e:
+        refusePlacement(path, e)
+        continue
     for role in SurveyPointKind:
       var records: seq[SurveyPoint] = @[]
       if points[role].pop(held.id, records):
@@ -205,7 +210,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
 
 proc restoreWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;
     layers: bool; to: Poster): JobWork {.jobMaker.} =
-  ## Restores the held survey on a worker. An unplaceable P1 file fails the job
+  ## Restores the held survey on a worker. A file that cannot be placed fails the job
   ## with its placement error and leaves the other layers usable.
   result = proc(ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnSurvey)
