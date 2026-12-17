@@ -270,12 +270,12 @@ record's noise check and the map filters. It starts and cancels pick jobs, takes
 results, and keeps track of the results and guides each panel uses. It calls `plots` to
 refresh and resample panels that scale traces around the expected first break.
 It also combines the record and survey reads for `templateView` and `filterHits`.
-The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
-processSEG's exclusion rules into the viewer's words.
 It handles commands to store the vibrator QC profile and weights and to set or clear
 project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
 `core/state` passes on `TemplateView`, `templateView` and `filterHits`.
+The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
+processSEG's exclusion rules into the viewer's words.
 
 `tests/tstateowners.nim` holds the state of `core` to its boundary, from the source text. Every
 field of `AppState` whose type is not a `core/app` module's own is listed with the group it
