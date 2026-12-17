@@ -26,9 +26,11 @@
 ## id-less project says session only" did not happen.
 ##
 ## The ticks: with the focus gate left off a tick, "the first click on an unfocused window
-## ticked"; with Remove selected sending one command per ticked row, "Remove selected made 3
-## history steps, not one". With the description left off the rule step, "Undo names the
-## agent's change" failed.
+## ticked"; with Remove selected sending one command per ticked row, "Remove selected is one
+## group edit" timed out. With the description left off the rule step, "Undo names the
+## agent's change" failed. With the hide reset left out, "a hidden window kept its tick".
+## With the history buttons left enabled at a count of 0, "a zero-count Undo rules was not
+## ignored".
 ##
 ## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
 ## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
@@ -38,7 +40,7 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[math, monotimes, options, os]
+import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
@@ -244,6 +246,19 @@ proc main*() =
     step("the id-less project is open", openIdless, proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == idless and not f.core.listSync.opening)
     openWindow()
+    var sinceLog = 0
+    step("a zero-count Undo and Redo are ignored", noop, proc (f: FrameInfo): bool =
+      if not f.hasMark("rules.undo 0") or not f.hasMark("rules.redo 0"): return false
+      if wait == 4:
+        sinceLog = f.core.log.nextSerial
+        f.click(f.markOf("rules.empty").centre)
+      if wait == 8: f.click(f.markOf("rules.undo 0").centre)
+      if wait == 12: f.click(f.markOf("rules.redo 0").centre)
+      if wait <= 16: return false
+      for e in f.core.log.since(sinceLog):
+        doAssert "no trace-rule edit to undo" notin e.text, "a zero-count Undo rules was not ignored"
+        doAssert "no trace-rule edit to redo" notin e.text, "a zero-count Redo rules was not ignored"
+      f.core.rulesUndoable == 0 and f.core.rulesRedoable == 0)
     step("the empty list of an id-less project says session only", noop,
       proc (f: FrameInfo): bool = f.hasMark("rules.empty") and f.hasMark("rules.session"))
     step("the moves of an id-less project say session only", noop,
@@ -283,6 +298,34 @@ proc main*() =
       doAssert f.hasMark("rules.undo.label " & named), "Undo names the agent's change"
       f.shot "rules-undo.png"
       true)
+    step("a rule is ticked before the window hides", noop, proc (f: FrameInfo): bool =
+      if not f.hasMark("rules.tick 0"): return false
+      if wait mod 6 == 3 and not f.hasMark("rules.selected 1"):
+        f.click(f.markOf("rules.tick 0").centre)
+      f.hasMark("rules.selected 1"))
+    var hid = false
+    step("View hides the ticked window", noop, proc (f: FrameInfo): bool =
+      if awRules in f.hiddenWindows and not f.hasMark("rules"): return true
+      let item = f.markOf("menu.window.rules")
+      if item.size.x > 0 and not hid:
+        f.click(item.centre)
+        hid = true
+      elif wait mod 8 == 1 and f.hasMark("menu.View"):
+        f.click(f.markOf("menu.View").centre)
+      false)
+    openWindow()
+    step("a hidden window comes back with no tick", noop, proc (f: FrameInfo): bool =
+      if not f.hasMark("rules.tick 0") or wait < 6: return false
+      doAssert f.hasMark("rules.selected 0"), "a hidden window kept its tick"
+      doAssert awRules notin f.hiddenWindows
+      true)
+    step("the first click after a hide only focuses", noop, proc (f: FrameInfo): bool =
+      if wait == 3: f.click(vec2(200, 400))
+      if wait == 8: f.click(f.markOf("rules.tick 0").centre)
+      if wait == 12:
+        doAssert f.hasMark("rules.selected 0"), "the first click after a hide ticked"
+      if wait == 16: f.click(f.markOf("rules.tick 0").centre)
+      wait > 20 and f.hasMark("rules.selected 1"))
 
     var at = 0
     var started = false

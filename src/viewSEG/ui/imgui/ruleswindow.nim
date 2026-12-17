@@ -10,7 +10,8 @@
 ## Set off (one command for the whole selection, with the revision of the rows shown), and
 ## Undo rules and Redo rules name the next rule edit and how many each can still move,
 ## drawn even when the table is empty. Ticks are kept through sorting and cleared when the
-## rules change or the window hides; a click on an unfocused window only focuses it.
+## rules change or the window hides; a click on an unfocused window only focuses it, a header
+## click included.
 ##
 ## Below the rules, a second table lists the project's station moves (receiver, from when,
 ## position, note), each with a Remove that sends the command the plot's "Remove the move of
@@ -32,6 +33,7 @@ type
     sortBy: RuleColumn
     descending: bool
     sortChosen: bool                    ## the book had a sort; a return to none puts the table back on Station
+    heldSort: bool                      ## an unfocused header release is being put back on Station
     rows: seq[RuleRow]                  ## the rules, in the order shown
     built: (int, int, bool, RuleColumn) ## what `rows` were made from
 
@@ -86,6 +88,24 @@ proc syncSort(ui: var RulesUi; st: AppState; specs: ptr ImGuiTableSortSpecs;
     commands.add Command(kind: ckWindows, window: widRules, windowPatch: WindowPatch(
       rulesOrder: some(RulesOrder(column: rulesColumn(ui.sortBy),
         descending: ui.descending))))
+
+func stationSpec(specs: ptr ImGuiTableSortSpecs): bool =
+  ## Whether `specs` already asks for Station ascending.
+  if specs.isNil or specs.SpecsCount <= 0: return false
+  let s = specs.Specs[]
+  s.ColumnIndex == cint(ord(rcStation) + TickColumns) and
+    s.SortDirection == ImGui_SortDirection_Ascending
+
+proc holdStation(ui: var RulesUi; specs: ptr ImGuiTableSortSpecs) =
+  ## An unfocused header release changed ImGui's sort. With nothing saved, put Station
+  ## ascending back before the rows are read, and do not post it.
+  if specs.isNil: return
+  igTableSetColumnSortDirection(cint(ord(rcStation) + TickColumns),
+    ImGui_SortDirection_Ascending, false)
+  discard igTableGetSortSpecs()
+  specs.SpecsDirty = false
+  ui.sortBy = rcStation
+  ui.descending = false
 
 proc drawMoves(st: AppState; marks: var Marks; commands: var seq[Command]; focus: FocusClicks) =
   ## The station moves: a count, the failed-write or session-only line, and one row each.
@@ -188,6 +208,7 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
   if beginClosable(awRules, title.cstring):
     ui.focus.watch()
     marks.markWindow("rules")
+    if ui.focus.focused: marks.mark("rules.focused")
     ui.drawTools(st, marks, result)
     let unkept = st.listSync.unkept(lpRules)
     let notice = noIdNotice(st.project.doc.id, st.inProject)
@@ -227,14 +248,23 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
         igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true)
         igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
         var pressed = false
+        var held = false
         for c in RuleColumn:
           if igTableSetColumnIndex(cint(c) + TickColumns):
             igTableHeader(($c).cstring)
-            if headerPressed(): pressed = true
+            if headerPressed():
+              if ui.focus.acts: pressed = true
+              else: held = true
             marks.mark("rules.header " & $c)
             tip("Click to sort by " & $c)
         igPopItemFlag()
-        ui.syncSort(st, igTableGetSortSpecs(), result, pressed)
+        let specs = igTableGetSortSpecs()
+        ui.syncSort(st, specs, result, pressed)
+        if pressed: ui.heldSort = false
+        elif held and st.windows.rules.order.isNone: ui.heldSort = true
+        if ui.heldSort and not pressed and st.windows.rules.order.isNone:
+          if specs.stationSpec: ui.heldSort = false
+          else: ui.holdStation(specs)
         ui.refresh(st)
         for i, row in ui.rows:
           igTableNextRow(0, 0)

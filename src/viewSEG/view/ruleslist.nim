@@ -9,11 +9,17 @@ export rulewords
 
 const
   ClearSelectionLabel* = "Clear selection"
+    ## The button that clears the ticks without changing the rules.
   RemoveSelectedLabel* = "Remove selected"
+    ## The button that takes every ticked rule away in one edit.
   SetOnLabel* = "Set on"
+    ## The button that turns every ticked rule on in one edit.
   SetOffLabel* = "Set off"
+    ## The button that turns every ticked rule off in one edit.
   UndoRulesLabel* = "Undo rules"
+    ## The button that takes back the newest trace-rule edit.
   RedoRulesLabel* = "Redo rules"
+    ## The button that puts back the newest undone trace-rule edit.
   EmptyWords* = "No trace rules in this project."
   RemoveLabel* = "Remove"
   RemoveTip* = "Take this rule away. The traces it held for go back to their own file edits, " &

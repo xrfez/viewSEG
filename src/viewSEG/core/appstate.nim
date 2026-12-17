@@ -932,12 +932,12 @@ func ruleSteps(history: seq[KeptStep]): int =
   for step in history:
     if step.kind == kuRules: inc result
 
-func rulesUndoable*(state: AppState): int =
+func rulesUndoable*(state: AppState): int {.inline.} =
   ## The number of trace-rule edits that Undo rules can still take back; the moves and
   ## plot roles in the shared history are not counted.
   state.keptUndo.ruleSteps
 
-func rulesRedoable*(state: AppState): int =
+func rulesRedoable*(state: AppState): int {.inline.} =
   ## The number of undone trace-rule edits that Redo rules can put back.
   state.keptRedo.ruleSteps
 

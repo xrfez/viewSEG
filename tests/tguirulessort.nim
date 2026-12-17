@@ -14,7 +14,9 @@
 ##
 ## Seen to fail: with the press never posted, "a header click did not reach the book:
 ## (column: station, descending: false)"; with every spec taken for a click, "a sort was
-## chosen before any click"; with the tick cleared by a sort, "a sort cleared the tick".
+## chosen before any click"; with the tick cleared by a sort, "a sort cleared the tick";
+## with an unfocused header press left to change the sort, "an unfocused click on Applies
+## changed the rows".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -65,6 +67,13 @@ proc ruleOf(f: FrameInfo; kind: RuleKind; always: bool): Command =
 proc makeTwo(f: FrameInfo) =
   f.apply f.ruleOf(rkReversed, true)
   f.apply f.ruleOf(rkKilled, false)
+
+proc makeSplit(f: FrameInfo) =
+  ## Line 1 from a time, line 2 for all records: Station puts 1/1 first, Applies puts 2/1 first.
+  f.apply Command(kind: ckTraceRule, ruleLine: 1, rulePoint: 1, ruleComponent: 1,
+    ruleKind: rkReversed, ruleOn: true, ruleAlways: false, ruleFrom: 1.0)
+  f.apply Command(kind: ckTraceRule, ruleLine: 2, rulePoint: 1, ruleComponent: 1,
+    ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
 
 proc forgetAll(f: FrameInfo) =
   for r in f.core.traceRules: f.apply forgetCommand(r)
@@ -285,6 +294,37 @@ proc main*() =
       doAssert failed.len == 0, failed
       doAssert "(rules" notin noneLayout, "layout gained a rules order: " & noneLayout
       echo "tguirulessort: compaction does not write a sort; a click after it does"
+
+    block unfocused:
+      let failed = play(fx.dir / "unfocused", @[
+        fileShown(),
+        step("two rules at different stations", makeSplit,
+          proc (f: FrameInfo): bool = f.core.traceRules.len == 2),
+        openWindow(),
+        step("Station order, nothing saved", noop, proc (f: FrameInfo): bool =
+        if waited < 6 or not f.hasMark("rules.row 0 1/1"): return false
+        doAssert f.core.windows.rules.order.isNone, "a sort was saved before the click"
+        doAssert not f.hasMark("rules.row 0 2/1")
+        true),
+        step("the window loses focus", noop, proc (f: FrameInfo): bool =
+        if waited == 3:
+          let away = vec2(1500, 800)
+          f.moveMouse(away)
+          f.pressMouse(away, true)
+          f.pressMouse(away, false)
+        waited > 8 and not f.hasMark("rules.focused")),
+        step("an unfocused click on Applies only focuses", noop, proc (f: FrameInfo): bool =
+        f.clickHeader("rules.header Applies")
+        if waited <= 12: return false
+        doAssert f.hasMark("rules.row 0 1/1"), "an unfocused click on Applies changed the rows"
+        doAssert f.core.windows.rules.order.isNone,
+          "an unfocused click on Applies saved a sort: " & $f.order
+        f.flush()
+        true)])
+      doAssert failed.len == 0, failed
+      let text = squeezed(readFile(layoutIn(fx.dir / "unfocused" / "config")))
+      doAssert "(rules" notin text, "an unfocused click wrote a rules sort: " & text
+      echo "tguirulessort: an unfocused header click only focuses"
 
 when isMainModule:
   main()
