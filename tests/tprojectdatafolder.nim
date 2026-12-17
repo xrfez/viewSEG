@@ -33,6 +33,7 @@
 ## Comparing exact strings at creation keeps both spellings of the first data folder.
 import std/[assertions, json, os, strutils]
 import viewSEG/core/[project, projectnif, state]
+from viewSEG/core/vendormaps import VendorFolderName
 from viewSEG/remote/tools import Frontend, stateReport
 import utils/[faultyfs, fixtures, waiting]
 
@@ -223,7 +224,8 @@ proc main*() =
       let job = fx.dir / "Retried"
       createDir job
       writeFile(job / "Thumbs.db", "not a project's")
-      fault(job / CacheFolder, fkFail)
+      let vendorFolder = job / VendorFolderName
+      fault(vendorFolder, fkFail)
       var st = start(config)
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.said("Cannot make the project")), "the failure is not said"
@@ -232,7 +234,7 @@ proc main*() =
       doAssert fileExists(job / "Thumbs.db") and readFile(job / "Thumbs.db") == "not a project's"
       doAssert not dirExists(job / "survey") and
         not fileExists(job / ProjectFileName), "what the failed make made is still there"
-      fault(job / CacheFolder, fkNone)
+      fault(vendorFolder, fkNone)
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject), "a retry in the same folder fails"
       st.shutdown()

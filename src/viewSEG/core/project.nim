@@ -11,16 +11,16 @@
 ##   layout.nif           the windows' arrangement and the Files window's sort, filter,
 ##                        controller and vibrator, and the Records and Trace rules
 ##                        windows' sorts
-##   files/               what is remembered about each data file (`core/filememory`)
-##   survey/files/        copies of survey files an earlier version kept; neither read nor
-##                        written (the survey is held in the records database)
-##   survey/survey.bin    the survey an earlier version wrote (`core/surveystore`); neither
-##                        read nor written
-##   cache/               what can be made again
+##   references/          the project's reference traces and their archive index
+##   grids/               the project's coordinate transformation grid files
 ##   vendormaps/          the project's vendor header maps (`core/vendormaps`)
-##   shotlogs/            shot-log copies an earlier version kept; neither read nor written
+##   Logs/                one message log per program start
 ##   owner.nif, .lock     who has the project open, and the lock between programs
+##   records.vsdb         a copy of the local records database, written by Backup
 ## ```
+##
+## The project's survey, shot table, and remembered data-file edits live in its
+## local records database.
 
 import std/[options, os, strutils, times]
 import parseSEG
@@ -41,7 +41,6 @@ const
   SurveyCopies* = "survey/files"         ## the survey files copied into the project
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
   SurveyStoreName* = "survey/survey.bin" ## the survey as imported
-  CacheFolder* = "cache"
   LockName* = ".lock"                    ## the lock between programs
   OwnerName* = "owner.nif"               ## who holds the lock
   MaxProjectData* = 64                   ## data folders a project keeps, at most

@@ -153,7 +153,7 @@ proc checkFolderFree(dir: string) =
 
 proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): ProjectDoc =
   checkFolderFree(dir) # again under the lock: the folder may have been filled meanwhile
-  for part in [SurveyFolder, SurveyCopies, CacheFolder, VendorFolderName]:
+  for part in [SurveyFolder, VendorFolderName]:
     makeProjectDir(dir.partOf(part), made)
   result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
   for d in np.data:

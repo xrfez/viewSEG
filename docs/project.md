@@ -88,15 +88,17 @@ Backup to include the database when taking the project to another computer.
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
   layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks; Slice: alignment, format, trace order, header choices and file name; Map: a layer's size scale and show tick, named by the file the project holds or `shot table`; the last three in a project only)
-  survey/                   legacy survey files, when present
-  cache/                    what can be made again; safe to delete
+  references/               the project's reference traces and their archive index
+  grids/                    the project's coordinate transformation grid files
   vendormaps/               the project's vendor header maps (*.nif), with a note and the guide to writing one
-  shotlogs/                 copies an earlier version kept; neither read nor written
   Logs/                     one plain-text file of the messages per start of the program (below)
   owner.nif                 who has the project open (a note; the lock is below)
   .lock                     the lock between programs, held while the project is open
   records.vsdb              a copy of the records database, written only by Project > Database > Backup
 ```
+
+Older projects may also have `cache/`, `files/`, `survey/files/` or `shotlogs/`.
+These folders stay in place when the project is opened.
 
 - **Logs/ holds the messages of each start of the program in the project**, one new file
   per start (a project change, a new start of the program, makes one too):
@@ -331,7 +333,6 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   log imported again takes it over its own columns. Absent is the default layout; a
   second `layout` is said and the first counts; a field inside it that this version does
   not know is kept and written back. A layout set by an agent below keep lasts the run.
-- **`cache/`** holds only what the program can make again from the data.
 - The project document also holds the job's vibrator QC profile (`vibProfile`), when one
   was taken from a Vibrator window: the six limits, the statistics window, the harmonics,
    the accelerometer set, the force scale, the project's one 100 % force
@@ -683,11 +684,8 @@ on a background job. Survey originals and any legacy `survey/` folder stay on di
 A project must be writable to keep a survey. Clear is available once the current survey
 operation finishes. Closing the project after Clear waits for the table clear.
 
-**Many files, one survey.** A project's data folders are its seismic data. The step after
-v1: a background scan of their headers (no samples) keeps each file's sources and
-receivers in `cache/`, by identity, so the map shows what was recorded across the whole
-project without opening every file, and Files steps from the last record of one folder to
-the first of the next.
+**Many files, one survey.** A project's data folders hold its seismic data. The map uses
+the project's held survey for its survey layers.
 
 ### Trace rules
 

@@ -665,15 +665,14 @@ is still on). Hiding changes nothing else: the status bar, the tooltip, the coun
 agent's `firstBreaks` state are the same. The popover also has **Show picks** and **Show
 model** boxes at the top of its "Colours and size" part, and the small wheel at the key's end
 opens the popover (a click on the key's "given" or count part does too). The two switches are
-`breakShowPicks` and `breakShowModel` in `settings.nif` and are always written. No display
-preset carries them, and the agent's `display` command takes them.
+`breakShowPicks` and `breakShowModel` in `settings.nif` and are always written. The agent's
+`display` command takes them.
 
 **Showing the weak picks.** The popover's "Colours and size" part has a **Show weak picks** box,
 off by default: a pick that is not compared with the model (low in confidence, or no break
 found near the model) is then left out of the picture, which shows the picks that mean
 something. Tick it to draw them faint as before. It is a drawing choice only (no new picking),
-kept as `breakShowWeak` in `settings.nif` and always written. No display preset carries it,
-and the agent's `display` command takes it.
+kept as `breakShowWeak` in `settings.nif` and always written. The agent's `display` command takes it.
 
 **Colours and size.** The key's popover has a colour box for each bar (the pick's and the
 model's), a **Reset colours** button (back to the theme's pink and blue) and a **Size**
@@ -682,8 +681,10 @@ choice. Medium, the default, makes a bar about 80 % of one trace's width on the 
 over black fill and over white paper; Small is the thin short bar of before, Large a longer
 and thicker one. The joining line uses the pick's colour. Colours and size are kept with
 the plot's display and always written as `breakPickColour`, `breakModelColour` and
-`breakSize` in `settings.nif`. No display preset carries them. The agent's `display`
-command takes them, and a panel's `state` shows them in its display.
+`breakSize` in `settings.nif`. Preset entries in `settings.nif` and `project.nif` include the
+defaults for `breakShowPicks`, `breakShowModel`, `breakShowWeak` and `breakSize`. Applying a
+preset keeps the panel's current switches, size and colours. The agent's `display` command takes
+these settings, and a panel's `state` shows them in its display.
 
 **Pick on.** The popover's "Picking" part chooses what the second (guided) pass reads: **Smoothed
 (high cut 60 Hz)**, the default, or **As recorded**. Smoothed picks on a zero-phase high-cut copy

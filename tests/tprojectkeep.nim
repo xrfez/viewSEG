@@ -1,6 +1,7 @@
 ## Reopen restores the held survey while the original-file check is still queued.
 ## A touched original's new time is recorded, and its check does not delay a seismic hash.
 ## Moving the original checks into the open job made reopen wait for the original.
+## Import and reopen preserve older folders and their contents.
 
 import std/[options, os, sequtils, times]
 import viewSEG/core/[project, state]
@@ -69,7 +70,7 @@ proc main*() =
       doAssert again.project.doc.survey[source].modified == t1, "the new time was not recorded"
       again.shutdown()
 
-    block looseSurveyFiles:
+    block olderFolders:
       let job = fx.dir / "Job with older survey files"
       let folder = job / "survey"
       var st = start(config)
@@ -77,14 +78,16 @@ proc main*() =
       doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
       createDir(folder / "files")
       createDir(folder / "made")
+      createDir(job / "cache")
+      createDir(job / "files")
       let oldFiles = [folder / "survey.bin", folder / "files" / "survey.s",
-        folder / "made" / "survey.ops"]
+        folder / "made" / "survey.ops", job / "cache" / "notes.txt", job / "files" / "notes.txt"]
       for path in oldFiles:
-        writeFile(path, "older survey file")
+        writeFile(path, "older project file")
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
       for path in oldFiles:
-        doAssert readFile(path) == "older survey file", "import changed " & path
+        doAssert readFile(path) == "older project file", "import changed " & path
       st.shutdown()
       var reopened = start(config)
       reopened.apply Command(kind: ckOpenProject, projectPath: job)
@@ -92,7 +95,7 @@ proc main*() =
         reopened.jobs.active.len == 0), "reopen did not restore the database survey"
       doAssert reopened.project.doc.survey.len == 4
       for path in oldFiles:
-        doAssert readFile(path) == "older survey file", "reopen changed " & path
+        doAssert readFile(path) == "older project file", "reopen changed " & path
       reopened.shutdown()
 
 when isMainModule:

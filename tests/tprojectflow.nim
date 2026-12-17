@@ -21,7 +21,9 @@
 ##   open then opens that project;
 ## - two projects made by New project carry two different ids, each 32
 ##   lower-case hexadecimal digits, and project.nif reads back with it.
+## - New project from the window or the agent leaves out the old cache and survey-copy folders.
 ##
+## Creating those old folders made "New created old project folders" fail.
 ## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
 ## presets in effect"; with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey".
@@ -455,6 +457,8 @@ proc checkRefusedNew(root: string) =
     doAssert retry.settle(retry.inProject and retry.projectOpening.len == 0),
       "a second New could not make the project"
     doAssert retry.project.dir == dir and fileExists(dir / ProjectFileName)
+    let oldFolders = ["cache", "survey" / "files"].filterIt(dirExists(dir / it))
+    doAssert oldFolders.len == 0, "New created old project folders: " & $oldFolders
 
   block folderAppeared:
     let dir = root / "Folder already there"
@@ -494,8 +498,8 @@ proc checkRefusedNew(root: string) =
     let doc = dir / ProjectFileName
     let layout = dir / ProjectLayoutName
     let lock = dir / LockName
-    let cache = dir / CacheFolder
-    let userFile = cache / "notes.txt"
+    let vendors = dir / VendorFolderName
+    let userFile = vendors / "notes.txt"
     var other = start(root / "rollback-other-config")
     defer: discard other.shutdown()
     fault(layout, fkHang, {foOpen})
@@ -523,18 +527,20 @@ proc checkRefusedNew(root: string) =
     release(doc)
     when not defined(windows):
       doAssert st.settle(calls(foWrite, lock) > 0), "New did not reach lock removal"
-      doAssert not dirExists(dir / VendorFolderName), "New removed its lock before its subfolders"
+      doAssert not fileExists(vendors / VendorReadmeName),
+        "New removed its lock before its vendor note"
       release(lock)
     doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
     doAssert not fileExists(doc), "New left the project document"
     doAssert readFile(userFile) == "my notes", "New removed the user's file during rollback"
-    doAssert cache in st.openRefusal, "the refusal omitted the folder that contained the user's file"
+    doAssert vendors in st.openRefusal,
+      "the refusal omitted the folder that contained the user's file"
     doAssert dir / SurveyFolder notin st.openRefusal, "New reported a folder that was gone"
 
   block stillInUse:
     let dir = root / "New with notes"
     let lock = dir / LockName
-    let folder = dir / CacheFolder
+    let folder = dir / "cache"
     let userFile = folder / "notes.txt"
     fault(lock, fkHang, {foOpen})
     defer: release(lock)
