@@ -198,18 +198,19 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
         unit(reference.value) # no same-line: Reset options decides its own
       if p.phaseAgainst == paReference: line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
     of avPhase:
-      label("Phase where within")
+      let within = phaseWords(phWithin)
+      label(within.label)
       if numberBox("##within", p.phaseWithinDb, box, typed) and PhaseWithinRange.allows(typed):
         (p.phaseWithinDb, changed) = (typed, true)
       marks.mark(name & ".within")
-      tip("The phase is drawn where the amplitude is within this many dB of its peak: " &
-        "elsewhere it is noise")
+      tip(within.explain)
       igSameLine(0, -1)
-      unit("dB of the peak")
+      unit(within.unit)
       let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
         igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-      line.follow(textBoxWidth("Phase:", pictureW))
-      label("Phase:")
+      let picture = phaseWords(phPicture)
+      line.follow(textBoxWidth(picture.label, pictureW))
+      label(picture.label)
       igSetNextItemWidth(pictureW)
       if igBeginCombo("##picture", ($p.phasePicture).cstring, 0):
         for v in PhasePicture:
@@ -218,7 +219,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
             (p.phasePicture, changed) = (v, true)
         igEndCombo()
       marks.mark(name & ".phase picture")
-      tip(phasePictureTip(p.phasePicture))
+      tip(w.phaseRow(phPicture).explain)
     of avCorrelation:
       label(if w.reference.len > 0: w.referenceText else: "Project's reference: none")
       line.follow(buttonWidth("References"))

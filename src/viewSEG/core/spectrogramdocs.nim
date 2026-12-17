@@ -47,10 +47,7 @@ func windowRow(w: AnalysisWindow; option: SpectrogramOption): OptionDoc =
     result.value = $w.params.colourMap
     args = "plotParams (colourMap: " & colourMapWords() & ")"
   of sgoReset:
-    let b = builtin(avSpectrogram, AnalysisParams())
-    result.refused = resetRefused("windowMs " & boxNumber(b.windowMs) & ", overlap " &
-      boxNumber(b.overlap) & ", floorDb " & boxNumber(b.floorDb) & ", colourMap \"" &
-      $b.colourMap & "\"")
+    result.refused = resetRow("", avSpectrogram).refused
   of sgoFreeze:
     result.value = if w.frozen: "on" else: "off"
     args = "plotFrozen (true or false)"

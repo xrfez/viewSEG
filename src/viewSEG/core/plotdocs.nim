@@ -5,7 +5,7 @@
 ## every plot window; the window kinds that have no table of their own draw them from here too.
 
 import std/strutils
-import colourmaps, command, optiondocs, phaseshow, plotoptions, spectrumdocs, state
+import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state
 
 const
   ResetLabel* = "Reset options" ## The button that puts a kind's options back.
@@ -38,12 +38,34 @@ func plotChange*(w: AnalysisWindow; args: string): string =
   "command \"" & $ckPlotDisplay & "\": plot (the window's id: " & $w.id & "), " & args &
     ". Requires change."
 
-func resetRefused*(builtinValues: string): string =
-  ## Why Reset options has no command, and the values it puts back for kind `view`.
-  "No reset command. Use `plot display` to set the `plotParams` fields to the built-in " &
-    "values: " & builtinValues
+func builtinWords*(view: AnalysisView): string =
+  ## The built-in values Reset options puts back for kind `view`, as the `plotParams` fields
+  ## that hold them.
+  let b = builtin(view, AnalysisParams())
+  case view
+  of avSpectrogram:
+    "windowMs " & boxNumber(b.windowMs) & ", overlap " & boxNumber(b.overlap) & ", floorDb " &
+      boxNumber(b.floorDb) & ", colourMap \"" & $b.colourMap & "\""
+  of avEnvelope:
+    "phaseAgainst \"" & $b.phaseAgainst & "\", phaseShow \"" & $b.phaseShow & "\""
+  of avPhase:
+    "phaseWithinDb " & boxNumber(b.phaseWithinDb) & ", phasePicture \"" & $b.phasePicture & "\""
+  of avCorrelation:
+    "maxLagMs " & boxNumber(b.maxLagMs) & ", phaseShow \"" & $b.phaseShow & "\""
+  else: ""
+
+func resetRow*(id: string; view: AnalysisView): OptionDoc =
+  ## Reset options of window `id`'s kind: it has no command, so the row says what to set.
+  OptionDoc(id: id & ".reset", label: ResetLabel, explain: ResetTip, available: true,
+    refused: "No reset command. Use `plot display` to set the `plotParams` fields to the " &
+    "built-in values: " & builtinWords(view))
 
 func onOff(on: bool): string = (if on: "on" else: "off")
+
+func freezeRow*(id: string; w: AnalysisWindow): OptionDoc =
+  ## The Freeze pin of window `w`; `id` is the row's id.
+  OptionDoc(id: id & ".freeze", label: FreezeLabel, explain: FreezeTip, available: true,
+    value: onOff(w.frozen), change: w.plotChange("plotFrozen (true or false)"))
 
 func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: bool;
     notAllowed: string): OptionDoc =
@@ -91,41 +113,36 @@ func referenceText*(w: AnalysisWindow): string =
 
 func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =
   ## The control as drawn for Envelope window `w`, with its value, availability and command.
-  result = EnvelopeWords[option]
-  result.id = "envelope." & $w.id & "." & result.id
-  result.available = true
-  let p = w.params
-  let plot = st.findPlot(w.id)
-  let againstReference = p.phaseAgainst == paReference
-  var args = ""
+  let prefix = "envelope." & $w.id
+  let againstReference = w.params.phaseAgainst == paReference
   case option
-  of eoPhase:
-    result.value = $p.phaseAgainst
-    result.explain = PhaseAgainstTips[p.phaseAgainst]
-    args = "plotParams (phaseAgainst: \"" & $paReference & "\" or \"" & $paSelf & "\")"
-  of eoShow:
-    result.value = $p.phaseShow
-    result.available = againstReference
-    if not againstReference: result.whyNot = "Phase is not against the reference"
-    args = "plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" & $psSigned & "\")"
-  of eoReference:
-    result.value = if w.reference.len > 0: w.referenceText else: ""
-    result.available = w.reference.len > 0
-    if not result.available: result.whyNot = "No reference is chosen"
-    result.refused = "Choose the project's reference with `select reference`; this row only " &
-      "reads it"
+  of eoReset: result = resetRow(prefix, avEnvelope)
+  of eoFreeze: result = freezeRow(prefix, w)
   of eoFileReference:
     result = st.fileReferenceRow(w, "envelope", againstReference, "Phase is not against " &
       "the reference")
-  of eoReset:
-    let b = builtin(avEnvelope, AnalysisParams())
-    result.refused = resetRefused("phaseAgainst \"" & $b.phaseAgainst &
-      "\", phaseShow \"" & $b.phaseShow & "\"")
-  of eoFreeze:
-    result.value = onOff(w.frozen)
-    args = "plotFrozen (true or false)"
-  if option notin {eoReset, eoReference, eoFileReference}:
-    result.change = w.plotChange(args)
+  else:
+    result = EnvelopeWords[option]
+    result.id = prefix & "." & result.id
+    result.available = true
+    case option
+    of eoPhase:
+      result.value = $w.params.phaseAgainst
+      result.explain = PhaseAgainstTips[w.params.phaseAgainst]
+      result.change = w.plotChange("plotParams (phaseAgainst: \"" & $paReference &
+        "\" or \"" & $paSelf & "\")")
+    of eoShow:
+      result.value = $w.params.phaseShow
+      result.available = againstReference
+      if not againstReference: result.whyNot = "Phase is not against the reference"
+      result.change = w.plotChange("plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" &
+        $psSigned & "\")")
+    else:
+      result.value = if w.reference.len > 0: w.referenceText else: ""
+      result.available = w.reference.len > 0
+      if not result.available: result.whyNot = "No reference is chosen"
+      result.refused = "Choose the project's reference with `select reference`; this row " &
+        "only reads it"
 
 func envelopeDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Envelope window, in window order.
@@ -133,3 +150,50 @@ func envelopeDocs*(st: AppState): seq[OptionDoc] =
     if w.view == avEnvelope:
       for option in EnvelopeOption:
         result.add st.envelopeRow(w, option)
+
+type
+  PhaseOption* = enum ## A control of a Phase window, in draw order.
+    phWithin
+    phPicture
+    phReset
+    phFreeze
+
+const PhaseWords: array[PhaseOption, OptionDoc] = [
+  phWithin: OptionDoc(id: "within", label: "Phase where within", unit: "dB of the peak",
+    explain: "The phase is drawn where the amplitude is within this many dB of its peak: " &
+      "elsewhere it is noise"),
+  phPicture: OptionDoc(id: "picture", label: PhaseLabel),
+  phReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
+  phFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
+
+func phaseWords*(option: PhaseOption): OptionDoc {.inline.} =
+  ## The label, unit and tooltip of a Phase window's box as drawn, without its value.
+  PhaseWords[option]
+
+func phaseRow*(w: AnalysisWindow; option: PhaseOption): OptionDoc =
+  ## The control as drawn for Phase window `w`, with its value and command.
+  let prefix = "phase." & $w.id
+  case option
+  of phReset: result = resetRow(prefix, avPhase)
+  of phFreeze: result = freezeRow(prefix, w)
+  else:
+    result = PhaseWords[option]
+    result.id = prefix & "." & result.id
+    result.available = true
+    if option == phWithin:
+      result.value = boxNumber(w.params.phaseWithinDb)
+      result.change = w.plotChange("plotParams (phaseWithinDb: " & PhaseWithinRange.words & ")")
+    else:
+      var pictures: seq[string]
+      for v in PhasePicture: pictures.add "\"" & $v & "\""
+      result.value = $w.params.phasePicture
+      result.explain = phasePictureTip(w.params.phasePicture)
+      result.change = w.plotChange("plotParams (phasePicture: " &
+        pictures[0 ..< ^1].join(", ") & " or " & pictures[^1] & ")")
+
+func phaseDocs*(st: AppState): seq[OptionDoc] =
+  ## The controls of each open Phase window, in window order.
+  for w in st.plots:
+    if w.view == avPhase:
+      for option in PhaseOption:
+        result.add w.phaseRow(option)

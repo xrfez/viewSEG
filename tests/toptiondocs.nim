@@ -39,7 +39,8 @@
 ## heading must draw Pass band" failed.
 
 ## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
-## draw checks. Drawing the Envelope's Phase or reference through literals fails
+## draw checks. Drawing the Phase's box through literals fails `phaseDrawsOptionWords`.
+## Drawing the Envelope's Phase or reference through literals fails
 ## `envelopeDrawsOptionWords`.
 
 ## Binding the Processed widget to the Response row fails the Spectrum draw check.
@@ -545,6 +546,17 @@ proc main*() =
     doAssert "PhaseAgainstTips = [" notin window, "the Phase tips live in core"
     const vib = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
     doAssert "PhaseLabel" in vib and "tip(PhaseShowTip)" in vib
+
+  block phaseDrawsOptionWords:
+    const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
+    for needle in ["let within = phaseWords(phWithin)", "label(within.label)",
+        "tip(within.explain)", "unit(within.unit)", "let picture = phaseWords(phPicture)",
+        "label(picture.label)", "tip(w.phaseRow(phPicture).explain)"]:
+      doAssert needle in window, "Phase must draw from its option rows: " & needle
+    doAssert "The phase is drawn where" notin window, "the Phase tips live in core"
+    let reset = resetRow("phase.1", avPhase)
+    doAssert reset.explain == ResetTip and "phaseWithinDb 20" in reset.refused and
+      "Unwrapped" in reset.refused, "Reset's refusal gives the built-in values: " & reset.refused
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()
