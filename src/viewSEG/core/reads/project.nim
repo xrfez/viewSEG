@@ -22,7 +22,6 @@ import ../outputtext
 import ../stationmoves
 import ../shotlog
 import ../survey
-import ../underlays
 import ../vendormaps
 import parseSEG
 import std/strutils
@@ -159,12 +158,6 @@ func vendorLoad*(state: AppState): lent VendorLoad {.inline.} =
 func vendorChoice*(state: AppState): VendorChoice {.inline.} =
   ## The project's rule for the vendor maps; automatic outside a project.
   state.vendor.choice
-
-
-proc agentMayChange*(a: UnderlayActionKind): bool =
-  ## What an agent may do to a picture the user added, when no project keeps it: show or
-  ## hide it, set its opacity.
-  a in {uaShow, uaOpacity}
 
 
 proc preparedCurrent*(state: AppState): bool =

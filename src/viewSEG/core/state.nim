@@ -194,7 +194,7 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   shownRecord, shownSpread, spreadAt, stationMoves, stationWords, stillHangs,
   storesKept,
   surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
-from reads/project import agentMayChange, catalogHold, checkedOpen,
+from reads/project import catalogHold, checkedOpen,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
   lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
   noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
@@ -5502,16 +5502,8 @@ proc underlayCommand(state: var AppState; cmd: Command) =
       a.findFile = key
       a.foundPath = placed.path
       a.foundAbsolute = if placed.absolute.len > 0: placed.absolute else: cmd.underlayFound
-  if why.len == 0 and fromAgent and at >= 0 and not own and not cmd.underlayDo.agentMayChange:
-    let keptOrder = keptByProject and agentKeeps and
-      cmd.underlayDo in {uaRemove, uaMoveUp, uaMoveDown, uaFind}
-    if not keptOrder:
-      why = case cmd.underlayDo
-        of uaAdd: key & " is under the map already"
-        of uaSystem, uaClearSystem:
-          key & " was added by the user: an agent does not set its coordinate system"
-        else: key & " was added by the user: an agent can only show or hide it and set " &
-          "its opacity"
+  if why.len == 0 and fromAgent and at >= 0:
+    why = underlayAgentRefusal(cmd.underlayDo, key, own, keptByProject and agentKeeps)
   let writeKept = why.len == 0 and storesKept(fromAgent, agentKeeps, own, sessionOnly,
     at >= 0, cmd.underlayDo)
   if why.len == 0:

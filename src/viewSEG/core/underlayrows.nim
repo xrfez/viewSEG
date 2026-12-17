@@ -59,6 +59,7 @@ type
     canMoveUp*, canMoveDown*: bool
     word*: RowStateWord
     tone*: RowTone
+    sessionOnly*: bool      ## The project has no entry for this row.
     byAgent*: bool          ## an agent added it, kept or for this session only
     status*: string         ## the status line; "" when there is nothing to say
     lines*: seq[RowLine]    ## the info lines
@@ -167,7 +168,8 @@ func underlayRows*(rows: openArray[UnderlayRow];
       of swMissing, swStalled: tnDim
       of swRefused, swNoSystem: tnWarning
       else: tnNormal),
-      byAgent: r.sessionOnly or r.entry.byAgent, status: r.statusLine(word, p),
+      sessionOnly: r.sessionOnly, byAgent: r.sessionOnly or r.entry.byAgent, status: r.statusLine(
+          word, p),
       lines: r.infoLines,
       menu: r.menuOf)
     if v.status.len > 0:

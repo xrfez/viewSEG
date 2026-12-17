@@ -244,12 +244,12 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
         of riFind: findUnderlay = v.key
         of riRemove: cmds.add command(v.key, uaRemove)
       marks.mark("map.underlay item " & $m.item)
-      let words = UnderlayWords[case m.item
+      let control = case m.item
         of riChooseSystem: ucChooseSystem
         of riAsTheFileSays: ucAsTheFileSays
         of riFind: ucFind
-        of riRemove: ucRemove]
-      tipOf(u.drawn.say(words.id & "." & v.name, $m.item, m.item.itemTip(on)))
+        of riRemove: ucRemove
+      tipOf(u.drawn.say(underlayControlId(control, v.id), $m.item, m.item.itemTip(on)))
     igEndPopup()
 
 proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
@@ -268,7 +268,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   if v.tone != tnNormal: igPopStyleColor(1)
   marks.mark("map.underlay " & v.name)
   let rowTip = if v.tooltip.len > 0: v.tooltip else: UnderlayWords[ucShow].explain
-  tipOf(u.drawn.say(UnderlayWords[ucShow].id & "." & v.name, v.name, rowTip))
+  tipOf(u.drawn.say(underlayControlId(ucShow, v.id), v.name, rowTip))
   igSameLine(0, -1)
   igSetCursorPosX(igGetCursorPosX() + max(0'f32,
     igGetContentRegionAvail().x - igGetFrameHeight() * 1.5))
@@ -283,7 +283,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
       c.underlayOpacity = float64(snapped) / 100
       cmds.add c
   marks.mark("map.underlay opacity " & v.name)
-  tipOf(u.drawn.say(UnderlayWords[ucOpacity].id & "." & v.name, UnderlayWords[ucOpacity].label,
+  tipOf(u.drawn.say(underlayControlId(ucOpacity, v.id), UnderlayWords[ucOpacity].label,
     UnderlayWords[ucOpacity].explain))
   igSameLine(0, -1)
   let label = $(clamp(percent, 0, 100)) & "%"
@@ -296,14 +296,14 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   if igArrowButton("##up", ImGui_Dir_Up): cmds.add command(v.key, uaMoveUp)
   igEndDisabled()
   marks.mark("map.underlay up " & v.name)
-  tipOf(u.drawn.say(UnderlayWords[ucUp].id & "." & v.name, UnderlayWords[ucUp].label,
+  tipOf(u.drawn.say(underlayControlId(ucUp, v.id), UnderlayWords[ucUp].label,
     UnderlayWords[ucUp].explain))
   igSameLine(0, -1)
   igBeginDisabled(not v.canMoveDown)
   if igArrowButton("##down", ImGui_Dir_Down): cmds.add command(v.key, uaMoveDown)
   igEndDisabled()
   marks.mark("map.underlay down " & v.name)
-  tipOf(u.drawn.say(UnderlayWords[ucDown].id & "." & v.name, UnderlayWords[ucDown].label,
+  tipOf(u.drawn.say(underlayControlId(ucDown, v.id), UnderlayWords[ucDown].label,
     UnderlayWords[ucDown].explain))
   if v.status.len > 0:
     sentence(v.status, v.tone, t)

@@ -72,6 +72,20 @@ func key*(e: UnderlayEntry): string =
   ## What names the entry in an action.
   if e.absolute.len > 0: e.absolute else: e.path
 
+func underlayAgentRefusal*(kind: UnderlayActionKind; file: string; own, canKeep: bool): string =
+  ## The ownership refusal for an existing row after the level check, or "" if allowed.
+  ## `canKeep` means the project keeps this row and the caller has the Keep level.
+  if own: return ""
+  case kind
+  of uaShow, uaOpacity: discard
+  of uaAdd: result = file & " is under the map already"
+  of uaSystem, uaClearSystem:
+    result = file & " was added by the user: an agent does not set its coordinate system"
+  of uaRemove, uaMoveUp, uaMoveDown, uaFind:
+    if not canKeep:
+      result = file & " was added by the user: an agent can only show or hide it and set " &
+        "its opacity"
+
 func clampOpacity*(x: float64): float64 =
   ## `x` held to 0..1; a NaN is solid.
   if x != x: 1.0

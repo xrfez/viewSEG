@@ -99,15 +99,15 @@ proc main*() =
     doAssert not rows.rowOf("map.fold.sectors.pick").available
     doAssert rows.rowOf("map.template.lines").available
     doAssert not rows.rowOf("map.template.inline").available
-    doAssert rows.rowOf("map.underlay.show.b.tif").value == "on"
-    doAssert rows.rowOf("map.underlay.opacity.b.tif").value == "40%"
-    doAssert not rows.rowOf("map.underlay.up.b.tif").available
-    doAssert rows.rowOf("map.underlay.down.b.tif").available
-    doAssert rows.rowOf("map.underlay.system.b.tif").available
-    doAssert not rows.rowOf("map.underlay.file-system.b.tif").available
-    doAssert rows.rowOf("map.underlay.find.c.tif").available
+    doAssert rows.rowOf("map.underlay.show.1").value == "on"
+    doAssert rows.rowOf("map.underlay.opacity.1").value == "40%"
+    doAssert not rows.rowOf("map.underlay.up.1").available
+    doAssert rows.rowOf("map.underlay.down.1").available
+    doAssert rows.rowOf("map.underlay.system.1").available
+    doAssert not rows.rowOf("map.underlay.file-system.1").available
+    doAssert rows.rowOf("map.underlay.find.2").available
     for r in rows:
-      doAssert r.id != "map.underlay.find.b.tif", "an absent menu item has a row"
+      doAssert r.id != "map.underlay.find.1", "an absent menu item has a row"
     s.map.colourBy = cbOff
     st.apply Command(kind: ckSettings, settings: s)
     doAssert not st.mapDocs(MapInputs()).rowOf("map.colour.side").available

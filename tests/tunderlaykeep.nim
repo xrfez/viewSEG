@@ -1,3 +1,7 @@
+## Map options follow the very same underlay ownership rules as the command. The
+## old read offered system changes for a user's underlay and reused IDs for two
+## different underlays with the same file name.
+##
 ## A writable project keeps the underlays under the map (`ckUnderlay`, `project.nif`),
 ## without a window:
 ##
@@ -39,8 +43,8 @@
 ## Seen to fail: with the project's grid paths left out of underlay placement,
 ## the reprojected picture reported 11 m accuracy with the 0.15 m grid present.
 
-import std/[options, os, strutils, times]
-import viewSEG/core/[coords, project, projectnif, spatial, state, underlayplace]
+import std/[json, options, os, sequtils, strutils, times]
+import viewSEG/core/[coords, mapdocs, project, projectnif, spatial, state, underlayplace]
 import viewSEG/core/underlayrows
 import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
@@ -251,6 +255,12 @@ proc main*() =
             if line.text == "session.tif was added by an agent for this session: " &
                 "a project does not keep it.": sessionLine = true
       doAssert sessionLine, "the session sentence was not said"
+      let sessionId = "." & $st.rowOf(s).id
+      let options = st.mapDocs(MapInputs())
+      let sessionTick = options.filterIt(it.id == "map.underlay.show" & sessionId)
+      doAssert sessionTick.len == 1 and "Requires change" in sessionTick[0].change and
+        "For this session" in sessionTick[0].change,
+        "Map options treated a session underlay as kept"
       doAssert st.keptUnderlays.find(s) < 0
       st.flushFiles()
       doAssert keptText(job).underlays.find(s) < 0, "below keep an agent's underlay was written"
@@ -274,6 +284,30 @@ proc main*() =
       saveTiff(loose, 1700, 2700, 1.0)
       bare.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: loose)
       doAssert bare.underlays.len == 1 and not bare.inProject
+      let other = fx.dir / "other-maps" / "loose.tif"
+      createDir(other.parentDir)
+      saveTiff(other, 1800, 2800, 1.0)
+      bare.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: other)
+      doAssert bare.settle(bare.rowOf(loose).status == usShown and
+        bare.rowOf(other).status == usShown)
+      let options = bare.mapDocs(MapInputs())
+      let ticks = options.filterIt(it.id.startsWith("map.underlay.show."))
+      let systems = options.filterIt(it.id.startsWith("map.underlay.system."))
+      let removals = options.filterIt(it.id.startsWith("map.underlay.remove."))
+      doAssert ticks.len == 2 and systems.len == 2 and removals.len == 2
+      doAssert systems[0].change.len == 0 and
+        "an agent does not set its coordinate system" in systems[0].refused,
+        "Map options offered to set the coordinate system of a user's underlay"
+      doAssert ticks[0].id != ticks[1].id and ticks[0].label == ticks[1].label and
+        "underlayFile" in ticks[0].change and escapeJson(loose) in ticks[0].change and
+        escapeJson(other) in ticks[1].change,
+        "Map options lost the identity of two underlays with the same name"
+      doAssert removals[0].change.len == 0 and "can only show or hide" in removals[0].refused,
+        "Map options offered to remove a user's underlay outside a project"
+      doAssert systems[1].refused.len == 0 and escapeJson(other) in systems[1].change and
+        "Requires change" in systems[1].change,
+        "Map options hid the command for an underlay added by the agent"
+      doAssert "Requires change" in ticks[0].change and "For this session" in ticks[0].change
       bare.flushFiles()
       doAssert not fileExists(fx.dir / "config-bare" / ProjectFileName),
         "no project wrote an underlay"
@@ -403,6 +437,26 @@ proc main*() =
           doAssert st.sessionKeys == keys and not st.rowOf(ka).entry.byAgent,
             "a duplicate add changed the map"
         st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      let suffix = "." & $st.rowOf(ka).id
+      let options = st.mapDocs(MapInputs())
+      let userSystem = options.filterIt(it.id.startsWith("map.underlay.system.") and
+        it.id.endsWith(suffix))
+      let userClear = options.filterIt(it.id.startsWith("map.underlay.file-system.") and
+        it.id.endsWith(suffix))
+      let userShow = options.filterIt(it.id.startsWith("map.underlay.show.") and
+        it.id.endsWith(suffix))
+      let userRemove = options.filterIt(it.id.startsWith("map.underlay.remove.") and
+        it.id.endsWith(suffix))
+      doAssert userSystem.len == 1 and userSystem[0].change.len == 0 and
+        "an agent does not set its coordinate system" in userSystem[0].refused,
+        "Map options offered a system change of a kept underlay added by the user"
+      doAssert userClear.len == 1 and userClear[0].change.len == 0 and
+        userClear[0].refused == userSystem[0].refused
+      doAssert userShow.len == 1 and "Requires keep" in userShow[0].change and
+        "For this session" in userShow[0].change
+      doAssert userRemove.len == 1 and "Requires keep" in userRemove[0].change and
+        userRemove[0].refused.len == 0 and "For this session" notin userRemove[0].change,
+        "Map options did not describe removal of a kept underlay"
       let beforeSystem = st.sessionKeys
       st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
         underlayFile: ka, underlayCode: "EPSG:4326")

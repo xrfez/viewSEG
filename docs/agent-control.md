@@ -293,7 +293,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the position tolerance, the noise exclusion) and the gear popover. Each row has the fields of
   the Seismic read, with the window's own words. The values follow the Map as its controls
   change, including when the popovers are closed. Underlay controls are disabled while the
-  Underlays group is hidden. The layer rows of the popover stay in `map`'s
+  Underlays group is hidden. Each underlay's rows carry its own ID, even when file names match.
+  Their command descriptions say whether a change needs Keep, lasts for the session, or is
+  refused under the ownership rules. The layer rows of the popover stay in `map`'s
   `options`. The `map` part still lists the filters, the noise exclusion and the layers. The
   overview omits this part.
 

@@ -620,7 +620,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           doAssert out0.same(ink.background, 3), "outside the underlay is the background " & show(
               ink.background) & ": " &
             show(out0)
-          let row = f.frontend.mapOptions().mapRow("map.underlay.show." & UnderlayName)
+          let row = f.frontend.mapOptions().mapRow("map.underlay.show." & $f.core.underlays[0].id)
           doAssert row.value == "on", "Map options lost the underlay before Layers opened"
           f.shot("underlay-map.png"))
     add("the Layers list", proc (f: FrameInfo) =
@@ -635,9 +635,11 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           doAssert f.markOf("map.underlay " & what & " " & UnderlayName).size.x > 0, what
         doAssert f.rowsNow[0].percent == 100 and f.rowsNow[0].tick
         let rows = f.frontend.mapOptions()
-        doAssertDrawnAreRows(f.mapWindow.drawnWords, rows, ["map.underlay.show." & UnderlayName,
-          "map.underlay.opacity." & UnderlayName, "map.underlay.up." & UnderlayName,
-          "map.underlay.down." & UnderlayName])
+        doAssertDrawnAreRows(f.mapWindow.drawnWords, rows, ["map.underlay.show." &
+            $f.core.underlays[0].id,
+          "map.underlay.opacity." & $f.core.underlays[0].id, "map.underlay.up." & $f.core.underlays[
+              0].id,
+          "map.underlay.down." & $f.core.underlays[0].id])
         f.shot("underlay-layers.png"))
     add("the row's menu", proc (f: FrameInfo) =
       f.click(f.markOf("map.underlay menu " & UnderlayName).centre),
@@ -648,7 +650,8 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           doAssert f.markOf("map.underlay item " & item).size.x > 0, item
         doAssert f.markOf("map.underlay item Find...").size.x == 0, "Find... for a file there"
         doAssertDrawnAreRows(f.mapWindow.drawnWords, f.frontend.mapOptions(),
-          ["map.underlay.system." & UnderlayName, "map.underlay.remove." & UnderlayName]))
+          ["map.underlay.system." & $f.core.underlays[0].id, "map.underlay.remove." &
+              $f.core.underlays[0].id]))
     add("the menu seen", noop, proc (f: FrameInfo): bool =
       result = stepWait > 5
       if result: f.shot("underlay-menu.png"))
@@ -689,7 +692,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
         underlayOpacity: 0.75)), proc (f: FrameInfo): bool =
       result = f.closed and f.core.underlays[0].entry.opacity == 0.75
       if result:
-        let row = f.frontend.mapOptions().mapRow("map.underlay.opacity." & UnderlayName)
+        let row = f.frontend.mapOptions().mapRow("map.underlay.opacity." & $f.core.underlays[0].id)
         doAssert row.value == "75%", "Map options kept the old opacity: " & row.value)
     add("the group is hidden while Layers is closed", proc (f: FrameInfo) =
       var settings = f.core.settings
@@ -697,7 +700,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
       f.apply(Command(kind: ckSettings, settings: settings)), proc (f: FrameInfo): bool =
       result = f.closed and mgUnderlays in f.core.settings.map.hiddenGroups
       if result:
-        let row = f.frontend.mapOptions().mapRow("map.underlay.show." & UnderlayName)
+        let row = f.frontend.mapOptions().mapRow("map.underlay.show." & $f.core.underlays[0].id)
         doAssert row.id.len > 0 and not row.available and row.whyNot == "Underlays is hidden",
           "Map options offered the tick of an underlay in a hidden group")
     add("the group is shown again", proc (f: FrameInfo) =
