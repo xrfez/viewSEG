@@ -267,7 +267,7 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
   ## documentation). Call it once per frame, after the frame is drawn; it
   ## never waits.
   inc c.frame
-  state.takeAsks()
+  state.takeAsks(fe.arrangement)
   if not c.starting.isNil: discard c.started(state, initDuration()) # made at last?
   if not c.running: return
   c.server.takeCalls(c.calls, c.events)

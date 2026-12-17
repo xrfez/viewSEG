@@ -2946,8 +2946,9 @@ grid are separate: they follow the survey's coordinate units
 (the map's gear can show them in metres, feet or US survey feet). An older settings file
 that does not name Units loads as Metric.
 
-**Layouts.** The windows open where they were when you quit, the hidden ones hidden
-(`layout.nif` beside the settings). On Windows and X11, a panel dragged out of the main
+**Layouts.** The windows open as the open project's `layout.nif` says (the default
+project's, when that is what is open), the hidden ones hidden. With no layout there,
+they dock as at a first start. On Windows and X11, a panel dragged out of the main
 window gets a system frame in addition to its viewSEG title bar. See
 [window frames](../windows.md). Use the **Window** menu to arrange panels.
 

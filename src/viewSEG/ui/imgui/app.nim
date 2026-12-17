@@ -686,8 +686,9 @@ proc screenshot*(frame: FrameInfo; target: string): Shot =
 
 proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
   ## What agent control may ask of this frontend: the main window's
-  ## pictures (none while minimized), the main plot's drawn view, and views
-  ## shown in the plot and the map as the user's pan or zoom would.
+  ## pictures (none while minimized), the main plot's drawn view, views
+  ## shown in the plot and the map as the user's pan or zoom would, and the
+  ## windows' arrangement as the toolkit has it now (also while minimized).
   result.drawnView = proc (panel: PanelId; view: var Viewport): bool =
     result = panel == MainPanel
     if result: view = ui.trace.drawnView
@@ -712,6 +713,7 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
   result.reopenOptions = proc (): auto = ui.reopen.reopenOptions(ui.core)
   result.mapOptions = proc (): auto = ui.map.mapOptions(ui.core)
   result.seismicOptions = proc (): auto = ui.trace.seismicOptions(ui.core, ui.look.theme)
+  result.arrangement = proc (): string = $igSaveIniSettingsToMemory(nil)
   if minimized:
     result.shoot = proc (target: string): Shot =
       Shot(error: "the window is minimized")
@@ -963,6 +965,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   var
     awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
     openingStart = opts.persist
+    warmStart = false   ## one draw while the window is still hidden, so docking is applied
     startupFailure = none(string)
     startPaths = opts.openPaths
     droppingAtStart = false
@@ -1035,18 +1038,19 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
     ui.files.pollGridFolders(ui.core)
-    if openingStart and not awaitingStart and ui.core.projectOpening.len == 0:
+    if openingStart and not awaitingStart and ui.core.projectOpening.len == 0 and not warmStart:
       if not ui.core.inProject:
         startupFailure = some(ui.core.openRefusal)
         break
-      # The project's arrangement (or default docking) is in place before the first picture.
+      # Loaded here. One hidden draw applies it; the window is shown after that draw.
       ui.layout.followLayouts(ui.windows, ui.core)
-      discard SDL_ShowWindow(window)
-      openingStart = false
-    if openingStart:
+      warmStart = true
+    let concealed = (SDL_GetWindowFlags(window) and
+      (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
+    if openingStart and not warmStart:
       ui.mark("opening the startup project", idle = true)
       SDL_Delay(10)
-    elif (SDL_GetWindowFlags(window) and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0:
+    elif concealed and not warmStart:
       ui.mark "agents"
       ui.agent.serve(ui.core, asleep)
       ui.mark("minimized", idle = true)
@@ -1073,7 +1077,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
       ui.mark "agents" # what agents asked, answered from this frame
       ui.agent.serve(ui.core, awake)
-      if opts.onFrame != nil:
+      let warming = warmStart
+      if not warming and opts.onFrame != nil:
         ui.mark("test hook", idle = true) # not the program's own work
         opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
           scale: ui.look.scale, ui: addr ui))
@@ -1084,8 +1089,14 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         igUpdatePlatformWindows()
         igRenderPlatformWindowsDefault(nil, nil)
         discard SDL_GL_MakeCurrent(win, ctx)
-      ui.mark("swap", idle = true) # waits for the display under vsync
-      discard SDL_GL_SwapWindow(window)
+      if warming:
+        # The hidden draw is not a frame the user sees: no swap, frame 0 is the next one.
+        discard SDL_ShowWindow(window)
+        openingStart = false
+        warmStart = false
+      else:
+        ui.mark("swap", idle = true) # waits for the display under vsync
+        discard SDL_GL_SwapWindow(window)
       # Actions change fonts and styles, which ImGui allows only between frames.
       ui.mark "actions"
       ui.onActions(actions)
@@ -1100,8 +1111,9 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.look.followPreview(ui.core)
       ui.look.applyPicked(ui.core)
 
-      inc frame
-      if opts.maxFrames > 0 and frame >= opts.maxFrames: ui.running = false
+      if not warming:
+        inc frame
+        if opts.maxFrames > 0 and frame >= opts.maxFrames: ui.running = false
     when FrameWatchdogOn:
       let slow = ui.dog.endFrame()
       if slow.isSome:

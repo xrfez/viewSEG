@@ -519,6 +519,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     elif kind == ckMapView and fe.showMapView != nil and fe.showMapView(c.mapView):
       discard # likewise the map
     else:
+      if kind == ckNewProject: state.takeLiveArrangement(fe.arrangement)
       state.apply c
     applied = true
     if kind == ckOpenProject and state.relaunchPreparation != preparing:

@@ -21,7 +21,7 @@ import viewSEG/core/[geometry, layouts, log, persist, settings, settingsnif]
 import viewSEG/core/state {.all.}
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
-import utils/waiting
+import utils/[defaultproj, waiting]
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
@@ -57,11 +57,12 @@ proc plant(folder, config: string; hideWarnings, closed: bool) =
   createDir(config)
   writeFile(folder / "viewSEG-20200101-000000-9.crash",
     "Error: unhandled exception: boom [ValueError]\n")
+  discard makeDefaultProject(config)
   var s = Settings()
   if hideWarnings: s.messages.hidden = {sevInfo, sevWarning}
   writeFile(config / SettingsFileName, settingsDocument(s))
   if closed:
-    writeFile(config / LayoutFileName, layoutDocument(Layout(
+    writeFile(defaultLayoutIn(config), layoutDocument(Layout(
       imgui: "[viewSEG][Windows]\nHidden=Messages\n\n")))
 
 proc runCase(folder, config: string; aim: Aim): string =

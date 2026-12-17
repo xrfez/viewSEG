@@ -67,6 +67,9 @@ type
     showMapView*: proc (view: MapView): bool {.closure.}
       ## shows `view` in the map, as a pan or zoom of the user's would; false
       ## when the frontend has no map
+    arrangement*: proc (): string {.closure.}
+      ## the windows' arrangement as the toolkit has it now; nil when this
+      ## frontend has no window (a test). Empty leaves the copy already held.
 
 const WriteApproval* = "need write and the user's approval in Messages. A run grant covers " &
   "the same kind of write into the same folder."

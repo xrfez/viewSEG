@@ -1,29 +1,67 @@
 ## What the start arranges, headless: the project's arrangement and nothing per user.
 ##
 ## - A settings folder holds a per-user `layout.nif` naming a window `Stale`, and the default
-##   project has no layout of its own: the first frame drawn and every one after it is default
+##   project has no layout of its own: the first frame shown and every one after it is default
 ##   docking, never the stale arrangement, and the project's own file, written at exit, does not
-##   carry it either.
-## - A project with a layout naming a window `Marked`: the first frame drawn, not a later
-##   one, already has that arrangement (the start shows the window after arranging it).
-## - `--reset-windows` over the same project: default docking, the project's `Marked` not used.
+##   carry it either. The panels in sight are docked, inside the main window and larger than a
+##   tab, and the first frame shown already has the places the later frames have.
+## - That settled arrangement, written into the project: the first frame shown has those places,
+##   not an empty dock that fills in a frame later.
+## - `--reset-windows` over a project whose layout floats one panel: default docking on the first
+##   frame shown, that float not used.
 ##
 ## Seen to fail: with the start reading `<config>/layout.nif` again, "the per-user arrangement
-## was used" (the stale one in the first frame); with the arrangement made only after the first
-## frame's swap (the `followLayouts` before `SDL_ShowWindow` removed), "the project's arrangement
-## is not in the first frame drawn".
+## was used"; with the window shown before a draw has applied the docking, "plot is not docked
+## on the first shown frame" (the first swap is an empty dock).
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## Set `VIEWSEG_SCREENSHOTS` to write the first shown frame of the default docking and of the
+## saved layout under `.agents/evidence/holder3b2b/`.
 
 import std/[assertions, options, os, strutils]
-import viewSEG/core/[layouts, state]
+import viewSEG/core/[geometry, layouts, screens, state]
 import viewSEG/ui/imgui/app
 import utils/[defaultproj, fixtures]
 
-const Stale = "[Window][Stale]\nPos=11,22\nSize=300,200\nCollapsed=0\n\n"
-const Marked = "[Window][Marked]\nPos=33,44\nSize=310,210\nCollapsed=0\n\n"
+const
+  Stale = "[Window][Stale]\nPos=11,22\nSize=300,200\nCollapsed=0\n\n"
+  ids = ["plot", "files", "records", "map", "headers", "jobs", "Messages"]
+  sight = ["plot", "files", "records", "map", "headers", "Messages"]
+
+func near(a, b: Rect): bool =
+  abs(a.pos.x - b.pos.x) <= 1 and abs(a.pos.y - b.pos.y) <= 1 and
+    abs(a.size.x - b.size.x) <= 1 and abs(a.size.y - b.size.y) <= 1
+
+func rel(f: FrameInfo; id: string): Rect =
+  ## `id`'s place, from the main window's top-left corner.
+  let w = f.windowPlace(id).rect
+  let m = f.mainWindowRect
+  Rect(pos: vec2(w.pos.x - m.pos.x, w.pos.y - m.pos.y), size: w.size)
+
+proc shot(f: FrameInfo; name: string) =
+  if not existsEnv("VIEWSEG_SCREENSHOTS") or f.index != 0: return
+  let dir = currentSourcePath().parentDir.parentDir / ".agents" / "evidence" / "holder3b2b"
+  createDir(dir)
+  doAssert f.savePng(dir / name), "the screenshot was not written: " & name
+
+proc docked(f: FrameInfo; what: string) =
+  ## The panels a start shows are docked, in the main window, and those in sight have a size.
+  for id in ids:
+    let w = f.windowPlace(id)
+    doAssert w.shown, id & " is not shown " & what
+    doAssert w.docked and not w.apart, id & " is not docked " & what & ": " & $w
+    doAssert w.rect.inside(f.mainWindowRect), id & " is outside the main window " & what
+  for id in sight:
+    let w = f.windowPlace(id)
+    doAssert w.inSight, id & " is not in sight " & what
+    doAssert w.rect.size.x > 40 and w.rect.size.y > 40, id & " has no size " & what & ": " & $w.rect
+
+proc places(f: FrameInfo): seq[Rect] =
+  for id in ids: result.add f.rel(id)
 
 proc main*() =
+  ## Three starts: default docking (a stale per-user file ignored), a saved project layout,
+  ## and `--reset-windows` over a layout that floats one panel. Each checks the first frame shown.
 
   withFixtures fx:
     let config = fx.dir / "config"
@@ -34,33 +72,79 @@ proc main*() =
       RunOptions(theme: forceDark, persist: true, configDir: some(config),
         logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
         userThemeDir: some(fx.dir / "no-user-themes"), assetDirs: some(@[assets]),
-        resetWindows: reset, onFrame: hook)
-    var seen: seq[string] = @[] # the arrangement of frames 0 and 5
-    proc grab(f: FrameInfo) =
-      if f.index in [0, 5]: seen.add f.layoutText
-      if f.index == 5: f.stop()
+        windowSize: (1400, 900), resetWindows: reset, onFrame: hook)
 
-    # No layout in the project: default docking, not the per-user arrangement.
+    var
+      first, later: seq[Rect]
+      plain = ""
+    proc grab(f: FrameInfo) =
+      f.shot("default-docking.png")
+      if f.index == 0:
+        f.docked("on the first shown frame")
+        doAssert "Stale" notin f.layoutText, "the per-user arrangement was used"
+        first = f.places
+      elif f.index == 5:
+        f.docked("on a later frame")
+        later = f.places
+        plain = f.layoutText
+        f.stop()
+
     doAssert run(options(grab)) == 0
-    doAssert seen.len == 2, "the run ended early"
-    for text in seen:
-      doAssert "Stale" notin text, "the per-user arrangement was used: " & text
-    doAssert "[Docking]" in seen[1], "no default docking: " & seen[1]
+    doAssert first.len == ids.len and later.len == ids.len, "the run ended early"
+    for i, id in ids:
+      doAssert first[i].near(later[i]), id & " moved after the first shown frame: " &
+        $first[i] & " then " & $later[i]
+    doAssert "[Docking]" in plain, "no default docking: " & plain
     var problems: seq[string] = @[]
     let kept = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
     doAssert "Stale" notin kept, "the project kept the per-user arrangement: " & kept
 
-    # A project with a layout: its arrangement from the first frame drawn.
-    writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: Marked)))
-    seen = @[]
-    doAssert run(options(grab)) == 0
-    doAssert "Marked" in seen[0], "the project's arrangement is not in the first frame drawn"
-    doAssert "Stale" notin seen[0] and "Stale" notin seen[1], "the per-user one was used"
+    # The arrangement the first run settled on, as the project would have saved it.
+    writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: plain)))
+    var saved0, saved5: seq[Rect]
+    proc saved(f: FrameInfo) =
+      f.shot("saved-layout.png")
+      if f.index == 0:
+        f.docked("with the saved layout, on the first shown frame")
+        doAssert "Stale" notin f.layoutText, "the per-user one was used"
+        saved0 = f.places
+      elif f.index == 5:
+        saved5 = f.places
+        f.stop()
+    doAssert run(options(saved)) == 0
+    doAssert saved0.len == ids.len and saved5.len == ids.len, "the saved run ended early"
+    for i, id in ids:
+      doAssert saved0[i].near(saved5[i]), id &
+        " is not in place on the first shown frame of the saved layout: " &
+        $saved0[i] & " then " & $saved5[i]
+      doAssert saved0[i].near(later[i]), id &
+        " did not keep the saved arrangement: " & $saved0[i] & " not " & $later[i]
 
-    # --reset-windows: default docking, the project's arrangement left alone.
-    seen = @[]
-    doAssert run(options(grab, reset = true)) == 0
-    doAssert "Marked" notin seen[0], "Marked was used in spite of --reset-windows"
+    # --reset-windows: a floated panel in the project is not where the first frame puts it.
+    proc blocks(text: string): seq[string] =
+      var cur = ""
+      for line in text.splitLines:
+        if line.startsWith("[") and cur.len > 0:
+          result.add cur
+          cur = ""
+        if line.len > 0: cur.add line & "\n"
+      if cur.len > 0: result.add cur
+    var floated = ""
+    for b in plain.blocks:
+      if not b.startsWith("[Window][files]"): floated.add b & "\n"
+    floated.add "[Window][files]\nPos=40,40\nSize=280,180\nCollapsed=0\n\n"
+    writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: floated)))
+    var reset = false
+    proc overReset(f: FrameInfo) =
+      if f.index == 0:
+        f.docked("after --reset-windows, on the first shown frame")
+        let files = f.windowPlace("files")
+        doAssert files.docked and not files.apart, "the floated Files window was used"
+        doAssert files.rect.size.x > 40 and files.rect.size.y > 40
+        reset = true
+        f.stop()
+    doAssert run(options(overReset, reset = true)) == 0
+    doAssert reset, "the reset run ended before the first frame"
     echo "tstartlayout: ok"
 
 when isMainModule:

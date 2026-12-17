@@ -138,7 +138,16 @@ proc expire(state: var AppState; id: int) =
     else:
       inc i
 
-proc applyChoices(state: var AppState; id: int) =
+proc takeLiveArrangement*(state: var AppState; live: proc (): string {.closure.}) =
+  ## Copies the toolkit's arrangement into `state` before a New that reads it.
+  ## Nil, or empty, leaves the copy `state` already has. It is taken as a window's,
+  ## so it is saved, as New from the window does.
+  if live == nil: return
+  let text = live()
+  if text.len > 0 and text != state.arrangement:
+    state.apply Command(kind: ckLayout, arrangement: text, origin: coWindow)
+
+proc applyChoices(state: var AppState; id: int; live: proc (): string {.closure.} = nil) =
   var i = 0
   while i < books[id].parks.len:
     if books[id].parks[i].choice == aaNone:
@@ -160,6 +169,7 @@ proc applyChoices(state: var AppState; id: int) =
       let how = if p.choice == aaOnce: "once" else: "for the run"
       say(state, sevInfo, allowedLine(how, $p.cmd.kind, p.folder))
       inc state.askPass
+      if p.cmd.kind == ckNewProject: state.takeLiveArrangement(live)
       try:
         state.apply(p.cmd)
       finally:
@@ -188,15 +198,16 @@ proc answer*(state: var AppState; id: string; choice: AskAnswer): string =
       return ""
   "no ask " & id
 
-proc takeAsks*(state: var AppState) =
+proc takeAsks*(state: var AppState; live: proc (): string {.closure.} = nil) =
   ## Refuses an ask the project left behind or that waited ten minutes, and
-  ## applies an allowed one through `apply`. Call it once per frame.
+  ## applies an allowed one through `apply`. `live`, when it returns text, is
+  ## the arrangement a New copies. Call it once per frame.
   assertUiThread()
   if state.askBook == 0 or state.askBook notin books: return
   let id = state.askBook
   sync(state, id)
   expire(state, id)
-  applyChoices(state, id)
+  applyChoices(state, id, live)
 
 func sameValue[T](a, b: T): bool =
   ## Field equality. A NaN equals a NaN: a left-out taper parameter is NaN, and
