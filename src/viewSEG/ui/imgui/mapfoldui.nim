@@ -10,8 +10,7 @@ import mapoutput, marks, style
 
 type
   FoldUi* = object                                     ## State owned by the fold layers.
-    fold: FoldTracker
-      # the job and result for the survey or file fold
+    fold: FoldTracker                                  ## The survey or file fold job and result.
     foldGrid: FoldGrid                                 # `fold.shown` with the levels made for it
     foldFor: int                                       # the display stamp of `foldGrid`
     foldBin: int                                       # the fold bin under the pointer; -1 for none
@@ -23,7 +22,7 @@ type
     foldActual: ref ActualInputs # the files the recorded fold counts, as built for `foldStamp`
     foldStamp: int
     foldStampSet: bool
-    foldLegend: string                                 # the title of the colour bar drawn last
+    foldLegend: string                                 ## The title of the colour bar drawn last.
     foldBufs: tuple[along, across: array[24, char]]
     foldBufsFor: tuple[along, across: float64]         # the settings the text boxes show
     foldBufsSet: bool

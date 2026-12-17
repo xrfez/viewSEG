@@ -123,7 +123,7 @@ type
       ## the view the map shows, with the plot's size last frame
     jumps: int             ## the map's `jumps` last followed
     drag: MapDrag
-    ruler: MapRuler        ## on or off: the button, and the line when one is drawn
+    ruler: MapRuler        ## The ruler button state and line when one is drawn.
     gesture: MapGesture
     gestureAt: float64
     focus: FocusClicks
