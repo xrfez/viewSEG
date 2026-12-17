@@ -188,6 +188,13 @@ the index's place, the damaged one is moved back (an older `index.nif.damaged` i
 is not brought back); if that cannot be done either, the message names what is left and
 where.
 
+An index written by a newer viewSEG (a higher index version than this program writes) is
+refused whole: the archive lists no reference, and the message says why: "…index.nif was
+written by a newer viewSEG (version N): none of it is loaded, and it is not changed". Every
+change is refused with that same reason (store, generate, rename, delete and copy, from the
+window or an agent), no Overwrite is offered, and nothing is moved aside or written. A
+viewSEG of that version or a later one reads the archive as it was.
+
 A store (the plot's Store as reference) or a Generate from the window that meets such an
 index, unreadable or damaged, changes nothing and asks: "The reference archive's index
 cannot be read:", the reason, and two buttons. **Cancel** changes nothing. **Overwrite

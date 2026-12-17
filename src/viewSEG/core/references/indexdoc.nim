@@ -252,9 +252,9 @@ proc readEntry(n: NifNode; problems: var seq[string]): ReferenceEntry =
 proc readIndexDoc*(text, name: string): ReferenceIndex =
   ## The index `text` holds; `name` is what its messages call the document.
   ## Text that is not a document, or holds no reference index, gives a
-  ## `damaged` index with the reason in `problems`. A newer version is read
-  ## and marked `newer`. An entry without an id or a name is left out, with a
-  ## problem. Not every field that cannot be read adds one: some (a sample
+  ## `damaged` index with the reason in `problems`. A newer version is refused:
+  ## the result is marked `newer`, has no entries, and its problem says why. An
+  ## entry without an id or a name is left out, with a problem. Not every field that cannot be read adds one: some (a sample
   ## count that is not a number, for one) read as their default and say nothing.
   var doc: seq[NifNode]
   try:
@@ -281,6 +281,7 @@ proc readIndexDoc*(text, name: string): ReferenceIndex =
       if e.id.len > 0 and e.name.len > 0: result.entries.add e
     else: result.later.add c
   if result.version > ReferenceVersion:
-    result.newer = true
-    result.problems.add name & " was written by a newer viewSEG (version " &
-      $result.version & "): it is not changed"
+    # A newer index is refused whole: nothing of it is used, and nothing of it is changed.
+    return ReferenceIndex(version: result.version, newer: true,
+      problems: @[name & " was written by a newer viewSEG (version " &
+        $result.version & "): none of it is loaded, and it is not changed"])

@@ -178,25 +178,28 @@ proc main*() =
     doAssert partial.problems.len > 0, "an entry with no name is said"
     removeTemp(dir)
 
-  # Defect: loadIndex marks a newer index but still returns its entries.
-  when false:
-    block newer_index_is_refused:
-      let dir = tempDir()
-      let folder = referencesFolder(dir)
-      createDir(folder)
-      writeFile(indexPath(folder), ("""(.nif27)
+  # An index written by a newer viewSEG is refused whole: none of its entries is
+  # loaded, and its problem says why. Seen failing when readIndexDoc keeps the
+  # entries of a newer version (the `newer` check runs after them).
+  block newer_index_is_refused:
+    let dir = tempDir()
+    let folder = referencesFolder(dir)
+    createDir(folder)
+    writeFile(indexPath(folder), ("""(.nif27)
 (.vendor "viewSEG")
 (references
   (version REFVER)
   (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
     (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
 """).replace("REFVER", $(ReferenceVersion + 1)))
-      let newer = loadIndex(folder)
-      doAssert newer.entries.len == 0, "a newer index was loaded"
-      doAssert newer.problems.len > 0 and
-        ("was written by a newer viewSEG (version " & $(ReferenceVersion + 1) &
-          "): it is not changed") in newer.problems[0], $newer.problems
-      removeTemp(dir)
+    let newer = loadIndex(folder)
+    doAssert newer.entries.len == 0, "a newer index was loaded"
+    doAssert newer.newer, "a newer index is marked"
+    doAssert newer.problems.len > 0 and
+      ("was written by a newer viewSEG (version " & $(ReferenceVersion + 1) &
+        "): none of it is loaded, and it is not changed") in newer.problems[0],
+      $newer.problems
+    removeTemp(dir)
 
   block atomic_write:
     let dir = tempDir()
