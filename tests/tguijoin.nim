@@ -561,11 +561,6 @@ proc overwriteWhereItActs() =
       doAssert f.markOf("join.add").size.x > 0, "Import survey did not open"
       doAssert f.markOf("join.overwrite").size.x == 0,
         "overwrite is offered with no project"
-      let dir = currentSourcePath().parentDir.parentDir / ".agents" / "evidence" /
-        "sdbs3b2"
-      createDir(dir)
-      doAssert f.savePng(dir / "import-survey-no-project.png"),
-        "the no-project screenshot was not saved"
       f.shot("import-survey-no-project.png")
       result = true)
     drive(steps, @[], fx.dir, dialogs = answer)

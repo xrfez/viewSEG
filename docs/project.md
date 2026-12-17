@@ -954,7 +954,8 @@ is, or by the path the project stores for it exactly as written, so a folder nam
 system or by hand can be removed as well), Add a data folder... (the star in the Files window adds the folder listed the same way, and
 a click on the filled star removes it; either removal forgets the folder listed last when it
 was under the one removed, and keeps it under a later data folder; `AppState.addFolderRefusal` says why an add would be
-refused), the survey (its counts; on the map, loading, being imported;
+refused), the survey (what the records database holds, as "R 26 stations, S 5 stations, X 3 records,
+O 24 records": stations placed on the map or not; on the map, loading, being imported;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
 
@@ -1000,7 +1001,8 @@ each opened file queued to be matched (`followProject`).
 - **`state` part `project`:** `open`; the project's path and name, its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
   found), its survey (held files with their originals' state: `asCopied`, `changed`,
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
-  units; sources, receivers, relations (X records) and receiverRelations (O records); `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
+  units; sources, receivers, relations (X records) and receiverRelations (O records), as the
+  records database holds them, stations placed on the map or not; `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
   `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the

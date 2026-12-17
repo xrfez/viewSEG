@@ -24,6 +24,35 @@ proc readDb*(path: string; body: proc (db: Database) {.closure.}) =
     finally:
       conn.close()
 
+type HeldRows* = object
+  ## What a records database holds, counted from its own rows: a station per point row (each
+  ## fixture station has one code), the X and O records of the published survey files.
+  files*, receivers*, sources*, x*, o*: int
+
+proc heldRows*(path: string): HeldRows =
+  ## The survey the records database at `path` holds.
+  var counts = HeldRows()
+  readDb(path, proc (db: Database) =
+    let q = db.prepare("""
+      SELECT (SELECT count(*) FROM survey_file WHERE state=1),
+        (SELECT count(*) FROM preplot_receiver), (SELECT count(*) FROM preplot_source),
+        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
+          WHERE f.state=1 AND p.kind='x'),
+        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
+          WHERE f.state=1 AND p.kind='o')
+      """)
+    doAssert q.step()
+    counts = HeldRows(files: q.columnInt(0).int, receivers: q.columnInt(1).int,
+      sources: q.columnInt(2).int, x: q.columnInt(3).int, o: q.columnInt(4).int))
+  result = counts
+
+func counted(n: int; noun: string): string = $n & " " & noun & (if n == 1: "" else: "s")
+
+func words*(h: HeldRows): string =
+  ## `h` as the Project window and the overwrite sentence name it.
+  "R " & counted(h.receivers, "station") & ", S " & counted(h.sources, "station") & ", X " &
+    counted(h.x, "record") & ", O " & counted(h.o, "record")
+
 proc readRecords(config: string; body: proc (db: Database) {.closure.}) =
   readDb(recordsFileIn(config), body)
 

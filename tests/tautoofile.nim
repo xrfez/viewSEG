@@ -21,6 +21,7 @@ import viewSEG/core/ofile
 import viewSEG/core/state {.all.}
 from viewSEG/core/records/schema import Migrations, RecordsAppId
 import viewSEG/core/store/db
+from viewSEG/remote/stateparts import stateReport
 from viewSEG/remote/tools import Frontend, runCommand
 import utils/[fixtures, records, steps, waiting]
 
@@ -92,41 +93,24 @@ proc checkO(st: AppState; name: string; generated = true) =
       "packed O records and the map disagree"
     doAssert q.columnInt(0) > 0, "no generated O records were held")
 
-type Held = object
-  ## What the records database holds, counted from its own rows: a station per point row
-  ## (each fixture station has one code), the X and O records of the published files.
-  files, receivers, sources, x, o: int
-
-proc held(st: AppState): Held =
-  var counts = Held()
-  readDb(st.recordsFile, proc(db: Database) =
-    let q = db.prepare("""
-      SELECT (SELECT count(*) FROM survey_file WHERE state=1),
-        (SELECT count(*) FROM preplot_receiver), (SELECT count(*) FROM preplot_source),
-        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
-          WHERE f.state=1 AND p.kind='x'),
-        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
-          WHERE f.state=1 AND p.kind='o')
-      """)
-    doAssert q.step()
-    counts = Held(files: q.columnInt(0).int, receivers: q.columnInt(1).int,
-      sources: q.columnInt(2).int, x: q.columnInt(3).int, o: q.columnInt(4).int))
-  result = counts
-
-func counted(n: int; noun: string): string = $n & " " & noun & (if n == 1: "" else: "s")
-
-func words(h: Held): string =
+func sentence(h: HeldRows): string =
   ## The overwrite sentence for what `h` counts.
   if h.files == 0: "The project holds no survey yet."
-  else: "Replaces the whole survey (R " & counted(h.receivers, "station") & ", S " &
-    counted(h.sources, "station") & ", X " & counted(h.x, "record") & ", O " &
-    counted(h.o, "record") & ")."
+  else: "Replaces the whole survey (" & h.words & ")."
 
-proc saysHeld(st: AppState; path: string): Held =
-  ## Checks the overwrite sentence against the records database after `path`.
-  result = st.held
+proc saysHeld(st: AppState; path: string): HeldRows =
+  ## Checks the overwrite sentence and the agent's survey part against the records database
+  ## after `path`.
+  result = heldRows(st.recordsFile)
   let said = overwriteSurveyWords(st.project.doc)
-  doAssert said == result.words, path & ": " & said & " against " & result.words
+  doAssert said == result.sentence, path & ": " & said & " against " & result.sentence
+  let reply = st.stateReport(Frontend(), """{"parts": ["project"]}""")
+  let part = parseJson(parseJson(reply)["content"][0]["text"].getStr)
+  let survey = part["project"]["survey"]
+  let agent = HeldRows(files: survey["files"].len, receivers: survey["receivers"].getInt,
+    sources: survey["sources"].getInt, x: survey["relations"].getInt,
+    o: survey["receiverRelations"].getInt)
+  doAssert agent == result, path & ": the agent's part said " & $agent & " against " & $result
 
 proc reopenedAny(fx: Fixtures; job: string): AppState =
   ## `job` opened again, its survey restored or failed.
@@ -296,9 +280,9 @@ proc main*() =
       doAssert st.times("the project now holds no relations") == 1
 
       let serial = st.joinReport.serial
-      let words = st.held.words
-      doAssert words == "Replaces the whole survey (R " & counted(Channels, "station") &
-        ", S 0 stations, X 0 records, O 0 records).", words
+      let words = heldRows(st.recordsFile).sentence
+      doAssert words == "Replaces the whole survey (R " & $Channels &
+        " stations, S 0 stations, X 0 records, O 0 records).", words
       let disguisedX = first.x.changeFileExt("sps")
       copyFile(first.x, disguisedX)
       let args = $(%*{"kind": "join geometry",

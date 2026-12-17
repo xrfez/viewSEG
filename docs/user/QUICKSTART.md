@@ -1969,10 +1969,12 @@ project is open, and it is off each time the window opens. A CSV table disables 
 overwrite needs SPS or SEG P1 files. With the box off, Import merges receiver and source
 stations and replaces any relation domain the import supplies. Turn it on to replace the
 entire project survey with the selected SPS or SEG P1 files. Before you press **Import**,
-the window shows the counts of receiver and source stations and X files it will replace.
-If the project holds no survey yet, it says so. If the import reads neither X nor O
-records, the finished import says the project now holds no relations. A refused or failed
-import leaves the held survey as it was and does not say the survey was replaced.
+the window names what it will replace: the receiver and source stations the project holds,
+on the map or not, and its X and O records. If the project holds no survey yet, it says so.
+If a finished overwrite read neither X nor O records, it says the project now holds no
+relations. An import refused or failed before it is stored leaves the held survey as it was
+and does not say the survey was replaced. If the survey is stored but the map cannot be
+made again, Messages says so and the previous map stays until you reopen the project.
 
 Press **Import**. The SPS and P1 files not on the map yet are loaded onto it, and the
 survey files are read and matched to the traces while the plot goes on; only then, for

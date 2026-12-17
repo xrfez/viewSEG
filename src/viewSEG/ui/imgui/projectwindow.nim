@@ -641,11 +641,11 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             of srLoaded: "on the map; every file opened is matched to it"
             of srKeeping: "being imported into the database..."
             of srFailed: "could not be made: " & p.surveyNote
-          igTextUnformatted(($p.doc.store.sources & " sources, " & $p.doc.store.receivers &
-            " receivers, " & (if p.doc.store.splitKnown: $p.doc.store.relations &
-              " X records, " & $p.doc.store.receiverRelations & " O records: "
-            else: $p.doc.store.relations & " relation records: ") & state).cstring, nil)
+          # what the records database holds, published with its list of held files
+          let held = heldWords(p.doc.store)
+          igTextUnformatted((held & ": " & state).cstring, nil)
           marks.mark("project.survey")
+          marks.mark("project.survey:" & held)
           if p.restoreMs > 0:
             t.dim("Restored from the records database in " & formatFloat(p.restoreMs, ffDecimal,
                 0) &

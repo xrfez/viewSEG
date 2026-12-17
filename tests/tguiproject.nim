@@ -33,7 +33,9 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
 ## Seen to fail: with the Survey section drawn without its collapsing header, "the Survey rows
-## are drawn before the header is opened" failed.
+## are drawn before the header is opened" failed. With the Survey rows counting the map's
+## stations ("n sources, n receivers"), "the Survey rows count what the records database
+## holds" failed.
 
 import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
@@ -43,7 +45,7 @@ import viewSEG/core/records/storethread
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
-import utils/[fixtures, listprojects, waiting]
+import utils/[fixtures, listprojects, records, waiting]
 
 type
   Step = object
@@ -267,6 +269,15 @@ proc main*() =
       f.core.project.survey == srLoaded and f.core.project.originals.len == 4 and
         f.core.project.originals[0].state == osAsCopied and f.core.project.doc.store.sources ==
         Shots + 1)
+    step("the Survey rows count what the records database holds", noop,
+      proc (f: FrameInfo): bool =
+      let prefix = "project.survey:"
+      for n in f.markNames(prefix):
+        let held = heldRows(f.core.recordsFile)
+        doAssert held.files > 0 and n[prefix.len .. ^1] == held.words,
+          n & " against " & held.words
+        return true
+      result = false)
     runSteps(steps, opts)
     doAssert asked == @[dkOpenProject], $asked
 

@@ -203,8 +203,6 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `reopenOptions` | no | The Reopen with options controls and their current values, only when named. |  |
 | `seismicOptions` | no | The Seismic window's controls and their current values, only when named. |  |
 | `mapOptions` | no | The Map window's controls and their current values, only when named. |  |
-| `spectrumOptions` | no | The Spectrum window's controls and their current values, only when named. |  |
-| `spectrogramOptions` | no | Each Spectrogram window's controls and their current values, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -219,7 +217,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `displayPresets` | no | The named display presets. |  |
 | `plots` | no | The analysis windows (New plot), with their settings and numbers. | `limit` |
 | `project` | no | The open project, its data folders and survey, and the grid folders. |  |
-| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and the database read error if any, and the list's status. |  |
+| `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and why unreachable, and the list's status. |  |
 | `properties` | no | The properties of the file the Seismic window shows. |  |
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
@@ -245,14 +243,11 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 - `projectDatabases`: The last list from Project > Database > Project databases, in database
   key order. Each entry in `databases` gives the displayed `name`, project folder `path`,
   local `lastOpened` time, `size` of the database and its side files, `state`, `why` (the
-  database read error, shown as the window's tip for a database it could not read; empty
-  otherwise) and `fromRecent` (true when
+  window's tip for a database it could not read; empty otherwise) and `fromRecent` (true when
   the name is that of a recent project).
   A row without a recorded name or a matching recent project shows the database key as its
   name. Unknown folders and times are empty strings. `status` says in the window's words
-  whether the list is being read ("Reading...": a refresh of a list that has rows keeps
-  them and says this until the new list comes; a read error of the earlier listing takes
-  precedence), could not be read ("The list could not be
+  whether the list is being read ("Reading..."), could not be read ("The list could not be
   read: ..."), is empty ("No project database on this computer."), or was never read
   ("Not read yet..."); it is empty when the list has rows. Reading this part never starts a
   listing: it gives the window's last list for this session.
@@ -276,16 +271,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `explain`, current `value`, whether it is `available` (with `whyNot` if unavailable), and
   the `change` command that sets it or the reason none does (`refused`). The Follow tooltip
   says whether it is on or off, and the Open folder tooltip includes the menu shortcut.
-  The file row's `explain` describes what selecting a file does. In the window, its tooltip
-  gives the individual file's path, size and modification date. The Treat as and Trace order
-  menus, their choices and the long part of the column sort have explanations for the agent.
-  `files.file` is available when the table draws at least one selectable file row after applying
-  the name filter and signature controls. Survey files count as file rows.
 - `reopenOptions` is returned only when named in `parts`. Its `options` list follows the
   Reopen with options dialog's order for a seismic, `.dat` or `.vib` file. Each row gives
-  its `id`, `label`, any tooltip as `explain`, `value`, `available` with `whyNot`
-  when unavailable, and `change` (the `reopen` field that sets it) or `refused` (headings,
-  the demultiplexed folder and the Cancel buttons). While the dialog is open, values include choices and text being edited.
+  its `id`, `label`, any tooltip as `explain`, `value`, and `available` with `whyNot`
+  when unavailable. While the dialog is open, values include choices and text being edited.
   Otherwise, the read uses the options of the file shown in Seismic, with the listing-wide
   checkbox off. With no file to reopen, it gives the seismic layout with unavailable controls.
   The Standard and Reading headings carry their current-status lines. Headings and the
@@ -296,10 +285,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   including controls in its popovers. The `options` rows carry stable IDs, labels, current values,
   availability and any reason a control is unavailable, plus the tooltip where the window shows
   one. `change` names the command and its arguments, or `refused` gives the reason there is no
-  command. While the Go to record popup is drawn, Place gives its text, including an empty
-  value if cleared. Otherwise, Place gives the current record's one-based position.
-  The read includes the active preset rename, trace filter and time shift drafts while their
-  popovers are open. The overview omits this part.
+  command. An unset input can have an empty value. The read includes the active preset rename,
+  trace filter and time shift drafts while their popovers are open. The overview omits this part.
 - `mapOptions`: Use `{"parts":["mapOptions"]}` for the Map window's controls in draw order: the
   strip, the Layers popover (the colour choices, the group ticks, the template, the fold layers
   and their bins, offsets and sectors, the shots in the folder, the underlay rows, the filters with
@@ -327,26 +314,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 - `properties`: The properties of the file the Seismic window shows (`properties`: the Headers window's Summary as `sections`, each a `title` and its `lines` of `label` and `value`: what the file is, how it was opened, its traces and timing, its coordinates, the join, the record shown; with the options it opens with, `openChoice`, and what its open did, `opened`: the standard it was read as and what detection says, the index from the cache or a sample of the headers, `access` mapped or unmapped, demultiplexed, samples wider than 4-byte floats; null when no file is shown).
 - `displayPresets`: The display presets (`displayPresets`: each one's `name` and `display`, in their order).
 - `plots`: The analysis windows (`plots`, New plot: each one's id, title, view, settings, whether frozen, traces, reference, filters, cursor, `explain` (what its plots tell you, as their Explain icons say it; each plot has its own too), what it is of and was left out, its `warning` (a trace shorter than its reference, or whose signal stops before it does: a line each, "" for none), and its numbers: each plot's curves at most `limit` points, its axes as they were drawn last frame (`xRange` and `yRange`, `[low, high]`, null when the plot was not drawn or an axis had no numbers; `zoomed`: whether the user moved `x` or `y` off its fit), a correlation's `peakLagMs` per trace (a row of its `table` each; null for the reference's own trace, which is not drawn beside others), an image's size and axes and, per column, the y of its largest value (an f-k's columns are wavenumbers, its rows frequencies); each curve's `style`, `line`, `limit` (with its own `xs`: its two ends) or `past a limit` (NaN but at the points past one); a vibrator signature's `table`, a row per signal after the columns' names, its force numbers in the stored unit, not the unit the window shows).
-- `spectrumOptions`: Use `{"parts":["spectrumOptions"]}` for the controls of every spectrum
-  window, the live panel first (`spectrum.0.*`), then each FFT window by its id
-  (`spectrum.2.*`), each window's rows in draw order: dB, Linear, Log frequency, Raw,
-  Processed, Response, Phase and its picture, Visible time, Reset options (FFT windows),
-  Freeze, and the Filter the Aux traces too button while the window offers it. Each row has the
-  fields of the Seismic read, with the window's own words: `explain` is its tooltip, and the
-  tooltips of Processed, Response, Phase and Visible time say what the window does now, so a
-  box that cannot be ticked (`available` false) has its reason as `whyNot`. A locked box reads
-  `off` as it is drawn. Use `spectrum display` with `spectrum` (the window's id) and the
-  corresponding field in `spectrumShow`, or the top-level `frozen` for Freeze. Filter the Aux
-  traces too uses `processing` with the window's `panel` and `processing.aux: true`.
-  Reset options gives a `refused` reason. The overview omits this part.
-- `spectrogramOptions`: Use `{"parts":["spectrogramOptions"]}` for the controls of each open
-  Spectrogram window. Rows use the window's plot ID (`spectrogram.2.frame`, for example) and
-  follow draw order: Frame, overlap, floor, colour map, Reset options and Freeze. The numeric
-  rows give the current value and its unit. Use `plot display` with `plot` and the corresponding
-  field in `plotParams`, or the top-level `plotFrozen` for Freeze. Reset options gives a
-  `refused` reason because there is no reset command. The overview omits this part.
 - `spectra`: The spectrum windows (`spectra`: the live panel first, id 0, then the FFT windows: each one's title, whether it is on screen, frozen, how it is shown, what chose its traces and which, its filters, whether it waits for an answer, and its spectrum: the traces asked about, averaged, and left out (killed, dead, unreadable, at another interval), how many were read from the file for it, the interval, the time window, the bins' spacing, Nyquist, and per curve (`raw`, `processed`) the amplitude at most `limit` points from 0 Hz to Nyquist, each the largest of `step` bins, and its peak's frequency, amplitude and dB; what the processed curve went through: `filtersAsked` (the plot's filters, in words; a trace's own filter is named in `filterWords`, not here), `processedWith` (the same when there is a processed curve, else ""), `filterAux`, `filtered` (traces through the filters, those the processed curve is of), `passedBy` (auxiliary traces the filters passed by, the Aux toggle off: in the raw curve only), `filterNote` (what Nyquist cut), `filterProblem` (why the filters did not run), `cursor` (`held` false, or held: its `bin`, `hz`, `curve`, and the `raw` and `processed` `amplitude` and `db` at it), `response` (the gain the filters apply, measured through them, on a grid of its own: `hz` and `gain` at most `limit` points, each the smallest of its run so a notch is kept, and `points`, the grid's size; null when they have no pass band or notch or did not run), and `filterWords`, the window's own line about it, and `explain`, what its plots tell you, as their Explain icons say it).
-- `project`: The project open (`project`: `open`, its `path`, `name`, its `dataFolders` each with its `state` (`found`, `missing`, `looking`, `notAnswering`) and where it was found, its `survey`: the files held in the records database with their originals' `state` (`asCopied`, `changed`, `notFound`), the survey's `state` (`none`, `loading`, `loaded`, `keeping`, `failed`), `updateOffered`, the options and units, `sources`, `receivers`, `relations`, `storeBytes` and `restoreMs`; whether it holds its own `displayPresets` (their count, -1 for the user's) and `filters`; its trace rules and station moves are not here but in the parts `traceRules` and `stationMoves` ([Trace rules and station moves](#trace-rules-and-station-moves)); the project's own settings, under the names the commands' fields have: `crsCode` (`project crs`; "" when none, and present with no project open too, for this run) and `crsName`; `qcLimits` (`qc limits`: `qcAmplitude`, `qcNoise` and `qcPositionTolerance` as in effect, each with whether the project stores it: `amplitudeStored`, `noiseStored`, `toleranceStored`); `vibProfile` (`vibrator profile`, null when none is stored) and `vibWeights` (`vibrator weights`, a weight not set is null); `sensors` (a row per component as `sensor` takes it: `sensorComponent`, `sensorValue`, `sensorUnit`); and the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output text`, `output binary`), each with `items` as the command saves them, the one `chosen` ("" for today's naming, the viewSEG default text header in Output, or no binary header value; with an empty text header choice, Slice by shot log writes its own text header) and whether the project `stored` them; `gridFolders`: the folders coordinate transformation grid files are looked for in, in order of preference (the project's `grids` first, with a project open; then `grids` under the user's settings folder, beside the executable and one directory above it). The list is available at startup and includes paths that may not exist yet. The chooser and the jobs that transform surveys and underlays use this same list. Each path appears once, in its first position; `earlierOutputs`: what is remembered about other contents once at the path of the file the plot shows (each `key`, what it `kept`, its `traces`, when `opened`, and `unconfirmed`: edits nothing proves were made on this content), whose edits are not applied to it; docs/project.md).
+- `project`: The project open (`project`: `open`, its `path`, `name`, its `dataFolders` each with its `state` (`found`, `missing`, `looking`, `notAnswering`) and where it was found, its `survey`: the files held in the records database with their originals' `state` (`asCopied`, `changed`, `notFound`), the survey's `state` (`none`, `loading`, `loaded`, `keeping`, `failed`), `updateOffered`, the options and units, `sources` and `receivers` (held stations, placed on the map or not), `relations` (X records) and `receiverRelations` (O records), as the records database holds them, counted with its list of held files, `storeBytes` and `restoreMs`; whether it holds its own `displayPresets` (their count, -1 for the user's) and `filters`; its trace rules and station moves are not here but in the parts `traceRules` and `stationMoves` ([Trace rules and station moves](#trace-rules-and-station-moves)); the project's own settings, under the names the commands' fields have: `crsCode` (`project crs`; "" when none, and present with no project open too, for this run) and `crsName`; `qcLimits` (`qc limits`: `qcAmplitude`, `qcNoise` and `qcPositionTolerance` as in effect, each with whether the project stores it: `amplitudeStored`, `noiseStored`, `toleranceStored`); `vibProfile` (`vibrator profile`, null when none is stored) and `vibWeights` (`vibrator weights`, a weight not set is null); `sensors` (a row per component as `sensor` takes it: `sensorComponent`, `sensorValue`, `sensorUnit`); and the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output text`, `output binary`), each with `items` as the command saves them, the one `chosen` ("" for today's naming, the viewSEG default text header, no binary header value) and whether the project `stored` them; `gridFolders`: the folders coordinate transformation grid files are looked for in, in order of preference (the project's `grids` first, with a project open; then `grids` under the user's settings folder, beside the executable and one directory above it). The list is available at startup and includes paths that may not exist yet. The chooser and the jobs that transform surveys and underlays use this same list. Each path appears once, in its first position; `earlierOutputs`: what is remembered about other contents once at the path of the file the plot shows (each `key`, what it `kept`, its `traces`, when `opened`, and `unconfirmed`: edits nothing proves were made on this content), whose edits are not applied to it; docs/project.md).
 - `quality`, `missing`: The Trace quality window (`quality`) and the Missing traces window (`missing`): each has `options`, its controls (the tabs, the folder, the subfolder tick, Run, the kind of the files whose kind cannot be told, the side listed, Export CSV, the statistics file, the station filter) each with its `id`, `label`, `explain` (the window's tooltip), `value` (the settings' ones: the folder, `subfolders`, `untold`; "" for what the window itself keeps), `available` (and `whyNot`: a file open, a folder chosen, relation records imported) and `change`, the command that sets it (for Run, its run command), or `refused`, why no command is offered. Each also has `run`, its folder run (see [Running the folder reports](#running-the-folder-reports)).
 - `vibratorQc`: The Vibrator QC window's run, as `run` above is for the other two.
 - `vendorMaps`: The vendor header maps (`vendorMaps`: the project's rule, `choice` (`automatic`, `none` or a map's name); the `folders` they are loaded from in order of preference, each with its `path`, where it is `from`, whether it `exists` and how many `maps` it gave; the `maps` loaded, each with its `name`, `file`, `folder`, where it is `from` and what it `appliesTo`; the `problems` of maps that did not load or loaded with a note; the maps `shadowed` by one of the same name in an earlier folder; and `loads`, how many loads were taken in; docs/user/vendor-maps.md).
@@ -440,7 +409,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Checks the folder as Project > Open project does. If the check succeeds, the answer's `restarting` names the destination and the socket connection ends. Once the new copy is listening, call `wait`, then read `state`'s `project`. If the check fails, the reply, status line and Messages give the reason and the current project stays open. If the 60-second call deadline expires while checking, viewSEG cancels the check and keeps the current project open. Another Open can proceed. The new copy checks the destination again at startup. An agent's project choice lasts for the session. Asking for the project already open changes nothing |
 | `close project` | (none) | Closes the current project as Project > Close project does. The program starts again in the default project, recreating it if missing, and the connection ends. Only an immediate restart sets `restarting` in the reply. An accepted Close deferred by survey work waits for that work to finish. The reply's `messages` and the Messages window say "Closes once survey work ends". In the default project, Close keeps it open and says so in Messages (docs/project.md) |
 | `backup database` | (none) | Copies the open project's records database into the project folder as `records.vsdb`, as Project > Database > Backup does. A cancel before the copy is in place leaves the earlier one. The working database stays under the configuration folder. Applied at keep, never asked, refused below keep |
-| `import database` | `confirmed` (ignored for an agent) | Replaces this computer's records database with the project folder's `records.vsdb`, as Project > Database > Import does. The copy's edits, kills and marks, Treat as choices, shot table, job counts, survey stations, the preplots, station moves and trace rules replace this computer's. The import discards queued writes and clears the file-edit and trace-rule histories. Open files show the copy without a restart. The project folder is not written. Applied at keep and asked first; refused below keep. Refused with “Survey work is running: try again when it ends” while survey work runs (as for the window), and while job counts are being committed; survey commands sent while it runs are refused with the same words |
+| `import database` | `confirmed` (ignored for an agent) | Replaces this computer's records database with the project folder's `records.vsdb`, as Project > Database > Import does. The copy's edits, kills and marks, Treat as choices, shot table, job counts, survey stations, the preplots, station moves and trace rules replace this computer's, including queued writes and undo; they are not replayed. Open files show the copy without a restart. The project folder is not written. Applied at keep and asked first; refused below keep. Refused with “Survey work is running: try again when it ends” while survey work runs (as for the window), and while job counts are being committed; survey commands sent while it runs are refused with the same words |
 | `add job counts` | `jobConfirmed` (ignored for an agent), `jobConsumer` (0: any ready File or Folder preview; otherwise that reader's ord plus one) | Counts the selected files of a ready preview as they are when pressed, file by file, each with its own result. The preview stays on screen only. Shots come from the shot table. A file is refused when a clear or a shot table change lands before it is written. Each file is the content the records database already knows it as (its stamp, else its hash of every byte), or a new one. Each file is read once: every file is counted before the first is written, so a selection that mixes shot and receiver files writes nothing. A window passes its reader in `jobConsumer`; an unconfirmed press starts nothing. Every add is asked first, of shot or receiver files, an append as an overwrite; an agent's own `jobConfirmed` is ignored: the command replies `status=asked`, and the user's yes in the Messages window commits it. While an add runs, importing the database, importing a shot log, updating the survey and joining geometry are refused ("job counts are being committed"), and leaving asks. Applied at keep; refused below keep, with no project, while an add is already writing, or when no preview is ready ("nothing is selected to add", before it is asked) |
 | `clear job counts` | `jobConfirmed` (ignored for an agent), `jobSetKind`, `jobKind` (`shot` or `receiver`) | Clears the open project's job counts in one transaction: every count, error, link and fold goes, and the generation advances, so a writer that read the counts before the clear is rejected. Survey stations, the shot log and the preplots stay. With `jobSetKind`, the project then counts `jobKind` files; another word is refused and nothing is cleared. Asked first; an agent's own `jobConfirmed` is ignored. Applied at keep; refused below keep, or with no project |
 | `job switches` | `jobReceivers`, `jobSources` (`append`, `overwrite` or `default`; empty or left out: that side stays) | Chooses the receiver and source switches of the job-count adds to come, as the Project window's Job counts section does. A side never chosen follows the gathers counted: shot gathers append to receivers and overwrite sources, receiver gathers the reverse. Before the first add no gathers are counted, and a side never chosen follows the gathers of that add's files. For the session only: not saved, and back to the default when the project is left or a change of its gather kind has taken effect (a change that was cancelled or failed keeps the choice). Applied at keep; refused with no project or for another word |
@@ -728,11 +697,6 @@ for each file or trace the window's Unread list names.
 
 ## Trace rules and station moves
 
-The `trace rule` command still requires **keep**. The user can undo or redo its edits
-through the shared rule history. The Trace rules window names the next one, with "agent:"
-when an agent made it. Group changes, Undo rules and Redo rules are reserved
-for the user in the Trace rules window.
-
 At **look** level, `state` returns the project's trace rules and station moves in effect, a
 page at a time; with no project open, those made in this run. They are read here, not in the
 `project` part.
@@ -1007,7 +971,6 @@ The table says, for each kind, its class and whether it is offered today.
 | `vibrator weights` | keep | yes |
 | `station move` | keep | yes |
 | `trace rule` | keep | yes |
-| `trace rules action` | never | no |
 | `sensor` | keep | yes |
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
