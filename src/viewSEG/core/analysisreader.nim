@@ -715,7 +715,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
                   else:
                     stored = startedAt(archiveSamples, a.archiveStartMs, dtMs)
                     placedAt.shiftMs = a.archiveStartMs
-                    placedAt.words = startsTogether(a.archiveStartMs, refWords(a.aux)[4 .. ^1])
+                    placedAt.words = startsTogether(a.archiveStartMs, refNoun(a.aux))
                   alignment = placedAt
                   archiveSamples = stored
                   rows.add archiveSamples

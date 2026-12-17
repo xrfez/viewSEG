@@ -229,13 +229,19 @@ func shotLogDocs*(view: ShotLogView): array[1, OptionDoc] =
     explain: "The grid shows the row of the trace under the pointer, of a selected" &
       " signature, or of the selected file.")]
 
+const ComponentColourNoun* = "colour of that component's traces and its button"
+  ## What a component colour row says it sets, without its article or full stop: the row's
+  ## explanation and the Seismic window's tip are both built from it.
+const ComponentColourExplain* = "The " & ComponentColourNoun & "."
+  ## The explanation of a component colour row.
+
 func componentColourDocs*(colours: array[4, Rgba]): array[4, OptionDoc] =
   ## The four component colours, each as `#rrggbb`, and the command that keeps them.
   template doc(i: int; key, name: string): OptionDoc =
     OptionDoc(id: "component-colours." & key, label: name,
       value: colourText(Rgba(r: colours[i].r, g: colours[i].g, b: colours[i].b, a: 255)),
       available: true, change: ComponentColoursChange,
-      explain: "The colour of that component's traces and its button.")
+      explain: ComponentColourExplain)
   [doc(0, "hydrophone", "Hydrophone"), doc(1, "vertical", "Vertical"),
     doc(2, "inline", "Inline"), doc(3, "crossline", "Crossline")]
 

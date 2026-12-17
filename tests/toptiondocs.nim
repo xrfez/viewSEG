@@ -60,6 +60,7 @@ import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopend
   underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
+from viewSEG/core/geometry import Rgba
 import viewSEG/view/filetable
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -721,6 +722,31 @@ proc main*() =
     doAssert rows.rowOf("spectrum.1.reset").refused.len > 0
     doAssert "Magnitude" in rows.rowOf("spectrum.0.phase.picture").change
     doAssert rows.rowOf("spectrum.0.phase.picture").value == "Unwrapped"
+
+  block drawnWordsAreNotCutBack:
+    # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with
+    # the component colour tip lower-casing the explanation and dropping its last character, the
+    # tip lost its full stop and "the component colour tip is the row's words" failed; with
+    # a reference noun cut `[4 .. ^1]` from its words, the source check named the file.
+    doAssert reopenIntervalText(1000.05) == "1000.05"
+    doAssert reopenIntervalText(2000.0) == "2000"
+    doAssert reopenIntervalText(0.5) == "0.5"
+    doAssert reopenIntervalText(0.0) == ""
+    for doc in componentColourDocs(default(array[4, Rgba])):
+      doAssert doc.explain == ComponentColourExplain
+      doAssert seismicComponentColourTip(doc) == doc.label & ": " &
+        "t" & doc.explain.substr(1), "the component colour tip is the row's words"
+    doAssert seismicWords(soShiftClear).explain == "Take the time shift away"
+    doAssert correlateTip(true, false, "") == CorrelateWords
+    doAssert templateTip(TemplateView(available: false), false) == NeedsRelationFile
+    let root = currentSourcePath.parentDir.parentDir / "src" / "viewSEG"
+    for file in ["core/analysisreader.nim", "core/flows/plots.nim", "ui/imgui/vibsettings.nim",
+        "core/seismicdocs.nim", "core/reopendocs.nim", "core/plotdocs.nim"]:
+      let text = readFile(root / file)
+      doAssert "[4 .. ^1]" notin text, file & " cuts a noun out of drawn words"
+      doAssert "explain[0]" notin text and "explain.high" notin text,
+        file & " cuts an explanation"
+    doAssert ".replace(\".0\"" notin readFile(root / "core/reopendocs.nim")
 
   echo "toptiondocs: ok"
 

@@ -281,7 +281,7 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
         res.commands.add Command(kind: ckTimeShift, panel: p.id, edited: seismic, on: false)
       marks.mark("plot.menu.removeshift")
       marks.mark("plot.menu.removeshift.item " & removeItem)
-      tipAlways(if editable: "Take the time shift away" else: wait)
+      tipAlways(if editable: seismicWords(soShiftClear).explain else: wait)
   var anyFilter = false
   for id in targets:
     let file = st.findTrace(id)
@@ -379,7 +379,7 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
         correlate: not st.correlateOn)
     marks.mark("plot.menu.correlate")
     let hint = st.auxHint(k)
-    if canCorrelate: tip("Correlate with the selected reference" &
+    if canCorrelate: tip(CorrelateWords &
       (if hint.len > 0: "\n" & hint else: ""))
     else: tipAlways(NoReferenceChosen)
     # An operation on the samples (processSEG's polarityOp), not a colour.

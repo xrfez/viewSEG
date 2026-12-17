@@ -805,11 +805,12 @@ const
     "(the vibrator reference)." ## The message when the record has no trace 21.
 
 proc vibRefWords*(state: AppState; w: AnalysisWindow): string
+proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
 
-func fileReferenceName*(words: string): string =
+func fileReferenceName*(noun: string): string =
   ## What a window calls the record's own reference when it is drawn: "This record's recorded
-  ## reference" or "This record's aux reference", from `words` (`vibRefWords`).
-  "This record's " & words[4 .. ^1]
+  ## reference" or "This record's aux reference", from `noun` (`vibRefNoun`).
+  "This record's " & noun
 
 proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
@@ -921,7 +922,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     # the record's own reference trace, by the rule: no archive involved
     let local = pw.traces[0] - s.base
     let g = s.gatherOf(local)
-    let fileName = fileReferenceName(state.vibRefWords(pw))
+    let fileName = fileReferenceName(state.vibRefNoun(pw))
     let rule = fileReferenceRule(s, g, fileName)
     if rule.trace < 1: return (NoFileReference, fileName)
     var records: seq[int] = @[]

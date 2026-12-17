@@ -759,11 +759,17 @@ func breakTip*(on: bool; b: FirstBreaks): string =
     "\nA record with several components is fitted from one kind of sensor."
   if on and b.statusWords.len > 0: result.add "\n" & b.statusWords
 
+const
+  CorrelateWords* = "Correlate with the selected reference"
+    ## the correlation button's tooltip, before its state and hint
+  NeedsRelationFile* = "Needs a relation file in the project: it says which traces each " &
+    "shot's template holds."
+    ## why the template button cannot be used
+
 func templateTip*(v: TemplateView; on: bool): string =
   ## The tooltip of the "Only traces in the template" button.
   if not v.available:
-    return "Needs a relation file in the project: it says which traces each shot's " &
-      "template holds."
+    return NeedsRelationFile
   let count = if v.known: " (" & $v.shown & " of " & $v.total & ")" else: ""
   result = "Show only the traces in this shot's template" & count
   if on and v.waiting: result.add "\nChecking the record against the template."
@@ -930,9 +936,9 @@ func auxHint*(st: AppState; k: int): string =
 func correlateTip*(hasRef, on: bool; hint: string): string =
   ## The correlation button's tooltip, including why it cannot be used.
   if not hasRef: NoReferenceChosen
-  elif on: "Correlate with the selected reference (on)"
-  elif hint.len > 0: "Correlate with the selected reference\n" & hint
-  else: "Correlate with the selected reference"
+  elif on: CorrelateWords & " (on)"
+  elif hint.len > 0: CorrelateWords & "\n" & hint
+  else: CorrelateWords
 
 func seismicGearTip*(allTabs: bool): string =
   ## The options gear's tooltip on a panel with or without the Scales tab.
@@ -1345,7 +1351,7 @@ func scaleUnitTip*(unit: LengthUnit): string =
 
 func seismicComponentColourTip*(doc: OptionDoc): string =
   ## The Seismic version of a component colour row's explanation.
-  doc.label & ": " & toLowerAscii(doc.explain[0]) & doc.explain.substr(1, doc.explain.high - 1)
+  doc.label & ": the " & ComponentColourNoun & "."
 
 proc addGear(rows: var seq[OptionDoc]; state: AppState; p: Panel; inputs: SeismicInputs) =
   let d = p.layers[0].display

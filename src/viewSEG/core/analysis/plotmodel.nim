@@ -273,8 +273,9 @@ type
     note*: string ## what the numbers are, in words (shown under the plot)
     notUsed*: string
       ## an envelope's: why the reference the window has was not used, as a value of its own
-      ## (the note says it too when Phase is against the reference); "" when it was used or
-      ## the window has none
+      ## (the note says it too when Phase is against the reference); "" when no reason was held
+      ## (the reference was used, or the window has none), though a refused reference whose
+      ## name was cleared still keeps its reason
     warning*: string
       ## a trace that cannot be matched to the whole of its reference, one line each (shown
       ## first, in the warning colour): shorter than it, or its signal stops early

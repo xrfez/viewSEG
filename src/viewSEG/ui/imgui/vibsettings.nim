@@ -142,7 +142,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     if found >= 0 and not st.references.entries[found].missing:
       projectName = st.references.entries[found].name
   let projectLabel = "Project's reference: " & projectName
-  let ownNoun = st.vibRefWords(w)[4 .. ^1] # "recorded reference" or "aux reference"
+  let ownNoun = st.vibRefNoun(w) # "recorded reference" or "aux reference"
   let projectOn = projectName.len > 0 and p.projectReference
   let refCombo = if projectName.len > 0:
                    max(combo, round(igCalcTextSize(projectLabel.cstring, nil, false, -1).x +
@@ -744,7 +744,7 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   if iconButton(IconList, "Details", "", size, t, marks, selected = p.details,
       tipText = "Details" & (if p.details: " (on)" else: " (off)") & ": off, the judged signal " &
       "alone, one force plot, the limits table.\nOn, the other ground force, M and B, the " &
-      st.vibRefWords(w)[4 .. ^1] & " and the harmonics too, and a table of every signal",
+      st.vibRefNoun(w) & " and the harmonics too, and a table of every signal",
       markName = name & ".details"):
     p.details = not p.details
     changed = true

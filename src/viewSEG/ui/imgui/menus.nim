@@ -29,6 +29,8 @@ import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
   theme]
 from ../../core/app/relaunch import CloseProjectHelp
+from ../../core/seismicdocs import NeedsRelationFile, SeismicOption, seismicWords, soBreak,
+  soTemplate
 from ../../core/filesdocs import FollowHelp, FollowWords
 from ../../view/cutwords import CutMenuTip
 from ../../view/ruleslist import RuleListTip
@@ -72,8 +74,8 @@ type
     maGenerateReference = "Generate a reference...",
     maReferenceArchive = "Reference archive...",
     maCompare = "Compare two traces",
-    maFirstBreaks = "First-break overlay",
-    maTemplateOnly = "Only traces in the template",
+    maFirstBreaks = seismicWords(soBreak).label,
+    maTemplateOnly = seismicWords(soTemplate).label,
     maMissingTraces = "Missing traces...",
     maTraceQuality = "Trace quality",
     maVibFolder = "Vibrator QC of a folder",
@@ -780,8 +782,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
         "The Seismic window shows only the seismic traces the shot's template lists " &
           "(the relation file): the others are left out of the plot, the traces beside " &
           "them close up. Also a button on the window's strip."
-      else: "Needs a relation file in the project: it says which traces each shot's " &
-        "template holds.")
+      else: NeedsRelationFile)
       igSeparator()
       result.themeMenu = drawThemeMenu(input.themes, input.theme, input.follows,
         IconTheme & "  Theme", marks)
