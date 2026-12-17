@@ -179,23 +179,42 @@ const
 
 type Routine = (string, string, int)
 
+func continuesWith(text: string; i: int; token: string): bool {.compileTime.} =
+  result = i + token.len <= text.len
+  for j in 0..<token.len:
+    if result:
+      result = text[i + j] == token[j]
+
 proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
   # A line is a string line only when it starts inside a string. The line that opens a
   # string is judged by its indentation like any other line.
   var inTriple = false
+  var blockCommentDepth = 0
   for line in text.splitLines:
-    var inLine = inTriple
+    let inLine = inTriple
     var i = 0
     while i < line.len:
-      if inTriple:
-        if i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+      if blockCommentDepth > 0:
+        if continuesWith(line, i, "#["):
+          inc blockCommentDepth
+          i += 2
+        elif continuesWith(line, i, "]#"):
+          dec blockCommentDepth
+          i += 2
+        else:
+          inc i
+      elif continuesWith(line, i, "#["):
+        blockCommentDepth = 1
+        i += 2
+      elif inTriple:
+        if continuesWith(line, i, "\"\"\""):
           inTriple = false
           i += 3
         else:
           inc i
       elif line[i] == '#':
         break
-      elif i + 2 < line.len and line[i..i + 2] == "\"\"\"":
+      elif continuesWith(line, i, "\"\"\""):
         inTriple = true
         i += 3
       elif line[i] == '"':
@@ -216,7 +235,7 @@ proc measure(stmts: NimNode; file: string; lines: seq[string]; stringLines: seq[
     of nnkWhenStmt:
       for branch in stmt:
         measure(branch[^1], file, lines, stringLines, found)
-    of nnkBlockStmt:
+    of nnkBlockStmt, nnkStaticStmt:
       measure(stmt[^1], file, lines, stringLines, found)
     of nnkProcDef, nnkFuncDef, nnkTemplateDef, nnkIteratorDef, nnkMethodDef,
         nnkConverterDef, nnkMacroDef:
@@ -271,14 +290,25 @@ proc main*() =
       stringSample = "proc stringBlock() =\n  let text = \"\"\"\nleft edge\n  \"\"\"\n" &
         "  discard\n".repeat(58)
       blockSample = "block:\n  proc blockRoutine() =\n" & nestedBody
+      commentSample = "proc commentBlock() =\n" & "  discard\n".repeat(58) &
+        "#[\n  #[ nested ]#\n  \"\"\"\n]#\necho \"after comment\"\n"
+      staticSample = "static:\n  proc staticRoutine() =\n" & nestedBody
       templateSample = "template wrapper() =\n  proc templateRoutine() =\n" & nestedBody
       stringFound = longRoutinesIn("part.nim", stringSample)
       blockFound = longRoutinesIn("part.nim", blockSample)
+      commentFound = longRoutinesIn("part.nim", commentSample)
+      staticFound = longRoutinesIn("part.nim", staticSample)
       templateFound = longRoutinesIn("part.nim", templateSample)
     doAssert stringFound == @[("part.nim", "stringBlock", 62)],
       "stopped a routine inside a column-zero multiline string: " & $stringFound
     doAssert blockFound == @[ ("part.nim", "blockRoutine", 60)],
       "missed a routine inside a module-level block: " & $blockFound
+    # Seen to fail: nnkStaticStmt did not recurse into its module-level body.
+    doAssert staticFound == @[ ("part.nim", "staticRoutine", 60)],
+      "missed a routine inside a module-level static block: " & $staticFound
+    # Seen to fail: the quote inside the block comment hid the top-level echo as a string.
+    doAssert commentFound == @[ ("part.nim", "commentBlock", 62)],
+      "counted a triple quote inside a block comment as a string: " & $commentFound
     doAssert templateFound == @[
       ("part.nim", "templateRoutine", 60), ("part.nim", "wrapper", 61)],
       "missed a routine inside a top-level template body: " & $templateFound
