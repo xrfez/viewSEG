@@ -103,7 +103,9 @@ which gather a trace is in, the record a trace belongs to, the pilot a rule take
 record, and the edits of the file at a path; and what a panel's gather leaves out: the trace
 rules in effect, the traces a panel shows, the effective edits kept for it, the killed traces
 and those the record's template does not list (`hiddenOf`), and whether a trace is killed
-or reversed by the file's own edit or by a rule.
+or reversed by the file's own edit or by a rule; and whether the shown file's facts, read
+whole, tell a row of Files its kind (`openTells`: then a kind probe that ends later does not
+replace them).
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow

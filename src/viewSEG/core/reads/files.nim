@@ -5,7 +5,8 @@
 ## takes from a record, and the edits of the file at a path. And what a panel's gather
 ## leaves out and why: the trace rules in effect, the traces a panel shows, the effective
 ## edits kept for it, the killed traces and those the record's template does not list.
-## Also whether a trace is killed or reversed by the file's own edit or by a rule.
+## Also whether a trace is killed or reversed by the file's own edit or by a rule, and whether
+## the shown file's facts tell a row of Files its kind.
 ## Writers stay in `core/state` and `core/flows/`.
 
 import std/importutils
@@ -40,6 +41,7 @@ privateAccess(Pending)
 privateAccess(CorrelateHold)
 privateAccess(Remembered)
 privateAccess(Bound)
+privateAccess(VendorState)
 
 func recordsStatus*(state: AppState): tuple[state: StoreState; path, why: string] =
   ## Where the records database stands (`ssClosed`: nothing is remembered in this run), its
@@ -314,6 +316,22 @@ func samePath*(a, b: string): bool =
   ## only do; elsewhere none do.
   when defined(windows): cmpIgnoreCase(a, b) == 0
   else: a == b
+
+func openTells*(state: AppState; i: int): bool =
+  ## Whether the shown file's facts (`recFacts`, read from its own header keys: `ownKeys`) are
+  ## for row `i` of Files: the file as listed (its size and time as the session opened it),
+  ## with the keys and vendor maps the facts were made with. Such a row takes its kind from
+  ## them, whichever ends last, the read or a probe; a joined or moved file keeps the probe's
+  ## answer.
+  result = false
+  if i >= 0 and state.recHave and state.recFacts.ready and state.recFacts.ownKeys and
+      state.files.entries[i].path == state.recPath:
+    let s = state.findSession(SessionId(state.recKey.session))
+    template e: untyped = state.files.entries[i]
+    result = s >= 0 and state.recKey.vendors == state.vendor.gen and
+      state.sessions[s].keysRevision == state.recKey.revision and
+      state.sessions[s].size >= 0 and state.sessions[s].size == e.size and
+      state.sessions[s].modified == e.modified
 
 proc seismicAt*(state: AppState; path: string): bool =
   ## Whether `path` names a seismic file the program has open, is opening or

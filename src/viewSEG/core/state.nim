@@ -166,7 +166,7 @@ import reads/survey as readSurvey
 from reads/helpers import onTheMap, plural, usable
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
   checkingWords, copyAt, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
-  gatherEditsWait, nextRefView, pendingShotEdit, recordsWanted, seismicAt,
+  gatherEditsWait, nextRefView, openTells, pendingShotEdit, recordsWanted, seismicAt,
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
   reversedOwnOrRule, traceKilled
 from reads/settings import holdsO, isMadeCopy, isMadeO, isMadePath, keepsX, madeIn, keeps,
@@ -6340,17 +6340,11 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
   if failed and plan.identity notin state.oFailed: state.oFailed.add plan.identity
 
 proc kindFromOpen(state: var AppState) =
-  ## The shown file's facts (`recFacts`, read from its own header keys) give its row of Files
-  ## its kind: the whole file read as the probe reads it, so it wins over the probe's answer.
-  ## Only for the file as listed (its size and time as the session opened it) and the keys and
-  ## vendor maps the facts were made with; a joined or moved file keeps the probe's answer.
-  let s = state.findSession(SessionId(state.recKey.session))
+  ## The shown file's facts give its row of Files its kind (`openTells`): the whole file read
+  ## as the probe reads it, so it wins over the probe's answer.
   let i = state.files.find(state.recPath)
-  if s < 0 or i < 0 or state.recKey.vendors != state.vendor.gen or
-      state.sessions[s].keysRevision != state.recKey.revision: return
+  if not state.openTells(i): return
   template e: untyped = state.files.entries[i]
-  let sz = state.sessions[s].size
-  if sz < 0 or sz != e.size or state.sessions[s].modified != e.modified: return
   if e.kindState != ksKnown or e.recording != state.recFacts.kind or
       e.traceOrder != state.recFacts.order:
     e.kindState = ksKnown
@@ -6468,17 +6462,15 @@ proc onFinished(state: var AppState; job: JobInfo) =
     # whatever the end, this is the answer for `recKey`: the job is not started again
     state.recFacts = RecordingFacts()
     state.recWhy = ""
-    var ownKeys = false
     if job.state == jsDone and state.recSink != nil:
       state.recFacts = state.recSink.facts
-      ownKeys = state.recSink.ownKeys
       if not state.recFacts.ready: state.recWhy = NoLiveTraceWords
     else:
       state.recWhy = if job.error.len > 0: job.error.splitLines()[0]
                      else: "The recording could not be read."
     state.recHave = true
     state.recSink = nil
-    if state.recFacts.ready and ownKeys: state.kindFromOpen()
+    state.kindFromOpen()
     return
   if job.id == state.vfJob:
     state.vfJob = NoJob
@@ -6717,7 +6709,8 @@ proc refreshPairs(state: var AppState) =
 
 proc takeKinds(state: var AppState; m: sink Msg) =
   ## The kinds a job read: each is kept for the entry it was read for, unless that file changed
-  ## meanwhile (the watch asks for it again).
+  ## meanwhile (the watch asks for it again) or the shown file's facts are for it (`openTells`):
+  ## a probe that ends after the open's read does not replace what the read found.
   if m.kindsGen != state.files.gen or m.kindsVendors != state.vendor.gen:
     return # a listing, or the vendor maps, replaced since
   template f: untyped = state.files
@@ -6725,10 +6718,12 @@ proc takeKinds(state: var AppState; m: sink Msg) =
     let i = f.find(a.path)
     if i >= 0 and f.entries[i].size == a.size and f.entries[i].modified == a.modified:
       template e: untyped = f.entries[i]
-      e.kindState = a.state
-      if a.state == ksKnown:
-        e.recording = a.kind
-        e.traceOrder = a.order
+      let opened = state.openTells(i)
+      if not opened:
+        e.kindState = a.state
+        if a.state == ksKnown:
+          e.recording = a.kind
+          e.traceOrder = a.order
       # (an open file's own document, once it took one, says what it is treated as)
       let r = state.rememberedAt(a.path)
       # (and once its hash says no document is its own, none is: `takeHashed`)
@@ -6736,7 +6731,7 @@ proc takeKinds(state: var AppState; m: sink Msg) =
         state.loadTreat(a.path, a.treat, a.treatUnconfirmed)
       state.showTreat(e)
       f.changedAt(i)
-      state.kindCache.remember(a, m.kindsVendors, f)
+      if not opened: state.kindCache.remember(a, m.kindsVendors, f)
 
 proc takeVendorFields(state: var AppState; m: sink Msg) =
   ## The vendor fields a job listed for an open file: kept, unless the maps were loaded again

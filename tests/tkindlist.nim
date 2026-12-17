@@ -23,7 +23,13 @@
 ## the folder"; with the finished kinds job not removed, "the Jobs window keeps every kinds
 ## job". With the live folder watch running and a pause after changing the session time,
 ## "the file was reopened during the time check". With only the time comparison removed
-## from `takeKinds`, "a probe for an older file of the same size was kept".
+## from `takeKinds`, "a probe for an older file of the same size was kept". With the probe's
+## answer kept in `takeKinds` whatever `openTells` says, "a probe that ended after the reopen's
+## read replaced the open's facts"; with it cached so, "the late probe's answer was cached";
+## with `recHave` not asked in `openTells`, "the probe's answer was not kept while the open's
+## facts were not held"; with `recFacts.ready` not asked, "facts that are not ready kept the
+## row"; with the row's path not compared to `recPath`, "the shown file's facts kept another
+## row"; with `ownKeys` not asked, "the facts of joined keys gave the row its kind".
 
 import std/[importutils, options, os, sequtils, strutils, times]
 import parseSEG
@@ -178,12 +184,14 @@ proc main*() =
       proc probeSays(st: var AppState; kind: RecordingKind) =
         # a probe still running would answer after this one and put its own kind back
         doAssert st.settle(st.kindJob == NoJob), "the kind probe did not end"
+        st.recHave = false # (the open's facts, while held, keep the row: the next block)
         st.mailbox.post Msg(kind: mkKinds, kindsGen: st.fileList.gen,
           kindsVendors: st.vendorGen, kinds: @[KindAnswer(path: canonical(sliced),
           size: st.fileList.entries[i].size, modified: st.fileList.entries[i].modified,
           state: ksKnown, kind: kind)])
         discard st.drainInbox()
-        doAssert st.kindOf(sliced) == some(kind)
+        doAssert st.kindOf(sliced) == some(kind), "the probe's answer was not kept while the " &
+          "open's facts were not held: " & $st.kindOf(sliced)
       proc orderIsTheOpens(st: AppState) =
         doAssert st.orderOf(sliced) == st.recordingFacts.order, "the open's order did not win"
       proc readAgain(st: var AppState) =
@@ -213,6 +221,67 @@ proc main*() =
       doAssert st.kindOf(sliced) == some(rkShotGather),
         "the facts of joined keys gave the row its kind"
       st.readAgain()
+      doAssert st.kindOf(sliced) == some(rkReceiverSliced)
+
+    block aProbeEndingAfterTheReopenKeepsTheOpensFacts:
+      # the shown file changes on disk: the watch marks its row unread and starts a probe, the
+      # file is opened anew and read whole; the probe ends after that read (its answer posted
+      # then, a "?" as for a file above the whole-open limit). The open's facts stay, in the
+      # row and in the cache; a kind the user chose wins over both (D280).
+      let path = canonical(sliced)
+      discard writeSpecs(dir, "b", [spec(0, 0), spec(0, 1000), spec(0, 2150), spec(0, 3150)])
+      setLastModificationTime(sliced, getLastModificationTime(sliced) + initDuration(seconds = 7))
+      let info = getFileInfo(sliced)
+      st.mailbox.post Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[WatchedFile(
+        path: path, exists: true, kind: fkSegd, size: info.size, modified: info.lastWriteTime,
+        listed: true)])
+      discard st.drainInbox()
+      doAssert st.kindJob != NoJob, "the watch did not ask the changed file's kind"
+      proc readAnew(st: AppState): bool =
+        let s = st.findSession(SessionId(st.recKey.session))
+        st.recHave and st.recJob == NoJob and s >= 0 and st.recPath == path and
+          st.sessions[s].modified == info.lastWriteTime
+      doAssert st.settle((st.watchRecording(true); st.kindJob == NoJob and st.readAnew)),
+        "the changed file was not opened and read anew"
+      let i = st.fileList.find(path)
+      proc late(st: var AppState; a: KindAnswer) =
+        st.mailbox.post Msg(kind: mkKinds, kindsGen: st.fileList.gen,
+          kindsVendors: st.vendorGen, kinds: @[a])
+        discard st.drainInbox()
+      st.late KindAnswer(path: path, size: info.size, modified: info.lastWriteTime,
+        state: ksNotKnown)
+      template e: untyped = st.fileList.entries[i]
+      doAssert e.kindState == ksKnown and st.kindOf(sliced) == some(rkReceiverSliced),
+        "a probe that ended after the reopen's read replaced the open's facts: " & $e.kindState
+      doAssert st.orderOf(sliced) == st.recordingFacts.order, "the late probe's order was kept"
+      let cached = st.kindCache.cachedKind(e, st.vendorGen)
+      doAssert cached.isSome and cached.get.state == ksKnown and
+        cached.get.kind == rkReceiverSliced, "the late probe's answer was cached: " & $cached
+      # facts read without a live trace tell no kind: the probe's answer is kept
+      st.recFacts.ready = false
+      st.late KindAnswer(path: path, size: info.size, modified: info.lastWriteTime,
+        state: ksNotKnown)
+      doAssert e.kindState == ksNotKnown, "facts that are not ready kept the row"
+      st.recFacts.ready = true
+      st.kindFromOpen()
+      doAssert st.kindOf(sliced) == some(rkReceiverSliced)
+      # another listed file, of the shown one's size and time, takes its probe's answer
+      let c = st.fileList.find(canonical(cont))
+      let before = st.fileList.entries[c]
+      let had = st.kindCache.cachedKind(before, st.vendorGen)
+      st.files.entries[c].size = info.size
+      st.files.entries[c].modified = info.lastWriteTime
+      st.late KindAnswer(path: canonical(cont), size: info.size, modified: info.lastWriteTime,
+        state: ksKnown, kind: rkShotGather)
+      doAssert st.kindOf(cont) == some(rkShotGather), "the shown file's facts kept another row"
+      st.files.entries[c] = before
+      st.kindCache.remember(had.get, st.vendorGen, st.files)
+      # a kind the user chose is shown over both
+      st.apply Command(kind: ckTreatAs, treatPath: sliced, treatKind: "shot")
+      st.late KindAnswer(path: path, size: info.size, modified: info.lastWriteTime,
+        state: ksKnown, kind: rkReceiverContinuous)
+      doAssert st.kindOf(sliced) == some(rkShotGather), "the kind the user chose did not win"
+      st.apply Command(kind: ckTreatAs, treatPath: sliced, treatKind: "automatic")
       doAssert st.kindOf(sliced) == some(rkReceiverSliced)
 
     block aNewListingStopsTheReading:

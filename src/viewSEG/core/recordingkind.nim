@@ -152,14 +152,15 @@ type
       ## a SEG-D file's cut record keeps its source's headers: their bytes per record
       ## (`cutcarry.carryHeaderBytes`); 0 when the cut builds its headers from keys
     forced*: bool ## `kind` was set by the user, not told from the file (`treatas.applied`)
+    ownKeys*: bool
+      ## the keys the facts were made from are the file's own headers: no survey join or
+      ## station move changed them (set by `recordingFactsWork`; false where facts are made
+      ## otherwise)
 
   RecordingSinkObj* {.acyclic.} = object of RootObj
     ## Filled by `recordingFactsWork`; read it once the job has ended. The submitter
     ## keeps it alive until that job's work is back (`holdRef`).
     facts*: RecordingFacts
-    ownKeys*: bool
-      ## the keys the facts were made from are the file's own headers: no survey join or
-      ## station move changed them
   RecordingSink* = ref RecordingSinkObj
 
 proc planRecording*(file: ptr SeismicFile; source: string; dtMs: float64;
@@ -484,8 +485,7 @@ proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
     reg: VendorRegistry; sink: ptr RecordingSinkObj): JobWork {.jobMaker.} =
   ## Describes `file` on a job thread (`file` stays open until the job ends), into
   ## `sink` (not nil). The caller keeps `sink` alive until the work is back
-  ## (`holdRef`). `sink.facts` and `sink.ownKeys` are set when it finishes; a cancel
-  ## leaves them unset.
+  ## (`holdRef`). `sink.facts` is set when it finishes; a cancel leaves it unset.
   let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
@@ -493,5 +493,5 @@ proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
         ctx.checkCancelled())
       ctx.checkCancelled()
       into.facts = describeRecording(plan)
-      into.ownKeys = not keysJoined(file[])
+      into.facts.ownKeys = not keysJoined(file[])
       into.facts.carryHeaderBytes = carryHeaderBytes(file[], into.facts.components)
