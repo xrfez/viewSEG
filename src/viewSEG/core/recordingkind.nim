@@ -495,3 +495,10 @@ proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
       into.facts = describeRecording(plan)
       into.facts.ownKeys = not keysJoined(file[])
       into.facts.carryHeaderBytes = carryHeaderBytes(file[], into.facts.components)
+
+func kindTitle*(k: RecordingKind): string =
+  ## `kindWords` as a title, for a table cell: "Shot gather".
+  case k
+  of rkShotGather: "Shot gather"
+  of rkReceiverContinuous: "Continuous receiver gather"
+  of rkReceiverSliced: "Time-sliced receiver gather"

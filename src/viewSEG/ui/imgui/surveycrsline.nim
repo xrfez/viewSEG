@@ -8,7 +8,7 @@
 
 import std/os
 import imguin/cimgui
-import ../../core/state
+import ../../core/[filesdocs, state]
 import ../../view/theme
 import crschooser, icons, marks, style
 
@@ -47,14 +47,12 @@ proc drawSurveyCrsLine*(line: var SurveyCrsLine; st: AppState; t: Theme; marks: 
     igTextWrapped("%s", (IconWarning & "  " & words & ".").cstring)
     igPopStyleColor(1)
     marks.mark("files.crs " & words)
-    if igSmallButton("Choose system...##filescrs"): line.chooser.open(geographic = true)
+    if igSmallButton((foChooseSystem.filesLabel & "##filescrs").cstring):
+      line.chooser.open(geographic = true)
     marks.mark("files.crs.choose")
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
       igPushTextWrapPos(igGetFontSize() * 30)
-      igTextUnformatted(("Choose the one geographic system (the datum) these files give " &
-        "their latitude and longitude in: they load on the map with it. Files of an import " &
-        "with a seismic file open load on the map only: import the survey again to match " &
-        "them to its traces.").cstring, nil)
+      igTextUnformatted(foChooseSystem.filesTip(st).cstring, nil)
       igPopTextWrapPos()
       igEndTooltip()
 

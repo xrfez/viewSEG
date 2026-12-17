@@ -4,17 +4,13 @@
 ## say why on hover. The refusal in core (`refusesEdits`) stays for a command that still arrives.
 
 import ../core/state
+from ../core/editwait as editWaitWords import editsWaitTip
 
 const
   EditsCheckingMark* = "(edits being checked)"
     ## What a window's title carries while the file's edits wait.
 
-proc editsWaitTip*(st: AppState; path: string): string =
-  ## Why the edits of open file `path` cannot be changed now, for a disabled control's tooltip;
-  ## "" when they can (no check is running, or the file is not open).
-  var words = st.checkingWords(path)
-  if words.len == 0: words = st.gatherEditsWait(path) # (a receiver gather: its files')
-  if words.len > 0: words & ". Its edits can be changed when that is done." else: ""
+export editsWaitTip
 
 func editsAvailable*(st: AppState; path: string): bool =
   ## Whether the edits of open file `path` can be changed now: what every control that sends

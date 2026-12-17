@@ -8,19 +8,16 @@
 ## rather than the settings, "a filter is on when the settings say so" failed;
 ## with the highlight left out of `layerDocs`, "the highlight has a doc" failed.
 ##
-## The Files window (`core/filesdocs`): every control has a row with an id, the label and
-## tip the window draws, and the value the settings and the window book hold.
-## Seen to fail: with `filesDocs` taking the explain text from a second literal, "the row's
-## words are the window's" failed; with the Include subfolders row reading `off` always,
-## "the subfolders value" failed; with the vibrator row not asking for signature files,
-## "a sweep drop-down is unavailable without signature files" failed.
+## The Files window's option IDs follow draw order, and the rows report the saved values
+## and any reason a control is unavailable.
+## Seen to fail with the original filter text ("the name filter describes its saved value and
+## byte limit") and with the signature checkbox visibility ignored ("Signature files visibility
+## for none(FileKind) with tick true").
 
-import std/[sets, strutils]
-import viewSEG/core/[filesdocs, optiondocs, state, windowbook]
-import viewSEG/ui/imgui/menus
-import std/options
+import std/[assertions, importutils, options, sequtils, sets, strutils]
+import viewSEG/core/[filesdocs, optiondocs, state, traceorder, windowbook]
 import viewSEG/remote/schema
-import viewSEG/view/[maplayers, theme]
+import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
 proc offeredKind(change: string): bool =
@@ -70,26 +67,96 @@ proc main*() =
       st.apply Command(kind: ckMapLayer, mapLayer: views[0].key, shown: false)
       doAssert st.layerDocs[0].value == "off", "hidden layer reads off"
 
-  block filesRowsAreTheWindowsWords:
+  block filesRowsAreInDrawOrder:
     var st = initAppState()
     let docs = st.filesDocs
-    doAssert docs.len == ord(high(FilesOption)) + 1, "a control has no row"
-    var ids: HashSet[string]
-    for o in FilesOption:
-      let d = docs[ord(o)]
-      doAssert d.id == "files." & $o and not ids.containsOrIncl(d.id), "id: " & d.id
-      doAssert d.label == filesLabel(o) and d.explain.len > 0, $d
+    const ids = ["folder", "data-folder", "open-folder", "refresh", "up", "choose-system",
+      "filter", "follow", "subfolders", "signatures", "controller", "vibrator", "sort",
+      "enter-folder", "file", "treat-as", "treat-as.automatic", "treat-as.shot",
+      "treat-as.continuous", "treat-as.sliced", "trace-order", "trace-order.automatic",
+      "trace-order.none", "trace-order.flag", "trace-order.component", "trace-order.station",
+      "trace-order.time", "cancel", "wait.cancel", "retry"]
+    doAssert docs.mapIt(it.id) == ids.mapIt("files." & it),
+      "each Files control has a row in draw order"
+    for d in docs:
+      doAssert d.label.len > 0 and d.explain.len > 0, $d
       doAssert d.available == (d.whyNot.len == 0), $d
       doAssert (d.change.len == 0) == (d.refused.len > 0), "offered or refused: " & $d
-      if o notin {foFollow, foUp}:
-        doAssert d.explain == filesTip(o, st), "the row's words are the window's: " & $d
-    doAssert FollowWords == filesLabel(foFollow) and filesTip(foFollow, st).endsWith(FollowHelp),
-      "the menu's follow words"
+      if d.change.len > 0: doAssert d.change.offeredKind, d.change
     doAssert docs[ord(foSubfolders)].value == "off", "the subfolders value"
     doAssert not docs[ord(foUp)].available and docs[ord(foUp)].whyNot ==
       "The list holds chosen files, not a folder", "up with no folder"
     doAssert not docs[ord(foVibrator)].available and not docs[ord(foController)].available,
       "a sweep drop-down is unavailable without signature files"
+    doAssert docs[ord(foDataFolder)].whyNot == "No folder is listed"
+    doAssert docs[ord(foTreat)].whyNot == "Right-click a seismic file to use its row menu"
+    doAssert not docs[ord(foChooseSystem)].available, "no survey file waits"
+    doAssert not docs[ord(foEnterFolder)].available, "no subfolder rows"
+    doAssert not docs[ord(foFile)].available, "no file rows"
+    doAssert not docs[ord(foRefresh)].available, "nothing to refresh"
+    doAssert not docs[ord(foCancel)].available, "no listing to cancel"
+    doAssert not docs[ord(foWaitCancel)].available, "no waiting job to cancel"
+    doAssert not docs[ord(foRetry)].available, "no listing to retry"
+
+  block filesControlDetails:
+    var st = initAppState()
+    privateAccess(AppState)
+    st.files.folder = "/records"
+    st.files.chosen = "/records/shot.sgy"
+    st.files.entries.add FileEntry(name: "shot.sgy", path: st.files.chosen, kind: fkSegy)
+    st.files.entries[0].treat.grouping = some(tgByComponent)
+    st.apply Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+      filter: some("shot"), order: some(FilesOrder(column: fscSize, descending: true))))
+    let docs = st.filesDocs
+    var tab: array[3, int] = [-1, -1, -1]
+    for i, d in docs:
+      case d.id
+      of "files.data-folder":
+        tab[0] = i
+        doAssert d.value == "off" and not d.available and d.whyNot == "no project is open"
+      of "files.filter":
+        doAssert d.value == "shot" and "layout.nif" in d.change and "128 bytes" in d.change,
+          "the name filter describes its saved value and byte limit"
+      of "files.sort":
+        tab[1] = i
+        doAssert d.value == "size descending" and d.available and "layout.nif" in d.explain
+      of "files.trace-order.component":
+        tab[2] = i
+        doAssert d.label == "By component" and d.value == "on" and d.available
+        doAssert "treatGrouping" in d.change and "component" in d.change
+      else: discard
+    doAssert 0 < tab[0] and tab[0] < tab[1] and tab[1] < tab[2],
+      "data folder, saved sort and row menu follow the window's draw order"
+    st.files.entries[0].kind = fkSpsSource
+    doAssert not st.filesDocs[ord(foTreat)].available, "a survey row has no Treat as menu"
+    st.files.job = JobId(12)
+    doAssert not st.filesDocs[ord(foCancel)].available, "a finished listing cannot be cancelled"
+    st.files.scanning = true
+    let cancel = st.filesDocs[ord(foCancel)]
+    doAssert cancel.available and cancel.value == "12", "the running listing offers its job ID"
+
+  block signatureTickMatchesTheListing:
+    var st = initAppState()
+    privateAccess(AppState)
+    for kind in [none(FileKind), some(fkSegy), some(fkDat), some(fkVib)]:
+      st.files.entries.setLen(0)
+      if kind.isSome:
+        st.files.entries.add FileEntry(path: "example", kind: kind.get)
+      for listed in [true, false]:
+        var settings = st.settings
+        settings.files.listSignatureFiles = listed
+        st.apply Command(kind: ckSettings, settings: settings)
+        let docs = st.filesDocs
+        let tick = docs[ord(foSignatures)]
+        let hasSignatures = kind in [some(fkDat), some(fkVib)]
+        let expected = not listed or hasSignatures
+        doAssert tick.available == expected, "Signature files visibility for " &
+          $kind & " with tick " & $listed
+        doAssert tick.value == (if listed: "on" else: "off")
+        doAssert tick.whyNot == (if expected: "" else: "The listing holds no signature files")
+        for control in [foController, foVibrator]:
+          doAssert docs[ord(control)].available == (listed and hasSignatures),
+            $control & " visibility for " & $kind & " with tick " & $listed
 
   block filesValuesFollowTheState:
     var st = initAppState()
@@ -103,7 +170,7 @@ proc main*() =
     doAssert docs[ord(foSubfolders)].value == "on", "the subfolders value"
     doAssert docs[ord(foFilter)].value == "shot" and docs[ord(foVibrator)].value == "7", $docs
     doAssert docs[ord(foVibrator)].available, "a choice in force is shown"
-    doAssert docs[ord(foFollow)].value == "on" and "on." in filesTip(foFollow, st)
+    doAssert docs[ord(foFollow)].value == "on"
 
   echo "toptiondocs: ok"
 

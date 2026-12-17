@@ -31,7 +31,7 @@
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
-import ../../core/[filesdocs, geometry, project, recordingkind, state, traceorder, treatas]
+import ../../core/[filesdocs, geometry, recordingkind, state, traceorder]
 import ../../view/[editwait, filetable, recordingwords, theme]
 import chrome, focus, icons, listkeys, menus, style, surveycrsline, tablesort
 from windows import awFiles, beginClosable
@@ -193,12 +193,9 @@ proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Mar
   ## The star: adds the folder listed to the project's data folders; filled when it is one
   ## already, and then a click removes it again (nothing on disk is touched); dimmed with
   ## why when the add would be refused.
-  let isData = f.folder.len > 0 and st.project.doc.isDataFolder(st.project.folders, f.folder)
-  let why =
-    if f.folder.len == 0:
-      (if f.asked.len > 1: "The list holds chosen files, not a folder" else: "No folder is listed")
-    elif isData: ""
-    else: st.addFolderRefusal(f.folder)
+  let star = st.filesStar
+  let isData = star.value == "on"
+  let why = star.whyNot
   igBeginDisabled(why.len > 0)
   if isData: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
   let icon = if isData: IconStarFull else: IconStar
@@ -211,9 +208,7 @@ proc drawStar(f: FileList; st: AppState; t: Theme; side: float32; marks: var Mar
   if isData: marks.mark("files.star filled")
   if why.len > 0: marks.mark("files.star off " & why)
   focused(marks)
-  tip(if why.len > 0: why
-      elif isData: "Remove this folder from the project's data folders"
-      else: "Make this folder a data folder of the project")
+  tip(star.explain)
 
 proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;
     res: var FileListOutput) =
@@ -332,36 +327,29 @@ proc tipDisabled(text: string) =
     igTextUnformatted(text.cstring, nil)
     igEndTooltip()
 
+proc treatMenuItem(e: FileEntry; o: FilesOption; commands: var seq[Command]; marks: var Marks) =
+  let words = filesLabel(o)
+  if igMenuItem_Bool(words.cstring, nil, filesTreatSelected(o, e.treat), true):
+    commands.add filesTreatCommand(o, e.path)
+  marks.mark("files.menu.item " & words)
+
 proc treatMenu(e: FileEntry; wait: string; commands: var seq[Command]; marks: var Marks) =
-  ## The menu of a seismic file's row: what to treat it as (its kind of recording, the grouping
-  ## and the sort of its traces), remembered for the file. A tick shows what the user forced;
-  ## "Automatic" gives it back to what is told from the file. Both are off, with `wait` (why)
-  ## in their tooltip, while the file is checked (`editsWaitTip`).
-  proc say(commands: var seq[Command]; kind, grouping, sub: string) =
-    commands.add Command(kind: ckTreatAs, treatPath: e.path, treatKind: kind,
-      treatGrouping: grouping, treatSubSort: sub)
-  proc item(marks: var Marks; words: string; ticked: bool): bool =
-    result = igMenuItem_Bool(words.cstring, nil, ticked, true)
-    marks.mark("files.menu.item " & words)
-  let kinds = igBeginMenu("Treat as", wait.len == 0)
+  # The menus stay disabled while the file is checked, with the same reason as its edits.
+  let kinds = igBeginMenu(foTreat.filesLabel.cstring, wait.len == 0)
   marks.mark("files.menu.treat")
   if wait.len > 0: tipDisabled(wait)
   if kinds:
-    if marks.item("Automatic", e.treat.kind.isNone): commands.say("automatic", "", "")
-    for k in RecordingKind:
-      if marks.item(kindTitle(k), e.treat.kind == some(k)): commands.say(kindName(k), "", "")
+    for o in foTreatAutomatic..foSliced: treatMenuItem(e, o, commands, marks)
     igEndMenu()
-  let order = igBeginMenu("Trace order", wait.len == 0)
+  let order = igBeginMenu(foOrder.filesLabel.cstring, wait.len == 0)
   marks.mark("files.menu.order")
   if wait.len > 0: tipDisabled(wait)
   if order:
-    if marks.item("Automatic", not e.treat.orderSet): commands.say("", "automatic", "automatic")
+    treatMenuItem(e, foOrderAutomatic, commands, marks)
     igSeparatorText("Grouping")
-    for (g, words) in [(tgNone, "None"), (tgByFlag, "By flag"), (tgByComponent, "By component")]:
-      if marks.item(words, e.treat.grouping == some(g)): commands.say("", groupingName(g), "")
+    for o in foNoGrouping..foComponent: treatMenuItem(e, o, commands, marks)
     igSeparatorText("Sorted")
-    for (v, words) in [(tsByStation, "By station"), (tsByTime, "By time")]:
-      if marks.item(words, e.treat.subSort == some(v)): commands.say("", "", subSortName(v))
+    for o in foStation..foTime: treatMenuItem(e, o, commands, marks)
     igEndMenu()
 
 func filesColumn(c: FileColumn): FilesColumn =
@@ -487,7 +475,7 @@ proc footerText(f: FileList; shown, signatures: int; listed: bool; nameFilter: s
       colour = t.roles[rlWarning]
   text
 
-proc subfolderRow(ui: var FileListUi; f: FileList; name: string; stop: bool; t: Theme;
+proc subfolderRow(ui: var FileListUi; st: AppState; f: FileList; name: string; stop: bool; t: Theme;
     marks: var Marks; res: var FileListOutput) =
   ## A folder's row: a double-click, or Enter (or Space) on it, lists it. `stop`: it is the
   ## list's stop of Tab.
@@ -511,7 +499,7 @@ proc subfolderRow(ui: var FileListUi; f: FileList; name: string; stop: bool; t: 
     res.commands.add Command(kind: ckBrowse, paths: @[path])
   marks.markRow("files.subfolder " & name)
   if igIsItemFocused(): marks.markRow("files.focused")
-  tip(path & "\nA folder: double-click it, or press Enter on it, to list it.")
+  tip(path & "\n" & foEnterFolder.filesTip(st))
   igSameLine(0, 0)
   igSetCursorPosX(x)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -640,7 +628,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
     if igTableSetColumnIndex(cint(c)):
       igTableHeader(name.cstring)
       if headerPressed(): pressed = true
-      tip("Click to sort by " & name)
+      tip(filesSortTip(name))
   igPopItemFlag()
   let order = ui.syncSort(st, colAt, igTableGetSortSpecs(), res.commands, pressed)
   ui.table.update(f, ui.filterText, order, ui.sweepFilter(st))
@@ -658,7 +646,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   while ImGuiListClipper_Step(clipper):
     for i in clipper.DisplayStart.int ..< min(clipper.DisplayEnd.int, dirs):
       # with no file shown here, the first folder is where Tab enters the list
-      ui.subfolderRow(f, f.subfolders[i], i == 0 and chosenRow < 0, t, marks, res)
+      ui.subfolderRow(st, f, f.subfolders[i], i == 0 and chosenRow < 0, t, marks, res)
     for r in max(clipper.DisplayStart.int - dirs, 0) ..< clipper.DisplayEnd.int - dirs:
       template e: untyped = f.entries[ui.table.rows[r]]
       igTableNextRow(0, 0)
@@ -765,7 +753,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   igEndTable()
   marks.mark("files.table")
 
-proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
+proc footer(st: AppState; f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
     sweep: SweepFilter; t: Theme; marks: var Marks; keys: var ListFocus;
     res: var FileListOutput) =
   ## The sentence of `footerText` under the table, with Cancel while the folder is listed.
@@ -776,12 +764,12 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: strin
   marks.mark("files.footer.text " & text)
   igPopStyleColor(1)
   if f.scanning and f.job != NoJob:
-    if igSmallButton("Cancel##filescan"):
+    if igSmallButton((foCancel.filesLabel & "##filescan").cstring):
       res.commands.add Command(kind: ckCancelJob, job: f.job)
     keys.underList()
     marks.mark("files.cancel")
     focused(marks)
-    tip("Stop listing the folder: what was found stays listed")
+    tip(foCancel.filesTip(st))
 
 proc handleKeys(ui: var FileListUi; f: FileList; res: var FileListOutput) =
   ## Up / Down, Page Up / Down, Home / End while the window has the focus
@@ -851,7 +839,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     focused(marks)
     tip(foSubfolders.filesTip(st))
     ui.refreshValues(f)
-    if ui.signatures > 0 or not st.settings.files.listSignatureFiles:
+    if signatureFilesShown(st.settings.files.listSignatureFiles, ui.signatures > 0):
       igSameLine(0, -1)
       var listed = st.settings.files.listSignatureFiles
       if igCheckbox((foSignatures.filesLabel & "##filesigs").cstring,
@@ -862,7 +850,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)
-    footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
+    footer(st, f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
       ui.filterText, ui.sweepFilter(st), t, marks, ui.keys, result)
     marks.mark("files.footer")
     let wait = st.listingWait()
@@ -873,19 +861,19 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       igPopStyleColor(1)
       marks.mark("files.wait")
       if wait.job != NoJob:
-        if igSmallButton("Cancel##filewait"):
+        if igSmallButton((foWaitCancel.filesLabel & "##filewait").cstring):
           result.commands.add Command(kind: ckCancelJob, job: wait.job)
         ui.keys.underList()
         marks.mark("files.wait.cancel")
         focused(marks)
-        tip("Stop listing the folder")
+        tip(foWaitCancel.filesTip(st))
         igSameLine(0, -1)
-      if igSmallButton((IconRefresh & " Retry##filewait").cstring):
+      if igSmallButton((IconRefresh & " " & foRetry.filesLabel & "##filewait").cstring):
         result.commands.add Command(kind: ckRetry, panel: NoPanel)
       ui.keys.underList()
       marks.mark("files.wait.retry")
       focused(marks)
-      tip(foRefresh.filesTip(st))
+      tip(foRetry.filesTip(st))
     ui.keys.afterControls()
     ui.handleKeys(f, result)
     # The file a step down would show, prepared in the background (core

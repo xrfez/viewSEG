@@ -1488,10 +1488,14 @@ proc main*() =
       doAssert report["followLatest"] == %true
       var filesOptions = initTable[string, JsonNode]()
       for o in report["options"]: filesOptions[o["id"].getStr] = o
-      doAssert filesOptions.len == 10 and filesOptions["files.follow"]["value"] == %"on" and
+      doAssert filesOptions.len == 30 and filesOptions["files.follow"]["value"] == %"on" and
         filesOptions["files.follow"]["explain"].getStr.len > 0 and
         "follow latest" in filesOptions["files.follow"]["change"].getStr,
         "the files part lists every option with its value: " & $report["options"]
+      doAssert filesOptions["files.sort"]["value"].getStr == "default"
+      doAssert filesOptions["files.treat-as.automatic"]["value"].getStr == "on"
+      doAssert not filesOptions["files.signatures"]["available"].getBool and
+        filesOptions["files.signatures"]["whyNot"].getStr == "The listing holds no signature files"
       st.flushFiles()
       doAssert loadSettings(settingsPath).settings.files.followLatest
       let off = %*{"kind": "follow latest", "followLatest": false}
@@ -1810,6 +1814,9 @@ proc main*() =
       doAssert all["flaggedStations"]["total"] == %2500 and all["picks"]["total"] == %10_000 and
         all["geometry"]["total"] == %10_000, "the overview is not of the large data"
       doAssert all["project"]["open"].getBool
+      let fileOptions = all["fileList"]["options"]
+      doAssert fileOptions.len == 13 and fileOptions[^1]["id"] == %"files.sort",
+        "the overview includes Files controls through the sort header"
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"

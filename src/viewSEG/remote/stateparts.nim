@@ -1135,7 +1135,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "fileList" in wanted:
     r["fileList"] = state.fileListJson(limit)
     var options = newJArray()
-    for o in state.filesDocs: options.add optionJson(o)
+    for o in state.filesDocs(overview = parts == nil): options.add optionJson(o)
     r["fileList"]["options"] = options
   if "files" in wanted:
     var files = newJArray()

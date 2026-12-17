@@ -2,6 +2,8 @@
 
 import ../core/[recordingkind, traceorder]
 
+export kindTitle
+
 func kindWords*(k: RecordingKind): string =
   ## The name of what a file is, as a noun phrase.
   case k
@@ -22,13 +24,6 @@ func kindShort*(k: RecordingKind): string =
   of rkShotGather: "Shot"
   of rkReceiverContinuous: "Continuous"
   of rkReceiverSliced: "Sliced"
-
-func kindTitle*(k: RecordingKind): string =
-  ## `kindWords` as a title, for a table cell: "Shot gather".
-  case k
-  of rkShotGather: "Shot gather"
-  of rkReceiverContinuous: "Continuous receiver gather"
-  of rkReceiverSliced: "Time-sliced receiver gather"
 
 const
   OrderNotKnownWords* = "No order by station or time could be told: the traces are out of " &
