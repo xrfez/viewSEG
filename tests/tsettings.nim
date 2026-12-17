@@ -34,6 +34,9 @@
 ## Omitting cleared Files and Map choices brought the site's values back after shutdown.
 ## Omitting the cleared display flags, break size and normalise window (first breaks, picks,
 ## model, weak, around, sizes) brought the site's values back: `clearedDisplayOverSite` failed.
+## Omitting reset picking basis, colours, model or Fixed amplitude brought the site's value
+## back in `resetDisplayOverSite`. Rejecting 0 or keeping it as an amplitude also failed.
+## Writing a negative Fixed amplitude verbatim failed `invalidFixedAmplitude`.
 ## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
 ## The old bin minimum also rejected small positive sizes accepted by the map.
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
@@ -777,6 +780,50 @@ proc main*() =
     doAssert not d.firstBreaks and d.breakShowPicks and d.breakShowModel and
       not d.breakShowWeak and d.breakSize == bzMedium and not d.normAround and
       d.normBeforeMs == DefaultAroundBeforeMs and d.normAfterMs == DefaultAroundAfterMs, $d
+
+  block resetDisplayOverSite:
+    withFixtures(fx):
+      let dir = tmp / "resetDisplay"
+      createDir(dir)
+      let site = dir / "site.nif"
+      let user = dir / SettingsFileName
+      const inherited = DisplaySettings(breakPickOn: pbAsRecorded,
+        breakPickColour: Rgba(r: 255, a: 255), breakModelColour: Rgba(b: 255, a: 255),
+        breakModel: BreakModel(source: bmGiven, v1: 2400, interceptMs: 5, v2: 3500,
+          crossover: 800), fixedClip: 0.5)
+      writeFile(site, """
+        (settings (version 1) (plot
+          (breakPickOn asRecorded)
+          (breakPickColour "#ff0000")
+          (breakModelColour "#0000ff")
+          (breakModel (source given) (v1 2400) (interceptMs 5) (v2 3500) (crossover 800))
+          (fixedClip 0.5)))
+        """)
+      writeFile(user, "(settings (version 1))")
+      let first = loadSettings(user, site)
+      doAssert first.notes.len == 0, $first.notes
+      doAssert first.settings.plot.display == inherited, "missing values inherit the site's"
+      var st = initAppState()
+      st.keepSettingsIn(dir, first)
+      st.apply(Command(kind: ckOpen, paths: @[fx.surveySegy()]))
+      doAssert st.settle(st.sessions.len == 1)
+      st.apply(Command(kind: ckDisplay, panel: MainPanel, display: DisplaySettings()))
+      st.shutdown()
+      let next = loadSettings(user, site)
+      doAssert next.notes.len == 0, "reset display must read without warnings: " & $next.notes
+      let d = next.settings.plot.display
+      doAssert d.breakPickOn == pbSmoothed, "the site's picking basis came back"
+      doAssert d.breakPickColour == Rgba(), "the site's pick colour came back"
+      doAssert d.breakModelColour == Rgba(), "the site's model colour came back"
+      doAssert d.breakModel == BreakModel(), "the site's break model came back"
+      doAssert d.fixedClip.isNaN, "the Fixed amplitude must be unset after restart"
+
+  block invalidFixedAmplitude:
+    let invalid = Settings(plot: PlotDefaults(display: DisplaySettings(fixedClip: -1)))
+    var problems: seq[string]
+    let back = readSettings(settingsDocument(invalid), "settings.nif", Settings(), problems)
+    doAssert problems.len == 0 and back.plot.display.fixedClip.isNaN,
+      "an unusable Fixed amplitude must write as zero"
 
   block clearedVibratorOverSite:
     let dir = tmp / "clearedVibrator"

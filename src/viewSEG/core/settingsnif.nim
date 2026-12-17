@@ -245,14 +245,13 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.close()
   w.value("overlap", d.overlap)
   w.value("firstBreaks", d.firstBreaks)
-  if d.breakModel != BreakModel(): w.writeBreakModel(d.breakModel)
-  if d.breakPickColour.a != 0: w.value("breakPickColour", colourText(d.breakPickColour))
-  if d.breakModelColour.a != 0: w.value("breakModelColour", colourText(d.breakModelColour))
+  w.writeBreakModel(d.breakModel)
+  w.value("breakPickColour", colourText(d.breakPickColour))
+  w.value("breakModelColour", colourText(d.breakModelColour))
   w.value("breakShowPicks", d.breakShowPicks)
   w.value("breakShowModel", d.breakShowModel)
   w.value("breakShowWeak", d.breakShowWeak)
-  if d.breakPickOn != DisplaySettings().breakPickOn:
-    w.choice("breakPickOn", PickBasisNames[d.breakPickOn])
+  w.choice("breakPickOn", PickBasisNames[d.breakPickOn])
   w.choice("breakSize", BreakSizeNames[d.breakSize])
   w.choice("colours", ColourNames[d.colours])
   w.open("custom")
@@ -265,7 +264,8 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.choice("gain", GainNames[d.gain])
   w.value("gainDb", d.gainDb)
   w.value("agcWindowMs", d.agcWindowMs)
-  if d.fixedClip > 0 and d.fixedClip < Inf: w.value("fixedClip", d.fixedClip)
+  let clip = if d.fixedClip > 0: d.fixedClip else: 0.0
+  w.value("fixedClip", clip)
   w.choice("normScope", ScopeNames[d.normScope])
   w.choice("normStat", StatNames[d.normStat])
   w.value("normAround", d.normAround)
@@ -395,12 +395,12 @@ proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   w.close()
 
 proc settingsDocument*(s: Settings): string =
-  ## Writes `s` as a NIF document. The Files and Map choices and the display
-  ## flags, break size and normalise window are written even when cleared, so
-  ## they override site defaults on the next start; the vibrator's `setupOpen`
-  ## is written once the user has set it (`setupSet`, which a site file's value
-  ## also sets). Invalid calibrations are omitted (`cleaned` drops them before
-  ## saving). `nifFloat` writes non-finite values it receives as `0.0`.
+  ## Writes `s` as a NIF document. Files, Map and display choices are written
+  ## even at their defaults, so they override site defaults on the next start.
+  ## A Fixed amplitude of `0.0` means unset. The vibrator's `setupOpen` is written
+  ## once it has been set (`setupSet`, also set by a site file's value). Invalid
+  ## calibrations are omitted (`cleaned` drops them before saving). `nifFloat`
+  ## writes non-finite values it receives as `0.0`.
   var w = initNifWriter()
   w.open("settings")
   w.value("version", SettingsVersion)
@@ -830,7 +830,9 @@ proc display(r: var Reading; n: NifNode; d: var DisplaySettings) =
       of "gain": r.choice(c, GainNames, d.gain)
       of "gainDb": r.number(c, -MaxGainDb, MaxGainDb, d.gainDb)
       of "agcWindowMs": r.number(c, MinAgcWindowMs, MaxAgcWindowMs, d.agcWindowMs)
-      of "fixedClip": r.number(c, MinFixedClip, MaxFixedClip, d.fixedClip)
+      of "fixedClip":
+        r.number(c, MinFixedClip, MaxFixedClip, d.fixedClip, allowZero = true)
+        if d.fixedClip == 0: d.fixedClip = NaN
       of "normScope": r.choice(c, ScopeNames, d.normScope)
       of "normStat": r.choice(c, StatNames, d.normStat)
       of "normAround": r.flag(c, d.normAround)
@@ -1168,10 +1170,10 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Missing settings keep their
-  ## values. Explicit clears such as empty fold offsets replace them. What could
-  ## not be used is added to `problems`, one line each (past the first
-  ## `WordedProblems`, an empty line each). Raises `NifError` when `doc` is
-  ## not a settings document at all.
+  ## values. Explicit clears such as empty fold offsets or a zero Fixed amplitude
+  ## replace them. Unusable settings are added to `problems`, one line each
+  ## (past the first `WordedProblems`, an empty line each). Raises `NifError`
+  ## when `doc` is not a settings document at all.
   var r = Reading(name: name)
   result = base
   var root = -1
