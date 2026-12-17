@@ -4638,12 +4638,13 @@ proc lookAtOriginals(state: var AppState) =
   ## progress and a cancel (`originalsWork`): no open waits for them.
   template p: untyped = state.project
   if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
-  if p.doc.survey.len == 0:
+  let held = state.heldCopies # the files the database lacks are not read
+  if held.len == 0:
     p.originals.setLen 0
     return
-  p.originals = p.doc.survey.mapIt(OriginalLook(state: osLooking))
+  p.originals = held.mapIt(OriginalLook(state: osLooking))
   p.originalsJob = state.jobs.submit(JobSpec(title: "Look at the survey's original files",
-    lane: jlOriginals), originalsWork(p.dir, p.doc, state.inbox.poster))
+    lane: jlOriginals), originalsWork(p.dir, held, state.inbox.poster))
   inc p.revision
 
 proc lookAgain(state: var AppState) =
@@ -4966,15 +4967,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     receivers: p.joinSurvey.stations[prReceiver], relations: p.joinSurvey.xRelations,
     receiverRelations: p.joinSurvey.oRelations,
     splitKnown: true)
+  state.adoptHeld(news, imported)
   if imported:
-    state.adoptSurveyOriginals(news.heldFiles)
-  p.doc.survey = move news.heldFiles
-  if imported:
-    p.doc.options = news.importOptions
-    p.doc.units = news.importUnits
-    p.doc.imported = getTime()
-    p.doc.importing.setLen 0
-    state.projectChanged()
     state.log.add(if news.importWarning: sevWarning else: sevInfo, "survey", news.importSentence)
     if i >= 0: state.startAutoJoin(i, news.importSentence)
     else: state.publishHeldMapImport(news.importSentence)
@@ -6762,6 +6756,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       p.layersAfterKeep = false
       if keptInProject:
         p.doc.survey.setLen 0
+        p.unheld.setLen 0
         p.doc.importing.setLen 0
         p.doc.notes.setLen 0
         p.doc.units = JoinUnits()

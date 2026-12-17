@@ -18,10 +18,14 @@
 ## "is done." notice is said. With the question left out of `surveyBusy`, survey work does
 ## not wait for it; with the answer's file count not checked, an empty answer starts the job.
 ##
+## An older project's survey entry that its records database lacks stays in the document,
+## unchanged and unread, through a reopen's restore, an import and the save. Seen to fail:
+## with the restore's held files written over the document's listing, the reopen dropped it.
+##
 ## Quick; headless.
 
 import std/[assertions, importutils, os, sequtils, strutils]
-import viewSEG/core/[appstate, jobs, project, projectnif, state]
+import viewSEG/core/[appstate, jobs, join, project, projectnif, state]
 import viewSEG/core/app/surveystate
 import viewSEG/core/records/storeprotocol
 from viewSEG/core/flows/files import surveyBusy
@@ -87,6 +91,68 @@ proc main*() =
         doAssert st.surveyBusy, "survey work did not wait for the question"
         doAssert st.takeHeldAsk(Answer(store: st.recordsStore, request: RequestId(1_000_000)))
         doAssert not st.surveyBusy and st.jobs.active.len == 0, "an empty answer started work"
+
+  block oldListing:
+    # An older project's document names survey files its records database lacks: old.s,
+    # never imported here, and land.r. The reopen's restore (the database holds land.s) and
+    # an import keep old.s after the held files, unchanged, its original not looked at; the
+    # import of land.r lists it once; the save keeps old.s. A project whose database holds
+    # nothing keeps them through an import too; Clear survey takes them away.
+    withFixtures fx:
+      let land = currentSourcePath().parentDir.parentDir / "samples" / "land"
+      let config = fx.dir / "config"
+      let field = fx.dir / "field"
+      createDir(field)
+      let old = SurveyCopy(kind: jkSps, copy: "survey/files/old.s",
+        original: ProjectPath(path: "../field/old.s", absolute: field / "old.s"), size: 123,
+        quick: 7, full: 9)
+      let oldR = SurveyCopy(kind: jkSps, copy: "survey/files/land.r",
+        original: ProjectPath(absolute: land / "land.r"), size: 5)
+      proc imported(st: var AppState; name: string; files: int): bool =
+        st.apply Command(kind: ckJoin, joinFile: NoSession,
+          joinFiles: @[JoinFile(path: land / name, kind: jkSps)])
+        st.settle(st.project.doc.survey.len == files and not st.surveyBusy and
+          st.jobs.active.len == 0)
+      proc reopenWithOld(job: string; held: bool): AppState =
+        var st = start(config)
+        st.apply(Command(kind: ckNewProject, projectPath: job, dataFolders: @[field]))
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        if held: doAssert st.imported("land.s", 1), "land.s was not imported"
+        st.shutdown()
+        var problems: seq[string] = @[]
+        var doc = readProject(readFile(documentOf(job)), "Old", problems)
+        doAssert problems.len == 0, $problems
+        doc.survey.add @[old, oldR]
+        writeFile(documentOf(job), projectDocument(doc))
+        result = start(config)
+        result.apply(Command(kind: ckOpenProject, projectPath: job))
+        doAssert result.settle(result.inProject and not result.surveyBusy and
+          result.jobs.active.len == 0), "the reopen did not settle"
+      block held:
+        let job = fx.dir / "Old"
+        var st = reopenWithOld(job, held = true)
+        doAssert st.project.survey == srLoaded
+        doAssert st.project.doc.survey.mapIt(it.copy) ==
+          @["survey/files/land.s", old.copy, oldR.copy], "the reopen dropped the files its " &
+          "database lacks: " & $st.project.doc.survey.mapIt(it.copy)
+        doAssert st.project.originals.len == 1, "a lacking file's original was looked at"
+        doAssert st.imported("land.r", 3), "land.r was not imported once: " &
+          $st.project.doc.survey.mapIt(it.copy)
+        doAssert st.project.doc.survey[^1] == old, "the import changed the lacking file's entry"
+        st.shutdown()
+        var problems: seq[string] = @[]
+        let doc = readProject(readFile(documentOf(job)), "Old", problems)
+        doAssert doc.survey.len == 3 and doc.survey[^1] == old,
+          "the save dropped or changed the file its database lacks"
+      block empty:
+        var st = reopenWithOld(fx.dir / "OldEmpty", held = false)
+        defer: st.shutdown()
+        doAssert st.imported("land.s", 3), "the import into an empty database dropped the " &
+          "files it lacks: " & $st.project.doc.survey.mapIt(it.copy)
+        st.apply Command(kind: ckClearSurvey)
+        doAssert st.settle(st.project.doc.survey.len == 0 and not st.surveyBusy and
+          st.jobs.active.len == 0), "Clear survey left the listing"
+        doAssert st.imported("land.s", 1), "Clear survey left the lacking files to come back"
 
   withFixtures fx:
     let job = fx.dir / "Job"

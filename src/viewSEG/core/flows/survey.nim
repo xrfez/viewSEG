@@ -764,9 +764,9 @@ proc takeHeldAsk*(state: var AppState; ans: Answer): bool =
   result = state.survey.tookHeld(ans.request)
   if not result: return
   let access = state.projectSurveyAccess
-  if not access.isNone and access.store == ans.store and state.project.surveyJob == NoJob and
-      (ans.kind != akOk or ans.surveyFiles.len > 0):
-    state.submitRestore(access, layers = true)
+  if not access.isNone and access.store == ans.store and state.project.surveyJob == NoJob:
+    if ans.kind != akOk or ans.surveyFiles.len > 0: state.submitRestore(access, layers = true)
+    else: state.project.unheld = state.project.doc.survey
 
 proc reportUnread*(state: var AppState) =
   ## Completes the import report and Messages from the final copies and their map layers.
@@ -1031,6 +1031,38 @@ proc publishHeldMapImport*(state: var AppState; sentence: string) =
     if warning.len > 0: words.add warning
   state.survey.joinReports.publish(JoinReport(outcome: joMapOnly, words: words),
     replacesImport = true)
+
+func names(files: openArray[SurveyCopy]; c: SurveyCopy): bool =
+  ## Whether `files` names the original of `c` (by its path in the project, or where it was).
+  for f in files:
+    if f.original.absolute == c.original.absolute or
+        (f.original.path.len > 0 and f.original.path == c.original.path):
+      return true
+
+func heldCopies*(state: AppState): seq[SurveyCopy] =
+  ## The document's survey files the records database holds: those it lacks left out.
+  state.project.doc.survey.filterIt(not state.project.unheld.names(it))
+
+proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy])
+
+proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
+  ## The document takes the held survey files of `news`, and after an import, its options and
+  ## units. The files it named that the database lacks stay after them, unread: a reopen's
+  ## restore finds which (`unheld`); an import keeps those it did not bring in.
+  template p: untyped = state.project
+  if imported:
+    state.adoptSurveyOriginals(news.heldFiles)
+    p.unheld.keepItIf(not news.heldFiles.names(it))
+  else:
+    p.unheld = p.doc.survey.filterIt(not news.heldFiles.names(it))
+  p.doc.survey = move news.heldFiles
+  p.doc.survey.add p.unheld
+  if imported:
+    p.doc.options = news.importOptions
+    p.doc.units = news.importUnits
+    p.doc.imported = getTime()
+    p.doc.importing.setLen 0
+    state.projectChanged()
 
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy]) =
   ## Retains prior look results and marks newly read originals without opening them again.

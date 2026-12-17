@@ -457,7 +457,7 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
     news.originals.setLen 0
     to.post(ctx.id, news)
 
-proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
+proc originalsWork*(dir: string; files: seq[SurveyCopy]; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job (the lane of hashes) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
   ## and, when their time moved, every byte against the held hash, with
@@ -465,15 +465,15 @@ proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMake
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOriginals)
     {.cast(gcsafe).}:
-      for i, c in doc.survey:
+      for i, c in files:
         ctx.setPhase "looking at " & c.original.displayName
-        if not ctx.progress(i, doc.survey.len): raise newException(JobCancelledError, "cancelled")
+        if not ctx.progress(i, files.len): raise newException(JobCancelledError, "cancelled")
         if c.original.path.startsWith("survey/made/"):
           news.originals.add OriginalLook(state: osAsCopied) # made by the program: no original
         else: news.originals.add lookOriginal(c, dir, proc (done, total: int64): bool =
           if not ctx.progress(done, total): raise newException(JobCancelledError, "cancelled")
           true)
-    discard ctx.progress(doc.survey.len, doc.survey.len)
+    discard ctx.progress(files.len, files.len)
     to.post(ctx.id, news)
 
 proc unlockWork*(id: int): JobWork {.jobMaker.} =

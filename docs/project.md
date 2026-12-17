@@ -301,6 +301,10 @@ Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A 
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
 - **`survey/`** may contain legacy copies and a binary survey from an older version.
   The folder stays on disk. The current survey lives in the project's records database.
+  Survey files the document names that the records database lacks (an older version's, or
+  ones imported on another computer) stay in the document after the held ones, unchanged:
+  their originals are not looked at, a restore and an import keep them, and a save writes
+  them. Importing one of them again lists it once, as held. Clear survey removes them.
 - **`shotlogs/`** is where an earlier version kept copies of imported shot logs. This
   version neither reads nor writes it. The shot log lives in the project's database only.
   A `(shotLogs ...)` node an earlier document wrote is not read; it is kept and written
