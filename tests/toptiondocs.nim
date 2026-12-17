@@ -20,19 +20,21 @@
 ## "demultiplexed folder availability for SEG-Y".
 
 ## Files rows: with `hasFileRows` judging `entries.len`, "only hidden signature files are
-## listed" failed. Map: with the template half-widths printed by `$`, "the half-width reads
-## with the box's one decimal" failed ("12.25").
+## listed" failed. With the old seismic/signature-only check, "an SPS-only folder has a
+## selectable file row" failed. With template half-widths printed by `$`, "the half-width
+## reads with the box's one decimal" failed ("12.25").
 ##
 ## Reopen rows with no `change` or `refused` ("neither: ...") failed before they were filled.
 ##
 ## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
 ## time line label and tip from its option row" failed.
 
-import std/[assertions, importutils, options, os, sequtils, sets, strutils]
+import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-    state, traceorder, underlaystate, underlays, windowbook]
+    sigtypes, state, traceorder, underlaystate, underlays, windowbook]
 from viewSEG/core/orientation import turnOf
-import viewSEG/remote/schema
+import viewSEG/remote/[schema, tools]
+import viewSEG/view/filetable
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
@@ -368,14 +370,55 @@ proc main*() =
     var st = initAppState()
     privateAccess(AppState)
     st.files.folder = "/records"
-    st.files.entries.add FileEntry(name: "a.dat", path: "/records/a.dat", kind: fkDat)
+    proc checkRow(entry: FileEntry; shown: bool; message: string) =
+      st.files.entries = @[entry]
+      var table = FileTable()
+      let book = st.windows.files
+      table.update(st.fileList, book.filter, FileOrder(), SweepFilter(
+        hide: not st.settings.files.listSignatureFiles, controller: book.controller.get(-1'i64),
+        vibrator: book.vibrator.get(-1)))
+      doAssert (table.rows.len > 0) == shown, "Files table: " & message
+      let answer = st.stateReport(Frontend(), """{"parts":["fileList"]}""")
+      let data = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+      let rows = data["fileList"]["options"].getElems.filterIt(it["id"].getStr == "files.file")
+      doAssert rows.len == 1, "expected one files.file row"
+      doAssert rows[0]["available"].getBool == shown, message
+      doAssert rows[0]{"whyNot"}.getStr == (if shown: "" else: "No file rows"), message
+      doAssert rows[0]["explain"].getStr ==
+        "Select a file to show it, or load it if it is a survey file."
+
+    checkRow(FileEntry(name: "survey.sps", path: "/records/survey.sps", kind: fkSpsSource),
+      true, "an SPS-only folder has a selectable file row")
+    st.apply Command(kind: ckWindows, window: widFiles,
+      windowPatch: WindowPatch(filter: some("missing")))
+    checkRow(FileEntry(name: "shot.sgy", path: "/records/shot.sgy", kind: fkSegy),
+      false, "the name filter hides the only SEG-Y row")
+    st.apply Command(kind: ckWindows, window: widFiles,
+      windowPatch: WindowPatch(filter: some(""), controller: some(8'i64)))
     var set = st.settings
-    set.files.listSignatureFiles = false
-    st.apply Command(kind: ckSettings, settings: set)
-    doAssert not st.filesDocs[ord(foFile)].available, "only hidden signature files are listed"
     set.files.listSignatureFiles = true
     st.apply Command(kind: ckSettings, settings: set)
-    doAssert st.filesDocs[ord(foFile)].available, "a listed signature file is a file row"
+    var sweep = FileEntry(name: "a.dat", path: "/records/a.dat", kind: fkDat)
+    sweep.sweep.controller = 7
+    sweep.sweep.serialFrom = sfFile
+    sweep.sweep.vibrator = 2
+    checkRow(sweep, false, "the controller filter hides the only .dat row")
+    st.apply Command(kind: ckWindows, window: widFiles,
+      windowPatch: WindowPatch(controller: some(-1'i64)))
+    set.files.listSignatureFiles = false
+    st.apply Command(kind: ckSettings, settings: set)
+    checkRow(sweep, false, "only hidden signature files are listed")
+    set.files.listSignatureFiles = true
+    st.apply Command(kind: ckSettings, settings: set)
+    checkRow(sweep, true, "a listed signature file is a file row")
+    st.apply Command(kind: ckWindows, window: widFiles,
+      windowPatch: WindowPatch(vibrator: some(3)))
+    checkRow(sweep, false, "the vibrator filter hides the only .dat row")
+
+    # Individual row tooltips have no text mark. Check the argument passed to the tooltip.
+    const window = staticRead("../src/viewSEG/ui/imgui/filelist.nim")
+    doAssert "tip(e.path & \"\\n\" & sizeText(e.size) & \", modified \" & dateText(e.modified)" in
+      window, "the Files row tooltip must describe the individual file"
 
   block templateHalfWidthsReadAsTheBoxesDraw:
     var st = initAppState()

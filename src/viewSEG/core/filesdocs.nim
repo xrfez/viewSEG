@@ -4,14 +4,15 @@
 ## for the map.
 ##
 ## The window draws `filesLabel` and `filesTip`; `filesDocs` gives the same words, with
-## the value now, to the agent. Some controls have no tooltip in the window (the file row,
-## the Treat as and Trace order menus and their choices, the long part of the column sort):
-## for these the words are the agent's alone, and the window shows only its labels.
+## the value now, to the agent. The file row's generic explanation is for the agent.
+## Its tooltip describes the individual file. The Treat as and Trace order menus, their
+## choices and the long part of the column sort also have explanations for the agent.
 
 import std/[options, os]
 import editwait, filekinds, jobs, optiondocs, project, recordingkind, state, traceorder, treatas,
   windowbook
 from shortcuts import OpenFolderShortcut, OpenFolderWords
+from filefilters import hasFileRows, SweepFilter
 
 export OpenFolderWords
 
@@ -243,16 +244,10 @@ func treatChange(o: FilesOption; command: Command): string =
     result.add '.'
   result.add " Requires change. At keep the choice is remembered with the file."
 
-func hasFileRows(list: FileList; signaturesListed: bool): bool =
-  # Whether the table draws a file row: a seismic entry, or a signature entry when listed.
-  for i in 0..<list.entries.len:
-    let kind = list.entries[i].kind
-    if (if kind in SignatureFileKinds: signaturesListed else: kind.isSeismic): return true
-
 proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
   ## Options in window order. The row menu reports the chosen seismic file's choices.
   ## An overview gives the controls through the sort header. A named read includes the
-  ## row controls, row menus and footer.
+  ## row controls, row menus and footer. File row availability follows the table's filters.
   let book = st.windows.files
   template list: untyped = st.fileList
   let listed = st.settings.files.listSignatureFiles
@@ -322,7 +317,9 @@ proc filesDocs*(st: AppState; overview = false): seq[OptionDoc] =
       if list.folder.len == 0 or list.subfolders.len == 0: d.whyNot = "No subfolder rows"
     of foFile:
       d.value = list.chosen
-      if not list.hasFileRows(listed): d.whyNot = "No file rows"
+      let sweep = SweepFilter(hide: not listed, controller: book.controller.get(-1'i64),
+        vibrator: book.vibrator.get(-1))
+      if not list.hasFileRows(book.filter, sweep): d.whyNot = "No file rows"
       d.change = "command \"" & $ckShowFile & "\": path, panel. For survey files use load survey."
     of foTreat..foTime:
       d.whyNot = menuWhy

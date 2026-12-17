@@ -7,8 +7,10 @@
 ## goes while the folder is watched, is merged into the rows there are.
 
 import std/[algorithm, math, options, os, strutils, tables, times, unicode]
-import ../core/[filelist, recordingkind, sigtypes, treatas]
+import ../core/[filefilters, filelist, recordingkind, sigtypes, treatas]
 import ./recordingwords
+
+export SweepFilter, SweepFacts, sweepFacts
 
 type
   FileColumn* = enum
@@ -35,21 +37,6 @@ type
       ## saved column by the hash of its label, not by its number: the place here is free)
     fcOrder = "Order"
       ## how the traces are written: by station or time, grouped by flag or component
-
-  SweepFilter* = object
-    ## What the Files window's tick and drop-downs ask of the signature files.
-    hide*: bool             ## "Signature files" is off: they are left out of the table
-    controller*: int64 = -1 ## only this controller's; -1 for all
-    vibrator*: int = -1     ## only this vibrator's; -1 for all
-
-  SweepFacts* = object
-    ## What a row shows of a signature file: its own header's facts, and for a `.vib` the
-    ## `.dat` of its sweep's where the pair has them.
-    info*: SweepInfo
-    triggerNs*: int64
-    triggerFromPair*: bool ## `triggerNs` is the pair's `.dat`'s trigger
-    controllerFrom*: SerialFrom
-    pair*: string ## the partner's path; "" for none
 
   SweepCell* = object
     ## One cell of a signature column.
@@ -144,33 +131,6 @@ func cmpEntries(list: FileList; a, b: FileEntry; column: FileColumn): int =
   of fcThd: cmp(a.sweep.qc.thdMaxPct, b.sweep.qc.thdMaxPct)
   of fcLimits: cmp(card(a.sweep.qc.limits), card(b.sweep.qc.limits))
 
-func sweepFacts*(list: FileList; e: FileEntry): SweepFacts =
-  ## What a row shows of `e`: its own facts, and the pair's `.dat`'s for a `.vib` that has one.
-  result = SweepFacts(info: e.sweep, triggerNs: e.sweep.triggerNs,
-    controllerFrom: e.sweep.serialFrom, pair: list.pairs.getOrDefault(e.path))
-  if e.kind == fkVib and result.pair.len > 0:
-    let at = list.find(result.pair)
-    if at >= 0 and list.entries[at].kind == fkDat:
-      let d = list.entries[at].sweep
-      result.info.controller = d.controller
-      result.info.vibrator = d.vibrator
-      result.info.qc = d.qc
-      result.controllerFrom = sfPair
-      result.triggerNs = d.triggerNs
-      result.triggerFromPair = true
-
-func passes(list: FileList; e: FileEntry; f: SweepFilter): bool =
-  ## Whether the signature drop-downs and the tick let `e` through.
-  let sig = e.kind in SignatureFileKinds
-  if sig and f.hide: return false
-  if f.controller >= 0 or f.vibrator >= 0:
-    if not sig: return false
-    let w = sweepFacts(list, e)
-    if f.controller >= 0 and (w.controllerFrom == sfNone or w.info.controller != f.controller):
-      return false
-    if f.vibrator >= 0 and w.info.vibrator != f.vibrator: return false
-  true
-
 func cmpRows(list: FileList; order: FileOrder; a, b: int): int {.inline.} =
   ## The order of entries `a` and `b` in the table. The entries are in
   ## natural order of their names, so an entry's index breaks a tie by name.
@@ -182,7 +142,7 @@ proc rebuild(t: var FileTable; list: FileList) =
   ## Every row again: the entries the filter lets through, sorted.
   t.rows.setLen 0
   for i, e in list.entries:
-    if e.matches(t.words) and passes(list, e, t.sweep): t.rows.add i
+    if list.fileRowMatches(e, t.words, t.sweep): t.rows.add i
   if t.order.column != fcName or t.order.descending:
     # By address: a closure that named `list` would hold a copy of every entry.
     let entries = addr list
@@ -229,8 +189,7 @@ proc follow(t: var FileTable; list: FileList; changes: openArray[EntryChange]) =
   # The indices are now the list's: the new rows, sorted, merged in.
   var added = newSeqOfCap[int](t.touched.len)
   for i in t.touched:
-    if i notin added and list.entries[i].matches(t.words) and
-        passes(list, list.entries[i], t.sweep): added.add i
+    if i notin added and list.fileRowMatches(list.entries[i], t.words, t.sweep): added.add i
   if added.len == 0: return
   let entries = addr list
   let order = t.order
@@ -250,9 +209,6 @@ proc follow(t: var FileTable; list: FileList; changes: openArray[EntryChange]) =
       t.rows[w] = added[a]
       dec a
     dec w
-
-func nameFilterWords(filter: string): seq[string] =
-  unicode.splitWhitespace(filter.toLowerAscii)
 
 proc update*(t: var FileTable; list: FileList; filter: string; order: FileOrder;
     sweep = SweepFilter()) =
@@ -465,11 +421,11 @@ func filtersHiding*(list: FileList; nameFilter: string; sweep: SweepFilter): Hid
   var onlyVib = base
   onlyVib.vibrator = sweep.vibrator
   for e in list.entries:
-    if passes(list, e, base):
+    if sweepMatches(list, e, base):
       if nameOn and not result.name and not e.matches(words): result.name = true
-      if ctlOn and not result.controller and not passes(list, e, onlyCtl):
+      if ctlOn and not result.controller and not sweepMatches(list, e, onlyCtl):
         result.controller = true
-      if vibOn and not result.vibrator and not passes(list, e, onlyVib):
+      if vibOn and not result.vibrator and not sweepMatches(list, e, onlyVib):
         result.vibrator = true
       if (not nameOn or result.name) and (not ctlOn or result.controller) and
           (not vibOn or result.vibrator):

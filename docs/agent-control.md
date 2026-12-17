@@ -274,9 +274,11 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `explain`, current `value`, whether it is `available` (with `whyNot` if unavailable), and
   the `change` command that sets it or the reason none does (`refused`). The Follow tooltip
   says whether it is on or off, and the Open folder tooltip includes the menu shortcut.
-  The file row, the Treat as and Trace order menus with their choices, and the long part of the
-  column sort have no tooltip in the window: their `explain` is the agent's alone. `files.file`
-  is available only when the table draws a file row.
+  The file row's `explain` describes what selecting a file does. In the window, its tooltip
+  gives the individual file's path, size and modification date. The Treat as and Trace order
+  menus, their choices and the long part of the column sort have explanations for the agent.
+  `files.file` is available when the table draws at least one selectable file row after applying
+  the name filter and signature controls. Survey files count as file rows.
 - `reopenOptions` is returned only when named in `parts`. Its `options` list follows the
   Reopen with options dialog's order for a seismic, `.dat` or `.vib` file. Each row gives
   its `id`, `label`, any tooltip as `explain`, `value`, `available` with `whyNot`
