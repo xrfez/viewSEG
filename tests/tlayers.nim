@@ -179,38 +179,6 @@ const
 
 type Routine = (string, string, int)
 
-proc indentMultilineStrings(text: string): string {.compileTime.} =
-  ## Keep column-zero string content from looking like a routine boundary to parseStmt.
-  var inTriple = false
-  var tripleIndent = 0
-  for raw in text.splitLines:
-    var line = raw
-    if inTriple and line.indentation < tripleIndent:
-      line = " ".repeat(tripleIndent - line.indentation) & line
-    result.add line & "\n"
-    var i = 0
-    while i < line.len:
-      if inTriple:
-        if i + 2 < line.len and line[i..i + 2] == "\"\"\"":
-          inTriple = false
-          i += 3
-        else:
-          inc i
-      elif line[i] == '#':
-        break
-      elif i + 2 < line.len and line[i..i + 2] == "\"\"\"":
-        inTriple = true
-        tripleIndent = line.indentation
-        i += 3
-      elif line[i] == '"':
-        inc i
-        while i < line.len and line[i] != '"':
-          if line[i] == '\\': inc i
-          inc i
-        if i < line.len: inc i
-      else:
-        inc i
-
 proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
   # A line is a string line only when it starts inside a string. The line that opens a
   # string is judged by its indentation like any other line.
@@ -274,7 +242,7 @@ proc measure(stmts: NimNode; file: string; lines: seq[string]; stringLines: seq[
 proc longRoutinesIn(file, text: string): seq[Routine] {.compileTime.} =
   result = @[]
   let lines = text.splitLines
-  measure(parseStmt(indentMultilineStrings(text)), file, lines, multilineStringLines(text), result)
+  measure(parseStmt(text), file, lines, multilineStringLines(text), result)
 
 func lengthsMatch(found, listed: openArray[Routine]): bool =
   found.sorted == listed.sorted
