@@ -31,7 +31,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
     target: FilePlace; places: Table[string, FilePlace]; to: Poster): JobWork {.jobMaker.} =
   ## Reads and stages each original on a worker, publishes the import, and
   ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
-  ## survey was saved and the previous map stays visible until reopen.
+  ## survey was saved and the previous map stays visible until reopen, and still posts the
+  ## import's options, units and held files (`committed`) for the document.
   result = proc(ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnSurvey)
     var incoming: seq[int64] = @[]
@@ -161,6 +162,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
         news.importOptions = opts
         news.importUnits = units.resolved(news.survey, fileUnit)
         news.importSession = session
+        news.committed = true
       except JobCancelledError: raise
       except CatchableError as e:
         news.surveyFailure = e.msg
@@ -168,6 +170,17 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
           news.importSentence = "The survey was saved, and a map rebuild failure (" &
             e.msg.splitLines.join(" ") &
             ") keeps the previous map visible until you reopen the project."
+          # The records are committed: the document takes the import's options, units and
+          # held files, so a reopen rebuilds them as imported.
+          try:
+            let listing = access.heldListing(dir)
+            news.heldFiles = listing.files
+            news.importOptions = opts
+            news.importUnits = units.resolved(listing.heads, fileUnit)
+            news.committed = true
+          except CatchableError as listed:
+            news.importSentence.add " The project's list of survey files could not be read: " &
+              listed.msg & "."
       finally:
         if not published:
           for id in incoming:

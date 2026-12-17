@@ -587,7 +587,8 @@ reports how many points were added, updated or kept, unread and repeated records
 and the files that left the survey. A read refusal leaves the previous held survey
 in place. Jobs and Messages show the reason. If the survey is saved and the map
 rebuild fails, Messages explains that the previous map stays visible until the
-project is reopened.
+project is reopened; the project takes the import's options, units and list of files
+then, so the reopen builds the map as imported.
 
 Each file's stored coordinates are placed in the project's coordinate system when
 its layer and match geometry are built. Placement uses the system chosen for that

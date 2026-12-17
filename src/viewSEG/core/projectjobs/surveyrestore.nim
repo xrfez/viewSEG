@@ -58,6 +58,38 @@ func pointOf(p: SurveyPoint; kind: SurveyPointKind): SpsPoint =
     easting: p.easting.get(NaN), northing: p.northing.get(NaN),
     elevation: p.elevation.get(NaN), code: p.code)
 
+proc headOf(draft: SurveyFileDraft): SurveyHead =
+  ## What the held headers of `draft` say of its unit, as the import read them.
+  let fmt = if draft.format == sfP1: jkP1 else: jkSps
+  let header = if fmt == jkP1: draft.head else: headerText(draft.headers)
+  SurveyHead(file: JoinFile(path: draft.path, kind: fmt), done: true,
+    head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
+
+proc copyOf(dir: string; draft: SurveyFileDraft; copyNames: var seq[string]): SurveyCopy =
+  ## The document's entry for held file `draft`; `copyNames` keeps its name apart from the
+  ## ones before it.
+  let fmt = if draft.format == sfP1: jkP1 else: jkSps
+  let crs = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
+            else: none(SourceCrs)
+  copyNames.add copyName(draft.name, copyNames)
+  result = SurveyCopy(kind: fmt, copy: SurveyCopies & "/" & copyNames[^1],
+    original: placeOf(dir, draft.path), size: draft.size.get(0),
+    modified: timeOfNs(draft.modified.get(0)), quick: draft.quick.get(0),
+    full: draft.full.get(0), crs: crs)
+  if draft.choices.len > 0: result.choices = parseJson(draft.choices).jsonTo(SpsChoices)
+  if draft.madeFrom.len > 0: result.original.path = "survey/made/" & draft.name
+  for content in SurveyContent:
+    if ($content)[0] in draft.contents: result.onlyKinds.incl content
+
+proc heldListing*(access: RecordsAccess; dir: string): tuple[files: seq[SurveyCopy];
+    heads: seq[SurveyHead]] =
+  ## The document's entries for the held survey files, and what their headers say of their
+  ## units, without reading their records.
+  var copyNames: seq[string] = @[]
+  for held in access.surveyAnswer(Request(kind: rqHeldSurveyFiles)).surveyFiles:
+    result.files.add copyOf(dir, held.draft, copyNames)
+    result.heads.add held.draft.headOf
+
 func fileKind(draft: SurveyFileDraft): FileKind =
   case draft.contents
   of "R": result = fkSpsReceiver
@@ -96,21 +128,11 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     let modified = timeOfNs(draft.modified.get(0))
     let headers = headerText(draft.headers)
     let header = if fmt == jkP1: draft.head else: headers
-    heads.add SurveyHead(file: JoinFile(path: path, kind: fmt), done: true,
-      head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
+    heads.add draft.headOf
+    result.heldFiles.add copyOf(dir, draft, copyNames)
     var fp = target
     fp.name = draft.name
-    fp.source = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
-                else: none(SourceCrs)
-    copyNames.add copyName(draft.name, copyNames)
-    var desc = SurveyCopy(kind: fmt, copy: SurveyCopies & "/" & copyNames[^1],
-      original: placeOf(dir, path), size: draft.size.get(0), modified: modified,
-      quick: draft.quick.get(0), full: draft.full.get(0), crs: fp.source)
-    if draft.choices.len > 0: desc.choices = parseJson(draft.choices).jsonTo(SpsChoices)
-    if draft.madeFrom.len > 0: desc.original.path = "survey/made/" & draft.name
-    for content in SurveyContent:
-      if ($content)[0] in draft.contents: desc.onlyKinds.incl content
-    result.heldFiles.add move desc
+    fp.source = result.heldFiles[^1].crs
     var placing = Placing()
     var placed = false
     var builder = initSurveyFileBuilder(path, kind, draft.size.get(0), modified, naming,

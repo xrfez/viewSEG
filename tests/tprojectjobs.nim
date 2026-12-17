@@ -4,10 +4,12 @@
 ## With host-only separators in the relative lookup, the folder of the same name beside
 ## the project wins over the existing nested data folder.
 ## When a committed part failed its hash check, the import error left the old map
-## visible without telling the user that the survey had been saved.
+## visible without telling the user that the survey had been saved. Then the document kept
+## its old options, units and files: the reopen rebuilt the committed survey without the
+## import's line naming. A list of held files that cannot be read is said, not taken.
 
 import std/[json, monotimes, options, os, sequtils, strutils]
-import viewSEG/core/[filesystem, state]
+import viewSEG/core/[filesystem, join, state, surveyunit]
 from viewSEG/core/projectjobs import lookPlace
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
@@ -134,12 +136,24 @@ proc main*() =
           BEGIN UPDATE survey_part SET hash=~hash WHERE file=NEW.id; END
           """
       let serial = st.joinReport.serial
-      st.apply importSurvey
+      var named = importSurvey
+      named.joinOptions = JoinOptions(trailingDigits: true,
+        lineNames: @[LineName(name: "L7", line: 7)])
+      named.joinUnits = JoinUnits(survey: suFeet, file: suFeet)
+      st.apply named
       doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
       let failed = st.latestJob("Import the survey")
       doAssert failed.state == jsFailed and "survey part hash does not match" in failed.error
       doAssert st.project.survey == srLoaded and st.survey.findFile(survey.x) < 0
       doAssert st.survey.layers[st.survey.findFile(survey.r)].id == previous
+      # the records are committed: the document takes the import's options, units and files
+      doAssert st.project.doc.options.trailingDigits and
+        st.project.doc.options.lineNames == named.joinOptions.lineNames,
+        "the committed import's line naming was not kept"
+      doAssert st.project.doc.units.survey == suFeet and st.project.doc.units.file == suFeet
+      let listed = st.project.doc.survey.mapIt(it.original.absolute)
+      doAssert survey.s in listed and survey.r in listed and survey.x in listed,
+        "the committed files are not the document's: " & $listed
       let messages = st.log.toSeq.filterIt(failed.error in it.text)
       doAssert messages.len == 1, $messages
       let message = messages[0].text
@@ -165,6 +179,36 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
       doAssert st.survey.findFile(survey.x) >= 0, "reopen did not show the committed X"
+      doAssert st.project.doc.options.lineNames == named.joinOptions.lineNames
+      discard st.shutdown()
+
+    block unlistedAfterCommit:
+      # The rebuild fails because the held files cannot be listed: the document keeps what
+      # it had, and the message says the list could not be read.
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "unlisted-config")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Unlisted")
+      doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+      st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      block:
+        let db = open(st.recordsFile, RecordsAppId, Migrations)
+        db.exec """
+          CREATE TRIGGER break_listing AFTER UPDATE OF state ON survey_file
+          WHEN NEW.state=1 AND NEW.name='survey.x'
+          BEGIN UPDATE survey_file SET kind='unknown' WHERE id=NEW.id; END
+          """
+      let serial = st.joinReport.serial
+      var named = importSurvey
+      named.joinOptions = JoinOptions(trailingDigits: true)
+      st.apply named
+      doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+      doAssert st.latestJob("Import the survey").state == jsFailed
+      doAssert st.log.toSeq.anyIt("The survey was saved" in it.text and
+        "The project's list of survey files could not be read" in it.text),
+        st.log.toSeq.mapIt(it.text).join("\n")
+      doAssert not st.project.doc.options.trailingDigits and st.project.doc.survey.len == 1,
+        "an unread list was taken as the committed import's"
       discard st.shutdown()
 
 when isMainModule:

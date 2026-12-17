@@ -4952,6 +4952,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
         state.dropChosenOnCopy(path)
       state.survey.joinReports.publish(JoinReport(outcome: joFailed, words: @[words]),
         replacesImport = true)
+      if news.committed: state.adoptHeld(news, imported = true)
     state.drainProjectMoves()
     return
   state.replaceHeldLayers(news.heldLayers)

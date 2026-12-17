@@ -328,32 +328,35 @@ type
     of pnSurvey:
       heldLayers*: seq[SurveyLayer]      ## Map layers of the held files, in import order.
       heldFiles*: seq[SurveyCopy]        ## Descriptions of the held originals.
-      importOptions*: JoinOptions        ## Options from the successful import.
-      importUnits*: JoinUnits            ## Units from the successful import.
-      importSentence*: string            ## Import summary or a warning that the saved map needs reopening.
-      importWarning*: bool               ## The import reported conflicting positions.
-      importSession*: SessionId          ## File selected for matching at import.
-      missingDatum*: seq[string]         ## Originals waiting for a coordinate system.
-      refusedCrsPaths*: seq[string]      ## Originals sharing the choice that was refused.
-      geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
+      importOptions*: JoinOptions        ## Options from the import whose records were committed.
+      importUnits*: JoinUnits            ## Units from the import whose records were committed.
+      committed*: bool
+        ## The import's records were committed, its map rebuilt or not: the document takes
+        ## its options, units and held files (`heldFiles`) even when `surveyFailure` is set.
+      importSentence*: string ## Import summary or a warning that the saved map needs reopening.
+      importWarning*: bool ## The import reported conflicting positions.
+      importSession*: SessionId ## File selected for matching at import.
+      missingDatum*: seq[string] ## Originals waiting for a coordinate system.
+      refusedCrsPaths*: seq[string] ## Originals sharing the choice that was refused.
+      geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
       survey*: JoinSurvey
-      preplot*: ref SurveyPreplot        ## Placed stations from an import or update, nil for a map restore.
-      xIdentity*: string                 ## Identity of the retained X files.
-      layers*: int                       ## the layers posted before it
-      surveyGrids*: Option[SurveyGrids]  ## missing grids when the map layers were rebuilt
+      preplot*: ref SurveyPreplot ## Placed stations from an import or update, nil for a map restore.
+      xIdentity*: string ## Identity of the retained X files.
+      layers*: int ## the layers posted before it
+      surveyGrids*: Option[SurveyGrids] ## missing grids when the map layers were rebuilt
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
-      restoreMs*: float64                ## how long the restore took
+      restoreMs*: float64 ## how long the restore took
       surveyFailure*: string
     of pnKept:
-      mapOnly*: bool                     ## restore the map without collecting database rows
+      mapOnly*: bool ## restore the map without collecting database rows
       copies*: seq[SurveyCopy]
-      stationCopies*: seq[string]        ## the copies supplied or changed, empty for a full fill
+      stationCopies*: seq[string] ## the copies supplied or changed, empty for a full fill
       store*: StoreInfo
-      keptGrids*: Option[SurveyGrids]    ## the import's grid list, published on success
+      keptGrids*: Option[SurveyGrids] ## the import's grid list, published on success
       keptFailure*: string
-      updated*: bool                     ## the copies were updated from their originals
-      refused*: seq[string]              ## copies no longer in the document that were not removed, and why
+      updated*: bool ## the copies were updated from their originals
+      refused*: seq[string] ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]
     of pnLooked, pnOriginals:
