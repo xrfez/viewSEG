@@ -90,11 +90,16 @@
 ## reach the gather; with the gather's bindings not dropped at its close, 2 gathers were bound,
 ## not 1; with no refusal of an import on a gather, "an edit is refused: import edits".
 
-import std/[atomics, locks, math, os, sequtils, sets, strutils]
+## Waiting for a loose file missed the ordered restore. Dropping the held listing
+## on a damaged part lost the gather's warning.
+
+import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import viewSEG/core/[components, cutfile, edits, filesystem, jobs, receivergather, session, state,
   stationmoves, tracerules]
-import utils/[fixtures, waiting]
+import viewSEG/core/records/schema
+import viewSEG/core/store/db
+import utils/[fixtures, steps, waiting]
 
 const
   Samples = 16
@@ -113,15 +118,6 @@ proc holdOpen(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   {.cast(gcsafe).}:
     if op in {foOpen, foMapped} and path.endsWith("b-shot2.sgy") and
         getThreadId() != mainThread:
-      reached.store(true)
-      var waited = 0
-      while not gate.isOpen and waited < 60_000:
-        sleep 1
-        inc waited
-
-proc holdSurvey(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  {.cast(gcsafe).}:
-    if op == foOpen and path.endsWith("survey.bin") and getThreadId() != mainThread:
       reached.store(true)
       var waited = 0
       while not gate.isOpen and waited < 60_000:
@@ -1157,18 +1153,17 @@ proc main*() =
       st.flushFiles()
       st.shutdown()
       var re = initAppState()
-      re.rememberFilesIn(fx.dir / "config3")
-      gate.close()
-      reached.store(false)
-      setFsHook(holdSurvey)
+      re.rememberFilesIn(fx.dir / "config")
+      const phase = "making the survey kept in the project"
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(phase)
       re.apply Command(kind: ckOpenProject, projectPath: fx.dir / "Job 1")
-      doAssert re.settle(reached.load), "the survey load did not start"
-      doAssert re.settle(re.jobs.active.anyIt(it.spec.title == "Load the project's survey"))
-      let load = re.jobs.active.filterIt(it.spec.title == "Load the project's survey")[0].id
+      doAssert re.settle(inStep(phase).len == 1), "the survey load did not start"
+      let load = inStep(phase)[0]
       re.apply Command(kind: ckCancelJob, job: load)
       let ordered = not re.jobs.info(load).get.cancelRequested
-      gate.open()
-      setFsHook(nil)
+      releaseStep(phase)
       doAssert ordered, "Jobs cancelled an ordered survey restore"
       doAssert re.settle(re.project.survey == srLoaded and re.jobs.info(load).get.state == jsDone),
         "the ordered survey restore did not finish"
@@ -1180,14 +1175,15 @@ proc main*() =
       doAssert re.sayings("still loading") == 0
       re.shutdown()
 
+    var database = ""
     block surveyUpdating:
       # "Update survey" with the survey loaded: the gather is refused with its own sentence
-      sleep 20 # a later modification time than the copy's
+      sleep 20 # a later modification time than the one stored at import
       let original = open(sps.s, fmAppend)
       original.write "\n"
       original.close()
       var up = initAppState()
-      up.rememberFilesIn(fx.dir / "config4")
+      up.rememberFilesIn(fx.dir / "config")
       up.apply Command(kind: ckOpenProject, projectPath: fx.dir / "Job 1")
       doAssert up.settle(up.inProject and up.project.survey == srLoaded and up.project.offer),
         "the project did not open with a changed original"
@@ -1200,14 +1196,16 @@ proc main*() =
       doAssert up.sayings("still loading") == 0
       doAssert up.settle(up.jobs.active.len == 0 and up.project.survey in {srLoaded, srFailed})
       up.flushFiles()
+      database = up.recordsFile
       up.shutdown()
 
     block surveyFailed:
       # a survey that failed to load is not loaded: the gather runs and says so
-      # (survey.bin and the project's copies of the survey files are gone: it cannot be made)
-      removeDir(fx.dir / "Job 1" / "survey")
+      block:
+        let db = open(database, RecordsAppId, Migrations)
+        db.exec "UPDATE survey_part SET hash = ~hash"
       var bad = initAppState()
-      bad.rememberFilesIn(fx.dir / "config5")
+      bad.rememberFilesIn(fx.dir / "config")
       bad.apply Command(kind: ckOpenProject, projectPath: fx.dir / "Job 1")
       doAssert bad.settle(bad.inProject and bad.project.survey == srFailed),
         "the survey did not fail: " & $bad.project.survey

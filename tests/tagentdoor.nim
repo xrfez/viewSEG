@@ -33,12 +33,21 @@
 ## look-up in a build without the library. With shutdown after the assertions, that
 ## failure left the project lock open during fixture cleanup on Windows.
 
-import std/[json, options, os, strutils, times]
+## Reading a binary survey file missed the rows retained after a refused clear.
+
+import std/[assertions, json, options, os, strutils, times]
 import viewSEG/core/[agentlevels, coords, nif, project, projectnif, references]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/shotlog import crSequence
-import utils/[fixtures, waiting]
+import viewSEG/core/records/surveyparts
+import viewSEG/core/store/db
+import utils/[fixtures, records, waiting]
+
+proc heldFiles(st: AppState): seq[HeldSurveyFile] =
+  var files: seq[HeldSurveyFile] = @[]
+  readDb(st.recordsFile, proc (db: Database) = files = db.heldSurveyFiles())
+  result = files
 
 proc appIn(dir: string): AppState =
   createDir(dir)
@@ -194,14 +203,18 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(st.project.surveyHeld and not st.importing), "the survey was not kept"
+      let before = st.heldFiles()
+      doAssert before.len == 4
       st.agentLevel = alChange
       st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs keep"])
       doAssert st.project.surveyHeld, "a refused clear dropped the survey"
       doAssert st.settle(not st.surveyBusy), "survey work did not finish"
+      doAssert st.heldFiles() == before, "a refused clear changed the held files"
       st.agentLevel = alKeep
       let (applied, answer) = st.give(fe, %*{"kind": "clear survey"})
       doAssert applied, answer
       doAssert not st.project.surveyHeld, "a keep-level clear left the survey: " & answer
+      doAssert st.settle(not st.surveyBusy) and st.heldFiles().len == 0
       st.shutdown()
 
   block ignoredKeepWritesNothing:
@@ -221,12 +234,10 @@ proc main*() =
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(st.project.surveyHeld and not st.importing), "the survey was not kept"
       st.flushFiles()
-      let stray = job / "survey" / "files" / "stray.sps"
-      copyFile(survey.s, stray)
-      let store = job / SurveyStoreName
+      let files = st.heldFiles()
+      doAssert files.len == 4
       let nif = job / ProjectFileName
-      let held = (readFile(store), getLastModificationTime(store), readFile(nif),
-        getLastModificationTime(nif))
+      let held = (readFile(nif), getLastModificationTime(nif))
       st.agentLevel = alKeep
       let asks = [
         %*{"kind": "project folder", "folderAction": "add", "folderPath": ""},
@@ -237,10 +248,8 @@ proc main*() =
         let (applied, text) = st.give(fe, ask)
         doAssert applied, $ask & ": " & text
         st.flushFiles()
-        doAssert fileExists(stray), $ask & " deleted the unused survey copy"
-        doAssert readFile(store) == held[0] and getLastModificationTime(store) == held[1],
-          $ask & " rewrote the survey store"
-        doAssert readFile(nif) == held[2] and getLastModificationTime(nif) == held[3],
+        doAssert st.heldFiles() == files, $ask & " rewrote the held survey"
+        doAssert (readFile(nif), getLastModificationTime(nif)) == held,
           $ask & " rewrote the project file"
       st.shutdown()
 

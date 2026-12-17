@@ -51,6 +51,8 @@
 ## With the holds removed, pausing before cancellation filled the sink. Pausing before the last
 ## poll in `follow` let both recounts become ready before the computing and updating checks.
 
+## Relying on the map to populate a new project left its database empty.
+
 import std/[algorithm, atomics, locks, math, os, sequtils, strutils, tables]
 import parseSEG
 import processSEG/adapters
@@ -365,11 +367,13 @@ proc main*() =
       # in a project whose survey is the map's, nothing is said; another survey loaded on the
       # map places the traces and the totals say so
       var p = initAppState()
+      p.rememberFilesIn(fx.dir / "fold-config")
+      p.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job")
+      doAssert p.settle(p.inProject and p.projectOpening.len == 0)
+      doAssert not p.project.surveyHeld
       p.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
         JoinFile(path: Land & ".s", kind: jkSps), JoinFile(path: Land & ".r", kind: jkSps),
         JoinFile(path: Land & ".x", kind: jkSps)])
-      doAssert p.settle(not p.importing and p.survey.layers.len > 0)
-      p.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job", useSurvey: true)
       doAssert p.settle(p.inProject and p.project.survey == srLoaded and
         p.jobs.active.len == 0), "the project did not keep the survey"
       doAssert p.folder(dir)

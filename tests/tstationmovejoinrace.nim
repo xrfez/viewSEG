@@ -7,6 +7,8 @@
 ## Seen to fail: with `queueOpenMoves` not counting a join at its applying step as work to do,
 ## "LOST: keys moved with no move in the list".
 
+## Without a records home the project import never completed.
+
 import std/[os, options]
 import parseSEG
 import viewSEG/core/[state, stationmoves]
@@ -23,6 +25,7 @@ proc forgetRace() =
     let job = fx.dir / "Job"
     let survey = fx.surveySps()
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])

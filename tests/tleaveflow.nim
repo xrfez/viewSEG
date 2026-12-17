@@ -3,7 +3,7 @@
 ## about; Stay changes nothing and the work goes on; going on carries the change
 ## out once, survey work waited for. With nothing writing there is no question.
 ## The work is an Output batch's job that runs until it is cancelled, then a
-## real survey import held in its copy; the jobs that Clear survey, Backup,
+## real survey import held at its database write; the jobs that Clear survey, Backup,
 ## Import database and Generate a reference start are marked as ordered writing.
 ##
 ## Seen to fail, one at a time: without the check in the close arm, "Close was
@@ -11,7 +11,7 @@
 ## about"; with `ckNewProject` or the drop passing no `leaving`, "New was not
 ## asked about" and "the drop was not asked about"; with `answer` not setting
 ## `stopsWork`, "going on did not leave"; with `userWrite` off the keep job,
-## "the import is not named".
+## "the import is not named". Waiting for a copy missed the database write.
 ##
 ## A shot-log import's merge is that writing work, named as the import of the
 ## log, so Quit (the list Close, Open and New ask from) asks while it runs; the
@@ -20,7 +20,7 @@
 ## ask about the import: @[]".
 
 import std/[options, os, sequtils, strutils]
-import viewSEG/core/[jobs, join, outputbatch, references, state, surveystore]
+import viewSEG/core/[jobs, join, outputbatch, references, state]
 import viewSEG/core/app/shotimport
 import utils/[fixtures, steps, waiting]
 
@@ -119,22 +119,22 @@ proc main*() =
       # (the quit cancels the batch: D362)
 
     block a_survey_import:
-      let copying = "copying survey.r into the project"
+      const storing = "Storing the survey"
       var st = start(config, fx.dir / "Import", @[field])
-      holdStep(copying)
+      holdStep(storing)
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
         JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
         JoinFile(path: survey.x, kind: jkSps)])
-      doAssert st.settled(inStep(copying).len == 1), "the copy did not begin"
-      doAssert "Keep the survey in the project" in st.writingWork,
+      doAssert st.settled(inStep(storing).len == 1), "the database write did not begin"
+      doAssert "Import the survey" in st.writingWork,
         "the import is not named: " & $st.writingWork
       st.apply Command(kind: ckCloseProject)
       doAssert st.leaveAsking, "Close during an import was not asked about"
       st.answerLeave(goOn = true)
       discard st.drainInbox()
       let waited = not st.relaunchWanted and not st.leaveAsking
-      releaseStep(copying)
-      doAssert waited, "going on overtook the survey copy"
+      releaseStep(storing)
+      doAssert waited, "going on overtook the survey write"
       doAssert st.settled(st.relaunchWanted), "the change did not follow the survey work"
       doAssert not st.leaveAsking, "asked a second time"
       discard st.shutdown()
@@ -146,7 +146,6 @@ proc main*() =
         JoinFile(path: survey.x, kind: jkSps)])
       doAssert st.settled(st.project.survey == srLoaded and st.jobs.active.len == 0)
       st.apply Command(kind: ckClearSurvey)
-      doAssert st.writes("Remove the survey from the project"), "Clear survey"
       doAssert st.writes("Clear survey tables"), "Clear survey's tables"
       doAssert st.settled(st.jobs.active.len == 0)
       st.apply Command(kind: ckBackupDatabase)

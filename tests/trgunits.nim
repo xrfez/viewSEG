@@ -13,6 +13,8 @@
 ## Seen to fail: with no conversion, the velocity is 3.3 times too high ("the velocity is not
 ## the metres one"); with the unnamed file taken as it is, "the unnamed file got a pick".
 
+## Without a records home the project import never completed.
+
 import std/[json, math, os, strutils]
 import parseSEG
 import processSEG/synth
@@ -67,6 +69,7 @@ proc main*() =
     xFile(xps)
     let sps = fx.mapSps
     var st = initAppState()
+    st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "shot00.sgy")
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Units", dataFolders: @[dir])
@@ -76,8 +79,7 @@ proc main*() =
       JoinFile(path: sps.r, kind: jkSps), JoinFile(path: xps, kind: jkSps)],
       joinUnits: JoinUnits(survey: suMetres, file: suMetres))
     doAssert st.settle(st.joinReport.serial > before and not st.importing)
-    # (the O file made from the X records is kept as one more survey file: a gather asked for
-    # while that copy runs is refused, so wait for it)
+    # The database also holds the O file generated from the X records.
     doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
       st.project.doc.survey.len == 3 and not st.oFileRunning and st.jobs.active.len == 0)
     st.apply Command(kind: ckBrowse, paths: @[dir])

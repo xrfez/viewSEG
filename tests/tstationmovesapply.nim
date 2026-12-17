@@ -18,10 +18,15 @@
 ## new receiver position alone, that position was already written while the
 ## apply job had not posted, so `keysRevision` was still the previous one.
 
-import std/[math, options, os]
+## With a listing alone counted as a survey, the saved move to 7000 never ran.
+
+import std/[assertions, math, options, os]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[state, stationmoves]
+from viewSEG/core/flows/files import surveyBusy
+import viewSEG/core/records/[jobqueries, schema]
+import viewSEG/core/store/db
 import utils/[fixtures, steps, waiting]
 
 func near(a, b: float64; tol = 1e-4): bool =
@@ -195,7 +200,7 @@ proc main*() =
       doAssert shown, "the trace table kept the receiver X from before the move"
       st.shutdown()
 
-  proc made(fx: Fixtures): (string, string) =
+  proc made(fx: Fixtures): (string, string, string) =
     ## A closed project whose survey is kept, and the stations-only file it
     ## was joined to. Receiver line 101, point 101 is moved to X 7000.
     let field = fx.dir / "field"
@@ -216,8 +221,7 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing and
       st.project.survey == srLoaded and st.project.surveyHeld),
       "the survey was not kept: " & $st.project.survey & " " & st.project.surveyNote
-    # (the O file made from the X records is kept as one more survey file: the project is
-    # closed once that copy has ended, or the next open would find it half made)
+    # Wait for the generated O file too.
     doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
       st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.survey.len
     var moves = StationMoves()
@@ -225,37 +229,39 @@ proc main*() =
     st.setStationMoves(moves, coWindow)
     doAssert st.settle(near(st.keysOf(13).rcvX, 7000)), "the move was not applied"
     st.flushFiles()
+    let database = st.recordsFile
     st.shutdown()
-    (job, record)
+    result = (job, record, database)
 
   block movesWhenSurveyMissing:
-    # The survey cannot be restored (its store and its copies are gone). A file
-    # opened after that still takes the moves.
+    # Only the survey is missing. The same database still holds the station move.
     withFixtures fx:
-      let (job, record) = made(fx)
-      removeFile(job.partOf(SurveyStoreName))
-      removeDir(job / "survey")
+      let (job, record, database) = made(fx)
+      block:
+        let db = open(database, RecordsAppId, Migrations)
+        db.clearSurveyRows()
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.survey == srFailed),
-        "the missing survey did not fail: " & $st.project.survey & " " & st.project.surveyNote
+      doAssert st.settle(st.inProject and st.stationMoves.len == 1 and not st.surveyBusy),
+        "the saved move did not come back"
+      doAssert st.project.survey == srNone and st.project.doc.unheld.len == 4
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
-      doAssert st.settle(st.sessions.len == 1 and near(st.keysOf(13).rcvX, 7000)),
-        "a file opened after the survey failed kept the header position"
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.jobs.active.len == 0)
+      doAssert near(st.keysOf(13).rcvX, 7000),
+        "expected saved X 7000, got " & $st.keysOf(13).rcvX
       var again = StationMoves()
       again.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7100, OriginY)
       st.setStationMoves(again, coWindow)
       doAssert st.settle(near(st.keysOf(13).rcvX, 7100)),
-        "a move set after the survey failed was not applied"
+        "a move set without a held survey was not applied"
       st.shutdown()
 
   block movesWhenRestoreFails:
-    # The file is queued for the join while the restore runs. The store is
-    # then damaged and the copies are gone, so the restore fails and is not
-    # rebuilt. The queued file still takes the moves.
+    # The file waits for a join. A damaged held part makes that restore fail.
     withFixtures fx:
-      let (job, record) = made(fx)
+      let (job, record, database) = made(fx)
       const phase = "making the survey kept in the project"
       installSteps()
       defer: setJobHook(nil)
@@ -267,15 +273,15 @@ proc main*() =
         inStep(phase).len > 0), "the restore did not wait"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut), "not shown"
-      let bin = job.partOf(SurveyStoreName)
-      var bytes = readFile(bin)
-      for i in 0 ..< min(64, bytes.len): bytes[i] = '\0'
-      writeFile(bin, bytes)
-      removeDir(job / "survey")
+      doAssert st.keysOf(13).rcvX == 0, "the move overtook the restore"
+      block:
+        let db = open(database, RecordsAppId, Migrations)
+        db.exec "UPDATE survey_part SET hash = ~hash"
       releaseStep(phase)
       doAssert st.settle(st.project.survey == srFailed and near(st.keysOf(13).rcvX, 7000)),
         "a file queued for the join kept the header position: " & $st.project.survey & " " &
         st.project.surveyNote & " rcvX " & $st.keysOf(13).rcvX
+      doAssert st.project.surveyHeld, "a failed match lost the held files"
       st.shutdown()
 
 when isMainModule:

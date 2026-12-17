@@ -3,25 +3,20 @@
 ## imported in one import is kept whole, counted apart (`StoreInfo.relations` for X,
 ## `receiverRelations` for O), reloaded with both domains and the same (source station,
 ## receiver station) pairs; an O file added by a second import leaves the X records
-## alone; and a reload takes the domain of a file's X records from what the store kept,
-## not from the name of the copy.
+## alone. The stored part decides the domain even when the extension suggests the other.
 ##
-## Seen to fail: with a multi-kind import dropping omitted SPS files, the X copy was
-## dropped; with the split flag always true, an old document's `relations` was shown as
-## X records; with `writeStore` counting every record as X, `receiverRelations` was 0
-## ("both domains are counted apart"); with `receiverRelations` not written to the document,
-## the reopened project said 0 O records; with the reload using `relationDomainOf(f.copy)`
-## instead of `f.domain`, a store whose first X file was kept as receiver-domain came back
-## with its X records in the source domain ("the stored domain is used"); with the second
-## import dropping the X files from what it kept, the X count was 0.
+## Seen to fail with a missing X file on the second import, with both domains counted
+## as X, and with the counts read from the project document after a save.
 ##
 ## Headless.
 
-import std/[os, sequtils, strutils, algorithm]
+import std/[algorithm, assertions, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[jobs, join, project, projectnif, surveystore]
+import viewSEG/core/[join, project, projectnif]
+import viewSEG/core/records/schema
+import viewSEG/core/store/db
 import viewSEG/core/state {.all.}
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -43,11 +38,9 @@ proc pairs(g: SurveyGeometry; d: RelationDomain): seq[string] =
         $r.receiver.line & ":" & $r.receiver.point & ":" & $r.receiver.index
   result.sort
 
-proc onSurveyLoaded(st: var AppState; why: string; fewer = 0) =
-  ## `fewer`: files of the project that share a kind of record with a later one, which
-  ## is the one loaded.
+proc onSurveyLoaded(st: var AppState; why: string) =
   doAssert st.settle(st.inProject and st.project.survey == srLoaded and
-    st.surveyLayers == st.project.doc.survey.len - fewer), why & ": " & $st.project.survey &
+    st.surveyLayers == st.project.doc.survey.len), why & ": " & $st.project.survey &
     " " & st.project.surveyNote & " " & $st.surveyLayers
 
 proc counts(st: AppState): tuple[x, o: int; xPairs, oPairs: seq[string]] =
@@ -61,11 +54,17 @@ proc counts(st: AppState): tuple[x, o: int; xPairs, oPairs: seq[string]] =
   result.xPairs.sort
   result.oPairs.sort
 
-proc runJob(work: JobWork) =
-  let jobs = initJobs()
-  let id = jobs.submit(JobSpec(title: "t", lane: jlBackground), work)
-  doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
-  doAssert jobs.info(id).get.state == jsDone, $jobs.info(id)
+proc heldRelations(path: string): array[RelationDomain, int] =
+  var counts: array[RelationDomain, int]
+  readDb(path, proc (db: Database) =
+    let rows = db.prepare("""
+      SELECT p.kind,sum(p.records) FROM survey_part p JOIN survey_file f ON p.file=f.id
+      WHERE f.state=1 AND p.kind IN ('x','o') GROUP BY p.kind
+      """)
+    while rows.step():
+      let domain = if rows.columnText(0) == "x": rdSource else: rdReceiver
+      counts[domain] = int(rows.columnInt(1)))
+  result = counts
 
 proc main*() =
   withFixtures fx:
@@ -99,6 +98,7 @@ proc main*() =
     let config = fx.dir / "config"
     let job = fx.dir / "Both"
 
+    var database = ""
     block oneImport:
       var st = start(config)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
@@ -112,6 +112,7 @@ proc main*() =
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       st.onSurveyLoaded "the survey was not kept"
       doAssert st.settle(st.project.surveyHeld)
+      database = st.recordsFile
       let info = st.project.doc.store
       doAssert info.relations == wantX and info.receiverRelations == wantO,
         "both domains are counted apart: " & $info
@@ -120,7 +121,8 @@ proc main*() =
       doAssert c.xPairs == xPairs and c.oPairs == oPairs
       st.flushFiles()
       st.shutdown()
-    doAssert "(receiverRelations " & $wantO & ")" in readFile(job / "project.nif")
+    doAssert heldRelations(database) == [wantX, wantO], "wrong held counts"
+    doAssert "(store " notin readFile(documentOf(job)), "saved stale counts"
 
     block reopened:
       var st = start(config)
@@ -147,54 +149,24 @@ proc main*() =
       var problems: seq[string] = @[]
       let doc = readProject(old, "project.nif", problems)
       doAssert doc.store.relations == 27 and not doc.store.splitKnown, $doc.store
-      let now = readProject(readFile(job / "project.nif"), "project.nif", problems)
-      doAssert now.store.splitKnown and now.store.receiverRelations == wantO, $now.store
 
     block storedDomain:
-      # the store keeps the domain of each file's X records; one kept as receiver-domain is
-      # reloaded so, whatever the copy is called
-      let path = job / "survey" / "survey.bin"
-      proc domains(): seq[RelationDomain] =
-        var got: seq[RelationDomain]
-        let gp = addr got
-        proc onFile(f: StoredFile) = gp[].add f.domain
-        runJob(proc (ctx: JobContext) {.gcsafe.} =
-          {.cast(gcsafe).}: readStore(path, ctx, StoreReader(onFile: onFile)))
-        got
-      doAssert domains() == @[rdSource, rdSource, rdSource, rdReceiver], $domains()
-      # the domain byte of `survey.x`: after its two strings and the three kind bytes
-      var bytes = readFile(path)
-      var at = 16 + 4
-      var patched = false
-      while at + 13 <= bytes.len:
-        let kind = ord(bytes[at])
-        var size = 0'i64
-        copyMem(addr size, addr bytes[at + 5], 8)
-        if kind == 1:
-          var n, m = 0'u32
-          copyMem(addr n, addr bytes[at + 13], 4)
-          copyMem(addr m, addr bytes[at + 13 + 4 + int(n)], 4)
-          if bytes[at + 13 + 4 ..< at + 13 + 4 + int(n)].endsWith("survey.x"):
-            bytes[at + 13 + 4 + int(n) + 4 + int(m) + 3] = char(ord(rdReceiver))
-            patched = true
-        at += 13 + int(size)
-        if kind == 255: break
-      doAssert patched
-      writeFile(path, bytes)
-      runJob(proc (ctx: JobContext) {.gcsafe.} =
-        {.cast(gcsafe).}:
-          let h = storeHash(path, ctx)
-          var tail = newString(8)
-          copyMem(addr tail[0], unsafeAddr h, 8)
-          bytes.setLen(bytes.len - 8)
-          writeFile(path, bytes & tail))
-      doAssert domains() == @[rdSource, rdSource, rdReceiver, rdReceiver], $domains()
+      # Give both held relation files misleading names without changing their parts.
+      block:
+        let db = open(database, RecordsAppId, Migrations)
+        db.exec """
+          UPDATE survey_file SET name='source.ops',path=path||'.ops'
+            WHERE state=1 AND contents='X';
+          UPDATE survey_file SET name='receiver.x',path=path||'.x'
+            WHERE state=1 AND contents='O'
+          """
       var st = start(config)
-      st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
-      # survey.x is O records now, as the .ops file is: one O file is loaded, the later
-      st.onSurveyLoaded "the project's survey did not come back", fewer = 1
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      st.onSurveyLoaded "the project's survey did not come back"
       let c = st.counts
-      doAssert c.x == 0 and c.o == wantO, "the stored domain is used: " & $(c.x, c.o)
+      doAssert st.project.doc.survey.anyIt(it.original.absolute.endsWith(".x.ops")) and
+        st.project.doc.survey.anyIt(it.original.absolute.endsWith(".ops.x"))
+      doAssert c.xPairs == xPairs and c.oPairs == oPairs, "the stored domain was lost"
       st.shutdown()
 
     block secondImport:
@@ -260,11 +232,11 @@ proc main*() =
           not st.surveyBusy)
       importFiles([survey.s, survey.r, survey.x])
       let xCount = st.project.doc.store.relations
-      let copies = st.project.doc.survey.filterIt(it.original == placeOf(st.project.dir, survey.x))
-      doAssert xCount > 0 and copies.len == 1
+      doAssert xCount > 0
       importFiles([survey.s, survey.r, ops])
-      doAssert st.project.doc.survey.anyIt(it.copy == copies[0].copy), "the X copy was dropped"
-      doAssert fileExists(st.project.dir / copies[0].copy), "the X copy was deleted"
+      doAssert st.project.doc.survey.anyIt(it.original == placeOf(st.project.dir, survey.x)),
+        "the X file was dropped"
+      doAssert heldRelations(st.recordsFile)[rdSource] == xCount, "the X records were deleted"
       doAssert st.project.doc.store.relations == xCount and
         st.project.doc.store.receiverRelations == o.relations.len, $st.project.doc.store
       st.shutdown()
