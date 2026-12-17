@@ -172,13 +172,16 @@ Fault: stack overflow, access violation writing address 0x000000F29AC00980 in th
 Every thread keeps 32 KiB at the end of its stack for the handlers of its own
 overflow (Windows' `SetThreadStackGuarantee`): the overflow is raised while
 that much is left, so Windows has room to copy the registers and the line's
-handlers have room to run. Without it a thread whose frames are small ran out
-before any handler: under wine the main thread hung and a worker ended with no
-line. The main thread takes it when the line is armed at start, every later
-thread through a thread callback that Windows calls on each new thread before
-it runs (MinGW-w64's start-up code, which both the release build and the test
-builds use). It works through the guard page, so a stack with none left gains
-nothing from it.
+handlers have room to run. Without it they have only what the last frame left,
+and a thread whose frames are small can run out before any handler runs. Wine
+(8.0) does not keep it: it raises the overflow within two pages of the end,
+and an overflow through frames of 4 KiB leaves no line there (the main thread
+hangs, a worker ends). The main thread takes it when the line is armed at
+start, every later thread through a thread callback that Windows calls on each
+new thread before it runs (MinGW-w64's start-up code, which both the release
+build and the test builds use). It works through the guard page, so a stack with none left gains
+nothing from it. `tests/tcrashfile.nim` overflows the stack 20 times on each
+thread through frames of 16 KiB (wine and Windows) and of 4 KiB (Windows only).
 
 A `SIGSEGV`, `SIGILL` or `SIGFPE` that a C library raises itself (`raise`) on a
 worker thread leaves no line: the C runtime keeps those signals' handlers per

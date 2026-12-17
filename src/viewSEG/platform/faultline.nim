@@ -34,8 +34,8 @@
 ## Each thread keeps `OverflowReserve` bytes at the end of its stack for the
 ## handlers of its own overflow (`SetThreadStackGuarantee`): Windows raises
 ## the overflow while that much is left, and copies the registers there and
-## runs the handlers on it. Without it only what the last frame left was there,
-## and a dispatch that did not fit ended the process with no handler run. The
+## runs the handlers on it. Without it only what the last frame left is there,
+## and a dispatch that does not fit ends the process with no handler run. The
 ## main thread is given it by `armFaultLine`, every thread started after that
 ## by a thread callback the C runtime has Windows call on each new thread
 ## before it runs (MinGW-w64's start-up code; not built for MSVC). The reserve

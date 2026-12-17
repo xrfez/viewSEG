@@ -61,7 +61,13 @@
 ## Without the stack faultline has each thread keep for the handlers of its
 ## overflow (`SetThreadStackGuarantee`), the main thread kept none once armed
 ## ("reserve child failed 12"), and without the thread callback a worker kept
-## none ("reserve child failed 13").
+## none ("reserve child failed 13"). An overflow through frames of 4 KiB
+## ("deepoverflow", "workerdeepoverflow") leaves the handlers only that kept
+## stack; it runs on Windows itself: wine 8.0 raises the overflow within two
+## pages of the stack's end whatever the thread keeps, and there the main thread
+## never ended and a worker ended with exit code 1, both with no line. The
+## overflows run 20 times each, as one that does not fit may fail only now and
+## then (Windows' own job lost the line of "overflow" in some runs).
 ## Without the stack reserve rule a write that faulted in a worker's own stack
 ## reserve, as real Windows reports a worker's stack overflow, said only
 ## "access violation" ("stackreserve"); without its upper bound a write just
@@ -96,6 +102,11 @@ const
     ## a stack overflow as wine, and Windows with a guard page left, raise it
   StackReserveWrite = " in the thread's stack reserve (exception 0xC0000005) at 0x"
     ## a worker's stack overflow as real Windows reports it (no guard page left)
+
+const
+  Repeated = ["overflow", "workeroverflow", "deepoverflow", "workerdeepoverflow"]
+    ## modes whose plain form runs `Repeats` times
+  Repeats = 20
 
 const EndsWithin = 20_000'i32
   ## ms a child has to end by itself, else the test ends it: a dump under wine
@@ -269,12 +280,14 @@ when defined(windows) and not defined(console):
     discard waitForSingleObject(arrived, EndsWithin)
     discard raiseSignal(SIGSEGV)
 
-  proc overflow(depth: int): int {.stackTrace: off.} = # no call depth limit when checked
-    # 16 KiB frames: wine runs the handlers on what the last frame left of the
-    # stack, and with frames of 8 KiB or less it ends the thread without them.
-    var frame {.volatile.}: array[2048, int]
+  proc overflow[Words: static int](depth: int): int {.stackTrace: off.} =
+    ## Recurses with frames of `Words` words until the stack overflows (no
+    ## call depth limit: no stack trace). A frame of 16 KiB leaves the
+    ## handlers what its probe skipped; one of 4 KiB leaves them only the stack
+    ## the thread keeps for them.
+    var frame {.volatile.}: array[Words, int]
     frame[depth mod frame.len] = depth
-    result = overflow(depth + 1) + frame[0]
+    result = overflow[Words](depth + 1) + frame[0]
 
   proc keptStack(): int =
     ## The stack the calling thread keeps for the handlers of its overflow.
@@ -291,7 +304,9 @@ when defined(windows) and not defined(console):
 
   proc faultWorker() {.thread.} = nilStore()
 
-  proc overflowWorker() {.thread.} = discard overflow(0)
+  proc overflowWorker() {.thread.} = discard overflow[2048](0)
+
+  proc deepOverflowWorker() {.thread.} = discard overflow[512](0)
 
   proc inPageWorker() {.thread.} =
     # Raised by hand: wine cannot pull a mapped file's drive away.
@@ -521,7 +536,7 @@ when defined(windows) and not defined(console):
         "the file lacks the expected line or the diagnostic"
       if expected.startsWith("Fault: "):
         let line = lineOf(text)
-        let worker = base notin ["fault", "signal", "abort", "overflow",
+        let worker = base notin ["fault", "signal", "abort", "overflow", "deepoverflow",
           "jump", "translated", "handled", "workernoted"]
         doAssert (", worker thread " in line) == worker, mode & ": " & line
         if line.startsWith("Fault: stack overflow"):
@@ -747,8 +762,10 @@ proc child(mode, session: string) =
     of "memory": raiseOutOfMem()
     of "abort": abort()
     of "workerfault", "inheritedfault", "nested": run(faultWorker)
-    of "overflow": discard overflow(0)
+    of "overflow": discard overflow[2048](0)
     of "workeroverflow": run(overflowWorker)
+    of "deepoverflow": discard overflow[512](0)
+    of "workerdeepoverflow": run(deepOverflowWorker)
     of "stackreserve": run(stackReserveWorker)
     of "stacktop": run(stackTopWorker)
     of "inpage": run(inPageWorker)
@@ -875,6 +892,8 @@ proc main*() =
       ("overflow", "Fault: stack overflow " & StackOverflowCode),
       # Either form of `checkExit`'s stack overflow line: wine and real Windows differ.
       ("workeroverflow", "Fault: stack overflow"),
+      ("deepoverflow", "Fault: stack overflow " & StackOverflowCode),
+      ("workerdeepoverflow", "Fault: stack overflow"),
       ("stackreserve", "Fault: stack overflow, access violation writing address 0x"),
       ("stacktop", "Fault: access violation writing address 0x"),
       ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &
@@ -893,6 +912,10 @@ proc main*() =
       # before any handler (`checkExit`), so whether it would take the main
       # thread's note cannot be asked there.
       modes.keepItIf(it[0] != "mainnoted")
+    else:
+      # Wine raises the overflow within two pages of the end, whatever the
+      # thread keeps for the handlers (above).
+      modes.keepItIf(it[0] notin ["deepoverflow", "workerdeepoverflow"])
   for (mode, expected) in modes:
     let session = dir / (mode & ".log")
     let path = session.changeFileExt("crash")
@@ -905,8 +928,8 @@ proc main*() =
           exitText = $code
           checkExit("desktop-" & mode, desktop.changeFileExt("crash"), expected, code)
         if mode in ["main", "worker", "fault", "workerfault", "jump", "workerjump", "abort",
-            "workerabort", "signal", "workersignal", "overflow", "workeroverflow", "translated",
-            "handled"]:
+            "workerabort", "signal", "workersignal", "overflow", "workeroverflow", "deepoverflow",
+            "workerdeepoverflow", "translated", "handled"]:
           let destination = dir / (mode & ".txt")
           var exitText, output = "none"
           checked("console-" & mode, expected, destination, exitText, output):
@@ -919,23 +942,28 @@ proc main*() =
               code = launch(mode, session, handle)
             exitText = $code
             checkExit("console-" & mode, path, expected, code, readFile(destination))
-    var exitText, output = "none"
-    checked(mode, expected, path, exitText, output):
-      let run = runChild(@[mode, session])
-      exitText = if run.ended: $run.code
-        else: "none: the test ended the child after " & $EndsWithin & " ms"
-      output = run.output
-      doAssert run.ended, mode & " did not end by itself"
-      if mode == "open":
-        doAssert "ordinary diagnostic" in output, "lost console output"
-        doAssert "still open" in output, "closed console"
-        doAssert "Fault: " notin output, "a clean run said a fault"
-      when defined(windows) and not defined(console):
-        checkExit(mode, path, expected, run.code, output)
-      else:
-        doAssert not fileExists(path), "redirected outside the Windows GUI"
-        when not defined(windows):
-          if mode == "main": doAssert "main thread failed" in output, output
+    # An overflow that leaves the handlers too little stack may fail only now
+    # and then (the CPU decides how much Windows copies onto it).
+    let runs = when defined(windows): (if mode in Repeated: Repeats else: 1) else: 1
+    for i in 1 .. runs:
+      let label = if runs == 1: mode else: mode & " run " & $i
+      var exitText, output = "none"
+      checked(label, expected, path, exitText, output):
+        let run = runChild(@[mode, session])
+        exitText = if run.ended: $run.code
+          else: "none: the test ended the child after " & $EndsWithin & " ms"
+        output = run.output
+        doAssert run.ended, mode & " did not end by itself"
+        if mode == "open":
+          doAssert "ordinary diagnostic" in output, "lost console output"
+          doAssert "still open" in output, "closed console"
+          doAssert "Fault: " notin output, "a clean run said a fault"
+        when defined(windows) and not defined(console):
+          checkExit(mode, path, expected, run.code, output)
+        else:
+          doAssert not fileExists(path), "redirected outside the Windows GUI"
+          when not defined(windows):
+            if mode == "main": doAssert "main thread failed" in output, output
   doAssert failures.len == 0,
     $failures.len & " modes failed:\n" & failures.join("\n")
 
