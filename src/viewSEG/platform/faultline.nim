@@ -54,24 +54,36 @@
 ## no live note names the signal.
 ##
 ## The process is broken when this runs: the faulting thread may hold the
-## heap's or the loader's lock, or have almost no stack left. So the line is
-## formatted into a fixed buffer of this module (no allocation, no Nim string,
-## no frame bookkeeping, no check that could raise), the handle, the image base
-## and the main thread's id are taken at start. The calls the faulting thread
-## makes in `report`, in order, are `GetCurrentThreadId`,
-## `GetCurrentThreadStackLimits` (looked up at start; only for an access
-## violation in the thread's stack reserve) and one `WriteFile` for the line;
-## then `GetCurrentThreadId`, `SetEvent` and `WaitForSingleObject` in
-## `dumpFault` (only `WaitForSingleObject` in `awaitDump`); then a second
-## `WriteFile` for a dump not written and, when its wait ran out,
-## `GetCurrentProcess` and `TerminateProcess`. `onSignal` calls the C runtime's
-## pointer to the
-## signal's exception before `report`. None of them takes either lock or loads
-## a library; the dump itself is written on the dumper thread. The
-## note is three words that only the main thread writes and reads. The first
-## fault claims the buffer; a second one, on another thread or inside the
-## first's writing, writes nothing and is handed on at once, so lines never
-## recurse or interleave. Linux and macOS: nothing here.
+## heap's or the loader's lock, and an overflowed one has only the reserve
+## above left. So the line is formatted into a fixed buffer of this module (no
+## allocation, no Nim string, no frame bookkeeping, no check that could
+## raise), and the handle, the image base and the main thread's id are taken
+## at start, as is the address of `GetCurrentThreadStackLimits` (imported from
+## kernel32 by name, looked up when the module starts). The faulting thread
+## calls, in order:
+##
+## - in `onException`, the vectored handler, for every exception:
+##   `GetCurrentThreadId`, as only the main thread's exception is noted;
+## - in `onSignal`, before `report`: the C runtime's `__pxcptinfoptrs`, for
+##   the signal's exception, and when it has none `GetCurrentThreadId`, as
+##   only the main thread may take the note (`liveNote`);
+## - in `report`: `GetCurrentThreadId`, for the thread the line names;
+##   `GetCurrentThreadStackLimits` for every access violation that gives its
+##   address (two parameters or more), to tell whether that address lies in
+##   the thread's stack reserve; one `WriteFile` for the line;
+## - in `dumpFault`: `GetCurrentThreadId`, for the thread the dump shows,
+##   `SetEvent`, to wake the dumper thread, and `WaitForSingleObject`, to wait
+##   for the dump a bounded time (`awaitDump`: only the wait);
+## - a second `WriteFile` for a dump not written, and when its wait ran out
+##   `GetCurrentProcess` and `TerminateProcess`, as the handlers after it would
+##   wait for the same lock.
+##
+## None of them takes either lock or loads a library; the dump itself is
+## written on the dumper thread. The note is three words that only the main
+## thread writes and reads. The first fault claims the buffer; a second one,
+## on another thread or inside the first's writing, writes nothing and is
+## handed on at once, so lines never recurse or interleave. Linux and macOS:
+## nothing here.
 
 when defined(windows):
   import std/atomics
