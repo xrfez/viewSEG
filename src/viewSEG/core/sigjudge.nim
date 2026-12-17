@@ -39,6 +39,7 @@ type
   SignatureAsk* = object
     ## What a signature file adds to a vibrator ask. `given` false: any other file.
     given*, isDat*: bool
+    forceProblem*: string ## Why a `.vib` has no computed ground force, or "" when it can be judged.
     gfToN*: float64 = NaN
       ## the factor that turns the ground force's samples (counts, or pound-counts) into
       ## newtons, from the user's scale; NaN: none given, the force stays as recorded
@@ -80,11 +81,12 @@ proc applyFileScale*(into: var SignatureAsk; kind: SignatureKind;
   ## drive level was typed. A `.vib` takes 100 % from the header hold-down when
   ## the accelerometer constant is set. An unusable hold-down leaves `hundredN`
   ## unset and the note says unavailable. A zero or negative hold-down gives no
-  ## 100 % line. An unusable baseplate or reaction-mass weight is not copied
-  ## into the masses the made force uses.
+  ## 100 % line. If the baseplate or reaction-mass weight prevents computing
+  ## ground force, `forceProblem` names the unavailable weight.
   case kind
   of sgDat: (into.madeReaction, into.madeBaseplate) = (1.0, 1.0)
   of sgVib:
+    into.forceProblem = unavailableGroundForce(weights.baseplateLb, weights.massLb)
     if weightShown(weights.massLb): into.madeReaction = weights.massLb
     if weightShown(weights.baseplateLb): into.madeBaseplate = weights.baseplateLb
   of sgNone: discard

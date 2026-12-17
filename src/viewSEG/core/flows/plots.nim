@@ -1329,7 +1329,7 @@ proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[in
           let (isCoded, _) = s.codeRolesIn(coded, VibRoles())
           if isCoded:
             var t = coded[0]
-            # (a signature file's window holds its four coded traces: the rest are other
+            # (a signature file's window holds its coded traces: the rest are other
             # channels, not candidates for a role)
             while not s.isSignature and coded.len < MaxVibratorTraces and t <= record.b:
               if t notin coded: coded.add t
@@ -1358,8 +1358,8 @@ proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[in
 
 proc accelSetTraces(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int] =
   ## The traces (indices in `s`'s file) of a `.vib`'s Vibrator window judging `accelSet`: for
-  ## set B what it holds already; for set A the reference and the three traces of set A of the
-  ## same record, in the file's order. Unchanged when a trace of the set is missing.
+  ## set B what it holds already; for set A the reference, both accelerations and the
+  ## ground force when computed, in file order. Unchanged if an expected trace is missing.
   result = traces
   if accelSet == asB or s.signature.kind != sgVib or traces.len == 0: return
   let g = s.gatherOf(traces[0])
@@ -1369,7 +1369,7 @@ proc accelSetTraces(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int] 
   for t in record.a .. min(record.b, record.a + MaxCodeScan - 1):
     if s.filePtr[].traceKeys(t).traceCode in [VibReferenceCode, VibSetAMassCode,
         VibSetABaseplateCode, VibSetAGroundForceCode]: found.add t
-  if found.len == 4: result = found
+  if found.len == 3 + ord(s.signature.groundForceGiven): result = found
 
 func vibRoleChoices*(state: AppState): lent seq[string] {.inline.} =
   ## Borrows the temporary vibrator roles or the project's choices per file layout.
@@ -1675,7 +1675,8 @@ proc openPlot*(state: var AppState; cmd: Command) =
   ## to show, the window opens empty and says what to click, and a selection
   ## fills it; otherwise the numbers are asked for at once. An envelope or a
   ## phase spectrum is of the first trace. A vibrator signature opened on one trace takes
-  ## the record's coded traces when its first traces carry the vibrator codes. Outside a
+  ## the record's coded traces when its first traces carry the vibrator codes. A `.vib`
+  ## without ground force keeps the reference and the chosen set's accelerations. Outside a
   ## signature file, it adds traces after the first coded trace up to `MaxVibratorTraces`.
   ## Without codes it takes the chosen trace and the next three. An f-k opened on fewer
   ## than `MinFkTraces` takes the record's seismic traces, up to `MaxPlotTraces` side by side.
@@ -1729,8 +1730,13 @@ proc openPlot*(state: var AppState; cmd: Command) =
     for j, t in order: rank[t] = j
     traces = traces.sortedByIt(rank.getOrDefault(it, order.len))
   state.shapeOpened(cmd.plotView, i, traces, order)
+  let useProfile = cmd.plotView == avVibrator and s.isSignature and
+    state.hasVibProfileInEffect and cmd.plotParams == AnalysisParams()
   if cmd.plotView == avVibrator and s.isSignature:
-    traces = s.accelSetTraces(traces, cmd.plotParams.accelSet)
+    let accelSet = if useProfile and not s.signature.groundForceGiven:
+        state.vibProfileInEffect.accelSet
+      else: cmd.plotParams.accelSet
+    traces = s.accelSetTraces(traces, accelSet)
   template p: untyped = state.panels[k]
   # Settings not given (the built-in ones) open with the options last used for the kind
   let params = if cmd.plotParams == AnalysisParams():
@@ -1752,8 +1758,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
       # empty), unless the command gives one other than the built-in 100
       w.params.targetPct = NaN
     w.params.forceHundredSet = w.params.accelSet
-    if s.isSignature and state.hasVibProfileInEffect and
-        cmd.plotParams == AnalysisParams():
+    if useProfile:
       # a window opened on a file starts from the vibrator QC profile in effect, so two
       # windows agree and one cannot wipe what the other set
       let p = state.vibProfileInEffect

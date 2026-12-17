@@ -344,8 +344,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## Distortion is the harmonics within a band whose edge is `topHz` (typed; NaN: none
   ## typed), else `exactTopHz` (a generated reference's end frequency; NaN: not generated),
   ## else the reference's own estimated top (`result.band` says which).
-  ## `forceNote`, for a signature file, says that the ground force is in the file (a trace of
-  ## its own) and no typed mass is applied: GF (M, B) is not formed, whatever the masses say.
+  ## `forceNote` describes a signature file's ground force. Typed masses do not apply.
+  ## For a `.vib` without computed ground force, return `sig.forceProblem` before reading
+  ## any role, with no plots or verdict.
   ## `sig` says what a signature file adds (its force scale, a 100 % force from the file, the
   ## controller's QC): the ground force's polarity is then reported, never changed, and the
   ## Automatic polarity is not honoured.
@@ -357,6 +358,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## the record fails in one sentence and nothing else is computed against the project's
   ## reference: the plots are of the recorded signals.
   result = AnalysisResult(view: avVibrator, dtMs: dtMs)
+  if sig.forceProblem.len > 0:
+    result.problem = sig.forceProblem
+    return
   if at[vsReference] notin 0 ..< rows.len:
     result.problem = "no Ref: give the trace that holds " & refWords(plan.aux) & " that role"
     return
