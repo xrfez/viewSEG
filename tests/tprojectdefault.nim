@@ -251,8 +251,10 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.said("the project is opening") == 1, $st.log.mapIt(it.text)
-      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
-      doAssert st.project.dir == canonical(job), st.project.dir
+      # (the default's question to its records database holds the second open back a moment
+      # with no job listed: the wait is for the second project itself)
+      doAssert st.settled(st.inProject and st.project.dir == canonical(job) and
+        st.jobs.active.len == 0), st.project.dir
       st.finish()
     block startGapWaits:
       # A file opened or listed while the start's project open is under way is opened in the
