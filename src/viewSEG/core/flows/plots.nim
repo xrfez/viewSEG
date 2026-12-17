@@ -790,9 +790,9 @@ proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
   0.0
 
 const
-  MaxCodeScan = 64 ## traces of a record whose identification codes are read on the UI thread
+  MaxCodeScan = 64              ## traces of a record whose identification codes are read on the UI thread
   NoFileReference* = "This record has no trace with trace identification code 21 " &
-    "(the vibrator reference)."
+    "(the vibrator reference)." ## The message when the record has no trace 21.
 
 proc vibRefWords*(state: AppState; w: AnalysisWindow): string
 
