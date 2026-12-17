@@ -1882,6 +1882,10 @@ changed**. The **Import survey** window goes in the order of the work:
   different units are named in a warning, and the first is taken. For an SPS file already
   kept in the project, Import uses its saved reading choices when no new choices are given.
   Update uses the file's saved choices. A file with no reading choices uses the SPS specification.
+  With selected columns or a forced record kind, the file needs at least one line with the
+  required values. A station needs easting and northing. A relation needs its record number,
+  source, channel range and receiver range. The import counts unread lines and leaves the
+  project survey as it was if no line fits.
   Name one X relation file per import. When names or reading choices identify two X files,
   the import stops before reading the survey data and leaves the map and project as they were.
   X records (field records,

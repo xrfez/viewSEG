@@ -326,9 +326,8 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
     for w in workers.mitems:
       deinitCond w.cond
       deinitLock w.lock
-  # Said whatever was said before: the reader needs to know why the
-  # numbers are what they are.
-  if binary > 0:
+  # A database import counts blanked lines with the other unread lines in its outcome.
+  if binary > 0 and onBytes == nil:
     p.say(sevWarning, (if binary == 1: "1 line of " & p.name & " holds" else: $binary &
       " lines of " & p.name & " hold") & " binary data (bytes no text holds), passed by.")
   if stopped >= 0:
@@ -851,7 +850,7 @@ type
     anglesOnly*: bool                                 ## P1 gives positions only in angles.
     draft*: SurveyFileDraft                           ## Original identity, headers and kinds actually supplied.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
-    unread*: int                                      ## Lines with no recognized survey record.
+    unread*: int                                      ## Lines without readable survey data.
 
 func readNumber(value: float64): Option[float64] {.inline.} =
   if value.isNaN: none(float64) else: some(value)
@@ -862,11 +861,24 @@ func heldPoint(q: SpsPoint; ordinal: int): SurveyPoint {.inline.} =
     easting: readNumber(q.easting), northing: readNumber(q.northing),
     elevation: readNumber(q.elevation))
 
+func nameHolds(value: float64; name: string; revision: SpsRevision): bool {.inline.} =
+  not value.isNaN or (revision == sps10 and name.len > 0)
+
+func relationFits(r: SpsRelation; revision: SpsRevision): bool =
+  # The required relation fields of the SPS preview and column check.
+  r.fieldRecord != MissingInt and r.fromChannel != MissingInt and r.toChannel != MissingInt and
+    nameHolds(r.srcLine, r.srcLineName, revision) and
+    nameHolds(r.srcPoint, r.srcPointName, revision) and
+    nameHolds(r.rcvLine, r.rcvLineName, revision) and
+    nameHolds(r.fromReceiver, r.fromReceiverName, revision) and
+    nameHolds(r.toReceiver, r.toReceiverName, revision)
+
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
   ## to `stage` as they are parsed and returns the original identities and points.
-  ## Raises on a failed or incomplete read. The caller owns rollback of staged parts.
+  ## Raises on a failed or incomplete read, or if selected SPS choices fit no data line.
+  ## The caller owns rollback of staged parts.
   assertWorkerThread()
   let path = spec.path
   let name = path.extractFilename
@@ -890,6 +902,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   if prefix.len > 0: prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
   hashBytes(prefix)
   let kind = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), name, whole = offset == info.size)
+  let selected = spec.choices != SpsChoices()
   var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
@@ -914,15 +927,24 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           let part = PLogicalFile(format: lf.format, records: lf.records[start ..< stop])
           stage(part.packP1(), [])
           stage(part.packP1Angles(), [])
-  elif kind in SpsKinds or spec.choices.readAs != sraLetter:
+  elif kind in SpsKinds or selected:
     let domain = relationDomainOf(path)
     parsed.draft.domain = some(domain)
     var ordinal = 0
+    var fitting = 0
     var contents: set[SurveyContent] = {}
     proc takePart(part: var SpsFile) =
       parsed.draft.revision = $part.revision
       parsed.draft.headers.add part.headers
       parsed.unread += part.others.len
+      if selected:
+        var fits = 0
+        for q in part.points:
+          fits += ord(not (q.easting.isNaN or q.northing.isNaN))
+        for r in part.relations:
+          fits += ord(relationFits(r, part.revision))
+        fitting += fits
+        parsed.unread += part.points.len + part.relations.len - fits
       for q in part.points:
         inc ordinal
         let role = if q.kind == pkReceiver: spReceiver else: spSource
@@ -942,6 +964,9 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           start = stop
     let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
     eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes)
+    if selected and fitting == 0:
+      raise newException(IOError, name & " has no line with the values required by its SPS " &
+        "reading choices, so nothing was imported.")
     if contents == {} and parsed.draft.headers.len > 0:
       let named = spsByName(name)
       if named == fkSpsReceiver: contents.incl scReceivers
