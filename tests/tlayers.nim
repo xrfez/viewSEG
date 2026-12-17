@@ -31,6 +31,7 @@
 ## and accepting a different list each failed the check. Listing `run` at 323 after it
 ## measured 313 failed the check.
 ## Seen to fail: a column-zero line in a multiline string ended its routine early;
+## a line that opened a string at column 0 was counted into the routine above it;
 ## routines nested in a top-level block or template body were omitted.
 
 import std/[algorithm, assertions, macros, os, sequtils, strutils]
@@ -211,13 +212,14 @@ proc indentMultilineStrings(text: string): string {.compileTime.} =
         inc i
 
 proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
+  # A line is a string line only when it starts inside a string. The line that opens a
+  # string is judged by its indentation like any other line.
   var inTriple = false
   for line in text.splitLines:
     var inLine = inTriple
     var i = 0
     while i < line.len:
       if inTriple:
-        inLine = true
         if i + 2 < line.len and line[i..i + 2] == "\"\"\"":
           inTriple = false
           i += 3
@@ -227,7 +229,6 @@ proc multilineStringLines(text: string): seq[bool] {.compileTime.} =
         break
       elif i + 2 < line.len and line[i..i + 2] == "\"\"\"":
         inTriple = true
-        inLine = true
         i += 3
       elif line[i] == '"':
         inc i
@@ -313,6 +314,27 @@ proc main*() =
     doAssert templateFound == @[
       ("part.nim", "templateRoutine", 60), ("part.nim", "wrapper", 61)],
       "missed a routine inside a top-level template body: " & $templateFound
+
+  block columnZeroStringOpenedOutsideRoutine:
+    # A line that opens a triple-quoted string at column 0 ends the routine above it,
+    # and so do the lines of that string: only a string opened inside a routine is its part.
+    # Seen to fail: each of the three samples, with the string-line marking restored.
+    const
+      body = "  discard\n".repeat(58)
+      constSample = "proc before() =\n" & body &
+        "const usage = \"\"\"\nleft edge\n\"\"\"\n"
+      procSample = "proc before() =\n" & body &
+        "proc tail*(): string = \"\"\"\nhi\n\"\"\"\n"
+      echoSample = "proc before() =\n" & body & "echo \"\"\"hi\"\"\"\n"
+      constFound = longRoutinesIn("part.nim", constSample)
+      procFound = longRoutinesIn("part.nim", procSample)
+      echoFound = longRoutinesIn("part.nim", echoSample)
+    var problems: seq[string]
+    if constFound.len > 0: problems.add "a const string: " & $constFound
+    if procFound.len > 0: problems.add "a proc with a string: " & $procFound
+    if echoFound.len > 0: problems.add "an echo with a string: " & $echoFound
+    doAssert problems.len == 0,
+      "counted a column-zero string into the routine above: " & $problems
 
   block longUiRoutines:
     const found = block:
