@@ -39,6 +39,10 @@
 ## handed on to the system and never ended ("heapheld did not end by itself").
 ## Windows' own job runs this test too: the "heapheld" and "quitlocked" runs
 ## are the check that the dump cannot leave the program hanging there.
+## With the faulting thread removing the file of a dump not finished in time
+## (a `DeleteFileW`, which takes the process heap), a worker that faulted with
+## the loader lock never ended once a third thread had taken the heap and
+## asked for that lock ("heaplater did not end by itself", under wine).
 ## A worker faulting while the loader lock is held leaves, under wine, a dump
 ## not finished in time, and the next start quotes the crash file's
 ## "No crash dump: not finished within 10 s" and removes the file the fault
@@ -309,6 +313,23 @@ when defined(windows) and not defined(console):
     discard ldrLockLoaderLock(0, nil, addr cookie)
     nilStore()
 
+  proc loaderSaidWorker() {.thread.} =
+    var cookie = 0'u
+    discard ldrLockLoaderLock(0, nil, addr cookie)
+    discard setEvent(arrived)
+    nilStore()
+
+  proc heapThenLoader() {.thread.} =
+    ## Says it runs, as a thread cannot start under the loader lock. Then, 3 s
+    ## into the wait of the worker's fault for its dump, takes the process heap
+    ## and asks for the loader lock, which the faulting worker never gives.
+    discard setEvent(released)
+    discard waitForSingleObject(arrived, EndsWithin)
+    sleepFor(3000)
+    discard heapLock(getProcessHeap())
+    var cookie = 0'u
+    discard ldrLockLoaderLock(0, nil, addr cookie)
+
   proc gatedWorker() {.thread.} =
     discard waitForSingleObject(gate, EndsWithin)
     nilStore()
@@ -501,11 +522,13 @@ when defined(windows) and not defined(console):
 
   const QuitEndsWithin = 17 ## s: the quit's dump wait (10), its grace (2) and 5 for wine
 
-  proc checkEnds(dir, mode: string; within: int) =
+  proc checkEnds(dir, mode: string; within: int; late = false) =
     ## A child that faults while a lock is held: started from Explorer (the
     ## crash file) and with a pipe (an agent's), it ends by itself within
     ## `within` s with a code that is not 0, and leaves the fault's line and
-    ## either the dump or the line saying it is missing.
+    ## either the dump or the line saying it is missing. `late`: under wine,
+    ## where dbghelp waits for the loader lock, that line says the dump was
+    ## not finished in time.
     for desktop in [true, false]:
       let session = dir / ((if desktop: "desktop-" else: "") & mode & ".log")
       let start = getMonoTime()
@@ -525,6 +548,8 @@ when defined(windows) and not defined(console):
       doAssert NilStore in line, mode & ": " & text
       if "\nNo crash dump: " notin text:
         checkDump(session.changeFileExt("dmp"), mode, line)
+      if late and underWine:
+        doAssert "\nNo crash dump: not finished within 10 s\n" in text, mode & ": " & text
 
   proc checkHeld(dir: string) =
     ## A fault in the handlers while the run returns normally: the file keeps
@@ -733,6 +758,12 @@ proc child(mode, session: string) =
       if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
       discard setEvent(gate)
       joinThread(worker)
+    of "heaplater": # a worker faults with the loader lock; another thread then takes the heap
+      var worker, third: Thread[void]
+      createThread(third, heapThenLoader)
+      if waitForSingleObject(released, EndsWithin) != WAIT_OBJECT_0: quit(7)
+      createThread(worker, loaderSaidWorker)
+      joinThread(worker)
     of "quitfault":
       var thread: Thread[void]
       createThread(thread, faultWorker)
@@ -796,6 +827,7 @@ proc main*() =
     checkHeld(dir)
     checkEnds(dir, "quitlocked", QuitEndsWithin)
     checkEnds(dir, "heapheld", EndsWithin div 1000)
+    checkEnds(dir, "heaplater", EndsWithin div 1000, late = true)
     checkLate(dir)
     checkWarning(dir)
     checkLateDump(dir)

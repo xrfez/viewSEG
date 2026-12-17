@@ -271,8 +271,10 @@ seconds more for Windows' own handling, then ends the program with exit code 1,
 keeping the crash file with its line. A clean quit does not wait.
 `tests/tcrashfile.nim` checks under wine, and in the Windows job of the CI on
 Windows itself, that a worker faulting while it holds the memory allocator's
-lock, or while another thread holds it, and a worker faulting with that lock
-while the program quits, each end within 20 seconds with a code that is not 0,
+lock, or while another thread holds it, a worker faulting with that lock
+while the program quits, and a worker faulting with the loader lock while
+another thread then takes the allocator's lock and waits for the loader's, each
+end within 20 seconds with a code that is not 0,
 leaving the line and the dump or the line saying it is missing. Under wine the
 dump is then missing and the program ends after 10 seconds. A worker faulting
 while the loader lock is held ends the same way; under wine the dump is not
