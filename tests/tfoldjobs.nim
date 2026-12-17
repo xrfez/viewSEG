@@ -30,8 +30,11 @@
 ## `location(0)`, "bins are placed where the library puts them" failed; with the cache
 ## key leaving the bin sizes out, "a bin size chosen again" found the first size's map
 ## for the second.
+##
+## "pruned" holds the count at its first phase until it has seen "computing" (a count done before
+## `follow` polled again left it ready); with the hold left out, "the held count" found no job active.
 
-import std/[math, os, strformat, strutils]
+import std/[math, monotimes, os, strformat, strutils]
 import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning
@@ -77,6 +80,14 @@ proc checkPlaced(r: FoldResult; grid: Binning; bins: openArray[int]) =
       "rotated survey: bin " & $bin & " is not where the library puts it: " & $(x, y) &
       " vs " & $(loc.x, loc.y)
     doAssert r.binAt(loc.x, loc.y) == bin, "binAt does not find bin " & $bin
+
+var foldHold: Gate
+
+proc holdFoldHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds a job at its first phase until `foldHold` opens.
+  if phase.len > 0 and not back:
+    let deadline = getMonoTime() + Patience + Patience
+    while not isOpen(foldHold) and getMonoTime() < deadline: sleep 1
 
 proc main*() =
   block counts:
@@ -183,8 +194,18 @@ proc main*() =
     var st = initAppState()
     doAssert st.loaded(Land & ".s", Land & ".r", Land & ".x")
     var t: FoldTracker
+    foldHold.close()
+    setJobHook(holdFoldHook)
+    defer:
+      foldHold.open()
+      setJobHook(nil)
     t.follow(st.jobs, st.survey, true, NaN, NaN)
-    doAssert t.status == fmComputing
+    # the worker is held at its first phase, so no poll of `follow` can find it done
+    sleep 300 # long enough for an ungated count of the sample to end
+    doAssert t.status == fmComputing and st.jobs.active.len == 1,
+      "the held count: " & $t.status & ", " & $st.jobs.active.len & " active"
+    foldHold.open()
+    setJobHook(nil)
     doAssert waitUntil(st.jobs.active.len == 0) # nobody follows meanwhile
     for k in 0 ..< 150: # so many jobs after it that its record is forgotten
       discard st.jobs.submit(JobSpec(title: "other", lane: jlBackground, auto: true),
