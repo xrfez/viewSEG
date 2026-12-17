@@ -387,25 +387,63 @@ func chosenText*(texts: openArray[OutputText]; name: string): Option[OutputText]
 const SurveyPositionsText* = "POSITIONS: from the project's survey"
   ## The generated card's text, after its card number.
 
-func segyReceiverPositionsStored*(keys: TraceKeys; groups: set[JoinGroup]): bool =
-  ## Whether changed receiver geometry has a value in SEG-Y headers built from keys.
-  (jgReceiverXy in groups and keys.hasReceiverXY) or
-    (jgReceiverZ in groups and abs(keys.rcvZ) < Inf)
+const PositionsUnstored* =
+  "Survey and moved positions could not be written in this format."
+  ## Every joined or moved position of a written trace had no slot, or did not fit.
 
-proc writeSurveyPositionsCard*(part: string; encoding: TextEncoding; textOffset, cardsUsed: int;
-    positionsStored: bool) =
-  ## Adds a numbered card to the default header of a completed SEG-Y part file when at least
-  ## one survey or moved position was stored. The last source card gives up its space if all
-  ## 38 cards are occupied. Raises IOError if the card cannot be written.
+type PositionsWriter* = enum
+  ## Which writer stores the positions `surveyPositionsStored` asks about.
+  pwLike  ## a copy that keeps the source's own header block; the writer's gap sentence decides
+  pwKeys  ## the standard keys writer; each trace decides
+  pwSlice ## a slice; each receiver's earliest segment decides, the shot log gives the source
+
+func surveyPositionsStored*(writer: PositionsWriter; keys = TraceKeys();
+    groups: set[JoinGroup] = {}; revisionStoresCmp = false; sourcePointMoved = false;
+    sentence = ""): bool =
+  ## Whether a position from the project's survey or a move was stored: the one rule behind
+  ## the POSITIONS card on every path. `pwLike` reads `sentence` (what the writer said after
+  ## its close): some position was stored unless it is empty or `PositionsUnstored`. The other
+  ## writers read one trace's (or a slice segment's) `keys` and joined `groups`. `pwKeys` also
+  ## stores the source and derived fields, the common midpoint when `revisionStoresCmp`, and a
+  ## source point that differs from the file's own (`sourcePointMoved`); `pwSlice` stores only
+  ## receiver geometry.
+  case writer
+  of pwLike: sentence.len > 0 and sentence != PositionsUnstored
+  of pwSlice, pwKeys:
+    let receiver = (jgReceiverXy in groups and keys.hasReceiverXY) or
+      (jgReceiverZ in groups and abs(keys.rcvZ) < Inf)
+    receiver or (writer == pwKeys and (
+      (jgSourceXy in groups and keys.hasSourceXY) or
+      (jgSourceZ in groups and abs(keys.srcZ) < Inf) or
+      (jgDerived in groups and (abs(keys.offset) < Inf or
+        (revisionStoresCmp and (abs(keys.cmpX) < Inf or abs(keys.cmpY) < Inf)))) or
+      (jgSourceStation in groups and sourcePointMoved)))
+
+proc writeSurveyPositionsCard*(part: string; encoding: TextEncoding; textOffset, provenanceCards,
+    cardsUsed: int; positionsStored: bool) =
+  ## Adds the numbered POSITIONS card to the default header of a completed SEG-Y part file when
+  ## at least one survey or moved position was stored. The card is a provenance card: it follows
+  ## the file's `provenanceCards` cards (SOURCE, EDITS, REFERENCE, WRITTEN BY, FIRST SOURCE
+  ## RECORD), and the source's carried cards after them (`cardsUsed` cards in all) move down one
+  ## card, keeping their own text. The last carried card gives up its space if all 38 cards are
+  ## occupied. Raises IOError if the header cannot be read or written.
   if not positionsStored: return
-  let card = min(cardsUsed + 1, MaxTextLines)
-  let bytes = encodeText(strutils.alignLeft(cardPrefix(card) & SurveyPositionsText, MaxTextLine),
-    encoding)
+  let at = min(provenanceCards, MaxTextLines - 1)
+  let moved = max(0, min(cardsUsed, MaxTextLines - 1) - at)
+  var bytes = encodeText(strutils.alignLeft(cardPrefix(at + 1) & SurveyPositionsText,
+    MaxTextLine), encoding)
   var file: File
   if not fs.open(file, part, fmReadWriteExisting):
     raise newException(IOError, "The output text header could not be opened.")
   try:
-    file.setFilePos(int64(textOffset + (card - 1) * MaxTextLine))
+    let start = int64(textOffset + at * MaxTextLine)
+    if moved > 0:
+      var carried = newSeq[byte](moved * MaxTextLine)
+      file.setFilePos(start)
+      if fs.readBuffer(file, part, addr carried[0], carried.len) != carried.len:
+        raise newException(IOError, "The output text header could not be read.")
+      bytes.add carried
+    file.setFilePos(start)
     if fs.writeBuffer(file, part, addr bytes[0], bytes.len) != bytes.len:
       raise newException(IOError, "The output text header card was not written whole.")
     fs.flushChecked(file, part)

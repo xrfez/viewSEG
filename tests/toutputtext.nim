@@ -234,23 +234,71 @@ proc main*() =
     doAssert renderProblem(OutputText(name: "a", encoding: teAscii, lines: @["{stem}"]), v) ==
       "Line 1 column 4 holds a character ASCII cannot hold."
 
+  # Written to fail first: with the card put after the carried cards (card `cardsUsed + 1`) the
+  # card number and the order checks below fail.
   block surveyPositionCard:
     let dir = createTempDir("viewseg-position-card-", "")
     defer: removeDir(dir)
     let part = dir / "survey.part"
+    proc cardAt(n: int; text: string): string = alignLeft(cardPrefix(n) & text, MaxTextLine)
     doAssertRaises IOError:
-      writeSurveyPositionsCard(part, teAscii, 0, 0, true)
+      writeSurveyPositionsCard(part, teAscii, 0, 0, 0, true)
     let prefix = "tape label"
     let original = prefix & repeat('A', TextHeaderSize) & "binary header"
     writeFile(part, original)
-    writeSurveyPositionsCard(part, teAscii, prefix.len, MaxTextLines, false)
+    writeSurveyPositionsCard(part, teAscii, prefix.len, 4, MaxTextLines, false)
     doAssert readFile(part) == original, "a write with no stored positions changed the text"
-    writeSurveyPositionsCard(part, teAscii, prefix.len, MaxTextLines, true)
-    let start = prefix.len + (MaxTextLines - 1) * MaxTextLine
-    let expected = original[0..<start] &
-      alignLeft("C38 POSITIONS: from the project's survey", MaxTextLine) &
-      original[start + MaxTextLine..^1]
-    doAssert readFile(part) == expected, "the position card changed bytes outside card 38"
+
+    # Four provenance cards, then carried cards: the card is number 5 and the carried
+    # cards move down one, keeping their text.
+    var head = ""
+    for n in 1..4: head.add cardAt(n, "provenance " & $n)
+    for n in 1..3: head.add cardAt(n, "carried " & $n)
+    let tail = repeat(' ', TextHeaderSize - head.len) & "binary header"
+    writeFile(part, prefix & head & tail)
+    writeSurveyPositionsCard(part, teAscii, prefix.len, 4, 7, true)
+    var expected = ""
+    for n in 1..4: expected.add cardAt(n, "provenance " & $n)
+    expected.add cardAt(5, SurveyPositionsText)
+    for n in 1..3: expected.add cardAt(n, "carried " & $n)
+    let expectedFile = prefix & expected & tail[MaxTextLine .. ^1]
+    doAssert readFile(part) == expectedFile, "the position card is not after the provenance"
+    doAssert readFile(part)[prefix.len + 4 * MaxTextLine ..< prefix.len + 5 * MaxTextLine] ==
+      "C 5 POSITIONS: from the project's survey".alignLeft(MaxTextLine), "card 5's style"
+
+    # All 38 cards used: the last carried card gives up its place.
+    var full = ""
+    for n in 1..4: full.add cardAt(n, "provenance " & $n)
+    for n in 1..34: full.add cardAt(n, "carried " & $n)
+    writeFile(part, prefix & full & "binary header")
+    writeSurveyPositionsCard(part, teAscii, prefix.len, 4, MaxTextLines, true)
+    var wanted = ""
+    for n in 1..4: wanted.add cardAt(n, "provenance " & $n)
+    wanted.add cardAt(5, SurveyPositionsText)
+    for n in 1..33: wanted.add cardAt(n, "carried " & $n)
+    doAssert readFile(part) == prefix & wanted & "binary header",
+      "a full header did not drop its last carried card"
+
+    # No carried cards: the card follows the provenance and nothing else moves.
+    writeFile(part, original)
+    writeSurveyPositionsCard(part, teAscii, prefix.len, 2, 2, true)
+    let start = prefix.len + 2 * MaxTextLine
+    doAssert readFile(part) == original[0 ..< start] &
+      alignLeft("C 3 POSITIONS: from the project's survey", MaxTextLine) &
+      original[start + MaxTextLine .. ^1], "the card changed bytes outside card 3"
+
+  block surveyPositionsRule:
+    var keys = TraceKeys()
+    keys.rcvX = 1.0
+    keys.rcvY = 2.0
+    doAssert not surveyPositionsStored(pwKeys, keys, {})
+    doAssert surveyPositionsStored(pwKeys, keys, {jgReceiverXy})
+    doAssert surveyPositionsStored(pwSlice, keys, {jgReceiverXy})
+    doAssert not surveyPositionsStored(pwSlice, keys, {jgSourceStation}, sourcePointMoved = true)
+    doAssert surveyPositionsStored(pwKeys, keys, {jgSourceStation}, sourcePointMoved = true)
+    doAssert not surveyPositionsStored(pwLike, sentence = "")
+    doAssert not surveyPositionsStored(pwLike, sentence = PositionsUnstored)
+    doAssert surveyPositionsStored(pwLike, sentence = "Positions were written.")
 
   echo "toutputtext: ok"
 

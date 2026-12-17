@@ -540,6 +540,9 @@ proc main*() =
           if "POSITIONS:" in card:
             doAssert card == padded(cardPrefix(i + 1) & "POSITIONS: from the project's survey"),
               card
+            # A provenance card: the source's carried card follows it, not the other way.
+            doAssert cards[0 ..< i].anyIt("WRITTEN BY" in it), name & ": not after the provenance cards"
+            doAssert "SMALL SOURCE" in cards[i + 1], name & ": the carried card did not follow"
 
     let plain = OutputOptions(format: ofSegy)
     checkPositions("unjoined", plain)

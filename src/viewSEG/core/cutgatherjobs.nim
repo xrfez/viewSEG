@@ -1075,7 +1075,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       res.triggerLeft = startCount.triggerLeft
       let log = w.close()
       if opts.standard == csSegy and cards.len == 0:
-        writeSurveyPositionsCard(part, teEbcdic, 0, provenance.lines.len,
+        writeSurveyPositionsCard(part, teEbcdic, 0, provenance.lines.len, provenance.lines.len,
           sliceSurveyPositionsStored(file[], recording, plan, segmentTimes))
       res.bytesWritten = try: fs.getFileSize(part) except OSError: expected
       for i, o in plan.overlaps:

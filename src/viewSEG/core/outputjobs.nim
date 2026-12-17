@@ -101,9 +101,6 @@ const
     ## A survey join filled positions into the keys; the file's own header block is what is written.
   PositionsNotWritten* =
     "The session's positions were not written: the file's own headers were kept."
-  PositionsUnstored* =
-    "Survey and moved positions could not be written in this format."
-    ## Every joined or moved position of a written trace had no slot, or did not fit.
   RefDelayScalar* =
     "The reference traces' time zero could not be written: the time scalar of their " &
     "headers cannot hold it, so they keep the delay they had."
@@ -778,6 +775,14 @@ func escapedText(s: string): string =
     if c in {' ' .. '~'}: result.add c
     else: result.add "\\x" & toHex(ord(c), 2)
 
+proc sourcePointDiffers(file: SeismicFile; source: string; own: var SeismicFile; t: int;
+    k: TraceKeys): bool =
+  # Whether the source point joined to trace `t` differs from the one the file holds.
+  if not own.isOpen: own = openHeaderKeys(file, source)
+  var raw: array[1, TraceKeys]
+  own.traceKeysInto([t], raw)
+  result = k.srcPoint != raw[0].srcPoint
+
 proc segyKeysPositionsStored(file: SeismicFile; source: string; edits: FileEdits;
     opts: OutputOptions): bool =
   # The standard keys writer stores source point, but has no slot for the other
@@ -787,48 +792,47 @@ proc segyKeysPositionsStored(file: SeismicFile; source: string; edits: FileEdits
   for t, groups in file.index.joinedTraces:
     if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)):
       let k = file.traceKeys(t)
-      if segyReceiverPositionsStored(k, groups) or
-          (jgSourceXy in groups and k.hasSourceXY) or
-          (jgSourceZ in groups and abs(k.srcZ) < Inf) or
-          (jgDerived in groups and (abs(k.offset) < Inf or
-            (opts.revision != orSegy0 and (abs(k.cmpX) < Inf or abs(k.cmpY) < Inf)))):
+      let moved = jgSourceStation in groups and abs(k.srcPoint) < Inf and
+        sourcePointDiffers(file, source, own, t, k)
+      if surveyPositionsStored(pwKeys, k, groups, opts.revision != orSegy0, moved):
         return true
-      if jgSourceStation in groups and abs(k.srcPoint) < Inf:
-        if not own.isOpen: own = openHeaderKeys(file, source)
-        var raw: array[1, TraceKeys]
-        own.traceKeysInto([t], raw)
-        if k.srcPoint != raw[0].srcPoint: return true
   result = false
 
-proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): seq[string] =
+type DefaultCards = object
+  cards: seq[string]
+  provenance: int ## how many of the cards are the writer's own, before the source's carried ones
+
+proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): DefaultCards =
   const lines = OutputText(lines: @["SOURCE: {file}", "EDITS: {edits}",
     "REFERENCE: {reference}", "WRITTEN BY viewSEG {version}"])
   const contentWidth = MaxTextLine - 4
   # Give each field up to eight cards, leaving space for the record and source.
   const maxFieldBytes = 8 * contentWidth
-  result = @[]
+  var cards: seq[string] = @[]
   for line in render(lines, values):
     let escaped = escapedText(line)
     let content =
       if escaped.len <= maxFieldBytes: escaped
       else: escaped.substr(0, maxFieldBytes - 4) & "..."
     for at in countup(0, content.high, contentWidth):
-      result.add cardPrefix(result.len + 1) & content.substr(at, at + contentWidth - 1)
+      cards.add cardPrefix(cards.len + 1) & content.substr(at, at + contentWidth - 1)
   if file.hasKeys:
     let record = recordKey(file, firstKept)
     if record != 0:
-      result.add cardPrefix(result.len + 1) & "FIRST SOURCE RECORD: " & $record
+      cards.add cardPrefix(cards.len + 1) & "FIRST SOURCE RECORD: " & $record
+  let provenance = cards.len
   if file.kind == skSegy:
     let text = file.index.segy.text
     let allowed = if text.encoding == teAscii: {' '..'~'} else: {' '..'~', '\xa0'..'\xff'}
     for n in 1..MaxTextLines:
-      if result.len == MaxTextLines: break
+      if cards.len == MaxTextLines: break
       var original = text.card(n)
       for c in original.mitems:
         if c notin allowed: c = ' '
       if original[4..^1].strip != SurveyPositionsText and
           not original.isEmptyOrWhitespace and original.strip != cardPrefix(n).strip:
-        result.add original
+        cards.add original
+  result = DefaultCards(cards: cards, provenance: provenance)
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
@@ -1201,7 +1205,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       for edit in appliedEdits: editNames.add $edit
       let provenance = TextValues(source: source, edits: editNames.join(", "),
         reference: referenceForText(opts.correlation))
-      let defaultCards = if segdOut: @[] else: defaultTextCards(file[], provenance, firstKept)
+      let defaults = if segdOut: DefaultCards() else: defaultTextCards(file[], provenance, firstKept)
+      let defaultCards = defaults.cards
       let defaultEncoding = if like and not segdOut: file[].index.segy.text.encoding else: teEbcdic
       var cards = defaultCards
       var cardsEncoding = defaultEncoding
@@ -1588,10 +1593,11 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if sentence.len > 0: lines.add sentence
           if not segdOut and not usingTemplate:
             let stored =
-              if like: sentence.len > 0 and sentence != PositionsUnstored
+              if like: surveyPositionsStored(pwLike, sentence = sentence)
               else: segyKeysPositionsStored(file[], source, edits, opts)
             let textOffset = if like: file[].index.segy.tapeLabel.len else: 0
-            writeSurveyPositionsCard(part, defaultEncoding, textOffset, defaultCards.len, stored)
+            writeSurveyPositionsCard(part, defaultEncoding, textOffset, defaults.provenance,
+              defaultCards.len, stored)
         if opts.applyProcessing: lines.add processingSentence(opts.processing)
         if ownIgnored > 0:
           lines.add(if ownIgnored == 1: "1 trace has a filter of its own that is not applied: " &

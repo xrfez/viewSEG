@@ -181,6 +181,6 @@ func sliceSurveyPositionsStored*(file: SeismicFile; recording: RecordingPlan; pl
       if (start, samples) < (old.start, old.samples):
         first[receiver] = FirstSegment(start: start, samples: samples, row: row)
   for segment in first.values:
-    if segyReceiverPositionsStored(meta.keys(segment.row), file.index.joinedGroups(segment.row)):
+    if surveyPositionsStored(pwSlice, meta.keys(segment.row), file.index.joinedGroups(segment.row)):
       return true
   result = false

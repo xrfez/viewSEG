@@ -197,6 +197,16 @@ proc main*() =
       if positions: doAssert result.traceKeys(0).rcvX == 123.0
       doAssert ("POSITIONS: from the project's survey" in result.textHeader) == positions,
         name & ": wrong survey positions card"
+      if positions:
+        # The card is numbered and styled as the cards before it, and nothing follows it.
+        let cards = result.textHeader.split('\n')
+        let at = cards.mapIt("POSITIONS:" in it).find(true)
+        doAssert at > 0, name & ": the card has no place after the slice's cards"
+        doAssert cards[at] == alignLeft(cardPrefix(at + 1) & SurveyPositionsText, MaxTextLine),
+          name & ": the card's number or style: " & cards[at]
+        doAssert cards[at - 1].startsWith(cardPrefix(at)), name & ": the card before it"
+        doAssert cards[at + 1].strip == cardPrefix(at + 2).strip, name & ": a card follows it: " &
+            cards[at + 1]
 
     let file = st.sessions[0].filePtr
     file[].ensureKeys()
