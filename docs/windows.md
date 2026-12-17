@@ -122,12 +122,14 @@ the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
 for in the file's first 512 bytes too) comes before it, joined by ` — `. With
 neither, it is the last line that is not blank. The warning also gives the path
-of the file, and then `Crash dump: <path>` when the run left a dump. Open it for
-the frames. The warning counts as seen when at least half its row's height is
-visible inside the list. Hidden, heavily clipped, and off-screen rows leave the
-warning unread, as does a closed window. On a normal exit after the warning was
-seen, viewSEG renames the file to `.seen.crash`. If the warning stayed unread,
-viewSEG keeps the file and shows the warning again on the next start.
+of the file, and then `Crash dump: <path>` when the run left a dump that holds
+data and the crash file does not say the dump is missing. A line starting
+`No crash dump:` is quoted instead of naming a dump. Open it for the frames. The
+warning counts as seen when at least half its row's height is visible inside the
+list. Hidden, heavily clipped, and off-screen rows leave the warning unread, as
+does a closed window. On a normal exit after the warning was seen, viewSEG renames
+the file to `.seen.crash`. If the warning stayed unread, viewSEG keeps the file
+and shows the warning again on the next start.
 
 If the newest crash file is empty, Messages says once, as well, that the last run
 ended without a message, and the file is then removed. An older nonempty file is
@@ -246,7 +248,7 @@ dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
 and waits for it, for at most 10 seconds; a second faulting thread waits for the
 same dump. Then the fault goes on to Nim's and Windows' own handling. A dump not
-written says so on the next line of the crash file, for example
+written is removed, and says so on the next line of the crash file, for example
 
 ```
 No crash dump: not finished within 10 s
@@ -266,10 +268,13 @@ Windows itself, that a worker faulting while it holds the memory allocator's
 lock, or while another thread holds it, and a worker faulting with that lock
 while the program quits, each end within 20 seconds with a code that is not 0,
 leaving the line and the dump or the line saying it is missing. Under wine the
-dump is then missing and the program ends after 10 seconds.
+dump is then missing and the program ends after 10 seconds. A worker faulting
+while the loader lock is held ends the same way; under wine the dump is not
+finished, the empty file is removed, and the next start quotes
+`No crash dump: not finished within 10 s` instead of naming a dump.
 
 To report such an end, send the three files of that run from the logs folder:
-the `.crash` and the `.dmp` that the warning names and the session log `.log` of
+the `.crash`, the `.dmp` when the warning names one, and the session log `.log` of
 the same name (a `.seen.crash` once the warning has been shown). The dump holds
 the stacks of the program's own threads, so it can hold bits of paths and data
 that were on them; it holds no file contents beyond that. Measured under Wine

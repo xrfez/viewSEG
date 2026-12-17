@@ -39,6 +39,13 @@
 ## handed on to the system and never ended ("heapheld did not end by itself").
 ## Windows' own job runs this test too: the "heapheld" and "quitlocked" runs
 ## are the check that the dump cannot leave the program hanging there.
+## Without removing a dump not finished in time, a worker faulting while the
+## loader lock is held left an empty dump, and the next start named it
+## ("latedump: empty dump left") instead of quoting
+## "No crash dump: not finished within 10 s". Without quoting that line, the
+## next start named the empty dump ("latequote named an unfinished dump");
+## without requiring the dump to hold data, it named an empty one
+## ("empty named an empty dump").
 ## Without the main thread's note of its exception, a signal handler called
 ## directly during a nil store, as MinGW-w64's start-up code does, said
 ## "translated: Fault: signal SIGSEGV raised". Without the note's checksum a
@@ -574,6 +581,69 @@ when defined(windows) and not defined(console):
       doAssert notes.len == 1 and notes[0].text.endsWith(" — " & line & after &
         " Crash dump: " & sub / "viewSEG-20261215-000001-1.dmp"), mode & ": " & $notes
 
+  proc checkLateDump(dir: string) =
+    ## A fault while the loader lock is held. Under wine the dump does not
+    ## finish: the file just opened is removed, and the next start quotes the
+    ## crash file's line instead of naming a dump. Where the dump is written,
+    ## the next start names that file.
+    let sub = dir / "late"
+    createDir(sub)
+    let session = sub / "viewSEG-20261215-000003-1.log"
+    let code = launch("latedump", session)
+    let crash = session.changeFileExt("crash")
+    let text = readFile(crash)
+    let dump = session.changeFileExt("dmp")
+    doAssert code != 0, "latedump: exit " & $code
+    doAssert NilStore in text, "latedump: " & text
+    let notes = startCrashLog(sub / "viewSEG-20261215-000004-2.log", noRedirect)
+    finishCrashLog()
+    doAssert notes.len == 1, "latedump: " & $notes
+    if "\nNo crash dump: not finished within 10 s\n" in text:
+      doAssert not fileExists(dump), "latedump: empty dump left"
+      doAssert "No crash dump: not finished within 10 s" in notes[0].text,
+        "latedump: " & $notes
+      doAssert "Crash dump:" notin notes[0].text,
+        "latedump named an unfinished dump: " & $notes
+    else:
+      checkDump(dump, "latedump", lineOf(text))
+      doAssert notes[0].text.endsWith(" Crash dump: " & dump), "latedump: " & $notes
+    let piped = runChild(@["latedump", sub / "viewSEG-20261215-000005-3.log"])
+    doAssert piped.ended and piped.code != 0, "latedump pipe: exit " & $piped.code
+    if "\nNo crash dump: not finished within 10 s\n" in piped.output:
+      doAssert not fileExists(sub / "viewSEG-20261215-000005-3.dmp"),
+        "latedump pipe: empty dump left"
+
+proc nilRedirect(path: string; diagnostics: var bool): CloseCrash {.nimcall.} = nil
+
+proc checkUnfinished(dir: string) =
+  ## The next start names a dump only when the file holds data and the crash
+  ## file does not say it is missing. Otherwise it quotes that line.
+  proc one(sub, crashText, dump: string; writeDump: bool): string =
+    let folder = dir / sub
+    createDir(folder)
+    let crash = folder / "viewSEG-20261215-000010-1.crash"
+    writeFile(crash, crashText)
+    if writeDump: writeFile(crash.changeFileExt("dmp"), dump)
+    let notes = startCrashLog(folder / "viewSEG-20261215-000011-2.log", nilRedirect)
+    finishCrashLog()
+    doAssert notes.len == 1, sub & ": " & $notes
+    notes[0].text
+
+  let fault = "Fault: access violation writing address 0x0\n"
+  let late = "No crash dump: not finished within 10 s"
+  let failed = "No crash dump: dbghelp could not write it"
+  let quoted = one("latequote", fault & late & "\n", "", true)
+  doAssert late in quoted, "latequote: " & quoted
+  doAssert "Crash dump:" notin quoted, "latequote named an unfinished dump: " & quoted
+  let failedNote = one("failedquote", fault & failed & "\n", "MDMP", true)
+  doAssert failed in failedNote and "Crash dump:" notin failedNote,
+    "failedquote: " & failedNote
+  let empty = one("empty", fault, "", true)
+  doAssert "Crash dump:" notin empty, "empty named an empty dump: " & empty
+  let named = one("named", fault, "MDMP", true)
+  doAssert named.endsWith(" Crash dump: " & dir / "named" /
+    "viewSEG-20261215-000010-1.dmp"), "named: " & named
+
 proc child(mode, session: string) =
   if mode == "hang": # a child that never ends: the test ends it after EndsWithin ms
     sleep(60_000)
@@ -645,7 +715,7 @@ proc child(mode, session: string) =
     of "stacktop": run(stackTopWorker)
     of "inpage": run(inPageWorker)
     of "heaplock": run(heapLockedWorker)
-    of "loaderlock": run(loaderLockedWorker)
+    of "loaderlock", "latedump": run(loaderLockedWorker)
     of "together":
       var threads: array[2, Thread[void]]
       for t in threads.mitems: createThread(t, gatedWorker)
@@ -713,6 +783,7 @@ proc main*() =
     return
   let dir = createTempDir("crash-", "")
   defer: removeDir(dir)
+  checkUnfinished(dir)
   when defined(windows) and not defined(console):
     block arm:
       doAssert not armFaultLine(0) and not armFaultLine(INVALID_HANDLE_VALUE), "armed nowhere"
@@ -730,6 +801,7 @@ proc main*() =
     checkEnds(dir, "heapheld", EndsWithin div 1000)
     checkLate(dir)
     checkWarning(dir)
+    checkLateDump(dir)
   block hang:
     # A child that does not end is ended by the test and reported as not ended.
     let run = runChild(@["hang", dir / "hang.log"])

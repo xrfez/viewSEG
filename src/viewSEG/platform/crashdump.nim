@@ -14,8 +14,8 @@
 ## fault, wakes that thread and waits for it, at most `DumpWait` (10 s); the
 ## waiting thread opens the dump and writes it, leaving itself out. If dbghelp
 ## or the file system blocks on a lock a faulting thread holds, the wait ends
-## and `dumpFault` says so: the line's writer then says the dump is missing and
-## ends the process (`faultline`).
+## and `dumpFault` says so and removes the file it opened: the line's writer
+## then says the dump is missing and ends the process (`faultline`).
 ##
 ## Nothing here ends the process except at quit: a normal return that finds a
 ## fault already under way (`endAfterFault`) waits for that fault's dump at
@@ -26,8 +26,9 @@
 when defined(windows):
   import std/[atomics, dynlib]
   from std/winlean import Handle, INFINITE, WAIT_OBJECT_0, GENERIC_WRITE, CREATE_ALWAYS,
-    FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE, createFileW, closeHandle, createEvent,
-    setEvent, waitForSingleObject, getCurrentProcess, terminateProcess
+    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, INVALID_HANDLE_VALUE, createFileW,
+    closeHandle, deleteFileW, createEvent, setEvent, waitForSingleObject, getCurrentProcess,
+    terminateProcess
 
   type
     # dbghelp.h packs its structures to 4 bytes.
@@ -101,6 +102,7 @@ when defined(windows):
     dumperId: uint32
     stage: Atomic[Stage]
     dumped: Atomic[bool]     ## the dumper wrote the whole dump
+    opened: Atomic[bool]     ## the dumper opened the dump file
     fault: pointer           ## the fault's `EXCEPTION_POINTERS`; nil for a raised signal
     faultThread: uint32
 
@@ -114,12 +116,14 @@ when defined(windows):
     result = int32(input.kind != IncludeThreadCallback or input.threadId != dumperId)
 
   proc writeFault() =
-    ## The dumper thread's work after a fault: the dump.
-    let file = createFileW(dumpPath, GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
+    ## The dumper thread's work after a fault: the dump. Shared for delete so
+    ## the faulting thread can remove it while this thread still holds it.
+    let file = createFileW(dumpPath, GENERIC_WRITE, FILE_SHARE_DELETE, nil, CREATE_ALWAYS,
       FILE_ATTRIBUTE_NORMAL, 0)
     var exception = DumpException(threadId: faultThread, pointers: fault)
     var callback = DumpCallbackInformation(routine: leaveDumperOut)
     if file != INVALID_HANDLE_VALUE:
+      opened.store(true) # before the write: a late dump still has a file to remove
       dumped.store(writeDump(getCurrentProcess(), getCurrentProcessId(), file, DumpKind,
         if fault != nil: addr exception else: nil, nil, addr callback) != 0)
       discard closeHandle(file)
@@ -134,7 +138,9 @@ when defined(windows):
   proc dumpFault*(pointers: pointer): DumpEnd {.raises: [].} =
     ## On the thread whose fault has the line: has the dump written, with the
     ## fault's `EXCEPTION_POINTERS` (nil for a raised signal), and waits for it,
-    ## at most `DumpWait`. `dumpOff` when not armed or after the disarm.
+    ## at most `DumpWait`. `dumpLate` and `dumpFailed` remove the file just
+    ## opened, so a later start does not name an unfinished dump. `dumpOff`
+    ## when not armed or after the disarm.
     result = dumpOff
     var expected = armed
     if stage.compareExchange(expected, dumping):
@@ -145,6 +151,10 @@ when defined(windows):
         if waitForSingleObject(done, DumpWait) != WAIT_OBJECT_0: dumpLate
         elif dumped.load: dumpWritten
         else: dumpFailed
+      # Only a file this run opened. DeleteFileW takes the process heap, and a
+      # fault may still hold that lock, so a path never opened is left alone.
+      if result in {dumpLate, dumpFailed} and opened.load:
+        discard deleteFileW(dumpPath)
 
   proc awaitDump*() {.raises: [].} =
     ## On any other faulting thread: waits for the dump of the fault that has

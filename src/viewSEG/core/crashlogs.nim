@@ -41,6 +41,13 @@ func faultIn(text: string): string =
       return line
   ""
 
+func noDumpIn(text: string): string =
+  ## A line that the dump is missing ("No crash dump: ...") in `text`.
+  for line in text.splitLines:
+    if line.startsWith("No crash dump:"):
+      return line
+  ""
+
 func errorLine(head, text: string): string =
   ## The failure a crash file names, from its first `FaultBytes` (`head`) and
   ## its last `QuotedBytes` (`text`). The runtime writes the frames first and
@@ -71,22 +78,47 @@ func dumpOf(crash: string): string =
     else: crash.changeFileExt("")
   result = stem & ".dmp"
 
-proc lastWords(path: string): string =
-  ## The failure the crash file at `path` names, read from its first
-  ## `FaultBytes` and its last `QuotedBytes` only: an arbitrary file is never
-  ## loaded at startup.
+proc readQuoted(path: string; head, text: var string): bool =
+  ## The first `FaultBytes` and the last `QuotedBytes` of `path`. False when
+  ## the file cannot be opened.
   var file: File
   if not fs.open(file, path):
-    return "Could not read the crash file."
-  var head = newString(FaultBytes)
-  var text = newString(QuotedBytes)
+    return false
+  head = newString(FaultBytes)
+  text = newString(QuotedBytes)
   try:
     head.setLen(fs.readBuffer(file, path, addr head[0], head.len))
     file.setFilePos(max(0, fs.getFileSize(path) - QuotedBytes))
     text.setLen(fs.readBuffer(file, path, addr text[0], text.len))
   finally:
     fs.closeChecked(file, path)
+  true
+
+proc lastWords(path: string): string =
+  ## The failure the crash file at `path` names, read from its first
+  ## `FaultBytes` and its last `QuotedBytes` only: an arbitrary file is never
+  ## loaded at startup.
+  var head, text: string
+  if not readQuoted(path, head, text):
+    return "Could not read the crash file."
   errorLine(head, text)
+
+proc missingDump(path: string): string =
+  ## The crash file's line that its dump is missing, or "" when it does not
+  ## say so. Read from the same ends as `lastWords`.
+  var head, text: string
+  if not readQuoted(path, head, text):
+    return ""
+  result = noDumpIn(head)
+  if result.len == 0: result = noDumpIn(text)
+
+proc holdsData(path: string): bool =
+  ## A file that exists and is not empty. A missing file, or one whose size
+  ## cannot be read, does not.
+  try:
+    fs.fileExists(path) and fs.getFileSize(path) > 0
+  except OSError:
+    false
 
 proc modified(path: string): Time =
   try:
@@ -106,7 +138,9 @@ proc removeWithDump(path: string) =
 proc previousRun(dir: string): seq[Note] =
   ## The newest unrenamed nonempty crash file and the newest empty one, each
   ## by the time it was written, not by the time in its name. The nonempty file
-  ## is warned about, with its dump when there is one. The empty one is said
+  ## is warned about, with its dump when that file holds data and the crash
+  ## file does not say the dump is missing; otherwise that line is quoted. The
+  ## empty one is said
   ## and removed when it is also newer than every other crash file; other empty
   ## files are removed unsaid, with their dumps. Seen files, and dumps whose
   ## crash file is gone, count toward the five kept; a crash file goes with its dump.
@@ -160,7 +194,10 @@ proc previousRun(dir: string): seq[Note] =
     reported = newest
     told = "An earlier run ended unexpectedly. " & newest & " — " & lastWords(newest)
     let dump = dumpOf(newest)
-    if fs.fileExists(dump):
+    let missing = missingDump(newest)
+    if missing.len > 0:
+      told.add " " & missing
+    elif holdsData(dump):
       told.add " Crash dump: " & dump
     result.add (sevWarning, told)
   if sayEmpty:
@@ -180,7 +217,8 @@ proc startCrashLog*(session: string;
   ## Before starting the window, keep the newest five crash files (seen files
   ## and dumps without a crash file included; a crash file's dump goes with it).
   ## The newest file is the one written last. A nonempty file that has not been
-  ## renamed is a warning, naming its dump when there is one, which stays until its row is visible in
+  ## renamed is a warning, naming its dump when that file holds data and the
+  ## crash file does not say it is missing, else quoting that line, which stays until its row is visible in
   ## the Messages list and this run returns normally (`finishCrashLog` renames
   ## that file `.seen.crash`). When the newest crash file is empty, the line "The last run
   ## ended without a message" is said as well, and the file removed. A session log does not mark it, and
