@@ -3151,14 +3151,14 @@ proc takeImported(state: var AppState; m: sink Msg) =
   let takenOff = e.shown.minus(l).count
   let what = if replace and label.len > 0: label else: name
   let n = if replace: e.setTo(l, what, keeps(by)) else: e.takeIn(l, what, keeps(by))
+  let sizeOnly = hasId and
+    (id.quick == 0 or at < 0 or state.remembered[at].state in {rsReading, rsSession})
   if n == 0:
-    state.log.add(sevInfo, "edits", (if replace and label.len > 0: "The edits of " & label &
-      " were on " & target & " already." else: "Every edit in " & name & " was on " & target &
-      " already."))
+    let said = (if replace and label.len > 0: "The edits of " & label & " were"
+      else: "Every edit in " & name & " was") & " on " & target & " already."
+    state.log.add(sevInfo, "edits", importSaid(said, sizeOnly))
   else:
-    state.log.add(sevInfo, target, importSaid(replace and label.len > 0, label, target,
-      given, takenOff, e.undoText, hasId and (id.quick == 0 or at < 0 or
-      state.remembered[at].state in {rsReading, rsSession})))
+    state.log.add(sevInfo, target, importSaid(e.undoText, sizeOnly))
     state.editsChanged(path, e.nextUndo)
 
 proc listMemory(state: var AppState) =

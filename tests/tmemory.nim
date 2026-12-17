@@ -41,6 +41,9 @@
 ## sizes for a session-only file, the NIF carrying a different size gave no warning.
 ## With no note when hashes could not be compared, a NIF imported with no records database
 ## did not say only the size was compared.
+## Without the missing remembered-entry check, importing into a project with an open file
+## raised IndexDefect. Without the size-only note on the no-change message, a repeated NIF
+## import omitted the comparison notice.
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -351,6 +354,11 @@ proc main*() =
       doAssert st.said("stored file size differs", sevWarning) == 0
       doAssert st.said("only its size was compared", sevInfo) == beforeNif + 1,
         "no records database: the import did not say only the size was compared"
+      let priorNotice = st.said("only its size was compared", sevInfo)
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
+      doAssert st.settle(st.said("only its size was compared", sevInfo) == priorNotice + 1)
+      doAssert st.said("only its size was compared", sevInfo) == priorNotice + 1,
+        "a repeated NIF import omitted the size-only notice"
       var note = ""
       for e in st.log:
         if e.severity == sevInfo and "only its size was compared" in e.text: note = e.text
@@ -369,6 +377,14 @@ proc main*() =
         sizeList.extractFilename in st.lastWarning, "the session-only NIF size mismatch was silent"
       doAssert st.said("only its size was compared", sevInfo) == beforeSize + 1,
         "a size mismatch with no records did not say only the size was compared"
+      st.shutdown()
+    block projectWithUnrememberedOpenFile:
+      var st = initAppState()
+      st.showFile(b)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project-with-open-file")
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: fx.dir / "list.NIF")
+      doAssert st.settle(st.said("only its size was compared") == 1)
       st.shutdown()
     block driveDoesNotAnswer:
       var st = start(config)

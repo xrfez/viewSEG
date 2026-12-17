@@ -69,6 +69,8 @@
 ## with the window test taken out, "b-far.sgy" came as a trace of zeros; with the refusal in
 ## `editTraces` taken out, "an edit is refused" failed on the first edit; with the sort by record
 ## time left out, trace 0 was the first file's, not the earliest shot's; with the listed files
+## with the broad "gather" text match in `lastSaid`, a later file message displaced the station
+## result;
 ## back in the job's reads, "stepAway" ended with a cancelled gather; with the shift taken out, "a
 ## later start was not shifted"; with no survey given, no trace was found; with the look for files
 ## listed twice taken out, 3 traces came, not 2; with the reopen refusal taken out, "a reopen was
@@ -236,12 +238,12 @@ proc sayings(st: AppState; word: string): int =
   for e in st.log:
     if e.text.contains(word): inc result
 
-proc lastSaid(st: AppState): string =
+proc lastSaid(log: MessageLog): string =
   ## The newest sentence about a gather.
-  for i in countdown(st.log.len - 1, 0):
-    let t = st.log[i].text
-    if t.startsWith("Gathered") or t.startsWith("No listed file") or "gather" in t:
-      return t
+  for i in countdown(log.len - 1, 0):
+    if log[i].source == "receiver gather": return log[i].text
+
+proc lastSaid(st: AppState): string = st.log.lastSaid
 
 proc drawnKilled(st: var AppState): seq[int] =
   ## The traces the main panel draws killed (blank) in its newest tile, once it is drawn.
@@ -329,6 +331,11 @@ proc moveStation(st: var AppState; x, y: float64; fromTime = NaN; forget = false
     moveFrom: (if fromTime.isNaN: 0.0 else: fromTime), moveForget: forget)
 
 proc main*() =
+  block lastSaidIgnoresFileMessages:
+    var log = initMessageLog()
+    log.add(sevInfo, "receiver gather", "Gathered 1 trace of receiver station 100/105.")
+    log.add(sevInfo, "open", "Opened a-plain.sgy: 30 traces in 1 gather")
+    doAssert log.lastSaid == "Gathered 1 trace of receiver station 100/105."
   sensorRules()
   mainThread = getThreadId()
   initLock touchLock
