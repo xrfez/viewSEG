@@ -303,8 +303,11 @@ old file are set aside (Messages says so; Edit > Undo, Ctrl+Z, brings them back;
 stay remembered for the file as it was).
 If the file was **cut short**, viewSEG stops reading it at once and says so in Messages.
 When the file stops changing, it returns to each panel still waiting for it, at the record
-that panel showed, or at the last available record if that record was lost. You can choose
-another file in a panel while it waits.
+that panel showed, or at the last available record if that record was lost. Each waiting
+panel says it is opening the file again, and Retry opens it again for all of them;
+a panel where you opened the same file meanwhile shows it too. You can choose another file
+in a panel while it waits. Leaving the project (New, Open or Close project) forgets the wait:
+the file does not come back in the next project.
 On Linux and macOS one case remains: a file cut short by another program *while viewSEG is
 reading it* (in the fraction of a second a pan, zoom or new record takes) stops viewSEG
 with "Bus error". Do not copy over or truncate a file viewSEG is reading; copy the new file

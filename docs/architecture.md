@@ -908,7 +908,9 @@ anew once it stops changing, in the same panels, at the same record and scales, 
 same layers (`closeSession(keepLayers)`, `Reopen`); one that is shorter is let go of at
 once, since reading the map past the file's new end ends the program (SIGBUS), and shown
 again once it stops changing. A single open job keeps each waiting panel and its gather
-until adoption. Closing a panel or choosing a different file in it withdraws its request.
+until adoption; a Retry of that open, and an open of the same file already asked for in
+another panel, keep the list. Closing a panel or choosing a different file in it withdraws
+its request; leaving the project withdraws them all.
 The panel's reader also `stat`s the file before each read
 from it, and reads nothing of a file shorter than it was opened. What remains (POSIX
 only: Windows does not let a mapped file be cut): a file cut short by another program

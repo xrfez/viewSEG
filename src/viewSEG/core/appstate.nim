@@ -46,7 +46,7 @@ type
     session: Session           ## a closing file's session, kept until its close job ends
     panel: PanelId             ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
     gather: int                ## an open: the gather shown first (a file opened again: the one it showed)
-    returning: seq[Reopen]     # panels and gathers waiting for this open after a change on disk
+    returning: seq[Reopen]     ## panels and gathers waiting for this open after a change on disk
     unwanted: bool             ## an open no longer wanted (another file was chosen): dropped when it comes
     surveyOpen: ref SurveyOpen ## shared by the probes of one Open request
     follow: bool               ## an open "Follow the latest" made: shown only when the file is whole

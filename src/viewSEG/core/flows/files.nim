@@ -431,9 +431,18 @@ proc openingFor(state: AppState; path: string): int =
       let info = state.jobs.info(o.job)
       if info.isNone or info.get.state != jsCancelled: result = i
 
-proc showReturning(state: var AppState; path: string; waiting: seq[Reopen];
+proc showReturning*(state: var AppState; path: string; waiting: seq[Reopen];
     by: CommandOrigin) =
-  # Keep one open job. Its pending entry owns the full list until it ends.
+  ## Shows `path` again in each panel of `waiting` still there, each at its
+  ## own gather, through one open whose pending entry keeps the whole list
+  ## until it ends. An open of `path` already asked for in another panel keeps
+  ## that panel too.
+  var waiting = waiting
+  let asked = state.openingFor(path)
+  if asked >= 0:
+    let o = state.opening[asked]
+    waiting.add Reopen(path: path, panel: if o.panel == NoPanel: MainPanel else: o.panel,
+      gather: o.gather)
   for i, r in waiting:
     let k = state.findPanel(r.panel)
     if k >= 0:
