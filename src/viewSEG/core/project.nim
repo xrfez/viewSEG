@@ -39,7 +39,7 @@ const
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
   SurveyFolder* = "survey"               ## legacy survey folder and prefix of generated O paths
   GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
-  SurveyStoreName* = "survey/survey.bin" ## an older project's binary survey
+  SurveyStoreName* = "survey/survey.bin" ## Legacy binary survey.
   SurveyNotImported* = "not imported on this computer" ## status of an entry missing from the database
   LockName* = ".lock"                    ## the lock between programs
   OwnerName* = "owner.nif"               ## who holds the lock

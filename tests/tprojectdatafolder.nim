@@ -31,9 +31,10 @@
 ## Using host separators alone for the old parent or moved suffix leaves the sibling behind.
 ## Dropping the selected-row, found-row or parent check counts or moves an extra row.
 ## Comparing exact strings at creation keeps both spellings of the first data folder.
+## Skipping rollback of the files left project.nif behind after the vendor note failed.
 import std/[assertions, json, os, strutils]
 import viewSEG/core/[project, projectnif, state]
-from viewSEG/core/vendormaps import VendorFolderName
+from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 from viewSEG/remote/tools import Frontend, stateReport
 import utils/[faultyfs, fixtures, waiting]
 
@@ -225,19 +226,25 @@ proc main*() =
       createDir job
       writeFile(job / "Thumbs.db", "not a project's")
       let vendorFolder = job / VendorFolderName
-      fault(vendorFolder, fkFail)
+      let doc = job / ProjectFileName
+      let note = vendorFolder / VendorReadmeName
       var st = start(config)
+      defer: discard st.shutdown()
+      fault(note, fkHang, {foOpen})
+      defer: release(note)
       st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(hung() == 1), "New did not reach its vendor note"
+      doAssert dirExists(vendorFolder) and fileExists(doc), "New had no entries to roll back"
+      fault(note, fkFail, {foOpen})
       doAssert st.settle(st.said("Cannot make the project")), "the failure is not said"
-      discard st.settle(st.jobs.active.len == 0)
+      doAssert st.settle(st.jobs.active.len == 0)
       doAssert not st.inProject
       doAssert fileExists(job / "Thumbs.db") and readFile(job / "Thumbs.db") == "not a project's"
-      doAssert not dirExists(job / "survey") and
-        not fileExists(job / ProjectFileName), "what the failed make made is still there"
-      fault(vendorFolder, fkNone)
+      doAssert not fileExists(doc), "the failed make left project.nif"
+      doAssert not dirExists(vendorFolder), "the failed make left vendormaps"
+      release(note)
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject), "a retry in the same folder fails"
-      st.shutdown()
   echo "tprojectdatafolder: done"
 
 when isMainModule:

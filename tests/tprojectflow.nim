@@ -569,7 +569,6 @@ proc checkRefusedNew(root: string) =
     st.apply Command(kind: ckNewProject, projectPath: dir)
     doAssert st.settle(hung() == 1), "New did not reach its writability check"
     writeFile(userFile, "my notes")
-    removeDir(dir / SurveyFolder)
     let docWrites = calls(foWrite, doc)
     fault(doc, fkHang, {foWrite})
     defer: release(doc)
@@ -597,7 +596,31 @@ proc checkRefusedNew(root: string) =
     doAssert readFile(userFile) == "my notes", "New removed the user's file during rollback"
     doAssert vendors in st.openRefusal,
       "the refusal omitted the folder that contained the user's file"
-    doAssert dir / SurveyFolder notin st.openRefusal, "New reported a folder that was gone"
+
+  when not defined(windows):
+    block rollbackBeforeLockRemoval:
+      for alreadyGone in [false, true]:
+        let dir = root / ("Rollback subfolder " & $alreadyGone)
+        let vendors = dir / VendorFolderName
+        let lock = dir / LockName
+        let layout = dir / ProjectLayoutName
+        fault(layout, fkHang, {foOpen})
+        defer: release(layout)
+        st.apply Command(kind: ckNewProject, projectPath: dir)
+        doAssert st.settle(hung() == 1), "New did not reach its writability check"
+        doAssert fileExists(vendors / VendorReadmeName), "New did not make the vendor folder"
+        if alreadyGone:
+          removeDir(vendors)
+        let lockWrites = calls(foWrite, lock)
+        fault(lock, fkHang, {foWrite})
+        defer: release(lock)
+        fault(layout, fkFail, {foOpen})
+        doAssert st.settle(hung() == 1 and calls(foWrite, lock) > lockWrites),
+          "New did not pause at lock removal"
+        doAssert not dirExists(vendors), "New started lock removal before cleaning up vendormaps"
+        release(lock)
+        doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+        doAssert vendors notin st.openRefusal, "New reported a removed folder"
 
   block stillInUse:
     let dir = root / "New with notes"
