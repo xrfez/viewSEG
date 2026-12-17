@@ -32,7 +32,9 @@
 ## With `usableWeight` always true, `usable` accepts 1,000,001 lb.
 ## Without the early return in `vibratorOf`, `noForce` gets a verdict instead of the bad
 ## weight. Requiring four traces for set A or choosing them before the profile is applied
-## leaves set B's accelerations in set A's window.
+## leaves set B's accelerations in set A's window. With the profile's set picking the traces
+## only for a .vib without ground force, `profileSetA` reopens a usable .vib on set A's profile
+## holding set B's traces 21/18/19/20.
 
 import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
@@ -207,6 +209,41 @@ proc main*() =
         let before = st.plots[0].result.gen
         doAssert st.openIt(vibFile(folder, "0002.VIB", synth))
         st.checkNoForce(asA, sentence, before)
+
+  block profileSetA:
+    # a .vib whose weights compute the ground force, reopened from the menu (no plotParams)
+    # on a project whose profile is on set A: set A's traces, roles by their codes
+    withFixtures fx:
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: st.shutdown()
+      st.readyArchive(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      doAssert st.openIt(vibFile(fx.dir / "sweeps", "0001.VIB", SynthVib()))
+      let traces = @[st.sessions[0].base]
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: traces)
+      doAssert st.settle(st.plots.len == 1 and st.plots[0].result.gen > 0 and
+        not st.plots[0].waiting), "no Vibrator result"
+      let before = st.plots[0].result.gen
+      var params = st.plots[0].params
+      params.accelSet = asA
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: params)
+      doAssert st.settle(st.plots[0].result.gen > before and not st.plots[0].waiting)
+      doAssert st.vibProfileInEffect.accelSet == asA
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: traces)
+      doAssert st.settle(st.plots.len == 1 and st.plots[0].result.gen > 0 and
+        not st.plots[0].waiting), "no Vibrator result on the reopen"
+      let w = st.plots[0]
+      doAssert w.params.accelSet == asA, "wrong accelerometer set"
+      let codes = st.traceCodes()
+      let shown = w.traces.mapIt(codes[it - st.sessions[0].base])
+      doAssert shown == @[21'i16, 258, 257, 267], "set B's traces in a set A window: " & $shown
+      let r = w.params.roles
+      doAssert r.source == rsCodes, "roles by " & $r.source
+      doAssert (shown[r.reference], shown[r.groundForce], shown[r.mass], shown[r.baseplate]) ==
+        (21'i16, 267'i16, 258'i16, 257'i16), $r
+      doAssert w.result.problem.len == 0 and w.result.qc.rows.len > 0, w.result.problem
 
   block usable:
     doAssert usableWeight(0.0) and usableWeight(-5.0) and usableWeight(1_000_000.0)

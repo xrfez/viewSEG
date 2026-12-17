@@ -713,7 +713,9 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
   eleven-trace `.vib`, each set has a reference and two accelerations. For both the window
   and folder QC, `applyFileScale` puts the reason ground force is missing in
   `SignatureAsk.forceProblem`. `vibratorOf` returns that problem before reading any role,
-  leaving the plots and QC rows empty.
+  leaving the plots and QC rows empty. In a project, `openPlot` takes the window's traces
+  from the QC profile's accelerometer set for every `.vib` opened without settings given,
+  whether or not its ground force was computed.
 - **A folder of sweeps.** The scan and the watch read each signature file's header through `fs`
   (`core/sweepinfo`: a `.dat`'s first two blocks and its last, a `.vib`'s 47 bytes) into
   `FileEntry.sweep`; no sample is decoded. `view/filetable` has the sweep columns (`sweepCell`)

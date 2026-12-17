@@ -1733,8 +1733,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
   let useProfile = cmd.plotView == avVibrator and s.isSignature and
     state.hasVibProfileInEffect and cmd.plotParams == AnalysisParams()
   if cmd.plotView == avVibrator and s.isSignature:
-    let accelSet = if useProfile and not s.signature.groundForceGiven:
-        state.vibProfileInEffect.accelSet
+    let accelSet = if useProfile: state.vibProfileInEffect.accelSet
       else: cmd.plotParams.accelSet
     traces = s.accelSetTraces(traces, accelSet)
   template p: untyped = state.panels[k]
