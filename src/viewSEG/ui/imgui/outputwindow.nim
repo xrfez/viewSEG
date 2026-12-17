@@ -355,10 +355,10 @@ proc importWork(path: string; note: ptr ImportNoteObj; gen: int): JobWork {.jobM
       note.why = ImportUnreadable
     note.gen = gen
 
-proc exportWork(path: string; added: bool; taken: seq[string]; rec: RunRecord;
+proc exportWork(path: string; added: bool; taken: ProtectedFiles; rec: RunRecord;
     res: BatchResult): JobWork {.jobMaker.} =
   ## Writes the run's log. The sizes of the files written are asked here, off the
-  ## UI thread. Not over a file in `taken` (the run's own, or open ones), and not
+  ## UI thread. Not over a file in `taken` (the project's, the run's or open ones), and not
   ## over a file that exists when ".txt" was added to the name the person gave.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
@@ -413,11 +413,11 @@ proc startExport(ui: var OutputUi; st: AppState) =
   ## A failure is a job that failed, which Messages says with its reason.
   cancelJob(st, ui.exportJob)
   if not ui.haveResult: return
-  var taken: seq[string] = @[]
+  var taken = ownFiles(st.projectDir, st.project.doc)
   for item in ui.result.items:
-    taken.add normalizedPath(ui.record.source / item.relative)
-    if item.destination.len > 0: taken.add normalizedPath(item.destination)
-  for s in st.sessions: taken.add normalizedPath($s.path)
+    taken.protect(ui.record.source / item.relative)
+    if item.destination.len > 0: taken.protect(item.destination)
+  for s in st.sessions: taken.protect($s.path)
   ui.exportJob = st.jobs.submit(JobSpec(title: ExportTitle, lane: jlBackground),
     exportWork(ui.exportPath, ui.exportAdded, taken, ui.record, ui.result))
 

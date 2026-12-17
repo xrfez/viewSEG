@@ -38,8 +38,9 @@
 ## "EPSG:4267") (from user))))`. An `of` gives the original's paths and its identity
 ## (`size`, `quick`, and `full` when known), so another file at those paths does not inherit it.
 ## `from` is one of `header`, `user` or `assumed`; `said` is what the header said.
-## The records database holds imported headers and coordinate systems. A legacy copy key
-## can match another entry in the document while reading; the writer uses the original's paths.
+## The records database holds imported headers and coordinate systems. An older document's
+## `(of "survey/files/x" ...)` matches the file entry naming that copy. A repeated original
+## has an `occurrence` counting all entries with the same paths, starting at one.
 ## An unmatched or invalid `crs` or `of` is reported and skipped. A child this version does not
 ## know, of `crs`, `of` or `surveycrs`, is kept and written back. For duplicate `crs` and
 ## `surveycrs` nodes or duplicate systems for an original, the first counts. A WKT over
@@ -154,7 +155,7 @@
 ## the part it was read in. Absent means none, so a project made earlier is
 ## written back without the node.
 
-import std/[algorithm, math, options, sequtils, strutils, times, unicode]
+import std/[algorithm, math, options, sequtils, strutils, tables, times, unicode]
 import parseSEG
 import app/surveyrequest
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
@@ -331,13 +332,17 @@ proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
     if f.crs.isSome and f.crs.get.def.hasCrs: any = true
   if any:
     w.open "surveycrs"
+    var occurrences = initCountTable[ProjectPath]()
     for f in d.listedFiles:
+      occurrences.inc f.original
       if f.crs.isSome and f.crs.get.def.hasCrs:
         w.open "of"
         w.place f.original
         w.value("size", f.size)
         w.value("quick", hex(f.quick))
         if f.full != 0: w.value("full", hex(f.full))
+        let occurrence = occurrences[f.original]
+        if occurrence > 1: w.value("occurrence", int64(occurrence))
         w.writeSourceCrs(f.crs.get, f.crsLater)
         for n in f.crsOfLater: w.add n
         w.close
@@ -854,6 +859,7 @@ proc surveyCrsOf(r: var Reading; n: NifNode; d: var ProjectDoc) =
   # Match an original and its identity. An older document keys the same entry by copy name.
   var original = ProjectPath()
   var legacyCopy = ""
+  var occurrence = 0
   var size = -1'i64
   var quick, full = 0'u64
   var sawQuick = false
@@ -870,9 +876,10 @@ proc surveyCrsOf(r: var Reading; n: NifNode; d: var ProjectDoc) =
     elif r.place(k, original): discard
     else:
       case k.tag
-      of "size", "quick", "full":
+      of "size", "quick", "full", "occurrence":
         let before = r.said
-        if k.tag == "size": r.integer(k, size)
+        if k.tag == "occurrence": r.count(k, occurrence)
+        elif k.tag == "size": r.integer(k, size)
         elif k.tag == "quick":
           r.hash(k, quick)
           sawQuick = true
@@ -892,10 +899,12 @@ proc surveyCrsOf(r: var Reading; n: NifNode; d: var ProjectDoc) =
     ok = false
   if ok:
     ok = false
+    var seen = 0
     for i, f in d.unheld.mpairs:
       let matches = if legacyCopy.len > 0: legacyCopy == r.legacyCopies[i]
                     else: original == f.original
-      if matches and f.size == size and f.quick == quick and
+      if matches: inc seen
+      if matches and occurrence in [0, seen] and f.size == size and f.quick == quick and
           (f.full == 0 or full == 0 or f.full == full):
         ok = true
         if f.crs.isSome:

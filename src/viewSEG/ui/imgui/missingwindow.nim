@@ -34,7 +34,7 @@ type
     side*: StationSide                ## which stations the rows are: the CSV's header says
     withStats*, live*: bool
     database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
-    taken*: seq[string]               ## normalised paths an export must not replace
+    taken*: ProtectedFiles            ## normalised paths an export must not replace
 
   Scan = object
     ## One tab's job and what it answered.

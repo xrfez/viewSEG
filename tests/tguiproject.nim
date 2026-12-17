@@ -37,6 +37,7 @@
 ## stations ("n sources, n receivers"), "the Survey rows count what the records database
 ## holds" failed.
 
+## Without a mark the original listed as unimported was invisible to a pick.
 ## Without the notice the Project window did not offer Import again.
 import std/[assertions, math, monotimes, options, os, strutils, times]
 from viewSEG/core/projectnif import projectDocument
@@ -340,6 +341,11 @@ proc main*() =
     step("the Project window offers Import again", noop, proc (f: FrameInfo): bool =
       f.markOf("project.survey.again").size.x > 0 and
         f.markOf("project.survey.notice").size.x > 0)
+    step("the listed original can be picked", proc (f: FrameInfo) =
+      if f.markOf("project.survey.unheld.0").size.x == 0:
+        f.click(f.markOf("project.survey.header").centre), proc (f: FrameInfo): bool =
+      doAssert f.markOf("project.survey.unheld.0").size.x > 0, "unmarked survey original"
+      result = true)
     step("one click reads the original", proc (f: FrameInfo) =
       let shot = getEnv("VIEWSEG_SURVEY_NOTICE_PNG")
       if shot.len > 0: doAssert f.savePng(shot)

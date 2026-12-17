@@ -26,7 +26,7 @@ type
     rows*: seq[StationRow]
     totals*: Totals
     side*: StationSide
-    taken*: seq[string]               ## files the CSV must not replace
+    taken*: ProtectedFiles            ## files the CSV must not replace
     withStats*, live*: bool
     database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
 

@@ -5,7 +5,7 @@
 ##   It leaves the new copy to open the project and keep its lock.
 ## - `openProjectWork` (interactive lane) reads the project document, takes
 ##   the lock between programs, reads the project's window arrangement,
-##   and looks at the data folders and survey originals. With a
+##   and looks at the data folders. With a
 ##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
 ## - Project imports and updates write to the records database in `projectjobs/surveyimport`.
@@ -15,7 +15,7 @@
 ##   survey as the import does, from the geometry already made
 ##   (`mkJoining`): every file opened in a project is matched without the
 ##   import's window.
-## - `lookWork` looks at the data folders and originals again;
+## - `lookWork` looks at the data folders again;
 ##   `unlockWork` lets the lock go.
 ## - `backupDatabaseWork` (background lane) copies the open project's records
 ##   database into the project folder as `records.vsdb`, when the user asks.
@@ -81,13 +81,8 @@ proc lookOriginal*(c: SurveyEntry; dir: string;
       except IOError, OSError:
         discard
 
-proc looks(doc: ProjectDoc; dir: string; folders: var seq[PlaceLook];
-    originals: var seq[OriginalLook]) =
-  ## The data folders looked at; the originals only listed as not looked at
-  ## yet (`originalsWork` does that: they may be large, or on a drive that does
-  ## not answer, and no open waits for them).
+proc looks(doc: ProjectDoc; dir: string; folders: var seq[PlaceLook]) =
   for p in doc.data: folders.add lookPlace(p, dir)
-  for c in doc.survey: originals.add OriginalLook(state: osLooking)
 
 proc hostName(): string =
   result = getEnv("HOSTNAME")
@@ -333,7 +328,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           result.layoutFound = true
         for n in l.notes: result.problems.add n.text
       ctx.setPhase "looking at its folders"
-      looks(result.doc, dir, result.folders, result.originals)
+      looks(result.doc, dir, result.folders)
     except JobCancelledError:
       if result.lock.locked: fs.unlock(result.lock)
       raise
@@ -446,8 +441,7 @@ proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnLooked)
     {.cast(gcsafe).}:
-      looks(doc, dir, news.folders, news.originals)
-    news.originals.setLen 0
+      looks(doc, dir, news.folders)
     to.post(ctx.id, news)
 
 func latestSurveyOriginals*(files: openArray[SurveyEntry]): seq[bool] =

@@ -98,14 +98,12 @@ envelope and others.
 
 **Keep a job in a project.** A project is always open. Its settings and reference archive
 live in the project folder. Its local records database holds the survey, edits, shot table
-and job counts. Reopening restores the survey from that database. Originals listed in the
-project document without a local database entry are shown as “not imported on this computer”.
+and job counts. Reopening restores the survey from that database.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for locating moved data folders across Linux and Windows, merging or replacing surveys,
 updating changed originals, importing a missing survey again, and maintaining the database.
 On startup, named files open after the project's survey check and any restore attempt.
-Survey requests made during that check are refused with a message naming the check.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when

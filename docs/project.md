@@ -331,7 +331,8 @@ closing, quitting and jobs do not write a records file in the project folder. Pr
 Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
 before that copy is in place leaves the earlier one. Nothing else writes that copy.
 - **`survey/`** may contain legacy copies and a binary survey from an older version.
-  Import, Update, reopen and Clear survey leave that folder untouched. The project's
+  Import, Update, reopen and Clear survey leave that folder untouched. Report exports
+  and the Output log also protect the entire legacy `survey/files/` folder. The project's
   records database holds the parsed survey, headers, reading choices and hashes of
   the originals. It also holds the O records generated from X.
   Survey files the document names that the records database lacks (an older version's, or
@@ -435,7 +436,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (positionTolerance 0.0)))
  ```
 
-  The document identifies survey entries by original paths and import identity. Older
+  The document identifies survey entries by original paths and import identity. For a
+  repeated original the coordinate system's `of` also records its position among entries
+  with those paths (`occurrence`, counting from one). Older
   documents may also contain copy names, which are dropped the next time the document is
   saved. On reopen, viewSEG checks any interrupted import listed under `importing` for
   conflicting relation files. It restores the held survey from the database without
@@ -1003,7 +1006,7 @@ is open they are looked at in a job of their own on a lane of its own (`original
 with progress and a cancel), so an original on a share that does not answer, or one
 touched and large, holds up nothing: not the open, and not the hash of any data file
 ("edits being checked"). An original found changed by a read of every byte is not read
-again until its time moves: the time it was found changed at is kept in `project.nif`. When one's time moved but every byte is its copy's,
+again until its time moves: the time it was found changed at is kept in `project.nif`. When the time moves but the full hash matches the hash held at import,
 the new time is recorded in `project.nif`. Import and restore run on the background
 lane. They share the project's records database queue. The disk thread writes the project
 document and its layout, and appends this run's messages to its file in Logs/. A project on a drive that does not answer

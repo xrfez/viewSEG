@@ -6,6 +6,7 @@
 ##   file the log was read from; a shot log is not copied under `shotlogs/`;
 ## - a new file in the project folder is not one of them.
 ##
+## Without the protected folder, an export could replace an unlisted survey copy.
 ## Seen to fail, each line of `exportTaken` left out alone: the records database ("the records
 ## database can be written over"), a shot log's file ("the shot-log file can be written
 ## over"), the map's survey files ("the survey file can be written over") and the project's
@@ -58,6 +59,7 @@ proc main*() =
     doAssert normalizedPath(st.recordsFile) in taken, "the records database can be written over"
     doAssert normalizedPath(job / FolderCopyName) in taken,
       "the database's folder copy can be written over"
+    doAssert job / "survey" / "files" / "old.s" in taken, "export allowed over legacy copy"
     doAssert normalizedPath(job.documentOf) in taken, "the project document can be written over"
     doAssert normalizedPath(ShotLog) in taken, "the shot-log file can be written over"
     doAssert normalizedPath(job / "missing-traces.csv") notin taken,

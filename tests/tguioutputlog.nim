@@ -15,6 +15,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With VIEWSEG_SCREENSHOTS set, the results with the button are saved as PNG.
 
+## Without project file protection the log replaced a legacy survey copy.
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, log, processing, state]
@@ -228,6 +229,22 @@ proc main*() =
         addTxt(f), proc (f: FrameInfo): bool = said(f, ExportExists))
       step("an export over a file the run read is refused", exportTo(sourceFile),
         proc (f: FrameInfo): bool = said(f, ExportIsData))
+
+      var legacy = ""
+      proc exportOverCopy(f: FrameInfo): bool =
+        if legacy.len == 0:
+          doAssert f.core.inProject
+          legacy = f.core.projectDir / "survey" / "files" / "old.sps"
+          createDir(legacy.parentDir)
+          writeFile(legacy, "survey copy")
+        result = exportTo(legacy)(f)
+      proc copyProtected(f: FrameInfo): bool =
+        doAssert readFile(legacy) == "survey copy", "log replaced a legacy copy"
+        var refused = 0
+        for e in f.core.log:
+          if ExportIsData in e.text: inc refused
+        result = refused >= 2
+      step("the log leaves legacy copies alone", exportOverCopy, copyProtected)
 
       var at = 0
       var started = false

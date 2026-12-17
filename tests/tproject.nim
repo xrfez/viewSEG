@@ -63,6 +63,7 @@
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
 ## With the missing text choice message unchanged, it did not say Output uses
 ## the viewSEG default text header and a slice by shot log writes its own.
+## Without folder protection an export could replace a legacy survey copy.
 ## With the id left out of the writer, the document held no `(id`.
 
 import std/[assertions, options, strutils, times]
@@ -450,11 +451,13 @@ proc main*() =
         "an import original where it was found": "/old/drive/old.x",
         "an import original": "/media/usb/shots.csv"}:
       doAssert h(path) in own, what & " is not among the project's files: " & $own
-    doAssert h"/jobs/Land 2026/survey/files/plan.s" notin own, "a synthetic copy was protected"
+    doAssert h"/jobs/Land 2026/survey/files/plan.s" in own, "legacy copy unprotected"
+    doAssert h"/jobs/Land 2026/survey/files/old/line.r" in own, "nested legacy copy unprotected"
+    doAssert h"/jobs/Land 2026/survey/files2/plan.s" notin own, "unrelated folder protected"
     doAssert h"/jobs/plan.csv" notin own, "/jobs/plan.csv is among the project's files"
     doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"
     doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"
-    doAssert ownFiles("", d).len == 0, "no project holds no file"
+    doAssert h"/survey/files/plan.s" notin ownFiles("", d), "no project holds no file"
   block outputNames:
     # Two patterns, each separator, a width, a quoted label and non-ASCII text.
     # A quote cannot sit in a text part: patternProblem refuses it as a file name.

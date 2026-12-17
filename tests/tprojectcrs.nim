@@ -3,6 +3,7 @@
 ##
 ## - the project's system, with a code (name, unit, dataset version, WKT) and
 ##   with none (a WKT and `custom`), read back as written;
+## - without the occurrence in a repeated original's key the second system was lost;
 ## - a survey file's system with each of the three origins, and what its
 ##   header said;
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
@@ -170,6 +171,20 @@ proc main*() =
       doAssert back.unheld[1].crs == d.survey[1].crs, "the three origins " & $origin
       doAssert back.unheld == d.survey
     doAssert "(from header)" in projectDocument(d)
+
+  block repeatedOriginal:
+    var d = sample()
+    d.survey[0].full = 7
+    d.survey[1] = d.survey[0]
+    d.survey[0].onlyKinds = {scReceivers}
+    d.survey[1].onlyKinds = {scSources}
+    d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
+    d.survey[1].crs = some(SourceCrs(def: TexasCode, origin: coUser))
+    let back = load(projectDocument(d), problems)
+    doAssert problems.len == 0 and back.unheld == d.survey, "second system lost"
+    d.survey[0].crs = none(SourceCrs)
+    doAssert load(projectDocument(d), problems).unheld == d.survey,
+      "a system moved to an earlier reading of the same original"
 
   block legacy_original:
     var d = sample()

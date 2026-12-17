@@ -302,7 +302,7 @@ type
     ## A project's job's result, for the UI thread.
     dir*: string                         ## the project folder
     folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
-    originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
+    originals*: seq[OriginalLook]        ## pnOriginals only, in held file order
     problems*: seq[string]               ## pnOpened: recoverable problems to log
     case kind*: NewsKind
     of pnOpened:
@@ -564,22 +564,35 @@ func locateFolder*(doc: ProjectDoc; was: string): int =
     if was.sameFolder(d.absolute) or was.sameFolder(d.path) or was.sameFolder(d.displayName):
       return i
 
-func ownFiles*(dir: string; doc: ProjectDoc): seq[string] =
+type ProtectedFiles* = object ## Files and legacy survey folder an export must leave alone.
+  paths: seq[string]
+  copies: string
+
+proc protect*(files: var ProtectedFiles; path: string) {.inline.} =
+  ## Include a file by its normalized path.
+  files.paths.add normalizedPath(path)
+
+func contains*(files: ProtectedFiles; path: string): bool {.inline.} =
+  ## Whether the normalized destination names a protected file or lies in the old copy folder.
+  path in files.paths or path.isInside(files.copies)
+
+func ownFiles*(dir: string; doc: ProjectDoc): ProtectedFiles =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
-  ## database, the legacy `survey.bin`, each listed original (the path relative
-  ## to the project, resolved there, and where it was last found), and the originals of an
+  ## database, the legacy `survey.bin` and `survey/files/` tree, each listed original
+  ## (relative to the project and where it was last found), and the originals of an
   ## interrupted import in the same way. A shot log is not copied into the project.
   ## A file of the same name beside the project is not one of them. None for no project
   ## (`dir` ""). An export the user names a file for never writes over one of them.
   ## Touches no disk.
-  result = @[]
+  result = ProtectedFiles()
   if dir.len > 0:
-    result = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
+    result.copies = normalizedPath(dir / SurveyFolder / "files")
+    result.paths = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
-    for s in doc.listedFiles: result.add s.original.originalPaths(dir)
-    for f in doc.importing: result.add f.original.originalPaths(dir)
-    for path in result.mitems: path = normalizedPath(path)
+    for s in doc.listedFiles: result.paths.add s.original.originalPaths(dir)
+    for f in doc.importing: result.paths.add f.original.originalPaths(dir)
+    for path in result.paths.mitems: path = normalizedPath(path)
 
 func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =
   ## `p` re-pointed when the folder `fromDir` it was under is now `toDir`

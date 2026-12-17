@@ -669,8 +669,9 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
               ClearSurveyHelp, true, marks) and ui.focusProject.acts:
             res.clearSurvey = true
-        for c in p.doc.unheld:
+        for i, c in p.doc.unheld:
           t.dim(c.original.displayName & ": " & SurveyNotImported)
+          marks.mark("project.survey.unheld." & $i)
           tip(c.original.absolute)
       let underlaysOpen = igCollapsingHeader_TreeNodeFlags("Underlays##underlays", 0)
       marks.mark("project.underlays.header")
