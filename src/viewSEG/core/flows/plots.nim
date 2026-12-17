@@ -2447,18 +2447,17 @@ proc followSpectra(state: var AppState) =
   ## Frozen, it keeps the traces and the file it had.
   for w in 0 ..< state.spectra.len:
     template sw: untyped = state.spectra[w]
-    if sw.id == LiveSpectrum or sw.frozen: continue
-    let k = state.findPanel(sw.panel)
-    if k < 0 or state.panels[k].layers.len == 0: continue
-    let i = state.shownFile(k)
-    if i < 0:
-      state.blockSpectrum(w, -1, "the plot shows no file")
-      continue
-    if sw.heldOpen and not state.spectrumMoved(w, k, i):
-      state.followSpectrumFilters(w, k)
-    else:
-      sw.heldOpen = false
-      if not state.repickSpectrum(w, k, i): state.followSpectrumFilters(w, k)
+    if sw.id != LiveSpectrum and not sw.frozen:
+      let k = state.findPanel(sw.panel)
+      if k >= 0 and state.panels[k].layers.len > 0:
+        let i = state.shownFile(k)
+        if i < 0:
+          state.blockSpectrum(w, -1, "the plot shows no file")
+        elif sw.heldOpen and not state.spectrumMoved(w, k, i):
+          state.followSpectrumFilters(w, k)
+        else:
+          sw.heldOpen = false
+          if not state.repickSpectrum(w, k, i): state.followSpectrumFilters(w, k)
 
 proc followPlots*(state: var AppState) =
   ## After every change: each New plot window not frozen follows the Seismic
@@ -2472,20 +2471,20 @@ proc followPlots*(state: var AppState) =
   state.followSpectra()
   for w in 0 ..< state.plots.len:
     template pw: untyped = state.plots[w]
-    if pw.frozen: continue
-    if pw.view in {avCorrelation, avEnvelope, avVibrator} and
-        (pw.archiveSeen != state.chosenRef or pw.archiveRev != state.refsRev):
-      # The file may already be closed: `askPlot` then cannot replace the
-      # picture, and the old curves must not remain.
-      if not state.askPlot(w) and pw.view == avCorrelation and not pw.result.awaiting and
-          state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
-        let blocked = state.correlationBlock(0.0)
-        state.showCorrelationProblem(w, blocked.problem, blocked.name)
-    let k = state.findPanel(pw.panel)
-    if k < 0 or state.panels[k].layers.len == 0: continue
-    let i = state.shownFile(k)
-    if i < 0: continue
-    if state.pickChanged(w, k, i):
-      if not state.repick(w, k, i): state.followFilters(w, k)
-    else:
-      state.followFilters(w, k)
+    if not pw.frozen:
+      if pw.view in {avCorrelation, avEnvelope, avVibrator} and
+          (pw.archiveSeen != state.chosenRef or pw.archiveRev != state.refsRev):
+        # The file may already be closed: `askPlot` then cannot replace the
+        # picture, and the old curves must not remain.
+        if not state.askPlot(w) and pw.view == avCorrelation and not pw.result.awaiting and
+            state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
+          let blocked = state.correlationBlock(0.0)
+          state.showCorrelationProblem(w, blocked.problem, blocked.name)
+      let k = state.findPanel(pw.panel)
+      if k >= 0 and state.panels[k].layers.len > 0:
+        let i = state.shownFile(k)
+        if i >= 0:
+          if state.pickChanged(w, k, i):
+            if not state.repick(w, k, i): state.followFilters(w, k)
+          else:
+            state.followFilters(w, k)
