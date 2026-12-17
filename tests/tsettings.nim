@@ -32,6 +32,9 @@
 ## age limit of -1 days was read"; with its clamp left out of `cleaned`, "a change of the
 ## age limit was not brought into the range".
 ## Omitting cleared Files and Map choices brought the site's values back after shutdown.
+## Omitting the cleared display flags, break size and normalise window (first breaks, picks,
+## model, weak, around, sizes) brought the site's values back: `clearedDisplayOverSite` failed.
+## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
 ## The old bin minimum also rejected small positive sizes accepted by the map.
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
 ## Dropping the lower bounds accepted negative bins, one sector or too small a tolerance.
@@ -745,6 +748,56 @@ proc main*() =
     doAssert next.notes.len == 0, $next.notes
     doAssert next.settings.files == FilesView(), $next.settings.files
     doAssert next.settings.map == MapOptions(), $next.settings.map
+
+  block clearedDisplayOverSite:
+    let dir = tmp / "clearedDisplay"
+    createDir(dir)
+    let site = dir / "site.nif"
+    let user = dir / SettingsFileName
+    var defaults = Settings()
+    defaults.plot.display = DisplaySettings(firstBreaks: true, breakShowPicks: false,
+      breakShowModel: false, breakShowWeak: true, breakSize: bzLarge, normAround: true,
+      normBeforeMs: 5, normAfterMs: 7)
+    writeFile(site, settingsDocument(defaults))
+    let first = loadSettings(user, site)
+    doAssert first.notes.len == 0, $first.notes
+    let site0 = first.settings.plot.display
+    doAssert site0.firstBreaks and not site0.breakShowPicks and not site0.breakShowModel and
+      site0.breakShowWeak and site0.breakSize == bzLarge and site0.normAround and
+      site0.normBeforeMs == 5 and site0.normAfterMs == 7, $site0
+    var st = initAppState()
+    st.keepSettingsIn(dir, first)
+    var s = st.settings
+    s.plot.display = DisplaySettings()
+    st.apply Command(kind: ckSettings, settings: s)
+    st.shutdown()
+    let next = loadSettings(user, site)
+    doAssert next.notes.len == 0, $next.notes
+    let d = next.settings.plot.display
+    doAssert not d.firstBreaks and d.breakShowPicks and d.breakShowModel and
+      not d.breakShowWeak and d.breakSize == bzMedium and not d.normAround and
+      d.normBeforeMs == DefaultAroundBeforeMs and d.normAfterMs == DefaultAroundAfterMs, $d
+
+  block clearedVibratorOverSite:
+    let dir = tmp / "clearedVibrator"
+    createDir(dir)
+    let site = dir / "site.nif"
+    let user = dir / SettingsFileName
+    var defaults = Settings()
+    defaults.plotOptions.vibrator = VibratorOptions(setupOpen: true, setupSet: true)
+    writeFile(site, settingsDocument(defaults))
+    let first = loadSettings(user, site)
+    doAssert first.notes.len == 0, $first.notes
+    doAssert first.settings.plotOptions.vibrator.setupOpen
+    var st = initAppState()
+    st.keepSettingsIn(dir, first)
+    var s = st.settings
+    s.plotOptions.vibrator.setupOpen = false
+    st.apply Command(kind: ckSettings, settings: s)
+    st.shutdown()
+    let next = loadSettings(user, site)
+    doAssert next.notes.len == 0, $next.notes
+    doAssert not next.settings.plotOptions.vibrator.setupOpen, "setupOpen came back"
 
   block debounce:
     let dir = tmp / "app2"
