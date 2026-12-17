@@ -27,11 +27,17 @@
 ## Synthetic files only, from the join fixtures' survey.
 ## Without the survey positions card after close, the single joined write failed with
 ## "single joined write lost the survey positions card".
+## Seen to fail with POSITIONS reopening the source path: an SPS X join with a
+## later receiver aborted single and both batch writes after a rename. Replacing
+## the path with a file holding the joined point hid the card on a station-only join.
+## Removing the point comparison added a card for an unchanged SEG-2 point. Removing
+## the SEG-2 decoder choice, in-memory bypass, or SEG-D extension bound stopped the write.
 
-import std/[math, options, os, strutils, tempfiles]
+import std/[assertions, math, options, os, strutils, tempfiles]
 import parseSEG
 import parseSEG/model/traceindex
-import viewSEG/core/[edits, filememory, jobs, join, outputbatch, outputjobs, sigtypes, stationmoves]
+import viewSEG/core/[edits, filememory, filesystem, jobs, join, outputbatch, outputjobs,
+  sigtypes, stationmoves]
 import viewSEG/core/records/storethread
 import utils/[fixtures, waiting]
 
@@ -111,8 +117,8 @@ func says(lines: seq[string]; text: string): bool =
   for line in lines:
     if holds(line, text): return true
 
-proc segdAt(dir, name: string; x: float64; traces: int): string =
-  ## SEG-D Rev 3 traces whose headers hold receiver X `x`.
+proc segdAt(dir, name: string; x: float64; traces: int; point = NaN): string =
+  ## SEG-D Rev 3 traces with receiver X `x` and an optional source point.
   result = dir / name
   var w = openSeismicWriter(result, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 4))
   var buf = @[1.0'f32, 2, 3, 4]
@@ -120,6 +126,8 @@ proc segdAt(dir, name: string; x: float64; traces: int): string =
     var k = initTraceKeys()
     (k.record, k.channel, k.time, k.rcvX, k.rcvY, k.srcX, k.srcY) =
       (1.0, float64(i + 1), 1_700_000_000.0, x, 2.0, 3.0, 4.0)
+    if not point.isNaN:
+      (k.srcLine, k.srcPoint) = (1.0, point)
     (k.t0Ms, k.intervalUs, k.status) = (0.0, 2000.0, tsLive)
     w.writeTrace(k, buf, channelType = sctSeismic)
   let log = w.close()
@@ -354,6 +362,18 @@ proc runCases(fx: Fixtures; outDir: string) =
 
   block noSlotRev21:
     let src = rev21(fx.dir)
+    block sourceStation:
+      var held = openSeismic(src, keys = true)
+      defer: held.close()
+      held.mindex.keys[0].srcPoint = 77.0
+      held.mindex.markJoined(0, {jgSourceStation})
+      let dest = outDir / "rev21-source.sgy"
+      let got = runWrite(held, src, dest, OutputOptions(format: ofSegy))
+      doAssert got.st == jsDone, "Rev 2.1 source point write aborted: " & got.wrote.reason
+      var back = openSeismic(dest, keys = true)
+      defer: back.close()
+      doAssert back.traceKeys(0).srcPoint == 77.0
+      doAssert "POSITIONS: from the project's survey" in back.textHeader
     var g = openSeismic(src, keys = true)
     doAssert g.len == 1, "the Rev 2.1 file did not open"
     markReceiver(g, 500_000)
@@ -432,6 +452,142 @@ proc runCases(fx: Fixtures; outDir: string) =
 
   f.close()
 
+proc runIt(ask: BatchAsk; openFiles: seq[OpenFile] = @[]): BatchResult =
+  let jobs = initJobs()
+  let sink = BatchSink()
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), openFiles,
+    addr sink[]))
+  doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
+    "the batch did not finish"
+  doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason
+  result = sink.result
+
+proc relationSurvey(withReceiver: bool): SurveyGeometry =
+  result = initSurveyGeometry()
+  result.addSps(SpsFile(relations: @[SpsRelation(fieldRecord: 1, recordIncrement: 1,
+    recordType: 'X', instrumentCode: '1', srcLine: 3.0, srcPoint: FirstSrcPoint, srcIndex: 1,
+    fromChannel: 1, toChannel: 2, channelIncrement: 1, rcvLine: RcvLine,
+    fromReceiver: FirstRcvPoint,
+    toReceiver: FirstRcvPoint + 1, rcvIndex: 1)]))
+  if withReceiver:
+    result.addSps(SpsFile(points: @[SpsPoint(kind: pkReceiver, line: RcvLine,
+      point: FirstRcvPoint + 1, index: 1, easting: rcvX(2), northing: OriginY,
+      elevation: Elevation)]))
+
+proc renameAtPart(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  # The writer claims its part after the batch has opened and joined the input.
+  if op == foWrite and path.extractFilename.startsWith("batch-source.sgy.part-"):
+    setFsHook(nil)
+    let src = path.parentDir.parentDir / "relations-in" / "batch-source.sgd"
+    try:
+      moveFile(src, src & ".moved")
+    except IOError as e:
+      raise newException(OSError, e.msg, e)
+
+proc refuseVirtualHeaderRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foHeaders and path.extractFilename == "virtual-source.seg2":
+    raise newException(OSError, "header read reached the file system for an in-memory input")
+
+proc checkRelationOutput(dest: string; withReceiver = false; card = true) =
+  var back = openSeismic(dest, keys = true)
+  defer: back.close()
+  doAssert back.len == 2
+  doAssert back.traceKeys(0).srcPoint == FirstSrcPoint, "the joined source point was lost"
+  if withReceiver:
+    doAssert near(back.traceKeys(1).rcvX, rcvX(2)), "the later joined receiver was lost"
+  doAssert ("POSITIONS: from the project's survey" in back.textHeader) == card,
+    if card: "the SPS X join lost the survey positions card"
+    else: "the unchanged source point claimed survey positions"
+
+proc runJoinedConversionCases(outDir: string) =
+  var survey = relationSurvey(true)
+  let opts = OutputOptions(format: ofSegy, writeSessionPositions: true)
+  let inDir = outDir / "relations-in"
+  createDir(inDir)
+
+  block singleRenamed:
+    let src = segdAt(inDir, "single-source.sgd", 1.0, 2)
+    var f = openSeismic(src, keys = true)
+    defer: f.close()
+    doAssert f.applySurvey(survey, overwrite = true) == 2
+    doAssert f.index.joinedGroups(0) == {jgSourceStation, jgReceiverStation}
+    doAssert jgReceiverXy in f.index.joinedGroups(1)
+    moveFile(src, src & ".moved")
+    let dest = outDir / "single-source.sgy"
+    let got = runWrite(f, src, dest, opts)
+    doAssert got.st == jsDone, "single SPS X write aborted: " & got.wrote.reason
+    checkRelationOutput(dest, withReceiver = true)
+
+  block batchHeldRenamed:
+    let src = segdAt(inDir, "batch-held.sgd", 1.0, 2)
+    var f = openSeismic(src, keys = true)
+    defer: f.close()
+    doAssert f.applySurvey(survey, overwrite = true) == 2
+    moveFile(src, src & ".moved")
+    let ask = BatchAsk(root: inDir, items: @[BatchItem(source: src, relative: "batch-held.sgd")],
+      destRoot: outDir / "batch-held", options: opts)
+    let got = runIt(ask, @[(src, addr f, FileEdits(), SignatureFacts())])
+    doAssert got.written == 1, "batch with held SPS X input aborted: " & $got.items
+    checkRelationOutput(got.items[0].destination, withReceiver = true)
+
+  block batchOpenedRenamed:
+    let src = segdAt(inDir, "batch-source.sgd", 1.0, 2)
+    let ask = BatchAsk(root: inDir, items: @[BatchItem(source: src, relative: "batch-source.sgd")],
+      destRoot: outDir / "batch-opened", options: opts,
+      project: BatchProject(survey: addr survey, options: JoinOptions(coordinates: hcReplace)))
+    setFsHook(renameAtPart)
+    defer: setFsHook(nil)
+    let got = runIt(ask)
+    doAssert fileExists(src & ".moved"), "the batch source was never renamed"
+    doAssert got.written == 1, "batch with SPS X input opened by the job aborted: " & $got.items
+    checkRelationOutput(got.items[0].destination, withReceiver = true)
+
+  block stationOnly:
+    let stations = relationSurvey(false)
+    let src = segdAt(inDir, "station-only.sgd", 1.0, 2)
+    var f = openSeismic(src, keys = true)
+    defer: f.close()
+    doAssert f.traceKeys(0).srcPoint.isNaN, "the original already held a source point"
+    doAssert f.applySurvey(stations, overwrite = true) == 2
+    doAssert f.index.joinedGroups(0) == {jgSourceStation, jgReceiverStation}
+    doAssert f.index.joinedGroups(1) == {jgSourceStation, jgReceiverStation}
+    moveFile(src, src & ".moved")
+    discard segdAt(inDir, src.extractFilename, 1.0, 2, FirstSrcPoint)
+    let dest = outDir / "station-only.sgy"
+    let got = runWrite(f, src, dest, opts)
+    doAssert got.st == jsDone, got.wrote.reason
+    checkRelationOutput(dest)
+
+  block unchangedSourcePoint:
+    let src = inDir / "station-only.seg2"
+    var descriptor = initSeg2File()
+    descriptor.traceCount = 2
+    var w = openSeg2Writer(src, descriptor)
+    for channel in 1..2:
+      var trace = Seg2Trace(formatCode: 4)
+      trace["SHOT_SEQUENCE_NUMBER"] = "1"
+      trace["CHANNEL_NUMBER"] = $channel
+      trace["SOURCE_STATION_NUMBER"] = $FirstSrcPoint
+      trace["SAMPLE_INTERVAL"] = "0.002"
+      w.writeTrace(trace, [1.0'f32, 2, 3, 4])
+    w.close()
+    doAssert w.log.len == 0, $w.log
+    var disk = openSeismic(src)
+    let bytes = disk.copyBytes(0, int(disk.mappedSize))
+    disk.close()
+    let name = inDir / "virtual-source.seg2"
+    var f = openSeismicBytes(bytes, name, keys = true)
+    defer: f.close()
+    doAssert f.traceKeys(0).srcPoint == FirstSrcPoint and f.traceKeys(0).srcLine.isNaN
+    doAssert f.applySurvey(relationSurvey(false)) == 2
+    doAssert f.index.joinedGroups(0) == {jgSourceStation, jgReceiverStation}
+    setFsHook(refuseVirtualHeaderRead)
+    defer: setFsHook(nil)
+    let dest = outDir / "unchanged-point.sgy"
+    let got = runWrite(f, name, dest, opts)
+    doAssert got.st == jsDone, got.wrote.reason
+    checkRelationOutput(dest, card = false)
+
 proc runBatchCases(fx: Fixtures; outDir: string) =
   var survey = loadSurvey(fx.surveySps())
   let inDir = outDir / "batch-in"
@@ -444,15 +600,6 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
     x: 7000, y: OriginY)
   let withProject = BatchProject(survey: addr survey, options: JoinOptions(coordinates: hcReplace),
     moves: moves)
-
-  proc runIt(ask: BatchAsk): BatchResult =
-    let jobs = initJobs()
-    let sink = BatchSink()
-    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
-    doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
-      "the batch did not finish"
-    doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason
-    sink.result
 
   proc items(names: varargs[string]): seq[BatchItem] =
     for n in names: result.add BatchItem(source: inDir / n, relative: n)
@@ -600,6 +747,7 @@ proc main*() =
     withFixtures fx:
       runCases(fx, outDir)
       runBatchCases(fx, outDir)
+    runJoinedConversionCases(outDir)
   finally:
     removeDir(outDir)
 

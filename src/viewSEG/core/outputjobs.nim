@@ -775,28 +775,33 @@ func escapedText(s: string): string =
     if c in {' ' .. '~'}: result.add c
     else: result.add "\\x" & toHex(ord(c), 2)
 
-proc sourcePointDiffers(file: SeismicFile; source: string; own: var SeismicFile; t: int;
-    k: TraceKeys): bool =
-  # Whether the source point joined to trace `t` differs from the one the file holds.
-  if not own.isOpen: own = openHeaderKeys(file, source)
-  var raw: array[1, TraceKeys]
-  own.traceKeysInto([t], raw)
-  result = k.srcPoint != raw[0].srcPoint
+proc inputSourcePoint(file: SeismicFile; trace: int): float64 =
+  # Conversions to SEG-Y use SEG-D or SEG-2 input. Decode the original point
+  # from the held headers, even if the path now names a different file.
+  if not file.inMemory: fs.mappedRead(file.path, headers = true)
+  if file.kind == skSeg2:
+    result = traceKeys(file.index.seg2, file.seg2Trace(trace)).srcPoint
+  else:
+    let entry = file.traceEntry(trace)
+    template record: untyped = file.index.segdRecords[entry.record]
+    # A Rev 3 trace can name its own source in the blocks after extension #1.
+    # The decoder already knows when to use the record's source headers instead.
+    let headerBytes = int(entry.headerBytes)
+    let extensionsAt = min(headerBytes, SegdTraceHeaderSize + SegdBlockSize)
+    let extensions = file.copyBytes(entry.offset + int64(extensionsAt), headerBytes - extensionsAt)
+    let header = SegdTrace(layout: record.layout, channelSet: -1, extensions: extensions)
+    result = traceKeys(record, header).srcPoint
 
-proc segyKeysPositionsStored(file: SeismicFile; source: string; edits: FileEdits;
-    opts: OutputOptions): bool =
+proc segyKeysPositionsStored(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
   # The standard keys writer stores source point, but has no slot for the other
   # source station fields or any receiver station fields.
-  var own: SeismicFile
-  defer: own.close()
   for t, groups in file.index.joinedTraces:
     if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)):
       let k = file.traceKeys(t)
       let cmp = opts.revision != orSegy0
-      # Reopen the input only when no other position already decides.
       if surveyPositionsStored(pwKeys, k, groups, cmp) or
           (jgSourceStation in groups and abs(k.srcPoint) < Inf and
-          sourcePointDiffers(file, source, own, t, k)):
+          k.srcPoint != inputSourcePoint(file, t)):
         return true
   result = false
 
@@ -850,6 +855,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
   ## `progress` is told, and false from it cancels. The caller names the
   ## phase. The library path names the write of the part file, so a cancel
   ## asked as those bytes are written is seen before the rename.
+  ## The default SEG-Y text header of a conversion checks a joined source
+  ## point against the held input headers when deciding whether to add POSITIONS.
   ## `sink.result` is set before this returns, fails or is cancelled. A
   ## cancel is looked for at each record and each block of traces, and after
   ## a signature file's own bytes are written; either that or a failure
@@ -1597,7 +1604,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if not segdOut and not usingTemplate:
             let stored =
               if like: surveyPositionsStored(pwLike, sentence = sentence)
-              else: segyKeysPositionsStored(file[], source, edits, opts)
+              else: segyKeysPositionsStored(file[], edits, opts)
             let textOffset = if like: file[].index.segy.tapeLabel.len else: 0
             writeSurveyPositionsCard(part, defaultEncoding, textOffset, defaults.provenance,
               defaultCards.len, stored)

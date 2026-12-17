@@ -13,6 +13,8 @@ an ellipsis.
 
 When an Output write or a slice stores a position from a survey join or a station move
 in a trace header, the default header adds `POSITIONS: from the project's survey`.
+When Output converts a file to SEG-Y, a survey source point qualifies if it differs
+from the source point in the input held open for the write.
 The card is one of the writer's own cards. In an Output write it follows SOURCE, EDITS,
 REFERENCE, WRITTEN BY and the first source record; in a slice it follows SHOT LOG, or the
 correlation note when there is one. The source's carried cards follow it, each one card
