@@ -147,7 +147,6 @@ const
     ("core/app/surveystate", "core/app/shottable"),
     ("core/app/surveystate", "core/app/surveycount"),
     ("core/app/surveystate", "core/app/surveywork"),
-    ("core/app/surveywork", "core/app/surveygrids"),
     # passes on the new-start request; the decision lives in lifecycle
     ("core/app/relaunch", "core/app/lifecycle"),
     # passes on the leave question; the decision lives in lifecycle
@@ -312,10 +311,8 @@ const
     ("surveystate.SurveyState",
       "layers loading droppedLoads checking leftChecks joining joins joinReports " &
       "batchSurvey qcHeld loadNamed surveyLeave surveyDbJobs surveyCount"),
-    ("surveywork.SurveyImport",
-      "options units notes"),
     ("surveywork.SurveyKeep",
-      "files resume before importData grids madePath sources mapOnly update")]
+      "resume update")]
   # Every loose field of `AppState`, by the group of fields it belongs to. Shrinks only.
   OwnerOf = [
     ("crs",

@@ -83,7 +83,9 @@ open held until survey work ends
 (`SurveyLeave`). It imports no other `core/app` module. `core/app/relaunch`,
 `core/app/leaveask` and `core/app/defaultproject` pass on their entry points.
 Each exposes only the `turn` or `dir` overloads for its own state type.
-`core/app/surveywork` passes on the survey leave and keeps the survey copy inputs.
+`core/app/surveywork` exposes the survey leave operations from `lifecycle` and the
+inputs for checking relation files. Reopen checks interrupted entries before asking
+the database for the held survey. Update checks only changed originals.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made

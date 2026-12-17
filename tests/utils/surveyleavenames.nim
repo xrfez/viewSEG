@@ -7,7 +7,7 @@ proc surveyLeaveModuleHidden*(): bool =
   not declared(lifecycle)
 
 proc surveyLeaveNamesKept*(): bool =
-  ## The leave, and the copy inputs that stayed, as an importer already named them.
+  ## The leave operations and survey validation inputs remain available together.
   declared(SurveyLeave) and declared(deferClose) and declared(takeClose) and declared(deferOpen) and
     declared(hasOpen) and declared(takeOpen) and declared(cancelLeave) and declared(
         SurveyImport) and
