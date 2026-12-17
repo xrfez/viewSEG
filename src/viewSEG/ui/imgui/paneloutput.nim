@@ -5,8 +5,10 @@
 
 import std/strutils
 import imguin/cimgui
+from ../../core/seismicdocs import auxHint
+
+export auxHint
 import ../../core/[geometry, state]
-from auxmarkmenu import AuxMarkHint, anyMarked
 import menus, style
 
 type
@@ -50,12 +52,3 @@ proc tipAlways*(text: string) =
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igTextUnformatted(text.cstring, nil)
     igEndTooltip()
-
-func auxHint*(st: AppState; k: int): string =
-  ## What to do when the shown file holds auxiliary traces only and none is marked for
-  ## correlation; "" otherwise.
-  let i = st.shownFile(k)
-  if i >= 0 and st.sessions[i].noSeismic and
-      not anyMarked(st.editsAt(st.sessions[i].diskPath).auxMarks, st.projectAuxMarks):
-    AuxMarkHint
-  else: ""

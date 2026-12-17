@@ -14,6 +14,7 @@
 import std/[math, options, strutils]
 from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
+import ../../core/[optiondocs, seismicdocs]
 import ../../core/[components, geometry, state, wiggle]
 import ../../view/[plotink, theme, vendorfieldmenu]
 import chrome, dpi, paneloutput, style
@@ -38,12 +39,14 @@ type
 
   PlotGearUi* = object
     ## The gear popover's own state between frames.
+    tab: string           ## The active tab after the last draw.
     picking: int          ## the colour whose picker is open (as `colourKeys` lists them)
     hex: array[12, char]  ## what the picker's `#rrggbb` box holds
     componentPicking: int ## the component colour whose picker is open (0..3)
     componentHex: array[12, char]
     presetBox: array[4 * MaxPresetName + 1, char]
       ## the Display presets section's name box: UTF-8, up to 4 bytes a character
+    presetMenu: string    ## The preset whose right-click menu was drawn.
     renameBox: array[4 * MaxPresetName + 1, char]
       ## a preset's right-click menu's name box: its new name
     presetPicked: string  ## the preset clicked last there: Rename and Delete act on it
@@ -61,18 +64,17 @@ proc drawVendorFields(p: Panel; st: AppState; marks: var Marks; prefix: string;
   let list = if file < 0: some(VendorFieldList())
              else: st.vendorFields(st.sessions[file].id)
   igSeparator()
-  let open = igBeginMenu("Vendor fields", true)
+  let open = igBeginMenu(seismicWords(soVendor).label.cstring, true)
   marks.mark(prefix & "vendor")
-  tip("Fields of the vendor header maps that the shown file has: tick one to show it as a " &
-    "line of the display header, over the traces")
+  tip(seismicWords(soVendor).explain)
   if open:
     let first = vendorFieldMenu(list, shown, "")
     if first.filtered:
       igSetNextItemWidth(igGetFontSize() * 16)
-      discard igInputTextWithHint("##vendorfilter", "Filter fields",
+      discard igInputTextWithHint("##vendorfilter", seismicWords(soVendorFilter).label.cstring,
         cast[cstring](addr vendorFilter[0]), csize_t(vendorFilter.len), 0, nil, nil)
       marks.mark(prefix & "vendor filter")
-      tip("Show only the fields whose name holds this text")
+      tip(seismicWords(soVendorFilter).explain)
     let menu = vendorFieldMenu(list, shown,
       if first.filtered: ($cast[cstring](addr vendorFilter[0])).strip else: "")
     case menu.kind
@@ -103,7 +105,7 @@ proc drawHeaderChoice*(p: Panel; st: AppState; marks: var Marks; prefix: string;
   ## The display header's fields: automatic, or the ones ticked; each box
   ## marked `prefix` and "auto" or the field's name.
   var auto = p.header.auto
-  if igCheckbox("Automatic fields", addr auto):
+  if igCheckbox(seismicWords(soAutoFields).label.cstring, addr auto):
     res.commands.add Command(kind: ckHeader, panel: p.id,
       header: HeaderChoice(auto: auto, fields: p.shownFields))
   marks.mark(prefix & "auto")
@@ -113,7 +115,7 @@ proc drawHeaderChoice*(p: Panel; st: AppState; marks: var Marks; prefix: string;
     if f == hfVendor: continue # a vendor line is chosen by name, not from this list
     var on = f in shown
     let have = f in p.known
-    let label = $f & (if have: "" else: "  (not in this file)")
+    let label = headerFieldLabel(f, have)
     let clicked = igCheckbox(label.cstring, addr on)
     marks.mark(prefix & $f)
     if clicked:
@@ -132,22 +134,6 @@ const
   colourKeys = ["background", "line", "positive", "negative", "hover", "selected"]
     ## each of the plot's colours, as its swatch is marked
   pickerId = "##colourpicker"
-
-func colourName(i: int; m: Turn): string =
-  ## The name of the plot's colour `i` (as `colourKeys` lists them), the
-  ## fills' sides as the plot is turned (`m`).
-  let (axis, sign) = m.swingOnScreen
-  let (positive, negative) = if axis == saX: (if sign > 0: ("right of", "left of")
-                                              else: ("left of", "right of"))
-                             elif sign < 0: ("above", "below")
-                             else: ("below", "above")
-  case i
-  of 0: "Background"
-  of 1: "Wiggle line"
-  of 2: "Positive fill (the lobes " & positive & " a trace)"
-  of 3: "Negative fill (the lobes " & negative & " it)"
-  of 4: "The trace under the pointer"
-  else: "Selected traces"
 
 func colourOf(ink: PlotInk; i: int): Rgba =
   ## The plot's colour `i` (as `colourKeys` lists them).
@@ -190,21 +176,16 @@ proc drawColours(gear: var PlotGearUi; p: Panel; t: Theme; marks: var Marks;
   let ink = plotInk(t, d)
   for c in PlotColours:
     if c == pcRedPaper: continue # the Aux window's start, not a scheme to pick
-    let (text, help) = case c
-      of pcPaper: ("Paper", "White paper, black wiggles and fill, red negative fill, " &
-        "whatever the theme")
-      of pcTheme: ("Follow the theme", "The theme's plot colours")
-      of pcCustom: ("My own", "The colours you chose below")
-      of pcRedPaper: ("", "")
+    let words = colourSchemeWords(c)
     if c != pcPaper: igSameLine(0, -1)
-    if igRadioButton_Bool(text.cstring, d.colours == c) and d.colours != c:
+    if igRadioButton_Bool(words.label.cstring, d.colours == c) and d.colours != c:
       var nd = d
       nd.colours = c
       if c == pcCustom and not d.custom.chosen:
         nd.custom = customOf(ink) # none chosen yet: start from what is shown
       res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
     marks.mark("plot.colours." & $c)
-    tip(help)
+    tip(words.explain)
   let size = igGetFrameHeight()
   for i in 0 ..< colourKeys.len:
     let shown = ink.colourOf(i)
@@ -215,12 +196,12 @@ proc drawColours(gear: var PlotGearUi; p: Panel; t: Theme; marks: var Marks;
       igOpenPopup_Str(pickerId, 0)
     marks.mark("plot.colour." & colourKeys[i])
     igSameLine(0, -1)
-    igTextUnformatted(colourName(i, d.turn).cstring, nil)
+    igTextUnformatted(seismicColourName(i, d.turn).cstring, nil)
   if igBeginPopup(pickerId, 0):
     marks.markWindow("plot.colour picker")
     let i = clamp(gear.picking, 0, colourKeys.high)
     let was = ink.colourOf(i)
-    igTextUnformatted(colourName(i, d.turn).cstring, nil)
+    igTextUnformatted(seismicColourName(i, d.turn).cstring, nil)
     var col: array[3, cfloat] = [cfloat(was.r) / 255, cfloat(was.g) / 255, cfloat(was.b) / 255]
     var picked = was
     var changed = false
@@ -236,7 +217,7 @@ proc drawColours(gear: var PlotGearUi; p: Panel; t: Theme; marks: var Marks;
       nil, nil) or igIsItemDeactivatedAfterEdit()
     let typing = igIsItemActive()
     marks.mark("plot.colour hex")
-    tip("The colour as #rrggbb: type one and press Enter")
+    tip(seismicWords(soColourHex).explain)
     if hexActive:
       var c: Rgba
       let text = $cast[cstring](addr gear.hex[0])
@@ -262,13 +243,12 @@ proc fillComponentHex(gear: var PlotGearUi; c: Rgba) =
 proc drawComponentColours(gear: var PlotGearUi; st: AppState; t: Theme; marks: var Marks;
     res: var PanelOutput) =
   ## The four component colours, stored with the settings, and Reset.
-  const
-    names = ["Hydrophone", "Vertical", "Inline", "Crossline"]
-    keys = ["hydrophone", "vertical", "inline", "crossline"]
+  const keys = ["hydrophone", "vertical", "inline", "crossline"]
   let stored = st.settings.componentColours
+  let docs = componentColourDocs(stored)
   let size = igGetFrameHeight()
   # One row, so the Look tab still fits the default window with the colour maps.
-  for i in 0 ..< names.len:
+  for i in 0 ..< docs.len:
     if i > 0: igSameLine(0, 8)
     let shown = stored[i]
     if igColorButton(("##compcolour" & keys[i]).cstring, vec4(shown),
@@ -278,21 +258,20 @@ proc drawComponentColours(gear: var PlotGearUi; st: AppState; t: Theme; marks: v
       igOpenPopup_Str(compPickerId, 0)
     marks.mark("plot.component colour." & keys[i])
     igSameLine(0, 4)
-    igTextUnformatted(names[i].cstring, nil)
-    tip(names[i] & ": the colour of that component's traces and its button")
+    igTextUnformatted(docs[i].label.cstring, nil)
+    tip(seismicComponentColourTip(docs[i]))
   igSameLine(0, 12)
-  if igButton("Reset##compcolours", ImVec2_c(x: 0, y: 0)):
+  if igButton((seismicWords(soComponentReset).label & "##compcolours").cstring, ImVec2_c(x: 0, y: 0)):
     var s = st.settings
     s.componentColours = DefaultComponentColours
     res.commands.add Command(kind: ckSettings, settings: s)
   marks.mark("plot.component colour.reset")
-  tip("The component colours back to hydrophone blue, vertical green, inline yellow, " &
-    "crossline teal")
+  tip(seismicWords(soComponentReset).explain)
   if igBeginPopup(compPickerId, 0):
     marks.markWindow("plot.component colour picker")
-    let i = clamp(gear.componentPicking, 0, names.high)
+    let i = clamp(gear.componentPicking, 0, docs.high)
     let was = stored[i]
-    igTextUnformatted(names[i].cstring, nil)
+    igTextUnformatted(docs[i].label.cstring, nil)
     var col: array[3, cfloat] = [cfloat(was.r) / 255, cfloat(was.g) / 255, cfloat(was.b) / 255]
     var picked = was
     var changed = false
@@ -308,7 +287,7 @@ proc drawComponentColours(gear: var PlotGearUi; st: AppState; t: Theme; marks: v
       ImGui_InputTextFlags_AutoSelectAll.cint, nil, nil) or igIsItemDeactivatedAfterEdit()
     let typing = igIsItemActive()
     marks.mark("plot.component colour hex")
-    tip("The colour as #rrggbb: type one and press Enter")
+    tip(seismicWords(soComponentHex).explain)
     if hexActive:
       var c: Rgba
       let text = $cast[cstring](addr gear.componentHex[0])
@@ -324,14 +303,6 @@ proc drawComponentColours(gear: var PlotGearUi; st: AppState; t: Theme; marks: v
     if not typing and not hexActive: gear.fillComponentHex(if changed: picked else: was)
     igEndPopup()
 
-func mapHelp(m: ColourMap): string =
-  case m
-  of cmGrey: "Grey: positive amplitudes black, negative white, zero mid grey"
-  of cmRedWhiteBlue: "Red-white-blue: negative red, zero white, positive blue"
-  of cmViridis: "Viridis: dark purple (negative) to yellow (positive), readable in grey " &
-    "and by most colour-blind viewers"
-  of cmRedBlack: "Red-black: negative red, zero white, positive black"
-
 proc drawColourMaps(p: Panel; t: Theme; marks: var Marks; res: var PanelOutput) =
   ## Density's colour maps, each its colour bar (the most negative amplitude
   ## at the left) and its name; a click on either draws density in it.
@@ -343,7 +314,7 @@ proc drawColourMaps(p: Panel; t: Theme; marks: var Marks; res: var PanelOutput) 
     let clicked = igInvisibleButton(("##colourmap" & $m).cstring,
       ImVec2_c(x: barWidth, y: h), 0)
     marks.mark("plot.colour map." & $m)
-    tip(mapHelp(m))
+    tip(colourMapWords(m).explain)
     let dl = igGetWindowDrawList()
     let lut = lutOf(m)
     const bands = 64
@@ -357,51 +328,31 @@ proc drawColourMaps(p: Panel; t: Theme; marks: var Marks; res: var PanelOutput) 
       ImVec2_c(x: pos.x + barWidth, y: pos.y + h - 1), u32(edge), 0,
       (if m == d.colourMap: 2'f32 else: 1'f32), 0)
     igSameLine(0, -1)
-    let name = case m
-      of cmGrey: "Grey"
-      of cmRedWhiteBlue: "Red-white-blue"
-      of cmViridis: "Viridis"
-      of cmRedBlack: "Red-black"
+    let name = colourMapWords(m).label
     let picked = igRadioButton_Bool((name & "##colourmapname").cstring, m == d.colourMap)
     marks.mark("plot.colour map name." & $m)
-    tip(mapHelp(m))
+    tip(colourMapWords(m).explain)
     if (clicked or picked) and m != d.colourMap:
       var nd = d
       nd.colourMap = m
       res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
 
-const OverlapSteps = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0,
-  10.0] ## the values the overlap's - and + step through
-
-func overlapStep(now: float64; up: bool): float64 =
-  ## The next of `OverlapSteps` above (`up`) or below `now`; `now` at the end.
-  result = now
-  if up:
-    for v in OverlapSteps:
-      if v > now + 1e-9: return v
-  else:
-    for i in countdown(OverlapSteps.high, 0):
-      if OverlapSteps[i] < now - 1e-9: return OverlapSteps[i]
-
 proc drawWiggleSettings(p: Panel; marks: var Marks; res: var PanelOutput) =
   ## The trace overlap: -, a box, +, as the strip had them, greyed in density.
   let d = p.layers[0].display
   let o = d.effectiveOverlap
-  const help = "Trace overlap: how far the strongest amplitudes swing a wiggle, in " &
-    "trace spacings (1 reaches the next trace; anything stronger is clipped there)"
-  let note = if d.mode == dmDensity: " (with wiggles)" else: ""
   template send(o: float64) =
     var nd = d
     nd.overlap = o
     res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
   igBeginDisabled(d.mode == dmDensity)
-  igTextUnformatted("Trace overlap", nil)
-  tipAlways(help & note)
+  igTextUnformatted(seismicWords(soOverlap).label.cstring, nil)
+  tipAlways(overlapTip(d.mode))
   igSameLine(0, -1)
   if igButton("-##overlapless", ImVec2_c(x: 0, y: 0)) and o > MinOverlap:
     send(overlapStep(o, up = false))
   marks.mark("plot.overlap less")
-  tipAlways("Less overlap: " & significant(overlapStep(o, up = false)) & " trace spacings")
+  tipAlways(overlapStepTip(o, up = false))
   igSameLine(0, 2)
   var v = cdouble(o)
   igSetNextItemWidth(round(igCalcTextSize("000.00", nil, false, -1).x +
@@ -413,15 +364,15 @@ proc drawWiggleSettings(p: Panel; marks: var Marks; res: var PanelOutput) =
       res.notes.add "The trace overlap needs " & significant(MinOverlap) & " to " &
         significant(MaxOverlap) & " trace spacings, not " & significant(float64(v)) & "."
   marks.mark("plot.overlap")
-  tipAlways(help & note)
+  tipAlways(overlapTip(d.mode))
   igSameLine(0, 2)
   if igButton("+##overlapmore", ImVec2_c(x: 0, y: 0)) and o < MaxOverlap:
     send(overlapStep(o, up = true))
   marks.mark("plot.overlap more")
-  tipAlways("More overlap: " & significant(overlapStep(o, up = true)) & " trace spacings")
+  tipAlways(overlapStepTip(o, up = true))
   igSameLine(0, -1)
   igTextUnformatted("trace spacings", nil)
-  tipAlways(help & note)
+  tipAlways(overlapTip(d.mode))
   igEndDisabled()
 
 proc fill(box: var ScaleBox; text: string) =
@@ -468,9 +419,6 @@ proc askScale(box: ScaleBox; kind: ViewAskKind; what: string; ask: var ViewAsk;
   else:
     res.notes.add "The " & what & " needs a positive number, not \"" & text & "\"."
 
-func lengthName(u: LengthUnit): string =
-  if u == luInch: "inch" else: "cm"
-
 proc refreshScaleText*(traceBox, timeBox: var ScaleBox; cur: Viewport; u: ScaleUnits;
     ppi: float64) =
   ## What the scale boxes show, kept while the gear is closed so a test can
@@ -484,13 +432,11 @@ proc drawScaleBoxes(traceBox, timeBox: var ScaleBox; cur: Viewport; u: ScaleUnit
     marks: var Marks; ask: var ViewAsk; res: var PanelOutput) =
   ## The two scale boxes: traces per inch or cm, and ms per inch or cm (or
   ## in/s). Enter applies.
-  let per = lengthName(u.length)
-  if traceBox.scaleBox("##tracescale", traceLabel(u), "Traces per " & per &
-      ": type a value and press Enter", traceScale(cur, ppi, u), marks, "plot.trace scale"):
+  if traceBox.scaleBox("##tracescale", traceLabel(u), traceScaleTip(u), traceScale(cur, ppi, u),
+      marks, "plot.trace scale"):
     askScale(traceBox, vaTraceScale, "trace scale", ask, res)
   igSameLine(0, 10)
-  let timeTip = if u.speed: per & "es per second" else: "Milliseconds per " & per
-  if timeBox.scaleBox("##timescale", timeLabel(u), timeTip & ": type a value and press Enter",
+  if timeBox.scaleBox("##timescale", timeLabel(u), timeScaleTip(u),
       timeScale(cur, ppi, u), marks, "plot.time scale"):
     askScale(timeBox, vaTimeScale, "time scale", ask, res)
 
@@ -505,17 +451,16 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   igTextUnformatted("Scales per", nil)
   for u in LengthUnit:
     igSameLine(0, -1)
-    if igRadioButton_Bool(lengthName(u).cstring, s.scale.length == u) and
+    if igRadioButton_Bool(scaleLengthLabel(u).cstring, s.scale.length == u) and
         s.scale.length != u:
       s.scale.length = u
       res.commands.add Command(kind: ckSettings, settings: s)
-    tip("Show the scales in " & (if u == luInch: "inches" else: "centimetres"))
+    tip(scaleUnitTip(u))
   var speed = s.scale.speed
-  if igCheckbox(("Time as speed (" & $s.scale.length & "/s, not ms/" & $s.scale.length &
-      ")").cstring, addr speed):
+  if igCheckbox(scaleSpeedLabel(s.scale).cstring, addr speed):
     s.scale.speed = speed
     res.commands.add Command(kind: ckSettings, settings: s)
-  tip("Show time as a speed instead of milliseconds per inch or centimetre")
+  tip(seismicWords(soSpeed).explain)
   igSeparatorText("Screen")
   let cal = s.calibration(mon.name)
   igTextUnformatted((mon.name & ": " & formatFloat(ppi, ffDecimal, 1) & " pixels per inch " &
@@ -527,17 +472,17 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   igBeginDisabled(mon.widthPx <= 0 or mon.heightPx <= 0)
   igSetNextItemWidth(numberWidth)
   discard igInputDouble("##diagonal", addr gear.calib.diagonal, 0, 0, "%.1f", 0)
-  tip("The monitor's diagonal, in inches, as its specification gives it")
+  tip(seismicWords(soDiagonal).explain)
   igSameLine(0, 4)
   igTextUnformatted("inch diagonal", nil)
   igSameLine(0, -1)
-  if igButton("Use the diagonal", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soUseDiagonal).label.cstring, ImVec2_c(x: 0, y: 0)):
     try:
       s.calibrate(mon.name, ppiFromDiagonal(mon.widthPx, mon.heightPx, gear.calib.diagonal))
       res.commands.add Command(kind: ckSettings, settings: s)
     except ValueError as e:
       res.notes.add "Cannot calibrate the screen: " & e.msg & "."
-  tip("The picture's size corner to corner, as the monitor's specification gives it")
+  tip(seismicWords(soUseDiagonal).explain)
   igEndDisabled()
   # by matching a bar to a ruler
   let fb = igGetIO_Nil().DisplayFramebufferScale.x
@@ -547,12 +492,12 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   igTextUnformatted("Or hold a ruler to the screen and make this bar", nil)
   igSetNextItemWidth(numberWidth)
   discard igInputDouble("##rulerlength", addr gear.calib.rulerLength, 0, 0, "%.1f", 0)
-  tip("How long the ruler you hold to the screen is")
+  tip(seismicWords(soRulerLength).explain)
   for u in LengthUnit:
     igSameLine(0, -1)
     if igRadioButton_Bool(($u & "##ruler").cstring, gear.calib.rulerUnit == u):
       gear.calib.rulerUnit = u
-    tip("The ruler's unit")
+    tip(seismicWords(soRulerUnit).explain)
   igSameLine(0, -1)
   igTextUnformatted("long:", nil)
   igSetNextItemWidth(round(igGetFontSize() * 24))
@@ -562,7 +507,7 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   if igIsItemDeactivatedAfterEdit(): gear.calib.rulerPx = cfloat(clamp(px, 50.0, 2400.0))
   igSameLine(0, -1)
   igTextUnformatted("pixels", nil)
-  tip("Type the bar's length in pixels (50 to 2400) until it matches the ruler you hold to the screen")
+  tip(seismicWords(soRulerPx).explain)
   let dl = igGetWindowDrawList()
   let at = igGetCursorScreenPos()
   let w = gear.calib.rulerPx / max(fb, 0.01)
@@ -573,21 +518,21 @@ proc drawScaleSettings(gear: var PlotGearUi; st: AppState; marks: var Marks;
   for x in [at.x, at.x + w]:
     ImDrawList_AddLine(dl, ImVec2_c(x: x, y: at.y), ImVec2_c(x: x, y: at.y + h), ink, 1)
   igDummy(ImVec2_c(x: w + 1, y: h))
-  if igButton("Use the bar", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soUseBar).label.cstring, ImVec2_c(x: 0, y: 0)):
     try:
       s.calibrate(mon.name, ppiFromRuler(gear.calib.rulerPx, gear.calib.rulerLength,
         gear.calib.rulerUnit))
       res.commands.add Command(kind: ckSettings, settings: s)
     except ValueError as e:
       res.notes.add "Cannot calibrate the screen: " & e.msg & "."
-  tip("Use the bar's length as this monitor's calibration")
+  tip(seismicWords(soUseBar).explain)
   if not cal.isNaN:
     igSameLine(0, -1)
-    if igButton("Forget the calibration", ImVec2_c(x: 0, y: 0)):
+    if igButton(seismicWords(soForgetCalibration).label.cstring, ImVec2_c(x: 0, y: 0)):
       s.calibrate(mon.name, NaN)
       gear.calib.rulerPx = 0
       res.commands.add Command(kind: ckSettings, settings: s)
-    tip("Forget this monitor's calibration and use the assumed size")
+    tip(seismicWords(soForgetCalibration).explain)
 
 proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
     res: var PanelOutput) =
@@ -612,20 +557,21 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
       copyMem(addr gear.presetBox[0], q.name.cstring, min(q.name.len, gear.presetBox.len - 1))
       command(paApply, q.name)
     marks.mark("plot.preset." & q.name)
-    tip("Click: draw the plot as \"" & q.name & "\" says (it stays turned as it is).\n" &
-      "Right-click: apply, rename or delete it, without drawing it first.")
+    tip(displayPresetTip(q.name))
     if igBeginPopupContextItem(("##presetmenu" & $i).cstring,
         ImGui_PopupFlags_MouseButtonRight.cint):
       gear.presetPicked = q.name # the Rename and Delete buttons act on it too
+      gear.presetMenu = q.name
       marks.markWindow("plot.preset menu")
-      if igMenuItem_Bool("Apply", nil, false, true): command(paApply, q.name)
+      if igMenuItem_Bool(seismicWords(soPresetMenuApply).label.cstring, nil, false, true):
+        command(paApply, q.name)
       marks.mark("plot.preset menu apply")
       # its new name typed in the menu itself: one trip
       if igIsWindowAppearing():
         zeroMem(addr gear.renameBox[0], gear.renameBox.len)
         copyMem(addr gear.renameBox[0], q.name.cstring, min(q.name.len, gear.renameBox.len - 1))
       igAlignTextToFramePadding()
-      igTextUnformatted("Rename to", nil)
+      igTextUnformatted(seismicWords(soPresetMenuName).label.cstring, nil)
       igSameLine(0, -1)
       igSetNextItemWidth(round(igCalcTextSize("A preset's long name", nil, false, -1).x +
         2 * igGetStyle().FramePadding.x))
@@ -636,51 +582,64 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
       let newName = ($cast[cstring](addr gear.renameBox[0])).strip
       igSameLine(0, -1)
       igBeginDisabled(newName.len == 0 or newName == q.name)
-      let clicked = igButton("Rename##presetmenu", ImVec2_c(x: 0, y: 0))
+      let clicked = igButton((seismicWords(soPresetMenuRename).label & "##presetmenu").cstring,
+          ImVec2_c(x: 0, y: 0))
       igEndDisabled()
       marks.mark("plot.preset menu rename")
       if (clicked or renamed) and newName.len > 0 and newName != q.name:
         command(paRename, q.name, newName)
         gear.presetPicked = newName
         igCloseCurrentPopup()
-      if igMenuItem_Bool(("Delete \"" & q.name & "\"").cstring, nil, false, true):
+      if igMenuItem_Bool(presetMenuDeleteLabel(q.name).cstring, nil, false, true):
         command(paDelete, q.name)
         gear.presetPicked = ""
       marks.mark("plot.preset menu delete")
       igEndPopup()
   igSetNextItemWidth(round(igCalcTextSize("A preset's long name", nil, false, -1).x +
     2 * igGetStyle().FramePadding.x))
-  let entered = igInputTextWithHint("##presetname", "a name", cast[cstring](addr gear.presetBox[0]),
+  let entered = igInputTextWithHint("##presetname", seismicWords(soPresetName).label.cstring, cast[
+      cstring](addr gear.presetBox[0]),
     csize_t(gear.presetBox.len), ImGui_InputTextFlags_EnterReturnsTrue.cint, nil, nil)
   marks.mark("plot.preset name")
-  tip("The name to save the display shown under, or to give the preset clicked last")
+  tip(seismicWords(soPresetName).explain)
   igSameLine(0, -1)
   igBeginDisabled(typed.len == 0)
-  if igButton("Save##preset", ImVec2_c(x: 0, y: 0)) or (entered and typed.len > 0):
+  if igButton((seismicWords(soPresetSave).label & "##preset").cstring, ImVec2_c(x: 0, y: 0)) or (
+      entered and typed.len > 0):
     command(paSave, typed)
     gear.presetPicked = typed
   igEndDisabled()
   marks.mark("plot.preset save")
-  tipAlways("Keep the display shown under the name in the box (a preset so named is replaced)")
+  tipAlways(seismicWords(soPresetSave).explain)
   let known = presets.find(gear.presetPicked) >= 0
   igSameLine(0, -1)
   igBeginDisabled(not known or typed.len == 0 or typed == gear.presetPicked)
-  if igButton("Rename##preset", ImVec2_c(x: 0, y: 0)):
+  if igButton((seismicWords(soPresetRename).label & "##preset").cstring, ImVec2_c(x: 0, y: 0)):
     command(paRename, gear.presetPicked, typed)
     gear.presetPicked = typed
   igEndDisabled()
   marks.mark("plot.preset rename")
-  tipAlways(if known: "Give \"" & gear.presetPicked & "\" the name in the box"
-            else: "Click or right-click a preset first, then type its new name")
+  tipAlways(presetRenameTip(gear.presetPicked, known))
   igSameLine(0, -1)
   igBeginDisabled(not known)
-  if igButton("Delete##preset", ImVec2_c(x: 0, y: 0)):
+  if igButton((seismicWords(soPresetDelete).label & "##preset").cstring, ImVec2_c(x: 0, y: 0)):
     command(paDelete, gear.presetPicked)
     gear.presetPicked = ""
   igEndDisabled()
   marks.mark("plot.preset delete")
-  tipAlways(if known: "Forget \"" & gear.presetPicked & "\""
-            else: "Click or right-click a preset first")
+  tipAlways(presetDeleteTip(gear.presetPicked, known))
+
+proc seismicInputs*(gear: PlotGearUi; mon: MonitorInfo): SeismicInputs =
+  ## The current preset and calibration inputs of the gear.
+  SeismicInputs(gearTab: gear.tab,
+    plotHex: $cast[cstring](addr gear.hex[0]),
+    componentHex: $cast[cstring](addr gear.componentHex[0]),
+    monitor: mon.name, canUseDiagonal: mon.widthPx > 0 and mon.heightPx > 0,
+    diagonal: gear.calib.diagonal, rulerLength: gear.calib.rulerLength,
+    rulerPixels: gear.calib.rulerPx, rulerUnit: gear.calib.rulerUnit,
+    presetMenu: gear.presetMenu, presetMenuName: strip($cast[cstring](addr gear.renameBox[0])),
+    presetName: strip($cast[cstring](addr gear.presetBox[0])), presetPicked: gear.presetPicked,
+    vendorFilter: strip($cast[cstring](addr vendorFilter[0])))
 
 proc drawGear*(gear: var PlotGearUi; st: AppState; p: Panel; t: Theme; marks: var Marks;
     res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; cur: Viewport;
@@ -693,6 +652,7 @@ proc drawGear*(gear: var PlotGearUi; st: AppState; p: Panel; t: Theme; marks: va
   let d = p.layers[0].display
   let turn = d.turn
   let turned = d.orientation == orTimeAcross # the plot's symbols turn with it
+  gear.presetMenu.setLen 0
   if igBeginPopup(moreId, 0):
     moreSize = igGetWindowSize()
     marks.markWindow("plot.more popover")
@@ -704,31 +664,25 @@ proc drawGear*(gear: var PlotGearUi; st: AppState; p: Panel; t: Theme; marks: va
         let open = igBeginTabItem(name, nil, 0)
         marks.mark(markName)
         if open:
+          gear.tab = name
           body
           igEndTabItem()
-      if stLook in caps.settingsTabs: tab("Look", "plot.more tab look"):
+      if stLook in caps.settingsTabs: tab(seismicWords(soLookTab).label, "plot.more tab look"):
         igSeparatorText("Plot")
         var line = st.settings.cursorLine
-        if igCheckbox("Cursor time line", addr line):
+        if igCheckbox(seismicWords(soCursorLine).label.cstring, addr line):
           var s = st.settings
           s.cursorLine = line
           res.commands.add Command(kind: ckSettings, settings: s)
         marks.mark("plot.Cursor time line")
-        let way = if turn.along[axTraces] == saX: "across" else: "down"
-        tip("Cursor time line" & (if line: " (on): a line from the pointer " & way &
-          " to the time axis, and its time"
-          else: " (off): click for a line from the pointer " & way & " to the time axis"))
+        tip(cursorLineTip(line, turn))
         var across = turned
-        if igCheckbox("Time across", addr across):
+        if igCheckbox(seismicWords(soAcross).label.cstring, addr across):
           var nd = d
           nd.orientation = if across: orTimeAcross else: orTimeDown
           res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
         marks.mark("plot.Time across")
-        const stacked = if FirstTraceAtTop: "from the top down" else: "from the bottom up"
-        tip("Time across" & (if across: " (on): time runs from left to right, the traces " &
-          "stacked " & stacked & "; click to draw time downwards again"
-          else: " (off): click to draw time from left to right, the traces stacked " &
-          stacked & ", a positive amplitude up"))
+        tip(timeAcrossTip(across))
         if caps.displayPresets:
           igSeparatorText("Display presets")
           gear.drawPresets(st, p, marks, res)
@@ -740,21 +694,22 @@ proc drawGear*(gear: var PlotGearUi; st: AppState; p: Panel; t: Theme; marks: va
         if caps.componentColours:
           igSeparatorText("Component colours")
           gear.drawComponentColours(st, t, marks, res)
-      if stTraces in caps.settingsTabs: tab("Traces", "plot.more tab traces"):
+      if stTraces in caps.settingsTabs: tab(seismicWords(soTracesTab).label,
+          "plot.more tab traces"):
         igSeparatorText("Wiggles")
         drawWiggleSettings(p, marks, res)
         igSeparatorText("Killed traces")
         var hide = st.settings.hideKilled
-        if igCheckbox("Hide killed traces", addr hide):
+        if igCheckbox(seismicWords(soHideKilled).label.cstring, addr hide):
           var s = st.settings
           s.hideKilled = hide
           res.commands.add Command(kind: ckSettings, settings: s)
         marks.mark("plot.more.hide killed")
-        tip("On: killed traces are left out of the plot, the traces beside them close up. " &
-          "Off: they are drawn blank. Either way they are left out of the levels and spectra.")
+        tip(seismicWords(soHideKilled).explain)
         igSeparatorText("Display header")
         drawHeaderChoice(p, st, marks, "plot.more.header.", res)
-      if stScales in caps.settingsTabs: tab("Scales", "plot.more tab scales"):
+      if stScales in caps.settingsTabs: tab(seismicWords(soScalesTab).label,
+          "plot.more tab scales"):
         gear.drawScaleSettings(st, marks, res, ppi, mon, ask, cur, traceBox, timeBox)
       igEndTabBar()
     igEndPopup()

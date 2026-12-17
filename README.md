@@ -110,6 +110,7 @@ back to the main window's screen. See [window frames](docs/windows.md).
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
 Clients can inspect the Files and Reopen with options controls and reconnect after a restart.
+The named Seismic options read includes control descriptions and how to change them.
 See [agent control](docs/agent-control.md).
 
 ## Where it is strong

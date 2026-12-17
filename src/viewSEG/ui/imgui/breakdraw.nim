@@ -8,6 +8,7 @@
 
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
+import ../../core/seismicdocs
 import ../../core/[breakmodel, firstbreaks, geometry, join, orientation, panels]
 import ../../view/[areabands, breakbars, plotink, theme]
 import icons, marks, style
@@ -114,28 +115,29 @@ proc colourChoice(id, label: string; chosen: Rgba; drawn: Rgba; marks: var Marks
 proc drawLookChoice(d: var DisplaySettings; ink: PlotInk; marks: var Marks): bool =
   ## The overlay's colours and size. True when `d` changed.
   igSeparatorText("Colours and size")
-  if igCheckbox("Show picks", addr d.breakShowPicks): result = true
+  if igCheckbox(seismicWords(soShowPicks).label.cstring, addr d.breakShowPicks): result = true
   marks.mark("plot.first break show picks")
   igSameLine(0, -1)
-  if igCheckbox("Show model", addr d.breakShowModel): result = true
+  if igCheckbox(seismicWords(soShowModel).label.cstring, addr d.breakShowModel): result = true
   marks.mark("plot.first break show model")
-  if igCheckbox("Show weak picks", addr d.breakShowWeak): result = true
+  if igCheckbox(seismicWords(soShowWeak).label.cstring, addr d.breakShowWeak): result = true
   marks.mark("plot.first break show weak")
   if igIsItemHovered(0):
-    igSetTooltip("%s", ("Draw the picks that are not compared with the model (low in " &
-      "confidence, or no break found) faint").cstring)
-  var c = colourChoice("##breakPickColour", "pick bar", d.breakPickColour, ink.breakPick,
+    igSetTooltip("%s", seismicWords(soShowWeak).explain.cstring)
+  var c = colourChoice("##breakPickColour", seismicWords(soPickColour).label, d.breakPickColour,
+      ink.breakPick,
     marks, "plot.first break pick colour")
   if c.changed:
     d.breakPickColour = c.colour
     result = true
-  c = colourChoice("##breakModelColour", "model bar", d.breakModelColour, ink.breakModel,
+  c = colourChoice("##breakModelColour", seismicWords(soModelColour).label, d.breakModelColour,
+      ink.breakModel,
     marks, "plot.first break model colour")
   if c.changed:
     d.breakModelColour = c.colour
     result = true
   igBeginDisabled(d.breakPickColour.a == 0 and d.breakModelColour.a == 0)
-  if igButton("Reset colours", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soResetBreakColours).label.cstring, ImVec2_c(x: 0, y: 0)):
     d.breakPickColour = Rgba()
     d.breakModelColour = Rgba()
     result = true
@@ -150,27 +152,19 @@ proc drawLookChoice(d: var DisplaySettings; ink: PlotInk; marks: var Marks): boo
       result = true
     marks.mark("plot.first break size " & $sz)
 
-func cutWords(b: FirstBreaks): string =
-  ## "high cut 60 Hz": the cut the smoothed picking uses on `b`'s record (its sample interval),
-  ## or says there is none at that interval.
-  let cut = if b.dtMs > 0 and b.dtMs < Inf: pickCutHz(b.dtMs) else: PickHighCutHz
-  if cut > 0: "high cut " & $int(round(cut)) & " Hz"
-  else: "no high cut at this sample interval"
-
 proc drawPickChoice(b: FirstBreaks; d: var DisplaySettings; t: Theme; marks: var Marks): bool =
   ## What the guided picking reads (`PickBasis`): true when `d` changed.
   igSeparatorText("Picking")
   igTextUnformatted("Pick on", nil)
   for basis in PickBasis:
     igSameLine(0, -1)
-    let label = if basis == pbSmoothed: "Smoothed (" & b.cutWords & ")" else: "As recorded"
+    let label = breakBasisLabel(basis, b)
     if igRadioButton_Bool(label.cstring, d.breakPickOn == basis) and d.breakPickOn != basis:
       d.breakPickOn = basis
       result = true
     marks.mark("plot.first break pick on " & (if basis == pbSmoothed: "smoothed" else: "recorded"))
     if igIsItemHovered(0):
-      igSetTooltip("%s", ("Both choices pick with a " & $int(GuidedWindowMs) &
-        " ms window in the second pass").cstring)
+      igSetTooltip("%s", breakBasisTip().cstring)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   igTextWrapped("Smoothed: the picker reads a zero-phase high-cut copy of each trace, so a " &
     "break that builds slowly is found nearer its start. The samples shown are not changed.")
@@ -209,10 +203,10 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
       result = true
     marks.mark("plot.first break model intercept")
     igSameLine(0, -1)
-    igTextUnformatted("intercept, ms", nil)
+    igTextUnformatted(seismicWords(soIntercept).label.cstring, nil)
     var two = m.segments == 2
     igBeginDisabled(m.v1 <= 0)
-    if igCheckbox("Two layers", addr two):
+    if igCheckbox(seismicWords(soTwoLayers).label.cstring, addr two):
       if two:
         m.crossover = medianOffset(b)
         m.v2 = round(m.v1 * 1.5)
@@ -233,7 +227,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
         result = true
       marks.mark("plot.first break model crossover")
       igSameLine(0, -1)
-      igTextUnformatted("beyond this offset", nil)
+      igTextUnformatted(seismicWords(soCrossover).label.cstring, nil)
     if m.v1 <= 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
       igTextWrapped("Give a velocity: until then the model fitted to the record is shown.")
@@ -241,7 +235,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
   let fit = b.fitAsModel
   let refused = b.fitRefusal(unit)
   igBeginDisabled(fit.v1 <= 0)
-  if igButton("Use this record's fit", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soUseFit).label.cstring, ImVec2_c(x: 0, y: 0)):
     m = fit
     result = true
   igEndDisabled()
@@ -251,8 +245,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
     igTextWrapped(refused.cstring)
     igPopStyleColor(1)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-  igTextWrapped("Copies this record's fitted velocity, intercept and crossover and holds " &
-    "them for every record: a pick off the model then points to a wrong source or station.")
+  igTextWrapped("%s", seismicWords(soUseFit).explain.cstring)
   igPopStyleColor(1)
   m = m.bounded
 
@@ -271,7 +264,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   result = (false, d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
-  let words = ["model", "pick"]
+  let words = [seismicWords(soKeyModel).label, seismicWords(soKeyPicks).label]
   let parts = b.keyParts
   let swatch = 18 * u
   let h = igGetTextLineHeight()
@@ -294,7 +287,6 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   if what.len == 0: what = b.statusWords
   elif b.statusWords.len > 0 and not b.isGiven: what.add "\n" & b.statusWords
   let shown = [d.breakShowModel, d.breakShowPicks]
-  let kinds = ["model", "picks"]
   var nd = d
   var x = top.x
   for i in 0 .. 1:
@@ -306,9 +298,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     marks.markRect(KeyToggleMarks[i], ImVec2_c(x: x, y: top.y),
       ImVec2_c(x: x + partW[i], y: top.y + height))
     if igIsItemHovered(0) and not igIsPopupOpen_Str(BreakPopup, 0):
-      var tip = "Click to " & (if shown[i]: "hide" else: "show") & " the " & kinds[i]
-      if what.len > 0: tip.add "\n" & what
-      igSetTooltip("%s", tip.cstring)
+      igSetTooltip("%s", breakKeyTip(shown[i], i == 0, what).cstring)
     x += partW[i]
   igSetCursorScreenPos(ImVec2_c(x: x, y: top.y))
   if igInvisibleButton("##breakKey", ImVec2_c(x: width - (x - top.x), y: height), 0):
@@ -320,7 +310,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     igOpenPopup_Str(BreakPopup, 0)
   let wheelHovered = igIsItemHovered(0)
   if wheelHovered and not igIsPopupOpen_Str(BreakPopup, 0):
-    igSetTooltip("%s", "Overlay settings: the model, picking, colours and size")
+    igSetTooltip("%s", seismicWords(soBreakGear).explain.cstring)
   marks.markRect(KeyWheelMark, ImVec2_c(x: top.x + width, y: top.y),
     ImVec2_c(x: top.x + width + wheelW, y: top.y + height))
   var m = d.breakModel

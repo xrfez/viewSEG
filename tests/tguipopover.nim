@@ -21,7 +21,7 @@
 ## right-click applying the preset (`command(paApply, ...)` when the menu
 ## opens), "deleted from its menu: the display changed"; with the menu's
 ## Rename taking the name from the box below (as it was), "plot.preset menu
-## name is not shown".
+## name is not shown". Without the menu rename row, "the named read lost the inline preset name".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -171,14 +171,30 @@ proc main*() =
     click("plot.preset.First", button = 3)
     step("the menu", noop, proc (f: FrameInfo): bool =
       result = f.markOf("plot.preset menu delete").size.x > 0
-      if result: doAssert f.display.sameLook(before), "right-clicked: the display changed")
+      if result:
+        doAssert f.display.sameLook(before), "right-clicked: the display changed"
+        var renameFound = false
+        for row in f.frontend.seismicOptions():
+          if row.id == "seismic.preset.menu.name.0":
+            renameFound = row.value == "First" and row.label == "Rename to"
+        doAssert renameFound, "the named read lost the inline preset name")
     click("plot.preset menu delete")
     step("deleted from its menu", noop, proc (f: FrameInfo): bool =
       result = f.presetNames == @["Second"]
       if result: doAssert f.display.sameLook(before), "deleted from its menu: the display changed")
     # renamed in one trip: the new name typed into the menu itself, Enter
     click("plot.preset.Second", button = 3)
-    typeInto("plot.preset menu name", "Third", enter = true)
+    typeInto("plot.preset menu name", "Third", enter = false)
+    step("the inline rename draft", noop, proc (f: FrameInfo): bool =
+      var nameFound, canRename: bool
+      for row in f.frontend.seismicOptions():
+        if row.id == "seismic.preset.menu.name.0":
+          nameFound = row.value == "Third"
+        elif row.id == "seismic.preset.menu.rename.0":
+          canRename = row.available
+      doAssert nameFound and canRename, "the named read lost the live preset rename draft"
+      true)
+    key(skEnter)
     step("renamed from its menu", noop, proc (f: FrameInfo): bool =
       result = f.presetNames == @["Third"]
       if result: doAssert f.display.sameLook(before), "renamed from its menu: the display changed")

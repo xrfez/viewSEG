@@ -102,6 +102,8 @@ import ../../core/[components, editmarks, explain, geometry, openchoice, state,
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, editwait, plotink,
   theme, timeaxis]
+from ../../core/optiondocs import OptionDoc
+from ../../core/seismicdocs import seismicDocs
 from plotfilters import filterKeys
 from plotgain import gainKeys
 from windows import awAux, beginClosable
@@ -273,6 +275,15 @@ func textureLimit*(tp: TracePanelUi): int {.inline.} = tp.renderer.maxSize
 
 func sortShown*(tp: TracePanelUi): string {.inline.} = tp.stripUi.sortShown
   ## The sort drop-down's label, as drawn last (for tests).
+
+proc seismicOptions*(tp: TracePanelUi; state: AppState; theme: Theme): seq[OptionDoc] =
+  ## The current option rows, including the Seismic window's own inputs.
+  var inputs = tp.stripUi.seismicInputs
+  tp.menus.traceOptionInputs(inputs)
+  let panel = state.findPanel(MainPanel)
+  if panel >= 0 and state.panels[panel].layers.len > 0:
+    inputs.plotColours = some(customOf(plotInk(theme, state.panels[panel].layers[0].display)))
+  seismicDocs(state, inputs)
 
 func scaleTexts*(tp: TracePanelUi): ScaleTexts {.inline.} = tp.stripUi.scaleTexts
   ## What the trace and time scale boxes hold (for tests).

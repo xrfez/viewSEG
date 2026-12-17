@@ -49,6 +49,8 @@ type
       ## The explanations of Generate's previews, as drawn in the last frame.
     reopenOptions*: proc (): seq[OptionDoc] {.closure.}
       ## The Reopen dialog's current rows, including edits while it is open.
+    seismicOptions*: proc (): seq[OptionDoc] {.closure.}
+      ## The Seismic window's option rows with its live input values.
     plotAxes*: proc (id: string): PlotAxes {.closure.}
       ## the axes of plot `id` ("new plot 2.plot 3": the window's mark, the plot's index)
     showView*: proc (panel: PanelId; view: Viewport): bool {.closure.}

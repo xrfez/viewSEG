@@ -19,8 +19,12 @@
 ## Removing either the option row's disabled reason or the shared standard check failed
 ## "demultiplexed folder availability for SEG-Y".
 
+## Seismic, with the original cursor line label and tip, "Seismic must draw the cursor
+## time line label and tip from its option row" failed.
+
 import std/[assertions, importutils, options, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, optiondocs, reopendocs, state, traceorder, windowbook]
+import viewSEG/core/[filesdocs, optiondocs, reopendocs, seismicdocs, state, traceorder, windowbook]
+from viewSEG/core/orientation import turnOf
 import viewSEG/remote/schema
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -30,6 +34,36 @@ proc offeredKind(change: string): bool =
     if change.startsWith("command \"" & $k & "\""): return true
 
 proc main*() =
+  block seismicDrawsOptionWords:
+    const gear = staticRead("../src/viewSEG/ui/imgui/plotgear.nim")
+    doAssert "seismicWords(soCursorLine).label" in gear and "cursorLineTip(" in gear,
+      "Seismic must draw the cursor time line label and tip from its option row"
+    const strip = staticRead("../src/viewSEG/ui/imgui/tracestrip.nim")
+    const filters = staticRead("../src/viewSEG/ui/imgui/plotfilters.nim")
+    const gain = staticRead("../src/viewSEG/ui/imgui/plotgain.nim")
+    const breaks = staticRead("../src/viewSEG/ui/imgui/breakdraw.nim")
+    for (file, word) in [(strip, "soPlace"), (strip, "soFfid"), (gear, "soAutoFields"),
+        (gear, "soAcross"), (gear, "soHideKilled"), (filters, "soAuxFilter"),
+        (gain, "soGainChoose"), (breaks, "soShowPicks"), (breaks, "soShowWeak")]:
+      doAssert "seismicWords(" & word & ").label" in file, word
+    const symbols = staticRead("../src/viewSEG/ui/imgui/symbols.nim")
+    doAssert "syDensity = seismicWords(soDensity).label" in symbols
+    doAssert "syFirstBreaks = seismicWords(soBreak).label" in symbols
+    const sort = staticRead("../src/viewSEG/ui/imgui/plotsort.nim")
+    doAssert "seismicWords(soSortApply).label" in sort and
+      "seismicWords(soSortApply).explain" in sort
+    doAssert "seismicShift(typed, dtMs)" in filters
+    doAssert seismicWords(soPlace).label == "Place in the file"
+    doAssert seismicWords(soFfid).label == "or FFID"
+    doAssert seismicWords(soAutoFields).label == "Automatic fields"
+    doAssert filterAuxTip(false) == "This record has no auxiliary traces"
+    doAssert cursorLineTip(false, turnOf(orTimeDown)) ==
+      "Cursor time line (off): click for a line from the pointer across to the time axis"
+    for option in SeismicOption:
+      let row = seismicWords(option)
+      doAssert (row.change.len > 0) xor (row.refused.len > 0), row.id
+      doAssert row.change.len == 0 or offeredKind(row.change), row.change
+
   block reopenDrawsOptionWords:
     const dialog = staticRead("../src/viewSEG/ui/imgui/reopendialog.nim")
     for o in ["roVerify", "roTwos", "roSwap", "roFirstFrame", "roDemux", "roReopen",

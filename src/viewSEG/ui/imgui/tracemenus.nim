@@ -9,7 +9,7 @@
 import std/[algorithm, math, options, os, strutils]
 import imguin/cimgui
 from parseSEG import TraceKeys, kind
-import ../../core/[editmarks, receivergather, state, tracerules]
+import ../../core/[editmarks, receivergather, seismicdocs, state, tracerules]
 import ../../view/[editwait, maplayers, theme]
 import auxmarkmenu, stationmovemenu, explainmenu, fittext, icons, marks, paneloutput, rulemenu,
   plotfilters, plotgear, plotviews, references, shortcutkeys, style
@@ -36,6 +36,7 @@ type
       ## what its "Select its receiver on the map" sends, found when it opened
     menuPick: Pick ## what lay under the pointer when it opened, held while it is open
     menuMouse: ImVec2_c ## where the pointer was then
+    ownOpen, shiftOpen: bool ## Whether the popovers were open after drawing.
     ownAsk: bool ## the menu asked for the filter popover: open it next frame
     ownTraces: seq[int] ## survey-wide ids the popover sets a filter on
     ownDraft: OwnFilter ## the filter the popover is editing
@@ -58,6 +59,11 @@ type
       ## written by jobs, and `keysHeld` copies it while none has the file)
     menuBusy: bool ## a job had the file to itself when the menu opened
     menuAux: int ## the auxiliary position of the trace under the menu; 0 for none
+
+proc traceOptionInputs*(mu: TraceMenusUi; inputs: var SeismicInputs) =
+  ## Include drafts in the named read while the trace edit popovers are open.
+  if mu.ownOpen: inputs.ownFilter = some(mu.ownDraft)
+  if mu.shiftOpen: inputs.timeShift = some(($cast[cstring](addr mu.shiftText[0])).strip)
 
 func menuTarget*(mu: TraceMenusUi): lent string {.inline.} = mu.menuTarget
   ## What the plot's menu said it acts on when it last opened: "Trace 12",
@@ -630,6 +636,8 @@ proc drawPopups*(mu: var TraceMenusUi; st: AppState; k: int; t: Theme; open: boo
     else:
       res.commands.add Command(kind: ckOwnFilter, panel: st.panels[k].id, edited: mu.ownTraces,
         on: true, processing: mu.ownDraft.spec, filterPlace: mu.ownDraft.place)
+  mu.ownOpen = ownFilterOpen()
+  mu.shiftOpen = timeShiftOpen()
   for c in mu.store.drawStore(st, t, marks): res.commands.add c
   mu.aux.drawAuxShift(st, marks, res.commands)
   mu.station.drawStationMoveDialog(st, marks, res.commands)

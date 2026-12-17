@@ -10,16 +10,17 @@
 ## the plot keeps what it drew until the new tile comes (`core/processing`).
 
 import std/[math, strutils]
-from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
-import ../../core/[editmarks, edits, state]
+import ../../core/seismicdocs
+import ../../core/[edits, state]
 import ../../view/theme
 import chrome, icons, plotsort, shortcutkeys, style
 
-const
-  bandNames: array[PassBand, string] = ["None", "Low-cut", "High-cut", "Band-pass"]
-  dcNames: array[DcRemoval, string] = ["None", "Mean", "Mean and trend"]
-  rawKeyTip = "P toggles raw and processed while the plot has the focus"
+export reachText
+
+func label*(pr: Processing): string =
+  ## The filters in the words of the strip's drop-down.
+  filterLabel(pr)
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -29,13 +30,6 @@ proc tip(text: string) =
 
 proc send(p: Panel; pr: Processing; cmds: var seq[Command]) =
   cmds.add Command(kind: ckProcessing, panel: p.id, processing: pr)
-
-func label*(pr: Processing): string =
-  ## What the filters' tooltip and drop-down say: "Filters: 4-8-60-80 Hz",
-  ## "Filters: none", and "(raw)" while they are not applied.
-  if not pr.hasFilters: return "Filters: none"
-  result = "Filters: " & describe(pr)
-  if pr.raw: result.add " (raw)"
 
 var
   hzNote: string
@@ -87,36 +81,26 @@ proc harmonicsBox(value: var int; width: float32): bool =
       hzNote = "Notch harmonics: " & $v & " is not possible here, it must be from 1 to " &
         $MaxHarmonics
 
-func reachText*(reach: FilterReach): string =
-  ## What the filters' tooltip and drop-down say of the traces they do not
-  ## reach; "" when they reach every one shown.
-  case reach
-  of frNoTrace: "They reach none of the traces shown: every one is auxiliary, and " &
-    "\"Filter the Aux traces too\" is off."
-  of frSeismic: "The auxiliary traces shown are not filtered: \"Filter the Aux traces " &
-    "too\" is off."
-  of frNone, frAll: ""
-
 proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     t: Theme; marks: var Marks; cmds: var seq[Command]) =
   ## The settings in the drop-down; each control is marked "plot.filters
   ## <what>" for tests.
   let dt = p.layout.dtMs
-  let nyq = if dt > 0 and dt < Inf: 500 / dt else: MaxFilterHz
+  let nyq = seismicNyquist(dt)
   let w = round(igGetFontSize() * 16)
   var n = pr
-  igSeparatorText("DC removal")
+  igSeparatorText(seismicWords(soDc).label.cstring)
   for dc in DcRemoval:
     if dc != DcRemoval.low: igSameLine(0, -1)
-    if igRadioButton_Bool((dcNames[dc] & "##dc").cstring, pr.dc == dc) and pr.dc != dc:
+    if igRadioButton_Bool((filterDcLabel(dc) & "##dc").cstring, pr.dc == dc) and pr.dc != dc:
       n.dc = dc
       p.send(n, cmds)
     marks.mark("plot.filters dc " & $dc)
-  tip("Taken off each trace before the filter: its mean, or its mean and linear trend")
-  igSeparatorText("Pass band")
+  tip(seismicWords(soDc).explain)
+  igSeparatorText(seismicWords(soBand).label.cstring)
   for b in PassBand:
     if b != PassBand.low: igSameLine(0, -1)
-    if igRadioButton_Bool((bandNames[b] & "##band").cstring, pr.band == b) and pr.band != b:
+    if igRadioButton_Bool((filterBandLabel(b) & "##band").cstring, pr.band == b) and pr.band != b:
       n.band = b
       p.send(n, cmds)
     marks.mark("plot.filters band " & $b)
@@ -128,31 +112,31 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     igSameLine(lead, -1)
   if pr.band.hasLow:
     rampLabel("Low-cut")
-    if hertz("##f1", "Low-cut start", n.f1, 0, min(pr.f2, nyq) - MinRampHz, half): p.send(n, cmds)
+    if hertz("##f1", seismicWords(soF1).label, n.f1, 0, min(pr.f2, nyq) - MinRampHz, half): p.send(
+        n, cmds)
     marks.mark("plot.filters f1")
-    tip("f1: the gain is 0 below this frequency (type it in Hz)")
+    tip(seismicWords(soF1).explain)
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
-    if hertz("##f2", "Low-cut end", n.f2, pr.f1 + MinRampHz, if pr.band.hasHigh: min(pr.f3,
-        nyq) else: nyq, half):
+    if hertz("##f2", seismicWords(soF2).label, n.f2, pr.f1 + MinRampHz, if pr.band.hasHigh: min(
+        pr.f3, nyq) else: nyq, half):
       p.send(n, cmds)
     marks.mark("plot.filters f2")
-    tip("f2: the gain is 1 above this frequency, rising from f1 as a cos² ramp")
+    tip(seismicWords(soF2).explain)
   if pr.band.hasHigh:
     rampLabel("High-cut")
-    if hertz("##f3", "High-cut start", n.f3, if pr.band.hasLow: pr.f2 else: MinRampHz,
+    if hertz("##f3", seismicWords(soF3).label, n.f3, if pr.band.hasLow: pr.f2 else: MinRampHz,
         min(pr.f4, nyq) - MinRampHz, half):
       p.send(n, cmds)
     marks.mark("plot.filters f3")
-    tip("f3: the gain is 1 below this frequency (type it in Hz)")
+    tip(seismicWords(soF3).explain)
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
-    if hertz("##f4", "High-cut end", n.f4, pr.f3 + MinRampHz, nyq, half): p.send(n, cmds)
+    if hertz("##f4", seismicWords(soF4).label, n.f4, pr.f3 + MinRampHz, nyq, half): p.send(n, cmds)
     marks.mark("plot.filters f4")
-    tip("f4: the gain is 0 above this frequency, falling from f3 as a cos² ramp; " &
-      "Nyquist is " & formatFloat(nyq, ffDecimal, 1) & " Hz")
+    tip(filterF4Tip(nyq))
   igSeparatorText("Notches")
   for i, notch in pr.notches:
     igPushID_Int(cint(i))
@@ -161,44 +145,44 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
       n.notches[i].on = on
       p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " on")
-    tip("This notch on or off")
+    tip(seismicWords(soNotchOn).explain)
     igSameLine(0, -1)
     igTextUnformatted("at", nil)
     igSameLine(0, -1)
-    if hertz("##hz", "Notch frequency", n.notches[i].hz, 1, nyq, round(w * 0.5)): p.send(n, cmds)
+    if hertz("##hz", seismicWords(soNotchHz).label, n.notches[i].hz, 1, nyq, round(w *
+        0.5)): p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " hz")
-    tip("The notch's frequency: the gain is 0 there")
+    tip(seismicWords(soNotchHz).explain)
     igSameLine(0, -1)
     igTextUnformatted("width", nil)
     igSameLine(0, -1)
-    if hertz("##width", "Notch width", n.notches[i].widthHz, MinNotchWidthHz, MaxNotchWidthHz,
-        round(w * 0.4)):
+    if hertz("##width", seismicWords(soNotchWidth).label, n.notches[i].widthHz, MinNotchWidthHz,
+        MaxNotchWidthHz, round(w * 0.4)):
       # taken, but a width the record cannot resolve is warned of, in the refusals' line
       hzNote = narrowNotchWarning(n.notches[i].widthHz, p.layout.samples, dt)
       p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " width")
-    tip("The notch's width: the gain is 1 again half of it away")
+    tip(seismicWords(soNotchWidth).explain)
     igSameLine(0, -1)
     if harmonicsBox(n.notches[i].harmonics, round(w * 0.3)):
       p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " harmonics")
-    tip("Notched at this many multiples of the frequency (x1: the frequency alone; " &
-      "x3 at 60 Hz: 60, 120 and 180 Hz), below Nyquist")
+    tip(seismicWords(soHarmonics).explain)
     igSameLine(0, -1)
-    if igSmallButton("Remove"):
+    if igSmallButton(seismicWords(soNotchRemove).label.cstring):
       n.notches.delete(i)
       p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " remove")
     igPopID()
   igBeginDisabled(pr.notches.len >= MaxNotches)
   for hz in NotchPresets:
-    if igButton(("+ " & $int(hz) & " Hz").cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((notchPresetLabel(hz)).cstring, ImVec2_c(x: 0, y: 0)):
       n.notches.add NotchFilter(hz: hz, harmonics: 3)
       p.send(n, cmds)
     marks.mark("plot.filters notch add " & $int(hz))
-    tip("A notch at " & $int(hz) & " Hz and its next two harmonics: power-line hum")
+    tip(notchPresetTip(hz))
     igSameLine(0, -1)
-  if igButton("+ Notch", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soNotchAdd).label.cstring, ImVec2_c(x: 0, y: 0)):
     n.notches.add NotchFilter()
     p.send(n, cmds)
   marks.mark("plot.filters notch add")
@@ -206,13 +190,12 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
   igSeparatorText("Traces")
   var aux = pr.aux
   igBeginDisabled(not hasAux)
-  if igCheckbox("Filter the Aux traces too", addr aux):
+  if igCheckbox(seismicWords(soAuxFilter).label.cstring, addr aux):
     n.aux = aux
     p.send(n, cmds)
   igEndDisabled()
   marks.mark("plot.filters aux")
-  tip(if hasAux: "Off: the auxiliary traces (time breaks, aux references) are shown as recorded"
-      else: "This record has no auxiliary traces")
+  tip(filterAuxTip(hasAux))
   let unreached = reachText(reach)
   if unreached.len > 0:
     igPushTextWrapPos(w * 2.5)
@@ -226,10 +209,10 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     igPushTextWrapPos(w * 2.5)
     igTextDisabled("%s", note.cstring)
     igPopTextWrapPos()
-  if igButton("No filters", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soNoFilters).label.cstring, ImVec2_c(x: 0, y: 0)):
     p.send(Processing(aux: pr.aux), cmds)
   marks.mark("plot.filters none")
-  tip("Takes every filter away (the corners and notches start from their defaults again)")
+  tip(seismicWords(soNoFilters).explain)
 
 const filtersId = "##filterspopup"
 
@@ -242,7 +225,7 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   ## Set but reaching none of the traces shown (`reach`), it is not lit but
   ## drawn in the warning colour, and both say why.
   let pr = p.layers[0].processing
-  let text = label(pr)
+  let text = filterLabel(pr)
   let unreached = reach == frNoTrace
   if unreached: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
   if toggle(IconFilter & "##filters", pr.filtering and not unreached, t):
@@ -250,11 +233,7 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   if unreached: igPopStyleColor(1)
   let below = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
   marks.mark("plot.filters")
-  let why = reachText(reach)
-  tip(text & (if ownLine.len > 0: "\n" & ownLine else: "") &
-    (if why.len > 0: "\n" & why else: "") &
-    "\nWhat the traces go through before the gain (DC removal, low-cut, " &
-    "high-cut, band-pass, notches): click to set them. The plot follows as you do.")
+  tip(filtersTip(pr, ownLine, reach))
   igSetNextWindowPos(below, ImGui_Cond_Appearing.cint, ImVec2_c(x: 0, y: 0))
   if igBeginPopup(filtersId, 0):
     marks.markWindow("plot.filters popup")
@@ -276,17 +255,13 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
     hzNote = ""
   igSameLine(0, 2)
   igBeginDisabled(not pr.hasFilters)
-  if toggle("Raw##filtersraw", pr.raw and pr.hasFilters, t):
+  if toggle(seismicWords(soRaw).label & "##filtersraw", pr.raw and pr.hasFilters, t):
     var n = pr
     n.raw = not pr.raw
     p.send(n, cmds)
   igEndDisabled()
   marks.mark("plot.filters raw")
-  tip(if not pr.hasFilters: "Raw: no filter is set, so the traces are shown as recorded"
-      elif pr.raw: "Raw (on): the traces without the filters, under the same gain; " &
-        "click to see them filtered (" & rawKeyTip & ")"
-      else: "Raw (off): click to see the traces without the filters, under the same " &
-        "gain (" & rawKeyTip & ")")
+  tip(filterRawTip(pr))
 
 const ownId = "##ownfilter"
 
@@ -316,13 +291,13 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
   igSeparatorText("DC removal")
   for dc in DcRemoval:
     if dc != DcRemoval.low: igSameLine(0, -1)
-    if igRadioButton_Bool((dcNames[dc] & "##odc").cstring, pr.dc == dc) and pr.dc != dc:
+    if igRadioButton_Bool((filterDcLabel(dc) & "##odc").cstring, pr.dc == dc) and pr.dc != dc:
       pr.dc = dc
     marks.mark("plot.ownfilter dc " & $dc)
   igSeparatorText("Pass band")
   for b in PassBand:
     if b != PassBand.low: igSameLine(0, -1)
-    if igRadioButton_Bool((bandNames[b] & "##oband").cstring, pr.band == b) and pr.band != b:
+    if igRadioButton_Bool((filterBandLabel(b) & "##oband").cstring, pr.band == b) and pr.band != b:
       pr.band = b
     marks.mark("plot.ownfilter band " & $b)
   let half = round(w / 2)
@@ -333,24 +308,25 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
     igSameLine(lead, -1)
   if pr.band.hasLow:
     rampLabel("Low-cut")
-    discard hertz("##of1", "Low-cut start", pr.f1, 0, min(pr.f2, nyq) - MinRampHz, half)
+    discard hertz("##of1", seismicWords(soF1).label, pr.f1, 0, min(pr.f2, nyq) - MinRampHz, half)
     marks.mark("plot.ownfilter f1")
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
-    discard hertz("##of2", "Low-cut end", pr.f2, pr.f1 + MinRampHz, if pr.band.hasHigh: min(pr.f3,
-        nyq) else: nyq,
+    discard hertz("##of2", seismicWords(soF2).label, pr.f2, pr.f1 + MinRampHz,
+        if pr.band.hasHigh: min(pr.f3, nyq) else: nyq,
       half)
     marks.mark("plot.ownfilter f2")
   if pr.band.hasHigh:
     rampLabel("High-cut")
-    discard hertz("##of3", "High-cut start", pr.f3, if pr.band.hasLow: pr.f2 else: MinRampHz,
+    discard hertz("##of3", seismicWords(soF3).label, pr.f3,
+        if pr.band.hasLow: pr.f2 else: MinRampHz,
       min(pr.f4, nyq) - MinRampHz, half)
     marks.mark("plot.ownfilter f3")
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
-    discard hertz("##of4", "High-cut end", pr.f4, pr.f3 + MinRampHz, nyq, half)
+    discard hertz("##of4", seismicWords(soF4).label, pr.f4, pr.f3 + MinRampHz, nyq, half)
     marks.mark("plot.ownfilter f4")
   igSeparatorText("Notches")
   var drop = -1
@@ -362,46 +338,47 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
     igSameLine(0, -1)
     igTextUnformatted("at", nil)
     igSameLine(0, -1)
-    discard hertz("##hz", "Notch frequency", pr.notches[i].hz, 1, nyq, round(w * 0.5))
+    discard hertz("##hz", seismicWords(soNotchHz).label, pr.notches[i].hz, 1, nyq, round(w * 0.5))
     igSameLine(0, -1)
     igTextUnformatted("width", nil)
     igSameLine(0, -1)
-    discard hertz("##width", "Notch width", pr.notches[i].widthHz, MinNotchWidthHz, 20, round(w * 0.4))
+    discard hertz("##width", seismicWords(soNotchWidth).label, pr.notches[i].widthHz,
+        MinNotchWidthHz, 20, round(w * 0.4))
     igSameLine(0, -1)
     discard harmonicsBox(pr.notches[i].harmonics, round(w * 0.3))
     igSameLine(0, -1)
-    if igSmallButton("Remove"): drop = i
+    if igSmallButton(seismicWords(soNotchRemove).label.cstring): drop = i
     igPopID()
   if drop >= 0: pr.notches.delete(drop)
   igBeginDisabled(pr.notches.len >= MaxNotches)
   for hz in NotchPresets:
-    if igButton(("+ " & $int(hz) & " Hz").cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton(notchPresetLabel(hz).cstring, ImVec2_c(x: 0, y: 0)):
       pr.notches.add NotchFilter(hz: hz, harmonics: 3)
     igSameLine(0, -1)
-  if igButton("+ Notch", ImVec2_c(x: 0, y: 0)): pr.notches.add NotchFilter()
+  if igButton(seismicWords(soNotchAdd).label.cstring, ImVec2_c(x: 0,
+      y: 0)): pr.notches.add NotchFilter()
   igEndDisabled()
-  if igButton("Clear", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soOwnClear).label.cstring, ImVec2_c(x: 0, y: 0)):
     pr = Processing()
     draft.place = fpAfter
   marks.mark("plot.ownfilter clear")
-  tip("Clear the controls, and run after the plot's filters")
+  tip(seismicWords(soOwnClear).explain)
   igSeparatorText("When")
-  if igRadioButton_Bool("After the plot's filters", draft.place == fpAfter):
+  if igRadioButton_Bool(seismicWords(soOwnAfter).label.cstring, draft.place == fpAfter):
     draft.place = fpAfter
   marks.mark("plot.ownfilter after")
-  if igRadioButton_Bool("Instead of the plot's filters", draft.place == fpInstead):
+  if igRadioButton_Bool(seismicWords(soOwnInstead).label.cstring, draft.place == fpInstead):
     draft.place = fpInstead
   marks.mark("plot.ownfilter instead")
   draft.spec = pr
   igSeparator()
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+  if igButton(seismicWords(soOwnCancel).label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
   marks.mark("plot.ownfilter cancel")
-  tip("Close without changing the trace's filter")
+  tip(seismicWords(soOwnCancel).explain)
   igSameLine(0, -1)
-  result = igButton("Apply", ImVec2_c(x: 0, y: 0))
+  result = igButton(seismicWords(soOwnApply).label.cstring, ImVec2_c(x: 0, y: 0))
   marks.mark("plot.ownfilter apply")
-  tip("Set this filter on the traces. With nothing set and \"After the plot's filters\", " &
-    "it takes the trace's filter away")
+  tip(seismicWords(soOwnApply).explain)
   if result: igCloseCurrentPopup()
   igEndPopup()
 
@@ -431,13 +408,13 @@ type
   ShiftChoice* = enum
     scNone, scApply, scClear
 
-proc parseShift(text: string): tuple[ms: float64; ok: bool] =
-  ## The milliseconds typed in `text`. Not ok when it is empty or not a number.
-  let s = text.strip
-  if s.len == 0: return
-  var v = 0.0
-  let n = parseFloatGuarded(s, v)
-  if n == s.len: (v, true) else: (0.0, false)
+proc ownFilterOpen*(): bool =
+  ## Whether the trace filter popover is open in the current panel.
+  igIsPopupOpen_Str(ownId, 0)
+
+proc timeShiftOpen*(): bool =
+  ## Whether the time shift popover is open in the current panel.
+  igIsPopupOpen_Str(shiftId, 0)
 
 proc drawTimeShift*(text: var array[32, char]; mixed: bool; n: int; dtMs: float64;
     marks: var Marks; applied: var float64): ShiftChoice =
@@ -466,17 +443,14 @@ proc drawTimeShift*(text: var array[32, char]; mixed: bool; n: int; dtMs: float6
   igSetNextItemWidth(w)
   const flags = ImGui_InputTextFlags_EnterReturnsTrue.cint or
     ImGui_InputTextFlags_AutoSelectAll.cint
-  let entered = igInputText("ms", cast[cstring](addr text[0]), csize_t(text.len), flags, nil, nil)
+  let entered = igInputText(seismicWords(soShiftMs).label.cstring, cast[cstring](addr text[0]),
+      csize_t(text.len), flags, nil, nil)
   rememberShiftField()
   marks.mark("plot.timeshift field")
-  tip("The shift in milliseconds, positive later. It is snapped to a whole sample.")
+  tip(seismicWords(soShiftMs).explain)
   let typed = ($cast[cstring](addr text[0])).strip
   marks.mark("plot.timeshift typed " & typed)
-  let parsed = parseShift(typed)
-  var refused = ""
-  if parsed.ok and not shiftStorable(parsed.ms): refused = shiftRefusal(parsed.ms)
-  elif parsed.ok and not (dtMs > 0): refused = "the sample interval is not known"
-  let line = if parsed.ok and refused.len == 0: shiftApplies(parsed.ms, dtMs) else: ""
+  let (ms, line, refused) = seismicShift(typed, dtMs)
   if line.len > 0:
     igTextDisabled("%s", line.cstring)
     marks.mark("plot.timeshift applies")
@@ -489,41 +463,42 @@ proc drawTimeShift*(text: var array[32, char]; mixed: bool; n: int; dtMs: float6
     igPopTextWrapPos()
     marks.mark("plot.timeshift refused")
     marks.mark("plot.timeshift refused " & refused)
-  if igButton("+500 ms", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soShiftLater).label.cstring, ImVec2_c(x: 0, y: 0)):
     zeroMem(addr text[0], text.len)
     const preset = "+500"
     copyMem(addr text[0], preset.cstring, preset.len)
     igClearActiveID()
   marks.mark("plot.timeshift +500")
-  tip("Fill the field with +500 ms. Apply stores it.")
+  tip(seismicWords(soShiftLater).explain)
   igSameLine(0, -1)
-  if igButton("0", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soShiftZero).label.cstring, ImVec2_c(x: 0, y: 0)):
     zeroMem(addr text[0], text.len)
     text[0] = '0'
     igClearActiveID()
   marks.mark("plot.timeshift 0")
-  tip("Fill the field with 0. Apply takes the shift away.")
+  tip(seismicWords(soShiftZero).explain)
   igSeparator()
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+  if igButton(seismicWords(soShiftCancel).label.cstring, ImVec2_c(x: 0, y: 0)) or
+      igIsKeyPressed_Bool(ImGui_Key_Escape, false):
     igCloseCurrentPopup()
   marks.mark("plot.timeshift cancel")
-  tip("Close without changing the time shift")
+  tip(seismicWords(soShiftCancel).explain)
   igSameLine(0, -1)
-  if igButton("Clear", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soShiftClear).label.cstring, ImVec2_c(x: 0, y: 0)):
     result = scClear
     igCloseCurrentPopup()
   marks.mark("plot.timeshift clear")
-  tip("Take the time shift away")
+  tip(seismicWords(soShiftClear).explain)
   igSameLine(0, -1)
-  let canApply = parsed.ok and refused.len == 0 and line.len > 0
+  let canApply = line.len > 0
   igBeginDisabled(not canApply)
-  if igButton("Apply", ImVec2_c(x: 0, y: 0)) or (entered and canApply):
+  if igButton(seismicWords(soShiftApply).label.cstring, ImVec2_c(x: 0, y: 0)) or (entered and canApply):
     result = scApply
-    applied = parsed.ms
+    applied = ms
     igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("plot.timeshift apply")
-  tip("Shift the traces by this many milliseconds, snapped to a whole sample")
+  tip(seismicWords(soShiftApply).explain)
   igEndPopup()
 
 proc openTimeShift*() =

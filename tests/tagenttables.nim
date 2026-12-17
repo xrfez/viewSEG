@@ -80,6 +80,12 @@
 ## that one lands: without it, "a call made while its read was under way had no read after
 ## it".
 ##
+## Without registration of `seismicOptions`, "the named seismicOptions part was refused".
+## With the part included in the overview, "the overview includes Seismic options".
+## Without the named-part selection, "a different named part includes Seismic options".
+## Without the empty-panel check, reading the start screen indexes an absent layer.
+## Without the Raw disabled reason, "Raw is available without filters".
+##
 ## Without registration of `leapSeconds`, the named state read is refused.
 ## Without the part's selection check, a request for `program` includes the leap table.
 ## With the window's NotSaved edited, "the unsaved leap table lost its path message".
@@ -104,6 +110,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state,
   viewport]
+import viewSEG/core/[optiondocs, seismicdocs]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
@@ -533,6 +540,61 @@ proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
     raise newException(OSError, "the folder went away")
 
 proc main*() =
+  block seismicOptionsNamed:
+    var st = initAppState()
+    defer: st.shutdown()
+    const part = """{"parts":["seismicOptions"]}"""
+    let empty = st.stateReport(Frontend(), part)
+    doAssert not empty.isError, "the named seismicOptions part was refused"
+    doAssert empty.body["seismicOptions"]["options"].len == 0,
+      "the start screen has no Seismic strip"
+    withFixtures fx:
+      let path = fx.surveySegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0)
+      let named = st.stateReport(Frontend(), part)
+      let rows = named.body["seismicOptions"]["options"]
+      let expected = st.seismicDocs
+      doAssert rows.len > 50 and rows.len == expected.len, "the named read dropped options"
+      var ids: seq[string]
+      for i, row in rows.elems:
+        let doc = expected[i]
+        let id = row["id"].getStr
+        doAssert id == doc.id and id notin ids, "a Seismic row is repeated or out of order"
+        ids.add id
+        doAssert row["label"].getStr == doc.label and row["value"].getStr == doc.value
+        doAssert row{"explain"}.getStr == doc.explain
+        doAssert row["available"].getBool == doc.available and row{"whyNot"}.getStr == doc.whyNot
+        doAssert (row{"change"}.getStr.len > 0) xor (row{"refused"}.getStr.len > 0), $row
+      for option in [soPlace, soFfid, soCursorLine, soAcross, soAutoFields, soHideKilled,
+          soAuxFilter, soGain, soSort]:
+        doAssert seismicWords(option).id in ids, seismicWords(option).id
+      let raw = rows[ids.find(seismicWords(soRaw).id)]
+      doAssert not raw["available"].getBool and raw["whyNot"].getStr == raw["explain"].getStr,
+        "Raw is available without filters"
+      let words = "a live input"
+      let live = Frontend(seismicOptions: proc(): seq[OptionDoc] =
+        st.seismicDocs(SeismicInputs(position: words,
+          sortDraft: some(@[SortKey(field: hfVendor, name: "example", descending: true)]),
+          ownFilter: some(OwnFilter(spec: Processing(dc: dcMean), place: fpInstead)),
+          timeShift: some("invalid"))))
+      let liveRows = st.stateReport(live, part).body["seismicOptions"]["options"]
+      doAssert liveRows[ids.find(seismicWords(soPlace).id)]["value"].getStr == words,
+        "the named read did not take the live input"
+      proc readLive(id: string): JsonNode =
+        for row in liveRows:
+          if row["id"].getStr == id: return row
+        doAssert false, "option missing from the live read: " & id
+      doAssert readLive("seismic.sort.direction.0")["value"].getStr == "Descending"
+      let own = readLive(seismicWords(soOwnInstead).id)
+      doAssert own["value"].getStr == "on" and "own filter" in own["change"].getStr
+      let timeShift = readLive(seismicWords(soShiftApply).id)
+      doAssert not timeShift["available"].getBool and timeShift["whyNot"].getStr.len > 0,
+        "invalid time shift can be applied"
+      doAssert not st.stateReport(Frontend(), """{"parts":["program"]}""").body.hasKey(
+        "seismicOptions"), "a different named part includes Seismic options"
+      doAssert not st.stateReport(Frontend(), "{}").body.hasKey("seismicOptions"),
+        "the overview includes Seismic options"
   block reopenOptionsNamed:
     var st = initAppState()
     defer: st.shutdown()

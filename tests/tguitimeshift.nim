@@ -16,10 +16,13 @@
 ## trace, "the selection was not Time shift of 2"; with the entry drawn on an
 ## auxiliary trace, "Time shift was offered on an auxiliary trace".
 ##
+## Without forwarding the open popover draft, "the named Seismic read lost the time shift draft";
+## without checking whether the popover is open, "the closed time shift popover kept its draft".
+##
 ## Needs a display: run under xvfb-run.
 
 import std/[math, os, strutils]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[geometry, seismicdocs, state]
 import viewSEG/ui/imgui/[app, tracepanel]
 import utils/[fixtures, waiting]
 
@@ -197,6 +200,11 @@ proc main*() =
     result = f.named("plot.timeshift applies", "applies +8 ms")
     if not result and wait > 12:
       failed = "the snap line was not applies +8 ms: " & $f.markNames("plot.timeshift"))
+  step("read the time shift draft", proc (f: FrameInfo) =
+    for row in f.frontend.seismicOptions():
+      if row.id == seismicWords(soShiftMs).id and row.value == "7": return
+    failed = "the named Seismic read lost the time shift draft",
+    proc (f: FrameInfo): bool = failed.len == 0)
   step("the popover picture", proc (f: FrameInfo) =
     if not f.savePng(popoverShot): failed = "cannot save " & popoverShot,
     proc (f: FrameInfo): bool = fileExists(popoverShot))
@@ -208,6 +216,12 @@ proc main*() =
     f.click(f.markOf("plot.timeshift apply").centre), proc (f: FrameInfo): bool =
     result = f.shiftOf(0) == 8.0 and f.answered and f.markOf("plot.timeshift popup").size.x == 0
     if not result and wait > 80: failed = "Apply did not shift the trace")
+  step("read after the time shift popup closes", proc (f: FrameInfo) =
+    for row in f.frontend.seismicOptions():
+      if row.id == seismicWords(soShiftMs).id:
+        failed = "the closed time shift popover kept its draft"
+        return,
+    proc (f: FrameInfo): bool = failed.len == 0)
   step("the mark", noop, proc (f: FrameInfo): bool =
     result = f.markOf("plot.header.shift 1").size.x > 0
     if not result and wait > 40: failed = "no shift mark over trace 1")

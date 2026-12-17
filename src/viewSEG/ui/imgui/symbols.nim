@@ -15,24 +15,24 @@
 
 import std/math
 import imguin/cimgui
-import ../../core/geometry
+import ../../core/[geometry, seismicdocs]
 import ../../view/theme
 import style
 
 type
   Symbol* = enum
-    syWiggle = "Wiggle"
-    syWigglePositive = "Positive fill"
-    syWiggleNegative = "Negative fill"
-    syDensity = "Greyscale density"
-    syWiggleDensity = "Wiggle over density"
+    syWiggle = seismicWords(soWiggle).label
+    syWigglePositive = seismicWords(soPositive).label
+    syWiggleNegative = seismicWords(soNegative).label
+    syDensity = seismicWords(soDensity).label
+    syWiggleDensity = seismicWords(soWiggleDensity).label
     syShotGather = "Shot gather"
     syReceiverGather = "Receiver gather"
     sySource = "Source"
     syReceiver = "Receiver"
     syCursorTime = "Cursor time line"
     syTimeAcross = "Time across"
-    syFirstBreaks = "First-break overlay"
+    syFirstBreaks = seismicWords(soBreak).label
 
   SymbolColours* = object
     line*: Rgba ## strokes and markers

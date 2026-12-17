@@ -710,6 +710,7 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
     ui.map.show(view)
     true
   result.reopenOptions = proc (): auto = ui.reopen.reopenOptions(ui.core)
+  result.seismicOptions = proc (): auto = ui.trace.seismicOptions(ui.core, ui.look.theme)
   if minimized:
     result.shoot = proc (target: string): Shot =
       Shot(error: "the window is minimized")

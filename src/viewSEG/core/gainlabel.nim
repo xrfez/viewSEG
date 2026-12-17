@@ -2,7 +2,7 @@
 ## setting stays `dgAuto` or one of the six types; only what is drawn changes.
 ## `dgAuto` is a rule that picks a type, not a type of its own.
 
-import std/math
+import std/[math, strutils]
 import panels, readout
 
 func pickedGain*(kind: GatherKind): DisplayGain =
@@ -77,3 +77,8 @@ func gainNow*(d: DisplaySettings; kind: GatherKind): string =
   if g == dgNone and kind == gkCmp: "now: none, stacked data"
   elif g == dgNone: "now: none"
   else: "now: " & gainSetting(d, g)
+
+func gainDbText*(db: float64): string =
+  ## The gain box's text, the unit in the box: "+0.0 dB".
+  let n = formatFloat(abs(db), ffDecimal, 1)
+  (if db < 0: "-" else: "+") & n & " dB"

@@ -30,6 +30,8 @@
   window of a kind is numbered ("Seismic 2"). Saved layouts name a window by an identity
   of its own (Dear ImGui's `###plot`), never by its title, so a layout saved before a
   rename puts every window back where it was.
+- The named `seismicOptions` read gives the Seismic controls and their current values, using the
+  same wording as the window. See [Agent control](agent-control.md).
 - **Time down, or time across:** as seismic is plotted, time runs down and the traces
   across; the **Time across** checkbox, under Plot in the gear's Look tab, turns the plot so
   that time runs from left to right and the traces are stacked from the top down, as

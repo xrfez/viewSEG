@@ -8,11 +8,12 @@ from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import ../../core/[edits, state]
 import ../../view/[displayheader, editwait]
+from ../../core/seismicdocs import AuxMarkHint, anyMarked
 import marks
 
+export AuxMarkHint, anyMarked
+
 const
-  AuxMarkHint* = "Right-click an auxiliary trace and mark it for correlation."
-    ## what to do when a file of auxiliary traces has none marked
   ShiftTip = "The marked trace is moved later by this many milliseconds before it is " &
     "correlated, so an aux reference's wavelet shows its start; 500 ms is usual for an " &
     "aux reference."
@@ -28,14 +29,6 @@ type
     file: string
     text: array[32, char]
     pos: ImVec2_c
-
-func anyMarked*(file, project: openArray[AuxMarkEntry]): bool =
-  ## Whether any position is correlated by the file's marks or, where the file has no entry,
-  ## the project's.
-  for e in file:
-    if e.marked: return true
-  for e in project:
-    if e.marked and not file.anyIt(it.position == e.position): return true
 
 func projectEntry(project: openArray[AuxMarkEntry]; position: int): InForce =
   for e in project:

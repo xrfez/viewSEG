@@ -1,13 +1,16 @@
 ## The trace panel's control strip and its popovers. The panel passes in the
 ## current viewport and receives commands and view requests from the controls.
 
-import std/[math, strutils]
+import std/[math, options, strutils]
 import imguin/cimgui
+import ../../core/seismicdocs
 import ../../core/[components, geometry, state, wiggle]
 from ../../core/numbertext import toFloatGuarded
 import ../../view/[plotink, strip, theme]
 import breakdraw, chrome, dpi, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
   style, symbols
+
+export templateTip, GatherPlace, recordOf
 
 const
   modeSymbols: array[DisplayMode, Symbol] = [syDensity, syWiggle, syWiggleDensity]
@@ -18,10 +21,6 @@ type
   ScaleTexts* = object ## What the trace and time scale boxes hold.
     traceText*: string ## the trace scale box's text
     timeText*: string  ## the time scale box's text
-
-  GatherPlace* = object ## The record (gather) a trace panel shows, and how many its file has.
-    current*: int       ## the record's index from 0; 0 when the panel shows none
-    count*: int         ## the number of records in its file; 0 when it shows none
 
   GoToUi = object
     ## The "Go to record" popup.
@@ -40,6 +39,9 @@ type
     stripWidths: array[StripGroup, float32] ## the strip's groups as drawn last frame
     gearWidth: float32                      ## the gear button's width as drawn last frame
     goto: GoToUi
+    filterEdits: string                     ## the filter tooltip's edit summary as drawn
+    filterReach: FilterReach                ## the filter tooltip's reach as drawn
+    monitor: MonitorInfo                    ## the monitor of the last draw
     gear: PlotGearUi                        ## the gear popover's own state
     moreSize: ImVec2_c                      ## the gear popover's size, as drawn last
 
@@ -49,6 +51,19 @@ func sortShown*(s: TraceStripUi): string {.inline.} = s.sortShown
 func scaleTexts*(s: TraceStripUi): ScaleTexts {.inline.} =
   ## What the trace and time scale boxes hold (for tests).
   ScaleTexts(traceText: s.traceBox.typed, timeText: s.timeBox.typed)
+
+proc seismicInputs*(s: TraceStripUi): SeismicInputs =
+  ## The strip and gear inputs as drawn by the frontend.
+  result = s.gear.seismicInputs(s.monitor)
+  result.position = $cast[cstring](addr s.goto.position[0])
+  result.ffid = $cast[cstring](addr s.goto.ffid[0])
+  result.traceScale = s.traceBox.typed
+  result.timeScale = s.timeBox.typed
+  result.filterEdits = s.filterEdits
+  result.filterReach = s.filterReach
+  if s.sortKeys.open:
+    result.sortDraft = some(s.sortKeys.draft)
+    result.sortVendorFilter = sortVendorText()
 
 proc askGoTo*(s: var TraceStripUi) {.inline.} =
   ## Opens the Go to record popup the next time it is drawn.
@@ -87,30 +102,12 @@ template stripGroup(s: var TraceStripUi; g: StripGroup; firstEdge, fullEdge, spa
   igEndGroup()
   s.stripWidths[g] = igGetItemRectSize().x
 
-func hasAux(st: AppState; p: Panel): bool =
-  ## Whether the record `p` shows holds auxiliary traces (the record list's
-  ## count, from the index).
-  if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
-    let i = st.findSession(p.layers[0].source.file)
-    let g = p.layers[0].source.gather
-    result = i >= 0 and g in 0 ..< st.sessions[i].records.len and
-      st.sessions[i].records[g].aux > 0
-
 func shownSignature*(st: AppState; p: Panel): bool =
   ## Whether `p` shows a vibrator signature file (one record: the Page keys step to the next
   ## file instead).
   if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
     let i = st.findSession(p.layers[0].source.file)
     result = i >= 0 and st.sessions[i].isSignature
-
-func recordOf*(st: AppState; p: Panel): GatherPlace =
-  ## The record (gather) `p` shows and how many its file has; zeros for
-  ## none.
-  if p.layers.len > 0 and p.layers[0].source.kind == lsRecord:
-    let i = st.findSession(p.layers[0].source.file)
-    if i >= 0:
-      result = GatherPlace(current: max(p.layers[0].source.gather, 0),
-        count: st.sessions[i].gathers.len)
 
 proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
     res: var PanelOutput) =
@@ -131,19 +128,19 @@ proc drawGoTo*(s: var TraceStripUi; st: AppState; p: Panel; marks: var Marks;
       ImGui_InputTextFlags_CharsDecimal.cint or ImGui_InputTextFlags_AutoSelectAll.cint
     if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
     igSetNextItemWidth(igGetFontSize() * 8)
-    var go = igInputText("Place in the file##gotoposition", cast[cstring](
+    var go = igInputText((seismicWords(soPlace).label & "##gotoposition").cstring, cast[cstring](
       addr s.goto.position[0]), csize_t(s.goto.position.len), flags, nil, nil)
     var byFfid = false
     marks.mark("goto.position")
     igSetNextItemWidth(igGetFontSize() * 8)
-    if igInputText("or FFID##gotoffid", cast[cstring](addr s.goto.ffid[0]),
-        csize_t(s.goto.ffid.len), flags, nil, nil):
+    if igInputText((seismicWords(soFfid).label & "##gotoffid").cstring, cast[cstring](
+        addr s.goto.ffid[0]), csize_t(s.goto.ffid.len), flags, nil, nil):
       (go, byFfid) = (true, true)
     marks.mark("goto.ffid")
-    if igButton("Go", ImVec2_c(x: 0, y: 0)): go = true
+    if igButton(seismicWords(soGo).label.cstring, ImVec2_c(x: 0, y: 0)): go = true
     marks.mark("goto.go")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+    if igButton(seismicWords(soCancel).label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
     if go:
       let i = st.findSession(p.layers[0].source.file)
       let typed = if byFfid: strip($cast[cstring](addr s.goto.ffid[0]))
@@ -178,31 +175,6 @@ proc componentToggle(label: string; on: bool; colour: Rgba; t: Theme): bool =
   result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
   igPopStyleColor(4)
 
-func breakTip(on: bool; b: FirstBreaks): string =
-  ## The overlay button's tooltip after its name: what the two bars are,
-  ## whether it is on, and what it lacks.
-  result = (if on: " (on)" else: " (off)") &
-    "\nA bar across each trace at the time a refraction model fitted to the picks" &
-    "\nexpects its first break (the cool colour), and another where the first" &
-    "\nbreak was picked (the warm one; a pick low in confidence is shown only with" &
-    "\nShow weak picks, in the overlay's settings)." &
-    "\nA line joins them where the fit finds the pick off the model: further from" &
-    "\nits neighbours' residuals than its threshold (12 ms or more)." &
-    "\nThe model needs source-receiver offsets: a survey, or coordinates in the file." &
-    "\nA record with several components is fitted from one kind of sensor."
-  if on and b.statusWords.len > 0: result.add "\n" & b.statusWords
-
-func templateTip*(v: TemplateView; on: bool): string =
-  ## The tooltip of the "Only traces in the template" button.
-  if not v.available:
-    return "Needs a relation file in the project: it says which traces each shot's " &
-      "template holds."
-  let count = if v.known: " (" & $v.shown & " of " & $v.total & ")" else: ""
-  result = "Show only the traces in this shot's template" & count
-  if on and v.waiting: result.add "\nChecking the record against the template."
-  elif on and not v.known:
-    result.add "\nThis record has no template: every trace is shown."
-
 func templateCaption*(v: TemplateView): string =
   ## What the Seismic window's title adds while the template's traces only are asked for.
   if not (v.on and v.available): ""
@@ -232,6 +204,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   let f = p.layers[0].filter
   let rec = recordOf(st, p)
   let u = st.settings.scale
+  s.monitor = mon
   refreshScaleText(s.traceBox, s.timeBox, view, u, ppi)
   if s.openSort:
     s.openSort = false
@@ -240,7 +213,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   const MaxStripLines = 8
   var lineTop, lineRight, lineEdge: array[MaxStripLines, float32]
   var nLines = 0
-  for g in stripGroups(showTraceToggles(hasAux(st, p), f.seismic, f.auxiliary),
+  for g in stripGroups(showTraceToggles(seismicHasAux(st, p), f.seismic, f.auxiliary),
       showComponentToggles(p.componentCodes.len), caps):
     case g
     of sgRecord:
@@ -249,31 +222,29 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         if button(IconRecordBack & "##prevrecord", t, marks, "plot.previous record"):
           res.commands.add Command(kind: ckGather, panel: p.id, gather: rec.current - 1)
         igEndDisabled()
-        tipAlways("Previous record (Page Up; Home: the first)")
+        tipAlways(seismicWords(soPrev).explain)
         igSameLine(0, 2)
         if button($(rec.current + 1) & " / " & $rec.count & "##record", t, marks, "plot.record"):
           s.goto.open = true
-        tip("Record " & $(rec.current + 1) & " of " & $rec.count &
-          " in the file: click to go to another (Ctrl+G)")
+        tip(recordTip(rec.current, rec.count))
         igSameLine(0, 2)
         igBeginDisabled(rec.current >= rec.count - 1)
         if button(IconRecordNext & "##nextrecord", t, marks, "plot.next record"):
           res.commands.add Command(kind: ckGather, panel: p.id, gather: rec.current + 1)
         igEndDisabled()
-        tipAlways("Next record (Page Down; End: the last)")
+        tipAlways(seismicWords(soNext).explain)
     of sgZoom:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
         if button(IconZoomOut & "##zoomout", t, marks, "plot.zoom out"):
           ask = ViewAsk(kind: vaZoomOut)
-        tip("Zoom out (-, or the wheel)")
+        tip(seismicWords(soZoomOut).explain)
         igSameLine(0, 2)
         if button(IconZoomIn & "##zoomin", t, marks, "plot.zoom in"):
           ask = ViewAsk(kind: vaZoomIn)
-        tip("Zoom in (+, or the wheel; Ctrl: " & $turn.axisAlong(saY) & " only, Shift: " &
-          $turn.axisAlong(saX) & " only)")
+        tip(zoomInTip(turn))
         igSameLine(0, 2)
         if button(IconFit & "##fit", t, marks, "plot.fit"): ask = ViewAsk(kind: vaFit)
-        tip("Fit all: every trace and the whole record (Ctrl+0)")
+        tip(seismicWords(soFit).explain)
         igSameLine(0, 2)
         igBeginDisabled(p.back.len == 0)
         if button(IconPrevious & "##back", t, marks, "plot.back"):
@@ -281,7 +252,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         igEndDisabled()
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
             ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-          igTextUnformatted("Back to the view before (Backspace)", nil)
+          igTextUnformatted(seismicWords(soBack).explain.cstring, nil)
           igEndTooltip()
     of sgDisplay:
       s.stripGroup(g, firstEdge, fullRight, 14, 0, started, onFirst):
@@ -309,7 +280,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         if caps.templateButton:
           gap()
           let tv = st.templateView(pk)
-          if iconButton(IconTable, "Only traces in the template", "", icon, t, marks,
+          if iconButton(IconTable, seismicWords(soTemplate).label, "", icon, t, marks,
               selected = f.templateOnly, tipText = templateTip(tv, f.templateOnly),
               enabled = tv.available, markName = "plot.template only"):
             var nf = f
@@ -347,8 +318,9 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         if shifted.len > 0:
           if named.len > 0: named.add "\n"
           named.add shifted
-        drawFilterControls(p, hasAux(st, p), st.filterReach(p), t, marks, res.commands,
-          named)
+        s.filterEdits = named
+        s.filterReach = st.filterReach(p)
+        drawFilterControls(p, seismicHasAux(st, p), s.filterReach, t, marks, res.commands, named)
     of sgSort:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
         s.sortShown = sortLabel(p.layers[0].order, st.settings.sortPresets)
@@ -356,7 +328,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
           s.openSort = true # next frame, in the window's ID scope
     of sgTraces:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
-        for (aux, name, what) in [(false, "Seismic", "seismic"), (true, "Aux", "auxiliary")]:
+        for (aux, name, what) in [(false, seismicWords(soSeismic).label, "seismic"),
+            (true, seismicWords(soAux).label, "auxiliary")]:
           let shown = if aux: f.auxiliary else: f.seismic
           let other = if aux: f.seismic else: f.auxiliary
           if toggle(name & "##traces", shown, t) and (not shown or other):
@@ -364,9 +337,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
             if aux: nf.auxiliary = not shown else: nf.seismic = not shown
             res.commands.add Command(kind: ckFilter, panel: p.id, filter: nf)
           marks.mark("plot.traces." & name)
-          tip("Show the record's " & what & " traces" & (if shown: " (on)" else: " (off)") &
-            (if shown and not other: ": the plot shows them alone, so this one stays on" else: "") &
-            ". With both, the auxiliary traces stand in the file's order among the seismic ones.")
+          tip(traceToggleTip(what, shown, other))
           if not aux: igSameLine(0, 2)
     of sgComponents:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
@@ -385,9 +356,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
             res.commands.add Command(kind: ckFilter, panel: p.id, filter: nf)
           marks.mark("plot.component." & $face.code)
           marks.mark("plot.component.letter." & face.letter)
-          tip(face.name & ", " & $face.count & " traces" & (if on: " (on)" else: " (off)") &
-            (if on and toggled(p.componentCodes, f.components, face.code) == f.components:
-              ": the plot shows it alone, so this one stays on" else: ""))
+          tip(componentToggleTip(face, on,
+            toggled(p.componentCodes, f.components, face.code) == f.components))
     let mn = igGetItemRectMin()
     let mx = igGetItemRectMax()
     let edge = if mn.y < origin.y + icon: firstEdge else: fullRight
@@ -417,11 +387,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
       igSetCursorScreenPos(ImVec2_c(x: lineRight[slot] + gap, y: lineTop[slot]))
       let hasRef = st.chosenReference.len > 0
       let hint = st.auxHint(st.findPanel(p.id))
-      let corrTip = if not hasRef: NoReferenceChosen
-                    elif st.correlateOn: "Correlate with the selected reference (on)"
-                    elif hint.len > 0: "Correlate with the selected reference\n" & hint
-                    else: "Correlate with the selected reference"
-      if iconButton(IconCorrelation, "Correlate", "C", icon, t, marks,
+      let corrTip = correlateTip(hasRef, st.correlateOn, hint)
+      if iconButton(IconCorrelation, seismicWords(soCorrelate).label, "C", icon, t, marks,
           selected = st.correlateOn, tipText = corrTip, enabled = hasRef,
           markName = "plot.correlate"):
         res.commands.add Command(kind: ckCorrelate, panel: p.id,
@@ -432,12 +399,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   igSetCursorScreenPos(ImVec2_c(x: fullRight - gearReserve, y: origin.y + lift))
   if button(IconSettings & "##more", t, marks, "plot.more"):
     igOpenPopup_Str(moreId, 0)
-  tip(if caps.settingsTabs == {stLook, stTraces, stScales}:
-        "Display presets, colours, component colours, density's colour map, the cursor " &
-        "time line, time across, killed traces, trace overlap, display header, the scale " &
-        "boxes, scale units and screen calibration"
-      else: "Colours, the cursor time line, time across, killed traces, trace overlap and " &
-        "the display header")
+  tip(seismicGearTip(caps.settingsTabs == {stLook, stTraces, stScales}))
   s.gearWidth = igGetItemRectSize().x
   let gearMax = igGetItemRectMax()
   if igIsPopupOpen_Str(moreId, 0):

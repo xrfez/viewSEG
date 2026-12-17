@@ -4,7 +4,8 @@
 import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, mapunits, optiondocs, properties, reopendocs, reportdocs, shortcuts, state, traceorder,
+  filesdocs, mapunits, optiondocs, properties, reopendocs, reportdocs, seismicdocs, shortcuts,
+  state, traceorder,
   tracerules, treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
@@ -29,6 +30,8 @@ const
       about: "The file list and the Follow the latest file setting.", args: @["limit"]),
     StatePart(name: "reopenOptions",
       about: "The Reopen with options controls and their current values, only when named."),
+    StatePart(name: "seismicOptions",
+      about: "The Seismic window's controls and their current values, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1144,6 +1147,9 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["fileList"]["options"] = options
   if parts != nil and "reopenOptions" in wanted:
     r["reopenOptions"] = state.reopenOptionsJson(fe)
+  if parts != nil and "seismicOptions" in wanted:
+    r["seismicOptions"] = optionsJson(
+      if fe.seismicOptions != nil: fe.seismicOptions() else: state.seismicDocs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1318,7 +1324,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
-  ## Reopen with options gives its controls only when `reopenOptions` is named.
+  ## Reopen and Seismic give their controls only when `reopenOptions` or
+  ## `seismicOptions` is named, respectively.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

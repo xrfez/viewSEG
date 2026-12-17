@@ -13,7 +13,7 @@
 
 import std/[math, options, strutils]
 import imguin/cimgui
-import ../../core/[state, vendorfieldlist]
+import ../../core/[seismicdocs, state, vendorfieldlist]
 import ../../view/[strip, theme, vendorfieldmenu]
 import chrome, icons, style
 
@@ -23,6 +23,7 @@ const
 type SortKeysUi* = object
   ## The keys being put together in the popover, until "Sort" sends them.
   draft*: seq[SortKey]
+  open*: bool ## The popover was drawn on the last frame.
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
@@ -79,16 +80,8 @@ proc openSortKeys*(ks: var SortKeysUi; p: Panel; s: Settings) =
   ## Opens the popover at the mouse with the order in use when it is the
   ## user's own, else the keys the user sorted by last, else the order in
   ## use, else Line/Station's keys.
-  let order = p.layers[0].order
-  let own = order.len > 0 and presetOf(order, s.sortPresets) < 0
-  ks.draft = if own: order
-             elif s.customOrder.len > 0: s.customOrder
-             elif order.len > 0: order
-             else: SortPresets[0].keys
+  ks.draft = sortDraftKeys(p.layers[0].order, s)
   igOpenPopup_Str(sortKeysId, 0)
-
-proc fieldName(f: HeaderField; known: set[HeaderField]): string =
-  $f & (if f in known: "" else: "  (not in this file)")
 
 var vendorFilter: array[64, char] # the filter box of the vendor fields submenu
 
@@ -98,16 +91,9 @@ proc vendorList(st: AppState; p: Panel): Option[VendorFieldList] =
   let file = if at >= 0: st.shownFile(at) else: -1
   if file < 0: some(VendorFieldList()) else: st.vendorFields(st.sessions[file].id)
 
-func keyLabel(k: SortKey; known: set[HeaderField]; list: Option[VendorFieldList]): string =
-  ## The key's field as its drop-down shows it; a vendor field the file lacks says so
-  ## (while the file's list is being made, it says nothing).
-  if k.field != hfVendor: return fieldName(k.field, known)
-  result = k.name
-  if list.isSome:
-    var has = false
-    for e in list.get.entries:
-      if e.name == k.name: has = true
-    if not has: result.add "  (not in this file)"
+proc sortVendorText*(): string =
+  ## The filter text in the sort key's vendor submenu.
+  ($cast[cstring](addr vendorFilter[0])).strip
 
 proc pickVendor(st: AppState; p: Panel; keys: openArray[SortKey]; marks: var Marks;
     prefix: string; inCombo = false): string =
@@ -117,22 +103,21 @@ proc pickVendor(st: AppState; p: Panel; keys: openArray[SortKey]; marks: var Mar
   var lines: seq[HeaderRef] = @[]
   for k in keys:
     if k.field == hfVendor: lines.add vendorRef(k.name)
-  let open = igBeginMenu("Vendor fields", true)
+  let open = igBeginMenu(seismicWords(soSortVendor).label.cstring, true)
   marks.mark(prefix & "vendor")
-  tip("Fields of the vendor header maps that the shown file has: the traces can be sorted " &
-    "by a number one; traces without a value come last")
+  tip(seismicWords(soSortVendor).explain)
   if open:
     # a click would close the popover with the menu (a menu window has its own item flags)
     igPushItemFlag(ImGui_ItemFlags_AutoClosePopups.cint, inCombo)
     let first = vendorFieldMenu(list, lines, "")
     if first.filtered:
       igSetNextItemWidth(igGetFontSize() * 16)
-      discard igInputTextWithHint("##sortvendorfilter", "Filter fields", cast[cstring](
-          addr vendorFilter[0]),
+      discard igInputTextWithHint("##sortvendorfilter", seismicWords(
+          soSortVendorFilter).label.cstring, cast[cstring](addr vendorFilter[0]),
         csize_t(vendorFilter.len), 0, nil, nil)
       marks.mark(prefix & "vendor filter")
     let menu = vendorFieldMenu(list, lines,
-      if first.filtered: ($cast[cstring](addr vendorFilter[0])).strip else: "")
+      if first.filtered: sortVendorText() else: "")
     case menu.kind
     of vmReading, vmNone, vmNoMatch:
       let words = case menu.kind
@@ -155,7 +140,8 @@ proc pickVendor(st: AppState; p: Panel; keys: openArray[SortKey]; marks: var Mar
 proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks; cmds: var seq[Command]) =
   ## The popover of the user's own keys, if it is open: each key a header
   ## field, ascending or descending, the first first; "Sort" sends them.
-  if not igBeginPopup(sortKeysId, 0): return
+  ks.open = igBeginPopup(sortKeysId, 0)
+  if not ks.open: return
   marks.markWindow("plot.sort keys")
   igSeparatorText("Sort the traces by")
   let style = igGetStyle()
@@ -168,10 +154,10 @@ proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks;
     igPushID_Int(cint(i))
     let key = ks.draft[i]
     igSetNextItemWidth(width)
-    if igBeginCombo("##field", keyLabel(key, p.known, list).cstring, 0):
+    if igBeginCombo("##field", sortKeyLabel(key, p.known, list).cstring, 0):
       for f in HeaderField:
         if f == hfVendor: continue # the vendor fields are the submenu below
-        if igSelectable_Bool(fieldName(f, p.known).cstring, f == key.field, 0,
+        if igSelectable_Bool(headerFieldLabel(f, f in p.known).cstring, f == key.field, 0,
             ImVec2_c(x: 0, y: 0)):
           ks.draft[i].field = f
           ks.draft[i].name = ""
@@ -183,11 +169,11 @@ proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks;
       igEndCombo()
     marks.mark("plot.sort keys.field " & $i)
     igSameLine(0, -1)
-    let dirText = (if key.descending: "Descending" else: "Ascending") & "##dir"
+    let dirText = sortDirectionLabel(key.descending) & "##dir"
     if igButton(dirText.cstring, ImVec2_c(x: 0, y: 0)):
       ks.draft[i].descending = not key.descending
     marks.mark("plot.sort keys.direction " & $i)
-    tip("Smallest first, or largest first; unknown values come last either way")
+    tip(seismicWords(soSortDirection).explain)
     igSameLine(0, -1)
     igBeginDisabled(i == 0)
     if igArrowButton("##up", ImGui_Dir_Up): moved = (i, i - 1)
@@ -198,13 +184,13 @@ proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks;
     igEndDisabled()
     igSameLine(0, 2)
     if igSmallButton((IconRemove & "##remove").cstring): removed = i
-    tip("Remove this key")
+    tip(seismicWords(soSortRemove).explain)
     igPopID()
   if moved[0] >= 0: swap(ks.draft[moved[0]], ks.draft[moved[1]])
   if removed >= 0: ks.draft.delete(removed)
   if ks.draft.len == 0:
     igTextUnformatted("No keys: the file's order.", nil)
-  if igBeginMenu("Add a key", ks.draft.len < MaxSortKeys):
+  if igBeginMenu(seismicWords(soSortAdd).label.cstring, ks.draft.len < MaxSortKeys):
     # a click would close the popover with the menu: the keys put together would be lost
     igPushItemFlag(ImGui_ItemFlags_AutoClosePopups.cint, false)
     for f in HeaderField:
@@ -212,7 +198,7 @@ proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks;
       var used = false
       for k in ks.draft:
         if k.field == f: used = true
-      if not used and igMenuItem_Bool(fieldName(f, p.known).cstring, nil, false, true):
+      if not used and igMenuItem_Bool(headerFieldLabel(f, f in p.known).cstring, nil, false, true):
         ks.draft.add SortKey(field: f)
     let picked = pickVendor(st, p, ks.draft, marks, "plot.sort keys.add.")
     if picked.len > 0: ks.draft.add vendorKey(picked)
@@ -220,18 +206,17 @@ proc drawSortKeys*(ks: var SortKeysUi; p: Panel; st: AppState; marks: var Marks;
     igEndMenu()
   marks.mark("plot.sort keys.add")
   igSeparator()
-  if igButton("Sort", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soSortApply).label.cstring, ImVec2_c(x: 0, y: 0)):
     p.send(ks.draft, cmds)
     igCloseCurrentPopup()
   marks.mark("plot.sort keys.sort")
-  tip("Sort the traces by these keys, the first first; traces equal in every key keep " &
-    "the file's order")
+  tip(seismicWords(soSortApply).explain)
   igSameLine(0, -1)
-  if igButton("File order", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soSortFile).label.cstring, ImVec2_c(x: 0, y: 0)):
     p.send(@[], cmds)
     igCloseCurrentPopup()
-  tip("The traces as they are in the file")
+  tip(seismicWords(soSortFile).explain)
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
+  if igButton(seismicWords(soSortCancel).label.cstring, ImVec2_c(x: 0, y: 0)):
     igCloseCurrentPopup()
   igEndPopup()
