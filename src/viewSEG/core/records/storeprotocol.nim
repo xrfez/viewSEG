@@ -200,7 +200,7 @@ type
     rqBeginSurveyFile ## Creates an incoming file with its headers (bulk).
     rqStageSurveyPart ## Stages one packed part of an incoming file (bulk).
     rqSurveyPartPage ## Reads one packed part of a held file (bulk).
-    rqHeldSurveyFiles ## Lists held survey files and their headers (bulk).
+    rqHeldSurveyFiles ## Lists held survey files and their headers, and counts what they hold (bulk).
     rqSurveyPointPage ## Reads one page of a held file's points, in the file's order (bulk).
     rqDropSurveyDraft ## Discards a staged file (bulk).
 
@@ -300,6 +300,7 @@ type
     projectId*: string ## `rqListsRead`: the project the request named
 
     surveyFiles*: seq[HeldSurveyFile] ## Held survey provenance.
+    surveyCounts*: HeldSurveyCounts ## `rqHeldSurveyFiles`: what those files hold.
     surveyPoints*: seq[HeldSurveyPoint] ## One page of held points.
     surveyReport*: SurveyCommitReport ## The outcome of publication.
     surveyFile*: int64 ## `rqBeginSurveyFile`: ID of the incoming file.

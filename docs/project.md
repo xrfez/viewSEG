@@ -169,8 +169,9 @@ follows it, and the import may supply an explicit O file alongside it.
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens. A CSV table disables it.
 Turn it on to replace all held points, relations and generated O in one transaction.
-The window shows the held receiver and source counts and number of X files before
-you press Import. An empty project says it holds no survey yet.
+Before you press Import the window names what the records database holds, counted with
+its list of held files: receiver and source stations (placed or not) and X and O
+records. A project that holds no survey file says it holds no survey yet.
 An overwrite through `join geometry` reports the same counts before the import takes effect.
 After an overwrite, the import reports that the project now holds no relations if it read
 neither X nor O records. A refused import leaves the held survey and does not say it was
@@ -503,10 +504,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   and left out. A child this version does not know, of `underlays`, of an `underlay` or of its
   `crs`, is kept and written back. Absent means no underlays.
 
-  `relations` counts the survey's X records and `receiverRelations` its O records. A
-  document with only `relations` (an earlier build's, where it counted both) is read with the
-  split unknown: the Project window says "N relation records" and the agent state says
-  `relationsSplit: false`, until the survey is imported again.
+  `relations` counts the survey's X records and `receiverRelations` its O records, in a
+  document an earlier build wrote (where `relations` alone counted both). This build writes
+  no counts and shows none it read: each time the project opens, the records database counts
+  its held survey again with its list of held files, and the Project window and the agent
+  state show those counts.
 
 - **Output names.** Beside the display presets, the document can say how a file written
   from the project is named: `(outputPatterns (pattern "Line" (separator "_") (part "srcLine"

@@ -404,6 +404,34 @@ proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
     headers.reset()
     result.add HeldSurveyFile(id: id, draft: draft)
 
+type HeldSurveyCounts* = object ## What the published survey files hold, by kind.
+  receivers*, sources*: int
+    ## Stations (line, point and index), placed or not; `sources` with the SEG P1 shotpoints.
+  xRecords*, oRecords*: int
+    ## Relation records of the source and of the receiver domain.
+
+proc heldSurveyCounts*(db: Database): HeldSurveyCounts =
+  ## Counts the stations and relation records of the published survey files.
+  result = HeldSurveyCounts()
+  let stations = db.prepare("""
+    SELECT (SELECT count(*) FROM (SELECT DISTINCT line_key,point_key,idx FROM preplot_receiver)),
+      (SELECT count(*) FROM (SELECT DISTINCT line_key,point_key,idx FROM preplot_source))
+    """)
+  discard stations.step()
+  result.receivers = int(stations.columnInt(0))
+  result.sources = int(stations.columnInt(1))
+  let parts = db.prepare("""
+    SELECT survey_part.kind,coalesce(sum(records),0) FROM survey_part
+    JOIN survey_file ON id=file WHERE state=1 GROUP BY survey_part.kind
+    """)
+  while parts.step():
+    let records = int(parts.columnInt(1))
+    case parts.columnText(0)
+    of $spX: result.xRecords = records
+    of $spO: result.oRecords = records
+    of $spP1: result.sources += records
+    else: discard # the angles of the P1 shotpoints counted above
+
 proc dropSurveyDraft*(db: Database; id: int64) =
   ## Discards an unpublished file and its staged records.
   let s = db.prepare("DELETE FROM survey_file WHERE id=? AND state=0")

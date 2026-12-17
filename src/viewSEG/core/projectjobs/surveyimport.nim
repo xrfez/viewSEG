@@ -183,6 +183,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; requ
           try:
             let listing = access.heldListing(dir)
             news.heldFiles = listing.files
+            news.heldCounts = listing.counts
             news.importOptions = opts
             news.importUnits = units.resolved(listing.heads, fileUnit)
             news.committed = true

@@ -1040,13 +1040,15 @@ func names(files: openArray[SurveyCopy]; c: SurveyCopy): bool =
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyCopy])
 
 proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
-  ## Only the database's files take part in the live survey. Preserve the other entries
-  ## for saving, including files absent from a replacement database.
+  ## Only the database's files take part in the live survey, with what they hold as the
+  ## document's counts. Preserve the other entries for saving, including files absent from
+  ## a replacement database.
   template p: untyped = state.project
   if imported: state.adoptSurveyOriginals(news.heldFiles)
   else: p.doc.unheld.add p.doc.survey
   p.doc.unheld.keepItIf(not news.heldFiles.names(it))
   p.doc.survey = move news.heldFiles
+  p.doc.store = news.heldCounts
   if imported:
     p.doc.options = news.importOptions
     p.doc.units = news.importUnits

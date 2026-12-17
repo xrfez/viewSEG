@@ -4988,10 +4988,6 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   p.survey = if p.geometry.isNil: srNone else: srLoaded
   p.surveyNote = ""
   p.restoreMs = news.restoreMs
-  p.doc.store = StoreInfo(sources: p.joinSurvey.stations[prSource],
-    receivers: p.joinSurvey.stations[prReceiver], relations: p.joinSurvey.xRelations,
-    receiverRelations: p.joinSurvey.oRelations,
-    splitKnown: true)
   state.adoptHeld(news, imported)
   state.followMap()
   for s in state.sessions:
@@ -8839,7 +8835,6 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
       state.adoptRecords(force = true)
       state.project.geometry = nil
       state.project.joinSurvey = JoinSurvey()
-      state.project.doc.store = StoreInfo()
       state.restoreSurvey(layers = true)
       for s in state.sessions:
         if not s.derived: state.editsChanged(s.path)

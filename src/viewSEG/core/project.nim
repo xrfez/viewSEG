@@ -22,7 +22,7 @@
 ## The project's survey, shot table, and remembered data-file edits live in its
 ## local records database.
 
-import std/[options, os, sequtils, strutils, times]
+import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
@@ -121,8 +121,9 @@ type
       ## fields beside the map this version does not know, written back
 
   StoreInfo* = object
-    ## The survey as held in the records database: its station and relation counts.
-    ## `format`, `bytes` and `hash` describe a `survey.bin` an earlier version wrote; 0 since
+    ## The survey as held in the records database: its station and relation counts, read
+    ## with the list of held files and published with it; a station without coordinates
+    ## counts. `format`, `bytes` and `hash` describe a `survey.bin` an earlier version wrote; 0 since
     ## the survey is held in the records database.
     format*: int
     bytes*: int64
@@ -333,6 +334,8 @@ type
     of pnSurvey:
       heldLayers*: seq[SurveyLayer]      ## Map layers of the held files, in import order.
       heldFiles*: seq[SurveyCopy]        ## Descriptions of the held originals.
+      heldCounts*: StoreInfo
+        ## What the held files hold, read with `heldFiles` in the same request.
       importOptions*: JoinOptions        ## Options from the import whose records were committed.
       importUnits*: JoinUnits            ## Units from the import whose records were committed.
       committed*: bool
@@ -410,14 +413,22 @@ iterator listedFiles*(d: ProjectDoc): SurveyCopy =
   for file in d.survey: yield file
   for file in d.unheld: yield file
 
+func counted(n: int; noun: string): string =
+  ## `n` and `noun`, plural unless `n` is 1.
+  $n & " " & noun & (if n == 1: "" else: "s")
+
+func heldWords*(held: StoreInfo): string =
+  ## The stations and relation records `held` counts, as "R 26 stations, S 5 stations,
+  ## X 3 records, O 24 records".
+  "R " & counted(held.receivers, "station") & ", S " & counted(held.sources, "station") &
+    ", X " & counted(held.relations, "record") & ", O " &
+    counted(held.receiverRelations, "record")
+
 func overwriteSurveyWords*(doc: ProjectDoc): string =
-  ## Names the held points and X files an overwrite would replace, or that the
-  ## project holds no survey yet.
-  let xFiles = doc.survey.countIt(scXRecords in it.onlyKinds)
-  if doc.store.receivers == 0 and doc.store.sources == 0 and xFiles == 0:
-    return "The project holds no survey yet."
-  result = "Replaces the whole survey (R " & $doc.store.receivers & ", S " &
-    $doc.store.sources & ", X: " & $xFiles & (if xFiles == 1: " file)." else: " files).")
+  ## Names the held stations and relation records an overwrite would replace, or that
+  ## the project holds no survey yet (no survey file is held).
+  if doc.survey.len == 0: "The project holds no survey yet."
+  else: "Replaces the whole survey (" & heldWords(doc.store) & ")."
 
 func hasImport*(d: ProjectDoc): bool {.inline.} =
   ## Whether an import is being copied into the project.

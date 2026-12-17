@@ -925,6 +925,7 @@ proc surveyPartTurn(w: Worker; q: var Queued) =
         ans.surveyPart = db.surveyPartPage(q.req.surveyFile, q.req.afterPart)
       of rqHeldSurveyFiles:
         ans.surveyFiles = db.heldSurveyFiles()
+        ans.surveyCounts = db.heldSurveyCounts()
       of rqSurveyPointPage:
         ans.surveyPoints = db.filePointPage(q.req.surveyPointKind, q.req.surveyFile, PartRecords,
           q.req.afterRecord)

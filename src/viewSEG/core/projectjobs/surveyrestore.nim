@@ -81,14 +81,27 @@ proc copyOf(dir: string; draft: SurveyFileDraft; copyNames: var seq[string]): Su
   for content in SurveyContent:
     if ($content)[0] in draft.contents: result.onlyKinds.incl content
 
-proc heldListing*(access: RecordsAccess; dir: string): tuple[files: seq[SurveyCopy];
-    heads: seq[SurveyHead]] =
-  ## The document's entries for the held survey files, and what their headers say of their
-  ## units, without reading their records.
+func storeOf(counts: HeldSurveyCounts): StoreInfo =
+  ## The document's record of `counts`.
+  StoreInfo(sources: counts.sources, receivers: counts.receivers, relations: counts.xRecords,
+    receiverRelations: counts.oRecords, splitKnown: true)
+
+type HeldListing* = object
+  ## The held survey files as one request to the records database gives them.
+  files*: seq[SurveyCopy] ## the document's entries for the files
+  heads*: seq[SurveyHead] ## what their headers say of their units
+  counts*: StoreInfo      ## what they hold
+
+proc heldListing*(access: RecordsAccess; dir: string): HeldListing =
+  ## The document's entries for the held survey files, what their headers say of their
+  ## units and what they hold, without reading their records.
+  result = HeldListing()
+  let answer = access.surveyAnswer(Request(kind: rqHeldSurveyFiles))
   var copyNames: seq[string] = @[]
-  for held in access.surveyAnswer(Request(kind: rqHeldSurveyFiles)).surveyFiles:
+  for held in answer.surveyFiles:
     result.files.add copyOf(dir, held.draft, copyNames)
     result.heads.add held.draft.headOf
+  result.counts = answer.surveyCounts.storeOf
 
 func fileKind(draft: SurveyFileDraft): FileKind =
   case draft.contents
@@ -107,7 +120,9 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   ctx.setPhase "making the survey kept in the project"
   let began = getMonoTime()
   result = ProjectNews(dir: dir, kind: pnSurvey)
-  let files = access.surveyAnswer(Request(kind: rqHeldSurveyFiles)).surveyFiles
+  let answer = access.surveyAnswer(Request(kind: rqHeldSurveyFiles))
+  let files = answer.surveyFiles
+  result.heldCounts = answer.surveyCounts.storeOf
   let opts = doc.options
   var g = new SurveyGeometry
   g[] = initSurveyGeometry()
@@ -242,7 +257,10 @@ proc restoreWork*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: F
         news.surveyFailure = e.msg
         refusals.add e.msg
         # A damaged part can prevent matching while its file is still held.
-        try: news.heldFiles = access.heldListing(dir).files
+        try:
+          let listing = access.heldListing(dir)
+          news.heldFiles = listing.files
+          news.heldCounts = listing.counts
         except CatchableError: discard # the restore already reports the failure
     to.postResult(ctx, move news, refusals.join("\n"))
 

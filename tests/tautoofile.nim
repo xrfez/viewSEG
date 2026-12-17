@@ -6,13 +6,16 @@
 ## Reusing the old relation domains left template counts after an R-only overwrite.
 ## Without the overwrite notice, the R-only import's loss of relations went unsaid.
 ## With the pre-job "Replaces" line still logged for a window import, a failed overwrite
-## logged "Replaces the whole survey (R 24, S 3, X: 1 file).".
+## logged "Replaces the whole survey (R 24 stations, S 3 stations, X 3 records, O 24 records).".
 ## With the finished sentence still saying "then holds", the R-only overwrite did not
 ## say the project now holds no relations.
 ## Without the project import guard, an overwrite at change level ran a map-only import.
 ## Predicting relations from names warned that an X record in a .sps file would be lost.
+## With the counts filled from the map again, the overwrite sentence said R 24 stations for
+## the 26 the records database holds; without the held counts on a failed rebuild or a failed
+## restore it said R 0; with emptiness read from the counts, an empty project was replaced.
 
-import std/[assertions, json, os, sequtils, strutils, tables]
+import std/[assertions, importutils, json, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/ofile
 import viewSEG/core/state {.all.}
@@ -89,8 +92,105 @@ proc checkO(st: AppState; name: string; generated = true) =
       "packed O records and the map disagree"
     doAssert q.columnInt(0) > 0, "no generated O records were held")
 
+type Held = object
+  ## What the records database holds, counted from its own rows: a station per point row
+  ## (each fixture station has one code), the X and O records of the published files.
+  files, receivers, sources, x, o: int
+
+proc held(st: AppState): Held =
+  var counts = Held()
+  readDb(st.recordsFile, proc(db: Database) =
+    let q = db.prepare("""
+      SELECT (SELECT count(*) FROM survey_file WHERE state=1),
+        (SELECT count(*) FROM preplot_receiver), (SELECT count(*) FROM preplot_source),
+        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
+          WHERE f.state=1 AND p.kind='x'),
+        (SELECT coalesce(sum(records),0) FROM survey_part p JOIN survey_file f ON f.id=p.file
+          WHERE f.state=1 AND p.kind='o')
+      """)
+    doAssert q.step()
+    counts = Held(files: q.columnInt(0).int, receivers: q.columnInt(1).int,
+      sources: q.columnInt(2).int, x: q.columnInt(3).int, o: q.columnInt(4).int))
+  result = counts
+
+func counted(n: int; noun: string): string = $n & " " & noun & (if n == 1: "" else: "s")
+
+func words(h: Held): string =
+  ## The overwrite sentence for what `h` counts.
+  if h.files == 0: "The project holds no survey yet."
+  else: "Replaces the whole survey (R " & counted(h.receivers, "station") & ", S " &
+    counted(h.sources, "station") & ", X " & counted(h.x, "record") & ", O " &
+    counted(h.o, "record") & ")."
+
+proc saysHeld(st: AppState; path: string): Held =
+  ## Checks the overwrite sentence against the records database after `path`.
+  result = st.held
+  let said = overwriteSurveyWords(st.project.doc)
+  doAssert said == result.words, path & ": " & said & " against " & result.words
+
+proc reopenedAny(fx: Fixtures; job: string): AppState =
+  ## `job` opened again, its survey restored or failed.
+  result = initAppState()
+  result.rememberFilesIn(fx.dir / "config")
+  result.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert result.settle(result.inProject and result.projectOpening.len == 0 and
+    result.project.survey in {srLoaded, srFailed} and result.jobs.active.len == 0)
+
 proc main*() =
   installSteps()
+  privateAccess(ProjectState)
+  block held_counts:
+    # The sentence counted stations on the map and X files: R 24 for the planted 26, "no
+    # survey" after an O-only import, S 0 after a failed rebuild and R 0 after a failed
+    # restore. Broken by filling the counts from the map again (state.nim, takeRestored).
+    withFixtures fx:
+      let planted = fx.plantedSps()
+      let job = fx.dir / "Held"
+      var st = initAppState()
+      st.openProject(fx, job)
+      doAssert st.saysHeld("an empty project").files == 0
+      st.importAll(sps(planted.r, planted.s, planted.x))
+      let first = st.saysHeld("stations without coordinates")
+      doAssert first.receivers == Channels + 2 and first.sources == Shots + 2 and
+        first.receivers != st.project.joinSurvey.stations[prReceiver], $first
+      let x = readSps(planted.x)
+      var geometry = initSurveyGeometry()
+      geometry.addSps(x)
+      let onlyO = fx.dir / "held.ops"
+      doAssert writeSps(deriveOFile(geometry, x).file, onlyO).len == 0
+      st.importAll(sps(onlyO), overwrite = true)
+      let o = st.saysHeld("an O-only import")
+      doAssert o.o > 0 and o.receivers == 0 and o.x == 0, $o
+      let path = st.recordsFile
+      block:
+        let db = open(path, RecordsAppId, Migrations)
+        db.exec """
+          CREATE TRIGGER break_rebuild AFTER UPDATE OF state ON survey_file
+          WHEN NEW.state=1 AND NEW.name='planted.x'
+          BEGIN UPDATE survey_part SET hash=~hash WHERE file=NEW.id; END
+          """
+      st.importAll(sps(planted.r, planted.s, planted.x), overwrite = true)
+      doAssert st.joinReport.outcome == joFailed and
+        st.project.doc.survey.anyIt(it.original.absolute == planted.x), "the import was not held"
+      let rebuilt = st.saysHeld("a committed import whose rebuild failed")
+      doAssert rebuilt.sources == first.sources and rebuilt.x == Shots, $rebuilt
+      discard st.shutdown()
+      var broken = reopenedAny(fx, job)
+      doAssert broken.project.survey == srFailed
+      doAssert broken.saysHeld("a reopen whose restore failed") == rebuilt
+      discard broken.shutdown()
+      block:
+        let db = open(path, RecordsAppId, Migrations)
+        db.exec "DROP TRIGGER break_rebuild"
+        db.exec """
+          UPDATE survey_part SET hash=~hash
+          WHERE file IN (SELECT id FROM survey_file WHERE name='planted.x')
+          """
+      var again = reopenedAny(fx, job)
+      doAssert again.project.survey == srLoaded
+      doAssert again.saysHeld("a reopen") == rebuilt
+      discard again.shutdown()
+
   block no_project_no_file:
     withFixtures fx:
       let sv = fx.surveySps()
@@ -196,7 +296,9 @@ proc main*() =
       doAssert st.times("the project now holds no relations") == 1
 
       let serial = st.joinReport.serial
-      let words = "Replaces the whole survey (R " & $store.receivers & ", S 0, X: 0 files)"
+      let words = st.held.words
+      doAssert words == "Replaces the whole survey (R " & counted(Channels, "station") &
+        ", S 0 stations, X 0 records, O 0 records).", words
       let disguisedX = first.x.changeFileExt("sps")
       copyFile(first.x, disguisedX)
       let args = $(%*{"kind": "join geometry",
