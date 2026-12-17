@@ -6,6 +6,11 @@
 ## `viewsegImAssert` below. Each failed check is recorded once (with a repeat
 ## count), and the frame loop shows new ones in the Messages window. ImGui's
 ## recoverable errors (`IM_ASSERT_USER_ERROR`) end up here too.
+##
+## The Messages window and the session log lag the check by up to a frame, and
+## the log is written by another thread. A program that dies right after a check
+## would leave nothing, so a new check's line is also appended to the session log
+## and flushed at once (`logChecksTo`).
 
 import std/os
 
@@ -37,6 +42,31 @@ const maxChecks = 64 ## distinct checks kept; later new ones are not recorded
 var
   checks: seq[ImguiCheck] # Dear ImGui runs on the UI thread only, and so does this
   reported = 0
+  logPath = ""            # the session log a new check is appended to at once; "" for none
+
+func describe*(c: ImguiCheck): string =
+  ## `c` in plain words, for the log.
+  "Internal display error: Dear ImGui's check `" & c.expr & "` failed (" & c.file & ":" &
+    $c.line & "). viewSEG carries on; please report this message."
+
+proc logChecksTo*(path: string) =
+  ## From now on, appends each new failed check to the file `path` (the session
+  ## log) the moment it fails, and flushes it. "" stops that.
+  logPath = path
+
+proc appendNow(path, text: string) {.raises: [].} =
+  ## Appends `text` to `path` and flushes it before returning; a failure is
+  ## dropped (the program has nowhere else to say it).
+  try:
+    var f: File
+    if open(f, path, fmAppend):
+      try:
+        f.write text
+        f.flushFile
+      finally:
+        f.close
+  except IOError:
+    discard
 
 proc viewsegImAssert(expr, file: cstring; line: cint) {.exportc, cdecl, raises: [].} =
   ## Called by `IM_ASSERT` (imassert.h) when its condition is false.
@@ -48,16 +78,12 @@ proc viewsegImAssert(expr, file: cstring; line: cint) {.exportc, cdecl, raises: 
       known = true
   if not known and checks.len < maxChecks:
     checks.add ImguiCheck(expr: $expr, file: name, line: line, count: 1)
+    if logPath.len > 0: appendNow(logPath, checks[^1].describe & "\n")
 
 proc newImguiChecks*(): seq[ImguiCheck] =
   ## The checks that failed for the first time since the last call.
   result = checks[reported .. ^1]
   reported = checks.len
-
-func describe*(c: ImguiCheck): string =
-  ## `c` in plain words, for the log.
-  "Internal display error: Dear ImGui's check `" & c.expr & "` failed (" & c.file & ":" &
-    $c.line & "). viewSEG carries on; please report this message."
 
 proc checkCount*(): int =
   ## How many distinct checks have failed since the program started.

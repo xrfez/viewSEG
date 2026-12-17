@@ -818,6 +818,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.say("viewSEG " & opts.version)
   if opts.persist:
     result.core.logTo(session.parentDir, session)
+    logChecksTo(session)
     result.say("Session log: " & result.core.logFile)
     result.core.logToProject()
     result.core.keepSettingsIn(configDir, loaded)

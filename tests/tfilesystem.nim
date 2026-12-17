@@ -136,6 +136,9 @@ const
     ("ui/imgui/lookstate.nim", "fileExists", "the theme chosen"),
     ("ui/imgui/startup.nim", "createDir writeFile",
       "the start-up failure's log, before any window"),
+    ("ui/imgui/asserts.nim", "open",
+      "a failed Dear ImGui check, appended to the session log and flushed at once, so a death " &
+      "right after it leaves the line"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
     ("platform/paths.nim", "dirExists writeFile removeFile createDir",
       "the program's own folders, probed at start"),

@@ -2,6 +2,11 @@
 ## built with `-d:release` and makes two checks fail while the frontend runs. It
 ## must carry on and show both in the Messages window.
 ##
+## A new failed check is also appended to the session log and flushed at once, so a death
+## right after it leaves its line (`logChecksTo`). Seen to fail: with the append in
+## `viewsegImAssert` removed, the log file did not exist; with `logChecksTo` not called by
+## the test, the same.
+##
 ## Seen to fail: without the force-included `imassert.h` (asserts.nim's
 ## `passC`), the release probe died with SIGABRT at the first check.
 ##
@@ -12,8 +17,24 @@
 ## job (no display, no GLFW) does not.
 
 import std/[os, osproc, strutils]
+import viewSEG/ui/imgui/asserts {.all.}
 
 proc main*() =
+  block check_line_reaches_the_log_at_once:
+    let log = getTempDir() / ("viewseg_assertlog_" & $getCurrentProcessId() & ".log")
+    try:
+      logChecksTo(log)
+      viewsegImAssert("a == b", "some/dir/imgui.cpp", 42)
+      viewsegImAssert("a == b", "some/dir/imgui.cpp", 42) # a repeat adds no line
+      viewsegImAssert("c", "imgui.cpp", 7)
+      logChecksTo("")
+      viewsegImAssert("d", "imgui.cpp", 8) # not logged once switched off
+      let lines = readFile(log).splitLines
+      doAssert lines.len == 3 and lines[2] == "", $lines
+      doAssert "`a == b` failed (imgui.cpp:42)" in lines[0], lines[0]
+      doAssert "`c` failed (imgui.cpp:7)" in lines[1], lines[1]
+    finally:
+      removeFile(log)
 
   let
     testDir = currentSourcePath().parentDir
