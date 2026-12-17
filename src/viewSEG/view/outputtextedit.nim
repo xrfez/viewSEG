@@ -58,14 +58,11 @@ type
     text*: string ## the lines, one `\n` between two
     original*: string
 
-  TextPreview* = object
-    ## the filled-in lines, trailing blank ones left out
-    lines*: seq[string]
-    problem*: string
-    ## sample values, not the shown file's
-    sample*: bool
-    ## a note about which positions the preview and write use
-    positionsNote*: string
+  TextPreview* = object    ## The template filled in for the editor.
+    lines*: seq[string]    ## The filled-in lines, with trailing blank lines omitted.
+    problem*: string       ## A rendering problem, or "" when rendering succeeds.
+    sample*: bool          ## Whether the lines use sample values.
+    positionsNote*: string ## Explains which positions the live preview and write use.
 
 func initTextEdit*(t: OutputText): TextEdit =
   TextEdit(name: t.name, encoding: t.encoding, text: t.lines.join("\n"), original: t.name)
@@ -156,19 +153,15 @@ func wantedParts*(e: TextEdit): set[NamePartKind] =
   ## read on request.
   if "{sensorSerial" in e.text: result.incl npSensorSerial
 
-func namesPosition(e: TextEdit): bool =
-  ## Whether the template names a source or receiver position (`{srcPoint}`, `{rcvIndex:5}`).
-  "{src" in e.text or "{rcv" in e.text
-
 proc previewOf*(e: TextEdit; values: TextValues; sample: bool; keepOwn = false): TextPreview =
   ## Fills the lines from `values` and reports any rendering problem. A live preview
   ## in keep-own mode explains where the write takes its positions, when the template
-  ## names one.
+  ## contains a source or receiver position token.
+  let t = e.toTemplate
   result.sample = sample
-  if keepOwn and not sample and e.namesPosition:
+  if keepOwn and not sample and t.hasPositionTokens:
     result.positionsNote = "The preview shows session positions. The write uses the file's " &
       "original header positions."
-  let t = e.toTemplate
   var v = values
   if sample: # no file is shown: a made-up number for each vendor field, to show the shape
     for name in vendorFieldsOf(t):

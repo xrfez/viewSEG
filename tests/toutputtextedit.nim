@@ -11,8 +11,9 @@
 ## the keep-own note hid where the write gets the positions; with the note set for
 ## a template that names no position token (`{stem}`), "keep-own preview warned of
 ## positions a template without one cannot show".
+## With a raw prefix search for position tokens, the preview warned about escaped positions.
 
-import std/[os, strutils]
+import std/[assertions, os, strutils]
 import parseSEG
 import viewSEG/core/[outputnames, outputtext]
 import viewSEG/view/outputtextedit
@@ -113,6 +114,21 @@ proc main*() =
     let stem = initTextEdit(OutputText(name: "Stem", lines: @["STEM {stem}"]))
     doAssert previewOf(stem, values, false, keepOwn = true).positionsNote.len == 0,
       "keep-own preview warned of positions a template without one cannot show"
+
+  block parsedPositions:
+    let values = sampleValues(0)
+    let escaped = TextEdit(name: "Literal", text: "{{srcPoint}} {{rcvIndex:5}}")
+    let literal = previewOf(escaped, values, false, keepOwn = true)
+    doAssert literal.lines == @["{srcPoint} {rcvIndex:5}"], $literal.lines
+    doAssert literal.positionsNote.len == 0, "keep-own preview warned about escaped positions"
+    let live = TextEdit(name: "Position", text: "{{{rcvIndex:5}}}")
+    let position = previewOf(live, values, false, keepOwn = true)
+    doAssert position.lines == @["{00001}"], $position.lines
+    doAssert position.positionsNote.len > 0, "keep-own preview missed a live padded position"
+    let bad = TextEdit(name: "Invalid", text: "{srcPoint} }")
+    let invalid = previewOf(bad, values, false, keepOwn = true)
+    doAssert invalid.problem.len > 0
+    doAssert invalid.positionsNote.len == 0, "keep-own preview warned about an unrendered line"
 
   block vendorToken:
     ## Seen to fail: with the sample preview not filling a vendor field, the sample showed

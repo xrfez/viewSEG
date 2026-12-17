@@ -10,11 +10,11 @@
 ## a token is tested in toutputtextedit; here the cursor is at the end.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
-## With the keep-own note hidden, the editor's preview gave no position warning.
+## With the keep-own note hidden, "the live source position has no keep-own note".
 ##
 ## With VIEWSEG_SCREENSHOTS set, the row and the editor are saved as PNG files there.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, outputtext, state, windowbook]
 import viewSEG/ui/imgui/app
@@ -215,7 +215,35 @@ proc main*() =
     proc positionsQuiet(f: FrameInfo): bool =
       not f.core.windows.output.keepOwn and f.markNames("output.text.positions").len == 0
     step("the preview names no position for a template without one", keepOwnOn, positionsNone)
-    step("the note follows the keep-own tick", keepOwnOff, positionsQuiet)
+
+    step("the lines box has the keyboard again", focusLines, typingNow)
+    proc endOfLine(f: FrameInfo): bool =
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      true
+    step("the cursor is at the end of the line", endOfLine, typingNow)
+    const PositionToken = " {srcPoint}"
+    proc typePosition(f: FrameInfo): bool =
+      f.typeText(PositionToken)
+      true
+    proc positionsShown(f: FrameInfo): bool =
+      let live = f.markNames("output.text.previewfor shots.sgy").len > 0
+      let edited = f.markNames("output.text.count 1 of 38 lines, the longest 26 of 80 characters.")
+      if not live or edited.len == 0: return false
+      doAssert f.core.windows.output.keepOwn
+      doAssert f.markNames("output.text.positions The preview shows session positions.").len == 1,
+        "the live source position has no keep-own note"
+      result = true
+    step("the live source position shows the keep-own note", typePosition, positionsShown)
+    step("the same template hides the note with keep-own off", keepOwnOff, positionsQuiet)
+    proc erasePosition(f: FrameInfo): bool =
+      for i in 1 .. PositionToken.len:
+        f.pressKey(skBackspace, true)
+        f.pressKey(skBackspace, false)
+      true
+    proc stemOnly(f: FrameInfo): bool =
+      f.markNames("output.text.count 1 of 38 lines, the longest 15 of 80 characters.").len > 0
+    step("the source position token is removed", erasePosition, stemOnly)
 
     proc save(f: FrameInfo): bool = clickWhen(f, "output.text.save")
     proc saved(f: FrameInfo): bool =

@@ -66,9 +66,11 @@ in use (or an empty one).
 - **Preview** shows the lines filled in for the file the Seismic window shows, or with
   sample values when none is shown (it says which). The preview shows `none` for edits and
   reference because those values come from the write. With **Keep the file's own positions**
-  on, the file preview shows the session's positions and says that the write uses the original
-  header positions. The warning below the preview identifies a token the file has no value
-  for, a line that is too long after filling, or a character the character set cannot hold.
+  on, a live preview with a source or receiver position token shows the session's positions
+  and says that the write uses the original header positions. Doubled braces such as
+  `{{srcPoint}}` render as literal text. The warning below the preview identifies a token
+  the file has no value for, a line that is too long after filling, or a character the
+  character set cannot hold.
 - **Save** keeps the template in the project and uses it. **Save as new** does the same for
   a name not kept yet. **Delete** removes the template of that name. **Cancel**, Esc and the
   close button leave the project as it was. Ctrl+Enter saves. While the template has a problem
