@@ -144,6 +144,15 @@
 ## With Reset still saying targetPct 100 on a signature file, "a signature reset kept a target".
 ## With Judge set still saying it is not remembered, "Judge set said it is not remembered".
 ## With the settings row omitting the wheel's findings, "the settings row omitted the finding".
+## With Roles... offered on a SEG-Y window, "Roles... was offered on a SEG-Y window".
+## With the kg and lb row omitted, "the units row was not the Units setting".
+## With Advanced offered on a SEG-Y window, "Advanced was offered on a SEG-Y window".
+## With the force scale offered on a SEG-Y window, "the force scale was offered on SEG-Y".
+## With a .vib force scale naming datCountsPerLbf, "the .vib scale named the .dat field".
+## With job weights offered without a project, "job weights were offered without a project".
+## With the judge row ignoring a held problem, "the judge row did not give the held problem".
+## With a limit box using scientific notation, "1e-05 was".
+## With a limit change missing the closing brace, "a limit change dropped the brace".
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils]
@@ -1079,12 +1088,13 @@ proc main*() =
       doAssert st.settle(st.plots.len == 2 and not st.plots[0].waiting and
         not st.plots[1].waiting), "the windows did not answer"
       st.useLiveAgentLevel(alChange)
-      const ids = ["roles", "limits", "details", "settings", "freeze", "role.ref",
-        "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m", "role.b", "swap",
-        "judge", "harmonics", "phase", "top", "reaction", "baseplate", "hundred",
-        "hundred.set", "target", "set", "set.b", "set.a", "reset", "limit.avgphase",
-        "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion", "limit.avgforce",
-        "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
+      const ids = ["roles.link", "roles", "limits", "details", "settings", "freeze",
+        "role.ref", "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m",
+        "role.b", "swap", "judge", "harmonics", "phase", "top", "reaction", "baseplate",
+        "units", "hundred", "hundred.set", "target", "advanced", "forcescale",
+        "job.holddown", "job.baseplate", "job.reaction", "set", "set.b", "set.a", "reset",
+        "limit.avgphase", "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion",
+        "limit.avgforce", "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
       let id = st.plots[0].id
       proc rowsOf(): JsonNode =
         st.stateReport(fe, part).body["vibratorOptions"]["options"]
@@ -1095,22 +1105,40 @@ proc main*() =
         doAssert row["id"].getStr == "vibrator." & $id & "." & ids[i], $row
         doAssert row["explain"].getStr.len > 0, $row
         doAssert row["available"].getBool == not row.hasKey("whyNot"), $row
-      doAssert rows[2]["value"].getStr == "off" and rows[4]["value"].getStr == "off"
-      doAssert rows[8]["value"].getStr == "as recorded", $rows[8]
-      doAssert "details" in rows[2]["change"].getStr and
-        "groundForcePolarity" in rows[8]["change"].getStr and
-        "massPolarity" in rows[10]["change"].getStr and
-        "plot (the window's id: " & $id & ")" in rows[4]["change"].getStr, $rows
-      for i in [1, 3, 6, 12]:
+      doAssert rows[3]["value"].getStr == "off" and rows[5]["value"].getStr == "off"
+      doAssert rows[9]["value"].getStr == "as recorded", $rows[9]
+      doAssert "details" in rows[3]["change"].getStr and
+        "groundForcePolarity" in rows[9]["change"].getStr and
+        "massPolarity" in rows[11]["change"].getStr and
+        "plot (the window's id: " & $id & ")" in rows[5]["change"].getStr, $rows
+      for i in [0, 2, 4, 7, 13]:
         doAssert not rows[i].hasKey("change") and rows[i]["refused"].getStr.len > 0, $rows[i]
-      doAssert rows[0]["explain"].getStr.startsWith("Ref: ") or
-        rows[0]["explain"].getStr.startsWith("Roles: ") or "Roles: which trace" in
-        rows[0]["explain"].getStr, rows[0]["explain"].getStr
-      # the settings, in the same read
+      doAssert rows[1]["explain"].getStr.startsWith("Ref: ") or
+        rows[1]["explain"].getStr.startsWith("Roles: ") or "Roles: which trace" in
+        rows[1]["explain"].getStr, rows[1]["explain"].getStr
       proc byId(rows: JsonNode; suffix: string): JsonNode =
         for row in rows:
           if row["id"].getStr == "vibrator." & $id & "." & suffix: return row
         doAssert false, "no row " & suffix
+      doAssert not rows.byId("roles.link")["available"].getBool and
+        rows.byId("roles.link")["label"].getStr == "Roles...",
+        "Roles... was offered on a SEG-Y window: " & $rows.byId("roles.link")
+      let units = rows.byId("units")
+      doAssert units["available"].getBool and units["value"].getStr in ["kg", "lb"] and
+        "units" in units["refused"].getStr and not units.hasKey("change") and
+        unitToggleTip(usMetric) in units["explain"].getStr and
+        unitToggleTip(usImperial) in units["explain"].getStr,
+        "the units row was not the Units setting: " & $units
+      doAssert not rows.byId("advanced")["available"].getBool and
+        AdvancedWhy in rows.byId("advanced")["whyNot"].getStr,
+        "Advanced was offered on a SEG-Y window"
+      doAssert not rows.byId("forcescale")["available"].getBool and
+        ForceScaleWhy in rows.byId("forcescale")["whyNot"].getStr,
+        "the force scale was offered on SEG-Y"
+      doAssert not rows.byId("job.holddown")["available"].getBool and
+        JobWeightsWhy in rows.byId("job.holddown")["whyNot"].getStr,
+        "job weights were offered on a SEG-Y window"
+      # the settings, in the same read
       for suffix in ["harmonics", "phase", "top", "target", "limit.avgphase", "qcwindow"]:
         doAssert rows.byId(suffix)["change"].getStr.startsWith("command \"plot display\": " &
           "plot (the window's id: " & $id & ")"), suffix
@@ -1133,12 +1161,21 @@ proc main*() =
         "plotFrozen": true}), applied)
       doAssert applied and not edited.isError, edited
       rows = rowsOf()
-      doAssert rows[2]["value"].getStr == "on" and rows[4]["value"].getStr == "on" and
-        rows[8]["value"].getStr == "reversed", $rows
-      doAssert rows[2]["explain"].getStr.startsWith("Details (on): "), rows[2]["explain"].getStr
+      doAssert rows[3]["value"].getStr == "on" and rows[5]["value"].getStr == "on" and
+        rows[9]["value"].getStr == "reversed", $rows
+      doAssert rows[3]["explain"].getStr.startsWith("Details (on): "), rows[3]["explain"].getStr
       doAssert rows.byId("harmonics")["value"].getStr == "7" and
         rows.byId("qcwindow")["value"].getStr == "250" and
         rows.byId("limit.avgphase")["value"].getStr == "", $rows
+      let tiny = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
+        "plotParams": {"qc": {"avgPhaseDeg": 0.00001}}}), applied)
+      doAssert applied and not tiny.isError, tiny
+      doAssert rowsOf().byId("limit.avgphase")["value"].getStr == "0.00001",
+        "1e-05 was " & rowsOf().byId("limit.avgphase")["value"].getStr
+      for suffix in ["limit.avgphase", "limit.peakphase", "limit.avgdistortion",
+          "limit.peakdistortion", "limit.avgforce", "limit.peakforce"]:
+        doAssert "or null})" in rowsOf().byId(suffix)["change"].getStr,
+          "a limit change dropped the brace: " & suffix
       # a window with no analysis (no Ref here, as a .vib without ground force is not judged):
       # the ground force's rows say why, as the analysis holds it
       let unjudged = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
@@ -1147,11 +1184,14 @@ proc main*() =
       doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.problem.len > 0),
         "the window has an analysis"
       rows = rowsOf()
-      for i in [7, 8]:
+      for i in [8, 9]:
         doAssert not rows[i]["available"].getBool and
           rows[i]["whyNot"].getStr == st.plots[0].result.problem, $rows[i]
-      for i in [9, 10, 11]:
+      for i in [10, 11, 12]:
         doAssert rows[i]["available"].getBool, $rows[i]
+      doAssert not rows.byId("judge")["available"].getBool and
+        rows.byId("judge")["whyNot"].getStr == st.plots[0].result.problem,
+        "the judge row did not give the held problem"
       for suffix in ["hundred", "hundred.set", "target"]:
         doAssert not rows.byId(suffix)["available"].getBool and
           rows.byId(suffix)["whyNot"].getStr == st.plots[0].result.problem, suffix
@@ -1182,12 +1222,17 @@ proc main*() =
         if id.endsWith(".role.ref") or id.endsWith(".swap") or id.endsWith(".roles.codes"):
           doAssert not row["available"].getBool and
             row["whyNot"].getStr == "from the controller's channels (trace codes)", $row
-        elif id.endsWith(".reaction") or id.endsWith(".baseplate"):
+        elif (id.endsWith(".reaction") or id.endsWith(".baseplate")) and ".job." notin id:
           doAssert not row["available"].getBool and
             row["whyNot"].getStr.startsWith("No masses are asked for this file. "), $row
         elif id.endsWith(".set") or id.endsWith(".set.b") or id.endsWith(".set.a"):
           doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
-      doAssert seen.len == 35, $seen.len
+        elif id.endsWith(".job.holddown") or id.endsWith(".job.baseplate") or
+            id.endsWith(".job.reaction"):
+          doAssert not row["available"].getBool and
+            row["whyNot"].getStr == NeedProjectWeights,
+            "job weights were offered without a project: " & $row
+      doAssert seen.len == 42, $seen.len
 
   block vibratorRowMatchesWindow:
     ## The row says what the window shows or does: the 100 % force in the display unit
@@ -1319,6 +1364,62 @@ proc main*() =
         doAssert settingsRow["explain"].getStr == tip and
           st.plots[0].result.hundredProblem in settingsRow["explain"].getStr,
           "the settings row omitted the finding"
+        doAssert st.row("units")["value"].getStr == "lb", st.row("units")["value"].getStr
+        let scale = st.row("forcescale")
+        doAssert scale["available"].getBool and
+          "vibAccMvPerCount" in scale["refused"].getStr and
+          "datCountsPerLbf" notin scale["refused"].getStr and
+          scale["label"].getStr == forceScaleLabel(sgVib) and
+          scale["explain"].getStr == forceScaleTip(sgVib),
+          "the .vib scale named the .dat field: " & $scale
+        doAssert st.row("advanced")["available"].getBool and
+          AdvancedNote in st.row("advanced")["explain"].getStr and
+          not st.row("advanced").hasKey("change")
+        var reversed = st.plots[0].params
+        reversed.roles.groundForcePolarity = poReversed
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: reversed)
+        doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.problem.len == 0)
+        let pol = st.plots[0].result.polarity
+        doAssert pol.line.len > 0, "the polarity line was empty"
+        let linkShown = pol.kind == pkOpposite or
+          st.plots[0].params.roles.groundForcePolarity == poReversed
+        let link = st.row("roles.link")
+        doAssert link["available"].getBool == linkShown and link["label"].getStr == "Roles..." and
+          link["explain"].getStr == RolesLinkTip and not link.hasKey("change"),
+          "Roles... availability did not match the window: " & $link
+    block jobWeightsNeedAProject:
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.openVib(vibFile(fx.dir, "s.vib"))
+        let held = st.row("job.holddown")
+        doAssert not held["available"].getBool and held["whyNot"].getStr == NeedProjectWeights,
+          "job weights were offered without a project: " & $held
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job")
+        doAssert st.settle(st.inProject), "the project was not opened"
+        let change = st.row("job.reaction")["change"].getStr
+        doAssert "vibrator weights" in change and "holdDownKg" in change and
+          "baseplateMassKg" in change and "reactionMassKg" in change and
+          change.endsWith("Requires keep."),
+          "job weights did not name every field: " & change
+        st.useLiveAgentLevel(alKeep)
+        st.apply Command(kind: ckVibWeights, vibWeights: VibJobWeights(holdDownKg: 1000,
+          baseplateMassKg: 500, reactionMassKg: 2000))
+        let shown = sensible(massBoxValue(2000, st.settings.units))
+        doAssert st.row("job.reaction")["value"].getStr == shown and
+          st.row("job.holddown")["value"].getStr == sensible(massBoxValue(1000,
+            st.settings.units)),
+          "the reaction weight was " & st.row("job.reaction")["value"].getStr
+    block datForceScale:
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.openVib(datFile(fx.dir, "a.dat"))
+        let scale = st.row("forcescale")
+        doAssert scale["available"].getBool and "datCountsPerLbf" in scale["refused"].getStr and
+          "vibAccMvPerCount" notin scale["refused"].getStr and
+          scale["label"].getStr == forceScaleLabel(sgDat),
+          "the .dat scale named the wrong field: " & $scale
 
   block spectrumOptionsNamed:
     var st = initAppState()

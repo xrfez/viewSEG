@@ -748,10 +748,11 @@ proc main*() =
 
   block vibratorControlWords:
     const labels = ["Ground force:", "Harmonics to", PhaseLabel, "Top frequency (Hz)",
-      "Reaction mass", "baseplate", "100 % force =", "Set from this sweep", "Target force (%)",
-      "Judge set", "B", "A", ResetLabel, "Average phase ≤", "Peak phase ≤",
-      "Average distortion ≤", "Peak distortion ≤", "Average force ≥", "Peak force ≤",
-      "Same sweep ≤", "Delay ≤", "QC window"]
+      "Reaction mass", "baseplate", "kg", "100 % force =", "Set from this sweep",
+      "Target force (%)", "Advanced: force in pounds", "Force scale: counts per lbf",
+      "Hold-down", "Baseplate", "Reaction mass", "Judge set", "B", "A", ResetLabel,
+      "Average phase ≤", "Peak phase ≤", "Average distortion ≤", "Peak distortion ≤",
+      "Average force ≥", "Peak force ≤", "Same sweep ≤", "Delay ≤", "QC window"]
     for setting in VibSetting:
       let words = vibSettingWords(setting)
       doAssert words.label == labels[ord(setting)], $words
@@ -812,7 +813,7 @@ proc main*() =
     doAssert "Give a velocity:" notin breakDraw, "breakdraw copies the velocity warning"
     doAssert readFile(root / "core/seismicdocs.nim").count(NoVelocityWarning) == 1
     for file in ["ui/imgui/vibsettings.nim", "core/plotdocs.nim", "core/analysisreader.nim",
-        "core/flows/plots.nim", "view/vibfolderwords.nim"]:
+        "core/flows/plots.nim", "core/vibdocs.nim", "view/vibfolderwords.nim"]:
       doAssert "Project's reference: " notin readFile(root / file),
         file & " copies the project-reference prefix"
     doAssert readFile(root / "core/vibjudge.nim").count(ProjectReferencePrefix) == 1

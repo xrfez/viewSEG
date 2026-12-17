@@ -8,7 +8,8 @@
 ## `vibTip` from the window and the state, so the window and the read say the same words.
 
 import std/[math, strutils]
-import analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs, state, units
+import agentlevel, analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs,
+  state, units
 
 const
   SignatureChannels* = "from the controller's channels (trace codes)"
@@ -26,9 +27,33 @@ const
   ControllerSetFinding* = "The controller's QC report follows set A (probable) and this " &
     "window judges set B: choose set A in the settings wheel to compare like with like"
     ## The finding when the controller's QC follows set A and the window judges set B.
+  RolesLinkTip* = "Open the roles, at the ground force: its polarity is chosen there. " &
+    "Remembered for this file layout (in the project when one is open, else in your settings)"
+    ## The polarity line's Roles... button, as the window draws it.
+  RolesLinkWhy* = "Shown when a signature file's ground force is opposite the reference, " &
+    "or reversed, and the window has a verdict"
+    ## Why Roles... is not available: the window is not drawing the button.
+  RolesLinkRefused* = "A button that opens the roles at the ground force: no command opens " &
+    "them there"
+    ## Roles... has no command.
+  AdvancedNote* = "Only if you know the electronics' calibration: it shows forces in " &
+    "pounds-force (newtons with the Units setting), and then the 100 % force box above is " &
+    "in that unit too. Leave it empty and use 100 % force with Set from this sweep."
+    ## The Advanced heading's note, as the window draws it.
+  AdvancedWhy* = "Only a signature file opens the force scale"
+  ForceScaleWhy* = "Only a signature file has a force scale"
+  HoldDownLabel* = "Hold-down"
+  BaseplateJobLabel* = "Baseplate"
+  ReactionJobLabel* = "Reaction mass"
+  JobWeightsHint* = "Job weights, kilograms. Compared with each file's header and never " &
+    "applied. Empty: not set."
+    ## A job-weight box's tooltip when a project can store it.
+  NeedProjectWeights* = "A project is needed to store the job weights."
+  JobWeightsWhy* = "Only a signature file has job weights"
 
 type
   VibOption* = enum  ## A control of a Vibrator analysis window, in draw order.
+    voRolesLink      ## Roles... on the polarity line
     voRoles          ## the Roles button
     voLimits         ## the Limits... button
     voDetails        ## the Details button
@@ -44,6 +69,7 @@ type
     voSwap           ## Swap mass and baseplate
 
 const VibWords: array[VibOption, OptionDoc] = [
+  voRolesLink: OptionDoc(id: "roles.link", label: "Roles...", explain: RolesLinkTip),
   voRoles: OptionDoc(id: "roles", label: "Roles"),
   voLimits: OptionDoc(id: "limits", label: "Limits...",
     explain: "Limits...: the limits of the verdict, and the length of the windows they are " &
@@ -94,7 +120,7 @@ func broken*(text: string; cols = 70): string =
     result.add word
     width += word.len
 
-func vibHow*(st: AppState; w: AnalysisWindow): string =
+func vibHow(st: AppState; w: AnalysisWindow): string =
   ## What window `w`'s numbers are measured against and what they are, in words: the end of the
   ## Roles tooltip. "" while the window has no verdict to say it for.
   let r = w.result
@@ -136,7 +162,7 @@ func settingsWheelTip*(base: string; findings: seq[string]): string
 func roleChange(w: AnalysisWindow; what: string): string =
   w.plotChange("plotParams (roles: {" & what & "})")
 
-proc vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
+proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
   ## The control as drawn for Vibrator window `w`, with its value, availability and command.
   ## The roles of a signature file are named by its codes, so they are not available and
   ## say so. The ground force's rows of a window with no analysis (a `.vib` with no ground
@@ -150,6 +176,15 @@ proc vibRow*(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
   result.explain = st.vibTip(w, option)
   result.available = true
   case option
+  of voRolesLink:
+    let pol = w.result.polarity
+    let judged = w.result.problem.len == 0 and
+      (w.result.qc.rows.len > 0 or w.result.qc.plan.delayFails)
+    let link = st.vibSignature(planeAt) != sgNone and judged and pol.line.len > 0 and
+      (pol.kind == pkOpposite or roles.groundForcePolarity == poReversed)
+    result.available = link
+    result.refused = RolesLinkRefused
+    if not link: result.whyNot = RolesLinkWhy
   of voRoles:
     result.value = if planeAt >= 0: st.vibRolesLine(w, long = false) else: ""
     result.change = w.roleChange("reference, groundForce, mass, baseplate: a place in the " &
@@ -226,9 +261,15 @@ type
     vsTopFrequency   ## the sweep's top frequency
     vsReactionMass   ## the reaction mass
     vsBaseplateMass  ## the baseplate mass
+    vsUnits          ## kg | lb, the Units setting
     vsHundredForce   ## the force that is 100 %
     vsSetHundred     ## Set from this sweep
     vsTargetForce    ## the drive level
+    vsAdvanced       ## Advanced: force in pounds
+    vsForceScale     ## the signature force scale
+    vsJobHoldDown    ## the job's hold-down weight
+    vsJobBaseplate   ## the job's baseplate weight
+    vsJobReaction    ## the job's reaction-mass weight
     vsJudgeSet       ## the accelerometer set judged
     vsJudgeSetB      ## set B
     vsJudgeSetA      ## set A
@@ -266,9 +307,19 @@ const
         "What is typed is kept with the project's reference"),
     vsReactionMass: OptionDoc(id: "reaction", label: "Reaction mass"),
     vsBaseplateMass: OptionDoc(id: "baseplate", label: "baseplate"),
+    vsUnits: OptionDoc(id: "units", label: "kg"),
     vsHundredForce: OptionDoc(id: "hundred", label: "100 % force ="),
     vsSetHundred: OptionDoc(id: "hundred.set", label: "Set from this sweep"),
     vsTargetForce: OptionDoc(id: "target", label: "Target force (%)", unit: "%"),
+    vsAdvanced: OptionDoc(id: "advanced", label: "Advanced: force in pounds",
+      explain: AdvancedNote),
+    vsForceScale: OptionDoc(id: "forcescale", label: "Force scale: counts per lbf"),
+    vsJobHoldDown: OptionDoc(id: "job.holddown", label: HoldDownLabel,
+      explain: JobWeightsHint),
+    vsJobBaseplate: OptionDoc(id: "job.baseplate", label: BaseplateJobLabel,
+      explain: JobWeightsHint),
+    vsJobReaction: OptionDoc(id: "job.reaction", label: ReactionJobLabel,
+      explain: JobWeightsHint),
     vsJudgeSet: OptionDoc(id: "set", label: "Judge set",
       explain: "Which of the two accelerometer sets the window judges: M, B and the ground " &
         "force computed from them. Set B is the default. A writable project stores this " &
@@ -403,6 +454,37 @@ func vibratorResetWords*(p: AnalysisParams; signature: bool): string =
     ", sweepMatchPct " & num(b.qc.sweepMatchPct) & ", sweepDelaySamples " &
     num(b.qc.sweepDelaySamples) & "}; the typed top frequencies are cleared"
 
+func unitToggleTip*(u: UnitSystem): string =
+  ## The kg or lb button's tooltip: the Units setting, as the window draws it.
+  "Show masses in " & massName(u) & " (" & systemName(u) & "). The numbers convert " &
+    "in place, so the masses do not change; they are kept in kilograms. This is the " &
+    "Units setting."
+
+func judgeShown*(judge: JudgeOn): string =
+  ## The ground-force combo's entry, as the window draws it.
+  if judge == joRecorded: "In the record" else: "Made from mass and baseplate"
+
+func forceScaleLabel*(kind: SignatureKind): string =
+  ## The force-scale box's label: counts per lbf on a `.dat`, the accelerometer constant
+  ## on a `.vib`.
+  if kind == sgVib: "Force scale: accelerometer constant" else: "Force scale: counts per lbf"
+
+func forceScaleTip*(kind: SignatureKind): string =
+  ## The force-scale box's tooltip, as the window draws it for `kind`.
+  (if kind == sgDat: "Your scale for a .dat's force channels: counts per pound-force. "
+   else: "Your accelerometer constant: with the header's sensitivity it turns the pound-" &
+     "counts of the ground force into pounds-force. ") &
+    "Empty: the force stays in counts (pound-counts). It changes what is shown and judged, " &
+    "never the samples. A local setting, kept in your settings and shipped with nothing"
+
+func settingRefused(field: string): string =
+  writeRefused(ckSettings) & " The field is " & field & "."
+
+func weightsChange(field: string): string =
+  "command \"" & $ckVibWeights & "\": vibWeights (holdDownKg, baseplateMassKg and " &
+    "reactionMassKg: each kilograms, " & massLimitWords(usMetric) &
+    ", or null; this row is " & field & "). Requires keep."
+
 func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): string =
   ## The tooltip of `setting` in window `w`: the table's words, with what names the file, the
   ## unit or the sweep.
@@ -447,12 +529,21 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
       "matched, then the RMS of what remains, % of the signal. A taper, a phase or an end " &
       "frequency that is not the plan's is over 1. Empty keeps the previous value; a value " &
       "not above zero is refused and the previous value stays."
+  of vsUnits:
+    unitToggleTip(usMetric) & "\n" & unitToggleTip(usImperial)
+  of vsForceScale:
+    let kind = st.vibSignature(planeAt)
+    if kind == sgNone: ForceScaleWhy else: forceScaleTip(kind)
+  of vsJobHoldDown, vsJobBaseplate, vsJobReaction:
+    if st.vibSignature(planeAt) == sgNone: JobWeightsWhy
+    elif st.inProject: JobWeightsHint
+    else: NeedProjectWeights
   of vsTopFrequency:
     # (a line wider than the screen is cut off by it)
     SettingWords[setting].explain.broken
   else: SettingWords[setting].explain
 
-func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): OptionDoc =
+func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): OptionDoc =
   ## The settings control as drawn for Vibrator window `w`, with its value, availability and
   ## command. A control that needs the ground force gives the analysis's own `problem` as
   ## `whyNot` when the window has none (a `.vib` without ground force is not judged).
@@ -465,16 +556,18 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
   result.id = prefix & "." & result.id
   result.explain = st.vibSettingTip(w, setting)
   result.available = true
-  func number(x: float64): string = (if x.isNaN: "" else: boxNumber(x))
+  func number(x: float64): string = sensible(x)
   template limit(field, what: string; now: float64) =
     result.value = number(now)
-    result.change = w.plotChange("plotParams (qc: {" & field & ": " & what & ", or null)")
+    result.change = w.plotChange("plotParams (qc: {" & field & ": " & what & ", or null})")
   case setting
   of vsJudge:
-    result.value = if p.roles.judge == joRecorded: "In the record" else:
-      "Made from mass and baseplate"
+    result.value = judgeShown(p.roles.judge)
     result.change = w.plotChange("plotParams (roles: {judge: \"GF\" or \"GF (M, B)\"})")
-    if not (w.result.bothSignals or w.result.canMake):
+    if w.result.problem.len > 0:
+      result.available = false
+      result.whyNot = w.result.problem
+    elif not (w.result.bothSignals or w.result.canMake):
       result.available = false
       result.whyNot = "The window has one ground force: there is nothing to choose between"
   of vsHarmonics:
@@ -526,6 +619,40 @@ func vibSettingRow*(st: AppState; w: AnalysisWindow; setting: VibSetting): Optio
   of vsTargetForce:
     result.value = number(p.targetPct)
     result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words & ")")
+  of vsUnits:
+    result.value = massName(units)
+    result.refused = settingRefused("units")
+  of vsAdvanced:
+    if st.vibSignature(planeAt) == sgNone:
+      result.available = false
+      result.whyNot = AdvancedWhy
+    result.refused = "A heading that opens the force scale: " & writeRefused(ckSettings)
+  of vsForceScale:
+    let kind = st.vibSignature(planeAt)
+    if kind == sgNone:
+      result.available = false
+      result.whyNot = ForceScaleWhy
+    else:
+      result.label = forceScaleLabel(kind)
+      let field = if kind == sgDat: "datCountsPerLbf" else: "vibAccMvPerCount"
+      let shown = if kind == sgDat: st.settings.forceScale.datCountsPerLbf
+        else: st.settings.forceScale.vibAccMvPerCount
+      result.value = sensible(shown)
+      result.refused = settingRefused(field)
+  of vsJobHoldDown, vsJobBaseplate, vsJobReaction:
+    let (kg, field) = case setting
+      of vsJobHoldDown: (st.vibWeightsInEffect.holdDownKg, "holdDownKg")
+      of vsJobBaseplate: (st.vibWeightsInEffect.baseplateMassKg, "baseplateMassKg")
+      else: (st.vibWeightsInEffect.reactionMassKg, "reactionMassKg")
+    result.value = sensible(massBoxValue(kg, units))
+    result.unit = massName(units)
+    if st.vibSignature(planeAt) == sgNone:
+      result.available = false
+      result.whyNot = JobWeightsWhy
+    elif not st.inProject:
+      result.available = false
+      result.whyNot = NeedProjectWeights
+    else: result.change = weightsChange(field)
   of vsJudgeSet:
     result.value = $p.accelSet
     result.change = w.plotChange("plotParams (accelSet: \"B\" or \"A\")")

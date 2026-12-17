@@ -1533,9 +1533,13 @@ proc theDelayGatesTheJudgment() =
           doAssert m.status == qsPass, $m.limit & " " & $m.status & " " & m.why
   block the_same_sweep_box_keeps_the_previous_value:
     let root = currentSourcePath().parentDir.parentDir
-    let tip = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "vibsettings.nim")
-    doAssert "Empty keeps the previous value" in tip
-    doAssert "Empty keeps the default, 1 %" notin tip
+    let docs = readFile(root / "src" / "viewSEG" / "core" / "vibdocs.nim")
+    let window = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "vibsettings.nim")
+    doAssert "Empty keeps the previous value" in docs
+    doAssert "vibSettingTip" in window
+    doAssert "Empty keeps the previous value" notin window
+    doAssert "Empty keeps the default, 1 %" notin docs and
+      "Empty keeps the default, 1 %" notin window
     let doc = readFile(root / "docs" / "user" / "signature-files.md")
     doAssert "default, 1 %, stays" notin doc
     doAssert "previous value stays" in doc

@@ -185,7 +185,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     # (a signature file's channels are named by its codes: its traces are not chosen, but a
     # polarity is)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("Ref", reference, vibWords(voRef).explain)
+    roleRow(vibWords(voRef).label, reference, vibWords(voRef).explain)
     discard igTableSetColumnIndex(2)
     if planeAt >= 0 and igSmallButton((vibWords(voRolesFromCodes).label & "##codes").cstring):
       p.roles = st.codeRoles(planeAt)
@@ -194,15 +194,15 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     tip(vibWords(voRolesFromCodes).explain)
     igEndDisabled()
     igBeginDisabled(forceNote.len > 0)
-    roleRow("GF", groundForce, vibWords(voGroundForce).explain)
+    roleRow(vibWords(voGroundForce).label, groundForce, vibWords(voGroundForce).explain)
     igEndDisabled()
     polarityCombo("GF", groundForcePolarity, vibWords(voGfPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("M", mass, vibWords(voMass).explain)
+    roleRow(vibWords(voMass).label, mass, vibWords(voMass).explain)
     igEndDisabled()
     polarityCombo("M", massPolarity, vibWords(voMPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("B", baseplate, vibWords(voBaseplate).explain)
+    roleRow(vibWords(voBaseplate).label, baseplate, vibWords(voBaseplate).explain)
     discard igTableSetColumnIndex(2)
     if igSmallButton((vibWords(voSwap).label & "##swap").cstring):
       swap(p.roles.mass, p.roles.baseplate)
@@ -227,12 +227,11 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
     igSameLine(0, -1)
   group("Ground force", name, marks)
   if w.result.bothSignals or w.result.canMake:
-    const judgeNames = [joRecorded: "In the record", joWeighted: "Made from mass and baseplate"]
     label(vibSettingWords(vsJudge).label)
-    igSetNextItemWidth(buttonWidth(judgeNames[joWeighted]) + igGetFrameHeight())
-    if igBeginCombo("##judge", judgeNames[p.roles.judge].cstring, 0):
+    igSetNextItemWidth(buttonWidth(judgeShown(joWeighted)) + igGetFrameHeight())
+    if igBeginCombo("##judge", judgeShown(p.roles.judge).cstring, 0):
       for j in JudgeOn:
-        if igSelectable_Bool(judgeNames[j].cstring, j == p.roles.judge, 0,
+        if igSelectable_Bool(judgeShown(j).cstring, j == p.roles.judge, 0,
             ImVec2_c(x: 0, y: 0)) and j != p.roles.judge:
           (p.roles.judge, changed) = (j, true)
         marks.mark(name & ".judge " & $j)
@@ -301,9 +300,7 @@ proc drawUnitToggle(name: string; t: Theme; marks: var Marks; res: var PlotWindo
       igPopStyleColor(3)
     else: igPopStyleColor(1)
     marks.mark(name & ".unit " & massName(u))
-    tip("Show masses in " & massName(u) & " (" & systemName(u) & "). The numbers convert " &
-      "in place, so the masses do not change; they are kept in kilograms. This is the " &
-      "Units setting.")
+    tip(unitToggleTip(u))
 
 proc drawMassesGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     forceNote: string; t: Theme;
@@ -473,14 +470,12 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     let open = igCollapsingHeader_TreeNodeFlags("Advanced: force in pounds##advanced", 0)
     marks.mark(name & ".advanced")
     if open:
-      wrapped("Only if you know the electronics' calibration: it shows forces in pounds-force " &
-        "(newtons with the Units setting), and then the 100 % force box above is in that unit " &
-        "too. Leave it empty and use 100 % force with Set from this sweep.", t)
+      wrapped(AdvancedNote, t)
       marks.mark(name & ".advanced note")
       let scale = st.settings.forceScale
-      let (shown, id, what) = if kind == sgDat: (scale.datCountsPerLbf, "##datscale",
-          "counts per lbf") else: (scale.vibAccMvPerCount, "##vibscale", "accelerometer constant")
-      label("Force scale: " & what)
+      let (shown, id) = if kind == sgDat: (scale.datCountsPerLbf, "##datscale")
+        else: (scale.vibAccMvPerCount, "##vibscale")
+      label(forceScaleLabel(kind))
       if limitBox(id, shown, box, typed):
         if typed.isNaN or ForceScaleRange.allows(typed):
           if not sameMass(typed, shown):
@@ -492,11 +487,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
           res.notes.add "The force scale must be " & ForceScaleRange.words & ", not " &
             sensible(typed) & "."
       marks.mark(name & ".force scale")
-      tip((if kind == sgDat: "Your scale for a .dat's force channels: counts per pound-force. "
-        else: "Your accelerometer constant: with the header's sensitivity it turns the pound-" &
-          "counts of the ground force into pounds-force. ") &
-        "Empty: the force stays in counts (pound-counts). It changes what is shown and judged, " &
-        "never the samples. A local setting, kept in your settings and shipped with nothing")
+      tip(forceScaleTip(kind))
 
 proc drawAccelGroup(name: string; t: Theme; marks: var Marks; p: var AnalysisParams;
     changed: var bool) =
@@ -544,7 +535,7 @@ proc drawWeightsGroup(ui: var VibSettingsUi; st: AppState; planeAt: int; name: s
   marks.mark(name & ".fleet")
   igPopTextWrapPos()
 
-proc drawJobWeightsGroup(st: AppState; name: string; box: float32; t: Theme;
+proc drawJobWeightsGroup(st: AppState; w: AnalysisWindow; name: string; box: float32; t: Theme;
     marks: var Marks; res: var PlotWindowsOutput) =
   ## The job's three weights, kept with the project and compared by the folder QC with each
   ## `.vib` header's (never applied). Empty is not set. Inactive without a project. Shown in
@@ -560,9 +551,10 @@ proc drawJobWeightsGroup(st: AppState; name: string; box: float32; t: Theme;
   let now = if can: st.vibWeightsInEffect else: VibJobWeights()
   var next = now
   var changed = false
-  template one(label, id: string; field: untyped) =
+  template one(setting: VibSetting; id: string; field: untyped) =
+    let words = vibSettingWords(setting)
     igAlignTextToFramePadding()
-    igTextUnformatted(label, nil)
+    igTextUnformatted(words.label, nil)
     igSameLine(0, -1)
     var typed = 0.0
     let shown = massBoxValue(now.field, units)
@@ -574,13 +566,13 @@ proc drawJobWeightsGroup(st: AppState; name: string; box: float32; t: Theme;
       elif got.refused:
         res.notes.add "The weight must be " & massLimitWords(units) & ", not " &
           sensible(typed) & " " & massName(units) & "."
-    marks.mark(name & ".job weight " & label)
-    tip(if can: WeightsHint else: NeedProjectWeights)
+    marks.mark(name & ".job weight " & words.label)
+    tip(st.vibSettingTip(w, setting))
     igSameLine(0, -1)
     igTextUnformatted(massName(units).cstring, nil)
-  one(HoldDownLabel, "##jobholddown", holdDownKg)
-  one(BaseplateLabel, "##jobbaseplate", baseplateMassKg)
-  one(ReactionLabel, "##jobreaction", reactionMassKg)
+  one(vsJobHoldDown, "##jobholddown", holdDownKg)
+  one(vsJobBaseplate, "##jobbaseplate", baseplateMassKg)
+  one(vsJobReaction, "##jobreaction", reactionMassKg)
   if not can: igEndDisabled()
   igSameLine(0, -1)
   drawUnitToggle(name & ".job", t, marks, res, st)
@@ -599,7 +591,7 @@ proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: str
   drawGroundForceGroup(w, name, planeAt, box, t, marks, p, changed, res, st)
   drawMassesGroup(w, name, planeAt, box, forceNote, t, marks, p, changed, res, st)
   drawForceGroup(w, name, planeAt, box, kind, forceNote, t, marks, p, changed, res, st)
-  if kind != sgNone: drawJobWeightsGroup(st, name, box, t, marks, res)
+  if kind != sgNone: drawJobWeightsGroup(st, w, name, box, t, marks, res)
   if kind == sgVib:
     drawAccelGroup(name, t, marks, p, changed)
     ui.drawWeightsGroup(st, planeAt, name, t, marks)
@@ -631,7 +623,8 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
   # Roles
   let rolesAt = ImVec2_c(x: strip.left, y: strip.top + size)
   if iconButton(IconTable, vibWords(voRoles).label, "", size, t, marks,
-      selected = igIsPopupOpen_Str("##roles", 0), tipText = st.vibTip(w, voRoles), markName = name & ".roles"):
+      selected = igIsPopupOpen_Str("##roles", 0), tipText = st.vibTip(w, voRoles),
+      markName = name & ".roles"):
     igOpenPopup_Str("##roles", 0)
   # Limits
   igSameLine(0, 2)

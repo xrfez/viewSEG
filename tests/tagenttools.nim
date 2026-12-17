@@ -719,6 +719,8 @@ proc main*() =
           doAssert part in t["description"].getStr, "State does not describe " & part
         let description = t["description"].getStr
         doAssert "fkOptions, only when named" in description, "State does not describe F-K options"
+        # Seen to fail: with vibratorOptions left out of the State tool text,
+        # "State does not describe Vibrator options".
         doAssert "vibratorOptions, only when named" in description,
           "State does not describe Vibrator options"
         doAssert "paged the same way" in description and "`path`" in description and
@@ -1841,6 +1843,8 @@ proc main*() =
       doAssert not all.hasKey("correlationOptions"),
         "the overview includes Correlation options"
       doAssert not all.hasKey("fkOptions"), "the overview includes F-K options"
+      # Seen to fail: with vibratorOptions included in the overview,
+      # "the overview includes Vibrator options".
       doAssert not all.hasKey("vibratorOptions"), "the overview includes Vibrator options"
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and

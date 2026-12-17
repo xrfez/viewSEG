@@ -397,29 +397,37 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `refused` with the built-in floor, colour map and Raw values. Reset keeps the time bounds and
   Freeze as set. The overview omits this part.
 - `vibratorOptions` gives the controls of each open Vibrator analysis window in draw order.
-  Request it with `{"parts":["vibratorOptions"]}`. The rows cover the strip (Roles, Limits...,
-  Details, Settings, Freeze), the roles table (Ref, Roles from the codes, GF and its polarity, M
-  and its polarity, B, Swap mass and baseplate), the settings wheel (Ground force, Harmonics
-  to, Phase, Top frequency, Reaction mass, baseplate, 100 % force, Set from this sweep, Target
-  force, Judge set and its B and A, Reset options) and the limits (the six verdict limits,
-  Same sweep, Delay, QC window). Each includes its current value and its tooltip as
-  `explain`; the tooltips that name the file, the unit or the sweep are the ones the window
-  draws. The row for Roles in window 7 has ID `vibrator.7.roles`. Set them with `plot
-  display`: `plotParams` fields `roles` (`reference`, `groundForce`, `mass`, `baseplate`,
-  `groundForcePolarity`, `massPolarity`, `judge`), `projectReference` (true: measure against the project's chosen reference; false: the trace in `roles.reference`), `details`, `harmonics`, `phaseShow`, `tops`,
-  `reactionMassKg` and `baseplateMassKg` (kilograms), `forceHundredPct` or
-  `forceHundredWeighted` (with `forceHundredUnit` when the force is not weighted), `targetPct`, `accelSet`, `qc` and `qcWindowMs`, and `plotFrozen` for
-  Freeze. Buttons that open a panel (Limits..., Settings), Roles from the codes, Swap mass and
-  baseplate and Set from this sweep have no command of their own and say so in `refused`;
-  Reset options has `refused` with the built-in values. A signature file's roles are named by
-  its codes and it asks for no masses, so those rows are not `available` and `whyNot` says so.
-  Its mass polarity is not available: plot display sets it back to as recorded. Its ground-force
-  polarity is as recorded or reversed. Judge set is for a `.vib` alone. The ground force's rows, the 100 % force, Set from this
-  sweep and the target force of a window with no analysis (a `.vib` without a ground force is
-  not judged) give the analysis's own `problem` as `whyNot`. The Job weights and the kg and lb
-  switch of the settings wheel are the project's vibrator weights and the Units setting, not
-  rows here, and the force scale of a signature file is a user setting. The overview omits
-  this part.
+  Request it with `{"parts":["vibratorOptions"]}`. The rows cover Roles... (the polarity line's
+  shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,
+  Roles from the codes, GF and its polarity, M and its polarity, B, Swap mass and baseplate),
+  the settings wheel (Ground force, Harmonics to, Phase, Top frequency, Reaction mass,
+  baseplate, kg and lb, 100 % force, Set from this sweep, Target force, Advanced, the force
+  scale, Hold-down, Baseplate, Reaction mass, Judge set and its B and A, Reset options) and
+  the limits (the six verdict limits, Same sweep, Delay, QC window). Each includes its current
+  value and its tooltip as `explain`; the tooltips that name the file, the unit or the sweep
+  are the ones the window draws. The row for Roles in window 7 has ID `vibrator.7.roles`. Set
+  them with `plot display`: `plotParams` fields `roles` (`reference`, `groundForce`, `mass`,
+  `baseplate`, `groundForcePolarity`, `massPolarity`, `judge`), `projectReference` (true:
+  measure against the project's chosen reference; false: the trace in `roles.reference`),
+  `details`, `harmonics`, `phaseShow`, `tops`, `reactionMassKg` and `baseplateMassKg`
+  (kilograms), `forceHundredPct` or `forceHundredWeighted` (with `forceHundredUnit` when the
+  force is not weighted), `targetPct`, `accelSet`, `qc` and `qcWindowMs`, and `plotFrozen` for
+  Freeze. The Job weights are `vibrator weights` (`vibWeights`: `holdDownKg`,
+  `baseplateMassKg`, `reactionMassKg`, kilograms or null), which requires keep and a project.
+  Buttons that open a panel (Limits..., Settings, Roles..., Advanced), Roles from the codes,
+  Swap mass and baseplate and Set from this sweep have no command of their own and say so in
+  `refused`. kg and lb and the force scale are the Units setting and the signature scale
+  (`settings`, never offered): `refused` names the field (`units`; `datCountsPerLbf` on a
+  `.dat`, `vibAccMvPerCount` on a `.vib`). Reset options has `refused` with the built-in
+  values. A signature file's roles are named by its codes and it asks for no masses, so those
+  rows are not `available` and `whyNot` says so. Its mass polarity is not available: plot
+  display sets it back to as recorded. Its ground-force polarity is as recorded or reversed.
+  Judge set, Advanced, the force scale and the Job weights are for a signature file; Judge set
+  is for a `.vib` alone. Roles... is shown only when a signature file's ground force is
+  opposite the reference, or reversed. The ground force's rows, the judge row, the 100 %
+  force, Set from this sweep and the target force of a window with no analysis (a `.vib`
+  without a ground force is not judged) give the analysis's own `problem` as `whyNot`. The
+  overview omits this part.
 - `spectra`: The spectrum windows (`spectra`: the live panel first, id 0, then the FFT windows: each one's title, whether it is on screen, frozen, how it is shown, what chose its traces and which, its filters, whether it waits for an answer, and its spectrum: the traces asked about, averaged, and left out (killed, dead, unreadable, at another interval), how many were read from the file for it, the interval, the time window, the bins' spacing, Nyquist, and per curve (`raw`, `processed`) the amplitude at most `limit` points from 0 Hz to Nyquist, each the largest of `step` bins, and its peak's frequency, amplitude and dB; what the processed curve went through: `filtersAsked` (the plot's filters, in words; a trace's own filter is named in `filterWords`, not here), `processedWith` (the same when there is a processed curve, else ""), `filterAux`, `filtered` (traces through the filters, those the processed curve is of), `passedBy` (auxiliary traces the filters passed by, the Aux toggle off: in the raw curve only), `filterNote` (what Nyquist cut), `filterProblem` (why the filters did not run), `cursor` (`held` false, or held: its `bin`, `hz`, `curve`, and the `raw` and `processed` `amplitude` and `db` at it), `response` (the gain the filters apply, measured through them, on a grid of its own: `hz` and `gain` at most `limit` points, each the smallest of its run so a notch is kept, and `points`, the grid's size; null when they have no pass band or notch or did not run), and `filterWords`, the window's own line about it, and `explain`, what its plots tell you, as their Explain icons say it).
 - `project`: The project open (`project`: `open`, its `path`, `name`, its `dataFolders` each with its `state` (`found`, `missing`, `looking`, `notAnswering`) and where it was found, its `survey`: the `files` held in the records database with their original `name`, `original` path and `state` (`asCopied`, `changed`, `notFound`), and `unheld`: originals listed in the document with no entry in the local database, each with its `name`, `original` absolute path, project-relative `path` and `state` of “not imported on this computer”. When no survey is held here (a project with an id: one without holds none and gets no notice), `survey.notice` describes the missing survey and `import survey again` can run if the records database is writable. Otherwise the notice is empty. The report also gives the survey's `state` (`none`, `loading`, `loaded`, `keeping`, `failed`), `updateOffered`, the options and units, `sources`, `receivers` (held stations, placed on the map or not), `relations` (X records) and `receiverRelations` (O records), as the records database holds them, counted with its list of held files, `storeBytes` and `restoreMs`; whether it holds its own `displayPresets` (their count, -1 for the user's) and `filters`; `recordsQuestion`: the question a project opened with no records database of its own asks when this computer holds the one of its id whose folder is gone ("This project's database was kept for <old folder>, which is gone. Use it here?"; "" when none is asked), which only the user answers, in the window: no command takes or refuses the database, and the project's records database waits for the answer. Trace rule and station move edits are refused while the project waits for its database; `recordsTaking`: the database the user took is being moved into place; its trace rules and station moves are not here but in the parts `traceRules` and `stationMoves` ([Trace rules and station moves](#trace-rules-and-station-moves)); the project's own settings, under the names the commands' fields have: `crsCode` (`project crs`; "" when none, and present with no project open too, for this run) and `crsName`; `qcLimits` (`qc limits`: `qcAmplitude`, `qcNoise` and `qcPositionTolerance` as in effect, each with whether the project stores it: `amplitudeStored`, `noiseStored`, `toleranceStored`); `vibProfile` (`vibrator profile`, null when none is stored) and `vibWeights` (`vibrator weights`, a weight not set is null); `sensors` (a row per component as `sensor` takes it: `sensorComponent`, `sensorValue`, `sensorUnit`); and the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output text`, `output binary`), each with `items` as the command saves them, the one `chosen` ("" for today's naming, the viewSEG default text header in Output, or no binary header value; with an empty text header choice, Slice by shot log writes its own text header) and whether the project `stored` them; `gridFolders`: the folders coordinate transformation grid files are looked for in, in order of preference (the project's `grids` first, with a project open; then `grids` under the user's settings folder, beside the executable and one directory above it). The list is available at startup and includes paths that may not exist yet. The chooser and the jobs that transform surveys and underlays use this same list. Each path appears once, in its first position; `earlierOutputs`: what is remembered about other contents once at the path of the file the plot shows (each `key`, what it `kept`, its `traces`, when `opened`, and `unconfirmed`: edits nothing proves were made on this content), whose edits are not applied to it; docs/project.md).
 - `quality`, `missing`: The Trace quality window (`quality`) and the Missing traces window (`missing`): each has `options`, its controls (the tabs, the folder, the subfolder tick, Run, the kind of the files whose kind cannot be told, the side listed, Export CSV, the statistics file, the station filter) each with its `id`, `label`, `explain` (the window's tooltip), `value` (the settings' ones: the folder, `subfolders`, `untold`; "" for what the window itself keeps), `available` (and `whyNot`: a file open, a folder chosen, relation records imported) and `change`, the command that sets it (for Run, its run command), or `refused`, why no command is offered. Each also has `run`, its folder run (see [Running the folder reports](#running-the-folder-reports)).

@@ -22,6 +22,7 @@
 ## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
+## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -61,28 +62,43 @@ proc tipOf(f: FrameInfo; mark: string): string =
   for n in f.markNames(prefix): return n[prefix.len .. ^1]
 
 proc drawsTooltip(text: string): bool =
-  # The tooltip's draw list ends in the glyphs after its window decoration.
+  # The tooltip's text is one draw command of the content clip. Compare that command's
+  # glyphs with the whole text. A fallback-font glyph may sit a few pixels off its line.
+  {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   for i in 0..3:
     let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)
-    if window != nil and window.Active and not window.Hidden and
-        (window.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
-      let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
-      defer: ImDrawList_destroy(expected)
-      expected.ImDrawList_ResetForNewFrame()
-      expected.ImDrawList_PushClipRectFullScreen()
-      expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
-      let draw = window.DrawList
-      let count = expected.VtxBuffer.Size.int
-      let first = draw.VtxBuffer.Size.int - count
-      if count > 0 and first >= 0:
-        let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
-        let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
-        for j in 0..<count:
-          # (the glyph and its place in the line; a line's height differs by a few pixels
-          # where a line holds a glyph of the fallback font, so y is not compared)
-          if glyphs[first + j].uv != want[j].uv or glyphs[first + j].pos.x != want[j].pos.x:
-            return false
-        return true
+    if window == nil or not window.Active or window.Hidden or
+        (window.Flags and ImGui_WindowFlags_Tooltip.cint) == 0: continue
+    let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+    defer: ImDrawList_destroy(expected)
+    expected.ImDrawList_ResetForNewFrame()
+    expected.ImDrawList_PushClipRectFullScreen()
+    expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
+    let draw = window.DrawList
+    let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
+    let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
+    let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+    let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+    let clip = window.InnerClipRect
+    let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
+    for c in 0..<draw.CmdBuffer.Size:
+      let cmd = commands[c]
+      if cmd.ClipRect != content or cmd.ElemCount == 0: continue
+      let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
+      if draw.VtxBuffer.Size.int - first != expected.VtxBuffer.Size.int: return false
+      var lineY = -1e30'f32
+      var lineShift = 0'f32
+      for j in 0..<expected.VtxBuffer.Size:
+        let got = glyphs[first + j]
+        let need = want[j]
+        if got.uv != need.uv or got.pos.x != need.pos.x: return false
+        if abs(need.pos.y - lineY) > 0.5:
+          lineY = need.pos.y
+          lineShift = got.pos.y - need.pos.y
+          if abs(lineShift) > 4: return false
+        elif abs((got.pos.y - need.pos.y) - lineShift) > 4: return false
+      return true
+  false
 
 proc main*() =
   let land = root / "samples" / "land" / "shots.sgy"

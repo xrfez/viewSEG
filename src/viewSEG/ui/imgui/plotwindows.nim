@@ -21,7 +21,7 @@ import std/[math, sets, strutils, tables]
 import imguin/cimgui
 import ../../core/[colourmaps, explain, geometry, optiondocs, plotcursor, plotoptions,
   plotdocs, spectrogramdocs, spectrumdocs, state, units,
-  vibprofile]
+  vibdocs, vibprofile]
 import ../../view/[analysisview, axisfit, curveplot, theme]
 import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
     spectrumwindow,
@@ -531,8 +531,7 @@ proc drawPolarity(ui: var PlotWindowsUi; w: AnalysisWindow; name: string; signat
       ui.vib.askRoles(w.id, "GF")
     igPopStyleColor(2)
     marks.mark(name & ".reverse")
-    tip("Open the roles, at the ground force: its polarity is chosen there. Remembered for " &
-      "this file layout (in the project when one is open, else in your settings)")
+    tip(RolesLinkTip)
 
 proc drawController(name: string; r: AnalysisResult; t: Theme; marks: var Marks) =
   ## The controller's own QC numbers beside this window's.
