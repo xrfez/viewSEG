@@ -1805,7 +1805,8 @@ The UI thread only hands text over.
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one
-  store-thread request. Accepting a generated O refreshes counts without replacing
+  store-thread request. Survey fill hands its preplot and relation change to this
+  request by ownership transfer. Accepting a generated O refreshes counts without replacing
   station rows. O records set the counts of omitted receivers to zero, including when
   the X is unchanged and R is absent. A later fill of the same X without O keeps stored
   counts for surviving receivers. A new survey without O sets those counts to NULL even
@@ -1820,8 +1821,7 @@ The UI thread only hands text over.
   and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
   refuses every `*.vsdb` name to anything else. A job-table write is one of those requests
   (`rqJob`, interactive, one transaction), naming the project store captured when it was
-  made. Survey fill hands its preplot and relation change to this request by ownership
-  transfer. It is refused, not sent to another database, when that store is no longer open,
+  made. It is refused, not sent to another database, when that store is no longer open,
   the slot is read-only, or it is the user's own database. A stop commits a request
   already handed; one not yet handed is not sent. The stored counts are read back the same
   way (`rqJobCountRead`, interactive, `core/records/jobcountread`): one bounded page of the
