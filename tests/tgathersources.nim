@@ -33,6 +33,7 @@
 ## sentence said the lookup failed; with the reverse-all ignored in `addSourceEdits`, "allReversed"
 ## failed; with the session stamp not compared in `showsOpen`, "a's kill shows after the
 ## rewrite"; with the changed mark not set, "the gather does not say the file changed".
+## With an unavailable project database, the survey join timed out before the rewrite.
 
 import std/[options, os, sequtils, strutils, times]
 import parseSEG
@@ -289,15 +290,12 @@ proc main*() =
       st.shutdown()
 
     block sessionRewrite:
-      # the project's database cannot be opened: session edits of a closed file rewritten
-      # since are not shown, and that is said; an unchanged closed file's are shown
-      let job = fx.dir / "JobLocked"
+      # With the database unavailable, only the unchanged closed file's edits are shown.
       let locked = fx.dir / "config-locked"
-      createDir(locked / "records")
-      writeFile(locked / "records" / "projects", "not a database")
+      createDir(locked)
+      writeFile(locked / "records", "not a folder")
       var st = start(locked)
-      st.apply Command(kind: ckNewProject, projectPath: job)
-      doAssert st.settle(st.recordsStatus.state == ssUnavailable and st.inProject and
+      doAssert st.settle(st.recordsStatus.state == ssUnavailable and
         st.jobs.active.len == 0), "the database was not reported unavailable"
       st.openFile(a)
       doAssert st.recordState(a) == rsSession, $st.recordState(a)

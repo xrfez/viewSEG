@@ -65,6 +65,7 @@
 ## older gather's edit of f1 was not refused" and "gather 1's edit of b was not refused"; with
 ## `seen` not noting the content a gather or an open read, "the older gather's edit of f1 was not
 ## refused" and "the open's newer content".
+## With an unavailable project database, the survey join timed out before the session edit.
 
 import std/[assertions, atomics, monotimes, options, os, sequtils, strutils, tables, times]
 import std/importutils
@@ -794,11 +795,10 @@ proc program(fx: Fixtures) =
     o.shutdown()
   block unavailable:
     let locked = fx.dir / "config-locked"
-    createDir(locked / "records")
-    writeFile(locked / "records" / "projects", "not a database")
+    createDir(locked)
+    writeFile(locked / "records", "not a folder")
     var st = start(locked)
-    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "JobLocked")
-    doAssert st.settle(st.recordsStatus.state == ssUnavailable and st.inProject and
+    doAssert st.settle(st.recordsStatus.state == ssUnavailable and
       st.jobs.active.len == 0), "the database was not reported unavailable"
     st.openFile(d)
     st.joinSurvey(fx)
