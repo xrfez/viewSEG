@@ -7,6 +7,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs, properties, reportdocs, shortcuts, state, traceorder, tracerules, treatas,
   units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
+from ../core/leapfile import dateText
 from ../core/qclimits import LimitsKeepCounts
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
@@ -45,6 +46,8 @@ const
     StatePart(name: "memory",
       about: "What is remembered about files, as File memory listed it last, and what " &
         "the records database holds.", args: @["limit"]),
+    StatePart(name: "leapSeconds",
+      about: "The Leap seconds window's file, Known complete through date and entries."),
     StatePart(name: "spectra",
       about: "The live Spectrum panel and the FFT windows, with their curves.", args: @["limit"]),
     StatePart(name: "displayPresets",
@@ -1274,6 +1277,17 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
         "bytes": c.bytes, "freeBytes": c.freeBytes, "compacting": page.compacting,
         "plan": {"planned": page.planned, "files": page.plan.len, "keeping": page.plan.countIt(
           it.keepsSomething), "why": page.planWhy}}}
+  if "leapSeconds" in wanted:
+    let path = state.leapFilePath()
+    let displayedPath = if path.len == 0: "Not saved: there is no settings folder." else: path
+    let leaps = currentLeapTable()
+    var entries = newJArray()
+    for i in countdown(leaps.entries.high, 0):
+      let entry = leaps.entries[i]
+      let date = dateText(LeapDate(year: entry.year, month: entry.month, day: entry.day))
+      entries.add %*{"date": date, "gpsMinusUtc": entry.gpsMinusUtc}
+    r["leapSeconds"] = %*{"path": displayedPath,
+      "knownCompleteThrough": dateText(leaps.checkedTo), "entries": entries}
   textResult($r)
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
@@ -1283,6 +1297,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
+  ## The Leap seconds part gives the current table in the window's order.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.
   reportOf(state, fe, arguments, nil)

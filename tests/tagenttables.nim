@@ -79,8 +79,12 @@
 ## the bound". A call made while its question's read is under way sends a fresh read once
 ## that one lands: without it, "a call made while its read was under way had no read after
 ## it".
+##
+## Without registration of `leapSeconds`, the named state read is refused.
+## Without the part's selection check, a request for `program` includes the leap table.
+## With a bare path when settings are absent, "the unsaved leap table lost its path message".
 
-import std/[atomics, importutils, json, math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
@@ -88,6 +92,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   viewport]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
+from viewSEG/core/leapfile import installLeap
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 import viewSEG/core/[agentlevel, tracerules]
@@ -507,6 +512,36 @@ proc flaggedShotRow() =
     doAssert saw, "no flagged row: " & $st.shotTableState.problems.items
 
 proc main*() =
+  block leapSecondsPart:
+    let previous = currentLeapTable()
+    defer: useLeapTable(previous)
+    withFixtures fx:
+      let path = fx.dir / "leapseconds.nif"
+      var table = defaultLeapTable().withLeap(LeapDate(year: 2027, month: 1, day: 1), 1)
+      table.checkedTo = LeapDate(year: 2027, month: 6, day: 30)
+      writeFile(path, leapTableNif(table))
+      doAssert installLeap(fx.dir).len == 0
+
+      var st = initAppState()
+      defer: st.shutdown()
+      const Named = """{"parts":["leapSeconds"]}"""
+      let unsaved = st.stateReport(Frontend(), Named)
+      doAssert not unsaved.isError, "the named leapSeconds part was refused: " & unsaved
+      doAssert unsaved.body["leapSeconds"]["path"].getStr ==
+        "Not saved: there is no settings folder.", "the unsaved leap table lost its path message"
+
+      st.keepSettingsIn(fx.dir, LoadedSettings(saveable: true))
+      let part = st.stateReport(Frontend(), Named).body["leapSeconds"]
+      doAssert part["path"].getStr == path
+      doAssert part["knownCompleteThrough"].getStr == "2027-06-30"
+      let entries = part["entries"]
+      doAssert entries.len == table.entries.len
+      doAssert entries[0] == %*{"date": "2027-01-01", "gpsMinusUtc": 19}
+      doAssert entries[1] == %*{"date": "2017-01-01", "gpsMinusUtc": 18}
+      doAssert st.stateReport(Frontend(), "{}").body["leapSeconds"] == part
+      let program = st.stateReport(Frontend(), """{"parts":["program"]}""").body
+      doAssert not program.hasKey("leapSeconds"), "a request for program includes the leap table"
+
   let page = Page(offset: 0, limit: 100)
 
   block picksValues:

@@ -209,6 +209,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `survey` | no | The survey's layers and missing datum grids. |  |
 | `headers` | no | The Headers window: its tab, options and what it has on screen. | `limit` |
 | `memory` | no | What is remembered about files, as File memory listed it last, and what the records database holds. | `limit` |
+| `leapSeconds` | no | The Leap seconds window's file, Known complete through date and entries. |  |
 | `spectra` | no | The live Spectrum panel and the FFT windows, with their curves. | `limit` |
 | `displayPresets` | no | The named display presets. |  |
 | `plots` | no | The analysis windows (New plot), with their settings and numbers. | `limit` |
@@ -234,6 +235,11 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 <!-- state-parts:end -->
 
 #### What the parts hold
+
+- `leapSeconds`: The table in Tools > Leap seconds. `path` is the `leapseconds.nif` path shown
+  in the window, or “Not saved: there is no settings folder.” `knownCompleteThrough` is
+  the informational date shown under “Known complete through”. Each entry gives its `date` and
+  `gpsMinusUtc` in seconds, newest first.
 
 - `program`: The program's own folder and working folder (`program`: see "Paths" below; with the theme the settings name, `theme`, "" when it follows the system, the themes there are, `themes`, whether idle drawing is on (`idleDraw`), when the program `started` (ISO-8601 UTC with nine fractional digits, so starts within the same second can be distinguished: a new instance after a restart answers with a later time), and the `versions` of viewSEG, parseSEG, processSEG and Nim, and the build, the `author`, `email` and `copyright` line Help > About shows, and, when `program` is named in `parts`, `shortcuts`, the keyboard and mouse gestures Help lists, each with its `group`, `keys` and `what`; without `parts`, only their number, `shortcutCount`).
 - `fileList.followLatest` is the current Follow the latest file setting in the File menu and
