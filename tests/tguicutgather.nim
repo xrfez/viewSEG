@@ -45,6 +45,9 @@
 ## Not covered: a cut running (the file the cut needs is closed there) and a
 ## correlation that is not possible (the tick is not drawn without a shown file).
 ##
+## Seen to fail: with the index-width assert expecting 2 bytes, the compile
+## stopped (static assertion failed: "ImDrawIdx is not 2 bytes").
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -144,7 +147,9 @@ proc tooltipTextIs(window: ptr ImGuiWindow; text: string): bool =
   expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
   let draw = window.DrawList
   let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
-  # imguin builds Dear ImGui with 32-bit indices.
+  # The binding's ImDrawIdx is cushort. imguin builds Dear ImGui with 32-bit
+  # indices (-DImDrawIdx), so Nim's sizeof(ImDrawIdx) does not see that width.
+  {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
   let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
   let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
@@ -735,7 +740,8 @@ proc main*() =
           calm >= 8
         else: false)
     dimmed("no source folder", NeedSourceFolder, proc (f: FrameInfo) = discard,
-      proc (f: FrameInfo): bool = f.hasMark("cut.runFolder") and not f.hasMark("cut.srcFolder " & many))
+      proc (f: FrameInfo): bool =
+      f.hasMark("cut.runFolder") and not f.hasMark("cut.srcFolder " & many))
     step("Choose folder", proc (f: FrameInfo) = f.click(f.markOf("cut.chooseFolder").centre),
       proc (f: FrameInfo): bool = f.hasMark("cut.srcFolder " & many))
     proc checked(f: FrameInfo): bool =

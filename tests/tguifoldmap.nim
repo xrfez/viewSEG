@@ -75,6 +75,9 @@
 ## With a fixed 350 ms job delay and 100 ms frames, Fold difference failed
 ## because the count finished before the press.
 ##
+## Seen to fail: with zoomBeforeFit added by steps.add, so step() never named
+## it, that step ran under the previous name ("the ruler turns on").
+##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 ## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
 ## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
@@ -106,10 +109,12 @@ type
 
 const Land = "samples/land/land"
 const MarkerReach = 6.0 ## pixels from a source or receiver mark that cover a bin's centre
+const ZoomBeforeFitName = "zoom crops the map before Fit"
 
 var wait = 0 ## frames since the step began
 var since = getMonoTime() ## when the step began
 var pressMiss = "" ## set when a press step misses its release or its effect
+var running = "" ## the name of the step whose `done` is being asked
 
 proc screen(f: FrameInfo; x, y: float64): Vec2 =
   f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(x, y))
@@ -179,11 +184,12 @@ proc pressRelease(f: FrameInfo; live: Rect; p: var Press): bool =
 
 proc zoomBeforeFit(): Step =
   var beforeZoom = 0.0
-  result = Step(name: "zoom crops the map before Fit", act: proc (f: FrameInfo) =
+  result = Step(name: ZoomBeforeFitName, act: proc (f: FrameInfo) =
     beforeZoom = f.mapWindow.mapShown.perPixel
     let at = f.mapWindow.mapPlot.centre
     f.moveMouse(at)
     f.scrollWheel(at, 4), done: proc (f: FrameInfo): bool =
+    doAssert running == ZoomBeforeFitName, "zoomBeforeFit is running as \"" & running & "\""
     let shown = f.mapWindow.mapShown
     shown.perPixel < beforeZoom and not shown.showsAll(f.core.map.limits))
 
@@ -332,7 +338,6 @@ proc main*() =
 
     block firstRun:
       var steps: seq[Step]
-      var running = "" # the name of the step whose `done` is being asked
       proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
         steps.add Step(name: name, act: act, done: proc (f: FrameInfo): bool =
           running = name
@@ -448,7 +453,8 @@ proc main*() =
         let released = f.tapSeen("map.ruler button")
         result = pressDid("the ruler turns on", released, f.mapWindow.rulerOn)
         if result: igGetStyle().HoverFlagsForTooltipMouse = tooltipFlags)
-      steps.add zoomBeforeFit()
+      let zoom = zoomBeforeFit()
+      step(zoom.name, zoom.act, zoom.done)
       var fitPress = Press()
       step("fitted", proc (f: FrameInfo) =
         let live = f.markOf("map.fit")
@@ -812,13 +818,18 @@ proc main*() =
       # a GPU taking only small textures: the layer is counted for its limit, draws blocks no
       # wider than it, and says why the bins are not single
       var steps: seq[Step]
+      proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+        steps.add Step(name: name, act: act, done: proc (f: FrameInfo): bool =
+          running = name
+          done(f))
       steps.add Step(name: "counted for the limit", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool =
         let r = f.mapWindow.foldResult
         result = f.mapWindow.foldStatus == fmReady and not r.isNil and r.maxCells == 4
         if result:
           for l in r.levels: doAssert l.factor == 0 or (l.cols <= 4 and l.rows <= 4))
-      steps.add zoomBeforeFit()
+      let zoom = zoomBeforeFit()
+      step(zoom.name, zoom.act, zoom.done)
       var fitSmall = Press()
       steps.add Step(name: "fitted", act: proc (f: FrameInfo) =
         let p = f.markOf("map.fit")
