@@ -5,7 +5,8 @@
 ## every plot window; the window kinds that have no table of their own draw them from here too.
 
 import std/strutils
-import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state
+import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state,
+    vibjudge
 export optiondocs.ResetLabel
 
 const
@@ -110,7 +111,7 @@ const EnvelopeWords: array[EnvelopeOption, OptionDoc] = [
 func referenceText*(w: AnalysisWindow): string =
   ## What a correlation or envelope window says it draws against: the record's own reference
   ## (already named by its kind) or the project's.
-  if w.params.fileReference: w.reference else: "Project's reference: " & w.reference
+  if w.params.fileReference: w.reference else: ProjectReferencePrefix & w.reference
 
 func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =
   ## The control as drawn for Envelope window `w`, with its value, availability and command.
@@ -257,7 +258,8 @@ func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption)
     result.available = true
     case option
     of cwReference:
-      result.value = if w.reference.len > 0: w.referenceText else: "Project's reference: none"
+      result.value = if w.reference.len > 0: w.referenceText
+                     else: ProjectReferencePrefix & "none"
       if w.showsReferenceProblem: (result.available, result.whyNot) = (false, w.result.problem)
       result.refused = "Choose the project's reference with `select reference`; this row " &
         "only reads it"

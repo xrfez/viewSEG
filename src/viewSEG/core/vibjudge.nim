@@ -370,6 +370,9 @@ const
   FileRowPrefix* = "ground force to the recorded reference (not judged): "
     ## the limits table's label of a row of the ground force against the file's own reference
     ## trace, shown beside the judged one against the plan
+  ProjectReferencePrefix* = "Project's reference: "
+    ## the label before a project's chosen reference, used by the settings, the plot rows,
+    ## the reader, the plot flow and the folder wording, including the "none" fallback
 
 func refWords*(aux: bool): string =
   ## The name of the reference a record holds: "the aux reference" on a seismic record's

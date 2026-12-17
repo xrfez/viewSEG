@@ -5,7 +5,7 @@ import std/[math, strutils, tables]
 import imguin/cimgui
 from ../../core/plotdocs import PhaseLabel, ResetLabel, ResetTip
 from ../../core/spectrumdocs import FreezeTip
-import ../../core/[plotoptions, state, units, vibprofile]
+import ../../core/[plotoptions, state, units, vibjudge, vibprofile]
 import ../../view/analysisview
 import ../../view/theme
 import ../../view/vibfolderwords
@@ -141,7 +141,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     let found = st.references.findId(st.chosenReference)
     if found >= 0 and not st.references.entries[found].missing:
       projectName = st.references.entries[found].name
-  let projectLabel = "Project's reference: " & projectName
+  let projectLabel = ProjectReferencePrefix & projectName
   let ownNoun = st.vibRefNoun(w) # "recorded reference" or "aux reference"
   let projectOn = projectName.len > 0 and p.projectReference
   let refCombo = if projectName.len > 0:

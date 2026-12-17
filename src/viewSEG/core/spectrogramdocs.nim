@@ -49,8 +49,7 @@ func windowRow(w: AnalysisWindow; option: SpectrogramOption): OptionDoc =
   of sgoReset:
     result.refused = resetRow("", avSpectrogram).refused
   of sgoFreeze:
-    result.value = if w.frozen: "on" else: "off"
-    args = "plotFrozen (true or false)"
+    return freezeRow("spectrogram." & $w.id, w)
   if option != sgoReset:
     result.change = w.plotChange(args)
 

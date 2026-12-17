@@ -351,7 +351,7 @@ func configLines*(c: VibQcConfig): seq[string] =
     of rfLoading: "being read"
     of rfMissing: named & " is not in the archive"
   var head = (if c.referenceState in {rfNone, rfRecorded}: "Measured against "
-    else: "Project's reference: ") & against & "."
+    else: ProjectReferencePrefix) & against & "."
   if c.profile.fromFile.len > 0:
     head.add " Configured from " & c.profile.fromFile & "."
   result = @[head]

@@ -765,6 +765,8 @@ const
   NeedsRelationFile* = "Needs a relation file in the project: it says which traces each " &
     "shot's template holds."
     ## why the template button cannot be used
+  NoVelocityWarning* = "Give a velocity: until then the model fitted to the record is shown."
+    ## the warning, and the two-layer row's reason, when a given model has no velocity yet
 
 func templateTip*(v: TemplateView; on: bool): string =
   ## The tooltip of the "Only traces in the template" button.
@@ -1105,8 +1107,7 @@ proc addBreaks(rows: var seq[OptionDoc]; state: AppState; p: Panel; panel: int) 
       rows.add(soV1, $model.v1, label = velocityLabel(soV1, velocity))
       rows.add(soIntercept, $model.interceptMs)
       rows.add(soTwoLayers, onOff(model.segments == 2),
-        if model.v1 <= 0: "Give a velocity: until then the model fitted to the record is shown."
-        else: "")
+        if model.v1 <= 0: NoVelocityWarning else: "")
       if model.segments == 2:
         rows.add(soV2, $model.v2, label = velocityLabel(soV2, velocity))
         rows.add(soCrossover, $model.crossover)

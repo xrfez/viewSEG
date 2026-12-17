@@ -18,6 +18,12 @@
 ## Reopen, seen to fail with the original literal label and tip for Check every trace header.
 ## Removing either the option row's disabled reason or the shared standard check failed
 ## "demultiplexed folder availability for SEG-Y".
+##
+## A restored noun cut failed "cuts a noun out of drawn words": `[4..^1]` and `[4 .. ^1]`
+## both said `[4..^1]`; `.substr` said `refWords cut`; `strip(refWords(...))` said
+## `strip of prefix`. Restoring "First-break overlay" failed "restores a menu literal".
+## Copying the velocity warning, the project-reference prefix, the survey width or
+## Spectrogram's Freeze row each failed its own source check.
 
 ## Files rows: with `hasFileRows` judging `entries.len`, "only hidden signature files are
 ## listed" failed. With the old seismic/signature-only check, "an SPS-only folder has a
@@ -58,6 +64,7 @@ import std/[assertions, importutils, json, options, os, sequtils, sets, strutils
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
   plotdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
   underlaystate, underlays, windowbook]
+from viewSEG/core/vibjudge import ProjectReferencePrefix
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
@@ -73,6 +80,50 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   for r in rows:
     if r.id == id: return r
   doAssert false, "no row " & id
+
+proc packed(s: string): string =
+  ## `s` with spaces and line breaks taken out, so a cut reads the same in either spacing.
+  result = newStringOfCap(s.len)
+  for c in s:
+    if c notin {' ', '\t', '\n', '\r'}: result.add c
+
+proc callPast(flat: string; openParen: int): int =
+  ## The index just after the `)` that matches `flat[openParen]`, or -1.
+  var depth = 0
+  for i in openParen ..< flat.len:
+    case flat[i]
+    of '(': inc depth
+    of ')':
+      dec depth
+      if depth == 0: return i + 1
+    else: discard
+  -1
+
+proc cutsReferenceWords(text: string): string =
+  ## A cut of reference words, or "" when the source takes them whole. A slice, a
+  ## `substr` or a `strip` after `refWords` or `vibRefWords` fails in any spacing, as
+  ## does the article cut `[4..^1]`.
+  let flat = packed(text)
+  if "[4..^1]" in flat: return "[4..^1]"
+  for name in ["refWords(", "vibRefWords("]:
+    var at = 0
+    while at < flat.len:
+      at = flat.find(name, at)
+      if at < 0: break
+      if at > 0 and flat[at - 1] in {'a'..'z', 'A'..'Z', '0'..'9', '_'}:
+        at += name.len
+        continue
+      let past = callPast(flat, at + name.len - 1)
+      if past < 0 or past >= flat.len:
+        at += name.len
+        continue
+      let rest = flat[past .. ^1]
+      if rest.startsWith("[") or rest.startsWith(".substr") or rest.startsWith(".strip"):
+        return name[0 ..< ^1] & " cut"
+      at = past
+  if "substr(refWords(" in flat or "substr(vibRefWords(" in flat: return "substr"
+  if "strip(refWords(" in flat or "strip(vibRefWords(" in flat: return "strip of prefix"
+  ""
 
 proc main*() =
   block mapRowsInDrawOrder:
@@ -547,6 +598,10 @@ proc main*() =
       "the vibrator wheel must draw Reset's shared label"
     doAssert colourMapWords() == "\"grey\", \"red-white-blue\", \"viridis\" or \"red-black\""
     doAssert "\"grey\", \"red-white-blue\"" notin sgDocs, "the colour maps come from the enum"
+    doAssert "return freezeRow(\"spectrogram.\" & $w.id, w)" in sgDocs,
+      "Spectrogram's Freeze row must be freezeRow"
+    doAssert "if w.frozen:" notin sgDocs and "plotFrozen (true or false)" notin sgDocs,
+      "Spectrogram must not rebuild the Freeze value or command"
 
   block envelopeDrawsOptionWords:
     const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
@@ -727,7 +782,9 @@ proc main*() =
     # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with
     # the component colour tip lower-casing the explanation and dropping its last character, the
     # tip lost its full stop and "the component colour tip is the row's words" failed; with
-    # a reference noun cut `[4 .. ^1]` from its words, the source check named the file.
+    # a reference noun cut `[4..^1]` or `[4 .. ^1]`, or a substr or strip of those words,
+    # the source check named the file; with a menu literal written back, the consumer check
+    # named that file.
     doAssert reopenIntervalText(1000.05) == "1000.05"
     doAssert reopenIntervalText(2000.0) == "2000"
     doAssert reopenIntervalText(0.5) == "0.5"
@@ -739,14 +796,59 @@ proc main*() =
     doAssert seismicWords(soShiftClear).explain == "Take the time shift away"
     doAssert correlateTip(true, false, "") == CorrelateWords
     doAssert templateTip(TemplateView(available: false), false) == NeedsRelationFile
+    doAssert ProjectReferencePrefix == "Project's reference: "
+    doAssert NoVelocityWarning ==
+      "Give a velocity: until then the model fitted to the record is shown."
+    doAssert lengthLabel(dlSurvey, $suUsFeet & ", " & suUsFeet.abbreviation) ==
+      mapWords(moLenSurvey).label & " (US survey feet, ftUS)"
+    for sample in ["refWords(a.aux)[4..^1]", "refWords(a.aux)[4 .. ^1]",
+        "vibRefWords(w)[4..^1]", "refWords(a.aux).substr(4)", "substr(refWords(a.aux), 4)",
+        "refWords(a.aux).strip(chars = {'t', 'h', 'e', ' '})",
+        "strip(refWords(a.aux), true, false, {'t', 'h', 'e', ' '})"]:
+      doAssert cutsReferenceWords(sample).len > 0, "a restored cut passed: " & sample
+    doAssert cutsReferenceWords("refNoun(a.aux)").len == 0
+    doAssert cutsReferenceWords("refWords(a.aux)").len == 0
     let root = currentSourcePath.parentDir.parentDir / "src" / "viewSEG"
     for file in ["core/analysisreader.nim", "core/flows/plots.nim", "ui/imgui/vibsettings.nim",
         "core/seismicdocs.nim", "core/reopendocs.nim", "core/plotdocs.nim"]:
       let text = readFile(root / file)
-      doAssert "[4 .. ^1]" notin text, file & " cuts a noun out of drawn words"
+      let cut = cutsReferenceWords(text)
+      doAssert cut.len == 0, file & " cuts a noun out of drawn words: " & cut
       doAssert "explain[0]" notin text and "explain.high" notin text,
         file & " cuts an explanation"
+    doAssert "refNoun(" in readFile(root / "core/analysisreader.nim")
+    let plotsSrc = readFile(root / "core/flows/plots.nim")
+    doAssert "vibRefNoun(" in plotsSrc
+    doAssert "proc vibRefNoun*(state: AppState; w: AnalysisWindow): string\n  ##" in plotsSrc,
+      "vibRefNoun's explanation must sit on its forward declaration"
+    doAssert "proc vibRefWords*(state: AppState; w: AnalysisWindow): string\n" notin plotsSrc,
+      "the unused vibRefWords forward must stay removed"
+    doAssert "vibRefNoun(" in readFile(root / "ui/imgui/vibsettings.nim")
+    doAssert "vibRefNoun(" in readFile(root / "core/plotdocs.nim")
     doAssert ".replace(\".0\"" notin readFile(root / "core/reopendocs.nim")
+    let menus = readFile(root / "ui/imgui/menus.nim")
+    let traceMenus = readFile(root / "ui/imgui/tracemenus.nim")
+    let mapStrip = readFile(root / "ui/imgui/mapstrip.nim")
+    for (file, text, old) in [("menus.nim", menus, "\"First-break overlay\""),
+        ("menus.nim", menus, "\"Only traces in the template\""),
+        ("menus.nim", menus,
+          "Needs a relation file in the project: it says which traces each shot's "),
+        ("tracemenus.nim", traceMenus, "\"Take the time shift away\""),
+        ("tracemenus.nim", traceMenus, "\"Correlate with the selected reference\""),
+        ("mapstrip.nim", mapStrip, "In US survey feet (ftUS: 1200/3937 m)"),
+        ("mapstrip.nim", mapStrip, "As the survey gives them (US survey feet, ftUS)"),
+        ("mapstrip.nim", mapStrip, "In a strip along the map's bottom"),
+        ("mapstrip.nim", mapStrip, " (US survey feet, ftUS)")]:
+      doAssert old notin text, file & " restores a menu literal: " & old
+    doAssert "lengthLabel(dlSurvey, $suUsFeet & \", \" & suUsFeet.abbreviation)" in mapStrip
+    let breakDraw = readFile(root / "ui/imgui/breakdraw.nim")
+    doAssert "Give a velocity:" notin breakDraw, "breakdraw copies the velocity warning"
+    doAssert readFile(root / "core/seismicdocs.nim").count(NoVelocityWarning) == 1
+    for file in ["ui/imgui/vibsettings.nim", "core/plotdocs.nim", "core/analysisreader.nim",
+        "core/flows/plots.nim", "view/vibfolderwords.nim"]:
+      doAssert "Project's reference: " notin readFile(root / file),
+        file & " copies the project-reference prefix"
+    doAssert readFile(root / "core/vibjudge.nim").count(ProjectReferencePrefix) == 1
 
   echo "toptiondocs: ok"
 

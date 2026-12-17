@@ -230,7 +230,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
       igTextUnformatted(seismicWords(soCrossover).label.cstring, nil)
     if m.v1 <= 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-      igTextWrapped("Give a velocity: until then the model fitted to the record is shown.")
+      igTextWrapped(NoVelocityWarning.cstring)
       igPopStyleColor(1)
   let fit = b.fitAsModel
   let refused = b.fitRefusal(unit)

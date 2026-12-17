@@ -574,7 +574,8 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
     p.drawLayers(st, layers, marks, hits, t, folds, unders, result.output)
     igEndPopup()
   placePopover(under[1], widest([mapWords(moLenUsFeet).label,
-    mapWords(moLenSurvey).label & " (US survey feet, ftUS)", mapWords(moInfoStrip).label]))
+    lengthLabel(dlSurvey, $suUsFeet & ", " & suUsFeet.abbreviation),
+    mapWords(moInfoStrip).label]))
   if igBeginPopup(moreId, 0):
     igSeparatorText("Underlays")
     let add = mapWords(moAddUnderlay)

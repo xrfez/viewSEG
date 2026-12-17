@@ -804,8 +804,9 @@ const
   NoFileReference* = "This record has no trace with trace identification code 21 " &
     "(the vibrator reference)." ## The message when the record has no trace 21.
 
-proc vibRefWords*(state: AppState; w: AnalysisWindow): string
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
+  ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
+  ## that brings its own: "Use this record's aux reference".
 
 func fileReferenceName*(noun: string): string =
   ## What a window calls the record's own reference when it is drawn: "This record's recorded
@@ -1118,8 +1119,6 @@ proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
   refWords(state.holdsAuxReference(w))
 
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
-  ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
-  ## that brings its own: "Use this record's aux reference".
   refNoun(state.holdsAuxReference(w))
 
 proc askPlot*(state: var AppState; w: int): bool =
@@ -1178,7 +1177,7 @@ proc askPlot*(state: var AppState; w: int): bool =
   elif pw.view == avVibrator and state.chosenRef.len > 0 and
       state.refsLoaded and state.refs.findId(state.chosenRef) >= 0 and
       state.refs.entries[state.refs.findId(state.chosenRef)].isPilot:
-    a.extraNote = "Project's reference: " &
+    a.extraNote = ProjectReferencePrefix &
       state.refs.entries[state.refs.findId(state.chosenRef)].name &
       " is a trace of each record, so " & refWords(a.aux) & " is used."
   elif pw.view == avVibrator and state.chosenRef.len > 0:

@@ -624,7 +624,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
                 answer = correlationOf(signals, got.samples, got.name, dtMs, a.params, stop)
                 (answer.leftOut, answer.atOtherInterval) = n
                 let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len, whoRefers(a)) else: ""
-                let named = (if a.params.fileReference: "" else: "Project's reference: ") &
+                let named = (if a.params.fileReference: "" else: ProjectReferencePrefix) &
                   got.name & ". "
                 if rule.len > 0 and answer.problem.len == 0:
                   answer.note = named & rule & ". It is " & StartsTogether &
