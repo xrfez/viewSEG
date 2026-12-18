@@ -35,8 +35,8 @@
 ## gathers, which cannot use that command.
 ## Comparing only map names, paths and target summaries missed a field offset
 ## edited in place while a SEG-Y file was open.
-## Said after a changed load, the summary came again on the next quiet reload (the reminder
-## inside the signature).
+## Said after a changed load, the summary came again on the next quiet reload; the mixed
+## wording lost its branch unseen; a blank-and-comment save read as a changed map.
 ## Suppressing a repeated message signature hid a second edit on a quiet reload.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
@@ -240,6 +240,44 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 8)
       doAssert not st.lines[quietFrom .. ^1].anyIt(Reminder in it),
         "a reload that changed no map said the layout reminder"
+
+      # a gather and a SEG-Y file open together: the reopen suggestion names a file from disk
+      dir.put "last.nif", map("last", "interval")
+      st.reload()
+      doAssert st.settle(st.vendorGen == 9 and st.vendorLoad.maps.len == 1)
+      let side = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: side, path: sgy)
+      doAssert st.settle(st.sessions.len == 2 and st.sessions.anyIt(it.gathered) and
+        st.sessions.anyIt(not it.gathered)), "a gather and a file were not open together"
+      writeFile(mapFile, map("last", "interval", intervalOffset = Intervals + 2))
+      let beforeMixed = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 10)
+      doAssert st.lines[beforeMixed .. ^1].anyIt(Reminder in it and
+        "; a file opened from disk can be reopened (File > Reopen with options...)." in it),
+        "a gather and a file open together lost the mixed reopen wording"
+
+      # a save that changes only blanks and a comment is no changed map
+      writeFile(mapFile, "; a note\n\n" & map("last", "interval", intervalOffset = Intervals + 2) &
+        "\n\n")
+      let beforeBlank = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 11)
+      doAssert not st.lines[beforeBlank .. ^1].anyIt(Reminder in it),
+        "a whitespace and comment only save said the layout reminder"
+
+    block mapOrderIsNoChange:
+      let a = fx.dir / "orderA"
+      let b = fx.dir / "orderB"
+      a.put "a.nif", map("orderA", "interval")
+      b.put "b.nif", map("orderB", "interval")
+      let ab = loadVendorFolders(@[VendorFolder(dir: a, origin: voProject),
+        VendorFolder(dir: b, origin: voProgram)])
+      let ba = loadVendorFolders(@[VendorFolder(dir: b, origin: voProgram),
+        VendorFolder(dir: a, origin: voProject)])
+      doAssert ab.maps.len == 2 and ba.maps.len == 2
+      doAssert sameMaps(ab.maps, ba.maps), "folder order was read as a changed map"
+      doAssert not sameMaps(ab.maps, ab.maps[0 .. 0]), "a missing map was read as no change"
 
     block aProjectsMapsComeFirst:
       var st = initAppState()
