@@ -30,7 +30,10 @@ import fielddocs, openchoice, tracetable, traceids, vendormaps
 export FileSummary, ChannelSetSummary, JoinGroup, openchoice, vendormaps
 
 const
-  MaxSideBySide* = 64        ## At most this many value columns fit beside each header field.
+  MaxSideBySide* = 64
+    ## Maximum value columns beside each field. Dear ImGui takes fewer than 512 columns
+    ## and a SEG-D record may have 65 535 channel sets a scan type.
+    ## More come a page at a time (`pageOf`).
   MaxRawBytes* = 1024 * 1024 ## the bytes of a block without named fields kept to show, at most
 
 type

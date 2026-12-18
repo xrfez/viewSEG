@@ -117,7 +117,7 @@ func headersLabel*(o: HeadersOption): string =
   of hoFieldFilter: "Filter fields"
   of hoFieldDefaults: "Defaults"
   of hoGraph: "Graph"
-  of hoFindField: FindLabel & " field"
+  of hoFindField: FindLabel
   of hoFindValue: findValueText()
   of hoFindValueClear: "Clear"
   of hoSort: "Sort"

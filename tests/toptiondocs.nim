@@ -1,3 +1,5 @@
+## With the Headers combo label left as "Find field", the Find label assertion fails.
+##
 ## The map's options described for the window and for the agent: every filter
 ## and every layer listed has a doc with an id, a label and an explanation; ids
 ## are unique; a filter's value says on or off as the settings do; a layer's
@@ -125,6 +127,8 @@ proc main*() =
     defer: st.shutdown()
     let rows = st.headersDocs
     doAssert rows.len == ord(high(HeadersOption)) + 1 and st.headersDocs(overview = true).len == 7
+    doAssert rows[ord(hoFindField)].label == FindLabel,
+      "the Headers Find field row differs from the window label"
     doAssert rows[ord(hoScope)].label == "Rows", "the table scope uses the window's Rows label"
     doAssert rows[ord(hoFindValue)].label == findValueText(),
       "the Find value row uses the window's hint"
