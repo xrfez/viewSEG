@@ -12,7 +12,8 @@ import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjob
 import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, shotimport, shottable,
   surveycount, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
-from ../reads/project import livePresets, liveProcessing, writingWork
+from ../reads/survey import addFolderRefusal, vendorFolders
+from ../reads/project import lastFolderAfterRemove, livePresets, liveProcessing, writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
 from ../diskio import replace, statCopies
 from ../mapstate import MapLayerKey
@@ -22,6 +23,8 @@ from ../projectnif import projectDocumentChecked
 from ../settingsnif import settingsDocument
 from ../filesystem import FileLock
 from ../references import ReferenceIndex, referencesFolder
+from ../referencejobs import listWork
+from ../vendorjobs import vendorWork
 from ../shotfollowtarget import dropAll
 from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
@@ -29,17 +32,19 @@ from ../windowbook import WindowBook
 import base
 from geometry import dropUnderlays, queueOpenMoves
 from plots import resample
-from records as flowRecords import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory
-from survey as flowSurvey import adoptMapFile, resetDerived
+from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory
+from survey as flowSurvey import adoptMapFile, lookAgain, projectChanged, resetDerived
 
 privateAccess(AppState)
 privateAccess(ProjectState)
+privateAccess(VendorState)
 privateAccess(SaveTrack)
 privateAccess(ShotLogWork)
 privateAccess(Pending)
 privateAccess(Overlay)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
+proc loadReferences*(state: var AppState; folder: string)
 
 proc openFailed*(state: var AppState; sentence: string; tryDefault: bool; refused = false) =
   ## Logs `sentence` as why a project was not opened. While none is open and a
@@ -390,9 +395,9 @@ proc cancelShotStores(state: var AppState) =
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
 
-proc clearSession(state: var AppState) =
-  # Every open file closed, the survey files taken off the map, an import
-  # under way cancelled: a project begins, or ends, with nothing of before.
+proc clearSession*(state: var AppState) =
+  ## Closes every open file, takes the survey files off the map and cancels an import under
+  ## way: a project begins, or ends, with nothing of before.
   state.dropShotLogs()
   if state.survey.joining.job != NoJob: discard state.jobs.cancel(state.survey.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)
@@ -459,13 +464,12 @@ proc dropHeld*(state: var AppState; follow = true) =
       if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
   if moves: state.queueOpenMoves()
 
-proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins;
-    loadReferences: proc (state: var AppState; folder: string) {.nimcall.};
-    switchRecords = true) =
+proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecords = true) =
   ## Saves the open project, clears its session and hands over pending edits before
-  ## releasing its lock. Restores the default window book and reloads the user archive
-  ## through `loadReferences`. Adopts the user records store when `switchRecords` is true.
-  ## The records hand-over and store adoption call `dropOldJoins` when needed.
+  ## releasing its lock. Restores the default window book and reloads the user archive.
+  ## Adopts the user records store when `switchRecords` is true. The records hand-over and
+  ## store adoption call `dropOldJoins` when needed. With no project open it does nothing;
+  ## a pending profile change note is dropped.
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
@@ -513,3 +517,83 @@ proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins;
   state.folderCopySize = ""
   state.localAt = ""
   if switchRecords: state.adoptRecords(dropOldJoins)
+
+proc loadReferences*(state: var AppState; folder: string) =
+  ## Reads the archive in `folder`, off this thread.
+  if folder.len == 0: return
+  discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
+    listWork(folder, state.inbox.poster))
+
+proc reloadVendorMaps*(state: var AppState; loud = false; prepare = "") =
+  ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
+  ## Repeated results are quiet unless requested (`loud`).
+  state.vendor.loud = loud
+  inc state.vendor.asked
+  state.vendor.job = state.jobs.submit(JobSpec(title: "Read the vendor header maps",
+    lane: jlPeeks), vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
+
+proc projectFolder*(state: var AppState; cmd: Command) =
+  ## `ckProjectFolder`: a data folder added, removed or re-pointed.
+  template p: untyped = state.project
+  if p.dir.len == 0:
+    state.ignore(cmd, "no project is open")
+    return
+  if state.refuseBelowKeep(cmd): return
+  let path = if cmd.folderPath.len > 0: canonical(cmd.folderPath) else: ""
+  case cmd.folderAction
+  of faAdd:
+    let why = state.addFolderRefusal(path)
+    if why.len > 0:
+      state.ignore(cmd, why)
+      return
+    p.doc.data.add placeOf(p.dir, path)
+    state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
+      " now.")
+  of faRemove:
+    let at = p.doc.findDataFolder(p.folders, cmd.folderPath, path)
+    if at < 0:
+      state.ignore(cmd, (if path.len == 0: "no folder was named" else:
+        path & " is not a data folder of the project"))
+      return
+    let was = p.doc.dataFolderPlace(p.folders, at)
+    p.doc.data.delete(at)
+    if at < p.folders.len: p.folders.delete(at)
+    p.doc.lastFolder = lastFolderAfterRemove(p.doc.lastFolder, at)
+    state.log.add(sevInfo, "project", was & " is no longer a data folder of the project " &
+      p.doc.name & " (nothing in it was changed).")
+  of faLocate:
+    let at = p.doc.locateFolder(cmd.folderWas)
+    if at < 0 or path.len == 0:
+      state.ignore(cmd, "the project has no data folder " & cmd.folderWas)
+      return
+    if p.dir.isInside(path) or path.isInside(p.dir):
+      state.ignore(cmd, "a project's data folder cannot hold the project, nor be inside it")
+      return
+    let moved = p.doc.relocateDataFolder(p.folders, at, p.dir, path)
+    state.log.add(sevInfo, "project", p.doc.data[at].displayName & " is at " & path & " now" &
+      (if moved > 0: "; " & $moved & " more data " & (if moved == 1: "folder that was" else:
+        "folders that were") & " beside it " & (if moved == 1: "is" else: "are") &
+        " looked for beside it there" else: "") & ".")
+  state.projectChanged()
+  state.lookAgain()
+
+proc relaunchOnProjectChange*(state: var AppState; on: bool) =
+  ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
+  ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
+  ## here. Open checks the folder on a job before asking. Off, the project changes here.
+  state.relaunch.turn(on)
+
+proc replyBeforeOpen*(state: var AppState; job: JobId) =
+  ## Makes this Open inspection await its socket reply before requesting a restart.
+  state.relaunch.replyBeforeOpen(job)
+
+proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) =
+  ## Completes the checked Open after the server accepts or drops its reply.
+  state.relaunch.finishOpenReply(job, answered, state.log)
+
+proc cancelOpenCheck*(state: var AppState) =
+  ## Cancels the socket Open still waiting for its project check in `commandAnswer`.
+  let job = state.project.job
+  discard state.jobs.cancel(job)
+  state.project.job = NoJob
+  state.finishOpenReply(job, false)

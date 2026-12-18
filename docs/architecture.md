@@ -243,15 +243,19 @@ It opens or makes a project (`openProject`, `newProject`), opens or makes the de
 opens (`openStartupProject`). It sets the folder the default lives in (`keepDefaultProjectIn`)
 and says whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `core/state` imports
 it as `flowProject` and passes on only `askBeforeLeaving`, `keepDefaultProjectIn`,
-`openStartupProject`, `takeWindows`, `SaveRetry` and `refreshFolderCopy`, which a window already
-named. The saves hand the settings, the window layout and the project's document to the disk
+`openStartupProject`, `takeWindows`, `SaveRetry`, `refreshFolderCopy`, `relaunchOnProjectChange`,
+`replyBeforeOpen`, `finishOpenReply` and `cancelOpenCheck`, which a window or the remote control
+already named. The saves hand the settings, the window layout and the project's document to the disk
 thread (`saveSettings`, `saveArrangement`, `saveProject`) and take the outcome of each
 (`takeSaved`, retried after `SaveRetry`); the folder copy offer (`askFolderCopy`,
 `takeFolderCopy`) and the window book taken at a start or an open (`takeWindows`) are there too.
 `leaveProject` cancels shot-log writes, queues the saves, clears the session, hands over
 pending edits and queues the lock release. It then restores the user state and adopts the
-user records store when requested. `core/state` supplies the join cleanup and reference
-archive reload that the leave uses.
+user records store when requested; it reloads the reference archive itself (`loadReferences`).
+`core/state` supplies only the join cleanup (`dropOldJoins`) that the leave hands on. The flow
+also reads the vendor header maps (`reloadVendorMaps`), takes a data folder added, removed or
+moved (`projectFolder`), and holds the relaunch switch and the reply to a checked Open
+(`relaunchOnProjectChange`, `replyBeforeOpen`, `finishOpenReply`, `cancelOpenCheck`).
 While no project is open and one is being opened, `apply` waits for every command.
 A window command waits and runs once that
 open is answered; an agent is answered "the project is opening" and is not queued. A
@@ -284,6 +288,8 @@ records database, mirrors source edits into receiver gathers, and schedules time
 a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
 files after disk changes or a change of options. It calls `survey` to load survey files,
 read positions, check records and restore a join when a replacement has the same trace count.
+It lists files in the file list (`startListing`: a pending drop check is cancelled, the folder's
+watch stops until the scan, which runs as a job, is done).
 `core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
 `partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 

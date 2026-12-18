@@ -129,7 +129,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
-  traceorder, treatas, underlays, underlaystate, vendorfieldlist, vendorjobs,
+  traceorder, treatas, underlays, underlaystate, vendorfieldlist,
   vendormaps, vibprofile, viewport, watch, windowbook, zoom
 import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
@@ -335,14 +335,14 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Passed on are askBeforeLeaving, keepDefaultProjectIn and openStartupProject: a window,
 # remote or view already named them. No other name of this flow is passed on.
 import flows/project as flowProject
-from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, dropHeld,
-  dropShotLogs, forgetSaves, leaveProject, saveArrangement, saveProject, saveSettings,
-  stopShotTraces, takeFolderCopy, takeSaved
-# Opening an existing project from no project clears the session without a leave.
-from flows/project {.all.} import clearSession
+from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, clearSession,
+  dropHeld, dropShotLogs, forgetSaves, leaveProject, loadReferences, projectFolder,
+  reloadVendorMaps, saveArrangement, saveProject, saveSettings, stopShotTraces, takeFolderCopy,
+  takeSaved
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
   flowProject.openStartupProject, flowProject.takeWindows, flowProject.SaveRetry,
-  flowProject.refreshFolderCopy
+  flowProject.refreshFolderCopy, flowProject.relaunchOnProjectChange, flowProject.replyBeforeOpen,
+  flowProject.finishOpenReply, flowProject.cancelOpenCheck
 # The FFT windows, the analysis windows and a panel's view asked again, by an alias: `plots`
 # is also one of the names it passes on. Passed on are the names this module exported before,
 # except `MaxPlotTraces` and `MaxVibratorTraces`: the panel and file lookups, the analysis
@@ -620,8 +620,6 @@ proc agreePatchedMap(state: var AppState; patch: MapPatch) =
         if state.map.scaleOf(key) != entry.scaleOf: state.map.setScale(key, entry.scaleOf)
 
 # ----------------------------------------------------------- file memory --
-
-proc loadReferences(state: var AppState; folder: string)
 
 proc rememberFilesIn*(state: var AppState; dir: string) =
   ## From now on, remembers the trace edits of the files opened (the user's
@@ -2667,9 +2665,6 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 # file opened matched to it, the presets, the filters and the windows' own
 # arrangement. Its jobs are `core/projectjobs`.
 
-proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin)
-
 const
   ShotLogNotStored* = "The shot log is shown for this run only and not kept: no project " &
     "is open."
@@ -3019,14 +3014,6 @@ proc answerDbFind*(state: var AppState; yes: bool) =
   if state.dbFind.answer(yes, state.jobs, state.inbox.poster, state.log, state.recordsHome):
     state.takeChosenRecords()
 
-proc reloadVendorMaps(state: var AppState; loud = false; prepare = "") =
-  ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
-  ## Repeated results are quiet unless requested (`loud`).
-  state.vendor.loud = loud
-  inc state.vendor.asked
-  state.vendor.job = state.jobs.submit(JobSpec(title: "Read the vendor header maps",
-    lane: jlPeeks), vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
-
 proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]; prepare = "") =
   ## Loads the folders besides the project's in preference order on a worker.
   ## If named, `prepare` is the program's folder to prepare before loading.
@@ -3160,7 +3147,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   for j, s in state.sessions:
     if not s.derived:
       wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
-  if wasIn: state.leaveProject(dropOldJoins, loadReferences, switchRecords = false)
+  if wasIn: state.leaveProject(dropOldJoins, switchRecords = false)
   elif not news.created:
     state.saveProject()
     state.clearSession()
@@ -3396,51 +3383,6 @@ proc noteScales(state: var AppState) =
     $noVolts & " lack a descale in the file, " & $noSensor & " lack a sensor for their " &
     "component" & (if other > 0: ", " & $other & " are left as recorded" else: "") &
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
-
-proc projectFolder(state: var AppState; cmd: Command) =
-  ## `ckProjectFolder`: a data folder added, removed or re-pointed.
-  template p: untyped = state.project
-  if p.dir.len == 0:
-    state.ignore(cmd, "no project is open")
-    return
-  if state.refuseBelowKeep(cmd): return
-  let path = if cmd.folderPath.len > 0: canonical(cmd.folderPath) else: ""
-  case cmd.folderAction
-  of faAdd:
-    let why = state.addFolderRefusal(path)
-    if why.len > 0:
-      state.ignore(cmd, why)
-      return
-    p.doc.data.add placeOf(p.dir, path)
-    state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
-      " now.")
-  of faRemove:
-    let at = p.doc.findDataFolder(p.folders, cmd.folderPath, path)
-    if at < 0:
-      state.ignore(cmd, (if path.len == 0: "no folder was named" else:
-        path & " is not a data folder of the project"))
-      return
-    let was = p.doc.dataFolderPlace(p.folders, at)
-    p.doc.data.delete(at)
-    if at < p.folders.len: p.folders.delete(at)
-    p.doc.lastFolder = lastFolderAfterRemove(p.doc.lastFolder, at)
-    state.log.add(sevInfo, "project", was & " is no longer a data folder of the project " &
-      p.doc.name & " (nothing in it was changed).")
-  of faLocate:
-    let at = p.doc.locateFolder(cmd.folderWas)
-    if at < 0 or path.len == 0:
-      state.ignore(cmd, "the project has no data folder " & cmd.folderWas)
-      return
-    if p.dir.isInside(path) or path.isInside(p.dir):
-      state.ignore(cmd, "a project's data folder cannot hold the project, nor be inside it")
-      return
-    let moved = p.doc.relocateDataFolder(p.folders, at, p.dir, path)
-    state.log.add(sevInfo, "project", p.doc.data[at].displayName & " is at " & path & " now" &
-      (if moved > 0: "; " & $moved & " more data " & (if moved == 1: "folder that was" else:
-        "folders that were") & " beside it " & (if moved == 1: "is" else: "are") &
-        " looked for beside it there" else: "") & ".")
-  state.projectChanged()
-  state.lookAgain()
 
 proc showHeldBack(state: var AppState; path: string) =
   ## Panels that could not show `path` while a job had it to itself (the close
@@ -3851,32 +3793,6 @@ proc onFinished(state: var AppState; job: JobInfo) =
       state.log.add(sevInfo, "jobs", job.spec.title & " is done.")
       state.notify(sevInfo, job.spec.title & " is done.")
   of jsQueued, jsRunning: discard
-
-proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin) =
-  ## Lists the files `paths` (canonical) name in the file list, in place of
-  ## what it listed, as `by` asked: a scan on the background lane
-  ## (`scanWork`). The file chosen stays chosen. A pending drop check is superseded.
-  state.browseDrop.cancel(state.jobs)
-  if state.files.job != NoJob:
-    discard state.jobs.cancel(state.files.job)
-    state.oldScans.add state.files.job # it ends quietly
-  if state.kindJob != NoJob:
-    discard state.jobs.cancel(state.kindJob)
-    state.oldScans.add state.kindJob
-    state.kindJob = NoJob
-  state.watch.unwatch() # until the scan is done
-  state.listedBy = by
-  if folder != state.files.folder:
-    state.sigChoices = [SignatureChoice(), SignatureChoice()] # (for this listing only)
-    state.pairAnswers.clear()
-  let gen = state.files.gen + 1
-  let recursive = state.includesSubfolders
-  let jobTitle = "List the files in " & (if folder.len > 0: folder.extractFilename else: title)
-  state.files = FileList(title: title, folder: folder, asked: paths, scanning: true, gen: gen,
-    recursive: recursive, chosen: state.files.chosen, revision: state.files.revision + 1)
-  state.files.job = state.jobs.submit(JobSpec(title: jobTitle, lane: jlBackground),
-    scanWork(gen, paths, state.inbox.poster, recursive))
 
 proc openPair(state: var AppState; cmd: Command) =
   ## `ckOpenPair`: shows the other file of a signature file's sweep in the panel, in place of
@@ -4511,27 +4427,6 @@ proc answerLeave*(state: var AppState; goOn: bool) =
   ## without it nothing changes.
   let held = state.leaveAsk.answer(goOn)
   if held.isSome: state.apply(held.get)
-
-proc relaunchOnProjectChange*(state: var AppState; on: bool) =
-  ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
-  ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
-  ## here. Open checks the folder on a job before asking. Off, the project changes here.
-  state.relaunch.turn(on)
-
-proc replyBeforeOpen*(state: var AppState; job: JobId) =
-  ## Makes this Open inspection await its socket reply before requesting a restart.
-  state.relaunch.replyBeforeOpen(job)
-
-proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) =
-  ## Completes the checked Open after the server accepts or drops its reply.
-  state.relaunch.finishOpenReply(job, answered, state.log)
-
-proc cancelOpenCheck*(state: var AppState) =
-  ## Cancels the socket Open still waiting for its project check in `commandAnswer`.
-  let job = state.project.job
-  discard state.jobs.cancel(job)
-  state.project.job = NoJob
-  state.finishOpenReply(job, false)
 
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and
@@ -5229,12 +5124,6 @@ proc stepTrace(state: var AppState; cmd: Command) =
   if frozen and cmd.origin == coAgent:
     state.log.add(sevInfo, "spectrum", state.spectra[w].title & " is frozen: it keeps its " &
       "trace (the plot's selection stepped to trace " & $(p.shown[to] + 1) & ")")
-
-proc loadReferences(state: var AppState; folder: string) =
-  ## Reads the archive in `folder`, off this thread.
-  if folder.len == 0: return
-  discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
-    listWork(folder, state.inbox.poster))
 
 proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
   # Only a window selection changes the saved id.
@@ -6728,7 +6617,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
         state.change(cmd.origin, s): s.lastProject = ""
     else:
       let name = state.project.doc.name
-      state.leaveProject(dropOldJoins, loadReferences)
+      state.leaveProject(dropOldJoins)
       state.change(cmd.origin, s): s.lastProject = ""
       state.log.add(sevInfo, "project", "Closed the project " & name & ".")
       state.vendor.choice = VendorChoice()

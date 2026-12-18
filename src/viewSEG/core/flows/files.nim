@@ -16,7 +16,7 @@ import ../[analysisreader, appstate, command, correlatejobs, correlateread, edit
   pathlist, project, reader, recordingkind, references, selection, session, settings, shots,
   signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs, vendormaps,
   watch]
-import ../app/[crsstate, gathersources, surveystate]
+import ../app/[browsedrop, crsstate, gathersources, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
 from ../settingsnif import MaxRecent
@@ -28,7 +28,8 @@ from ../reads/panels import fileTrace, findSpectrum, joinedOf, surveyMatchable
 from ../reads/project import preparedCurrent
 from ../reads/settings import keeps
 from ../reads/spectra import spectraUse
-from ../reads/survey import chosenSignature, derivedShown, ended, importing, listedSurvey, madeWith,
+from ../reads/survey import chosenSignature, derivedShown, ended, importing, includesSubfolders,
+  listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
 from plots import askAgain, askPlot, findPlot, plotsUse, resample
@@ -1260,3 +1261,29 @@ proc watchRecording*(state: var AppState; wanted: bool) =
         lane: jlBackground, reads: @[s.diskPath]),
         recordingFactsWork(s.filePtr, s.diskPath, dtMs, currentVendors(), addr state.recSink[]))
       state.holdRef(state.recJob, state.recSink)
+
+proc startListing*(state: var AppState; paths: seq[string]; title, folder: string;
+    by: CommandOrigin) =
+  ## Lists the files `paths` (canonical) name in the file list, in place of
+  ## what it listed, as `by` asked: a scan on the background lane
+  ## (`scanWork`). The file chosen stays chosen. A pending drop check is superseded.
+  state.browseDrop.cancel(state.jobs)
+  if state.files.job != NoJob:
+    discard state.jobs.cancel(state.files.job)
+    state.oldScans.add state.files.job # it ends quietly
+  if state.kindJob != NoJob:
+    discard state.jobs.cancel(state.kindJob)
+    state.oldScans.add state.kindJob
+    state.kindJob = NoJob
+  state.watch.unwatch() # until the scan is done
+  state.listedBy = by
+  if folder != state.files.folder:
+    state.sigChoices = [SignatureChoice(), SignatureChoice()] # (for this listing only)
+    state.pairAnswers.clear()
+  let gen = state.files.gen + 1
+  let recursive = state.includesSubfolders
+  let jobTitle = "List the files in " & (if folder.len > 0: folder.extractFilename else: title)
+  state.files = FileList(title: title, folder: folder, asked: paths, scanning: true, gen: gen,
+    recursive: recursive, chosen: state.files.chosen, revision: state.files.revision + 1)
+  state.files.job = state.jobs.submit(JobSpec(title: jobTitle, lane: jlBackground),
+    scanWork(gen, paths, state.inbox.poster, recursive))
