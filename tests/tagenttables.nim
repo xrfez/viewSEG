@@ -75,6 +75,8 @@
 ## past-the-end note or the named-in-parts note, the check of that reply. A project with no
 ## id is given one at open and its lists are kept: with no id given, "of a project given an
 ## id".
+## With the 300 ms busy-wait override removed, the failed move reports a 30 s wait instead of
+## "waited up to 0.3 s".
 ##
 ## The stored job counts (`jobCounts`): pending, unavailable and failed say so in words;
 ## an empty table says no counts yet, a stale cursor says to start again; a page gives the
@@ -201,7 +203,6 @@ from viewSEG/core/reportdocs import RunGoingWhy
 from viewSEG/core/filelist import MaxTreeFiles
 from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListing
 import viewSEG/core/filesystem
-from viewSEG/core/records/storethread import storeBusyMs
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime, crGpsMicros, mapFault
@@ -461,21 +462,25 @@ proc listParts() =
     # a write that fails marks the list it was of
     # (a locked database answers soon: the write fails at its own busy wait, not at the
     # 30 s a loaded machine can stretch past the wait's limit)
-    storeBusyMs = 300
-    defer: storeBusyMs = 30_000
-    st.apply Command(kind: ckCloseProject)
-    st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
-    doAssert st.settle(st.inProject and not st.listSync.opening), "not opened again"
-    var other = lockWrites(st.recordsFile)
-    move(9)
-    doAssert st.settle(st.listSync.unkept(lpMoves).len > 0), "the write did not fail"
-    let failed = part("stationMoves")
-    doAssert failed["kept"] == %"not kept" and "were not kept in the project" in
-      $failed["notes"], "a failed write: " & $failed
-    doAssert ask("{}")["stationMoves"]["kept"] == %"not kept"
-    doAssert part("traceRules")["kept"] == %"kept", "a failed moves write marked the rules"
-    unlockWrites(other)
-    st.apply Command(kind: ckCloseProject)
+    block shortBusyWait:
+      storeBusyMs = 300
+      defer: storeBusyMs = 30_000
+      st.apply Command(kind: ckCloseProject)
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and not st.listSync.opening), "not opened again"
+      var other = lockWrites(st.recordsFile)
+      move(9)
+      doAssert st.settle(st.listSync.unkept(lpMoves).len > 0), "the write did not fail"
+      doAssert "waited up to 0.3 s" in st.listSync.unkept(lpMoves),
+        "the move failure did not report the short busy wait: " & st.listSync.unkept(lpMoves)
+      let failed = part("stationMoves")
+      doAssert failed["kept"] == %"not kept" and "were not kept in the project" in
+        $failed["notes"], "a failed write: " & $failed
+      doAssert ask("{}")["stationMoves"]["kept"] == %"not kept"
+      doAssert part("traceRules")["kept"] == %"kept", "a failed moves write marked the rules"
+      unlockWrites(other)
+      st.apply Command(kind: ckCloseProject)
+    doAssert storeBusyMs == 30_000, "the records busy wait was not restored after the failure step"
 
     # a project with no id is given one at open: its lists are kept
     makeIdless(fx.dir / "idless", fx.dir / "idlessConfig")
