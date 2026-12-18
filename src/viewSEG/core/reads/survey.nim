@@ -26,6 +26,7 @@ import ../references
 import ../recordqc
 import ../spread
 import ../survey
+import ../stationindex
 import ../stationmoves
 import parseSEG/survey/join
 import processSEG/core/units
@@ -247,6 +248,16 @@ func stationMoves*(state: AppState): StationMoves =
   ## the document. A copy: a conditional `lent` would borrow a temporary.
   if state.moveOverlay.on: state.moveOverlay.value
   else: state.project.doc.stationMoves
+
+func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
+  ## The moves that position receiver station `key`: those of the first station the join
+  ## would find for it (its own index, else an "any index" move, else for index 0 index 1),
+  ## as `movedPosition` takes them; not a move that serves another index.
+  for indexTry in stationIndexTries(key.index):
+    let at = stationKey(key.line, key.point, indexTry)
+    for m in state.stationMoves:
+      if m.station == at: result.add m
+    if result.len > 0: return
 
 
 func leaveAsking*(state: AppState): bool {.inline.} =

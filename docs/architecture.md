@@ -118,7 +118,8 @@ offset units a survey layer, a break and a station move are shown in. It also re
 first-break result a record panel shows, whether that panel's drive is slow, the break view
 those picks are shown as, the picks as that panel's overlay shows them (`shownBreaks`),
 and whether that view is cached (`shownBreaksKept`). Both `breakOffsetUnit` overloads read
-the offset unit here.
+the offset unit here. `SurveyStatus`, `surveyStatus` and `surveyStatuses` say what the
+survey did for a trace of a matched file.
 `core/reads/helpers.nim` turns a count into words, says whether a number is finite and
 above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
@@ -128,8 +129,8 @@ following spectrum is of and how they are spread over it, and the edit keys a sp
 asked again for.
 `core/reads/survey.nim` reads what the survey, its joins and the map show: derived receivers,
 relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
-the keys an open file holds, whether a survey import is under way, and the coordinate system
-the map is in.
+the keys an open file holds, whether a survey import is under way, the coordinate system
+the map is in, and the station moves that position one receiver station (`movesAppliedTo`).
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written.

@@ -277,6 +277,8 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
   readPanels.firstBreaks, readPanels.breaksOn
 export readPanels.breaksIndex, readPanels.slowDrive
+export readPanels.SurveyStatus, readPanels.surveyStatus, readPanels.surveyStatuses
+export readSurvey.movesAppliedTo
 export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
 # The trace rules in effect and a panel's kept effective edits, read by window and agent code
 # (ui/imgui/ruleswindow, tracepanel, remote/stateparts, agenttables among them).
@@ -1408,16 +1410,6 @@ proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
   if state.shotTable.view == nil: return true
   sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
-type
-  SurveyStatus* = enum
-    ## What the project's survey did for a trace, when its file is matched.
-    ssUnmatched = "none"
-      ## no match covers it, or the survey changed some of its keys (the
-      ## "From the survey" rows show those)
-    ssAgrees = "agrees" ## its stations are in the survey and its headers already agree
-    ssAux = "auxiliary" ## an auxiliary trace: the survey leaves it alone
-    ssNotIn = "notInSurvey" ## its source or receiver is not in the survey
-
 func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     stations: ref SurveyGeometry; surveyUnit: SurveyUnit): GeometryAsk =
   ## What the position filter of open file `sessions[i]` is given: its units, the stations it
@@ -1778,23 +1770,6 @@ proc listingWait*(state: AppState; now = fs.now()): Waiting =
   if look >= StallAfter:
     result = Waiting(kind: wkWatching, path: title, silent: look, job: NoJob)
 
-
-func surveyStatus*(j: Joined; d: TraceDetail): SurveyStatus =
-  ## What the join `j` of a trace's file did for `d`: `ssUnmatched` when it
-  ## changed some of its keys (the survey rows show them) or when no match
-  ## covers it.
-  if j.plan.traces == 0 or d.joined != {}: return ssUnmatched
-  if not d.keys.isSeismic: return ssAux
-  if j.plan.unmatched.binarySearch(d.trace) >= 0: ssNotIn else: ssAgrees
-
-proc surveyStatuses*(st: AppState; traces: openArray[TraceDetail]): seq[SurveyStatus] =
-  ## `surveyStatus` of each trace, by the join of its file.
-  result = newSeq[SurveyStatus](traces.len)
-  for k, d in traces:
-    let i = st.findTrace(d.id)
-    if i >= 0 and d.problem.len == 0:
-      let j = st.joinedOf(st.sessions[i].id)
-      if j >= 0: result[k] = surveyStatus(st.survey.joins[j], d)
 
 const FirstCalendarSecond = -62_135_596_800.0 ## 0001-01-01 00:00:00 UTC
 
@@ -6577,16 +6552,6 @@ proc keysHeld*(state: AppState; trace: int): tuple[keys: Option[TraceKeys]; busy
     return
   result.keys = state.keysInMemory(trace)
   discard state.jobs.release(path)
-
-func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
-  ## The moves that position receiver station `key`: those of the first station the join
-  ## would find for it (its own index, else an "any index" move, else for index 0 index 1),
-  ## as `movedPosition` takes them; not a move that serves another index.
-  for indexTry in stationIndexTries(key.index):
-    let at = stationKey(key.line, key.point, indexTry)
-    for m in state.stationMoves:
-      if m.station == at: result.add m
-    if result.len > 0: return
 
 const MaxMovePosition = 1e9 ## the largest x, y or elevation of a move, in the survey's units
 
