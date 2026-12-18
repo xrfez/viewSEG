@@ -814,7 +814,8 @@ mean is removed. Noise alone reads about 0 dB. An unrotated node needs one live 
 axes. They share one value when the total noise power is positive. A trace with none
 has `null`, and `why` says "no SNR: " and the reason: killed, dead in the headers, no first-break
 model time, no room before (or after) the first break, constant samples before it, samples that are
-not numbers, another component of its node not measured, or an unrotated geophone whose station is
+not numbers, another component of its node not measured, its node not three components one on each
+axis, or an unrotated geophone whose station is
 not known. The summary's `snrMedianDb` is the median of the traces that have a value
 (`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies:
 nothing is flagged for it.

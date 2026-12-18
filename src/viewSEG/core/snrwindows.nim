@@ -12,9 +12,9 @@
 ## - **One value per node**: an unrotated node's motion components (processSEG's `TraceRole`:
 ##   motion, not rotated, one node) are one unit whose value comes from the sums of their powers
 ##   (`unitsOf`); every other trace, a hydrophone included, is a unit of its own. A node with a
-##   component not measured or without exactly one of each of the three axes
-##   (`incompleteOf`) has no value. Neither does an unrotated geophone with no known station
-##   (`withoutNode`): one component alone is never compared.
+##   component not measured (`snNodePart`) or without exactly one of each of the three axes
+##   (`incompleteOf`, `snNodeAxes`) has no value. Neither does an unrotated geophone with no
+##   known station (`withoutNode`): one component alone is never compared.
 ## - **No value** (`SnrReason`): a trace killed or dead, one the picker left out, one with no
 ##   model time, no room for the noise window before the break or the signal window after it,
 ##   zero total noise power or non-finite samples in either window. One flat noise window
@@ -51,6 +51,9 @@ type
     snNotFinite = "samples that are not numbers"       ## a NaN or infinite sample
     snNodePart = "another component of its node is not measured"
       ## an unrotated node's value needs all its components
+    snNodeAxes = "its node is not three components, one on each axis"
+      ## an unrotated node's value needs exactly a vertical, an inline and a crossline
+      ## (`incompleteOf`); a component dead in the headers has no axis
     snNoStation = "an unrotated geophone whose node's station is not known"
       ## its components cannot be summed, and one alone is not compared
 

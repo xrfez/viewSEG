@@ -259,7 +259,9 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
       for r in unit:
         if b.snrWhy[r] == snMeasured:
           let own = reasonOf(powers[r])
-          b.snrWhy[r] = if own == snMeasured: snNodePart else: own
+          b.snrWhy[r] = if own != snMeasured: own
+            elif incomplete[u]: snNodeAxes
+            else: snNodePart
   ""
 
 proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];

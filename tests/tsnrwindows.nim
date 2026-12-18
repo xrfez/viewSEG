@@ -14,6 +14,8 @@
 ## or read again after a cut during the smoothed SNR pass for As recorded picks.
 ## Leaving that smoothed pass out of the progress total gave "as recorded: progress (2050, 2050)
 ## then (1537, 2050)" on a record of three chunks.
+## Giving an incomplete node the reason of a component not measured gave "missing crosslines
+## measured 0" (rows 9 and 11 said "another component of its node is not measured").
 ## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
 ## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
 ## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
@@ -204,15 +206,15 @@ proc main*() =
     withFixtures fx:
       let dead = breaksOf(fx.snrShot("axis.sgy", nodes = true, fault = fDeadAxis))
       doAssert dead.hasModel and dead.snrWhy[10] == snDead
-      doAssert dead.snr.measured == 0 and dead.snrWhy[9] == snNodePart and
-        dead.snrWhy[11] == snNodePart, "missing crosslines measured " & $dead.snr.measured
+      doAssert dead.snr.measured == 0 and dead.snrWhy[9] == snNodeAxes and
+        dead.snrWhy[11] == snNodeAxes, "missing crosslines measured " & $dead.snr.measured
       let repeated = breaksOf(fx.snrShot("repeat.sgy", nodes = true, fault = fRepeatAxis))
       for i in 9..11:
-        doAssert repeated.snrDb[i].isNaN and repeated.snrWhy[i] == snNodePart,
+        doAssert repeated.snrDb[i].isNaN and repeated.snrWhy[i] == snNodeAxes,
           "duplicate inline measured"
 
       let extra = breaksOf(fx.snrShot("extra.sgy", nodes = true, fault = fExtraAxis))
-      doAssert extra.snrWhy[9] == snNodePart, "four axes measured"
+      doAssert extra.snrWhy[9] == snNodeAxes, "four axes measured: " & $extra.snrWhy[9]
 
   block noiseIsSummedAcrossTheNode:
     withFixtures fx:
@@ -254,7 +256,7 @@ proc main*() =
       doAssert d.hasModel and d.fittedFrom == "the vertical traces", d.fittedFrom
       doAssert d.snrWhy[Dead] == snDead
       for r in [6, 8]:
-        doAssert d.snrDb[r].isNaN and d.snrWhy[r] == snNodePart,
+        doAssert d.snrDb[r].isNaN and d.snrWhy[r] == snNodeAxes,
           "node 2 with a dead component: " & $d.snrDb[r] & " " & $d.snrWhy[r]
       doAssert not d.snrDb[9].isNaN and d.snrDb[9] == d.snrDb[10] and d.snrDb[9] == d.snrDb[11],
         "node 3: " & $d.snrDb[9] & " " & $d.snrDb[10] & " " & $d.snrDb[11]
