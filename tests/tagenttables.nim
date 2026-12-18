@@ -6,6 +6,8 @@
 ## and "Save as new was offered at the template limit", respectively.
 ## Seen to fail: with projectSettingsJson reading the document's catalogs, "Held was not
 ## in project.textHeaders" (chosen "" and items empty at change).
+## Seen to fail: with Save's change always offering a new name, "Save at the cap still
+## offers a new name".
 ## Removing either half of their part-selection check exposes the rows in the overview or in
 ## an unrelated named read. Skipping the project reason check gives Delete the empty reason.
 ## The agent's tables of first-break picks and of geometry (`remote/tables`), without a window:
@@ -1425,6 +1427,8 @@ proc main*() =
         let item = readRows().row(id)
         doAssert item["available"].getBool and not item.hasKey("whyNot") and
           item["value"] == %"1 kept", $item
+      doAssert "adds the template" in readRows().row("save")["change"].getStr,
+        "Save below the cap no longer offers a new name"
       for i in 1 ..< MaxOutputTexts:
         st.apply Command(kind: ckOutputText, textAction: otaSave,
           textTemplate: OutputText(name: "Field " & $i, encoding: teAscii, lines: @["C01 FIELD"]))
@@ -1435,6 +1439,9 @@ proc main*() =
         not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputTextCap(),
         "Save as new was offered at the template limit"
       doAssert full.row("save")["available"].getBool, "Save cannot replace a kept template"
+      doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
+        "adds the template" notin full.row("save")["change"].getStr,
+        "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
 
   block seismicOptionsNamed:
     var st = initAppState()

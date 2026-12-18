@@ -32,6 +32,8 @@ const
     "See project.textHeaders.items."
   TextSaveChange = TextSaveCommand & " It adds the template or replaces the kept " &
     "one of that name, case ignored. Then \"choose\" with its name to use it."
+  TextSaveReplace = TextSaveCommand & " It only replaces a kept name, case ignored. " &
+    "Then \"choose\" with its name to use it."
   TextSaveNewChange = TextSaveCommand & " Use a new name. The command replaces a kept " &
     "template of the same name, case ignored. Then \"choose\" with the new name to use it."
   TextDeleteChange = "command \"" & $ckOutputText & "\": textAction \"delete\", " &
@@ -76,7 +78,8 @@ func textTip*(option: TextOption): string {.inline.} =
 func textDocs*(st: AppState): seq[OptionDoc] =
   ## The controls in draw order. Save, Save as new and Delete give the kept template
   ## count. Find the templates in `project.textHeaders.items`. With a project open,
-  ## an empty catalog prevents Delete and a full catalog prevents Save as new.
+  ## an empty catalog prevents Delete, a full catalog prevents Save as new, and
+  ## Save's change then only replaces a kept name.
   let kept = st.outputTextsInEffect.len
   for option in TextOption:
     var row = Words[option]
@@ -91,7 +94,8 @@ func textDocs*(st: AppState): seq[OptionDoc] =
         elif option == toSaveNew and kept >= MaxOutputTexts:
           row.whyNot = outputTextCap()
       row.change = case option
-        of toSave: TextSaveChange
+        of toSave:
+          if kept >= MaxOutputTexts: TextSaveReplace else: TextSaveChange
         of toSaveNew: TextSaveNewChange
         else: TextDeleteChange
     of toCancel:
