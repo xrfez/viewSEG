@@ -263,7 +263,8 @@ proc kept(dir: string; shot: Session) =
     cache.takeRead(content, read)
     cache.followMarks(th, store, @[content])
     cache.takeRead(content, read)
-    doAssert cache.marksFor(store, content).standing == pmReading, "a late answer reached a reopened content"
+    doAssert cache.marksFor(store, content).standing == pmReading,
+      "a late answer reached a reopened content"
     let reopened = th.readAnswers(box, store)
     doAssert reopened.len == 1, "a reopened content did not get its own read"
     cache.takeRead(content, reopened[0])
@@ -272,7 +273,8 @@ proc kept(dir: string; shot: Session) =
     cache.changed(StoreChange(store: NoStore, ids: @[content]))
     cache.changed(StoreChange(store: store, ids: @[ContentId(0)]))
     let unchanged = cache.marksFor(store, content)
-    doAssert unchanged.standing == pmReady and unchanged.rows.len == 2, "an unrelated change cleared marks"
+    doAssert unchanged.standing == pmReady and unchanged.rows.len == 2,
+      "an unrelated change cleared marks"
     cache.followMarks(th, store, @[content])
     doAssert th.readAnswers(box, store).len == 0, "an unchanged content was read again"
     cache.changed(StoreChange(store: store, ids: @[content]))

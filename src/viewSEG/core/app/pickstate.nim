@@ -64,10 +64,10 @@ type
     key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
 
-  PickStanding* = enum
-    pmReading ## a read is due or in flight
-    pmReady   ## `rows` holds the last completed read, including during a refresh
-    pmWhyNot  ## the marks cannot be shown: `whyNot` says why
+  PickStanding* = enum ## Whether stored marks are available for the shown content.
+    pmReading          ## a read is due or in flight
+    pmReady            ## `rows` holds the last completed read, including during a refresh
+    pmWhyNot           ## the marks cannot be shown: `whyNot` says why
 
   PickMarks* = object ## The stored marks of a content, as far as a read has got.
     standing: PickStanding

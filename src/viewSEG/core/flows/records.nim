@@ -1023,7 +1023,7 @@ func pickReadTarget(state: AppState; panel: int; store: StoreId): PickReadTarget
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
   ## The marks for the currently shown and confirmed content, or why they cannot be read.
-  ## Nil means reading. `panel` is its index in the panels, or -1 for no panel.
+  ## `pmReading` has empty rows. `panel` is its index in the panels, or -1 for no panel.
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(panel, store)
   result = if target.whyNot.len > 0: unavailableMarks(target.whyNot)

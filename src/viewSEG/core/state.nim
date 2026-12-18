@@ -4696,7 +4696,7 @@ func pickWritesOut*(state: AppState): seq[string] {.inline.} =
   state.verdicts.writesOut
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
-  ## The cached marks or refusal for the shown record of panel index `panel`; nil while reading.
+  ## Cached marks or refusal for panel index `panel`. `pmReading` has empty rows.
   flowRecords.shownPickMarks(state, panel)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced {.inline.} =
