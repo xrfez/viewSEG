@@ -1,13 +1,15 @@
-## The decisions `apply` and Close project take from `core/app/lifecycle`, every
-## case: what becomes of a command while a project opens (`commandDisposition`)
-## and what Close project does (`closeDisposition`, `leaves`).
+## The decisions `apply` and the project flow take from `core/app/lifecycle`.
 ## Each was seen to fail first, one condition removed at a time: the open project
 ## (`inProject or`), the open under way (`not opening or`), the cancel and remove
 ## exemption, the agent refusal, the trace-rule refusal; the missing project, the
 ## default project, the survey wait, the new start; `ccDefer` dropped from `leaves`.
+## For Open, the tables also fail with each request, arrival, outcome, inspection,
+## startup, fallback or job-end condition removed in isolation.
 
 import std/assertions
+from viewSEG/core/agentlevels import alKeep, alLook
 import viewSEG/core/command
+from viewSEG/core/jobs import JobState, jsFailed, jsDone
 import viewSEG/core/app/lifecycle
 
 proc main*() =
@@ -71,5 +73,76 @@ proc main*() =
       doAssert d.leaves == (d in {ccDefer, ccRestart, ccHere}), $d
     doAssert not ccNotOpen.leaves and not ccDefault.leaves
     doAssert ccDefer.leaves and ccRestart.leaves and ccHere.leaves
+
+  block open_requests:
+    for (origin, level, busy, sameDir, make, inProject, restarts, want) in [
+        (coAgent, alLook, true, true, false, true, true, odBusy),
+        (coAgent, alLook, false, true, false, true, true, odAlreadyOpen),
+        (coAgent, alLook, false, false, false, true, true, odDenied),
+        (coAgent, alKeep, false, false, false, true, true, odInspect),
+        (coWindow, alLook, false, false, false, true, true, odInspect),
+        (coAgent, alLook, false, false, true, true, true, odMakeForRelaunch),
+        (coWindow, alKeep, false, true, true, true, false, odOpen),
+        (coWindow, alKeep, false, false, false, true, false, odOpen),
+        (coWindow, alKeep, false, false, true, false, true, odOpen)]:
+      let got = openDisposition(origin, level, busy, sameDir, make, inProject, restarts)
+      doAssert got == want, "Open request: wanted " & $want & ", got " & $got
+
+  block open_arrivals:
+    for (current, locked, failed, refused, surveyBusy, want) in [
+        (false, false, false, false, true, oaIgnore),
+        (false, true, false, false, true, oaUnlock),
+        (true, true, false, false, true, oaDefer),
+        (true, true, true, false, true, oaSettle),
+        (true, true, false, true, true, oaSettle),
+        (true, true, false, false, false, oaSettle)]:
+      let got = openDisposition(current, locked, failed, refused, surveyBusy)
+      doAssert got == want, "Open arrival: wanted " & $want & ", got " & $got
+
+  block open_outcomes:
+    for (failure, refusal, verdict, locked, made, want) in [
+        ("failed", "refused", "verdict", true, true, ooFailed),
+        ("", "refused", "verdict", true, true, ooRefused),
+        ("", "", "verdict", false, true, ooRefuse),
+        ("", "", "verdict", true, true, ooUnlockAndRefuse),
+        ("", "", "", true, true, ooRelaunch),
+        ("", "", "", true, false, ooAdopt)]:
+      let got = openDisposition(failure, refusal, verdict, locked, made)
+      doAssert got == want, "Open outcome: wanted " & $want & ", got " & $got
+
+  block inspection_replies:
+    for (current, problem, want) in [(false, "refused", idIgnore), (false, "", idIgnore),
+        (true, "refused", idRefused), (true, "", idReady)]:
+      let got = openDisposition(current, problem)
+      doAssert got == want, "Inspection reply: wanted " & $want & ", got " & $got
+
+  block startup_replies:
+    for (current, startup, failed, hasDir, want) in [
+        (false, true, true, false, soOrdinary),
+        (true, false, true, false, soOrdinary),
+        (true, true, true, false, soFailed),
+        (true, true, false, false, soEmpty),
+        (true, true, false, true, soOpened)]:
+      let got = openDisposition(current, startup, failed, hasDir)
+      doAssert got == want, "Startup reply: wanted " & $want & ", got " & $got
+
+  block open_failures:
+    for (inProject, hasDefault, tryDefault, refused, want) in [
+        (false, true, true, false, fdFallback),
+        (false, true, false, false, fdKeep),
+        (true, true, true, false, fdLog),
+        (false, false, true, false, fdLog),
+        (true, true, true, true, fdKeep),
+        (false, false, false, true, fdKeep)]:
+      let got = failureDisposition(inProject, hasDefault, tryDefault, refused)
+      doAssert got == want, "Open failure: wanted " & $want & ", got " & $got
+
+  block open_job_ends:
+    for status in JobState:
+      doAssert failureDisposition(true, status) == oeDeferred,
+        "Open job end: keep the deferred reply after " & $status
+    for (status, want) in [(jsFailed, oeFailed), (jsDone, oeCancelled)]:
+      let got = failureDisposition(false, status)
+      doAssert got == want, "Open job end: wanted " & $want & ", got " & $got
 
 when isMainModule: main()

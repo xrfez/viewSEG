@@ -57,11 +57,14 @@ proc openFailed*(state: var AppState; sentence: string; tryDefault: bool; refuse
   ## default is configured, or when `refused`, keeps that sentence as the status
   ## line; with `tryDefault` then, opens the default project.
   state.log.add(sevError, "project", sentence)
-  let starting = not state.inProject and state.projectGap.dir.len > 0
-  if starting or refused:
+  let disposition = failureDisposition(state.inProject, state.projectGap.dir.len > 0,
+    tryDefault, refused)
+  case disposition
+  of fdLog: discard
+  of fdKeep, fdFallback:
     state.openRefusal = sentence
     inc state.openRefusals
-  if starting and tryDefault: state.openDefault(coWindow)
+    if disposition == fdFallback: state.openDefault(coWindow)
 
 proc reportProjectOpenProblems*(state: var AppState; problems: openArray[string];
     retiredCsv: string): bool =
@@ -94,34 +97,38 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   ## it with `make`, or with `orMake` if the document is missing. `leaving` is the
   ## command that leaves the open project: it may be held or refused first.
   template p: untyped = state.project
-  if p.job != NoJob:
+  let disposition = openDisposition(by, state.agentLevel, busy = p.job != NoJob,
+    sameDir = p.dir == dir, make = make, inProject = p.dir.len > 0, restarts = state.relaunch.on)
+  case disposition
+  of odBusy:
     state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
       "opened; " & dir.untitled & " is not " & (if make: "made" else: "opened") &
       ": ask again once " & p.jobDir.untitled & " is open.")
     return
-  if not make and p.dir == dir:
+  of odAlreadyOpen:
     state.log.add(sevInfo, "project", "The project " & p.doc.name & " is open already.")
     return
-  # Opening a project is a keep: below keep, no job, so no lock file.
-  if not make and by != coWindow and state.agentLevel < alKeep:
+  of odDenied:
     let reason = needsKeepWords(state.agentLevel)
-    if not state.inProject and state.projectGap.dir.len > 0:
+    case failureDisposition(state.inProject, state.projectGap.dir.len > 0,
+        tryDefault = true, refused = false)
+    of fdFallback:
       state.openFailed("Cannot open the project " & dir & ": " & reason & ".", true)
-    else: state.ignore(Command(kind: ckOpenProject, origin: by), reason)
+    of fdLog, fdKeep:
+      state.ignore(Command(kind: ckOpenProject, origin: by), reason)
     return
+  of odInspect, odOpen, odMakeForRelaunch: discard
   if leaving.isSome and p.dir.len > 0 and state.holdsLeave(leaving.get): return
-  # with a project open, a new start of the program opens it (D368)
-  let relaunch = state.relaunch.on and p.dir.len > 0
-  let work = if relaunch and not make:
+  let work =
+    if disposition == odInspect:
       state.openRefusal = ""
       inspectProjectWork(dir, state.inbox.poster)
-    else:
-      openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake,
-        state.recordsHome)
+    else: openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake,
+      state.recordsHome)
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive, showWaitingRemove: not make), work)
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
-  if relaunch and make: state.relaunch.makeFor(p.job, state.log)
+  if disposition == odMakeForRelaunch: state.relaunch.makeFor(p.job, state.log)
 
 const DefaultProjectOptions = NewProject(name: DefaultProjectName)
 
@@ -644,6 +651,10 @@ proc cancelOpenCheck*(state: var AppState) =
   state.project.job = NoJob
   state.finishOpenReply(job, false)
 
+proc releaseOpenLock(state: var AppState; dir: string; lock: FileLock) =
+  discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+    cancellable: false), unlockWork(stageRelease(dir, lock)))
+
 proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## A project opened (or made) by its job: the session becomes its own. One that
   ## cannot be written is not adopted: the previous project stays, as when the
@@ -652,14 +663,17 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## `dropOldJoins` supplies the join cleanup for project leave and records handover.
   template p: untyped = state.project
   template news: untyped = m.news
-  if m.job != p.job:
-    if news.lock.locked:
-      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
-        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+  case openDisposition(current = m.job == p.job, locked = news.lock.locked,
+      failed = news.failure.len > 0, refused = news.refusal.len > 0,
+      surveyBusy = state.surveyWorkRuns)
+  of oaIgnore: return
+  of oaUnlock:
+    state.releaseOpenLock(news.dir, news.lock)
     return
-  if news.failure.len == 0 and news.refusal.len == 0 and state.surveyWorkRuns:
+  of oaDefer:
     state.survey.surveyLeave.deferOpen(move m)
     return
+  of oaSettle: discard
   p.job = NoJob
   let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
   let by = p.jobBy
@@ -667,24 +681,24 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   let isDefault = state.projectGap.isDefault(dir)
   state.projectGap.answered()
   if not isDefault: state.openRefusal = "" # the default opened instead keeps saying why
-  if news.failure.len > 0:
+  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
+  let outcome = openDisposition(news.failure, news.refusal, sentence, news.lock.locked, made)
+  case outcome
+  of ooFailed:
     state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
     return
-  if news.refusal.len > 0:
+  of ooRefused:
     state.openFailed(news.refusal, not isDefault, refused = true)
     return
-  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
-  if sentence.len > 0:
-    if news.lock.locked:
-      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
-        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+  of ooRefuse, ooUnlockAndRefuse:
+    if outcome == ooUnlockAndRefuse: state.releaseOpenLock(dir, news.lock)
     state.openFailed(sentence, not isDefault, refused = true)
     return
-  if made:
-    discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
-      cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+  of ooRelaunch:
+    state.releaseOpenLock(dir, news.lock)
     state.relaunch.made(dir, news.doc.name, by, state.log)
     return
+  of ooAdopt: discard
   let wasIn = p.dir.len > 0
   var wasMarks: seq[(string, string)] = @[]
   for j, s in state.sessions:
@@ -796,25 +810,31 @@ proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) 
   ## `dropOldJoins` supplies the join cleanup for opening or restoring.
   case m.news.kind
   of pnInspected:
-    if m.job == state.project.job:
+    case openDisposition(current = m.job == state.project.job, problem = m.news.openProblem)
+    of idIgnore: discard
+    of idRefused:
       state.project.job = NoJob
-      if m.news.openProblem.len > 0:
-        state.openFailed(m.news.openProblem, false, refused = true)
-      else:
-        state.openRefusal = ""
-        state.relaunch.inspected(m.job, m.news.dir, state.project.jobBy, state.log)
+      state.openFailed(m.news.openProblem, false, refused = true)
+    of idReady:
+      state.project.job = NoJob
+      state.openRefusal = ""
+      state.relaunch.inspected(m.job, m.news.dir, state.project.jobBy, state.log)
   of pnOpened:
-    if m.news.startup.isSome and m.job == state.project.job:
-      if m.news.failure.len > 0:
-        state.openFailed(m.news.failure, false, refused = true)
-        state.project.job = NoJob
-        state.projectGap.abandonOpen()
-        return
+    let disposition = openDisposition(current = m.job == state.project.job,
+      startup = m.news.startup.isSome, failed = m.news.failure.len > 0, hasDir = m.news.dir.len > 0)
+    case disposition
+    of soOrdinary: discard
+    of soFailed:
+      state.openFailed(m.news.failure, false, refused = true)
+      state.project.job = NoJob
+      state.projectGap.abandonOpen()
+      return
+    of soEmpty, soOpened:
       let start = m.news.startup.get
       if not start.useOrigin: state.project.jobBy = coWindow
       if start.refusal.len > 0: state.openFailed(start.refusal, false)
       state.projectGap.browseFirst(start.files, start.quiet)
-      if m.news.dir.len == 0:
+      if disposition == soEmpty:
         state.project.job = NoJob
         state.projectGap.answered()
         return
@@ -852,11 +872,13 @@ proc endProjectWork*(state: var AppState; job: JobInfo): bool =
   template p: untyped = state.project
   result = true
   if job.id == p.job:
-    if state.survey.surveyLeave.hasOpen: return
+    let reason = case failureDisposition(state.survey.surveyLeave.hasOpen, job.state)
+      of oeDeferred: return
+      of oeFailed: job.error
+      of oeCancelled: "the open was cancelled"
     p.job = NoJob
     discard state.relaunch.tookMade(job.id)
     state.projectGap.answered()
-    let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
     state.openFailed(state.projectGap.failureWords(p.jobDir, reason),
       not state.projectGap.isDefault(p.jobDir))
   elif job.id == p.surveyJob:

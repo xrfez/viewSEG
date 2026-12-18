@@ -34,9 +34,9 @@
 ##
 ## A survey close or open waits here until survey work ends (`SurveyLeave`).
 ##
-## What becomes of a command while a project is opening (`commandDisposition`) and
-## what Close project does (`closeDisposition`) are pure decisions over facts the
-## state passes in; the state carries them out.
+## Command, Close and Open decisions take facts and return choices for the
+## caller to carry out. Open decisions cover the request, its replies and the
+## handling of a failure.
 ##
 ## The entry points in `leaveask`, `defaultproject` and `relaunch` forward only
 ## the `turn` and `dir` overloads for their own state types.
@@ -440,3 +440,112 @@ func closeDisposition*(inProject, isDefault, surveyBusy, restarts: bool): CloseD
 func leaves*(d: CloseDisposition): bool {.inline.} =
   ## Whether the close leaves the project, so the leave question comes first.
   d in {ccDefer, ccRestart, ccHere}
+
+type
+  OpenDisposition* = enum ## What to do with an Open or New request.
+    odBusy                ## another open job owns the request slot
+    odAlreadyOpen         ## the requested project is already open
+    odDenied              ## the command origin lacks permission to open it
+    odInspect             ## check the project for a restart
+    odOpen                ## open or make the project here
+    odMakeForRelaunch     ## make the project here for the next start to open
+
+  OpenArrival* = enum ## What to do before settling a project-open reply.
+    oaIgnore          ## a stale reply with no lock to release
+    oaUnlock          ## a stale reply with a lock to release
+    oaDefer           ## hold the reply until survey work ends
+    oaSettle          ## clear the current job and handle the outcome
+
+  OpenOutcome* = enum ## What to do with the settled reply.
+    ooFailed          ## report the worker's failure
+    ooRefused         ## report the worker's refusal
+    ooRefuse          ## report the writability verdict
+    ooUnlockAndRefuse ## release the lock and report the writability verdict
+    ooRelaunch        ## release the lock and restart in the project just made
+    ooAdopt           ## adopt the open project here
+
+  InspectionDisposition* = enum ## What to do with an inspection reply.
+    idIgnore                    ## the reply is stale
+    idRefused                   ## the current inspection found a problem
+    idReady                     ## the current inspection cleared the project for restart
+
+  StartupOpenDisposition* = enum ## How an open reply enters startup handling.
+    soOrdinary                   ## hand the reply directly to the ordinary open handler
+    soFailed                     ## report the startup failure and abandon the wait
+    soEmpty                      ## take the startup browse and answer with no project
+    soOpened                     ## take the startup browse and hand over the open project
+
+  FailureDisposition* = enum ## What to do in addition to logging the failure.
+    fdLog                    ## the log suffices
+    fdKeep                   ## retain the reason as an open refusal
+    fdFallback               ## retain the reason and open the default project
+
+  OpenEndDisposition* = enum ## How to handle an open job ending without a settled reply.
+    oeDeferred               ## the reply is still held until survey work ends
+    oeFailed                 ## report the job's error
+    oeCancelled              ## report that the open was cancelled
+
+func openDisposition*(origin: CommandOrigin; level: AgentLevel;
+    busy, sameDir, make, inProject, restarts: bool): OpenDisposition =
+  ## Selects the request action before any leave question or job submission.
+  ## New may make a project for the next start, while Open inspects it first.
+  result =
+    if busy: odBusy
+    elif not make and sameDir: odAlreadyOpen
+    elif not make and origin != coWindow and level < alKeep: odDenied
+    elif inProject and restarts:
+      if make: odMakeForRelaunch else: odInspect
+    else: odOpen
+
+func openDisposition*(current, locked, failed, refused, surveyBusy: bool): OpenArrival =
+  ## Releases stale locks and defers a successful current reply during survey work.
+  result =
+    if not current:
+      if locked: oaUnlock else: oaIgnore
+    elif not failed and not refused and surveyBusy: oaDefer
+    else: oaSettle
+
+func openDisposition*(failure, refusal, verdict: string; locked, made: bool): OpenOutcome =
+  ## Selects an outcome for a reply ready to settle. The worker's failure and
+  ## refusal take precedence over the writability verdict from `refusedOpen`.
+  result =
+    if failure.len > 0: ooFailed
+    elif refusal.len > 0: ooRefused
+    elif verdict.len > 0:
+      if locked: ooUnlockAndRefuse else: ooRefuse
+    elif made: ooRelaunch
+    else: ooAdopt
+
+func openDisposition*(current: bool; problem: string): InspectionDisposition =
+  ## Selects what an inspection reply does, given whether its job is current and
+  ## the open problem it found, if any.
+  result =
+    if not current: idIgnore
+    elif problem.len > 0: idRefused
+    else: idReady
+
+func openDisposition*(current, startup, failed, hasDir: bool): StartupOpenDisposition =
+  ## Selects whether a current startup reply failed, opened a project or sent
+  ## only browse data. Other replies enter the ordinary open handler directly.
+  result =
+    if not (current and startup): soOrdinary
+    elif failed: soFailed
+    elif not hasDir: soEmpty
+    else: soOpened
+
+func failureDisposition*(inProject, hasDefault, tryDefault, refused: bool): FailureDisposition =
+  ## Retains a refusal or a failure while waiting for the first project.
+  ## Fallback requires a configured default, permission to try it and no current project.
+  result =
+    if not inProject and hasDefault:
+      if tryDefault: fdFallback else: fdKeep
+    elif refused: fdKeep
+    else: fdLog
+
+func failureDisposition*(deferred: bool; status: JobState): OpenEndDisposition =
+  ## Keeps an open reply pending through job completion when survey work holds it.
+  ## Otherwise reports the worker's error or the cancellation.
+  result =
+    if deferred: oeDeferred
+    elif status == jsFailed: oeFailed
+    else: oeCancelled
