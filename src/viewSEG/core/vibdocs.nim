@@ -24,32 +24,32 @@ const
   SignatureMassPolarity* = "A signature file's mass polarity stays as recorded: plot display " &
     "sets it back"
     ## Why a signature file's M polarity row is not available.
-  ControllerSetFinding* = "The controller's QC report follows set A (probable) and this " &
+  ControllerSetFinding = "The controller's QC report follows set A (probable) and this " &
     "window judges set B: choose set A in the settings wheel to compare like with like"
-    ## The finding when the controller's QC follows set A and the window judges set B.
+    # The finding when the controller's QC follows set A and the window judges set B.
   RolesLinkTip* = "Open the roles, at the ground force: its polarity is chosen there. " &
     "Remembered for this file layout (in the project when one is open, else in your settings)"
     ## The polarity line's Roles... button, as the window draws it.
-  RolesLinkWhy* = "Shown when a signature file's ground force is opposite the reference, " &
+  RolesLinkWhy = "Shown when a signature file's ground force is opposite the reference, " &
     "or reversed, and the window has a verdict"
-    ## Why Roles... is not available: the window is not drawing the button.
-  RolesLinkRefused* = "A button that opens the roles at the ground force: no command opens " &
+    # Why Roles... is not available: the window is not drawing the button.
+  RolesLinkRefused = "A button that opens the roles at the ground force: no command opens " &
     "them there"
-    ## Roles... has no command.
+    # Roles... has no command.
   AdvancedNote* = "Only if you know the electronics' calibration: it shows forces in " &
     "pounds-force (newtons with the Units setting), and then the 100 % force box above is " &
     "in that unit too. Leave it empty and use 100 % force with Set from this sweep."
     ## The Advanced heading's note, as the window draws it.
-  AdvancedWhy* = "Only a signature file opens the force scale"
-  ForceScaleWhy* = "Only a signature file has a force scale"
-  HoldDownLabel* = "Hold-down"
-  BaseplateJobLabel* = "Baseplate"
-  ReactionJobLabel* = "Reaction mass"
-  JobWeightsHint* = "Job weights, kilograms. Compared with each file's header and never " &
+  AdvancedWhy* = "Only a signature file opens the force scale"          ## Why Advanced is disabled.
+  ForceScaleWhy* = "Only a signature file has a force scale"            ## Disabled force scale.
+  HoldDownLabel = "Hold-down"
+  BaseplateJobLabel = "Baseplate"
+  ReactionJobLabel = "Reaction mass"
+  JobWeightsHint = "Job weights, kilograms. Compared with each file's header and never " &
     "applied. Empty: not set."
-    ## A job-weight box's tooltip when a project can store it.
-  NeedProjectWeights* = "A project is needed to store the job weights."
-  JobWeightsWhy* = "Only a signature file has job weights"
+    # A job-weight box's tooltip when a project can store it.
+  NeedProjectWeights* = "A project is needed to store the job weights." ## Disabled weight box.
+  JobWeightsWhy* = "Only a signature file has job weights"              ## Disabled Job weights.
 
 type
   VibOption* = enum  ## A control of a Vibrator analysis window, in draw order.
@@ -403,17 +403,16 @@ func refShown*(projectName: string; projectReference: bool; reference, fileRefPl
   elif reference in 0 ..< names.len: names[reference]
   else: "none"
 
-func shownHundredValue*(p: AnalysisParams; weighted, signature: bool; hundredProblem: string;
+func shownHundredValue*(p: AnalysisParams; weighted, signature: bool;
     appliedPct: float64): float64 =
-  ## The 100 % force the box shows, before the display unit's scale. A signature file shows
-  ## the applied value, or nothing when it was typed in another unit. NaN when the box is blank.
+  ## The 100 % force the box shows, before the display unit's scale. Pass the judged 100 %
+  ## force as `appliedPct`. It is NaN when the analysis could not apply the typed value.
   if weighted: p.forceHundredWeighted
-  elif signature and not weighted and p.forceHundredPct > 0:
-    if hundredProblem.len > 0: NaN else: appliedPct
+  elif signature and not weighted and p.forceHundredPct > 0: appliedPct
   else: p.forceHundredPct
 
-func weightsFindingLine*(found: FleetWeights): string =
-  ## The weights finding in one line, for under the verdict ("" for none).
+func weightsFindingLine(found: FleetWeights): string =
+  # The weights finding in one line, for under the verdict ("" for none).
   if not found.flagged: return ""
   var who: seq[string] = @[]
   for v in found.vibrators:
@@ -441,9 +440,9 @@ func settingsWheelTip*(base: string; findings: seq[string]): string =
   ## The settings wheel's tooltip: its words, then the findings it holds.
   base & (if findings.len > 0: "\nFindings kept here:\n" & findings.join("\n").broken else: "")
 
-func vibratorResetWords*(p: AnalysisParams; signature: bool): string =
-  ## The built-in values Reset options puts back for this window, including the reference
-  ## and the 100 % force unit. A signature file clears the drive level and the typed force.
+func vibratorResetWords(p: AnalysisParams; signature: bool): string =
+  # The built-in values Reset options puts back for this window, including the reference
+  # and the 100 % force unit. A signature file clears the drive level and the typed force.
   let b = builtin(avVibrator, p, signature)
   func num(x: float64): string = (if x.isNaN: "null" else: boxNumber(x))
   "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " & $b.details &
@@ -598,7 +597,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
       result.whyNot = massesNote(forceNote)
   of vsHundredForce:
     let shown = shownHundredValue(p, w.judgedWeighted, forceNote.len > 0,
-      w.result.hundredProblem, w.result.qc.hundredPct)
+      w.result.qc.hundredPct)
     let scaled = showScaled(shown, forceLimitOf(w.judgedForceAxis, units).divisor)
     result.value = sensible(scaled)
     result.unit = forceLimitOf(w.judgedForceAxis, units).unit

@@ -70,6 +70,7 @@ proc drawsTooltip(text: string): bool =
   # glyphs with the whole text, laid out here as one text. A tooltip drawn a line at a time
   # (chrome's) puts the item spacing between its lines, so a glyph may sit lower by that
   # spacing for each line before it.
+  # The binding declares ImDrawIdx as cushort. The C build uses unsigned int.
   {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   for i in 0..3:
     let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)

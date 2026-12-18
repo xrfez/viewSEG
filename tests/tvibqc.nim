@@ -31,6 +31,8 @@
 ## lead-in still failed on average phase (93.5°) and said "the last 2.0 s ... lie past the end"
 ## after the no-match sentence. Restoring the old accelerometer wording failed with "the
 ## accelerometer paragraph should explain project storage and reuse on the next .vib".
+## Restoring "Empty keeps the default, 1 %" failed with "Same sweep should explain that empty
+## keeps its value".
 ##
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
@@ -39,6 +41,8 @@ import std/[assertions, math, os, random, strutils]
 import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
   vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/core/signatures except QcLimit
+from viewSEG/core/state import AppState
+from viewSEG/core/vibdocs import vibSettingTip, vsSameSweep
 import processSEG/core/shift
 import processSEG/vibroseis/vibqc
 import parseSSDAT/types
@@ -1534,13 +1538,9 @@ proc theDelayGatesTheJudgment() =
           doAssert m.status == qsPass, $m.limit & " " & $m.status & " " & m.why
   block the_same_sweep_box_keeps_the_previous_value:
     let root = currentSourcePath().parentDir.parentDir
-    let docs = readFile(root / "src" / "viewSEG" / "core" / "vibdocs.nim")
-    let window = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "vibsettings.nim")
-    doAssert "Empty keeps the previous value" in docs
-    doAssert "vibSettingTip" in window
-    doAssert "Empty keeps the previous value" notin window
-    doAssert "Empty keeps the default, 1 %" notin docs and
-      "Empty keeps the default, 1 %" notin window
+    let tip = vibSettingTip(AppState(), AnalysisWindow(), vsSameSweep)
+    doAssert "Empty keeps the previous value" in tip and
+      "Empty keeps the default, 1 %" notin tip, "Same sweep should explain that empty keeps its value"
     let doc = readFile(root / "docs" / "user" / "signature-files.md")
     doAssert "default, 1 %, stays" notin doc
     doAssert "previous value stays" in doc

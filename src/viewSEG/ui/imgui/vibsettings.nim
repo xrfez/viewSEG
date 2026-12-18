@@ -74,7 +74,8 @@ proc cachedWeightFindings(ui: var VibSettingsUi; st: AppState): FleetWeights =
     ui.weights = (list.revision, list.pairs.len, list.entries.len, st.vibWeightFindings())
   ui.weights.found
 
-proc vibFindings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; planeAt: int): seq[string] =
+proc vibFindings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow;
+    planeAt: int): seq[string] =
   ## What the settings wheel's groups hold that is a finding, one line each: the weights of the
   ## folder differ, a typed 100 % force not applied, the top frequency's warning, the
   ## controller's QC following set A while B is judged. They are told under the verdict, so
@@ -380,8 +381,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   # (a signature file's typed 100 % force is shown as it is applied: in the unit now on the
   # axis, or not at all when it was typed in another unit and cannot be converted)
   let sigWin = forceNote.len > 0 and not weighted
-  let shownHundred = shownHundredValue(p, weighted, forceNote.len > 0, w.result.hundredProblem,
-    w.result.qc.hundredPct)
+  let shownHundred = shownHundredValue(p, weighted, forceNote.len > 0, w.result.qc.hundredPct)
   let hundred = showScaled(shownHundred, forceShown.divisor)
   if limitBox("##hundred." & (if weighted: "m." else: "g.") & forceShown.unit, hundred, box,
       typed):

@@ -136,7 +136,6 @@
 ## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
 ## leaves them available.
 ## With the 100 % force row showing the stored newtons, "1000 lbf was 4448.22162".
-## With the unapplied force still reported, "the blank 100 % box was not blank".
 ## With the Ref row naming the trace, "Plan 1 was not the shown reference".
 ## With signature M polarity still offered, "signature mass polarity was offered".
 ## With Set from this sweep naming forceHundredPct while judging the made force,
@@ -1259,8 +1258,7 @@ proc main*() =
     ## Set from this sweep's field, Reset's built-in words, Judge set's persistence and the
     ## settings row's tooltip with a finding.
     ## Seen to fail: with the row showing the stored newtons, "1000 lbf was 4448.22162";
-    ## with the unapplied force still reported, "the blank 100 % box was not blank"; with
-    ## the Ref row naming the trace, "Plan 1 was not the shown reference"; with signature
+    ## with the Ref row naming the trace, "Plan 1 was not the shown reference"; with signature
     ## M polarity still offered, "signature mass polarity was offered"; with Set from this
     ## sweep naming forceHundredPct while judging the made force, "the made force was given
     ## forceHundredPct"; with Reset still saying targetPct 100 on a signature file, "a
@@ -1341,8 +1339,7 @@ proc main*() =
         doAssert st.plots[0].result.judgedAxis.endsWith("(N)"), st.plots[0].result.judgedAxis
         doAssert st.plots[0].result.hundredProblem.len == 0, st.plots[0].result.hundredProblem
         let w = st.plots[0]
-        let shown = shownHundredValue(w.params, w.judgedWeighted, true,
-          w.result.hundredProblem, w.result.qc.hundredPct)
+        let shown = shownHundredValue(w.params, w.judgedWeighted, true, w.result.qc.hundredPct)
         let expect = sensible(showScaled(shown,
           forceLimitOf(w.judgedForceAxis, usImperial).divisor))
         let hundred = st.row("hundred")
@@ -2013,7 +2010,8 @@ proc main*() =
       let examples = FirstBreakGuide.split("```json")
       doAssert examples.len == 6
       let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
-      doAssert calls.mapIt(it["name"].getStr) == @["state", "command", "wait", "state", "screenshot"]
+      doAssert calls.mapIt(it["name"].getStr) ==
+        @["state", "command", "wait", "state", "screenshot"]
       let fe = Frontend()
       st.apply Command(kind: ckAuxWindow, onScreen: true)
       st.useLiveAgentLevel(alLook)
