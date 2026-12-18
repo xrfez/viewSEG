@@ -68,8 +68,8 @@ See the [plot controls](docs/plot-window.md#new-plot),
 [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
 [vibrator signature files guide](docs/user/signature-files.md) for how header weights affect
-ground force and when QC skips a sweep, and for
-[sample interval options](docs/user/signature-files.md#reopen-with-options).
+ground force, which weight findings folder QC reports, and when QC skips a sweep. The guide also
+covers [sample interval options](docs/user/signature-files.md#reopen-with-options).
 [Agent control](docs/agent-control.md#running-the-folder-reports) covers Vibrator QC reads and runs.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)

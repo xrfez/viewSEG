@@ -162,17 +162,18 @@ func weightBit(name: string; headerLb, jobKg: float64): string =
     ", the job's " & sensible(jobKg) & " kg"
 
 func weightFindings*(header: VibWeights; holdDownKg, baseplateKg,
-    reactionKg: float64): seq[string] =
+    reactionKg: float64; massUnits = usMetric): seq[string] =
   ## Where a `.vib` header's weights are not the job's. Words only: nothing
   ## is corrected or rescaled. Empty when the job set none, or they agree.
   ## With a hold-down job weight typed, a header hold-down weight that is
   ## unusable (NaN, infinite or above 1,000,000 lb) is its own finding,
-  ## "hold-down weight unavailable (job: ... kg)", even when the header states
-  ## no weight at all. An unusable weight in a reported mismatch reads
-  ## "unavailable".
+  ## "hold-down weight unavailable (job: <weight>)". The job weight in that
+  ## finding is shown as in the job box in `massUnits`. An unusable weight in
+  ## a reported mismatch reads "unavailable".
   var bits: seq[string] = @[]
   if not holdDownKg.isNaN and not usableWeight(header.holdDownLb):
-    result.add "hold-down weight unavailable (job: " & sensible(holdDownKg) & " kg)"
+    let shown = sensible(massBoxValue(holdDownKg, massUnits))
+    result.add "hold-down weight unavailable (job: " & shown & " " & massName(massUnits) & ")"
   else:
     let bit = weightBit("hold-down", header.holdDownLb, holdDownKg)
     if bit.len > 0: bits.add bit
@@ -196,8 +197,8 @@ func fleetWords*(sweeps: openArray[tuple[vibrator: int;
   if unknown.len > 0: result.add unknown
 
 proc attachPairs*(rows: var seq[FolderRow]) =
-  ## Pairing adds the partner's name, and copies a judged `.vib`'s polarity
-  ## and warnings onto its partner, the way a Vibrator window shows them on
+  ## Pairing adds the partner's name and copies a judged `.vib`'s polarity,
+  ## warnings and weight findings onto its partner, the way a Vibrator window shows them on
   ## a file opened with its pair. Every file keeps its own verdict, sentence
   ## and measures, and is counted under that verdict. A problem or a skipped
   ## file keeps them too. An unpaired file is left as it is.

@@ -168,10 +168,13 @@ carries a warning sign.
   this configuration; until a window has set it, that window says that vibrator signature QC is
   not configured.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate
-  and reaction-mass weights of the job, in kilograms, stored once in the project (inactive with
-  no project). The folder QC compares them with each `.vib` header's weights and never applies
-  them. With a hold-down weight typed, a `.vib` whose hold-down weight is unusable (not a number,
-  infinite, or above 1,000,000 lb) is a finding: "hold-down weight unavailable (job: ... kg)".
+  and reaction-mass weights of the job. The boxes show kg or lb according to the Units setting.
+  The project stores the weights in kilograms. The boxes are inactive without a project.
+  Folder QC compares these weights with each `.vib` header's weights and never applies them.
+  If you enter a job hold-down weight and the header's weight is unusable (NaN, infinite, or
+  above 1,000,000 lb in magnitude), QC reports `hold-down weight unavailable (job: <weight>)`.
+  The finding quotes the job weight as shown in the box when QC runs. A paired `.dat` also
+  shows the weight findings of its judged `.vib`.
 - **Which sweep this is.** A line at the top of the window gives the trigger time in UTC to
   the millisecond, the controller and the vibrator, and, only when the file gives them, the
   line and station and the shot and sweep ids (a point is never derived from the GPS position).

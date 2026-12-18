@@ -585,7 +585,7 @@ proc judgeItem(it: ItemContext; a: ptr FolderItems; i: int): FolderRow {.nimcall
 
 proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
     files: seq[FolderListed]; target: ptr FolderQcSinkObj; choice: SignatureChoice;
-    choices: seq[SignatureChoice]; reference: FolderReference) =
+    choices: seq[SignatureChoice]; reference: FolderReference; massUnits: UnitSystem) =
   var table = FolderTable(problems: ask.problems, rows: @[])
   var keys: seq[PairKey] = @[]
   for f in files: keys.add pairKeyOf(f.path, f.info)
@@ -630,8 +630,9 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
     let note = paired.notes.getOrDefault(item.path)
     if outcome.ok:
       var row = outcome.value
-      row.weightWords = weightFindings(item.info.weights, weights.holdDownKg,
-        weights.baseplateMassKg, weights.reactionMassKg)
+      if item.info.kind == sgVib:
+        row.weightWords = weightFindings(item.info.weights, weights.holdDownKg,
+          weights.baseplateMassKg, weights.reactionMassKg, massUnits)
       if note.len > 0: row.warnings.add note
       table.rows.add stamped(row, item.info, partnerInfo, partner)
     elif outcome.failure.cancelled or ctx.cancelled:
@@ -643,10 +644,12 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
     else:
       let e = outcome.failure
       let why = if e.msg.len > 0: e.msg else: e.name
-      table.rows.add stamped(FolderRow(path: item.path, kind: item.info.kind,
-        pair: partner, outcome: foProblem, problem: why,
-        weightWords: weightFindings(item.info.weights, weights.holdDownKg,
-        weights.baseplateMassKg, weights.reactionMassKg)), item.info, partnerInfo, partner)
+      var row = FolderRow(path: item.path, kind: item.info.kind, pair: partner,
+        outcome: foProblem, problem: why)
+      if item.info.kind == sgVib:
+        row.weightWords = weightFindings(item.info.weights, weights.holdDownKg,
+          weights.baseplateMassKg, weights.reactionMassKg, massUnits)
+      table.rows.add stamped(row, item.info, partnerInfo, partner)
   var sizes = newSeq[int64](count)
   for i, item in files:
     try:
@@ -664,9 +667,11 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
 
 proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListed];
     sink: ptr FolderQcSinkObj; choice = SignatureChoice();
-    reference = FolderReference(); choices: seq[SignatureChoice] = @[]): JobWork {.jobMaker.} =
+    reference = FolderReference(); choices: seq[SignatureChoice] = @[];
+    massUnits = usMetric): JobWork {.jobMaker.} =
   ## Judges each of `files` in order, on a job thread (`folderQcSpec`).
-  ## `weights` are compared with a `.vib` header and never applied. `choice`
+  ## `weights` are compared with a `.vib` header and never applied. An unavailable hold-down
+  ## finding shows the job weight in `massUnits`. `choice`
   ## is the open choice; the default is the file's own. `choices`, when given, are each
   ## file's (`files[i]` is decoded with `choices[i]`, as a window opens it). `reference.path`,
   ## when set, is read once and used instead of the recorded reference when the
@@ -680,4 +685,4 @@ proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListe
   let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      runFolder(ctx, ask, weights, files, into, choice, choices, reference)
+      runFolder(ctx, ask, weights, files, into, choice, choices, reference, massUnits)

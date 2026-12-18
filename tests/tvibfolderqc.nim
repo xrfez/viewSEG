@@ -14,12 +14,15 @@
   ## archive sentence, `recordedReference` still finds that fault. With the FFID
   ## cell left empty, `shotLogMatch` finds no "7001"; with a row taken when none
   ## fits, `shotOf` indexes past the log.
+  ## With either .vib check removed, `folderWeightFindings` finds weight words on a
+  ## .dat with no header weights. With kilograms used for the job box's pounds,
+  ## the warning on the unusable .vib and its partner quotes "18143.6948 kg".
 
-import std/[math, options, os, strutils]
+import std/[assertions, math, options, os, strutils]
 import parseSSDAT
 import parseSSVIB
-import viewSEG/core/[jobs, project, settings, shotfollow, shotlog, signatures, sigtypes, sweepinfo, units,
-  sigjudge, vibanalysis, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+import viewSEG/core/[jobs, project, reportrun, settings, shotfollow, shotlog, signatures, sigjudge,
+  sigtypes, state, sweepinfo, units, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
 import utils/[fixtures, sigfiles, waiting]
 
@@ -86,8 +89,8 @@ proc main*() =
   block unusableHoldDownIsFinding:
     ## With a hold-down job weight typed, an unusable header hold-down weight
     ## (NaN, infinite, above 1,000,000 lb) is a finding. Seen to fail when
-    ## the finding was removed (NaN, +Inf and 2,000,000 lb counted as close
-    ## or hidden by the all-NaN early return).
+    ## the finding was removed: NaN and infinity went unreported, while
+    ## 2,000,000 lb produced the generic mismatch.
     let jobKg = 10000.0
     let words = "hold-down weight unavailable (job: " & sensible(jobKg) & " kg)"
     for bad in [NaN, Inf, 2_000_000.0]:
@@ -98,6 +101,56 @@ proc main*() =
     let usable = VibWeights(holdDownLb: 40000, baseplateLb: 6000, massLb: 4000)
     doAssert weightFindings(usable, 40000.0 * KgPerLb, NaN, NaN).len == 0
     doAssert weightFindings(VibWeights(holdDownLb: NaN), NaN, NaN, NaN).len == 0
+
+  block folderWeightFindings:
+    withFixtures fx:
+      let dir = fx.dir / "sweeps"
+      let matched = datFile(dir, "matched.dat", SynthDat(samples: 600,
+        trigger: DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5, second: 6,
+          nanosecond: 500_000_000)))
+      let vib = vibFile(dir, "0001.VIB")
+      let standalone = datFile(dir, "standalone.dat", SynthDat(samples: 600,
+        trigger: DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 6, second: 6)))
+      let lost = datFile(dir, "lost.dat", SynthDat(samples: 600,
+        trigger: DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 7, second: 6)))
+      let inherits = datFile(dir, "inherits.dat", SynthDat(samples: 600,
+        trigger: DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 8, second: 6,
+          nanosecond: 500_000_000)))
+      var unusable = SynthVib(start: VibTime(year: 2001, month: 2, day: 3,
+        hour: 4, minute: 8, second: 6))
+      unusable.header.holdDownLb = NaN
+      let badVib = vibFile(dir, "0002.VIB", unusable)
+      let files = @[listed(standalone), listed(matched), listed(vib), listed(lost),
+        listed(inherits), listed(badVib)]
+      removeFile(lost) # A listed .dat can disappear before a worker opens it.
+
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job")
+      doAssert st.settle(st.inProject), "the project did not open"
+      st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile())
+      var settings = st.settings
+      settings.units = usImperial
+      st.apply Command(kind: ckSettings, settings: settings)
+      st.apply Command(kind: ckVibWeights, vibWeights: VibJobWeights(
+        holdDownKg: storeMass(40000, usImperial)))
+      let config = vibQcConfig(st)
+      doAssert st.vibratorRunWhy(config) == "", st.vibratorRunWhy(config)
+      let sink = st.judgeFiles(config, files, FolderChoice(folder: dir))
+      doAssert st.settle(st.folderRun(frVibrator).stage == rsDone), $st.folderRun(frVibrator)
+
+      let finding = @["hold-down weight unavailable (job: 40000 lb)"]
+      let expectations = [(standalone, foJudged, "", @[]), (matched, foJudged, vib, @[]),
+        (vib, foJudged, matched, @[]), (lost, foProblem, "", @[]),
+        (inherits, foJudged, badVib, finding), (badVib, foJudged, inherits, finding)]
+      doAssert sink.result.rows.len == expectations.len, $sink.result.totals
+      var wrongWords: seq[string] = @[]
+      for i, (path, outcome, partner, words) in expectations:
+        let row = sink.result.rows[i]
+        doAssert row.path == path and row.outcome == outcome and row.pair == partner, $row
+        if row.weightWords != words:
+          wrongWords.add path.extractFilename & " expected " & $words & ", got " & $row.weightWords
+      doAssert wrongWords.len == 0, wrongWords.join("\n")
 
   block pairKeepsOwnVerdict:
     ## A paired `.vib` that fails keeps that verdict, sentence and measures,
