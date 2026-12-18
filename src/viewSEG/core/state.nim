@@ -4071,8 +4071,7 @@ proc retryPanel(state: var AppState; k: int) =
     let (path, gather, follow, by, returns) = (state.opening[at].path,
       state.opening[at].gather, state.opening[at].follow, state.opening[at].by,
       state.opening[at].returns)
-    state.opening[at].unwanted = true
-    discard state.jobs.cancel(state.opening[at].job)
+    dropOpen(state.jobs, state.opening[at])
     state.log.add(sevInfo, path.extractFilename, "Opening " & path.extractFilename & " again.")
     if returns: state.showReturning(path, p.id, gather, by) # still a return
     else: state.showPath(k, path, gather, follow, by) # the same open: whoever asked for it

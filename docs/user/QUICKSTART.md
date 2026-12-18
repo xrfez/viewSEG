@@ -2853,7 +2853,7 @@ demultiplexed copy. **Automatic** reads files on network shares unmapped. On Lin
 macOS it maps other files, except those on a FUSE mount (sshfs and the like). Windows checks
 whether the drive or its media can be unplugged before mapping a file. USB disks are read
 unmapped. Point at each option for what it does. **Reopen** reads the file again
-in the windows that show it, at the record they show; its kills and polarity
+in the Seismic window at the same record, with the Aux window following it. Kills and polarity
 reversals stay, and so do the selection, the FFT and plot windows of its traces, and the
 survey join, when the file has as many traces as before (the join is matched again:
 Messages say it was kept once that match succeeds, or that it was dropped and why if it

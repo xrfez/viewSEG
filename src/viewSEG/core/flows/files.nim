@@ -431,9 +431,8 @@ proc reopen*(state: var AppState; i: int; now: bool)
   ## is opened again.
 
 proc showAgain*(state: var AppState; path: string)
-  ## Shows `path` again where it waits (`reopens`), at the gather shown before
-  ## (`showReturning`). Once a reopen with options took the file in, each
-  ## other panel that showed it shows it again at once.
+  ## Withdraws the Seismic window's wait for `path` and shows it at the previous
+  ## gather. For a held derived view, opens its origin again for correlation.
 
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false)
@@ -770,17 +769,17 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   ## open job read (`Session.crs`); nothing is read or transformed here.
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
-proc dropOpen(state: var AppState; o: var Pending) =
-  # An open no longer wanted: dropped if it comes all the same.
+proc dropOpen*(jobs: Jobs; o: var Pending) =
+  ## Marks an open unwanted so any late result is dropped, and cancels its job.
   o.unwanted = true
-  discard state.jobs.cancel(o.job) # queued: never runs; running: asked to stop
+  discard jobs.cancel(o.job) # queued: never runs; running: asked to stop
 
 proc supersedeOpen(state: var AppState; panel: PanelId; path: string) =
   # `path` asked for in `panel` withdraws the panel's wait for a changed file
   # and its open of another file.
   state.reopens.keepItIf(it.panel != panel or it.path == path)
   for o in state.opening.mitems:
-    if o.panel == panel and o.path != path and not o.unwanted: state.dropOpen(o)
+    if o.panel == panel and o.path != path and not o.unwanted: dropOpen(state.jobs, o)
 
 proc supersedeReturn(state: var AppState; path: string) =
   # `path`, opened without a panel of its own and shown in the Seismic window,
@@ -789,7 +788,7 @@ proc supersedeReturn(state: var AppState; path: string) =
   state.reopens.keepItIf(it.panel != MainPanel or it.path == path)
   for o in state.opening.mitems:
     if o.returns and o.panel == MainPanel and o.path != path and not o.unwanted:
-      state.dropOpen(o)
+      dropOpen(state.jobs, o)
 
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
@@ -847,7 +846,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
       swap = true
       carry = state.carryOf(state.sessions[old])
       state.reopen(old, now = false)
-      for r in state.reopens: # the first panel that showed it gets it, at its record
+      for r in state.reopens: # restore the Seismic window's record
         if r.path == s.path:
           (panel, replacing, gather) = (r.panel, true, r.gather)
           break
@@ -933,7 +932,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.showTrace(k, state.sessions.high, state.jump.trace, state.jump.record)
     state.jump = ("", -1, -1)
   if swap:
-    state.showAgain(path) # the other panels that showed the file
+    state.showAgain(path) # withdraws the window's wait or reopens the held origin
     state.carryOver(carry, state.sessions.high)
 
 proc adoptDerived*(state: var AppState; s: sink Session) =
@@ -1149,20 +1148,17 @@ proc reopen*(state: var AppState; i: int; now: bool) =
 
 proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: CommandOrigin) =
   ## "Reopen with options": `path` (canonical) opened anew with `choice`,
-  ## which its later opens this run take too, in the panels that show it
-  ## (keeping their display, view and record), or in the main panel when
-  ## none does. The new open runs first, on the open job; it takes the open
-  ## file's place only when it opened with traces (`adoptOpened`), keeping the
-  ## selection, the geometry join and the windows of the traces when it has
-  ## as many. Else the file stays as it was, and so does its choice: the
-  ## choice is written only once the new open is taken in, so a reopen that
-  ## is superseded or cancelled leaves the one that was in force. An open
-  ## of it under way is no longer wanted.
+  ## which its later opens this run take too. The Seismic window keeps its
+  ## display, view and record when it already shows the file. The new open
+  ## runs first in the background. It replaces the old file only when it has
+  ## opened with traces (`adoptOpened`), keeping the selection, the geometry
+  ## join and the plot windows when the trace count stays the same. If it fails,
+  ## the file and its choice stay as they were. The choice is written only once
+  ## the new open is taken in. A superseded or cancelled reopen leaves the
+  ## choice in force. An open of the file under way is no longer wanted.
   let name = path.extractFilename
   for o in state.opening.mitems:
-    if o.path == path and not o.unwanted:
-      o.unwanted = true
-      discard state.jobs.cancel(o.job)
+    if o.path == path and not o.unwanted: dropOpen(state.jobs, o)
   if not state.prepared.session.isNil and state.prepared.session.path == path:
     state.release(move state.prepared.session) # opened with the options before
     state.prepared = (NoJob, nil)

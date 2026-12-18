@@ -1660,11 +1660,11 @@ file and an `OpenChoice` (the standard, `vfFull`, two's-complement mantissas, th
 the demultiplexed copy's folder), kept per file for the run (`AppState.openChoices`) and
 given to every open job of that file (`openFileWork`, `openWork`: `openOptions`). The file
 is opened again with the choice by an open job while the open one stays shown. Only when
-that open has traces does it take the open one's place (`adoptOpened`), in every panel that
-showed it, each at the record it showed, with the selection, the analysis windows and the
-survey join carried over. Unfrozen analysis windows refresh once the previous session's
-exclusive close allows the replacement to be read. A following window also waits for its
-panel's trace order. When the open fails or has no traces, the file stays as it was and
+that open has traces does it take the open one's place (`adoptOpened`). The Seismic
+window returns to its previous record, and the Aux window follows it. The selection,
+analysis windows and survey join carry over. Unfrozen analysis windows refresh once the
+previous session's exclusive close allows the replacement to be read. A following window
+waits for its panel's trace order. When the open fails or has no traces, the file stays as it was and
 the choice is not kept. The choice is written to `openChoices` only at that swap. A choice
 that changes how the index is made neither reads nor writes the index cache (the cache is
 the default reading's), and a file with a choice is never prepared in the background with
