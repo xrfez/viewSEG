@@ -12,7 +12,13 @@ remembered about each file (its kills, reversals and the like, keyed by the file
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
 uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`: the project's
-working database, on this computer. Every open of the project (from the window, by an agent,
+working database, on this computer. A project whose `project.nif` has no id (made by 0.5.1
+and earlier) is given one when it opens: after its lock and folder checks, and before its
+database is looked up, the new id is written into `project.nif` whole, so the project has its
+own database from then on, empty at first; its survey is imported again (Import again). A
+project that is refused (another program has it open, its folder cannot be written) or only
+inspected before a restart is not given one; an id that cannot be saved is said, the project
+is not opened and its lock is let go. Every open of the project (from the window, by an agent,
 at a start, the default project) records in it the project's name, its folder and the time
 of the open. Edit > File memory... names it and its path, lists the
 files it remembers, says what it holds (its files, edits, job rows, size on disk and the
@@ -49,7 +55,7 @@ before setting the destination aside. If that folder changes after the question,
 stops and Messages names the folder. Without a destination folder the move is a plain
 rename and leaves a `.before-take` folder alone. A database whose folder is still there (a copy of
 the project), or one whose folder does not answer, is not
-offered; a project with no id asks nothing. An agent sees the question in the `project`
+offered; a project just given an id asks nothing. An agent sees the question in the `project`
 part (`recordsQuestion`) and cannot answer it: taking a database is the user's click only.
 A project whose folder cannot be written is refused before it opens, so its
 database is not used. A file this process already holds is not judged again. A header that
@@ -59,8 +65,8 @@ making it, or one stopped before its schema was written) is new, not older: it i
 and given the schema, not set aside. Two opens of a new records database at the same
 moment do not refuse each other: the version and the table count are read together, so
 a creation in flight is taken whole or not at all, and the one that does not see it yet
-waits and then opens it. A project
-with no id keeps the user's database, and that file is set aside when it is older.
+waits and then opens it. With no
+project, the user's database is set aside the same way when it is older.
 Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
 asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
@@ -149,7 +155,7 @@ inside its old `survey/` folder untouched.
   such as `.viewseg`, and there is none.)
 - **`project.nif`** describes the project. It has its name, data folders, survey import
   options and units, and the
-  project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: a project with an id keeps them in its records database (below), and a writable project with no id keeps them for this session only. An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
+  project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: the project's records database keeps them (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
   position replaces the header's and the survey's for a trace recorded at or after
@@ -167,7 +173,7 @@ inside its old `survey/` folder untouched.
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
- not there, not in the project folder. This file also holds the job tables, and the project's station moves and trace rules (`station_move`, `trace_rule`, `trace_rule_notch`). Those lists are read when the project opens; until that read has come, an edit of them (a window's or an agent's) is refused with "the project is still opening", because the write it makes would replace what the database holds. They are replaced in one write when they change, including a New-project carry. A write that fails (a full disk, a locked or unavailable database) is said in Messages, "The station moves were not kept: <why>" (or the trace rules, or both), once until a write is kept; the change stays in effect for the run, and the Trace rules window says, above the list the write left owed (the rules or the station moves), that it was not kept, also when that list is empty. A writable project with no id has no records database of its own: its station moves and trace rules are kept for this session only, and each open and the Trace rules window say "this project has no id: its station moves and trace rules are kept for this session only". A project keeps at most 10,000 of each, and 1,000 rules with a filter; one past that is refused at once. They are not written into `project.nif`, and an older document's nodes for them are not migrated. A project has one
+ not there, not in the project folder. This file also holds the job tables, and the project's station moves and trace rules (`station_move`, `trace_rule`, `trace_rule_notch`). Those lists are read when the project opens; until that read has come, an edit of them (a window's or an agent's) is refused with "the project is still opening", because the write it makes would replace what the database holds. They are replaced in one write when they change, including a New-project carry. A write that fails (a full disk, a locked or unavailable database) is said in Messages, "The station moves were not kept: <why>" (or the trace rules, or both), once until a write is kept; the change stays in effect for the run, and the Trace rules window says, above the list the write left owed (the rules or the station moves), that it was not kept, also when that list is empty. A project keeps at most 10,000 of each, and 1,000 rules with a filter; one past that is refused at once. They are not written into `project.nif`, and an older document's nodes for them are not migrated. A project has one
 shot table, `job_source`, one row per shot keyed by the shot's time (UTC microseconds since
 1970), with the shot's cells by column (`job_source_text`, the columns named in
 `shot_column`) and its stored job counts. A cell's text is kept as the file wrote it; beside
@@ -238,9 +244,9 @@ When the database holds no survey or lacks listed SEG P1 files, the Project wind
 opens once with a notice showing the missing file count and the import date in UTC
 when known. **Import again** merges the missing originals with their saved SPS reading choices, coordinate
 systems, options and units, each original for the kinds of record it still gave (a combined
-file whose relations a later file replaced gives its points alone). A project without an id
-has no records database and so holds no survey: it shows no notice, and `import survey
-again` is refused for it. Import again requires a writable records database. It tries
+file whose relations a later file replaced gives its points alone). A project given an id
+at open (made by 0.5.1 and earlier) starts with an empty database of its own: it shows the
+notice, and Import again brings its survey in. Import again requires a writable records database. It tries
 each recorded project-relative path first, then the
 last absolute path. If any cannot be opened, the window lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
@@ -362,7 +368,7 @@ transaction. Shot-log rows stay and their
 template totals become NULL. A shot-log
 import committed while a survey is loaded sets `template_receivers` again after its merge;
 a cell edit does not. When there is no
-project, the project has no id, or the project closes before that request is sent, nothing
+project, or the project closes before that request is sent, nothing
 is written there. One written by an older version of the program is renamed beside it as
 `records-old-schema-<version>.vsdb` (a free name such as
 `records-old-schema-<version>-2.vsdb` when that exists; its `-wal`, `-shm` and `-journal`
@@ -375,7 +381,7 @@ database from a newer version is not renamed and not opened. A file this process
 holds is not judged again. A header that cannot be read is not called older; the
 open says why the file could not be used. A rename that cannot be made leaves the old file
 and says why it is not used.
-With no project, or a project with no id, it is the user's database
+With no project, it is the user's database
 (`<config>/records/records.vsdb`), renamed aside beside itself the same way when it is older.
 A project made by an earlier version may have a `files/` folder, which is neither read nor removed. Opening,
 closing, quitting and jobs do not write a records file in the project folder. Project >
@@ -773,7 +779,7 @@ second.
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
-| Trace rules and station moves (the records database when the project has an id; a project with no id keeps them for this session only); sensors, the vibrator profile (the document) | yes | |
+| Trace rules and station moves (the records database; a project with no id is given one when it opens); sensors, the vibrator profile (the document) | yes | |
 | The shot table, in the project's database, and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |

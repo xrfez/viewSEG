@@ -9,11 +9,12 @@
 ## its receivers gives them alone, the X file the relations. Seen to fail with the kinds not
 ## passed, or not honoured for relations: "Name one relation file: all.sps and new.x both hold
 ## relations"; with points not filtered, sources came back.
-## A project without an id holds no survey: no notice, and `import survey again` is refused
-## by its own name ("this project has no id"). With no records database to import into, the
-## refusal names `import survey again`, not "join geometry". Seen to fail: with the id check
-## left out, the notice was shown; with the database check left out of the Import again arm,
-## the line named "join geometry".
+## A project without an id (made by 0.5.1 and earlier) is given one at open, and with it its
+## own database: the survey not there is said, and `import survey again` brings it in. Seen to
+## fail with no id given at open: "a project without an id was not given one". With no records
+## database to import into, the refusal names `import survey again`, not "join geometry". Seen
+## to fail: with the database check left out of the Import again arm, the line named "join
+## geometry".
 ## A store that failed to open still has an ID. With no check that the store is writable,
 ## Import again was admitted for that store and only failed on its job.
 ## Searching for the raw Windows path missed the escaped NIF string and added no legacy copy.
@@ -25,7 +26,8 @@ from viewSEG/core/survey import SurveyContent
 from viewSEG/core/appstate import AppState
 from viewSEG/core/nif import nifString
 from viewSEG/core/records/storeprotocol import RequestId
-from viewSEG/core/records/travelnames import localDir, projectKey, canonicalFolder, WorkingName
+from viewSEG/core/records/travelnames import localDir, projectKey, canonicalFolder, WorkingName,
+  isProjectId
 from viewSEG/core/flows/files import surveyBusy
 from viewSEG/remote/tools import Frontend, runCommand, stateReport
 import utils/[fixtures, waiting]
@@ -151,11 +153,12 @@ proc main*() =
       n.agentLevel = alKeep
       n.apply Command(kind: ckOpenProject, projectPath: plain)
       doAssert n.settle(n.inProject and not n.surveyBusy and n.jobs.active.len == 0)
-      doAssert n.report["notice"].getStr == "", "a project without an id showed the notice"
-      n.again(ignored = true)
-      let line = n.ignoredLine
-      doAssert line == "Ignored \"import survey again\": this project has no id, so it has " &
-        "no records database to import into.", line
+      doAssert isProjectId(n.project.doc.id), "a project without an id was not given one"
+      let shown = n.report["notice"].getStr
+      doAssert "is not on this computer" in shown, "a project given an id showed no notice: " &
+        shown
+      n.again()
+      doAssert n.project.surveyHeld, n.project.surveyNote
 
     block noDatabase:
       # no records database in this run: the refusal names the command that was sent

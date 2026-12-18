@@ -1832,7 +1832,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   frontend calls with the settings' folder: tests that do not call it remember nothing). A
   writable project with an id uses its own,
   `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty when it is not
-  there. A project with no id keeps the user's database. Nothing is
+  there. A project with no id is given one when it opens
+  (`core/projectjobs`). Nothing is
   written to or read from the project folder when a project opens or closes, when the program
   quits, or after a job. A project's records start empty. Records made with the project open
   in an earlier version are in the program's own database and are not shown in the project;
@@ -1920,7 +1921,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   if it omits R. Clear survey uses the same exclusive database job resource. Its transaction
   empties both preplots, the survey file rows and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot-log import
-  committed while a survey is loaded sets `template_receivers` again after its merge. A project with no id and no project write nothing. The merge
+  committed while a survey is loaded sets `template_receivers` again after its merge. No project writes nothing. The merge
   and clear of those rows is
   `core/records/jobqueries` (one transaction each, on an open database). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it

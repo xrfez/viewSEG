@@ -39,6 +39,8 @@
 ## With startup answering the queue instead of abandoning it when no project could open,
 ## the queued browse listed files without a project.
 ## Running adoption during inspection writes files other than the lock file.
+## The inspection writes nothing to a project with no id: with the id given before the probe
+## returns, "the inspection gave a project with no id one".
 ## Leaving the probe handle open prevents a later open from taking the lock.
 ## Taking the job error only from the fallback result leaves startup Open done with an
 ## empty error when default opens.
@@ -123,6 +125,8 @@ proc inspectFolder(root: string) =
   doAssert readFile(path) == "", "the inspection wrote to the lock file"
   doAssert files(dir) == @[ProjectFileName] and not fileExists(dir / OwnerName),
     "the inspection wrote project files"
+  doAssert readFile(doc) == projectDocument(ProjectDoc(name: "Inspect")),
+    "the inspection gave a project with no id one"
   doAssert inspect(dir).len == 0
   var lock = fs.lockFile(path, initDuration())
   defer: fs.unlock(lock)

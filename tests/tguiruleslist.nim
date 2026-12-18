@@ -8,22 +8,23 @@
 ##
 ## The window marks a failed write of the trace rules, empty or not, while another
 ## connection holds the records database's write lock, and not a failed write of the
-## station moves alone; a project whose file has no id is marked as keeping its rules for
-## this session only, empty or not. Uses `samples/land/shots.sgy`.
+## station moves alone; a project whose file has no id is given one at open and is not marked
+## as keeping its rules for this session only, empty or not. Uses `samples/land/shots.sgy`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rules-1.png (two rules), rules-2.png (none) and
 ## rules-moves.png (one station move).
 ##
 ## The window lists the project's station moves under the rules, with a Remove per row that
 ## takes the move away; it says none when there is none, marks a failed write of the moves
-## (not of the rules) and, for a project with no id, that they hold for this session only.
+## (not of the rules); a project given an id at open is not marked as holding them for this
+## session only.
 ##
 ## Seen to fail: with Remove sending nothing, "Remove did not take the rule away"; with the
 ## window keyed on the rule count alone, "the list did not follow a rule made elsewhere"; with
 ## the empty line not drawn, "the empty list is not said". With the window reading the failure
 ## of either list, "a failed moves write marked the rules"; with the not-kept line left out of
 ## the filled or the empty list, "the filled list marks the failed write" or "the empty list
-## marks the failed write" did not happen; with the notice always "", "the empty list of an
-## id-less project says session only" did not happen.
+## marks the failed write" did not happen; with no id given at open, "an id-less project
+## given an id says nothing of this session" did not happen.
 ##
 ## The ticks: with the focus gate left off a tick, "the first click on an unfocused window
 ## ticked"; with Remove selected sending one command per ticked row, "Remove selected is one
@@ -37,9 +38,7 @@
 ## "Set 1 rule on" instead of "set 1 rule on". Without the clear action, it kept the ticks.
 ##
 ## The moves: with the moves table's Remove sending nothing, "Remove takes the move away did
-## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said";
-## with their session-only mark left out, "the moves of an id-less project say session only
-## did not happen".
+## not happen"; with the moves' not-kept mark left out, "the failed moves write is not said".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -48,7 +47,7 @@ import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state, stationmoves, tracerules]
 import viewSEG/core/app/listsync
-import viewSEG/core/records/storethread
+import viewSEG/core/records/[storethread, travelnames]
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 import utils/[fixtures, listprojects, waiting]
@@ -265,15 +264,17 @@ proc main*() =
         doAssert "no trace-rule edit to undo" notin e.text, "a zero-count Undo rules was not ignored"
         doAssert "no trace-rule edit to redo" notin e.text, "a zero-count Redo rules was not ignored"
       f.core.rulesUndoable == 0 and f.core.rulesRedoable == 0)
-    step("the empty list of an id-less project says session only", noop,
-      proc (f: FrameInfo): bool = f.hasMark("rules.empty") and f.hasMark("rules.session"))
-    step("the moves of an id-less project say session only", noop,
-      proc (f: FrameInfo): bool = f.hasMark("rules.moves.session"))
+    step("an id-less project given an id says nothing of this session", noop,
+      proc (f: FrameInfo): bool =
+      isProjectId(f.core.project.doc.id) and f.hasMark("rules.empty") and
+        f.hasMark("rules.moves") and not f.hasMark("rules.session") and
+        not f.hasMark("rules.moves.session"))
     proc makeFixed(f: FrameInfo) =
       f.apply Command(kind: ckTraceRule, ruleLine: 5, rulePoint: 1, ruleComponent: 2,
         ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
-    step("the filled list of an id-less project says session only", makeFixed,
-      proc (f: FrameInfo): bool = f.hasMark("rules.count 1") and f.hasMark("rules.session"))
+    step("the filled list of a project given an id says nothing of this session", makeFixed,
+      proc (f: FrameInfo): bool =
+      f.hasMark("rules.count 1") and not f.hasMark("rules.session"))
     var wideLayout = ""
     proc prepareHistoryLabels(f: FrameInfo) =
       for line in [87654321.12, 87654320.12]:

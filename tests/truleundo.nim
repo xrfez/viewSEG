@@ -1,4 +1,6 @@
 ## Trace-rule history spans the window, the plot menu and command callers.
+## A project whose file has no id is given one at open: its rule is kept at a reopen. Seen to
+## fail with no id given: "a project given an id at open said its rules are not kept".
 ## Seen to fail with history recorded only for window edits: undo lost both rules
 ## after a window put followed by an agent put. With the kind filter removed,
 ## Undo rules undid a station move. Without the import guard, generic history traversal
@@ -112,14 +114,15 @@ proc idlessProject(root: string) =
   var state = start(config)
   defer: state.shutdown()
   state.openProject(project)
-  doAssert state.said(NoIdKept)
+  doAssert not state.said(NoIdKept), "a project given an id at open said its rules are not kept"
   state.apply ruleCmd(1)
   doAssert state.undoTraceRules() and state.traceRules.len == 0
   doAssert state.redoTraceRules() and state.traceRules.lines == @[1.0]
   state.apply Command(kind: ckCloseProject)
   doAssert state.settle(not state.inProject)
   state.openProject(project)
-  doAssert state.traceRules.len == 0 and not state.undoTraceRules()
+  doAssert state.traceRules.lines == @[1.0], "the rule of a project given an id was not kept"
+  doAssert not state.undoTraceRules()
 
 proc replacedDatabase(root: string) =
   let project = root / "project"
@@ -417,7 +420,7 @@ proc windowOnly() =
 proc staleAfterOpen(root: string) =
   let project = root / "project"
   makeIdless(project, root / "prepare")
-  var state = start(root / "config")
+  var state = initAppState() # no records database: the open waits for no lists
   defer: state.shutdown()
   state.apply ruleCmd(1)
   let selection = @[state.traceRules[0].ruleKey]

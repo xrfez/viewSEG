@@ -921,7 +921,7 @@ the survey's unit and the elevation when one was given) and the note, in the ord
 kept. A line above it counts them; with none the window says "No receiver station is moved."
 **Remove** on a row takes that move away, as **Remove the move of this station** in the
 plot's menu does; there is no undo for a move. The Project window lists no moves. When a write
-of the moves to the project failed, or the project has no id, a line above the table says so.
+of the moves to the project failed, a line above the table says so.
 
 ## Filters
 

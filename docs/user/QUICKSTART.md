@@ -1424,8 +1424,8 @@ from a time on.
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
-A move is kept in the project's records database when the project has an id, not in the project file, and so are the
-trace rules. A writable project with no id keeps them for this session only: each open and the Trace rules window say "this project has no id: its station moves and trace rules are kept for this session only". An older project file's station moves and trace rules are not carried over:
+A move is kept in the project's records database, not in the project file, and so are the
+trace rules (a project made by 0.5.1 or earlier, with no id, is given one when it opens). An older project file's station moves and trace rules are not carried over:
 Messages says how many when the project opens. Changing or removing
 one does not replace the other moves the database keeps. Just after a project opens, until its
 moves and rules are read, a move or a rule is refused: Messages says "the project is still

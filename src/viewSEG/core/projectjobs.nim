@@ -4,8 +4,9 @@
 ## - `inspectProjectWork` checks the document, lock and writability before a restart.
 ##   It leaves the new copy to open the project and keep its lock.
 ## - `openProjectWork` (interactive lane) reads the project document, takes
-##   the lock between programs, reads the project's window arrangement,
-##   and looks at the data folders. With a
+##   the lock between programs, gives a document with no id (made by 0.5.1 and earlier)
+##   one, saved before its records database is looked up, reads the project's window
+##   arrangement, and looks at the data folders. With a
 ##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
 ## - Project imports and updates write to the records database in `projectjobs/surveyimport`.
@@ -259,6 +260,16 @@ proc projectDocumentExists(path: string): bool =
     if not missing:
       raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
 
+proc giveId(path: string; d: var ProjectDoc) =
+  ## Gives `d`, read from `path` with no id (made by 0.5.1 and earlier), a new one and saves
+  ## it there whole: its records database is found by the id. A failed save raises `IOError`.
+  d.id = newProjectId()
+  try:
+    writeWhole(path, projectDocument(d))
+  except CatchableError:
+    raise newException(IOError, "the project could not be given an id (" &
+      getCurrentExceptionMsg().splitLines()[0] & ")")
+
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject; probe = false; records = ""): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
@@ -315,6 +326,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         ctx.setPhase(result.refusal)
         return
       if probe: return
+      if result.doc.id.len == 0: giveId(doc, result.doc)
       prepareVendorFolder(dir)
       try:
         writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
@@ -357,6 +369,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## and only removes a lock file it made.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
+  ## A document with no id is given one and saved before the records database is looked up;
+  ## a failed save fails the open and lets the lock go.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
   ## With `records` (the configuration folder of the records databases), a project opened
   ## with no records database there notes the one of its id whose folder is gone

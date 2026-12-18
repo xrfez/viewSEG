@@ -25,16 +25,16 @@
 ## message said whatever the counts, "a file with no old lists was said". With a failed
 ## moves write marking every list, "a moves failure marked the rules".
 ## With an older kept answer clearing `owed`, "an older kept answer cleared the newer write's
-## owed list". With the session-only notice not said at open, "the notice was not said";
-## with it said for a project that has an id, "a project with an id was said to keep lists
-## for this session". What the two windows draw is checked in `tguiruleslist` and
-## `tguiproject`.
+## owed list". With a project that has no id not given one at open, "the project was not
+## given an id"; with the session-only notice said for a project that has an id, "a project
+## with an id was said to keep lists for this session". What the two windows draw is checked
+## in `tguiruleslist` and `tguiproject`.
 
 import std/[importutils, json, os, sequtils, strutils, tables]
 import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
-import viewSEG/core/records/[liststore, schema, storeprotocol, storethread]
+import viewSEG/core/records/[liststore, schema, storeprotocol, storethread, travelnames]
 import viewSEG/remote/tools
 import utils/[fixtures, listprojects, waiting]
 
@@ -152,8 +152,9 @@ proc olderKept() =
   doAssert sync.unkept(lpMoves).len == 0, "a kept list was marked"
 
 proc noIdProject(job, config: string) =
-  ## A writable project whose file has no id says, at each open, that its lists are kept
-  ## for this session only, and an edit of a move is gone at the next open.
+  ## A project whose file has no id (made by 0.5.1 and earlier) is given one at open: it is
+  ## not said to keep its lists for this session only, and a move made then is there at the
+  ## next open, with the same id.
   doAssert noIdNotice("", true) == NoIdKept
   doAssert noIdNotice("", false) == "", "a project that is not writable was given the notice"
   doAssert noIdNotice("0123456789abcdef0123456789abcdef", true) == "",
@@ -167,15 +168,18 @@ proc noIdProject(job, config: string) =
   var again = start(config)
   again.apply Command(kind: ckOpenProject, projectPath: job)
   doAssert again.listsRead(), "the id-less project was not opened"
+  let id = again.project.doc.id
+  doAssert isProjectId(id), "the project was not given an id: " & id
   again.apply moveCmd(7)
   doAssert again.stationMoves.len == 1, "the move was not made"
-  doAssert again.said(NoIdKept) == 1, "the notice was not said"
+  doAssert again.said(NoIdKept) == 0,
+    "a project given an id was said to keep lists for this session"
   again.shutdown()
   var third = start(config)
   third.apply Command(kind: ckOpenProject, projectPath: job)
-  doAssert third.listsRead(), "the id-less project was not opened again"
-  doAssert third.said(NoIdKept) == 1, "the notice was not said again"
-  doAssert third.stationMoves.len == 0, "a session-only move was kept"
+  doAssert third.listsRead(), "the project was not opened again"
+  doAssert third.project.doc.id == id, "the id changed at a reopen: " & third.project.doc.id
+  doAssert third.stationMoves.len == 1, "the move was not kept"
   third.shutdown()
 
 proc oldNodes(job, config: string) =

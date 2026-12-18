@@ -9,16 +9,22 @@
 ## - a quit during a switch loses nothing already handed to the old database;
 ## - a write queued before a renamed project's question (`core/app/dbfind`) lands in the
 ##   database that was open, and none is open while the question waits;
-## - a project with no id keeps the user's database. Allowing a survey fill
-##   by removing the id and database checks queued a write there.
-##   This pins the outcome (no survey is held without an id); the `isProjectId` checks in
-##   submitSurveyFill and submitSurveyClear are redundant with `recordsWanted` being "" there.
+## - a project with no id (made by 0.5.1 and earlier) is given one at open, written to its
+##   file, and with it its own database: a survey fill is queued there, a kill is kept, and a
+##   reopen keeps the id and the database. A failed save of the id is said, opens nothing,
+##   leaves the file as it was and lets the lock go. A held project and a folder that cannot
+##   be written are refused as before and their file is not given an id.
 ## - a kill made with no project is not copied into a new project: the plot shows none, the
 ##   project's database has no row, a reopen still has none, and closing the project shows
 ##   the kill again from the user's database. `bringMemory` brings nothing, true or false.
 ##
 ## Seen to fail: with `storeEdits` leaving the kill in memory, `becomeNew` called `makeContent`
 ## and the plot showed the kill ("the plot shows a kill made with no project").
+## Seen to fail: with the id not given at open (`giveId` not called), "a project whose id was
+## not saved was opened"; given before the lock's refusal, "a held project was given an id";
+## before the folder's check, "a project in a folder that cannot be written was given an id";
+## with the save's error not translated, "the failed save was not said"; with the lock kept
+## after a failed open, "a failed save kept the lock".
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
 
@@ -30,7 +36,8 @@ import viewSEG/core/state {.all.}
 from viewSEG/core/app/dbfind import asking
 import viewSEG/core/[project, projectnif]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
-import utils/[fixtures, records, waiting]
+import viewSEG/core/filesystem
+import utils/[faultyfs, fixtures, records, waiting]
 
 import std/importutils
 privateAccess(AppState)
@@ -194,7 +201,7 @@ proc main*() =
       doAssert st.recordsFile == projectDb(config, fx.dir / "Renamed"), st.recordsFile
       st.shutdown()
 
-    block noIdKeepsUser:
+    block noIdGiven:
       let bare = fx.dir / "Bare"
       var st = start(config)
       st.newProject(bare, field)
@@ -207,23 +214,66 @@ proc main*() =
       doAssert close > at, text
       text.delete(at .. close)
       writeFile(doc, text)
+      # a project another program holds, and a folder that cannot be written, are refused as
+      # before, and their file is not given an id
+      var held = fs.lockFile(bare / LockName, initDuration())
+      doAssert held.locked, held.failure
+      var refused = start(config)
+      refused.apply Command(kind: ckOpenProject, projectPath: bare)
+      doAssert refused.settle(refused.projectOpening.len == 0 and refused.jobs.active.len == 0)
+      fs.unlock(held)
+      doAssert refused.project.dir != bare, "a held project was opened"
+      doAssert readFile(doc) == text, "a held project was given an id"
+      install()
+      fault(bare / ProjectLayoutName, fkFail)
+      refused.apply Command(kind: ckOpenProject, projectPath: bare)
+      doAssert refused.settle(refused.projectOpening.len == 0 and refused.jobs.active.len == 0)
+      fault(bare / ProjectLayoutName, fkNone)
+      doAssert refused.project.dir != bare, "a project in a folder that cannot be written opened"
+      doAssert readFile(doc) == text, "a project in a folder that cannot be written was given an id"
+      refused.shutdown()
+      # a failed save of the id is said, opens nothing and lets the lock go
+      fault(doc, fkFail, {foWrite})
+      var failed = start(config)
+      failed.apply Command(kind: ckOpenProject, projectPath: bare)
+      doAssert failed.settle(failed.projectOpening.len == 0 and failed.jobs.active.len == 0)
+      fault(doc, fkNone)
+      setFsHook(nil)
+      doAssert failed.project.dir != bare, "a project whose id was not saved was opened"
+      doAssert failed.log.anyIt("could not be given an id" in it.text),
+        "the failed save was not said"
+      doAssert readFile(doc) == text, "a failed save changed the project's file"
+      var lock = fs.lockFile(bare / LockName, initDuration())
+      doAssert lock.locked, "a failed save kept the lock: " & lock.failure
+      fs.unlock(lock)
+      failed.shutdown()
       var again = start(config)
       again.openProject(bare)
-      doAssert again.project.doc.id.len == 0, again.project.doc.id
-      doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
+      let id = again.project.doc.id
+      doAssert isProjectId(id), id
+      doAssert again.settle(again.recordsReady)
+      doAssert again.recordsFile == projectDb(config, bare), again.recordsFile
       let before = again.jobs.list.len
       let geometry = new SurveyGeometry
       geometry[] = initSurveyGeometry()
       let preplot = new SurveyPreplot
       again.submitSurveyFill(geometry, "", preplot)
-      again.submitSurveyClear()
-      doAssert again.jobs.list.len == before, "survey write queued without a project id"
+      doAssert again.jobs.list.len > before, "no survey write was queued"
+      doAssert again.settle(again.jobs.active.len == 0)
       again.showFile(a)
       again.kill 4
       doAssert again.written
-      doAssert editsAt(config, a).lists[teKilled] == @[4], dumpRows(config)
-      doAssert noVsdb(bare)
+      let db = again.recordsFile
+      doAssert editsIn(db, a).lists[teKilled] == @[4], dumpOf(db)
       again.shutdown()
+      var third = start(config)
+      third.openProject(bare)
+      doAssert third.project.doc.id == id, "the id changed at a reopen: " & third.project.doc.id
+      doAssert third.settle(third.recordsReady)
+      doAssert third.recordsFile == db, third.recordsFile
+      third.showFile(a)
+      doAssert third.editsOf(0).has(teKilled, 4), "the kill was not kept at a reopen"
+      third.shutdown()
 
     block notCarried:
       # a kill made with no project stays in the user's database; a new project shows none

@@ -3,7 +3,8 @@
 ## The import is the only writer from a shot log: no log stays loaded beside the table, so
 ## after an import answered Remove the grid shows the table's shots and nothing brings
 ## the removed shots or an older file's columns back.
-## A project with no id and no project write no job row. A close while the store
+## No project writes no job row; a project with no id (made by 0.5.1 and earlier) is given
+## one at open and stores the log in its own database. A close while the store
 ## job is still queued writes nothing, and does not log a refusal. A refused ask is
 ## logged once, with the store's words, and not asked again.
 ##
@@ -62,9 +63,10 @@
 ## check ("a changed table was not asked again"), the drop in `dropShotLogs` ("Clear shot
 ## log left the question open").
 ## Seen to fail, each `shotTableView != nil` guard of a settle removed alone: the guard of
-## the no-id block (`again.shotTableView != nil`) died with a SEGV on a nil read under
+## the former no-id block (`again.shotTableView != nil`) died with a SEGV on a nil read under
 ## ThreadSanitizer (run 2 of its build); the other two guards are not reached with a nil
 ## view (the settle before each one has the view), so removing them alone passed.
+## With no id given at open, "a project with no id was not given one".
 ##
 ## The whole table is read back in one transaction (`readShotTable`), ascending by
 ## time, each shot with its stable id and one cell per catalogued column; its view
@@ -407,17 +409,18 @@ proc main*() =
     writeFile(doc, text)
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert again.settle(again.inProject and again.project.doc.id.len == 0 and
-      again.recordsReady), "a project with no id did not open"
-    doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
+    doAssert again.settle(again.inProject and again.project.doc.id.len > 0 and
+      again.recordsReady), "a project with no id was not given one"
+    let given = again.recordsFile
+    doAssert given != recordsFileIn(config) and given != projectDb, given
     again.apply Command(kind: ckImportShotLog, logPath: csv)
-    # it keeps no table: the import fills one for this run only
-    doAssert again.settle(again.jobs.active.len == 0 and again.shotTableState.session and
-      again.shotTableView != nil and again.shotTableView.view.rows.len > 0),
-      "the import did not fill the table for this run"
-    doAssert again.said(ShotLogNotKept) and again.imported == 0
-    doAssert jobCount(again.recordsFile) == 0, "a project with no id wrote the user database"
-    doAssert jobCount(projectDb) == 0, "a project with no id wrote the project database"
+    # its own database keeps the table
+    doAssert again.settle(again.imported == 1 and again.jobs.active.len == 0),
+      "the log was not stored"
+    doAssert not again.shotTableState.session, "the table was kept for this run only"
+    doAssert jobCount(given) == 3, "a project given an id did not store three rows"
+    doAssert jobCount(recordsFileIn(config)) == 0, "a project given an id wrote the user database"
+    doAssert jobCount(projectDb) == 0, "the import wrote the database of the id taken away"
     doAssert not again.said("does not hold job rows")
     doAssert not again.said("there is no such database")
     discard again.shutdown()
