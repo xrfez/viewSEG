@@ -1289,9 +1289,10 @@ million points), each time.
 
 **The survey import** (`ckJoin`, Project > Import survey, `ui/imgui/joindialog`).
 `core/projectjobs/surveyimport` reads the selected originals on a worker.
-The parser's point records supply their codes, names and as-read coordinates. Whole
-relation replacements and SEG P1 records are staged in packed parts. The records
-thread commits the held survey and derived template results together. It then supplies
+SPS points and SEG P1 grid positions supply the held station rows in their original
+coordinate systems. Whole relation replacements and SEG P1 shotpoint details are
+staged in packed parts. The records thread commits the held survey and derived template
+results together. It then supplies
 the survey to `readHeldSurvey`, the reader also used at project reopen. The worker
 posts the completed layers and matching geometry together. `takeRestored` publishes
 that result and logs the import totals. A seismic file can then be matched to the held
@@ -1804,20 +1805,21 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `job_meta.grid_id`, with the pre-plot fold's first inline and crossline, and a bin row
   names its inline and crossline numbers, so the map reads the stored fold on its own
   pre-plot grid; a later commit bins only on that stored grid. Clear leaves the grid.
-  The tables `preplot_receiver` and `preplot_source` hold SPS point records keyed by
-  canonical line, canonical point, index and code. Each record keeps the input
+  The tables `preplot_receiver` and `preplot_source` hold SPS points and SEG P1 grid
+  positions keyed by canonical line, canonical point, index and code. Each record keeps the input
   station fields, coordinates and ordinal and links to `survey_file`. At import those
   fields come from the parser. At restore the worker places them in the project system:
   it reads each held file's points a page at a time in the file's order (an index on
   `(file, n)`) and builds its layer as it reads, so a restore holds one page of points, not
   the survey's.
   The schema also provides `survey_header` and `survey_part`. The packed store
-  (`core/records/surveyparts`) stages X and O relations and SEG P1 records in parts of at most
-  65,536 records. Each part has an XXH64 of its kind, record count and payload. A read
-  returns one held part and names the file and part if the hash fails.
+  (`core/records/surveyparts`) stages X and O relations and SEG P1 shotpoint details in
+  parts of at most 65,536 records. Each part has an XXH64 of its kind, record count and
+  payload. A read returns one held part and names the file and part if the hash fails.
   The store thread stages and reads one part per bulk request, yielding to interactive
-  requests between parts. An import replaces held packed kinds and publishes incoming
-  files in the same transaction as the point upserts and derived counts. Clear survey
+  requests between parts. An import replaces relation parts by kind and publishes P1
+  details with their original files in the same transaction as the point upserts and
+  derived counts. Clear survey
   deletes held and incoming files, including their parts and headers, in one transaction.
   Opening a writable project database sweeps any remaining incoming files and their parts
   and headers.

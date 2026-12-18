@@ -41,6 +41,7 @@ check recording kinds and trace orders, and step through the results.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
+Project imports merge stations into the [held survey](docs/project.md#the-held-survey).
 Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and
 receivers, and stations that are not where the survey says. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey

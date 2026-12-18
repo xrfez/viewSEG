@@ -178,7 +178,8 @@ and source count, RMS sum and count, field error, fold bin, owned link and reach
 and sets the counts unstarted. A commit read at an older generation is rejected and writes
 nothing. A clear can also set the project to count shot files or receiver files; a failure
 in that change rolls the clear back whole. Survey stations, the shot table and the preplots
-stay. The preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point records.
+stay. The preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point records
+and SEG P1 source records with grid coordinates.
 Import survey merges receiver and source stations independently. A station is identified
 by its line, point and index. Numeric spellings such as `1001` and `1001.0` identify the
 same line. Named lines use their trimmed text. An incoming station supplies its whole set
@@ -186,10 +187,15 @@ of codes. For a code repeated at the same station in one file, the first record 
 The import reports disagreements in easting, northing or elevation. Each point links to
 the `survey_file` row for its original.
 
-A header-only receiver file keeps its own provenance. Stations omitted by a later file
-stay in the survey. The later of an SPS source file and SEG P1 supplies the sources when
-their formats differ. An X file replaces the X template as a whole. Its generated O
-follows it, and the import may supply an explicit O file alongside it.
+A SEG P1 file adds its grid positions to the same source rows as an SPS S file.
+The first record for a repeated source in one P1 file supplies its position.
+Reshoot codes, angles, depths and shot times stay with the original P1 file.
+A P1 file with latitude and longitude alone keeps those details with the file.
+Preplot rows require easting and northing from P1. A header-only receiver file keeps
+its own provenance. Stations omitted by a later file or by Update stay in the survey.
+An X file replaces the X template as
+a whole. Its generated O follows it, and the import may supply an explicit O file
+alongside it.
 
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens. A CSV table disables it.
@@ -653,9 +659,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
 Each SPS or SEG P1 original is read in order by a background job. The project holds
 its path, identity and hash, headers, and the choices for reading and placing its
-records. SPS points retain their original station fields, coordinates, codes and
-order within the supplying file. X, O and SEG P1 records are stored in packed parts,
-each with a hash that is checked when read.
+records. SPS points and SEG P1 grid positions retain their original station fields,
+coordinates and order within the supplying file. SPS points also retain their codes.
+X and O relations and SEG P1 shotpoint details are stored in packed parts, each with
+a hash that is checked when read.
 
 A single database transaction merges the points, replaces the relation parts,
 publishes the new files and updates the derived receiver and template rows. File

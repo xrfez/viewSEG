@@ -42,8 +42,8 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Status | parseSEG 0.24.0: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 74 (31 in part) | 258 | 57 (33 in part) | 331 |
-| `internal` | 24 | 73 | 10 | 94 |
-| `planned` | 31 | 213 | 36 | 316 |
+| `internal` | 24 | 74 | 10 | 94 |
+| `planned` | 31 | 212 | 36 | 316 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 22 | 338 | 7 | 71 |
 | all | 153 | 890 | 111 | 817 |
@@ -168,7 +168,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The preview job reports invalid maps with the library's field and column errors | built in part (preview problem); planned (range feedback in the window) |
 | Choose the SPS record kind in Import survey | `SpsOptions.readAs`, `SpsOptions.headerLines`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`) | Import requests carry the chosen record kind. The preview job accepts a forced record kind and a fixed header count | built in part (preview job); planned (window controls) |
 | Preview SPS lines and fields | `previewSps`, `SpsPreview`, `SpsPreviewLine`, `SpsPreviewField`, `SpsLineKind` (`slHeaderLine`, `slHeader`, `slPoint`, `slRelation`, `slComment`, `slOther`), `reads` | A peeks job supplies SPS lines, counts and per-field problems. The view calculates fixed-width field bands and ruler positions. | built in part (job and geometry); planned (window) |
-| Read SEG P1 | `parseP1` (whole, up to 64 MiB), `addP1`, `P1Options` (`angleUnit`) | Loaded into the survey as SPS files are (sources; a reshoot is a station of its own); Project → Import survey joins P1 files (`addP1`, no implied decimals); the implied decimals as an option, to come | built (loading, join); to plan (priority 2: the implied decimals as an option) |
+| Read SEG P1 | `parseP1` (whole, up to 64 MiB), `addP1`, `P1Options` (`angleUnit`) | Loaded into the survey as SPS files are (sources; a reshoot is a station of its own); Project → Import survey merges P1 grid positions into the held source rows and keeps shotpoint details with the file. An implied-decimal option is planned | built (loading, join); to plan (priority 2: the implied decimals as an option) |
 | Survey files read with progress and cancel | `readSps(..., progress)`, `readP1(..., progress)`, `SpsOptions` (`skipBinary`, `maxJunkBytes`), `looksLikeSps` (a head of header records) | Loading survey files and Project → Import survey: one call with parseSEG's progress and cancel, in place of the viewer's 4 MiB chunks and its own test of a head of header records | planned |
 | Survey-file problems | `SurveyGeometry.log`, `SpsFile.log`, `P1File.log` | Messages: each file's first 20 problems by line, then a count; what was left off the map (no coordinates, at (0, 0)) and stations given twice | built; not applicable (`P1File`: the type `parseP1` gives, never named) |
 | Station tables | `table`, `sourceCount`, `receiverCount`, `relationCount`, `records` | The survey's own layers (stations found by key as `lookup` finds them); `relationCount` and `records` give a relation file's counts; the map's layers, a point's station in what the map says of it | built; not applicable (`sourceCount`, `receiverCount`: the survey counts its own layers) |
