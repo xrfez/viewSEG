@@ -1029,8 +1029,7 @@ proc sweepFailsOneQuantity() =
   ## the length's term left out, "a length off alone"; with the start's, the end's, "a start
   ## off alone", "an end off alone".
   let plan = SweepShape(why: srNone, startHz: 8, endHz: 80, lengthMs: 10000, firstMs: 0,
-    lastMs: 10000,
-    startStepHz: 0.072, endStepHz: 0.072, stepMs: 10)
+    lastMs: 10000, startStepHz: 0.072, endStepHz: 0.072, stepMs: 10)
   let traceEnd = 10000.0
   block a_pilot_the_plan:
     doAssert not compareShapes(plan, plan, traceEnd).fails
@@ -1569,7 +1568,8 @@ proc theDelayIsSaid() =
       var ask = askOf(plan, shiftedBy(plan, samples))
       ask.delayLimitSamples = 0.5
       let r = pilotMatchesPlan(ask)
-      doAssert r.same and r.judged and not r.delayFails and not r.diffFails, $samples & " " & r.words
+      doAssert r.same and r.judged and not r.delayFails and not r.diffFails,
+        $samples & " " & r.words
       doAssert abs(r.delayMs - samples) < 0.01, $samples & " measured " & $r.delayMs
       doAssert ("is " & plain(samples, 1) & " ms later") in r.words, r.words
   block just_outside_the_default_fails:
@@ -1736,7 +1736,8 @@ proc theDelayGatesTheJudgment() =
     let root = currentSourcePath().parentDir.parentDir
     let tip = vibSettingTip(AppState(), AnalysisWindow(), vsSameSweep)
     doAssert "Empty keeps the previous value" in tip and
-      "Empty keeps the default, 1 %" notin tip, "Same sweep should explain that empty keeps its value"
+      "Empty keeps the default, 1 %" notin tip,
+      "Same sweep should explain that empty keeps its value"
     let doc = readFile(root / "docs" / "user" / "signature-files.md")
     doAssert "default, 1 %, stays" notin doc
     doAssert "previous value stays" in doc
@@ -1757,7 +1758,6 @@ proc theDelayGatesTheJudgment() =
     doAssert "A writable project stores the choice on the vibrator QC profile" in accel and
       "the next `.vib` opens with it" in accel,
       "the accelerometer paragraph should explain project storage and reuse on the next .vib"
-
 
 proc theDelayThreshold() =
   ## One delay threshold for every file, default 0. A measured delay is always said. Below

@@ -36,7 +36,7 @@ func sweepDifference*(plan, pilot: SweepShape; aux = false): tuple[same: bool; w
     return (false, "sweeps not compared: " & refWords(aux) & "'s sweep cannot be read (" &
       shapeReasonWords(pilot.why) & ")", "", "", "")
   # The explanation uses the three tolerance flags even when a sweep's end is cut.
-  let diff: ShapeDiff = compareShapes(plan, pilot, Inf)
+  let diff = compareShapes(plan, pilot, Inf)
   if not (diff.lengthOff or diff.startOff or diff.endOff):
     return (true, "", "", "", "")
   var hzDigits = 1

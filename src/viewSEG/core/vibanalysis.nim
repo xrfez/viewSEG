@@ -643,7 +643,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     # the sum formed here with the typed masses tells another story (phase by window, the
     # level ratio's range in dB)
     let other = statsOf(u.tracks[vsWeightedSum])
-    let agreement: ForceAgreement = forceAgreement(stats, other, u.tracks[vsGroundForce],
+    let agreement = forceAgreement(stats, other, u.tracks[vsGroundForce],
       u.tracks[vsWeightedSum])
     if agreement.mismatch:
       let level = number(agreement.rangeDb, 1)
