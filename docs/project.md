@@ -41,8 +41,10 @@ No job waits for the answer. The project refuses station move and trace
 rule edits while it waits for its database. Leaving the project drops the question. Before a take,
 viewSEG checks the offered database again and confirms that its recorded folder is still
 gone. It also checks the destination again. If the take is refused, Messages gives the
-reason and the project opens its own database as usual. If an earlier move left a
-folder ending in `.before-take`, **Use it here** clears it only after verifying it contains
+reason and the project opens its own database as usual. If both the move and the attempt
+to put the empty database back fail, Messages gives both reasons and the path to the
+database set aside. If an earlier move left a folder ending in `.before-take`,
+**Use it here** clears it only after verifying it contains
 an empty working database and no other files except its WAL and SHM. Otherwise the move
 stops and Messages names the folder. A database whose folder is still there (a copy of
 the project), or one whose folder does not answer, is not

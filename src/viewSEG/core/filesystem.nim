@@ -1492,7 +1492,7 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
   ## cleared from a previous take's `.before-take` folder. Neither folder may be a link.
   ## `holdsRecords` checks the main file with its WAL if present and must return true
   ## for a missing or unreadable database. A failed take restores the previous folder
-  ## or keeps it aside if it cannot be put back.
+  ## or keeps it aside and reports both failures if it cannot be put back.
   ##
   ## The caller serialises database opens and moves for both folders. The move never copies.
   for kind, path in fs.walkDirChecked(dir):
@@ -1508,12 +1508,20 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
     enter(foWrite, aside)
     if not renameDbDir(dest, aside):
       raise newException(IOError, aside & " exists already")
+    var takeError = "the destination exists already"
     try:
       enter(foWrite, dest)
       result = renameDbDir(dir, dest)
+    except IOError, OSError:
+      takeError = getCurrentExceptionMsg()
+      raise
     finally:
-      if not result and not renameDbDir(aside, dest):
-        raise newException(IOError, "cannot put the empty records database back from " & aside)
+      try:
+        if not result and not renameDbDir(aside, dest):
+          raise newException(IOError, dest & " exists already")
+      except IOError, OSError:
+        raise newException(IOError, takeError & ". Also cannot put the empty records database " &
+          "back from " & aside & " (" & getCurrentExceptionMsg() & ")")
     if result:
       for name in files:
         try:

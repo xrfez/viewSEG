@@ -38,6 +38,7 @@
 ## a link was removed. Ignoring failed cleanup let the take proceed with the aside still there.
 ## Checking only the working file at open offered a take that an archive would block.
 ## Removing only files listed before the row check left the SHM created by a WAL read.
+## Raising only the restore error lost the original rename failure in Messages.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -85,6 +86,14 @@ proc moveFault(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foWrite and path == refusedPath:
     raise newException(OSError, "injected rename failure")
   if op == foList and path.lastPathPart == "not a folder": inc sourceLists
+
+proc blockRestore(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foWrite and not dirExists(path) and dirExists(path & ".before-take"):
+    try:
+      createDir(path)
+    except IOError as e:
+      raise newException(OSError, e.msg)
+    raise newException(OSError, "injected rename failure")
 
 proc unreachableFolder(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foStat and path.lastPathPart == "Job":
@@ -215,6 +224,28 @@ proc main*() =
       doAssert readFile(own) == empty and readFile(oldDb) == saved,
         "the failed rename changed the databases"
 
+    block failedRestore:
+      let own = dbOf(config, renamed)
+      let aside = own.parentDir & ".before-take"
+      let empty = readFile(own)
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      setFsHook(blockRestore)
+      try:
+        st.answer(yes = true)
+      finally:
+        setFsHook(nil)
+      let reason = "cannot put the empty records database back from " & aside
+      doAssert st.said(reason), "no restore error"
+      var refusal = ""
+      for entry in st.log:
+        if reason in entry.text: refusal = entry.text
+      doAssert "injected rename failure" in refusal, "lost the rename error"
+      doAssert fileExists(oldDb) and readFile(aside / WorkingName) == empty
+      st.shutdown()
+      removeDir(aside)
+
     block unsafeAside:
       let own = dbOf(config, renamed)
       let aside = own.parentDir & ".before-take"
@@ -225,10 +256,11 @@ proc main*() =
         let moved = moveProjectDb(config, offered, keyOf(renamed))
         doAssert aside in moved.why, reason
         doAssert fileExists(oldDb) and fileExists(own) and dirExists(aside)
-      refused("empty folder taken")
       copyFile(oldDb, main)
       refused("populated aside taken")
       doAssert readFile(main) == readFile(oldDb)
+      removeFile(main)
+      refused("empty folder taken")
       copyFile(own, main)
       copyFile(oldDb, archive)
       refused("archive in aside ignored")
