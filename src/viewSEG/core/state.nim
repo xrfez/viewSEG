@@ -149,7 +149,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[gathersources, gatheredits, layoutreads]
+import app/[gathersources, gatheredits, layoutreads, plotchoices]
 import app/[dbfind, joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
   surveypreview, surveyrequest, surveywork]
 import app/refindexask
@@ -4321,7 +4321,6 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.vibLayouts = state.settings.vibRoles
   inc state.refsRev
   var s = state.settings
-  if p.doc.hasPresets: s.displayPresets = p.userPresets
   if p.doc.hasProcessing: s.plot.processing = p.userProcessing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.userBreakModel
   state.takeSettings(s)
@@ -4485,7 +4484,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   for j, s in state.sessions:
     if not s.derived:
       wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
-  let userPresets = if wasIn and p.doc.hasPresets: p.userPresets else: state.settings.displayPresets
   let userProcessing = if wasIn and p.doc.hasProcessing: p.userProcessing
                        else: state.settings.plot.processing
   let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
@@ -4507,7 +4505,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
-    folders: move news.folders, by: by, userPresets: userPresets,
+    folders: move news.folders, by: by,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   p.doc.store = StoreInfo()
@@ -4544,7 +4542,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       s.recentProjects.addRecent(dir, MaxRecent)
       s.lastProject = dir
   var s = state.settings
-  if p.doc.hasPresets: s.displayPresets = p.doc.displayPresets
   if p.doc.hasProcessing: s.plot.processing = p.doc.processing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.doc.breakModel
   state.takeSettings(s)
@@ -6940,19 +6937,7 @@ proc outputBinary(state: var AppState; cmd: Command) =
     state.noteCatalog(cmd.origin, "binary header set", outcome)
 
 proc displayPreset(state: var AppState; cmd: Command) =
-  ## A named display preset (`core/displaypresets`) applied to a panel, or
-  ## saved, renamed or deleted: in the settings in effect, and in those kept
-  ## when a window asks (`change`). What cannot be done is said, checked on
-  ## the presets in effect. While a project is open the presets are its
-  ## own: a window's change is kept in the project, not in the settings.
-  let inProject = state.inProject
-  let by = if inProject: coAgent else: cmd.origin # (in effect only: the project keeps them)
-  defer:
-    if inProject and keeps(cmd.origin) and
-        state.settings.displayPresets != state.project.doc.displayPresets:
-      state.project.doc.displayPresets = state.settings.displayPresets
-      state.project.doc.hasPresets = true
-      state.projectChanged()
+  # Apply only changes the panel. List edits are checked against the presets in effect.
   let k = state.findPanel(cmd.panel)
   var why = ""
   if cmd.presetAction in {paApply, paSave} and k < 0:
@@ -6960,30 +6945,22 @@ proc displayPreset(state: var AppState; cmd: Command) =
   elif cmd.presetAction in {paApply, paSave} and state.panels[k].layers.len == 0:
     state.ignore(cmd, $cmd.panel & " shows nothing")
   else:
-    let (name, newName) = (cmd.presetName, cmd.presetNewName)
+    let presets {.cursor.} = state.livePresets
     case cmd.presetAction
     of paApply:
-      let i = state.settings.displayPresets.find(name)
-      if i < 0: state.ignore(cmd, "no display preset is named \"" & cleanName(name) & "\"")
+      let i = presets.find(cmd.presetName)
+      if i < 0: state.ignore(cmd, "no display preset is named \"" & cleanName(cmd.presetName) & "\"")
       else:
         state.applyCommand Command(origin: cmd.origin, kind: ckDisplay, panel: cmd.panel,
-          display: withPreset(state.panels[k].layers[0].display,
-          state.settings.displayPresets[i].display))
-    of paSave:
-      let d = state.panels[k].layers[0].display
-      discard saved(state.settings.displayPresets, name, d, why)
-      if why.len > 0: state.ignore(cmd, why)
-      else: state.change(by, s): s.displayPresets = saved(s.displayPresets, name, d, why)
-    of paRename:
-      discard renamed(state.settings.displayPresets, name, newName, why)
-      if why.len > 0: state.ignore(cmd, why)
-      else:
-        state.change(by, s):
-          s.displayPresets = renamed(s.displayPresets, name, newName, why)
-    of paDelete:
-      discard deleted(state.settings.displayPresets, name, why)
-      if why.len > 0: state.ignore(cmd, why)
-      else: state.change(by, s): s.displayPresets = deleted(s.displayPresets, name, why)
+          display: withPreset(state.panels[k].layers[0].display, presets[i].display))
+    of paSave, paRename, paDelete:
+      let display = if cmd.presetAction == paSave: state.panels[k].layers[0].display
+                    else: DisplaySettings()
+      if state.project.choices.editPreset(state.project.doc.displayPresets, presets,
+          cmd, display, keeps(cmd.origin), why):
+        state.project.doc.hasPresets = true
+        state.projectChanged()
+      if why.len > 0: state.log.add(sevWarning, "commands", "Display preset: " & why)
 
 proc holdCursor(state: var AppState; cmd: Command) =
   ## `ckSpectrumCursor`: a spectrum window's cursor held at a bin's

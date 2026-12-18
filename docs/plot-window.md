@@ -608,10 +608,15 @@ the Plot checkboxes:
   characters; at most 32 presets are kept. What cannot be done (no such preset, a name
   taken) is said in the Messages window.
 
-The presets are kept in the settings (`displayPresets` in `settings.nif`), so they come
-back in the next run; a settings file of an earlier build has none, and reads without a
-word. An agent can apply, save, rename and delete them too (the `display preset`
-command), for the session only, as with every other setting it changes.
+The project keeps its presets in `project.nif`. **Save as**, **Rename** and **Delete**
+change only the named preset. Applying one leaves the list alone. An agent can use the
+same actions with `display preset`. Its edits last for this run, even at keep or write.
+
+If an agent changes a stored preset, renaming it in the window renames the stored
+version with its original display. Renaming a temporary preset changes only the name
+you see this run. To keep its display, apply it and use **Save as**. If a name is
+already taken in the project or the stored list is full, Messages explains why an
+edit could only take effect for this run.
 
 ## First-break overlay
 
@@ -681,7 +686,7 @@ choice. Medium, the default, makes a bar about 80 % of one trace's width on the 
 over black fill and over white paper; Small is the thin short bar of before, Large a longer
 and thicker one. The joining line uses the pick's colour. Colours and size are kept with
 the plot's display and always written as `breakPickColour`, `breakModelColour` and
-`breakSize` in `settings.nif`. Preset entries in `settings.nif` and `project.nif` include the
+`breakSize` in `settings.nif`. Preset entries in `project.nif` include the
 defaults for `breakShowPicks`, `breakShowModel`, `breakShowWeak` and `breakSize`. Applying a
 preset keeps the panel's current switches, size and colours. The agent's `display` command takes
 these settings, and a panel's `state` shows them in its display.

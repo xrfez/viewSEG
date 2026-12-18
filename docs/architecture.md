@@ -1713,11 +1713,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   gain type, amount and settings, clip percentile, order, display header: whatever the
   user chose last; polarity is not kept), Units (metric or imperial, for what a plot
   shows of a mass, force or velocity; stored values stay SI), scale units, per-monitor calibrations, the
-  status bar's fields, the sort presets, the user's own sort keys, the cursor time line
-  and the named display presets. The Seismic gear, its option descriptions and the state
-  report use the same preset read (`core/reads/project.livePresets`). Changed only by commands:
+  status bar's fields, the sort presets, the user's own sort keys and the cursor time line. Changed
+  only by commands:
   `ckSettings`, and the plot window's `ckDisplay`, `ckSort` and `ckHeader`, which the plot
-  defaults follow, `ckDisplayPreset`; `ckExportSettings`,
+  defaults follow, `ckExportSettings`,
   `ckImportSettings` (read on the disk thread, taken in as an `mkRead` message) and
   `ckResetSettings`. Kept as NIF in `<config>/settings.nif` (`core/settingsnif`, through
   the small reader and writer `core/nif`), read at start before the window opens
@@ -1995,12 +1994,16 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   (`layout.nif`), and a cache. Its records database holds the survey. Data folders
   stay untouched. `AppState` keeps the project open, tracks its jobs and survey
   geometry, and queues opened files to be matched to that geometry by `planWork`
-  (`followProject`, after each command and drained inbox). While a project is
-  open, the project keeps its display presets and plot filters. `saveArrangement` writes
-  the arrangement and the windows' job settings to the project's `layout.nif`. An in-process
-  close (`leaveProject`) restores the user settings for the display presets, plot filters
-  and break model that the project overrode. It keeps the arrangement and resets both
-  the live and saved window books to their defaults. In the program a project change, with a
+  (`followProject`, after each command and drained inbox). The document holds the named
+  display presets. `core/app/plotchoices` holds a temporary list only while it differs.
+  The Seismic gear, option descriptions, Apply and state reports read the list in effect
+  through `core/reads/project.livePresets`. A window's `ckDisplayPreset` replays an
+  accepted edit by name on the document. Apply and agent edits leave it alone.
+  Plot filters changed in a window go to the project. `saveArrangement` writes the
+  arrangement and the windows' job settings to the project's `layout.nif`. An in-process
+  close (`leaveProject`) restores the user settings for the plot filters and break model
+  that the project overrode. It keeps the arrangement and resets both the live and saved
+  window books to their defaults. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
   command records the project the new start opens (`core/app/lifecycle`, passed on by
   `core/app/relaunch`). An Open job
@@ -2625,7 +2628,6 @@ type
     join: JoinOptions              # the geometry join's options, as set last
     headers: HeadersView           # the Headers window: the tab and Trace tab shown, Follow
                                    # the pointer, As displayed, the columns shown
-    displayPresets: seq[DisplayPreset] # core/displaypresets: named displays, in the order made
 
   Pick = object              # core/pick: what lies under the pointer
     inside, found: bool      # over the plot; a tile holds the trace there

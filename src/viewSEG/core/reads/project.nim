@@ -5,7 +5,7 @@
 
 import std/importutils
 import ../appstate
-import ../app/recordspage
+import ../app/[plotchoices, recordspage]
 import std/sequtils
 
 import std/tables
@@ -265,8 +265,10 @@ proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputBinary]): CatalogHold[Ou
 
 
 func livePresets*(state: AppState): lent seq[DisplayPreset] {.inline.} =
-  ## Borrows the display presets in effect, in list order.
-  result = state.settings.displayPresets
+  ## Borrows the temporary list when present, otherwise the project's stored presets.
+  if state.project.choices.presetOverride.isSome:
+    result = state.project.choices.presetOverride.get
+  else: result = state.project.doc.displayPresets
 
 
 proc livePatterns*(state: AppState): CatalogHold[OutputPattern] =

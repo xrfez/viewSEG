@@ -8,7 +8,7 @@ import std/[importutils, options, sequtils, strutils]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, threads]
 import ../app/lifecycle
 from ../reads/files import canonical
-from ../reads/project import writingWork
+from ../reads/project import livePresets, writingWork
 from ../reads/settings import needsKeepWords
 import base
 
@@ -85,7 +85,7 @@ func defaultProjectOptions*(state: AppState): NewProject =
   ## processing in effect, which is taken. The presets in effect are passed but not
   ## taken (`takePresets` stays false), so the default project starts with none of its own.
   ## The default project is created without a window arrangement.
-  NewProject(name: DefaultProjectName, presets: state.settings.displayPresets,
+  NewProject(name: DefaultProjectName, presets: state.livePresets,
     processing: state.settings.plot.processing, takeProcessing: true)
 
 proc openDefault*(state: var AppState; by: CommandOrigin) =
@@ -119,7 +119,7 @@ proc newProject*(state: var AppState; cmd: Command) =
         d & ": data folders are never written to. Choose another place.")
       return
   let np = NewProject(name: name, data: data, arrangement: state.arrangement,
-    presets: state.settings.displayPresets, takePresets: cmd.takePresets,
+    presets: state.livePresets, takePresets: cmd.takePresets,
     processing: state.settings.plot.processing, takeProcessing: true)
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))

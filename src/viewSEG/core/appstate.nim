@@ -20,7 +20,7 @@ from writeest import sizeWords
 import command
 import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
-  messagefile,
+  messagefile, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveypreview, surveystate]
 
@@ -100,32 +100,32 @@ type
 
   ProjectState* = object
     ## The project open (`core/project`): none while `dir` is "".
-    dir*: string                    ## the project folder
-    doc*: ProjectDoc                ## its document as this run has it
-    owner*: Owner                   ## who holds its lock, when this program does not
-    folders*: seq[PlaceLook]        ## where each data folder was found
-    originals*: seq[OriginalLook]   ## each original against its import
-    offer*: bool                    ## originals changed since import: "Update from the original" is offered
+    dir*: string                  ## the project folder
+    doc*: ProjectDoc              ## its document as this run has it
+    owner*: Owner                 ## who holds its lock, when this program does not
+    folders*: seq[PlaceLook]      ## where each data folder was found
+    originals*: seq[OriginalLook] ## each original against its import
+    offer*: bool                  ## originals changed since import: "Update from the original" is offered
     survey*: SurveyRestore
-    surveyNote*: string             ## why the survey failed
-    restoreMs*: float64             ## how long its survey took to be made from the records database last
-    revision*: int                  ## bumped on every change
+    surveyNote*: string           ## why the survey failed
+    restoreMs*: float64           ## how long its survey took to be made from the records database last
+    revision*: int                ## bumped on every change
     lock: FileLock
-    job: JobId = NoJob              ## the open (or the making) of a project under way; `NoJob` for none
+    job: JobId = NoJob            ## the open (or the making) of a project under way; `NoJob` for none
     jobDir: string
     jobBy: CommandOrigin
-    useSurvey: bool                 ## the project being made takes the session's survey once open
-    surveyJob: JobId = NoJob        ## its survey's job (made, kept, updated)
+    useSurvey: bool               ## the project being made takes the session's survey once open
+    surveyJob: JobId = NoJob      ## its survey's job (made, kept, updated)
     lookJob: JobId = NoJob
-    originalsJob: JobId = NoJob     ## the look at its survey originals (a job of their own)
-    geometry: ref SurveyGeometry    ## its survey, as the joins read it; nil until made
+    originalsJob: JobId = NoJob   ## the look at its survey originals (a job of their own)
+    geometry: ref SurveyGeometry  ## its survey, as the joins read it; nil until made
     joinSurvey: JoinSurvey
     surveyGrids: SurveyGrids
-    queue: seq[SessionId]           ## files opened, to be matched to its survey
+    queue: seq[SessionId]         ## files opened, to be matched to its survey
     docRev, savedRev: int
-    refusedRev: int                 ## the revision whose document was too large to save, said once
+    refusedRev: int               ## the revision whose document was too large to save, said once
     changedAt: MonoTime
-    userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
+    choices: PlotChoices
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
     by: CommandOrigin               ## who opened it

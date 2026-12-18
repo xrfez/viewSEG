@@ -5,10 +5,9 @@ across restarts and file changes. The project folder keeps the plot's filters, d
 presets and window arrangement. To take the survey to another computer, bring a database
 backup or import the originals again there.
 
-A project is always open: when no other is, the default project is ("Opening, making and
-closing a project" below). Only when that one cannot be made or opened does the program work
-without one: a survey is imported for the session, and the windows, presets and filters are
-the user's own. What is
+A project is always open. When no other project is open, viewSEG opens the default
+project (see “Opening, making and closing a project” below). If that fails, viewSEG
+explains why and exits. What is
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id

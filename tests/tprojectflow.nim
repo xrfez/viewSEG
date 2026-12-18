@@ -21,7 +21,7 @@
 ## - an original that changed (an S file that grew) is said and offered, not
 ##   taken; "Update from the original" imports it again and the map has the
 ##   new source; an original gone leaves its held source records available;
-## - Close project: the user's presets and filters are back, and what is
+## - Close project: the user's filters are back, and what is
 ##   remembered without a project is the program's own again;
 ## - Files can list a project folder without opening it. An explicit project
 ##   open then opens that project;
@@ -822,8 +822,6 @@ proc main*() =
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: pr)
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Job look")
-      doAssert st.keptSettings.displayPresets.allIt(it.name != "Job look"),
-        "the project's preset went into the user's settings"
       doAssert st.keptSettings.plot.processing.f3 != 44, "the project's filters went into the user's"
       st.flushFiles()
       st.shutdown()
@@ -898,7 +896,7 @@ proc main*() =
       doAssert st.surveyLayers == 4, "the survey and its O file are not on the map: " &
         $st.surveyLayers
       doAssert st.settings.plot.processing.f3 == 44, "the project's filters are not back"
-      doAssert st.settings.displayPresets.anyIt(it.name == "Job look"), "its preset is not back"
+      doAssert st.livePresets.anyIt(it.name == "Job look"), "its preset is not back"
       st.showFile(record)
       doAssert st.settle(st.joinedOf(st.sessions[0].id) >= 0 and not st.importing),
         "the file was not matched to the project's survey"
@@ -1002,7 +1000,6 @@ proc main*() =
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)
       doAssert not again.inProject
-      doAssert again.settings.displayPresets.allIt(it.name != "Job look")
       doAssert again.settings.plot.processing.f3 != 44 and again.sessions.len == 0
       again.shutdown()
 
@@ -1040,17 +1037,14 @@ proc main*() =
       doAssert ids[0] != ids[1], "two made projects have the same id: " & ids[0]
 
     block takePresetsInEffect:
-      # A preset changed while a project is open lives in the settings in effect only; the
-      # kept ones are older. New project with the tick takes the ones in effect.
+      # New project with the tick takes the presets in effect.
       var st = start(config)
       st.showFile(record)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 1", dataFolders: @[field])
       doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Changed look")
-      doAssert st.settings.displayPresets.anyIt(it.name == "Changed look"), "the preset was not made"
-      doAssert st.keptSettings.displayPresets.allIt(it.name != "Changed look"),
-        "the preset reached the kept settings"
+      doAssert st.livePresets.anyIt(it.name == "Changed look"), "the preset was not made"
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 2", dataFolders: @[field],
         takePresets: true)
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and

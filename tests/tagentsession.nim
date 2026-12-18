@@ -165,7 +165,7 @@ const Reached = {
   "spectrum.live.phase": "spectrum display", "spectrum.live.scale": "spectrum display",
   "spectrum.live.logFrequency": "spectrum display", "spectrum.live.time": "spectrum display",
   "spectrum.live.raw": "spectrum display", "spectrum.live.processed": "spectrum display",
-  "displayPresets": "display preset",
+  "displayPresets": "",
   "referenceId": "select reference", "vibRoles": "plot display",
   # a signature file's force scale: set in the Vibrator window's Setup, no agent command
   "forceScale.datCountsPerLbf": "", "forceScale.vibAccMvPerCount": ""}.toTable
@@ -417,7 +417,7 @@ proc main*() =
       st.agent(%*{"kind": "display preset", "presetAction": "save", "presetName": "The agent's"})
       st.agent(%*{"kind": "theme", "theme": "tokyo-night"})
       st.agent(%*{"kind": "idle draw", "idleDraw": false})
-      doAssert st.settings.displayPresets.len == 1 and st.keptSettings.displayPresets.len == 0
+      doAssert st.livePresets.len == 1 and st.project.doc.displayPresets.len == 0
       st.agent(%*{"kind": "display header", "header": toJson(Header)})
       st.agent(%*{"kind": "sort", "order": toJson(Keys)})
       st.agent(%*{"kind": "trace filter", "filter": {"seismic": true, "auxiliary": true}})

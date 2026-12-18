@@ -21,9 +21,17 @@
 ## With `withPreset` taking the preset's orientation, "the plot
 ## was turned"; with `find` comparing case, "Mine and mine are two presets".
 
-import std/[math, os, strutils]
+## Copying the live list on Apply put Temporary in the reopened project.
+## Replaying a rejected rename or a remote edit changed the document. Comparing
+## lists without accounting for NaN marked an identical Save as a change.
+## Dropping the temporary list hid a preset as soon as it was made.
+## Saving the default display lost density. Skipping the warnings left one of
+## three and hid the reason a temporary rename could not be kept.
+
+import std/[assertions, json, math, os, strutils]
 import parseSEG
 import viewSEG/core/[displaypresets, geometry, state]
+import viewSEG/remote/tools
 import utils/[fixtures, waiting]
 
 const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone,
@@ -109,10 +117,48 @@ proc main*() =
 
   withFixtures fx:
     let dir = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let data = fx.dir / "field"
+    createDir(data)
+    let record = fx.surveySegy()
+    block pendingSave:
+      var st = initAppState()
+      st.rememberFilesIn(dir)
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[data])
+      doAssert st.settle(st.inProject)
+      st.apply Command(kind: ckOpen, paths: @[record])
+      doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
+        presetName: "User")
+      let revision = st.project.revision
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
+        presetName: "user")
+      doAssert st.project.revision == revision, "identical Save changed the document"
+      st.useLiveAgentLevel(alLook)
+      var applied = false
+      discard st.runCommand(Frontend(), $(%*{"kind": "display preset",
+        "presetAction": "save", "presetName": "Forbidden"}), applied)
+      doAssert not applied and st.livePresets.len == 1
+      st.useLiveAgentLevel(alChange)
+      let answer = st.runCommand(Frontend(), $(%*{"kind": "display preset",
+        "presetAction": "save", "presetName": "Temporary"}), applied)
+      doAssert applied, answer
+      doAssert st.livePresets.len == 2, "temporary preset missing"
+      doAssert st.project.revision == revision, "agent changed the document"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paApply,
+        presetName: "User")
+      st.flushFiles()
+      st.shutdown()
     block throughTheCommand:
       var st = initAppState()
-      st.keepSettingsIn(dir, loadSettings(dir / SettingsFileName))
-      st.apply Command(kind: ckOpen, paths: @[fx.surveySegy()])
+      st.rememberFilesIn(dir)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject)
+      doAssert st.project.doc.displayPresets.len == 1 and st.livePresets[0].name == "User",
+        "Apply kept Temporary"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paDelete,
+        presetName: "User")
+      st.apply Command(kind: ckOpen, paths: @[record])
       doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
       var d = st.panel(MainPanel).layers[0].display
       d.orientation = orTimeAcross
@@ -121,7 +167,7 @@ proc main*() =
       # save what is shown, change it, apply the preset: back as it was
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Turned")
-      doAssert st.settings.displayPresets.len == 1 and st.keptSettings.displayPresets.len == 1
+      doAssert st.livePresets.len == 1 and st.project.doc.displayPresets.len == 1
       d = withPreset(turned, Look)
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
       doAssert st.panel(MainPanel).layers[0].display.colourMap == cmViridis
@@ -137,30 +183,75 @@ proc main*() =
       doAssert st.panel(MainPanel).layers[0].display.colourMap == cmViridis
       doAssert st.panel(MainPanel).layers[0].display.orientation == orTimeAcross
       # what cannot be done is said, and changes nothing
-      let before = st.settings.displayPresets
+      for level in [alKeep, alWrite]:
+        st.useLiveAgentLevel(level)
+        let revision = st.project.revision
+        for action in ["save", "apply", "rename", "delete"]:
+          if action == "apply":
+            st.apply Command(kind: ckDisplayPreset, panel: MainPanel,
+              presetAction: paApply, presetName: "Turned")
+          var applied = false
+          let name = if action == "delete": "Changed" else: "Temporary"
+          let answer = st.runCommand(Frontend(), $(%*{"kind": "display preset",
+            "presetAction": action, "presetName": name, "presetNewName": "Changed"}), applied)
+          doAssert applied, answer
+          doAssert st.project.revision == revision, "agent changed the document"
+          case action
+          of "save": doAssert st.livePresets.find(name) >= 0
+          of "rename": doAssert st.livePresets.find("Changed") >= 0
+          of "delete": doAssert st.livePresets.find(name) < 0
+          else: doAssert sameLook(st.panel(MainPanel).layers[0].display, Look)
+        doAssert st.livePresets.len == 2
+      st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+        presetAction: paSave, presetName: "Temporary")
+      doAssert st.livePresets.len == 3
+      let before = st.livePresets
+      let revision = st.project.revision
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paRename,
+        presetName: "Viridis", presetNewName: "temporary")
+      doAssert st.project.revision == revision, "rejected rename changed the document"
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paApply,
         presetName: "nothing")
-      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paRename,
-        presetName: "Viridis", presetNewName: "turned")
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: " ")
-      doAssert samePresets(st.settings.displayPresets, before)
+      doAssert samePresets(st.livePresets, before)
       var said = 0
       for e in st.log:
         if e.severity == sevWarning and "display preset" in e.text: inc said
       doAssert said == 3, "said " & $said & " of 3"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paApply,
+        presetName: "Turned")
+      st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+        presetAction: paSave, presetName: "Viridis")
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paRename,
         presetName: "viridis", presetNewName: "Section")
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paDelete,
         presetName: "Turned")
-      doAssert st.settings.displayPresets.len == 1 and st.settings.displayPresets[0].name == "Section"
+      doAssert st.livePresets.len == 2 and st.livePresets[0].name == "Section"
+      doAssert sameLook(st.livePresets[0].display, turned)
+      doAssert sameLook(st.project.doc.displayPresets[0].display, Look),
+        "rename kept the temporary display"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paRename,
+        presetName: "Temporary", presetNewName: "Other")
+      doAssert st.livePresets[1].name == "Other" and st.project.doc.displayPresets.len == 1,
+        "a temporary rename reached the document"
+      doAssert "for this run only" in st.log[st.log.len - 1].text, "missing conflict warning"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
+        presetName: "Another")
+      doAssert st.project.doc.displayPresets.len == 2 and
+        st.project.doc.displayPresets[1].name == "Another", "Save copied the temporary list"
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paDelete,
+        presetName: "Another")
+      st.flushFiles()
       st.shutdown()
     block keptForTheNextRun:
       var st = initAppState()
-      st.keepSettingsIn(dir, loadSettings(dir / SettingsFileName))
-      doAssert st.settings.displayPresets.len == 1 and
-        st.settings.displayPresets[0].display.colourMap == cmViridis,
-        "the presets did not come back: " & $st.settings.displayPresets
+      st.rememberFilesIn(dir)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject)
+      doAssert st.livePresets.len == 1 and
+        st.livePresets[0].display.colourMap == cmViridis,
+        "the presets did not come back: " & $st.livePresets
       st.shutdown()
 
   echo "tdisplaypresets: ok"

@@ -6,12 +6,12 @@
 ## colour map, the gain type with every setting of its drop-down, the gain
 ## amount and the clip percentile. Applying it keeps the plot's
 ## orientation (a preset says how amplitudes look, not how the plot is
-## laid out). They are kept in the settings (`Settings.displayPresets`),
-## in the order they were made; names are unique, compared without case
+## laid out). The project keeps them in the order they were made.
+## Names are unique, compared without case
 ## (Unicode's, so "ä" and "Ä" are one name) and surrounding spaces.
 ##
-## The procs here are pure: `core/state` applies them for the `display
-## preset` command, and says in the log what one could not do.
+## `core/app/plotchoices` applies the list edits. `core/state` applies a
+## preset to a panel and logs any problems.
 
 import std/[math, strutils, unicode]
 import geometry, panels

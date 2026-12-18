@@ -9,7 +9,6 @@
 ## survey import's options (Project > Import survey), the Headers window's
 ## tabs, toggles and columns, the Shot log window's follow tick, the Slice by shot log window's record length, whether
 ## killed traces are hidden, how the spectrum windows show their spectra, the
-## named display presets, the
 ## colours of a multi-component record, the level agent control runs at, and
 ## whether a plot shows a physical value in metric or imperial units.
 ## Every field has a default.
