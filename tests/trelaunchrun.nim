@@ -23,6 +23,9 @@
 ## fullscreen. Fullscreen is granted by a window manager, and Xvfb has none: openbox is
 ## started on the test's display, and this part is skipped when it is not installed. There is
 ## one screen: the choice between screens is tested on made-up ones in `trelaunch`.
+## A plain start keeps the size and the place the window had at the stop, which the window manager
+## may have chosen: with the size or the place changed, "the saved size changed" or "the place kept
+## is not the window's".
 ## With the new start given no fullscreen, "a fullscreen window was not passed on"; with it
 ## given fullscreen always, "an ordinary window was passed on as fullscreen"; with the start
 ## not asking SDL for fullscreen, "the start is not fullscreen"; with the program not passing
@@ -280,10 +283,12 @@ proc fullscreenAcross(root, dir: string) =
     writeSettings()
     var since: MonoTime
     var checked = false
+    var seen = Rect()
     proc hook(f: FrameInfo) =
       if f.index == 0: since = getMonoTime()
       if f.index >= 30 and f.core.project.dir.len > 0:
         let m = f.mainWindowRect
+        seen = m
         if fullscreen.isSome:
           doAssert isFullscreen() and m.size == f.screens[0].size,
             "the start is not fullscreen: " & $m
@@ -296,7 +301,15 @@ proc fullscreenAcross(root, dir: string) =
     doAssert run(options(hook, fullscreen)) == 0
     doAssert checked, "the run ended before the window was checked"
     let kept = loadSettings(config / SettingsFileName).settings.window
-    doAssert kept == saved, "the saved size and place changed: " & $kept
+    if fullscreen.isSome:
+      doAssert kept == saved, "the saved size and place changed: " & $kept
+    else:
+      # The program asks for the saved place, but the window manager puts the window where
+      # it likes (openbox centres it in some runs): what is kept is the place it had.
+      doAssert kept.width == saved.width and kept.height == saved.height and
+        not kept.maximized, "the saved size changed: " & $kept
+      doAssert vec2(float32(kept.x), float32(kept.y)) == seen.pos,
+        "the place kept is not the window's: " & $kept & " against " & $seen
 
   let was = argsAfterNew(full = true)
   doAssert was.action == caRun and was.fullscreen == some((0, 0)),
