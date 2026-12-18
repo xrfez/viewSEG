@@ -271,29 +271,30 @@ const
       "Show only the selected rows."),
     slAllowEditing: shotLogWord(slAllowEditing, "Allow editing",
       "Change cells here. A log corrected outside the program is better " &
-    "imported again."),
+        "imported again."),
     slFollowPlot: shotLogWord(slFollowPlot, "Follow the plot",
       "Show the row of the trace under the pointer, of a selected vibrator " &
-    "signature, or of the selected file, matched by time."),
+        "signature, or of the selected file, matched by time."),
     slFollowPointer: shotLogWord(slFollowPointer, "Follow the pointer",
       "Scroll the grid to the selected rows when the selection changes, and, " &
-    "with no row selected, to the rows of the shot under the pointer on the map (the trace " &
-    "under the pointer in the plot is Follow the plot's). Off: the grid never scrolls by itself."),
+        "with no row selected, to the rows of the shot under the pointer on the map (the trace " &
+        "under the pointer in the plot is Follow the plot's). Off: the grid never " &
+        "scrolls by itself."),
     slExportSps: shotLogWord(slExportSps, "Export SPS...",
       "Write the shots of the project's shot table, with the edits made here, as " &
-    "an SPS file of source points."),
+        "an SPS file of source points."),
     slSpsRevision: shotLogWord(slSpsRevision, "Revision",
       "SPS revision used to write the source records."),
     slSpsLine: shotLogWord(slSpsLine, "Line where a row has none",
       "Source line used for rows with no line. Leave empty for none: such " &
-    "rows are left out and listed."),
+        "rows are left out and listed."),
     slSpsIndex: shotLogWord(slSpsIndex, "Point index where a row has none",
       "Point index used for rows with no index, from 0 to 9."),
     slSpsCode: shotLogWord(slSpsCode, "Point code",
       "At most two printable ASCII characters. Empty writes none."),
     slSpsTime: shotLogWord(slSpsTime, "Write the time",
       "Day of year and time of day in UTC, from each row's time. SPS has no " &
-    "year, and the fraction of a second is dropped."),
+        "year, and the fraction of a second is dropped."),
     slSpsChoose: shotLogWord(slSpsChoose, "Choose file...",
       "Choose the destination file for the SPS export."),
     slSpsRun: shotLogWord(slSpsRun, "Export",
@@ -304,7 +305,7 @@ const
       "Show the shot table."),
     slSort: shotLogWord(slSort, "Column header",
       "Click a header to sort by it, again to reverse; Shift-click adds a further " &
-    "key. Drag a header to move the column; right-click for more."),
+        "key. Drag a header to move the column; right-click for more."),
     slHideColumn: shotLogWord(slHideColumn, "Hide this column",
       "Hide the column under this menu."),
     slClearSort: shotLogWord(slClearSort, "Clear sort",

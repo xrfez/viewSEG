@@ -191,10 +191,11 @@ proc main*() =
     let sample = root / "samples" / "land" / "shotlog.csv"
     let bad = fx.dir / "bad-shotlog.csv"
     let big = fx.dir / "big-shotlog.csv"
-    # times after the sample's, so the two rows join the table after its 6
+    # Two shots join the sample's six. The repeated time is listed in Problems.
     writeFile(bad, "shot point,X,Y,gpstb,stamp\n" &
       "1,10,20,1456362000000000,1772326800000000\n" &
-      "2,not-a-number,21,1456362001000000,1772326810000000\n")
+      "2,not-a-number,21,1456362001000000,1772326810000000\n" &
+      "3,12,22,1456362001000000,1772326810000000\n")
     writeBig(big, 100_000)
     let segd = fx.dir / "follow.sgd"
     let followLog = fx.dir / "follow-shotlog.csv"
@@ -212,9 +213,13 @@ proc main*() =
     block sampleLog:
       var nextPath = sample
       var asked: seq[DialogKind]
+      let spsFile = fx.dir / "shots.sps"
       let hook = proc (kind: DialogKind; location: string): seq[string] =
         asked.add kind
-        if kind == dkShotLog: @[nextPath] else: @[]
+        case kind
+        of dkShotLog: @[nextPath]
+        of dkExportShotSps: @[spsFile]
+        else: @[]
       var steps: seq[Step]
       var wait = 0
       var since = getMonoTime()
@@ -291,10 +296,14 @@ proc main*() =
           for row in reply["shotLogOptions"]["options"]:
             if row["id"].getStr == "shot-log." & id: expected = row[field].getStr
           doAssert expected.len > 0, id & " has no " & field
-          let box = f.markOf("shotlog." & mark)
-          doAssert box.size.x > 0, id & " is not drawn"
+          let names = f.markNames("shotlog." & mark)
+          doAssert names.len > 0, id & " is not drawn"
+          let box = f.markOf(names[0])
           f.moveMouse(vec2(box.pos.x + 8, box.centre.y)),
-          proc (f: FrameInfo): bool = prefix & expected in f.markNames(prefix))
+          proc (f: FrameInfo): bool =
+            let shown = f.markNames(prefix)
+            why = "expected " & expected & ", drew " & $shown
+            prefix & expected in shown)
 
       var gridTips: set[ShotLogOption]
       proc hoverCell(mark: string; option: ShotLogOption) =
@@ -319,6 +328,30 @@ proc main*() =
       hoverOption("follow-plot", "followbox")
       hoverOption("follow-pointer", "pointerbox")
       hoverOption("export-sps", "exportsps")
+      hoverOption("problems", "tab Problems")
+      hoverOption("sort", "sortheader")
+      step("open the column menu", proc (f: FrameInfo) =
+        let at = f.markOf("shotlog.sortheader").centre
+        f.moveMouse(at)
+        f.pressMouse(at, true, 3)
+        f.pressMouse(at, false, 3),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.menu.hide").size.x > 0)
+      hoverOption("hide-column", "menu.hide")
+      hoverOption("clear-sort", "menu.clearsort", "whyNot")
+      hoverOption("reset-columns", "menu.reset")
+      hoverOption("show-columns", "menu.col ")
+      step("close the column menu", proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.menu.hide").size.x == 0)
+      step("show the edit history buttons", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.allowbox").centre),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.undo").size.x > 0)
+      hoverOption("undo", "undo", "whyNot")
+      hoverOption("redo", "redo", "whyNot")
+      step("turn editing off again", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.allowbox").centre),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.undo").size.x == 0)
       step("show the SPS options", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.exportsps").centre),
         proc (f: FrameInfo): bool = f.markOf("shotlog.sps.run").size.x > 0)
@@ -328,6 +361,11 @@ proc main*() =
       hoverOption("sps.code", "sps.code")
       hoverOption("sps.time", "sps.time")
       hoverOption("sps.choose", "sps.choose")
+      step("choose the SPS destination", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.sps.choose").centre),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.sps.file " & spsFile).size.x > 0 and
+          f.markNames("shotlog.sps.why ").len == 0)
+      hoverOption("sps.run", "sps.run")
       hoverOption("sps.close", "sps.close")
       step("close the SPS options", proc (f: FrameInfo) =
         f.click(f.markOf("shotlog.sps.close").centre),
@@ -523,7 +561,7 @@ proc main*() =
             f.finishImport(wait)
             return false
           let line = f.summaryLine
-          "Shot table" in line and "8 rows" in line and "1 problems" in line and
+          "Shot table" in line and "8 rows" in line and "2 problems" in line and
             line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
@@ -553,7 +591,9 @@ proc main*() =
             let tab = f.markOf("shotlog.tab Problems")
             why = "tab " & $tab & " empty " & $f.markNames("shotlog.noproblems").len
             f.click(tab.centre)
-          f.markNames("shotlog.problem ").len > 0)
+          f.markNames("shotlog.problem ").len > 0 and f.markNames("shotlog.leftout ").len > 0)
+      hoverOption("problem-row", "problem ")
+      hoverOption("left-out", "leftout ")
       proc clickProblem(f: FrameInfo) =
         let n = f.markNames("shotlog.problem ")
         if n.len == 0: return

@@ -77,8 +77,6 @@ const
   EmptyProblems* = "No problems."
   CappedNote* = "The list shows the first problems only."
   DuplicateTail* = " is chosen more than once"
-  UndoCellTip* = "Undo the last cell edit"
-  RedoCellTip* = "Redo the cell edit undone last"
   SpsNoFile* = "not chosen"
   SpsNeedFile* = "Choose the file to write first."
   SpsBadLine* = "The default line is not a number."
@@ -132,7 +130,6 @@ func followStatus*(a: ShotFollowAnswer; hidden: bool): string =
     of mrNone: ""
   result = who & $(a.match.row + 1) & how
   if hidden: result.add HiddenByFilter
-
 
 func shotLogSummary*(file: string; rows, columns, problems: int; where: string): string =
   ## The window's top line.

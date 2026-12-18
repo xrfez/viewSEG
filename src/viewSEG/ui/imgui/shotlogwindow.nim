@@ -13,7 +13,8 @@ from ../../core/numbertext import toFloatGuarded
 from ../../core/records/jobqueries import ShotDuplicate
 import imguin/cimgui
 import parseSEG/survey/sps
-import ../../core/[destwatch, geometry, optiondocs, shotlayout, shotlog, shotlogsps, shotsort, state]
+import ../../core/[destwatch, geometry, optiondocs, shotlayout, shotlog, shotlogsps,
+  shotsort, state]
 from ../../core/records/jobqueries import ShotColumn
 import ../../view/[shotlogrows, shotlogwords, theme]
 import chrome, focus, icons, marks, style
@@ -245,7 +246,8 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
   igTextUnformatted(("File: " & chosen).cstring, nil)
   marks.mark("shotlog.sps.file " & ui.spsDest)
   igSameLine(0, -1)
-  if igButton((shotLogWords(slSpsChoose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+  if igButton((shotLogWords(slSpsChoose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and
+      ui.focus.acts:
     ui.spsAsk = true
     let read = st.shotTableState.readFiles
     ui.spsAskAt = if ui.spsDest.len > 0: ui.spsDest
@@ -269,7 +271,8 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
   marks.mark("shotlog.sps.run")
   optionTip(slSpsRun, marks, why)
   igSameLine(0, -1)
-  if igButton((shotLogWords(slSpsClose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+  if igButton((shotLogWords(slSpsClose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and
+      ui.focus.acts:
     ui.spsOpen = false
   marks.mark("shotlog.sps.close")
   optionTip(slSpsClose, marks)
@@ -827,7 +830,9 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
     if place > 0:
       marks.mark("shotlog.headersort " & name & " " & $place &
         (if ui.sortCols[place - 1].descending: " down" else: " up"))
-    if k == 2: optionTip(slSort, marks)
+    if k == 2:
+      marks.mark("shotlog.sortheader")
+      optionTip(slSort, marks)
     if k >= 2:
       let io = igGetIO_Nil()
       if hit and io.MouseDragMaxDistanceSqr[0] < 25:
@@ -852,12 +857,14 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
           if p.col == col: p.width = float32(now)
         changed = true
     if igBeginPopupContextItem("##headmenu", ImGui_PopupFlags_MouseButtonRight.cint):
-      if k >= 2 and igMenuItem_Bool(shotLogWords(slHideColumn).label.cstring, nil, false, true):
-        for p in ui.placed.mitems:
-          if p.col == col: p.hidden = true
-        changed = true
-        regen = true
-      if k >= 2: optionTip(slHideColumn, marks)
+      if k >= 2:
+        if igMenuItem_Bool(shotLogWords(slHideColumn).label.cstring, nil, false, true):
+          for p in ui.placed.mitems:
+            if p.col == col: p.hidden = true
+          changed = true
+          regen = true
+        marks.mark("shotlog.menu.hide")
+        optionTip(slHideColumn, marks)
       let sortWhy = clearShotSortWhy(ui.sortCols.len)
       igBeginDisabled(sortWhy.len > 0)
       if igMenuItem_Bool(shotLogWords(slClearSort).label.cstring, nil, false, true):
