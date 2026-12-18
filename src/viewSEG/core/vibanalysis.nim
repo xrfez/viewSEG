@@ -80,7 +80,8 @@ type
     planDtMs*: float64 = NaN
       ## the stored reference's sample interval; NaN: the record's
     planWhere*: string
-      ## the stored reference's file and trace, for the count and rate words
+      ## the original file and trace when available, or the reference name for a generated sweep,
+      ## for the count and rate words
     pilotWhere*: string
       ## the recorded reference's file and trace
     aux*: bool

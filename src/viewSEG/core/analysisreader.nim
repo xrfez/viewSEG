@@ -79,7 +79,7 @@ type
     archiveToMs*: float64 = NaN
       ## its To, a concrete time; NaN: no stored range
     archiveWhere*: string
-      ## the file and trace the stored reference came from
+      ## the original file and trace when available, or the reference name for a generated sweep
     topHz*: float64 = NaN
       ## a vibrator signature's typed top frequency for its reference (Hz); NaN: none typed
     exactTopHz*: float64 = NaN

@@ -120,9 +120,11 @@ type
     name*: string
     startMs*: float64 = NaN
     toMs*: float64 = NaN
-      ## a range that cuts the recorded pilot; NaN: none (a generated sweep, a file reference)
+      ## a range that cuts the recorded pilot; NaN: none (a pilot rule, a file reference without
+      ## samples)
     where*: string
-      ## the file and trace the samples came from, for the count and rate words
+      ## the file and trace, or the reference's name for a generated sweep, for the count and rate
+      ## words
     recorded*: bool
       ## the project's reference is a trace of the record: each file's recorded
       ## reference is used, and `name` is the rule's
