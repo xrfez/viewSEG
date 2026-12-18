@@ -256,14 +256,17 @@ and do not count as originals. You can also bring the survey with **Database > I
 **The preview.** In Project > Import survey, the window shows the first lines of the file
 you select with its `>` button, or the first ticked file when the window opens. Selecting
 a row again rereads its file. While the selected file is being read, the window says so.
-A read failure or cancellation appears in the preview and stays there if you clear finished jobs. The lines are in the monospaced
-face under a column ruler, and scroll sideways past column 80. Each field of a point or
-relation line has a band behind it, one colour per field, from the columns the reader uses.
-Header rows are dimmed. A line the reader cannot read is marked `!` and its failing field is
-underlined; the count of such lines is said below. A tab is shown as one marked column. A SEG
-P1 file shows its lines without bands, a CSV table has no preview. The header rows and the
-read-as setting are shown as detected, not yet editable: no range is moved to make lines fit,
-and the file is never changed.
+A read failure or cancellation appears in the preview and stays there if you clear finished jobs.
+The lines use a monospaced face under a column ruler and scroll sideways past column 80.
+Each field of a point or relation line has a band behind it, one colour per field, from the
+columns the reader uses.
+The detected header prefix is dimmed, and the preview reports how many non-header records
+it contains. An unread line is marked `!`, with its failing field underlined. The preview
+counts unread lines and data lines with warnings separately. A tab occupies one marked column.
+A file identified as SEG P1 by its contents shows its lines without bands. CSV tables have
+no preview. For a held original, the window labels its saved header count, forced kind or
+revision when those choices apply. These settings are read-only and the preview leaves the
+file untouched.
 
 Import survey, Import again, Update survey, Clear survey and opening a survey file on the map share
 one active operation. An Open can name several files. While an operation or Project >

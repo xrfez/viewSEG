@@ -943,6 +943,10 @@ func latestSurveyPreviewFailure*(state: AppState): lent string {.inline.} =
   ## Why the latest preview read failed or was cancelled, or an empty string.
   result = failure(state.surveyPreview)
 
+func latestSurveyPreviewOptions*(state: AppState): lent SpsOptions {.inline.} =
+  ## The reading choices supplied for the current preview.
+  result = optionsUsed(state.surveyPreview)
+
 func latestSurveyPreviewJob*(state: AppState): JobId {.inline.} =
   ## Identifies the request whose result the preview accessors give.
   result = job(state.surveyPreview)

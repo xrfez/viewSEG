@@ -239,8 +239,8 @@ export statewalk, latestSurveyPreviewProblem, latestSurveyPreviewFailure, latest
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
 export rulesUndoable, rulesRedoable, rulesUndoWords, rulesRedoWords
-export latestSurveyPreview, RecordState, requestSurveyPreview, shownFile, surveyHeld,
-  SurveyRestore, VendorState
+export latestSurveyPreview, latestSurveyPreviewOptions, RecordState, requestSurveyPreview,
+  shownFile, surveyHeld, SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
 export readSettings.messagesFile, readSettings.startedAt, readSettings.logFile,

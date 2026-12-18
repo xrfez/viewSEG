@@ -16,6 +16,7 @@ type
     preview: Option[SpsPreview]
     problem: string
     failure: string
+    options: SpsOptions
 
 proc readPreview(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
     problem: var string): Option[SpsPreview] =
@@ -72,6 +73,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
   state.preview = none(SpsPreview)
   state.problem = ""
   state.failure = ""
+  state.options = opts
   state.job = jobs.submit(JobSpec(title: "Preview " & path.extractFilename,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, opts, maxLines, maxBytes, inbox.poster))
@@ -102,6 +104,10 @@ func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
 func problem*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's column validation error, or an empty string.
   result = state.problem
+
+func optionsUsed*(state: SurveyPreviewState): lent SpsOptions {.inline.} =
+  ## The reading choices supplied with the current request.
+  result = state.options
 
 func job*(state: SurveyPreviewState): JobId {.inline.} =
   ## The job of the current request, `NoJob` before the first.

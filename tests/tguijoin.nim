@@ -65,6 +65,10 @@
 ## preview did not happen"; with the failed job's error ignored, "a file that is gone says why".
 ## Drawing the previous preview on a request frame shows the previous file's lines.
 ## Omitting refresh of the selected row leaves its previous failure after restoring the file.
+## Warning-as-unread marks a positioned station. Requiring numbers for SPS 1.0 names
+## marks a relation the reader accepts. Without the detected prefix, the title
+## is drawn as unread. Using the extension for P1 draws an SPS ruler with bands and settings.
+## The old read-as and revision labels claim detection for a held file with saved choices.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -687,10 +691,27 @@ proc previewDrawn() =
     rows[7][46 ..< 55] = "4X1234.5 " # line 8: its easting does not read
     writeFile(bad, rows.join("\n"))
     writeFile(gone, "H00 SPS format version num.     SPS 2.1;\n")
-    let p1 = fx.dir / "land.p1"
-    writeFile(p1, readFile(samples / "land.p1"))
+    let p1 = fx.dir / "land.dat"
+    let p1Text = readFile(samples / "land.p1")
+    writeFile(p1, p1Text)
+    let p1Txt = fx.dir / "land.txt"
+    writeFile(p1Txt, p1Text)
+    let titled = fx.dir / "titled.s"
+    var warned = rows[6]
+    warned[23] = '0' # index: a warning on a positioned station
+    writeFile(titled, "Survey title\n" & rows[0] & "\n" & warned & "\n" & rows[7] & "\n")
+    let named = fx.dir / "named.x"
+    var relation = readSps(samples / "land.x").relations[0]
+    (relation.srcLine, relation.srcPoint) = (NaN, NaN)
+    (relation.srcLineName, relation.srcPointName) = ("A", "B")
+    let validRelation = encodeSps(relation, sps10)
+    var missingName = validRelation
+    let sourceLine = specRelationColumns(sps10)[rfSrcLine]
+    for i in sourceLine.first - 1 ..< sourceLine.last: missingName[i] = ' '
+    writeFile(named, "H00 SPS format version num.     SPS 1.0;\n" &
+      validRelation & "\n" & missingName & "\n")
     let answer = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkJoinFiles: @[good, bad, p1, gone, table] else: @[]
+      if kind == dkJoinFiles: @[good, bad, p1, p1Txt, titled, named, gone, table] else: @[]
     var steps: seq[Step]
     proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
     proc previewJob(f: FrameInfo; name: string): JobId =
@@ -727,12 +748,43 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.under 8 line"), "a field that reads is underlined"
         doAssert not f.has("join.preview.unread 7"), "a line that reads is marked"
         f.shot("preview-bad-line.png"))
-    steps.add Step(name: "a P1 file has no bands", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.select land.p1").centre), done: proc (f: FrameInfo): bool =
-      result = f.has("join.preview.line 3")
+    proc p1Step(path: string): Step =
+      let name = path.extractFilename
+      result = Step(name: "P1 preview of " & name, act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.select " & name).centre), done: proc (f: FrameInfo): bool =
+        let head = f.core.surveyHead(path)
+        if head >= 0 and f.core.heads[head].done:
+          doAssert f.core.heads[head].file.kind == jkP1, "the header job did not find P1 in " & name
+          result = f.has("join.preview.line 3") and
+            f.core.latestSurveyPreview.get.lines[2].text == p1Text.splitLines[2]
+          if result:
+            doAssert not f.has("join.preview.band 3 easting") and not f.has(
+                "join.preview.detected"),
+              "the P1 under a .dat name drew SPS settings"
+            doAssert not f.has("join.preview.unread 3")
+            if path == p1: f.shot("preview-p1-dat.png"))
+    steps.add p1Step(p1)
+    steps.add p1Step(p1Txt)
+    steps.add Step(name: "a title and a warned station", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select titled.s").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.line 4") and not f.has("join.preview.line 5")
       if result:
-        doAssert not f.has("join.preview.band 3 easting") and not f.has("join.preview.detected")
-        doAssert not f.has("join.preview.unread 3"))
+        doAssert not f.has("join.preview.unread 3"), "a warned station is marked unread"
+        doAssert f.has("join.preview.dim 1"), "the title above H00 is not dimmed"
+        doAssert not f.has("join.preview.unread 1"), "the skipped title is marked unread"
+        doAssert not f.has("join.preview.band 1 easting"), "the skipped title has point bands"
+        doAssert f.has("join.preview.unread 4"), "a point without coordinates reads"
+        doAssert f.has("join.preview.header note:1 line above the data is not a header record."),
+          "the non-header line above the data was not counted"
+        doAssert f.has("join.preview.count:Unread lines (!): 1   Data lines with warnings: 1"),
+          "the unread and warning counts disagree with the displayed rows"
+        f.shot("preview-title.png"))
+    steps.add Step(name: "SPS 1.0 relation fields", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select named.x").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.line 3") and not f.has("join.preview.line 4")
+      if result:
+        doAssert not f.has("join.preview.unread 2"), "the relation with names is marked unread"
+        doAssert f.has("join.preview.unread 3"), "the relation with a missing name reads")
     steps.add Step(name: "a CSV table has no preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select stations.csv").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.csv")
@@ -772,8 +824,41 @@ proc previewDrawn() =
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: preview drawn, ", steps.len, " steps"
 
+proc previewHeldChoices() =
+  withFixtures fx:
+    let path = fx.dir / "held.r"
+    var station = initSpsPoint(pkReceiver)
+    (station.line, station.point, station.index, station.easting, station.northing) =
+      (1.0, 2.0, 1, 300000.0, 5000000.0)
+    let hdr = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+    doAssert writeSps(SpsFile(headers: @[hdr], points: @[station]), path).len == 0
+    var rows = readFile(path).splitLines
+    rows.insert(rows[1], 2) # A positioned row falls inside the saved header.
+    rows[2][0] = 'H' # The forced reader also takes a receiver starting with H.
+    writeFile(path, rows.join("\n"))
+    let choices = some(initSpsChoices(revision = sps21, headerLines = 2, readAs = sraReceivers))
+    var steps: seq[Step]
+    steps.add Step(name: "open the default project", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool = f.core.inProject and f.core.recordsReady)
+    steps.add Step(name: "hold the original with saved choices", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, choices: choices)],
+        joinUnits: JoinUnits(survey: suMetres))), done: proc (f: FrameInfo): bool =
+      f.core.joinReport.outcome == joMapOnly and f.core.survey.layers.len > 0)
+    steps.add openImport()
+    steps.add Step(name: "saved choices label the held preview", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.preview.line 3").size.x > 0
+      if result:
+        doAssert f.markOf("join.preview.dim 2").size.x > 0, "the saved header count was ignored"
+        doAssert f.markOf("join.preview.band 3 easting").size.x > 0, "forced receiver lost its band"
+        doAssert f.markOf("join.preview.dim 3").size.x == 0, "forced receiver dimmed as a header"
+        doAssert f.markOf("join.preview.settings:Header rows: 2 (saved)   Read as: " &
+          "receivers (saved). SPS 2.1 (saved).").size.x > 0, "the saved settings look detected")
+    drive(steps, @[], fx.dir, persist = true)
+
 proc main*() =
   previewDrawn()
+  previewHeldChoices()
   overwriteIsSentOnlyInAProject()
   overwriteWhereItActs()
   overwriteSurvey()

@@ -607,9 +607,9 @@ proc surveyWork*(spec: SurveyFileSpec; to: Poster; lines = JoinOptions();
 proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that reads what survey file `file`'s headers say of
   ## its coordinates' unit, from its first `HeadBytes` only (`headUnitOf`),
-  ## and posts it (`mkSurveyHead`): an SPS or SEG P1 file told from those
-  ## bytes, a CSV table by its kind. A file that cannot be read is posted
-  ## with the reason; nothing raises.
+  ## and posts it (`mkSurveyHead`). The preview uses a P1 kind detected from
+  ## those bytes even for a file with a table extension. A file that cannot
+  ## be read is posted with the reason; nothing raises.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var h = SurveyHead(file: file, done: true)
     var f: File
@@ -622,13 +622,14 @@ proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
       finally:
         close(f)
       head.setLen got
-      if file.kind != jkCsv:
-        let kind = surveyKind(head, file.path.extractFilename, whole = got >= info.size)
-        if kind == fkP1: h.file.kind = jkP1
-        elif kind.isSurvey: h.file.kind = jkSps
+      let whole = got >= info.size
+      let kind = surveyKind(head, file.path.extractFilename, whole)
+      if file.kind != jkCsv and kind.isSurvey:
+        h.file.kind = if kind == fkP1: jkP1 else: jkSps
       {.cast(gcsafe).}:
-        h.head = headUnitOf(head, h.file.kind, whole = got >= info.size)
-        h.crs = headCrsOf(head, h.file.kind, whole = got >= info.size)
+        h.head = headUnitOf(head, h.file.kind, whole)
+        h.crs = headCrsOf(head, h.file.kind, whole)
+      if kind == fkP1: h.file.kind = jkP1 # Even an extension used by tables can contain P1.
     except CatchableError as e:
       h.problem = "its headers cannot be read (" & e.msg.splitLines()[0] & ")"
     discard ctx.progress(1, 1)

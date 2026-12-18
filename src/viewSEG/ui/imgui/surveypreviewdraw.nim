@@ -9,7 +9,7 @@
 ## `join.preview.line N`, `join.preview.dim N` (a header row), `join.preview.unread N`,
 ## `join.preview.band N <field>` and `join.preview.under N <field>`.
 
-import std/[options, strutils, unicode]
+import std/[math, options, strutils, unicode]
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../view/[columnbands, theme]
@@ -28,23 +28,31 @@ func shownText(line: SpsPreviewLine): string =
 func isHeaderRow(line: SpsPreviewLine): bool =
   line.kind in {slHeaderLine, slHeader, slComment}
 
-func unread(line: SpsPreviewLine): bool =
-  ## A line the reader takes for a point or relation and cannot read, or one it
-  ## says something of as a whole.
-  (line.kind in {slPoint, slRelation} and not line.reads) or line.problem.len > 0
+func unread(line: SpsPreviewLine; revision: SpsRevision): bool =
+  # Match previewSps's unread classification using the values the reader returned.
+  # parseSEG exposes the total, but its per-line isData predicate is private.
+  case line.kind
+  of slPoint:
+    result = line[pfEasting].value.isNaN or line[pfNorthing].value.isNaN
+  of slRelation:
+    const names = {rfSrcLine, rfSrcPoint, rfRcvLine, rfFromReceiver, rfToReceiver}
+    for f in names + {rfRecord, rfFromChannel, rfToChannel}:
+      let field = line[f]
+      if field.value.isNaN and not (revision == sps10 and f in names and field.text.len > 0):
+        return true
+  else:
+    result = line.problem.len > 0
 
 func cellsOf(line: SpsPreviewLine): int =
   ## The cells the line takes when drawn (a tab is one).
   line.text.replace("\t", "t").runeLen
 
-proc drawLine(line: SpsPreviewLine; bands: bool; pos: ImVec2_c; cell, height: float32;
+proc drawLine(line: SpsPreviewLine; bands, dimmed, bad: bool; pos: ImVec2_c; cell, height: float32;
     t: Theme; marks: var Marks) =
   ## One row at `pos` (the left edge of the gutter).
   let draw = igGetWindowDrawList()
   let x0 = pos.x + float32(Gutter) * cell
-  let dimmed = bands and line.isHeaderRow
-  let bad = bands and line.unread
-  if bands and line.kind in {slPoint, slRelation}:
+  if bands and not dimmed and line.kind in {slPoint, slRelation}:
     for band in line.columnBands(cell):
       let colour = t.series[band.field mod t.series.len].withAlpha(BandAlpha)
       ImDrawList_AddRectFilled(draw, ImVec2_c(x: x0 + band.x0, y: pos.y),
@@ -88,11 +96,12 @@ proc dimText(text: string; t: Theme) =
   igPopStyleColor(1)
 
 proc drawSurveyPreview*(name: string; preview: Option[SpsPreview]; problem, failure: string;
-    bands: bool; fonts: Fonts; t: Theme; marks: var Marks) =
+    opts: SpsOptions; bands: bool; fonts: Fonts; t: Theme; marks: var Marks) =
   ## The preview block of file `name`: its heading, what was detected, the ruler and
   ## the lines. `failure` (the file could not be read) or `problem` (its columns
   ## do not hold) take the place of the lines; with neither and no preview the
-  ## read is under way. `bands` is false for a file without SPS fields (SEG P1).
+  ## read is under way. `opts` holds the choices used for the read.
+  ## `bands` is false for a file without SPS fields (SEG P1).
   if failure.len > 0 or problem.len > 0:
     igTextUnformatted(("PREVIEW " & name).cstring, nil)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
@@ -111,11 +120,27 @@ proc drawSurveyPreview*(name: string; preview: Option[SpsPreview]; problem, fail
     igTextUnformatted(("PREVIEW " & name & ", " & (if p.truncated: "first " else: "all ") &
       $p.lines.len & " lines").cstring, nil)
     marks.mark("join.preview.head")
+    let savedHeader = opts.readAs != sraLetter or opts.headerLines > 0
+    let headerRows = if savedHeader: opts.headerLines else: p.headerLines
     if bands:
-      dimText("Header rows: " & $p.headerLines & " (detected)   Read as: by the letter in " &
-        "column 1. SPS " & $p.revision & (if p.revisionDeclared: " (says H00)" else:
-        " (detected)") & ". Not editable yet.", t)
+      let headerOrigin = if savedHeader: "saved" else: "detected"
+      let readAs = if opts.readAs == sraLetter: "by the letter in column 1" else:
+        $opts.readAs & " (saved)"
+      let revisionOrigin =
+        if opts.revision != spsAuto: "saved"
+        elif p.revisionDeclared: "says H00"
+        else: "detected"
+      let settings = "Header rows: " & $headerRows & " (" & headerOrigin & ")   Read as: " &
+        readAs & ". SPS " & $p.revision & " (" & revisionOrigin & ")."
+      dimText(settings, t)
       marks.mark("join.preview.detected")
+      marks.mark("join.preview.settings:" & settings)
+      if p.headerOthers > 0:
+        let text =
+          if p.headerOthers == 1: "1 line above the data is not a header record."
+          else: $p.headerOthers & " lines above the data are not header records."
+        dimText(text, t)
+        marks.mark("join.preview.header note:" & text)
     var widest = 80
     for line in p.lines: widest = max(widest, line.cellsOf)
     let hasFont = fonts.faces[frMono] != nil
@@ -145,15 +170,20 @@ proc drawSurveyPreview*(name: string; preview: Option[SpsPreview]; problem, fail
       let first = max(0, int(igGetScrollY() / height) - 2)
       let last = min(p.lines.len - 1, first + VisibleLines + 4)
       for i in first..last:
-        drawLine(p.lines[i], bands, ImVec2_c(x: origin.x, y: origin.y + float32(i + 2) * height),
-          cell, height, t, marks)
+        let line = p.lines[i]
+        let dimmed = bands and (line.number <= headerRows or line.isHeaderRow)
+        let bad = bands and not dimmed and line.unread(p.revision)
+        drawLine(line, bands, dimmed, bad,
+          ImVec2_c(x: origin.x, y: origin.y + float32(i + 2) * height), cell, height, t, marks)
     igEndChild()
     if hasFont: fonts.pop()
     marks.mark("join.preview.box")
     if bands:
-      var unreadCount = 0
+      var unreadCount = p.unreadLines
       for line in p.lines:
-        if line.unread: inc unreadCount
-      if unreadCount > 0:
-        dimText($unreadCount & " of the " & $p.lines.len & " lines do not read with these " &
-          "columns (marked !).", t)
+        if line.number > headerRows: break
+        if line.unread(p.revision): dec unreadCount
+      let counts = "Unread lines (!): " & $unreadCount &
+        "   Data lines with warnings: " & $p.warnedLines
+      dimText(counts, t)
+      marks.mark("join.preview.count:" & counts)
