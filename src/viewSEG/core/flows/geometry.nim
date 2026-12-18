@@ -50,9 +50,9 @@ const
     "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
     "component (-1)" ## A numbered component requires a sensor family or kind.
   GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
-    "when it is on the map" ## The survey is still loading, so no station is placed yet.
-  GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
-    "receiver gather again when it is done"                       ## The survey is being imported into the project.
+    "when it is on the map" ## A receiver gather must wait for the survey to finish loading.
+  GatherSurveyUpdating* = "the survey is being imported into " &
+    "the project: ask for the receiver gather again when it is done" ## The survey is being imported into the project.
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from" ## The Files window lists no seismic file to gather from.
 

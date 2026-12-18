@@ -59,6 +59,7 @@ import std/[algorithm, math, monotimes, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[agentlevels, coords, coordreport, crsdef, filejobs, surveyjobs]
 import viewSEG/core/state {.all.}
+from viewSEG/core/reads/panels import surveyLengthUnit
 import viewSEG/view/filetable
 import privatefiles
 import utils/[fixtures, owntime, waiting]

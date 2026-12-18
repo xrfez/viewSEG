@@ -27,7 +27,6 @@ import ../surveyunit
 privateAccess(AppState)
 privateAccess(BreakView)
 privateAccess(ProjectState)
-privateAccess(VendorState)
 privateAccess(Pending)
 privateAccess(ShotLogWork)
 

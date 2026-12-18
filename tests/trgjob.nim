@@ -18,6 +18,7 @@ import parseSEG
 import processSEG/synth
 import viewSEG/core/[firstbreaks, join, receivergather, session]
 import viewSEG/core/state {.all.}
+from viewSEG/core/reads/panels import surveyLengthUnit
 import viewSEG/remote/agenttables
 import utils/[fixtures, waiting]
 
