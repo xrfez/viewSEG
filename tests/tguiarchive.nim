@@ -3,13 +3,14 @@
 ## row selected, a double click views, the mark in the first column is the reference in use,
 ## the arrow keys move the selection, and the table takes the height the window is given,
 ## with a project's Main archive hanging under it. The five are made in the default project
-## open at the start; the Main archive is filled beforehand on disk, and a new project copies
-## from it. Screenshots go under .scratch.
+## open at the start. Three are made in a second project to check its table. The Main archive
+## is filled beforehand for the separate Copy to project check. Screenshots go under .scratch.
 ##
 ## Seen to fail: with the rows' selectable drawn without the selection, "a click did not
 ## select the second row"; with the table's height fixed (as it was), "the table did not grow
 ## with the window". With a newer Main index drawn as empty, "the empty label hides the
-## refusal".
+## refusal". With the second project's sweep generation skipped, "three sweeps are stored
+## in the second project did not happen".
 
 import std/[algorithm, math, monotimes, options, os, strutils]
 import imguin/cimgui
@@ -42,8 +43,7 @@ proc main*() =
     let config = fx.dir / "config"
     createDir(config)
     createDir(shots)
-    # the Main archive (the user's own, beside the settings) holds the same five, for the
-    # project made below to copy from; the open project's archive is filled by the window
+    # The Main archive holds all five for the Main table and Copy to project checks.
     let chirps = [("Chirp B", 8.0, 40.0), ("Chirp A", 10.0, 80.0), ("Chirp D", 6.0, 60.0),
       ("Chirp C", 12.0, 90.0)]
     let pilot = PilotRule(name: "Chirp E pilot", aux: false, trace: 1, startMs: 0, spanMs: 200)
@@ -223,16 +223,23 @@ proc main*() =
 
     # the start's project (the default) is being opened: a project made meanwhile is refused
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
-    step("a project: its table and the Main archive header under it", proc (f: FrameInfo) =
+    step("the second project opens", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", dataFolders: @[])),
         proc (f: FrameInfo): bool =
-      if f.core.project.dir == fx.dir / "job" and f.core.referencesLoaded and
-          f.core.mainReferences.entries.len == 5:
-        if f.core.references.entries.len == 0 and wait mod 20 == 0:
-          for i in 0 .. 2:
-            f.apply(Command(kind: ckCopyReference, refId: f.core.mainReferences.entries[i].id))
-        result = f.core.references.entries.len == 3 and
-          f.markOf("references.main.header").size.x > 0 and wait > 10
+      f.core.project.dir == fx.dir / "job" and f.core.referencesLoaded)
+
+    proc storeProjectSweeps(f: FrameInfo) =
+      for i in 0..2:
+        let (n, f1, f2) = chirps[i]
+        f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(name: n,
+          law: rlLinear, f1Hz: f1, f2Hz: f2, durationMs: 200, dtMs: 2, amplitude: 1)))
+    step("three sweeps are stored in the second project", storeProjectSweeps,
+      proc (f: FrameInfo): bool = f.core.references.entries.len == 3)
+
+    step("a project: its table and the Main archive header under it", noop,
+        proc (f: FrameInfo): bool =
+      result = f.core.mainReferences.entries.len == 5 and
+        f.markOf("references.main.header").size.x > 0 and wait > 10
       if result:
         # the header is the window's last thing; the table has the height that is left
         let win = f.markOf("references")

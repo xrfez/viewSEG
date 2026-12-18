@@ -29,6 +29,9 @@
 ## grown by a row), and a second click there lands on the dialog's shot log list, whose open
 ## list then eats the next click. Seen to fail with the click repeated until the dialog shows.
 ##
+## With the project's pilot rule omitted, "the cut did not finish: the sweep and the pilot
+## are stored in the project".
+##
 ## Closing while the count runs cancels it (seen to fail: the job ends done, "the count was
 ## not cancelled"). A finished count is shown again after its job is cleared from the list
 ## (seen to fail: "the count was shown failed: the job is gone"), including when the list is
@@ -238,15 +241,6 @@ proc main*() =
     makeRecording(many / "b.sgy", 86_400)
     writeFile(many / "notes.txt", "not a recording\n")
     let before = readFile(many / "a.sgy")
-    # the reference archive: a stored sweep of 16 samples at 2 ms and a pilot rule
-    var sweep = newSeq[float32](16)
-    for i in 0 ..< sweep.len: sweep[i] = float32(i + 1) * 0.25
-    markWorkerThread() # the archive is written off the UI thread; run() marks it again
-    let archive = referencesFolder(fx.dir / "config")
-    let sweepId = storeSamples(archive, "test sweep", 2000.0, sweep,
-      ReferenceOrigin(generated: true, dtMs: 2.0, durationMs: 32))
-    let pilotId = storePilotRule(archive, PilotRule(name: "a pilot", aux: true, trace: 1,
-      startMs: 0.0, spanMs: 32.0))
     install()
     block closing_and_a_count_whose_job_is_gone:
       proc summaryOf(f: FrameInfo): string =
@@ -522,14 +516,15 @@ proc main*() =
       doAssert f.hasMark("cut.correlate.disabled"), "the tick is usable with no reference"
       f.markNames("cut.correlate.why " & CorrelatedNeedRef).len == 1
     step("the tick is dim with no reference", proc (f: FrameInfo) = discard, dim)
-    # the references are the open project's: both are copied in from the Main archive
     proc projectRef(f: FrameInfo; name: string): string =
       for e in f.core.references.entries:
         if e.name == name: return e.id
-    step("the sweep and the pilot are copied into the project", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckCopyReference, refId: sweepId))
-      f.apply(Command(kind: ckCopyReference, refId: pilotId)),
-      proc (f: FrameInfo): bool =
+    step("the sweep and the pilot are stored in the project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "test sweep", law: rlLinear, f1Hz: 10, f2Hz: 80, durationMs: 32,
+        dtMs: 2, amplitude: 1)))
+      f.apply(Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "a pilot",
+        aux: true, trace: 1, startMs: 0.0, spanMs: 32.0))), proc (f: FrameInfo): bool =
       f.projectRef("test sweep").len > 0 and f.projectRef("a pilot").len > 0)
     step("a pilot is chosen", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelectReference, refId: f.projectRef("a pilot"))),

@@ -15,6 +15,8 @@
 ## "the pilot's own filter asked again for an archive reference".
 ## With the reversal sent while the file is still being checked, it is ignored once ("its edits
 ## wait") and "the reversal was not taken".
+## With the second store of the pilot skipped after opening the project, "the pilot was not
+## stored in the project".
 
 import std/[math, os, strutils]
 import parseSEG
@@ -214,9 +216,10 @@ proc main*() =
       doAssert st.references.entries.len == 0, "a new project started with the main archive"
       doAssert st.mainReferences.entries.len >= 1, "the main archive was dropped"
       doAssert st.chosenReference == "", "the project's choice is not the file's pilot"
-      let mainId = st.mainReferences.entries[0].id
-      st.apply Command(kind: ckCopyReference, refId: mainId)
-      doAssert st.settle(st.references.entries.len == 1), st.log[st.log.len - 1].text
+      st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "the pilot",
+        trace: id, fromMs: 0, toMs: -1))
+      doAssert st.settle(st.references.entries.len == 1),
+        "the pilot was not stored in the project: " & st.log[st.log.len - 1].text
       doAssert st.references.entries[0].name == "the pilot"
       st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
       doAssert st.chosenReference == st.references.entries[0].id

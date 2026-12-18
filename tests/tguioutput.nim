@@ -24,23 +24,24 @@
 ## does not name the pattern". With the old two-row editor, "output.pattern.separator
 ## is not in view".
 ##
-## A third run copies a reference sweep from the Main archive into the open (default)
-## project's archive, chooses it and ticks Correlated:
+## A third run generates a sweep in the open project's archive, chooses it and ticks
+## Correlated:
 ## the tick is drawn disabled while none is chosen, enabled once one is, and a
 ## run with it on writes a file of the listen length with the summary naming
 ## the reference. Seen to fail: with the tick left disabled for a chosen
 ## reference, "the tick is not enabled"; with the batch not given the
 ## correlation, the file held 64 samples, not 48; with the summary words left
 ## off, "the summary does not name the reference".
+## With the project seed skipped, "the reference is stored in the project did not happen".
 ##
-## The same run with the chosen reference a pilot rule (an auxiliary trace read
-## from the record) does the same. Seen to fail: with the pilot treated as a
-## missing file, "the tick is not enabled".
+## The same run stores a pilot rule (an auxiliary trace read from the record)
+## in the open project's archive and checks the same output. Seen to fail:
+## with the pilot treated as a missing file, "the tick is not enabled".
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[edits, geometry, jobs, outputnamevalues, outputrevision, references, settings,
-  sigtypes, state, threads]
+  sigtypes, state]
 import parseSEG/model/traceindex
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -904,17 +905,6 @@ proc correlatedRun(pilot: bool) =
     createDir(fx.dir / "logs")
     createDir(fx.dir / "cache")
     writeRecord(data / "rec.sgy", 64, 2000.0)
-    var sweep = newSeq[float32](16)
-    for i in 0 ..< sweep.len: sweep[i] = float32(i + 1) * 0.25
-    markWorkerThread() # the archive is written off the UI thread; run() marks it again
-    let folder = referencesFolder(fx.dir / "config")
-    let id =
-      if pilot:
-        storePilotRule(folder, PilotRule(name: "test sweep", aux: true, trace: 1,
-          startMs: 0.0, spanMs: 32.0))
-      else:
-        storeSamples(folder, "test sweep", 2000.0, sweep,
-          ReferenceOrigin(generated: true, dtMs: 2.0, durationMs: 32))
     let shot = currentSourcePath().parentDir.parentDir / ".scratch" /
       (if pilot: "output-correlated-pilot.png" else: "output-correlated.png")
     createDir(shot.parentDir)
@@ -947,19 +937,24 @@ proc correlatedRun(pilot: bool) =
       f.markOf("output.ready").size.x > 0 and f.markOf("output.correlate.disabled").size.x > 0
     step("Correlated is disabled with no reference", openOutput, noRef)
 
-    # the references are the open project's: the sweep is copied in from the Main archive
-    var copied = ""
-    proc copyIn(f: FrameInfo): bool =
-      f.apply Command(kind: ckCopyReference, refId: id)
+    var refId = ""
+    proc store(f: FrameInfo): bool =
+      if pilot:
+        f.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "test sweep",
+          aux: true, trace: 1, startMs: 0.0, spanMs: 32.0))
+      else:
+        f.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+          name: "test sweep", law: rlLinear, f1Hz: 10, f2Hz: 80, durationMs: 32,
+          dtMs: 2, amplitude: 1))
       true
-    proc copiedIn(f: FrameInfo): bool =
+    proc stored(f: FrameInfo): bool =
       for e in f.core.references.entries:
-        if e.name == "test sweep": copied = e.id
-      copied.len > 0
-    step("the sweep is copied into the project", copyIn, copiedIn)
+        if e.name == "test sweep": refId = e.id
+      refId.len > 0
+    step("the reference is stored in the project", store, stored)
 
     proc choose(f: FrameInfo): bool =
-      f.apply Command(kind: ckSelectReference, refId: copied)
+      f.apply Command(kind: ckSelectReference, refId: refId)
       true
     proc enabled(f: FrameInfo): bool =
       f.markOf("output.correlate").size.x > 0 and
