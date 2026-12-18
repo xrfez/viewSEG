@@ -425,7 +425,7 @@ share one value (same unit, same curve).
   in the accelerometer sensitivities alone is told in the same way, as sensitivities. Sweeps whose
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
   or rescaled. While the sweep has a verdict, the settings wheel flags the finding and includes
-  it in its tooltip. When the sweep can no longer be judged, the flag and the tooltip text go.
+  it in its tooltip. When the sweep can no longer be judged, the flag disappears and the tooltip no longer lists the finding.
   The settings wheel, fleet lines and Properties show a header weight as “unavailable” if it is
   non-finite or its magnitude exceeds 1,000,000 lb. A weight of exactly 1,000,000 lb is usable.
   The 100 % force taken from the hold-down uses that judge too: an unavailable hold-down gives

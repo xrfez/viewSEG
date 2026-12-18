@@ -6,6 +6,8 @@ switch("path", "$projectdir")
 switch("define", "testJobOrder")
 # Read the Map's widget arguments in the frame that drew them.
 switch("define", "testMapWords")
+# Count the Hilbert plans a sweep measurement builds (tvibsweepplan).
+switch("define", "testPlanCount")
 
 # `-d:addressSanitizer` (the `nim asan` task): ASan with C malloc, so every
 # allocation is tracked, and no Nim signal handler, so ASan reports directly.

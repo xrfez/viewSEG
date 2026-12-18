@@ -129,7 +129,10 @@ func weightedUnit(u: AmplitudeUnit): string =
   ## traces as recorded (counts) unless calibrated.
   if u == auForce: "N" elif u == auRecorded: "kg × as recorded" else: "kg × " & $u
 
-proc measureSweep*(x: openArray[float32]; track: SweepTrack; dtMs: float64;
+when defined(testPlanCount):
+  var planBuilds*: int ## Hilbert plans `measureSweep` has built (tests only).
+
+proc measureSweep(x: openArray[float32]; track: SweepTrack; dtMs: float64;
     hp: var HilbertPlan[float32]; ws: var Workspace): SweepShape =
   ## The shape of the sweep `track` read from `x`. `hp` and `ws` are reused between calls and
   ## are built only when the track has a readable sweep (a start and an end): a silent
@@ -143,6 +146,7 @@ proc measureSweep*(x: openArray[float32]; track: SweepTrack; dtMs: float64;
   try:
     if samples != hp.samples:
       hp = initHilbertPlan(float32, samples)
+      when defined(testPlanCount): inc planBuilds
     ws.reserve(hp.shapeWorkspace)
     result = measureShape(x, track, dtMs, hp, ws)
   except ValueError:
