@@ -1,10 +1,11 @@
 ## Temporary plot choices for the open project. Replacing the project drops them.
 
 import std/options
-import ../[command, displaypresets, panels]
+import ../[command, displaypresets, panels, processing]
 
 type PlotChoices* = object ## Overrides that differ from the project document.
   presets: Option[seq[DisplayPreset]]
+  filters: Option[Processing]
 
 func presetOverride*(choices: PlotChoices): lent Option[seq[DisplayPreset]] {.inline.} =
   ## Borrows the list in effect when it differs from the document, even if empty.
@@ -44,3 +45,31 @@ proc editPreset*(choices: var PlotChoices; stored: var seq[DisplayPreset]; cmd: 
     choices.presets = none(seq[DisplayPreset])
   else:
     choices.presets = some(next)
+
+
+func effectiveProcessing*(choices: PlotChoices; stored: Processing): Processing {.inline.} =
+  ## Returns the session's filters when they differ from the project.
+  choices.filters.get(stored)
+
+func band(p: Processing): (PassBand, float64, float64, float64, float64) =
+  (p.band, p.f1, p.f2, p.f3, p.f4)
+
+func replay(base, before, after: Processing): Processing =
+  # A band and its four corners form one group. Raw belongs to the panel.
+  result = base
+  if after.dc != before.dc: result.dc = after.dc
+  if band(after) != band(before):
+    (result.band, result.f1, result.f2, result.f3, result.f4) = band(after)
+  if after.notches != before.notches: result.notches = after.notches
+  if after.aux != before.aux: result.aux = after.aux
+
+proc editProcessing*(choices: var PlotChoices; stored: var Processing; before, after: Processing;
+    keep: bool): bool =
+  ## Replays changed groups on the filters in effect and, when `keep`, on the project.
+  ## Returns whether the project changed.
+  let next = replay(choices.effectiveProcessing(stored), before, after)
+  if keep:
+    let saved = replay(stored, before, after)
+    result = saved != stored
+    stored = saved
+  choices.filters = if next == stored: none(Processing) else: some(next)

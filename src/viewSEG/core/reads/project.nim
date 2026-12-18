@@ -15,6 +15,7 @@ import ../records/queries
 import ../edits
 import ../jobs
 import ../project
+import ../processing
 import std/options
 from ../app/surveystate import askingHeld
 from ../app/dbfind import waits
@@ -269,6 +270,11 @@ func livePresets*(state: AppState): lent seq[DisplayPreset] {.inline.} =
   if state.project.choices.presetOverride.isSome:
     result = state.project.choices.presetOverride.get
   else: result = state.project.doc.displayPresets
+
+
+func liveProcessing*(state: AppState): Processing {.inline.} =
+  ## Returns the filters a fresh Seismic layer or an explicit New project takes.
+  state.project.choices.effectiveProcessing(state.project.doc.processing)
 
 
 proc livePatterns*(state: AppState): CatalogHold[OutputPattern] =

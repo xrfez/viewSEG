@@ -958,8 +958,8 @@ the warning colour under the box ("They reach none of the traces shown: every on
 auxiliary, and "Filter the Aux traces too" is off."); with seismic traces shown too, the
 button is lit and both say the auxiliary ones are not filtered. A spectrum window whose
 auxiliary traces were left unfiltered so offers **Filter the Aux traces too**, a click
-that ticks this box on the plot (untick it here to undo), which the plot and every
-spectrum window not frozen then follow. A file of auxiliary traces alone is not filtered
+that ticks this box on the plot for the current view. The plot and each unfrozen spectrum
+window follow it. Untick the box on the plot to undo it. A file of auxiliary traces alone is not filtered
 by default: the box stays the one choice, as for any record.
 
 **The cost follows the view.** The panel's reader filters the tile's traces and samples
@@ -972,9 +972,12 @@ tile it has begun and takes the newest change next (those it never reached are d
 each tile it finishes is drawn though a newer change waits, and after the first change
 each asks for the view alone (the read-ahead comes back with the next view): so the plot
 follows the change instead of waiting for it to stop.
-The filters are on the plot's layer: they go with it to the next record and to the next
-file by every route, and the settings keep them (not Raw) for a new plot. Measured: see
-[Performance targets](#performance-targets).
+The filters go with the plot's layer to the next record or file. A fresh Seismic layer
+starts processed and takes the project's filters with any session overrides.
+An edit in the plot's filter menu saves only the group it changes in the project:
+DC removal, the band and its four corners, notches, or Filter the Aux traces too.
+Raw affects the current layer. The spectrum's Aux button applies for the session.
+An agent's filter edits last for the session at every control level. See [Performance targets](#performance-targets).
 
 ## New plot
 

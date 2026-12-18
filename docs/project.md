@@ -884,7 +884,7 @@ quit, the program starts as an ordinary window at the saved size and place.
 
 The settings stay the user's, whichever project is open: the theme, whether the windows
 draw less often when idle, the main window's
-place, the plot's defaults (but the filters, which are the project's while it is open),
+place, the plot's display, header and sort defaults,
 scales and calibrations, the status bar, the sort presets, the Headers and spectrum
 windows' toggles, the map's own options, the tray, the import's options as set last. So do
 the recent files and folders, the named layouts, and the program's own store. The windows'
@@ -895,9 +895,12 @@ settings: `recentProjects` (newest first), `lastProject` (the project open at th
 and `reopenProject` (on: the program starts with that project). A settings file from
 before has none of these and takes their defaults, without a message.
 
-While a project is open, a change of the display presets or of the plot's filters made in
-a window is kept in the project, not in the settings, and the windows' arrangement and
-the windows' job settings (the Files window's sort order, filter text, and controller and
+Display presets and plot filters are kept in `project.nif`.
+A plot filter edit saves only the changed group. Raw affects the current layer.
+The spectrum's Aux button and agent filter commands last for the session.
+Older settings files' plot filters are ignored.
+
+The windows' arrangement and job settings (the Files window's sort order, filter text, and controller and
 vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path; the shot table's layer is named `shot table`, so its size and tick come back with the project like any other), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project opens the default project: its presets, filters, windows and window settings come back (default docking when that project has no layout).
 
 ## Opening, making and closing a project

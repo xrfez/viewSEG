@@ -77,6 +77,7 @@
 ## Writing the document before taking the lock lets a refused New remove the winner's document.
 ## Skipping the empty-folder check under the lock lets New publish beside another writer's file.
 ## Unlocking before rollback lets another New take the lock while project files still exist.
+## Replaying every filter group saved the agent's choices when the window changed one.
 ## Removing the lock before the subfolders leaves them in place when the lock removal starts.
 ## Dropping rollback's leftover paths from a creation error hides the project document it left.
 ## Omitting a failed lock removal hides a lock file that remains after rollback.
@@ -751,6 +752,57 @@ proc main*() =
     let config = fx.dir / "config"
     let before = listing(field)
     var joined: TraceKeys
+    block filterGroups:
+      let folder = fx.dir / "Filters"
+      let cfg = fx.dir / "filter-config"
+      var saw = start(cfg)
+      saw.apply Command(kind: ckNewProject, projectPath: folder)
+      doAssert saw.settle(saw.inProject and saw.projectOpening.len == 0)
+      saw.showFile(record)
+      let temporary = Processing(dc: dcTrend, band: pbLowCut, f1: 2, f2: 6,
+        notches: @[NotchFilter(hz: 33)], aux: true)
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, origin: coAgent,
+        processing: temporary)
+      doAssert saw.project.doc.processing == Processing(), "agent filters were stored"
+      let rev = saw.project.revision
+      var shown = temporary
+      shown.raw = true
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, processing: shown)
+      doAssert saw.project.revision == rev, "Raw dirtied the project"
+      saw.shutdown()
+      saw = start(cfg)
+      saw.apply Command(kind: ckOpenProject, projectPath: folder)
+      doAssert saw.settle(saw.inProject and saw.projectOpening.len == 0)
+      saw.showFile(record)
+      doAssert saw.panel(MainPanel).layers[0].processing == Processing(),
+        "Raw stored the agent's low-cut across restart"
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, origin: coAgent,
+        processing: temporary)
+      shown = temporary
+      shown.dc = dcMean
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, processing: shown)
+      doAssert saw.project.doc.processing == Processing(dc: dcMean),
+        "DC edit stored another filter group"
+      shown.dc = dcTrend
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, origin: coAgent,
+        processing: shown)
+      shown.band = pbBandPass
+      shown.f3 = 44
+      saw.apply Command(kind: ckProcessing, panel: MainPanel, processing: shown)
+      saw.shutdown()
+      var again = start(cfg)
+      again.apply Command(kind: ckOpenProject, projectPath: folder)
+      doAssert again.settle(again.inProject and again.projectOpening.len == 0)
+      again.showFile(record)
+      let stored = again.project.doc.processing
+      doAssert stored.dc == dcMean, "band edit changed stored DC removal"
+      doAssert stored.notches.len == 0, "band edit stored the agent's notch"
+      doAssert not stored.aux, "band edit stored the agent's Aux"
+      doAssert stored == Processing(dc: dcMean, band: pbBandPass, f1: 2, f2: 6, f3: 44),
+        "band edit did not store the whole band"
+      doAssert again.panel(MainPanel).layers[0].processing == stored,
+        "a new Seismic layer missed the stored band"
+      again.shutdown()
     block refusedNewRemoval:
       let settings = fx.dir / "config-remove-new"
       var st = start(settings)
@@ -822,7 +874,6 @@ proc main*() =
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: pr)
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Job look")
-      doAssert st.keptSettings.plot.processing.f3 != 44, "the project's filters went into the user's"
       st.flushFiles()
       st.shutdown()
     let text = readFile(job / "project.nif")
@@ -895,7 +946,7 @@ proc main*() =
         "did not come: " & $st.project.survey & " " & st.project.surveyNote
       doAssert st.surveyLayers == 4, "the survey and its O file are not on the map: " &
         $st.surveyLayers
-      doAssert st.settings.plot.processing.f3 == 44, "the project's filters are not back"
+      doAssert st.liveProcessing.f3 == 44, "the project's filters are not back"
       doAssert st.livePresets.anyIt(it.name == "Job look"), "its preset is not back"
       st.showFile(record)
       doAssert st.settle(st.joinedOf(st.sessions[0].id) >= 0 and not st.importing),
@@ -1000,7 +1051,7 @@ proc main*() =
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)
       doAssert not again.inProject
-      doAssert again.settings.plot.processing.f3 != 44 and again.sessions.len == 0
+      doAssert again.sessions.len == 0
       again.shutdown()
 
     block listedAsFolder:

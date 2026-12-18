@@ -119,11 +119,7 @@ const Reached = {
   "plot.order": "sort", "plot.seismic": "trace filter", "plot.auxiliary": "trace filter",
   "plot.templateOnly": "trace filter",
   "plot.header.auto": "display header",
-  "plot.header.fields": "display header", "plot.processing.raw": "",
-  "plot.processing.aux": "processing", "plot.processing.dc": "processing",
-  "plot.processing.band": "processing", "plot.processing.f1": "processing",
-  "plot.processing.f2": "processing", "plot.processing.f3": "processing",
-  "plot.processing.f4": "processing", "plot.processing.notches": "processing", "scale.length": "",
+  "plot.header.fields": "display header", "scale.length": "",
   "scale.speed": "",
   "calibrations": "", "readout": "", "sortPresets": "", "customOrder": "sort",
   "messages.autoScroll": "", "messages.hidden": "", "cursorLine": "",
@@ -422,9 +418,19 @@ proc main*() =
       st.agent(%*{"kind": "trace filter", "filter": {"seismic": true, "auxiliary": true}})
       st.agentLevel = alChange # (from keep up an agent's trace edits are remembered)
       st.agent(%*{"kind": "reverse all", "reverse": true})
+      var filters = Filters
+      for level in [alChange, alKeep, alWrite]:
+        st.agentLevel = level
+        filters.f1 = float64(ord(level))
+        st.agent(%*{"kind": "processing", "processing": toJson(filters)})
+        doAssert st.panel(MainPanel).layers[0].processing == filters, "not what the agent asked"
+        doAssert st.liveProcessing == filters.remembered
+        doAssert st.project.doc.processing == Processing(), "agent filters saved at " & $level
+      st.agentLevel = alLook
+      var changed = false
+      discard st.runCommand(fe, """{"kind":"processing","processing":{"aux":false}}""", changed)
+      doAssert not changed and st.panel(MainPanel).layers[0].processing == filters
       st.agentLevel = alKeep
-      st.agent(%*{"kind": "processing", "processing": toJson(Filters)})
-      doAssert st.panel(MainPanel).layers[0].processing == Filters, "not what the agent asked"
       let t = st.firstTrace + 3
       st.agent(%*{"kind": "hover", "trace": t})
       st.agent(%*{"kind": "list references"})

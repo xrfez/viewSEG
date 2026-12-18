@@ -2,7 +2,8 @@
 ##
 ## A layer's processing is plain data, edited in the plot window's
 ## processing popup and kept on the layer, so it goes with the plot to the
-## next record and file; the settings keep the one a new plot starts with.
+## next record and file. A fresh Seismic layer takes the project's filters
+## with any session overrides.
 ## It becomes processSEG operations (`filterPipeline`) for the file's sample
 ## interval when the panel's reader is asked for a view:
 ##

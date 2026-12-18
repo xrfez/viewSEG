@@ -36,6 +36,7 @@ import ../records/[storeprotocol, storethread]
 from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
   timeOfNs, toEditLists
 import ../app/[gatheredits, gathersources, jobcountsstate, surveystate]
+from ../reads/project import liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
 from ../reads/survey import shownUnderlayBounds, templateAvailable
@@ -566,7 +567,7 @@ proc show*(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   if state.panels[k].layers.len == 0: # a new plot: as the user last had one
     var layer = recordLayer(file, gather)
     layer.display = state.settings.plot.display
-    layer.processing = state.settings.plot.processing
+    layer.processing = state.liveProcessing
     layer.order = state.settings.plot.order
     state.applyRememberedTraces(file, layer.filter)
     state.panels[k].layers.add layer

@@ -193,8 +193,9 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
 from reads/project import catalogHold, checkedOpen, surveyNotice,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
-  lastFolderText, leaveRefusal, liveBinaries, livePatterns, livePresets, liveTexts, memoryList,
-  namePatternCap, noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap,
+  lastFolderText, leaveRefusal, liveBinaries, livePatterns, livePresets, liveProcessing, liveTexts,
+  memoryList, namePatternCap, noNamePattern, noOutputBinary, noOutputText, outputBinaryCap,
+  outputTextCap,
   ownPositionOf, ownPositionReads, ownPositionState, preparedCurrent, readRow,
   relaunchBy, relaunchPreparation, relaunchProject, relaunchWanted,
   settingsGridFolder, spared, vendorChoice, vendorLoad, writingWork
@@ -303,8 +304,9 @@ export readSurvey.stationMoves, readSurvey.crsLocked
 export readPanels.shownBreaks
 export readPanels.shownBreaksKept
 export SlowPer64, SlowChunkTraces
-export checkedOpen, defaultProjectDir, leaveRefusal, livePresets, memoryList, namePatternCap,
-  noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
+export checkedOpen, defaultProjectDir, leaveRefusal, livePresets, liveProcessing, memoryList,
+  namePatternCap, noNamePattern, noOutputBinary, noOutputText, outputBinaryCap,
+  outputTextCap, ownPositionOf,
   ownPositionReads, ownPositionState, relaunchBy, relaunchPreparation, surveyNotice,
   relaunchProject, relaunchWanted, settingsGridFolder, vendorChoice, vendorLoad, writingWork
 export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
@@ -4293,7 +4295,6 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.vibLayouts = state.settings.vibRoles
   inc state.refsRev
   var s = state.settings
-  if p.doc.hasProcessing: s.plot.processing = p.userProcessing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.userBreakModel
   state.takeSettings(s)
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
@@ -4456,8 +4457,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   for j, s in state.sessions:
     if not s.derived:
       wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
-  let userProcessing = if wasIn and p.doc.hasProcessing: p.userProcessing
-                       else: state.settings.plot.processing
   let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
                        else: state.settings.plot.display.breakModel
   if wasIn: state.leaveProject(switchRecords = false)
@@ -4478,7 +4477,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, by: by,
-    userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
+    userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   p.doc.store = StoreInfo()
   state.dropHeld()
@@ -4514,7 +4513,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       s.recentProjects.addRecent(dir, MaxRecent)
       s.lastProject = dir
   var s = state.settings
-  if p.doc.hasProcessing: s.plot.processing = p.doc.processing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.doc.breakModel
   state.takeSettings(s)
   if news.layoutFound:
@@ -8188,19 +8186,17 @@ proc applyCmdProcessing(state: var AppState; cmd: Command) =
   elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
   else:
     template p: untyped = state.panels[k]
-    let pr = cmd.processing.bounded # whoever sent it
     let was = p.layers[0].processing
+    var pr = was
+    if cmd.processingToggleRaw: pr.raw = not was.raw
+    else: pr = cmd.processing.bounded
     if pr != was:
       p.layers[0].processing = pr
       inc p.revision
-      if state.inProject: # the project's filters: kept in it, not in the settings
-        state.change(coAgent, s): s.plot.processing = remembered(pr)
-        if keeps(cmd.origin):
-          state.project.doc.processing = remembered(pr)
-          state.project.doc.hasProcessing = true
-          state.projectChanged()
-      else:
-        state.change(cmd.origin, s): s.plot.processing = remembered(pr)
+      if state.project.choices.editProcessing(state.project.doc.processing, was, pr,
+          keeps(cmd.origin) and not cmd.processingForSession):
+        state.project.doc.hasProcessing = true
+        state.projectChanged()
       if cmd.origin == coAgent: # the popover's warning for a width the record cannot resolve
         for n in pr.notches:
           if n.on and n notin was.notches:

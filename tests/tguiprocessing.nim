@@ -11,17 +11,20 @@
 ## at 60 Hz with two harmonics; a notch width narrower than 1/T of the record is taken
 ## with a warning in the same line (a wider one clears it); the Aux box filters the auxiliary traces
 ## too; `P` shows the traces raw (the strip says so) and processed again,
-## and the settings keep the filters for a new plot.
+## and the project keeps the filters for a new plot.
 ##
 ## Seen to fail: with the f1 box taking nothing (`hertz` returning false),
 ## "f1 typed did not happen"; with `filterKeys` not called, "P did not show the traces raw";
 ## with the width box giving no warning, "a narrow notch warned of" never happened.
+## Saving the whole plot on Raw persisted the agent's low-cut.
+## Replacing processing on the Raw command left Raw off and cleared the filters.
+## Saving the whole plot on a band edit persisted the agent's notch.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves filters-popup.png there.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[agentlevels, geometry, projectnif, state]
 import viewSEG/ui/imgui/[app, plotfilters]
 import utils/[fixtures, waiting]
 
@@ -91,6 +94,29 @@ proc main*() =
     step("P with no filter", noop, proc (f: FrameInfo): bool =
       doAssert not f.processing.raw, "P turned raw on with no filter"
       true)
+    step("temporary low-cut", proc (f: FrameInfo) =
+      f.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, origin: coAgent,
+        processing: Processing(band: pbLowCut, f1: 2, f2: 6))),
+      proc (f: FrameInfo): bool = f.processing.band == pbLowCut and f.answered)
+    click("plot.filters raw")
+    step("Raw is local", noop, proc (f: FrameInfo): bool =
+      result = f.answered
+      if result:
+        doAssert f.processing.raw, "Raw did not toggle the panel"
+        doAssert f.core.project.doc.processing == Processing(),
+          "Raw stored the agent's low-cut")
+    click("plot.data")
+    key(skP)
+    step("P is local", noop, proc (f: FrameInfo): bool =
+      result = not f.processing.raw and f.answered
+      if result:
+        doAssert f.core.project.doc.processing == Processing(),
+          "P stored the agent's low-cut")
+    step("temporary notch", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, origin: coAgent,
+        processing: Processing(notches: @[NotchFilter(hz: 33)]))),
+      proc (f: FrameInfo): bool = f.processing.notches.len == 1 and f.answered)
     click("plot.filters")
     step("the drop-down", noop, proc (f: FrameInfo): bool =
       f.markOf("plot.filters band band-pass").size.x > 0)
@@ -100,7 +126,17 @@ proc main*() =
       if result:
         doAssert f.lastTile.filtered == f.lastTile.request.count
         doAssert f.markOf("plot.filters f2").size.x > 0, "the drop-down closed"
+        doAssert f.core.project.doc.processing.notches.len == 0,
+          "band edit stored the agent's notch"
         lastId = f.lastTile.id)
+    step("remove temporary notch", proc (f: FrameInfo) =
+      var pr = f.processing
+      pr.notches = @[]
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, origin: coAgent, processing: pr)),
+      proc (f: FrameInfo): bool = f.processing.notches.len == 0 and f.answered)
+    click("plot.filters dc mean")
+    step("DC removal", noop, proc (f: FrameInfo): bool =
+      f.processing.dc == dcMean and f.answered)
     # type into the low-cut's start box: exactly what was typed is the corner
     proc typeBox(mark, text: string; enter: bool) =
       click(mark)
@@ -170,10 +206,10 @@ proc main*() =
     key(skP)
     step("processed", noop, proc (f: FrameInfo): bool =
       result = f.answered and not f.processing.raw and f.lastTile.filtered > 0)
+    var want: Processing
     step("kept", noop, proc (f: FrameInfo): bool =
-      var want = f.processing
+      want = f.processing
       want.raw = false
-      doAssert f.core.settings.plot.processing == want, $f.core.settings.plot.processing
       true)
 
     proc onFrame(f: FrameInfo) =
@@ -193,12 +229,18 @@ proc main*() =
         elif overdue(wait, 600, since):
           failed = steps[at].name & " did not happen"
           f.stop()
-    let code = run(RunOptions(openPaths: @[fx.twoSetSegd()],
+    let config = fx.dir / "config"
+    let code = run(RunOptions(persist: true, configDir: some(config), logDir: some(config / "logs"),
+      openPaths: @[fx.twoSetSegd()],
       windowSize: (1400, 900), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    var problems: seq[string]
+    let back = readProject(readFile(config / "default" / "project.nif"), "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.processing == want, "the project stored " & $back.processing
     echo "tguiprocessing: ", steps.len, " steps"
 
 when isMainModule:

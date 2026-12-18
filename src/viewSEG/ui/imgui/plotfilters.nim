@@ -31,6 +31,9 @@ proc tip(text: string) =
 proc send(p: Panel; pr: Processing; cmds: var seq[Command]) =
   cmds.add Command(kind: ckProcessing, panel: p.id, processing: pr)
 
+proc toggleRaw(p: Panel; cmds: var seq[Command]) =
+  cmds.add Command(kind: ckProcessing, panel: p.id, processingToggleRaw: true)
+
 var
   hzNote: string
   hzWarn = ImVec4_c(x: 1, y: 0.75, z: 0.25, w: 1) ## the theme's warning colour
@@ -256,9 +259,7 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   igSameLine(0, 2)
   igBeginDisabled(not pr.hasFilters)
   if toggle(seismicWords(soRaw).label & "##filtersraw", pr.raw and pr.hasFilters, t):
-    var n = pr
-    n.raw = not pr.raw
-    p.send(n, cmds)
+    p.toggleRaw(cmds)
   igEndDisabled()
   marks.mark("plot.filters raw")
   tip(filterRawTip(pr))
@@ -510,6 +511,4 @@ proc filterKeys*(p: Panel; over: bool; cmds: var seq[Command]) =
   ## raw or processed.
   let pr = p.layers[0].processing
   if not igGetIO_Nil().WantTextInput and pr.hasFilters and plotPressed("plot.raw", over):
-    var n = pr
-    n.raw = not pr.raw
-    p.send(n, cmds)
+    p.toggleRaw(cmds)

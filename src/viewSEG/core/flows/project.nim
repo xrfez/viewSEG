@@ -8,7 +8,7 @@ import std/[importutils, options, sequtils, strutils]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, threads]
 import ../app/lifecycle
 from ../reads/files import canonical
-from ../reads/project import livePresets, writingWork
+from ../reads/project import livePresets, liveProcessing, writingWork
 from ../reads/settings import needsKeepWords
 import base
 
@@ -84,7 +84,7 @@ func defaultProjectOptions*(state: AppState): NewProject =
   ## The default project takes the processing in effect and starts without
   ## display presets or a window arrangement.
   NewProject(name: DefaultProjectName,
-    processing: state.settings.plot.processing, takeProcessing: true)
+    processing: state.liveProcessing, takeProcessing: true)
 
 proc openDefault*(state: var AppState; by: CommandOrigin) =
   ## Opens or creates the default project and answers requests waiting for it.
@@ -119,7 +119,7 @@ proc newProject*(state: var AppState; cmd: Command) =
       return
   let np = NewProject(name: name, data: data, arrangement: state.arrangement,
     presets: (if cmd.takePresets: state.livePresets else: @[]),
-    processing: state.settings.plot.processing, takeProcessing: true)
+    processing: state.liveProcessing, takeProcessing: true)
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))
 

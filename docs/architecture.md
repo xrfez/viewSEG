@@ -2001,11 +2001,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The Seismic gear, option descriptions, Apply and state reports read the list in effect
   through `core/reads/project.livePresets`. A window's `ckDisplayPreset` replays an
   accepted edit by name on the document. Apply and agent edits leave it alone.
-  Plot filters changed in a window go to the project. `saveArrangement` writes the
-  arrangement and the windows' job settings to the project's `layout.nif`. An in-process
-  close (`leaveProject`) restores the user settings for the plot filters and break model
-  that the project overrode. It keeps the arrangement and resets both the live and saved
-  window books to their defaults. In the program a project change, with a
+  `core/reads/project.liveProcessing` combines the project's filters with the temporary
+  filter choices in `core/app/plotchoices`. A plot filter edit saves only the changed
+  groups. `saveArrangement` writes the arrangement and the windows' job settings to the
+  project's `layout.nif`. An in-process close (`leaveProject`) restores the user setting
+  for the break model that the project overrode. It keeps the arrangement and resets both
+  the live and saved window books to their defaults. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
   command records the project the new start opens (`core/app/lifecycle`, passed on by
   `core/app/relaunch`). An Open job
@@ -2483,10 +2484,10 @@ type
     processing: Processing   # core/processing: the filters (DC removal, low-cut, high-cut
                              # or band-pass corners, notches with harmonics), raw or
                              # processed, the auxiliary traces filtered or not; kept with
-                             # the layer, so it goes to the next record and file. A file's
-                             # own filters, kept with what is remembered about it, are
-                             # written and read by settingsnif's writeProcessing and
-                             # readProcessing (the settings use them for a new plot's)
+                             # the layer, so it goes to the next record and file. Fresh
+                             # layers take ProjectDoc.processing with session overrides
+                             # from PlotChoices. Project and file filters share the
+                             # writeProcessing and readProcessing codec.
 
   CommandKind = enum         # core/command: every user intent, the only way state changes
     ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckClose, ckCancelJob, ckReorderJob,

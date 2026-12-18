@@ -23,9 +23,7 @@
 ##   (header auto)
 ##   (seismic true)
 ##   (auxiliary false)
-##   (templateOnly false)
-##   (processing (dc none) (band bandPass) (f1 4.0) (f2 8.0) (f3 60.0) (f4 80.0)
-##    (notch (on true) (hz 60.0) (width 2.0) (harmonics 3)) (aux false)))
+##   (templateOnly false))
 ##  (aux (mode wiggle) (fills positive negative) (gain normalized) (header auto))
 ##  (scale (length inch) (speed false))
 ##  (calibrations (monitor "DELL U2720Q 3840x2160" 163.2))
@@ -278,10 +276,8 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.value("clipPercentile", d.clipPercentile)
 
 proc writeProcessing*(w: var NifWriter; p: Processing) =
-  ## `p` as the settings file holds it, in a `(processing ...)` tree (how
-  ## a plot is shown, raw or processed, is not written). The same tree can
-  ## keep a file's own filters with what is remembered about the file
-  ## (`readProcessing` takes it back).
+  ## Writes the project's plot filters or a file's own filters as a `(processing ...)` tree.
+  ## Raw is local to the panel. `readProcessing` reads the tree back.
   w.open("processing")
   w.choice("dc", DcNames[p.dc])
   w.choice("band", BandNames[p.band])
@@ -450,7 +446,6 @@ proc settingsDocument*(s: Settings): string =
   w.keys(s.plot.order)
   w.close()
   w.writeHeader(s.plot.header)
-  w.writeProcessing(s.plot.processing)
   w.close()
   w.open("aux")
   w.display(s.aux.display)
@@ -848,7 +843,7 @@ proc display(r: var Reading; n: NifNode; d: var DisplaySettings) =
       else: r.unknown(c, "plot")
 
 proc readTree(r: var Reading; n: NifNode; p: var Processing) =
-  ## `p` from a `(processing ...)` tree, as `settings` reads it.
+  # Read a filter from a `(processing ...)` tree.
   var notches: seq[NotchFilter]
   var notched = false
   for c in n.kids:
@@ -918,7 +913,7 @@ proc header(r: var Reading; c: NifNode; h: var HeaderChoice) =
 proc plot(r: var Reading; n: NifNode; p: var PlotDefaults) =
   var rest = NifNode(kind: nkTree, line: n.line, tag: n.tag)
   for c in n.kids:
-    if c.isTree("processing"): r.readTree(c, p.processing)
+    if c.isTree("processing"): discard # legacy plot filters
     elif c.isTree("seismic"): r.flag(c, p.seismic)
     elif c.isTree("auxiliary"): r.flag(c, p.auxiliary)
     elif c.isTree("templateOnly"): r.flag(c, p.templateOnly)

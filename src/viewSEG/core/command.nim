@@ -439,6 +439,10 @@ type
     ## A user intent: the only way the UI changes the state.
     origin*: CommandOrigin
       ## where it came from: a window unless agent control says so
+    processingToggleRaw*: bool
+      ## Toggles Raw on the panel using its current filters.
+    processingForSession*: bool
+      ## A spectrum window changes Aux for this session.
     projectDrop*: bool
       ## Set by the window for a user's drop. A single dropped project can be opened.
     overwriteIndex*: bool

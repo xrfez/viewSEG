@@ -173,7 +173,8 @@ proc drawFilterAux(st: AppState; w: SpectrumWindow; name: string; marks: var Mar
   let auxRow = w.spectrumRow(soAux)
   if igSmallButton(auxRow.label.cstring):
     pr.aux = true
-    res.commands.add Command(kind: ckProcessing, panel: w.panel, processing: pr)
+    res.commands.add Command(kind: ckProcessing, panel: w.panel, processing: pr,
+      processingForSession: true)
   marks.mark(name & ".filter aux")
   tip(auxRow.explain)
 

@@ -64,15 +64,12 @@ type
 
   PlotDefaults* = object
     ## What a new plot window starts with: the display, the order, the
-    ## display header, the filters and which traces (seismic, auxiliary)
-    ## chosen last. Polarity is not kept: reversing it is an operation on
-    ## the data, not a way of looking at it; nor is showing a plot raw
-    ## (`Processing.raw`). Which components are off is not kept: that choice
+    ## display header and which traces (seismic, auxiliary) were chosen last.
+    ## The project holds the plot filters. Which components are off is not kept: that choice
     ## holds for one file and starts all on for the next.
     display*: DisplaySettings
     order*: seq[SortKey]
     header*: HeaderChoice
-    processing*: Processing
     seismic*: bool = true ## seismic traces
     auxiliary*: bool ## auxiliary traces
     templateOnly*: bool ## only the traces the record's template lists (`TraceFilter.templateOnly`)
@@ -471,7 +468,6 @@ func cleaned*(s: Settings): (Settings, int) =
   r.plot.order = uniqueKeys(s.plot.order)
   r.plot.display = remembered(s.plot.display)
   r.aux.display = forAux(remembered(s.aux.display))
-  r.plot.processing = remembered(bounded(s.plot.processing))
   r.recentFiles = uniqueItems(s.recentFiles)
   r.recentFolders = uniqueItems(s.recentFolders)
   r.recentProjects = uniqueItems(s.recentProjects)

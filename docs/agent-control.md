@@ -1158,8 +1158,10 @@ Turn agent control on for agents you would let do what you can do in the windows
    What you change by hand is saved as always, also while an agent is connected, and
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
-  gain stays as you last set it. Saved settings and layouts are restored when viewSEG starts
-  again. A settings export includes the map filters, map options, Follow the latest file,
+  gain stays as you last set it. Plot filter edits save only the changed group in
+  `project.nif`. Agent filter commands last for the session at every level, as does the
+  spectrum's Aux button. Raw affects the current layer. Saved settings, project filters and
+  layouts are restored when viewSEG starts again. A settings export includes the map filters, map options, Follow the latest file,
   report options, noise options, Headers options, shot log options and component colours kept
   by an agent. Messages and the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Display numbers are brought within the controls' ranges.

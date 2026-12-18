@@ -15,12 +15,13 @@
 ## (`pr.filtering` alone), "the button is lit (accent 30 px) while the
 ## filters reach no trace"; with the spectrum window's button not drawn,
 ## "fft 1.filter aux is not shown".
+## Saving the spectrum Aux toggle made "spectrum Aux stored the agent's notch" fail.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves filters-unreached.png there.
 
 import std/[math, options, os]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[geometry, projectnif, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import utils/fixtures
@@ -97,7 +98,7 @@ proc main*() =
     step("auxiliary traces alone, a notch", proc (f: FrameInfo) =
       f.apply Command(kind: ckFilter, panel: MainPanel,
         filter: TraceFilter(seismic: false, auxiliary: true))
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: notch)),
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, origin: coAgent, processing: notch)),
       proc (f: FrameInfo): bool = f.answered and f.panel.layout.traces == 2)
     step("not lit, in the warning colour", noop, proc (f: FrameInfo): bool =
       doAssert f.core.filterReach(f.panel) == frNoTrace, $f.core.filterReach(f.panel)
@@ -137,6 +138,9 @@ proc main*() =
       result = f.panel.layers[0].processing.aux and f.answered and
         not f.core.spectra[w].waiting and f.core.spectra[w].spectrum.filtered == 2
       if result:
+        doAssert f.core.project.doc.processing == Processing(),
+          "spectrum Aux stored the agent's notch"
+        doAssert f.core.liveProcessing.aux, "spectrum Aux did not take effect for the session"
         doAssert f.core.filterReach(f.panel) == frAll
         doAssert f.core.spectra[w].spectrum.processed.len > 0)
     step("lit again", noop, proc (f: FrameInfo): bool =
@@ -147,7 +151,7 @@ proc main*() =
     step("seismic and auxiliary, the toggle off", proc (f: FrameInfo) =
       f.apply Command(kind: ckFilter, panel: MainPanel,
         filter: TraceFilter(seismic: true, auxiliary: true))
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: notch)),
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, origin: coAgent, processing: notch)),
       proc (f: FrameInfo): bool = f.answered and f.panel.layout.traces == 26)
     step("the seismic traces reached", noop, proc (f: FrameInfo): bool =
       doAssert f.core.filterReach(f.panel) == frSeismic
@@ -171,12 +175,18 @@ proc main*() =
         elif wait > 600:
           failed = steps[at].name & " did not happen"
           f.stop()
-    let code = run(RunOptions(maxFrames: 6000, openPaths: @[fx.twoSetSegd()],
+    let config = fx.dir / "config"
+    let code = run(RunOptions(persist: true, configDir: some(config), logDir: some(config / "logs"),
+      maxFrames: 6000, openPaths: @[fx.twoSetSegd()],
       windowSize: (1400, 900), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    var problems: seq[string] = @[]
+    let back = readProject(readFile(config / "default" / "project.nif"), "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.processing == Processing(), "spectrum Aux left filters in the project"
     echo "tguifilterreach: ", steps.len, " steps"
 
 when isMainModule:

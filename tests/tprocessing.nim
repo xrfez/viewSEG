@@ -18,9 +18,8 @@
 ##   them to be filtered (`Processing.aux`), then they are filtered as the
 ##   plan does with them taken for live; a plot of an auxiliary trace alone
 ##   takes its level from it (none would draw nothing under most gains);
-## - the filters stay on for the next record; the settings keep them for a
-##   new plot (processed, not raw), written to the settings file and read
-##   back as they were, and the file is never changed;
+## - the filters stay on for the next record. A new plot starts processed, with the
+##   project's filters and any session overrides. The seismic file is never changed;
 ## - after a drag, zoomed in, the level is the record's of the last filters;
 ## - narrow notches with many harmonics (slow for processSEG to size) do not
 ##   slow a filter change or a view change on the calling thread.
@@ -41,6 +40,8 @@
 ## reader made never to answer a filtered request past trace 300 of the
 ## 2 000-trace file (a sleep before its plan), "no tile of the last view in
 ## 240 s (a plan of the filters took 26434 ms here)", at a load of about 100.
+## Retaining an override equal to the stored filters masked the next stored value.
+## Removing the legacy processing key's skip reported it as an unknown plot setting.
 ## Under load a plan of the 160 notches takes 10 to 26 s: the wait for the
 ## last tile is timed by one, made here (a fixed 20 s failed now and then).
 ##
@@ -52,7 +53,8 @@ import std/[monotimes, os, strutils, times]
 import parseSEG
 import processSEG/[adapters, pipeline]
 import processSEG/core/[types, workspace]
-import viewSEG/core/[processing, settings, settingsnif, state]
+import viewSEG/core/[processing, project, projectnif, settings, settingsnif, state]
+import viewSEG/core/app/plotchoices
 import utils/[faultyfs, fixtures, waiting]
 
 proc answered(st: AppState): bool =
@@ -105,11 +107,31 @@ proc sameAs(t: Tile; want: Tensor[float32]; what: string) =
 
 proc main*() =
 
+  block rejoinedDocument:
+    var choices = PlotChoices()
+    var stored = Processing()
+    let lowCut = Processing(band: pbLowCut)
+    doAssert not choices.editProcessing(stored, stored, lowCut, keep = false)
+    doAssert choices.effectiveProcessing(stored) == lowCut
+    let different = Processing(dc: dcMean)
+    doAssert not choices.editProcessing(stored, lowCut, stored, keep = false)
+    doAssert choices.effectiveProcessing(different) == different,
+      "an override equal to the document masked the stored filters"
+
   withFixtures fx:
+    block legacySettings:
+      var problems: seq[string] = @[]
+      let back = readSettings("(settings (version 1) (plot (processing (band lowCut) " &
+        "(f1 2.0) (f2 6.0))))", "settings.nif", Settings(), problems)
+      doAssert problems.len == 0, $problems
+      doAssert "(processing" notin settingsDocument(back), "settings saved retired plot filters"
     install()
     let path = fx.surveySegy()
     let before = (readFile(path), getLastModificationTime(path))
+    let folder = fx.dir / "Filters"
     var st = initAppState()
+    st.apply Command(kind: ckNewProject, projectPath: folder)
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0)
     st.apply Command(kind: ckOpen, paths: @[path])
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     st.showAll()
@@ -214,13 +236,15 @@ proc main*() =
       t.sameAs(expected(path, t, lay.dtMs, pr), "the next gather")
 
     block remembered:
-      doAssert st.settings.plot.processing == pr
+      doAssert st.liveProcessing == pr
       var r = pr
       r.raw = true
       st.process(r)
-      doAssert not st.settings.plot.processing.raw, "raw was kept for a new plot"
-      st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert not st.liveProcessing.raw, "raw was kept for a new plot"
+      st.shutdown()
+      st = initAppState()
+      st.apply Command(kind: ckOpenProject, projectPath: folder)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.apply Command(kind: ckOpen, paths: @[path])
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       doAssert st.panel(MainPanel).layers[0].processing == pr, "a new plot starts with " &
@@ -383,23 +407,21 @@ proc main*() =
         $patience.inSeconds & " s (a plan of the filters took " & $plan.inMilliseconds & " ms here)"
       doAssert st.tiles(0)[^1].filtered > 0
       st.shutdown()
-    block settingsFile:
-      var s = Settings()
-      s.plot.processing = Processing(aux: true, dc: dcTrend, band: pbHighCut, f1: 1, f2: 3,
+    block projectFile:
+      let spec = Processing(aux: true, dc: dcTrend, band: pbHighCut, f1: 1, f2: 3,
         f3: 90, f4: 120.5, notches: @[NotchFilter(hz: 50, widthHz: 1.5, harmonics: 4),
         NotchFilter(on: false, hz: 16.7)])
-      let doc = settingsDocument(s)
+      let doc = projectDocument(ProjectDoc(name: "Filters", processing: spec, hasProcessing: true))
       doAssert "(processing" in doc and "(band highCut)" in doc, doc
-      var problems: seq[string]
-      let back = readSettings(doc, "settings.nif", Settings(), problems)
+      var problems: seq[string] = @[]
+      let back = readProject(doc, "project.nif", problems)
       doAssert problems.len == 0, $problems
-      doAssert back.plot.processing == s.plot.processing, $back.plot.processing
-      # a value it cannot use keeps that one setting, and says so
+      doAssert back.processing == spec, $back.processing
       let bad = doc.replace("(f3 90.0)", "(f3 \"loud\")").replace("(band highCut)", "(band x)")
-      let read = readSettings(bad, "settings.nif", Settings(), problems)
+      let partly = readProject(bad, "project.nif", problems)
       doAssert problems.len == 2, $problems
-      doAssert read.plot.processing.f3 == Processing().f3 and
-        read.plot.processing.band == pbNone and read.plot.processing.f4 == 120.5
+      doAssert partly.processing.f3 == Processing().f3 and
+        partly.processing.band == pbNone and partly.processing.f4 == 120.5
     doAssert uiCalls().len == 0, $uiCalls()
     echo "tprocessing: passed"
 
