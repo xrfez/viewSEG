@@ -19,6 +19,8 @@
 ## Expecting a two-X import to keep the later file failed at `not imported`. With
 ## `startJoin`'s two-X check removed, `assertTwoXRefused` fails at `the two-X import
 ## was not refused`.
+## Holding the project's reference archive and vendor map reads made the old active-job
+## check fail at `the two-X import started work`.
 
 import std/[assertions, os, sequtils, strutils, times]
 import parseSEG
@@ -58,11 +60,12 @@ proc surveyFiles(st: AppState): seq[string] =
 
 proc idle(st: var AppState): bool = st.settle(st.jobs.active.len == 0)
 
-proc assertTwoXRefused(st: AppState; before: int) =
+proc assertTwoXRefused(st: AppState; before: int; jobsBefore: seq[JobId]) =
   doAssert st.log.len == before + 1 and
     st.log[before].text == "Name one relation file: a.x and b.x both hold relations",
     "the two-X import was not refused"
-  doAssert not st.importing and st.jobs.active.len == 0, "the two-X import started work"
+  doAssert not st.importing and st.jobs.list.allIt(it.id in jobsBefore),
+    "the two-X import started work"
   doAssert st.surveyFiles.len == 0 and st.project.doc.survey.len == 0 and
     not (st.project.surveyHeld or st.project.doc.hasImport),
     "the refused import changed the survey"
@@ -190,9 +193,10 @@ proc main*() =
     doAssert not st.fileList.entries.anyIt(it.path == ax or it.path == bx)
     let files = @[JoinFile(path: rf, kind: jkSps), JoinFile(path: bx, kind: jkSps)]
     let before = st.log.len
+    let jobsBefore = st.jobs.list.mapIt(it.id)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
       JoinFile(path: ax, kind: jkSps)] & files)
-    st.assertTwoXRefused(before)
+    st.assertTwoXRefused(before, jobsBefore)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
@@ -286,9 +290,10 @@ proc main*() =
       st.fileList.entries.anyIt(it.path == ax) and st.fileList.entries.anyIt(it.path == bx))
     let xFile = JoinFile(path: bx, kind: jkSps)
     let before = st.log.len
+    let jobsBefore = st.jobs.list.mapIt(it.id)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
       JoinFile(path: ax, kind: jkSps), xFile])
-    st.assertTwoXRefused(before)
+    st.assertTwoXRefused(before, jobsBefore)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[xFile])
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
