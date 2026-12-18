@@ -20,8 +20,7 @@
 ##   linked to its traces both ways (before the join, none), and its records
 ##   checked against the joined relation records (the Records window's
 ##   "missing");
-## - the internal table reader with a header row and without, and refusal of a CSV join;
-##   Removing the CSV refusal starts a join job for the table.
+## - refusal of a CSV join; removing the CSV refusal starts a join job for the table.
 ## - a join that matches nothing says so and why (line numbers 100 times the
 ##   headers', line names that are text, which the trailing digits then
 ##   match), and changes nothing;
@@ -358,38 +357,18 @@ proc main*() =
       doAssert "segd.x" in st.sessions[0].checkedAgainst, st.sessions[0].checkedAgainst
       echo "tjoin: by record and channel: ", st.words
 
-  block csvTable:
+  block csvRefused:
     withFixtures fx:
-      # Read alone: delimiters, a header row or none, rows that cannot be used.
-      var g = initSurveyGeometry()
-      var problems: seq[string]
-      var skipped = 0
-      let text = "# stations\nKind;Line;Station;Easting;Northing;Elevation\nS;1;1001;10;20;3\n" &
-        "R;100;101;11;21;\nR;100;x;1;2;3\nQ;100;102;1;2;3\n\nR;100;103;13;23;4\n"
-      doAssert g.addCsv(text, "t.csv", crColumn, problems, skipped) == 3
-      doAssert skipped == 2 and problems.len == 2, $problems
-      doAssert "t.csv line 5: its line or point is not a number" in problems[0], problems[0]
-      doAssert "neither S nor R" in problems[1], problems[1]
-      doAssert g.sourceCount == 1 and g.receiverCount == 2
-      doAssert g.table.receivers[stationKey(100, 103, 0)].x == 13
-      var h = initSurveyGeometry()
-      problems.setLen 0
-      doAssert h.addCsv("100\t101\t5\t6\n100\t102\t7\t8\n", "r.txt", crReceivers, problems,
-        skipped) == 2
-      doAssert h.receiverCount == 2 and h.sourceCount == 0 and problems.len == 0
-      problems.setLen 0
-      doAssert h.addCsv("line,point,x,y\n1,2,3,4\n", "k.csv", crColumn, problems, skipped) == 0
-      doAssert problems.len == 1 and "choose its role" in problems[0], $problems
       # A CSV join request is refused before it can change any trace keys.
       let path = fx.stationsSegd()
       let table = fx.dir / "stations.csv"
-      writeFile(table, text)
+      writeFile(table, "kind,line,point,x,y\nR,100,101,11,21\n")
       var st = initAppState()
       st.opened(path)
       let before = st.joinReport.serial
       let fromLog = st.log.nextSerial
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
-        joinFiles: @[JoinFile(path: table, kind: jkCsv)])
+        joinFiles: @[JoinFile(path: table, kind: jkSps)])
       doAssert st.joinUnderWay.job == NoJob and st.joinReport.serial == before,
         "a CSV join request started work"
       doAssert st.sessions[0].file.keysRevision == 0, "a CSV request changed trace keys"

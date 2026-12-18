@@ -11,14 +11,13 @@ type
   HeadJob = object
     job: JobId
     path: string
-    table: bool
 
   CrsState* = object
     ## The coordinate systems of this run: survey headers, the library's list,
     ## choices, and the look-ups still waiting.
     heads: seq[SurveyHead]
       ## what survey files' headers say of their unit, as read for the
-      ## import's window (`ckSurveyUnits`), by path and whether it is a table
+      ## import's window (`ckSurveyUnits`), by path
     headJobs: seq[HeadJob]
       ## the job reading each of `heads` that is not done
     catalog: CrsCatalog
@@ -159,10 +158,10 @@ proc takeChosen(crs: var CrsState; m: Msg; log: var MessageLog): CrsTail =
       if dropped.len > 0: forgetPastLimit(dropped, log)
     result.waited = files
 
-func surveyHead*(crs: CrsState; path: string; table = false): int =
-  ## Index in `heads` for this path and table choice, or -1 if never requested.
+func surveyHead*(crs: CrsState; path: string): int =
+  ## Index in `heads` for this path, or -1 if never requested.
   for i, h in crs.heads:
-    if h.file.path == path and (h.file.kind == jkCsv) == table: return i
+    if h.file.path == path: return i
   result = -1
 
 func fileAsk*(crs: CrsState; path: string): tuple[ask: int; store: bool; origin: CommandOrigin] =
@@ -429,7 +428,7 @@ proc endListJob*(crs: var CrsState; job: JobInfo): bool =
     return true
   for k, h in crs.headJobs:
     if h.job == job.id:
-      let i = crs.surveyHead(h.path, h.table)
+      let i = crs.surveyHead(h.path)
       if i >= 0 and not crs.heads[i].done:
         crs.heads[i].done = true
         crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &

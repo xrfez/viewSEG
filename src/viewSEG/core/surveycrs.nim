@@ -149,14 +149,13 @@ proc headCrsOf*(head: string; kind: JoinFileKind; whole = false): HeadCrs =
   var ogp = false
   for line in lines:
     if line.startsWith("HC,1,"): ogp = true
-  if ogp and kind != jkCsv: fromP111(lines, result)
+  if ogp: fromP111(lines, result)
   else:
     case kind
     of jkSps: fromSps(lines, result)
     of jkP1:
       fromP190(lines, result)
       if result.datum.len == 0 and not result.datumsDisagree: fromSegP1(lines, result)
-    of jkCsv: discard
 
 proc latLonOf*(head: string; kind: JoinFileKind; whole = false): bool =
   ## Whether the headers give the coordinates as angles (SPS H20 and H201:

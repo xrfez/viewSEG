@@ -488,7 +488,7 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
 
 proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) =
   ## The text of the file at `path`, read whole up to `MaxP1Bytes` (a SEG P1
-  ## file, a CSV table: `what`), with progress and a cancel between pieces.
+  ## file: `what`), with progress and a cancel between pieces.
   var f: File
   let info = checkedOpen(path, f)
   var text: string
@@ -606,15 +606,14 @@ proc surveyWork*(spec: SurveyFileSpec; to: Poster; lines = JoinOptions();
 
 proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
   ## Read the unit and CRS from the first `HeadBytes` and post them with the
-  ## kind found by `sniff`. A CSV table keeps its chosen kind without sniffing.
+  ## kind found by `sniff`.
   ## A file that cannot be read is posted with the reason.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var h = SurveyHead(file: file, done: true)
     try:
       let (head, whole) = startOfFile(file.path)
-      if file.kind != jkCsv:
-        h.kind = sniff(file.path, head.toOpenArrayByte(0, head.high))
-        h.file.kind = joinKindOf(h.kind, file.kind)
+      h.kind = sniff(file.path, head.toOpenArrayByte(0, head.high))
+      h.file.kind = joinKindOf(h.kind, file.kind)
       {.cast(gcsafe).}:
         h.head = headUnitOf(head, h.file.kind, whole)
         h.crs = headCrsOf(head, h.file.kind, whole)
@@ -1038,11 +1037,11 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   parsed.draft.quick = some(quick.digest)
   result = parsed
 
-proc noteHeaders(part: SpsFile; path: string; role: CsvRole; heads: var seq[SurveyHead];
+proc noteHeaders(part: SpsFile; path: string; heads: var seq[SurveyHead];
     notes: var seq[string]) =
   ## What the header records of an SPS file (its first chunk, `part`) say of
   ## its unit, and of the survey's datum and projection.
-  heads.add SurveyHead(file: JoinFile(path: path, kind: jkSps, role: role), done: true,
+  heads.add SurveyHead(file: JoinFile(path: path, kind: jkSps), done: true,
     head: headUnitOf(part.gridUnit))
   for h in part.headers:
     let data = h.data.strip.strip(leading = false, chars = {';'}).strip
@@ -1081,8 +1080,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     direct = true): JobWork {.jobMaker.} =
   ## The work of the first job of a join: reads `files`, each as `request`'s
   ## description in the same place says (SPS with parseSEG's
-  ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
-  ## `addCsv`) into one geometry with `opts`' line names, trailing digits and
+  ## `addSps` a chunk at a time, SEG P1 with `addP1`) into one geometry with `opts`' line names, trailing digits and
   ## components, saying each file's problems in the log; then works out what
   ## joining it to open file `session` (`file`) does (`planJoin`), and posts
   ## both (`mkJoining`). It reads the file's keys only: submitted with the
@@ -1096,11 +1094,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## matched: the files after it are only checked for the same, every refused one is
   ## posted (`mkWantsCrs`) and one refusal names them all, so that one system is chosen
   ## for all of them (`noDatumWords`). A relation file has
-  ## no points and is not placed. CSV tables are not transformed. A direct import
+  ## no points and is not placed. A direct import
   ## (`direct`) formats the flagged-station tables before posting the result and
   ## leaves unreadable files out of the match, each posted when its check or read fails
-  ## (`mkUnreadSurvey`). File formats are checked before reading records. CSV tables
-  ## go straight to their table reader. A rematch still needs the whole set.
+  ## (`mkUnreadSurvey`). File formats are checked before reading records. A rematch
+  ## still needs the whole set.
   ## The posted reports keep the short names and any formatted table.
   ##
   ## A failed read can leave part of a file in the geometry. In that case the
@@ -1119,7 +1117,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     var g = new SurveyGeometry
     var names, unresolved, notes: seq[string] = @[]
     var heads: seq[SurveyHead] = @[] # what each file says of its unit, read here
-    var (unresolvedRecords, rows, skipped) = (0, 0, 0)
+    var unresolvedRecords = 0
     var plan: JoinPlan
     let share = SharedRelations and not opts.multiComponent
     # Where the relation records are, per file that has some (with `share`):
@@ -1159,12 +1157,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
           raise newException(IOError, jf.path.extractFilename &
             " is not a regular file (a named pipe, a device)")
-        if jf.kind != jkCsv:
-          var opened: bool
-          kinds[i] = sniff(jf.path, opened)
-          let name = jf.path.extractFilename
-          if not opened: raise newException(IOError, name & " cannot be read")
-          if not kinds[i].isSurvey: refuseNonSurvey(name)
+        var opened: bool
+        kinds[i] = sniff(jf.path, opened)
+        let name = jf.path.extractFilename
+        if not opened: raise newException(IOError, name & " cannot be read")
+        if not kinds[i].isSurvey: refuseNonSurvey(name)
       for i in selected:
         reading = i
         let jf = files[i]
@@ -1176,14 +1173,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         ctx.setPhase "reading " & name & (if files.len > 1: " (" & $(i + 1) & " of " &
           $files.len & ")" else: "")
         let sniffed = kinds[i]
-        let kind = case sniffed
-          of fkUnknown: jkCsv
-          of fkP1: jkP1
-          else: jkSps
+        let kind = if sniffed == fkP1: jkP1 else: jkSps # every file was told a survey kind
         if needCrs.len > 0:
           # A file wants a system: the rest are only checked for the same, so that one system
           # is chosen for all of them; nothing more is read into the join.
-          if kind != jkCsv and sniffed != fkSpsRelation:
+          if sniffed != fkSpsRelation:
             let angles = kind == jkP1 and
               spec.forMap(fkP1).readSurvey(
                 readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
@@ -1195,7 +1189,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
               if share and i < reuse.len and not reuse[i].isNil:
                 # On the map already, as it is now: its relations are used where
                 # they are, its headers read for their unit.
-                readHead(spec).noteHeaders(jf.path, jf.role, heads, notes)
+                readHead(spec).noteHeaders(jf.path, heads, notes)
                 sources.add (i, reuse[i], nil, -1)
               else:
                 var fp = placeAt(places, i, name)
@@ -1213,7 +1207,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                     if not relations: placing.place(part)
                     if first:
                       first = false
-                      part.noteHeaders(jf.path, jf.role, heads, notes)
+                      part.noteHeaders(jf.path, heads, notes)
                       if part.relations.len * 2 > part.order.len: # an X file: room for its records
                         let n = relationsIn(info.size)
                         if wantLayer: b.reserveRelations(n, domain)
@@ -1291,13 +1285,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 layer.placed = report
                 layer.keepHeadCrs fp
                 postLayer(move layer, ctx, to)
-            of jkCsv:
-              let (_, text) = readWhole(jf.path, ctx, "CSV tables")
-              heads.add SurveyHead(file: jf, done: true,
-                head: headUnitOf(text.headOf, jkCsv, whole = text.len <= HeadBytes))
-              var problems: seq[string] = @[]
-              rows += g[].addCsv(text, name, jf.role, problems, skipped)
-              for t in problems: p.note(sevWarning, t)
           except CoordError as e:
             if not refusedForCrs(e.msg, name): raise
             needCrs.add jf.path
@@ -1346,7 +1333,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                  else: surveyOf(g[], names, relHeld)
     (survey.unresolved, survey.unresolvedRecords, survey.notes) =
       (unresolved, unresolvedRecords, notes)
-    (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
     for c in reports.mitems:
       if direct: c.report.buildFlaggedStationTable(c.path.extractFilename)

@@ -672,13 +672,20 @@ proc main*() =
         const refusal = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
         for (name, field) in [("join geometry", "joinFiles"), ("read survey units", "unitsOf")]:
           var request = %*{"kind": name}
-          request[field] = %*[{"path": sps.s, "kind": "SPS"}, {"path": csv, "kind": "CSV table"}]
+          request[field] = %*[{"path": sps.s, "kind": "SPS"}, {"path": csv, "kind": "SPS"}]
           var applied = false
           let reply = parseJson(st.runCommand(fe, $request, applied))
           doAssert applied and reply["isError"].getBool, name & " accepted a CSV survey"
           let answer = parseJson(reply["content"][0]["text"].getStr)
           doAssert answer["messages"].len == 1 and
             answer["messages"][0]["text"].getStr == refusal, $answer
+          doAssert st.jobs.active.len == 0 and st.joinUnderWay.job == NoJob, name & " started a job"
+          # The CSV table kind is no more: a request that names it is not taken.
+          request[field] = %*[{"path": sps.s, "kind": "SPS"}, {"path": csv, "kind": "CSV table"}]
+          applied = false
+          let named = parseJson(st.runCommand(fe, $request, applied))
+          doAssert not applied and named["isError"].getBool and
+            "is not one of \"SPS\", \"SEG P1\"" in named["content"][0]["text"].getStr, $named
           doAssert st.jobs.active.len == 0 and st.joinUnderWay.job == NoJob, name & " started a job"
       st.agent(%*{"kind": "join geometry", "joinFiles": [{"path": sps.s, "kind": "SPS"},
         {"path": sps.r, "kind": "SPS"}, {"path": sps.x, "kind": "SPS"}]})

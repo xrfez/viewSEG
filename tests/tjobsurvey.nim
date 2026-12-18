@@ -255,24 +255,23 @@ proc checkSurveyPreflight(root: string) =
     let table = root / "stations.CSV"
     writeFile(table, "kind,line,point,x,y,z\nS,2001,101,2002585,499560,828\n")
     const refusal = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
-    for csv in [JoinFile(path: table, kind: jkSps), JoinFile(path: root / "table.txt", kind: jkCsv)]:
-      let files = sps(source) & @[csv]
-      let before = st.log.nextSerial
-      let jobs = st.jobs.list.len
-      let join = st.joinReport.serial
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
-      doAssert st.jobs.list.len == jobs and st.joinReport.serial == join and
-        st.joinUnderWay.job == NoJob,
-        "a CSV join request started work"
-      var messages: seq[string]
-      for entry in st.log.since(before): messages.add entry.text
-      doAssert messages == @[refusal], $messages
-      let unitsAt = st.log.nextSerial
-      st.apply Command(kind: ckSurveyUnits, unitsOf: files)
-      doAssert st.jobs.list.len == jobs and st.heads.len == 0, "a CSV units request started work"
-      messages.setLen 0
-      for entry in st.log.since(unitsAt): messages.add entry.text
-      doAssert messages == @[refusal], $messages
+    let files = sps(source) & @[JoinFile(path: table, kind: jkSps)]
+    let before = st.log.nextSerial
+    let jobs = st.jobs.list.len
+    let join = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
+    doAssert st.jobs.list.len == jobs and st.joinReport.serial == join and
+      st.joinUnderWay.job == NoJob,
+      "a CSV join request started work"
+    var messages: seq[string]
+    for entry in st.log.since(before): messages.add entry.text
+    doAssert messages == @[refusal], $messages
+    let unitsAt = st.log.nextSerial
+    st.apply Command(kind: ckSurveyUnits, unitsOf: files)
+    doAssert st.jobs.list.len == jobs and st.heads.len == 0, "a CSV units request started work"
+    messages.setLen 0
+    for entry in st.log.since(unitsAt): messages.add entry.text
+    doAssert messages == @[refusal], $messages
     discard st.shutdown()
 
   block missingAndUnreadableFiles:

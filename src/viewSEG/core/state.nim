@@ -1060,9 +1060,9 @@ proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
   if state.shotTable.view == nil: return true
   sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
-func surveyHead*(state: AppState; path: string; table = false): int {.inline.} =
-  ## Index in `heads` for this path and table choice, or -1 if never requested.
-  state.crs.surveyHead(path, table)
+func surveyHead*(state: AppState; path: string): int {.inline.} =
+  ## Index in `heads` for this path, or -1 if never requested.
+  state.crs.surveyHead(path)
 
 func hasPrepared*(state: AppState; path: string): bool =
   ## Whether the file `path` is prepared: decoded or opened in the background, not yet shown.
@@ -6692,7 +6692,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkSpectrum: state.takeSpectrum(move m)
     of mkAnalysis: state.takeAnalysis(move m)
     of mkSurveyHead:
-      let i = state.surveyHead(m.surveyHead.file.path, m.surveyHead.file.kind == jkCsv)
+      let i = state.surveyHead(m.surveyHead.file.path)
       if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
     of mkSurveyPreview: state.surveyPreview.store(m)
     of mkCrsCatalog:

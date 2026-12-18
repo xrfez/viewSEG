@@ -10,7 +10,7 @@
 ##  (created "2026-11-15T21:40:00Z")
 ##  (data (folder (path "../field/day1") (absolute "/mnt/field/day1")))
 ##  (survey
-##   (file (kind sps) (role column)
+##   (file (kind sps)
 ##    (path "../survey/land.sps") (absolute "/mnt/survey/land.sps")
 ##    (size 4812733) (modified 1763200961 120000000) (quick "9a0c51f3e2d4b6a7"))
 ##   (join (trailingDigits false) (multiComponent false) (coordinates fill) ...)
@@ -168,8 +168,9 @@ import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, o
   vendormaps, vibprofile
 
 const
-  KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
-  RoleNames: array[CsvRole, string] = ["column", "sources", "receivers"]
+  KindNames: array[JoinFileKind, string] = ["sps", "p1"]
+  RetiredKindName = "csv"
+    ## the CSV table kind of older documents, whose entries are dropped
   DelimNames: array[Delimiter, string] = ["comma", "tab", "semicolon", "spaces"]
   ClockNames: array[TimeClock, string] = ["UTC", "GPS"]
   LengthNames: array[shotlog.LengthUnit, string] = ["metres", "feet"]
@@ -624,10 +625,9 @@ proc writeProject(d: ProjectDoc): NifWriter =
     w.place f
     w.close
   w.close
-  let files = toSeq(d.listedFiles).filterIt(it.kind != jkCsv)
-  let importing = d.importing.filterIt(it.kind != jkCsv)
+  let files = toSeq(d.listedFiles)
   # the section also holds the join options, units, notes and time: they outlive the files
-  if files.len > 0 or importing.len > 0 or d.options != JoinOptions() or
+  if files.len > 0 or d.importing.len > 0 or d.options != JoinOptions() or
       d.units != JoinUnits() or d.notes.len > 0 or d.imported != Time():
     w.open "survey"
     for f in files:
@@ -660,9 +660,9 @@ proc writeProject(d: ProjectDoc): NifWriter =
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
   w.writeSurveyCrs(d, files)
   if d.underlays.len > 0 or d.underlaysLater.len > 0: w.writeUnderlays d
-  if importing.len > 0:
+  if d.importing.len > 0:
     w.open "importing"
-    for f in importing:
+    for f in d.importing:
       w.open "file"
       w.choice("kind", KindNames[f.kind])
       w.writeChoices(f.kind.choicesFor(f.choices))
@@ -731,6 +731,10 @@ type Reading = object
   said: int                 ## every problem so far, the worded ones and the rest: `problems` stops wording
   crsNodes: seq[NifNode]    ## the `(surveycrs)` nodes, taken up once the survey is read
   legacyCopies: seq[string] ## old CRS keys in the order of the listed survey entries
+  csvListed: seq[int]
+    ## the listed survey entries of the retired kind, dropped once the CRS is read
+  csvImporting: seq[ProjectPath]
+    ## the originals of the importing entries of that kind, left out
 
 proc problem(r: var Reading; n: NifNode; text: string) =
   inc r.said
@@ -986,16 +990,22 @@ proc fileChoices(r: var Reading; n: NifNode; kind: JoinFileKind; name: string): 
       "), so it is read by the specification")
     result = SpsChoices()
 
+func retiredKind(n: NifNode): bool =
+  ## Whether the `(kind)` node `n` names the retired CSV table kind.
+  n.kids.len == 1 and n.kids[0].kind == nkIdent and n.kids[0].text == RetiredKindName
+
 proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
   var f = SurveyEntry()
   var legacyCopy = ""
+  var retired = false
   for k in n.kids:
     if k.kind != nkTree: r.problem(k, "(file) holds trees")
     elif r.place(k, f.original): discard
     else:
       case k.tag
-      of "kind": r.choice(k, KindNames, f.kind)
-      of "role": r.choice(k, RoleNames, f.role)
+      of "kind":
+        if k.retiredKind: retired = true
+        else: r.choice(k, KindNames, f.kind)
       of "onlyKinds":
         var kinds = ""
         r.text(k, kinds)
@@ -1018,7 +1028,9 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
   if f.original.path.len == 0 and f.original.absolute.len == 0:
     r.problem(n, "a survey file names no original; it is left out")
   else:
-    f.choices = r.fileChoices(n, f.kind, f.original.displayName)
+    # A retired entry stays listed until the CRS is read: its occurrences count there.
+    if retired: r.csvListed.add d.unheld.len
+    else: f.choices = r.fileChoices(n, f.kind, f.original.displayName)
     d.unheld.add f
     r.legacyCopies.add legacyCopy
 
@@ -1026,11 +1038,13 @@ proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
   for c in n.kids:
     if c.isTree("file"):
       var f = ImportFile()
+      var retired = false
       for k in c.kids:
         if k.kind != nkTree: r.problem(k, "(file) holds trees")
         elif r.place(k, f.original): discard
-        elif k.tag == "kind": r.choice(k, KindNames, f.kind)
-        elif k.tag == "role": r.choice(k, RoleNames, f.role)
+        elif k.tag == "kind":
+          if k.retiredKind: retired = true
+          else: r.choice(k, KindNames, f.kind)
         elif k.tag == "size": r.integer(k, f.size)
         elif k.tag == "modified":
           if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
@@ -1042,6 +1056,7 @@ proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
           f.known = true
       if f.original.path.len == 0 and f.original.absolute.len == 0:
         r.problem(c, "an imported file names no original; it is left out")
+      elif retired: r.csvImporting.add f.original
       elif d.importing.len < 4096:
         f.choices = r.fileChoices(c, f.kind, f.original.displayName)
         d.importing.add f
@@ -1999,11 +2014,9 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
           r.readPositionTolerance(c, d.qcLimits)
       else: d.qcLimits.later.add c
 
-proc keepSurveyFile[T: SurveyEntry | ImportFile](file: T; retired: var OrderedSet[string]): bool =
-  result = file.kind != jkCsv
-  if not result:
-    let original = file.original
-    retired.incl (if original.path.len > 0: original.path else: original.absolute)
+func retiredName(original: ProjectPath): string {.inline.} =
+  ## How the warning names a dropped entry: its project path, else where it was last found.
+  if original.path.len > 0: original.path else: original.absolute
 
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
@@ -2138,8 +2151,9 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   for c in r.crsNodes: r.surveyCrs(c, result)
   # Keep legacy CRS keys and occurrence numbers aligned until all systems have been read.
   var retired = initOrderedSet[string]()
-  result.unheld.keepItIf(keepSurveyFile(it, retired))
-  result.importing.keepItIf(keepSurveyFile(it, retired))
+  for i in r.csvListed: retired.incl result.unheld[i].original.retiredName
+  for original in r.csvImporting: retired.incl original.retiredName
+  for k in countdown(r.csvListed.high, 0): result.unheld.delete r.csvListed[k]
   if retired.len > 0:
     let names = toSeq(retired).mapIt('"' &
       it.multiReplace(("\n", "\\n"), ("\r", "\\r"), ("\0", "\\0"), ("\"", "\\\"")) & '"')

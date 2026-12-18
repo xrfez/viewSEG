@@ -26,18 +26,12 @@ proc utcWords*(t: float64): string {.raises: [].} =
 proc onTheMap*(state: AppState; files: openArray[JoinFile]): string =
   ## What of the survey files `files` is on the map now, in a sentence.
   var counts: array[PointRole, int]
-  var names, tables: seq[string]
+  var names: seq[string]
   for f in files:
-    if f.kind == jkCsv: tables.add f.path.extractFilename
-    else:
-      let i = state.survey.layers.findFile(f.path)
-      if i >= 0:
-        names.add f.path.extractFilename
-        for r in PointRole: counts[r] += state.survey.layers.layers[i].points[r].len
+    let i = state.survey.layers.findFile(f.path)
+    if i >= 0:
+      names.add f.path.extractFilename
+      for r in PointRole: counts[r] += state.survey.layers.layers[i].points[r].len
   result = if names.len == 0: "No point of the survey files is on the map."
     else: "On the map: " & plural(counts[prSource], "source point") & " and " &
       plural(counts[prReceiver], "receiver point") & " (" & names.join(", ") & ")."
-  if tables.len > 0:
-    result.add " " & (if tables.len == 1: "The CSV table " else: "The CSV tables ") &
-      tables.join(", ") & (if tables.len == 1: " is" else: " are") & " matched to the " &
-      "traces but not drawn on the map yet."

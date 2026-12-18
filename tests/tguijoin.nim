@@ -645,8 +645,7 @@ proc overwriteWhereItActs() =
       const notice = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
       result = f.markNames("join.add refusal:") == @["join.add refusal:" & notice]
       if result:
-        doAssert f.core.surveyHead(csv) < 0 and f.core.surveyHead(csv, table = true) < 0,
-          "Add looked up CSV units"
+        doAssert f.core.surveyHead(csv) < 0, "Add looked up CSV units"
         doAssert f.markOf("join.replacement").size.x > 0,
           "the refused CSV changed the overwrite selection")
     createDir(fx.dir / "held")

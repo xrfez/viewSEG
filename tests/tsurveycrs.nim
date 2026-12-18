@@ -216,7 +216,7 @@ proc main*() =
     doAssert sphOnly.datumEpsg == 0 and sphOnly.datum == "", $sphOnly
 
   block nothing_stated:
-    for kind in [jkSps, jkP1, jkCsv]:
+    for kind in [jkSps, jkP1]:
       let h = headCrsOf("H00 SPS format version num.     SPS 2.1;\nS1 100\n", kind)
       doAssert h.datum == "" and h.datumEpsg == 0 and h.epsg == 0 and h.said.len == 0, $h
       doAssert not h.datumsDisagree

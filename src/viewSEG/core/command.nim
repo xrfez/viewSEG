@@ -24,9 +24,9 @@ func csvSurveyPath*(path: string): bool =
   path.toLowerAscii.endsWith(".csv")
 
 func hasCsvSurveyFile*(files: seq[JoinFile]): bool =
-  ## Whether any request entry names a CSV file or explicitly chooses the CSV table reader.
+  ## Whether any request entry names a CSV file.
   for f in files:
-    if f.path.csvSurveyPath or f.kind == jkCsv: return true
+    if f.path.csvSurveyPath: return true
 
 type
   SurveyRefusal* = enum ## Why a new survey operation must wait.

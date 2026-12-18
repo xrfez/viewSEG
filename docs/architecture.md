@@ -1392,7 +1392,7 @@ use the direct load and match path. Compatible relation layers can be reused the
 (`joinReadWork` and `Joining.reused`), and the join works on trace keys in memory.
 Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`) are joined
 to an open file's trace keys in memory. The join and units commands refuse CSV requests
-before submitting any work. The internal join reader still has its table path (`addCsv`).
+before submitting any work.
 A file opened again has its original keys. The plot stops reading the file only while its
 in-memory keys change, so the join runs in two jobs:
 

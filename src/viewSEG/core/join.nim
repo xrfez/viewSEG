@@ -41,7 +41,6 @@ import surveyread
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
 from filekinds import FileKind, SpsKinds, fkP1
-from records/jobqueries import JobReceiverRow
 
 export TraceMatch, surveyunit
 
@@ -49,19 +48,11 @@ type
   JoinFileKind* = enum
     jkSps = "SPS"
     jkP1 = "SEG P1"
-    jkCsv = "CSV table"
-
-  CsvRole* = enum
-    ## Which stations the rows of a CSV table are.
-    crColumn = "as its kind column says"
-    crSources = "sources"
-    crReceivers = "receivers"
 
   JoinFile* = object
     ## A survey file to join.
     path*: string
     kind*: JoinFileKind
-    role*: CsvRole               ## CSV: which stations its rows are
     choices*: Option[SpsChoices] ## Explicit SPS description, absent when none was supplied.
 
   HeaderCoordinates* = enum
@@ -114,7 +105,7 @@ type
   SurveyHead* = object
     ## What one survey file's headers say, as read for the import's window.
     file*: JoinFile
-    kind*: FileKind  ## Kind found by the units lookup. CSV tables have no sniffed kind.
+    kind*: FileKind  ## Kind found by the units lookup.
     done*: bool      ## read (or failed); false while its job runs
     head*: HeadUnit
     crs*: HeadCrs    ## the coordinate system they name (a proposal)
@@ -148,16 +139,12 @@ type
     notes*: seq[string]
       ## what the SPS headers say of the datum, the projection and the units
       ## (H12 to H201), each once, as written
-    csvRows*: int
-      ## rows taken from CSV tables
-    csvSkipped*: int
-      ## rows of CSV tables that could not be used
     heads*: seq[SurveyHead]
       ## what each file's headers say of its unit, as the join read them
     coords*: seq[tuple[name, path: string; report: CoordReport]]
       ## One report per point file placed, in the order the point files were read, with its
       ## name and imported full path (for a restored project survey: the kept copy's name and
-      ## path). Relation files and CSV tables have no coordinate report.
+      ## path). Relation files have no coordinate report.
 
   JoinPlan* = object
     ## What a join does to a file's traces, worked out on copies of their keys.
@@ -198,9 +185,7 @@ type
 func joinKindOf*(told: FileKind; guess: JoinFileKind): JoinFileKind =
   ## The kind a survey file is imported and kept as: SEG P1 or SPS when its first bytes
   ## told `told` so, else `guess`, the kind its name suggests (nothing was told yet).
-  ## A CSV table is chosen by the user, never told from bytes, and stays one.
-  if guess == jkCsv: jkCsv
-  elif told == fkP1: jkP1
+  if told == fkP1: jkP1
   elif told in SpsKinds: jkSps
   else: guess
 
@@ -419,69 +404,12 @@ proc p111HeadUnit(lines: openArray[string]): HeadUnit =
   except CatchableError: discard # (a header that says nothing)
   if unit.len > 0: result = HeadUnit(unit: unitNamed(unit), said: "\"" & unit & "\" (HC,1,5,2)")
 
-type CsvColumn = enum
-  ccKind, ccLine, ccPoint, ccIndex, ccX, ccY, ccZ
-
-func columnOf(name: string): int =
-  ## The column a header cell names (`CsvColumn`); -1 for none. A unit in
-  ## brackets after the name ("x (ftUS)", "Easting [m]") is passed by.
-  var n = ""
-  for c in name.toLowerAscii:
-    if c in {'(', '['}: break
-    if c in {'a' .. 'z', '0' .. '9'}: n.add c
-  case n
-  of "kind", "type", "role", "recordtype", "pointtype", "code": ord(ccKind)
-  of "line", "lineno", "linenumber", "linename", "ln": ord(ccLine)
-  of "point", "pointno", "pointnumber", "station", "stationno", "stationnumber", "pt", "sp",
-      "shotpoint": ord(ccPoint)
-  of "index", "idx", "pointindex", "pi": ord(ccIndex)
-  of "x", "easting", "east", "e", "xcoord", "xcoordinate": ord(ccX)
-  of "y", "northing", "north", "n", "ycoord", "ycoordinate": ord(ccY)
-  of "z", "elevation", "elev", "height", "h", "zcoord", "depth": ord(ccZ)
-  else: -1
-
-func cells(line: string; delimiter: char): seq[string] =
-  ## The cells of a row, quotes and blanks trimmed; split at runs of blanks
-  ## when `delimiter` is ' '.
-  let parts = if delimiter == ' ': line.splitWhitespace() else: line.split(delimiter)
-  for p in parts: result.add p.strip.strip(chars = {'"', '\''}).strip
-
-func delimiterOf(line: string): char =
-  if '\t' in line: '\t'
-  elif ';' in line: ';'
-  elif ',' in line: ','
-  else: ' '
-
-func csvHeadUnit(lines: openArray[string]): HeadUnit =
-  ## A CSV table's unit: a comment before its first row that names one ("#
-  ## units: US survey feet"), or a unit in brackets in its first row's x or
-  ## y column ("x (ftUS)", "Easting [m]"; an elevation's unit is not the
-  ## grid's).
-  for line in lines:
-    let l = line.strip
-    if l.startsWith('#'):
-      let at = l.toLowerAscii.find("unit")
-      let sep = if at >= 0: l.find({':', '='}, at) else: -1
-      if sep > 0:
-        let word = l[sep + 1 .. ^1].strip.strip(chars = {'"', '\'', ';', '.'})
-        let u = unitNamed(word)
-        if u != suNotGiven: return HeadUnit(unit: u, said: "\"" & l[1 .. ^1].strip & "\"")
-    elif l.len > 0:
-      for cell in cells(l, delimiterOf(l)):
-        let a = if columnOf(cell) in [ord(ccX), ord(ccY)]: cell.find({'(', '['}) else: -1
-        let b = if a >= 0: cell.find({')', ']'}, a) else: -1
-        if b > a + 1:
-          let u = unitNamed(cell[a + 1 ..< b])
-          if u != suNotGiven:
-            return HeadUnit(unit: u, said: "\"" & cell.strip & "\" (its first row)")
-      return
-
 proc headUnitOf*(head: string; kind: JoinFileKind; whole = false): HeadUnit =
   ## What the start of a survey file, `head` (its first `HeadBytes` or
   ## fewer), says of its coordinates' unit: SPS H20 and H201 (H201's factor
   ## names the foot: 0.3048006096 is the US survey foot, 0.3048 the
   ## international), SEG P1's H2000 (OGP P1/11: its projection parameters'
-  ## unit), or a CSV table's comment or first row.
+  ## unit).
   ## `whole`: `head` is the whole file, so its last line is read even
   ## without a line end. Never raises: a file that says nothing gives
   ## `suNotGiven`.
@@ -489,11 +417,10 @@ proc headUnitOf*(head: string; kind: JoinFileKind; whole = false): HeadUnit =
   var ogp = false # an OGP P1/11 file, whatever its name made it
   for line in lines:
     if line.startsWith("HC,1,"): ogp = true
-  if ogp and kind != jkCsv: return p111HeadUnit(lines)
+  if ogp: return p111HeadUnit(lines)
   case kind
   of jkSps: spsHeadUnit(lines)
   of jkP1: p1HeadUnit(lines)
-  of jkCsv: csvHeadUnit(lines)
 
 func surveyUnitsSaid*(heads: openArray[SurveyHead]): SurveyUnitsSaid =
   ## The survey's unit as the headers of `heads` (the import's survey files,
@@ -517,7 +444,6 @@ func surveyUnitsSaid*(heads: openArray[SurveyHead]): SurveyUnitsSaid =
         let kind = case h.file.kind
           of jkSps: "SPS headers say "
           of jkP1: "SEG P1 headers say "
-          of jkCsv: "CSV table says "
         result.words.add "The " & kind & h.head.said & "."
   if units.len > 1:
     var parts: seq[string]
@@ -659,102 +585,6 @@ func lineNamesText*(names: openArray[LineName]): string =
     if i > 0: result.add '\n'
     let x = n.line
     result.add n.name & " = " & (if x == round(x) and abs(x) < 1e15: $int64(x) else: $x)
-
-# ------------------------------------------------------------ CSV tables --
-
-func roleOfCell(cell: string): int =
-  ## 0 for a source ("S", "source", "shot", "src"), 1 for a receiver ("R",
-  ## "receiver", "rcv", "G"); -1 for neither.
-  let c = cell.toLowerAscii
-  if c.len == 0: -1
-  elif c in ["s", "src", "source", "sources", "shot", "sp", "shotpoint"]: 0
-  elif c in ["r", "rcv", "rec", "receiver", "receivers", "g", "geophone", "node"]: 1
-  else: -1
-
-proc number(cell: string): float64 =
-  result = NaN
-  if cell.len > 0:
-    try: result = toFloatGuarded(cell)
-    except ValueError: discard
-
-proc addCsv*(g: var SurveyGeometry; text, name: string; role: CsvRole;
-    problems: var seq[string]; skipped: var int;
-    receivers: ptr seq[JobReceiverRow] = nil): int =
-  ## Adds the stations of the CSV table `text` (named `name` in what it
-  ## says) to `g`'s table as `role` says, and returns how many rows were
-  ## taken. The first row that is not blank or a comment (`#`) names the
-  ## columns (`line`, `point` or `station`, `index`, `x` or `easting`, `y` or
-  ## `northing`, `z` or `elevation`, and `kind` with S or R per row; any
-  ## case), else the columns are line, point, x, y and z in that order (after
-  ## the kind with `crColumn`). Cells are separated by tabs, semicolons,
-  ## commas or blanks, as the first row is. Rows that cannot be used are
-  ## counted in `skipped` and the first few said in `problems`. A station
-  ## given twice: the later one counts. With `receivers`, append the identities
-  ## of the accepted receiver rows for the project results.
-  var cols: array[CsvColumn, int] = [-1, -1, -1, -1, -1, -1, -1]
-  var delimiter = ','
-  var started = false
-  var lineNo = 0
-  var said = 0
-  template skip(why: string) =
-    inc skipped
-    if said < 20:
-      inc said
-      problems.add name & " line " & $lineNo & ": " & why & "; the row is passed by"
-  for raw in text.splitLines:
-    inc lineNo
-    let line = raw.strip
-    var data = line.len > 0 and not line.startsWith('#')
-    if data and not started:
-      started = true
-      delimiter = delimiterOf(line)
-      let head = cells(line, delimiter)
-      var named = false
-      for i, h in head:
-        let c = columnOf(h)
-        if c >= 0 and cols[CsvColumn(c)] < 0:
-          cols[CsvColumn(c)] = i
-          named = true
-      if named:
-        data = false # the row names the columns
-      else:
-        # No header: line, point, x, y[, z], after the kind when it is in a column.
-        let first = if role == crColumn: 1 else: 0
-        if role == crColumn: cols[ccKind] = 0
-        (cols[ccLine], cols[ccPoint], cols[ccX], cols[ccY], cols[ccZ]) =
-          (first, first + 1, first + 2, first + 3, first + 4)
-      if cols[ccLine] < 0 or cols[ccPoint] < 0 or cols[ccX] < 0 or cols[ccY] < 0:
-        problems.add name & ": its first row names no line, point, x and y columns " &
-          "(it reads: " & head.join(", ") & "), so the table was not used"
-        return
-      if role == crColumn and cols[ccKind] < 0:
-        problems.add name & ": no column says which rows are sources and which receivers " &
-          "(a kind column with S or R), so the table was not used: choose its role"
-        return
-    if data:
-      let c = cells(line, delimiter)
-      template at(col: CsvColumn): string =
-        (if cols[col] >= 0 and cols[col] < c.len: c[cols[col]] else: "")
-      let (l, p, x, y) = (number(at(ccLine)), number(at(ccPoint)), number(at(ccX)),
-        number(at(ccY)))
-      if l.isNaN or p.isNaN: skip("its line or point is not a number")
-      elif x.isNaN or y.isNaN or abs(x) == Inf or abs(y) == Inf:
-        skip("its x or y is not a number")
-      else:
-        let r = case role
-          of crSources: 0
-          of crReceivers: 1
-          of crColumn: roleOfCell(at(ccKind))
-        if r < 0: skip("its kind (\"" & at(ccKind) & "\") is neither S nor R")
-        else:
-          let ix = number(at(ccIndex))
-          let index = if ix.isNaN: 0'i16 else: int16(clamp(ix, -32768, 32767))
-          let z = number(at(ccZ))
-          if r == 0: g.addSource(l, p, index, x, y, z)
-          else:
-            g.addReceiver(l, p, index, x, y, z)
-            if receivers != nil: receivers[].add JobReceiverRow(line: l, point: p)
-          inc result
 
 # ----------------------------------------------------------------- plan --
 

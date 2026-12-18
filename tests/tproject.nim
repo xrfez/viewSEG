@@ -71,7 +71,7 @@
 ## as true". Omitting the empty list left the project without its preset node.
 
 ## With retirement disabled for either list, its CSV entries survived the read.
-## With writer filtering disabled for either list, its CSV entries appeared in the save.
+## With the retired kind read as a bad kind, a survey of CSV entries alone kept them as SPS.
 
 import std/[assertions, options, sequtils, strutils, times]
 import parseSEG
@@ -112,30 +112,29 @@ proc main*() =
     doAssert again.unheld == back.unheld and again.importing == back.importing,
       "the remaining survey files changed across a save"
 
-  block writerOmitsCsv:
+  block csvOnlySurvey:
+    # An older document whose survey lists CSV entries only: they go, its settings stay.
     let path = ProjectPath(path: "legacy.csv")
-    let d = ProjectDoc(survey: @[SurveyEntry(kind: jkCsv, original: path)],
-      importing: @[ImportFile(kind: jkCsv, original: path)])
-    let saved = projectDocument(d)
-    doAssert "(file (kind csv)" notin saved, "the writer saved a CSV survey or importing entry"
-    doAssert "legacy.csv" notin saved, "the writer saved a retired original"
-    doAssert "(survey" notin saved and "(importing" notin saved,
-      "the writer kept an empty section for retired entries"
-    # The document keeps survey settings after omitting the CSV entries.
-    var kept = d
-    kept.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
-      line: 4960)])
-    kept.units = JoinUnits(survey: suUsFeet, surveyFromHeaders: true)
-    kept.notes = @["Datum: local"]
-    kept.imported = initTime(1_763_240_400, 0)
-    let keptText = projectDocument(kept)
-    doAssert "legacy.csv" notin keptText, "the writer saved a retired original"
-    var keptProblems: seq[string] = @[]
-    let back = readProject(keptText, "project.nif", keptProblems)
-    doAssert back.options == kept.options and back.units == kept.units and
-      back.notes == kept.notes and back.imported == kept.imported,
-      "a survey of CSV entries only lost its options, units, notes or time"
+    let d = ProjectDoc(survey: @[SurveyEntry(kind: jkSps, original: path)],
+      importing: @[ImportFile(kind: jkSps, original: path)],
+      options: JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
+        line: 4960)]),
+      units: JoinUnits(survey: suUsFeet, surveyFromHeaders: true),
+      notes: @["Datum: local"], imported: initTime(1_763_240_400, 0))
+    let legacy = projectDocument(d).replace("(kind sps)", "(kind csv)")
+    doAssert legacy.count("(kind csv)") == 2, legacy
     var problems: seq[string] = @[]
+    let back = readProject(legacy, "project.nif", problems)
+    doAssert back.unheld.len == 0 and back.importing.len == 0,
+      "a survey of CSV entries only kept them"
+    doAssert problems.len == 0, $problems
+    doAssert back.retiredCsv == "Dropped CSV survey files from the project (\"legacy.csv\"). " &
+      "Import the survey as SPS or SEG P1.", back.retiredCsv
+    doAssert back.options == d.options and back.units == d.units and
+      back.notes == d.notes and back.imported == d.imported,
+      "a survey of CSV entries only lost its options, units, notes or time"
+    let saved = projectDocument(back)
+    doAssert "legacy.csv" notin saved, "the save retained a retired original"
     doAssert readProject(saved, "project.nif", problems).retiredCsv.len == 0,
       "a saved project still warned about CSV entries"
 

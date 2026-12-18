@@ -62,8 +62,7 @@ type
 
   SurveyEntry* = object            ## An original in the project's survey listing, identified at import.
     kind*: JoinFileKind            ## format identified at import
-    role*: CsvRole                 ## CSV: which stations its rows are
-    choices*: SpsChoices           ## How the SPS records were read. Default for SEG P1 and CSV.
+    choices*: SpsChoices           ## How the SPS records were read. Default for SEG P1.
     onlyKinds*: set[SurveyContent] ## kinds held after a partial replacement
     original*: ProjectPath         ## the paths recorded for the original or generated layer
     size*: int64                   ## the original's size at import
@@ -83,7 +82,6 @@ type
   ImportFile* = object
     ## An interrupted import's original and reading choices, checked on reopen.
     kind*: JoinFileKind  ## as the import told it (`SurveyEntry.kind`)
-    role*: CsvRole
     choices*: SpsChoices ## SPS reading choices recorded for the original.
     original*: ProjectPath
     known*: bool         ## the original's identity below was taken
@@ -371,7 +369,7 @@ proc `jobWeights=`*(d: var ProjectDoc; w: VibJobWeights) =
   d.vibJobWeights = w
 
 func choicesFor*(kind: JoinFileKind; choices: SpsChoices): SpsChoices {.inline.} =
-  ## Only an SPS file keeps column choices. SEG P1 and CSV use their own readers.
+  ## Only an SPS file keeps column choices. SEG P1 uses its own reader.
   if kind == jkSps: choices else: SpsChoices()
 
 iterator listedFiles*(d: ProjectDoc): SurveyEntry =
@@ -440,11 +438,11 @@ func partOf*(dir, part: string): string {.inline.} =
 
 func joinFile*(entry: SurveyEntry; path: string): JoinFile {.inline.} =
   ## The held file's reading choices with the original's resolved path.
-  JoinFile(path: path, kind: entry.kind, role: entry.role, choices: some(entry.choices))
+  JoinFile(path: path, kind: entry.kind, choices: some(entry.choices))
 
 func joinFile*(f: ImportFile): JoinFile {.inline.} =
   ## The interrupted entry's reading choices. The caller supplies the original's path.
-  JoinFile(kind: f.kind, role: f.role, choices: some(f.choices))
+  JoinFile(kind: f.kind, choices: some(f.choices))
 
 func folderSpelling(path: string): string =
   result = path.replace('\\', '/')
