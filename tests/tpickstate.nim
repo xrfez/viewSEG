@@ -18,15 +18,21 @@
 ## Without the guide and project database checks, old picks or the user's database
 ## were accepted. Checking the origin first called a gather correlated. Leaving out
 ## the panel chose panel 0. Omitting the component or killed traces gave equal bases.
+## Checking the original reason accepted a blank stored note. Subtracting the file
+## base first overflowed on the lowest id. Removing the stopped-thread check handed
+## a write. Removing either database restart left a verdict in the wait list.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, times]
+from std/importutils import privateAccess
 import parseSEG
 from processSEG/synth import addNoise, addRicker
-from viewSEG/core/flows/files import identify
-from std/importutils import privateAccess
-import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project, projectnif, state]
+import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project, projectnif]
 import viewSEG/core/session {.all.}
-import viewSEG/core/app/pickstate
+import viewSEG/core/state {.all.}
+import viewSEG/core/app/[dbfind, pickstate]
+from viewSEG/core/flows/files import identify
+from viewSEG/core/flows/records import adoptRecords
+from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
 import viewSEG/core/store/db
 from viewSEG/remote/tools import Frontend, busy, runCommand
@@ -64,6 +70,7 @@ proc refused(p: var PickState; th: StoreThread; t: MarkTarget; cmd: Command; wor
 proc refusals(th: StoreThread; shot: Session) =
   var p = PickState()
 
+  p.refused(StoreThread(), aim(), ask(), "the records database's thread has stopped")
   p.refused(th, aim(), ask(origin = coWindow), "the windows do not give one")
   p.refused(th, aim(project = false), ask(), "no project is open")
   p.refused(th, aim(storeState = ssOpening), ask(), "still opening: call wait")
@@ -93,6 +100,7 @@ proc refusals(th: StoreThread; shot: Session) =
   p.refused(th, aim(breaks = FirstBreaks(state: bkFailed, why: "no sample interval")), ask(),
     "could not be made: no sample interval")
   p.refused(th, aim(), ask(trace = Base + 4), "trace 1004 is not in the record")
+  p.refused(th, aim(), ask(trace = low(int)), "is not in the record")
   p.refused(th, aim(), ask(trace = Base - 1), "trace 999 is not in the record")
   p.refused(th, aim(), ask(reason = " \t"), "a reason is needed")
   p.refused(th, aim(), ask(verdict = pvNone), "give a verdict, a pick (pickMs), or both")
@@ -303,6 +311,10 @@ proc throughTheTool(malformed = false) =
       for ms in [900.0, 49.9, 249.1]:
         expectRefusal(%*{"kind": "pick verdict", "panel": 1, "trace": base + 6,
           "pickMs": ms, "reason": "within 5 ms of neighbours"}, "50.0 to 249.0")
+    block cleanedReason:
+      let request = parseJson(verdictJson(base + 5))
+      request["reason"] = %(repeat(' ', 256) & "late")
+      expectRefusal(request, "a reason is needed")
     block missingTrace:
       expectRefusal(%*{"kind": "pick verdict", "panel": 1, "verdict": "cannot judge",
         "reason": "noise"}, "trace is required")
@@ -343,7 +355,26 @@ proc throughTheTool(malformed = false) =
       expectRefusal(parseJson(verdictJson(base + 5)), "are being made")
       doAssert st.settle(busy(st, fe).len == 0)
 
+    # Before another drain, only the switch can clear the pending verdict.
+    block reopenStore:
+      answer = command(verdictJson(base + 5))
+      doAssert st.pickWritesOut.len == 1, $answer
+      st.adoptRecords(dropOldJoins, force = true)
+      doAssert st.pickWritesOut.len == 0, "reopening left a verdict pending"
+      doAssert st.settle(st.recordsReady and st.recordState(path) == rsConfirmed and
+        busy(st, fe).len == 0)
+    block waitForChoice:
+      privateAccess(AppState)
+      answer = command(verdictJson(base + 5))
+      doAssert st.pickWritesOut.len == 1, $answer
+      st.dbFind.offer(job, FoundDb(offered: ProjectDb(key: "old-folder")), config, st.recordsFile)
+      st.adoptRecords(dropOldJoins)
+      doAssert st.recordsFile.len == 0
+      doAssert st.pickWritesOut.len == 0, "waiting for a database left a verdict pending"
+
 proc main*() =
+  ## Checks refusals, the basis and stored marks, then drives the command on a
+  ## project record through the tool, including database changes and an unreadable id.
   basis()
   withFixtures fx:
     let box = initInbox()

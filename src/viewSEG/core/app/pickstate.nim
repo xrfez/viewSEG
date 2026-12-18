@@ -15,6 +15,7 @@
 
 import std/[math, options, os, strutils]
 from parseSEG import index
+from ../stationmoves import cleanNote
 import ../[breakmodel, command, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
 
@@ -140,12 +141,13 @@ func spanOf(t: MarkTarget; trace: int): Slice[float64] =
   let samples = int(t.file.file.index.entries[trace].numSamples)
   result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
 
-func pickWords(t: MarkTarget; cmd: Command; trace: int): string =
-  ## Why the verdict's own fields are refused for file trace `trace`; "" when they are not.
+func pickWords(t: MarkTarget; cmd: Command): string =
+  # Check the lower bound before subtracting the file base from an arbitrary id.
+  let trace = if cmd.trace < t.file.base + t.breaks.first: -1 else: cmd.trace - t.file.base
   let named = "trace " & $cmd.trace
   if t.breaks.place(trace) < 0:
     named & " is not in the record " & $t.panel & " shows"
-  elif cmd.reason.isEmptyOrWhitespace:
+  elif cleanNote(cmd.reason).isEmptyOrWhitespace:
     "a reason is needed: what the trace shows that the verdict rests on"
   elif cmd.verdict == pvNone and cmd.pickMs.isNone:
     "give a verdict, a pick (pickMs), or both"
@@ -181,7 +183,7 @@ func refusal(t: MarkTarget; cmd: Command): string =
       "traces of the file as recorded; show them (command correlate, correlate false)"
   result = t.standingWords
   if result.len == 0: result = t.breaksWords
-  if result.len == 0: result = t.pickWords(cmd, cmd.trace - t.file.base)
+  if result.len == 0: result = t.pickWords(cmd)
 
 func known(x: float64): Option[float64] {.inline.} =
   if x.isNaN: none(float64) else: some(x)
@@ -200,7 +202,8 @@ proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
   ## records database, made at `madeAt` (Unix nanoseconds). "" when it was handed; otherwise
   ## why it is refused, and nothing is sent. An override must fall between the first
   ## and last samples of that trace in file time. The picks must belong to the guide
-  ## shown and the database to the open project.
+  ## shown and the database to the open project. The reason must still contain
+  ## text after cleaning and truncation to the stored length.
   result = t.refusal(cmd)
   if result.len > 0: return
   let trace = cmd.trace - t.file.base

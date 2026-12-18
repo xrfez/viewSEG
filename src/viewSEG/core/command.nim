@@ -541,17 +541,17 @@ type
         ## window shows; false shows the raw record and closes the derived view
       trace*: int
         ## ckHover: survey-wide trace id; -1 for none; ckPickVerdict: the survey-wide id of
-        ## the trace judged (the `trace` of the `picks` part), in the record the panel shows
+        ## the trace judged (required, from the `picks` part), in the record the panel shows
       verdict*: PickVerdict
         ## ckPickVerdict: `good` or `bad` (of the program's pick), `cannot judge`, or `none`
         ## (an override alone)
       pickMs*: Option[float64]
         ## ckPickVerdict: the trace's break as the agent picks it (an override), in file time
-        ## (ms, as the `pick` column; never with the plot's shifts); absent for none. A
+        ## (ms, as the `pickMs` column; never with the plot's shifts); absent for none. A
         ## verdict without it takes an earlier override away
       reason*: string
         ## ckPickVerdict: what the trace shows that the verdict or override rests on (cut to
-        ## 256 bytes); an override's thresholds are said here
+        ## 256 bytes, still nonblank after cleaning); an override's thresholds are said here
     of ckSelect:
       traces*: seq[int] ## survey-wide trace ids
       mode*: SelectMode ## how they change the selection

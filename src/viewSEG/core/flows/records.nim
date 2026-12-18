@@ -1022,7 +1022,8 @@ proc rebindRecords(state: var AppState) =
 
 proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = false) =
   ## Switch to `recordsWanted` if it differs from the open database. Hand pending edits
-  ## to the old store before closing it, then rebind open files to the new store. While
+  ## to the old store before closing it, then rebind open files to the new store.
+  ## Stop tracking pending pick verdicts even when no edit had to wait for a reply. While
   ## the choice of a database from a missing folder is pending, leave the store closed.
   ## After an import, `force` reopens even the same path and skips the hand-over because
   ## the import already closed or replaced the file.
