@@ -85,7 +85,7 @@ open held until survey work ends
 out, keeps it waiting for the project being opened or refuses it (after the survey
 refusal, which comes first), and `closeDisposition` says what Close project does, which
 `core/flows/project`'s `closeProject` carries out once the leave question has let a
-leaving close go on. The project flow uses `openRequest` to choose whether to inspect,
+leaving close go on. The project flow uses `projectOpenRequest` to choose whether to inspect,
 make or open a project. `inspectionReply` and `startupReply` handle their respective replies.
 `openArrival` checks for stale or deferred replies before `openOutcome` selects how to settle
 the open. `openFailure` gives default fallback priority over retaining a refusal alone.
@@ -262,8 +262,9 @@ thread (`saveSettings`, `saveArrangement`, `saveProject`) and take the outcome o
 (`takeSaved`, retried after `SaveRetry`); the folder copy offer (`askFolderCopy`,
 `takeFolderCopy`) and the window book taken at a start or an open (`takeWindows`) are there too.
 `leaveProject` cancels shot-log writes, queues the saves, clears the session, hands over
-pending edits and queues the lock release. It then restores the user state and adopts the
-user records store when requested; it reloads the reference archive itself (`loadReferences`).
+pending edits and queues the lock release, then restores the user state and reloads the
+reference archive (`loadReferences`). `handOverSession` adopts the user records store on a
+local close (`switchDisposition` swUserRecords).
 `core/state`'s shutdown uses `core/inboxshutdown` to drain unread open replies and arm
 lock release for replies posted by workers that outlive shutdown. Shutdown reposts the
 unread replies to release their locks. The inbox exposed through `core/state` offers the

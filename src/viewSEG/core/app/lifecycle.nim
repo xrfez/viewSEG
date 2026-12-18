@@ -485,7 +485,7 @@ type
     oeFailed                 ## report the job's error
     oeCancelled              ## report that the open was cancelled
 
-func openRequest*(origin: CommandOrigin; level: AgentLevel;
+func projectOpenRequest*(origin: CommandOrigin; level: AgentLevel;
     busy, sameDir, make, inProject, restarts: bool): OpenDisposition =
   ## Selects the request action before any leave question or job submission.
   ## New may make a project for the next start, while Open inspects it first.

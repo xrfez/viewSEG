@@ -104,7 +104,7 @@ proc main*() =
         (coWindow, alKeep, false, true, true, true, false, odOpen),
         (coWindow, alKeep, false, false, false, true, false, odOpen),
         (coWindow, alKeep, false, false, true, false, true, odOpen)]:
-      let got = openRequest(origin, level, busy, sameDir, make, inProject, restarts)
+      let got = projectOpenRequest(origin, level, busy, sameDir, make, inProject, restarts)
       doAssert got == want, "Open request: wanted " & $want & ", got " & $got
 
   block open_arrivals:

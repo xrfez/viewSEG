@@ -97,7 +97,7 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   ## it with `make`, or with `orMake` if the document is missing. `leaving` is the
   ## command that leaves the open project: it may be held or refused first.
   template p: untyped = state.project
-  let disposition = openRequest(by, state.agentLevel, busy = p.job != NoJob,
+  let disposition = projectOpenRequest(by, state.agentLevel, busy = p.job != NoJob,
     sameDir = p.dir == dir, make = make, inProject = p.dir.len > 0, restarts = state.relaunch.on)
   case disposition
   of odBusy:
@@ -755,6 +755,7 @@ proc reportProject(state: var AppState; news: ProjectNews; carry: SessionCarry) 
     not isProjectId(p.doc.id))
 
 proc checkProjectFolders(state: var AppState): string =
+  # Warns about moved data folders; returns the first folder found, or ''.
   template p: untyped = state.project
   var missing: seq[string] = @[]
   result = ""
