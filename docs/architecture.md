@@ -314,6 +314,12 @@ or the new one it becomes (`becomeNew`), the hash of every byte that decides bet
 candidates (`takeHashed`, `reidentify`) and the contents the user asks to forget
 (`forgetFiles`). `core/state` calls these from its message and command arms and from the
 answers of the records store; it passes none of them on.
+The records flow also handles write replies. It updates the kept edits' revision and merge
+base (`takeEditsWritten`), merges edits written by another instance (`takeTheirs`), binds
+files to newly made or remade content (`takeMade`), joins duplicate contents and takes the
+joined edits (`joinInto`, `takeJoinedEdits`), and distributes gather write results to the
+open files (`takeGatherWritten`). It reports write failures through `sayWriteFailed`.
+`core/state` passes matched replies to `takeWriteAnswer`, which keeps the handlers private.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the
