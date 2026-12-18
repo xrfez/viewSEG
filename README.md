@@ -56,7 +56,7 @@ project and used to colour the stations on the map.
 sweep the project planned and not only against the reference the vibrator recorded. A wrong
 band, a late start or reversed polarity fails, and the verdict says which. A signal that
 stops while the sweep still runs is a warning: the file passes on the part recorded, or is
-not judged when under half. The settings wheel flags findings while the sweep has a verdict.
+not judged when under half.
 See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
 [vibrator signature files guide](docs/user/signature-files.md) for header weights and
