@@ -295,8 +295,9 @@ func haystack(row: FolderRow): string =
   for w in row.weightWords: result.add '\n'; result.add w
 
 proc filtered*(table: FolderTable; text: string): FolderTable =
-  ## The rows whose path, kind, pair, sentence, polarity, problem, warnings
-  ## or verdict contain `text`, ignoring case. Totals are of the rows kept.
+  ## The rows whose path, electronics or vibrator number, FFID, source line or point,
+  ## kind, pair, verdict, outcome, sentence, polarity, problem, force reason, warnings
+  ## or weight notes contain `text`, ignoring case. Totals are of the rows kept.
   ## The profile's problems stay. Empty `text` keeps every row.
   result = table
   if text.len > 0:

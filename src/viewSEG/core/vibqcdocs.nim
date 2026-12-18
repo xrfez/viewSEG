@@ -12,41 +12,45 @@
 ## the filter and the sort are the user's unrun choices in the window: those rows give no
 ## value and say so.
 
+import std/strutils
 import jobs, optiondocs, reportrun, state, vibfolderconf, vibfolderqc
+from filelist import MaxTreeFiles
 
 export optiondocs.OptionDoc
 
 type
   VibQcOption* = enum
     ## A control of the Vibrator QC window, in draw order.
-    vqRun = "run"
-    vqCancel = "cancel"
-    vqCopy = "copy"
-    vqExport = "export"
-    vqTabFiles = "tab.files"
-    vqFolder = "folder"
-    vqFiles = "files"
-    vqSubfolders = "subfolders"
-    vqAll = "all"
-    vqNone = "none"
-    vqSelection = "selection"
-    vqTabResults = "tab.results"
-    vqFilter = "filter"
-    vqSort = "sort"
+    vqRun = "run"                ## the Run button
+    vqCancel = "cancel"          ## the Cancel button, shown while judging
+    vqCopy = "copy"              ## the Copy button of the results table
+    vqExport = "export"          ## the Export CSV... button
+    vqTabFiles = "tab.files"     ## the Files tab
+    vqFolder = "folder"          ## the Folder... button
+    vqFiles = "files"            ## the Files... button
+    vqSubfolders = "subfolders"  ## the Include subfolders tick
+    vqAll = "all"                ## the All button, ticking every listed file
+    vqNone = "none"              ## the None button, unticking every listed file
+    vqSelection = "selection"    ## the tick of each listed file
+    vqTabResults = "tab.results" ## the Results tab
+    vqFilter = "filter"          ## the filter box over the results
+    vqSort = "sort"              ## the results' column headers, most of which sort
 
 const
-  NothingChosen* = "Choose a folder or files."
-  NoTicked* = "Tick at least one file."
+  NothingChosen* = "Choose a folder or files." ## Run greyed: nothing is chosen in the window.
+  NoTicked* = "Tick at least one file."                              ## Run greyed: every listed file is unticked.
   NoRows* = "No results yet. Choose a folder or files, tick them and choose Run."
-  NoFiles* = "No signature files in this folder."
-  NoRunGoing* = "No run is going."
+    ## Copy and Export CSV...: no run has given a results table.
+  NoFiles* = "No signature files in this folder."                    ## The chosen folder lists no signature file.
+  NoRunGoing* = "No run is going."                                   ## Cancel: no run is listing or judging.
   CancelListingWhy* = "The window shows no Cancel while the files are listed; \"" &
     $ckCancelJob & "\" with `vibratorQc.listJob` stops the listing." ## Cancel during listing.
   UserChoiceWhy* = "The user's choice, in the window: it is not read here and an agent cannot" &
     " make it." ## The rows of the window's unrun choices: files, ticks, filter and sort.
   NoCommand = "No command is offered to an agent: "
-  RunChange = "command \"" & $ckRunVibratorQc & "\": vibFolder (the folder whose signature" &
-    " files are all judged), vibSubfolders (also the folders inside it). Requires change."
+  RunChange = "command \"" & $ckRunVibratorQc & "\": vibFolder (the folder whose listed" &
+    " signature files are all judged), vibSubfolders (also the folders inside it; a listing" &
+    " with subfolders stops at " & insertSep($MaxTreeFiles, ',') & " files). Requires change."
   Words: array[VibQcOption, OptionDoc] = [
     vqRun: OptionDoc(id: "run", label: "Run",
       explain: "Judges the ticked files against the project's vibrator QC configuration (set in" &
@@ -79,11 +83,13 @@ const
     vqTabResults: OptionDoc(id: "tab.results", label: "Results",
       explain: "What the last run found: a row per file, with the totals above the tabs."),
     vqFilter: OptionDoc(id: "filter", label: "Filter the rows",
-      explain: "Shows only the rows whose file, kind, pair, sentence, polarity, problem," &
-        " warnings or verdict hold the text typed here, ignoring case."),
+      explain: "Shows only the rows whose file, electronics or vibrator number, FFID, source" &
+        " line, source point, kind, pair, verdict, outcome, sentence, polarity, problem, force" &
+        " reason, warnings or weight notes hold the text typed here, ignoring case."),
     vqSort: OptionDoc(id: "sort", label: "Column headers",
-      explain: "Sorts the rows by the column; click it again to reverse. Warnings does not" &
-        " sort.")]
+      explain: "Sorts the rows by the column; click it again to reverse. FFID, Source line," &
+        " Source point, Phase to the recorded reference, Recorded reference to the plan and" &
+        " Warnings do not sort.")]
   Refusals: array[VibQcOption, string] = [
     vqRun: "", vqCancel: "",
     vqCopy: NoCommand & "the clipboard is the window's; the rows are in `vibratorQc`.",

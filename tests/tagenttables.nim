@@ -180,6 +180,7 @@ from viewSEG/core/vibfolderconf import NotConfigured
 from viewSEG/core/vibprofile import VibQcProfile
 from viewSEG/core/vibqcdocs import CancelListingWhy, NoRows, NoRunGoing, UserChoiceWhy
 from viewSEG/core/reportdocs import RunGoingWhy
+from viewSEG/core/filelist import MaxTreeFiles
 from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListing
 import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
@@ -1138,9 +1139,17 @@ proc main*() =
         doAssert row(id)["refused"].getStr.len > 0, id
       for id in ["run", "folder", "subfolders"]:
         doAssert "run vibrator qc" in row(id)["change"].getStr, id
+        # Seen to fail with the change that said every file of the folder is judged.
+        doAssert insertSep($MaxTreeFiles, ',') & " files" in row(id)["change"].getStr,
+          "the change does not name the listing's limit: " & $row(id)
       doAssert "cancel job" in row("cancel")["change"].getStr
       for id in ["copy", "export"]:
         doAssert row(id)["refused"].getStr.len > 0, id
+      # Seen to fail with the two sentences left out of the folder reports' section.
+      let doc = AgentControlDoc.splitWhitespace.join(" ")
+      for words in ["The Vibrator QC window follows its run until the user picks a folder or" &
+          " files there: the pick is kept.", "Running writes no file"]:
+        doAssert words in doc, "agent-control.md does not say: " & words
       doAssert not st.stateReport(bare, """{"parts":["plots"]}""").body.hasKey(
         "vibratorQcOptions"), "a different named part includes Vibrator QC options"
       doAssert not st.stateReport(bare, "{}").body.hasKey("vibratorQcOptions"),

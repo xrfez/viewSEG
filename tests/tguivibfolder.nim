@@ -50,7 +50,8 @@ import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, si
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
 from viewSEG/core/reportrun import RunGoingWhy
-from viewSEG/core/vibqcdocs import CancelListingWhy, NoRunGoing, UserChoiceWhy
+from viewSEG/core/vibqcdocs import CancelListingWhy, NoRunGoing, UserChoiceWhy, VibQcOption,
+  vibQcWords
 import viewSEG/ui/imgui/app
 import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
@@ -157,6 +158,20 @@ proc rowOf(table: FolderTable; name: string): FolderRow =
   doAssert false, "no row for " & name
 
 proc main*() =
+  block headerTips:
+    # The sort tooltip names each header that does not sort, and the filter's names the shot
+    # ids it searches. Seen to fail with the tips that named only Warnings and left out the
+    # shot ids: "FFID does not sort but the sort tip does not say so".
+    let sortTip = vibQcWords(vqSort).explain
+    for name in headers():
+      var col = fcPath
+      if not sortColumn(name, col):
+        let head = name.split(" (")[0]
+        doAssert head in sortTip, head & " does not sort but the sort tip does not say so"
+    let filterTip = vibQcWords(vqFilter).explain
+    for field in ["FFID", "source line", "source point", "electronics", "vibrator number"]:
+      doAssert field in filterTip, "the filter tip leaves out " & field
+
   var wait = 0
   var since = getMonoTime()
 
