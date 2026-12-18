@@ -467,7 +467,7 @@ func latestSurveyOriginals*(files: openArray[SurveyEntry]): seq[bool] =
     result[i] = not seen.containsOrIncl((original.absolute, original.path))
 
 proc originalsWork*(dir: string; files: seq[SurveyEntry]; to: Poster): JobWork {.jobMaker.} =
-  ## The work of a job (the lane of hashes) that looks at the survey
+  ## The work of a job (the originals' own lane) that looks at the survey
   ## originals of the project in `dir` (`pnOriginals`): their size and ends,
   ## and, when their time moved, every byte against the held hash, with
   ## progress. The last reading of each original is the one checked for Update.

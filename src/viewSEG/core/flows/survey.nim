@@ -1322,8 +1322,9 @@ proc drainProjectMoves*(state: var AppState) =
   state.project.queue.setLen 0
 
 proc lookAtOriginals*(state: var AppState) =
-  ## Looks at the survey originals on a job of the hashes' lane, with
-  ## progress and a cancel (`originalsWork`): no open waits for them.
+  ## Looks at the survey originals on a job of the originals' own lane
+  ## (`jlOriginals`), with progress and a cancel (`originalsWork`): no open
+  ## waits for them. A look already running is cancelled first.
   template p: untyped = state.project
   if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
   template held: untyped = p.doc.survey
@@ -1336,6 +1337,8 @@ proc lookAtOriginals*(state: var AppState) =
   inc p.revision
 
 proc lookAgain*(state: var AppState) =
+  ## Looks at the project's folders again on an interactive job
+  ## (`lookWork`), cancelling a look already running.
   template p: untyped = state.project
   if p.lookJob != NoJob: discard state.jobs.cancel(p.lookJob)
   p.lookJob = state.jobs.submit(JobSpec(title: "Look at the project's folders",
@@ -1357,9 +1360,9 @@ proc sayOriginals*(state: var AppState) =
       "(the Project window).")
 
 proc startAutoJoin(state: var AppState; i: int; sentence = "") =
-  ## Matches open file `sessions[i]` to the project's survey, as the import
-  ## does, from the geometry made already (`planWork`): no window, no survey
-  ## file read.
+  # Matches open file `sessions[i]` to the project's survey, as the import
+  # does, from the geometry made already (`planWork`): no window, no survey
+  # file read.
   template p: untyped = state.project
   let s = state.sessions[i]
   var files: seq[JoinFile] = @[]
