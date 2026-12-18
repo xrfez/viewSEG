@@ -127,9 +127,9 @@ proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigi
 const MaxMovePosition = 1e9 ## the largest x, y or elevation of a move, in the survey's units
 
 proc stationMove*(state: var AppState; cmd: Command) =
-  ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
-  ## move is taken away. Kept in the project, or for this run when none is open, and said
-  ## so; the open files take it at once (`setStationMoves`).
+  ## Handles `ckStationMove` to move a receiver station, optionally from a given time, or
+  ## remove its move. Agent-only moves stay in the session overlay, outside the database.
+  ## The command reports where it kept the edit, and `applyMoveEdit` queues file updates.
   func finite(x: float64): bool = x == x and abs(x) < Inf
   if not (finite(cmd.moveLine) and finite(cmd.movePoint)) or cmd.moveIndex notin 0 .. 32767:
     state.ignore(cmd, "a receiver station is a line, a point and an index from 0")
@@ -205,8 +205,9 @@ proc stationMove*(state: var AppState; cmd: Command) =
       "from that time on keep its position." else: ""))
 
 proc traceRuleCommand*(state: var AppState; cmd: Command) =
-  ## `ckTraceRule`: a rule edit of the trace-rules window or an agent, kept where its authority
-  ## says and said so; a refused edit is said with its reason.
+  ## Handles `ckTraceRule` for one rule from the Trace rules window, the plot menu
+  ## (Reverse polarity, From this record on), or an agent. Reports where the edit is kept
+  ## or why it was refused.
   var edit = editTraceRule(state.ruleOverlay.value, state.project.doc.traceRules,
     state.ruleOverlay.on, cmd, stores(cmd.origin, knKeep, state.agentLevel), utcWords, stationWords)
   var step = edit.takeStep()
