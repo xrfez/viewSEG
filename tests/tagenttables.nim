@@ -9,8 +9,12 @@
 ## state alive and removing records.vsdb failed with a sharing violation.
 ## On Windows, outputOptionsNamed left the project it made open, so removing the
 ## fixture folder failed on output project/.lock (sharing violation). Seen to fail
-## with that close left out. seismicOptionsNamed left its survey file open, so
-## removing that fixture folder failed once the project lock was gone.
+## with that close left out. A failed row assertion skipped the trailing close, so
+## the lock error hid the assertion. Seen to fail: with the deferred close removed,
+## a forced miss of the first row check reported output project/.lock (sharing
+## violation) instead of the row assertion. The close and settle now run on the way
+## out while the project is still open. seismicOptionsNamed left its survey file
+## open, so removing that fixture folder failed once the project lock was gone.
 ##
 ## With the named Trace quality read omitted, "Trace quality options must be readable".
 ## Removing its named-only check, the no-scan reason, or the no-database reason fails
@@ -1271,6 +1275,11 @@ proc main*() =
 
     withFixtures fx:
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "output project")
+      defer:
+        if st.inProject:
+          st.apply Command(kind: ckCloseProject)
+          doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
+            "the Output project stayed open"
       doAssert st.settle(st.inProject), "no Output project"
       send(%*{"kind": "window settings", "window": "output",
         "windowPatch": {"output": {"format": "segy"}}})
@@ -1291,9 +1300,6 @@ proc main*() =
       for (id, value) in [("names", "Source stem"), ("text", "Field"), ("binary", "Set")]:
         let item = selected.row(id)
         doAssert item["available"].getBool and item["value"] == %value, $item
-      st.apply Command(kind: ckCloseProject)
-      doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
-        "the Output project stayed open"
 
   block seismicOptionsNamed:
     var st = initAppState()
