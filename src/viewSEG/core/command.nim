@@ -199,6 +199,8 @@ type
       ## select the traces a join left unmatched
     ckSurveyUnits = "read survey units"
       ## read what survey files' headers say of their unit, for the import's window
+    ckSurveyPreview = "preview survey file"
+      ## read the head of a survey file again for the import window's preview
     ckChooseUnit = "choose unit"
       ## the unit of a survey's or a seismic file's coordinates, chosen by hand or taken back
     ckChooseCrs = "choose crs"
@@ -629,6 +631,9 @@ type
     of ckSelectUnmatched:
       unmatchedOf*: SessionId
         ## the joined file
+    of ckSurveyPreview:
+      previewOf*: string
+        ## the survey file (absolute path) whose first lines the import window shows
     of ckChooseUnit:
       unitChoice*: UnitChoice
         ## the survey (its files) or the seismic file, and its unit by hand

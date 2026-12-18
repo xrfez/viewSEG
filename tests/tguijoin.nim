@@ -53,6 +53,17 @@
 ## With the preview still drawn for a CSV table, "a CSV table still previewed an
 ## overwrite".
 ##
+## - the selected file's preview (`previewDrawn`): bands for a point line, a header row dimmed, an
+##   unread line marked and its failing field underlined, no bands for a P1 file, none for a CSV
+##   table, and why a file that is gone has none.
+## Preview guards, each removed alone: without dimming header rows, "the header row is not
+## dimmed"; without the unread mark, "a file with a bad line did not happen"; with every field
+## underlined, "a field that reads is underlined"; with none, "the failing field is not
+## underlined"; without the failure text, "a file that is gone says why did not happen"; with
+## bands drawn for P1, the detected-rows line appeared; without the request on a new selection,
+## "the first file is previewed ... did not happen"; without the CSV branch, "a CSV table has no
+## preview did not happen"; with the failed job's error ignored, "a file that is gone says why".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
 ## With the example files present it also saves the land record joined with its S, R and X files
@@ -87,7 +98,8 @@ proc click(f: FrameInfo; at: Vec2) =
 
 proc focused(f: FrameInfo): string =
   ## The window's control that has the keyboard focus; "" for none.
-  for n in ["join.file", "join.file units", "join.survey survey.s", "join.survey survey.r",
+  for n in ["join.file", "join.file units", "join.select survey.s", "join.select survey.r",
+      "join.select survey.x", "join.survey survey.s", "join.survey survey.r",
       "join.survey survey.x", "join.add", "join.survey units", "join.options",
       "join.trailing digits", "join.line names", "join.components", "join.coordinates",
       "join.overwrite", "join.run", "join.close"]:
@@ -191,8 +203,18 @@ proc joinWindow() =
         f.pressKey(skTab, true)
         f.pressKey(skTab, false)
       seen.len >= 4)
+    step("the options are in view", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      # the preview is above them: scroll the window down until they show
+      let (w, o) = (f.markOf("join"), f.markOf("join.options"))
+      result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
+      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
     step("the options open", proc (f: FrameInfo) = f.click(f.markOf("join.options").centre),
       proc (f: FrameInfo): bool = f.markOf("join.components").size.x > 0)
+    step("the box is in view", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+      let (w, o) = (f.markOf("join"), f.markOf("join.components"))
+      result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
+      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
     step("an option is remembered", proc (f: FrameInfo) =
       f.click(f.markOf("join.components").centre), proc (f: FrameInfo): bool =
       f.core.settings.join.multiComponent)
@@ -645,7 +667,73 @@ proc overwriteIsSentOnlyInAProject() =
   doAssert not sendsOverwrite(true, true, [sps, csv]), "overwrite was sent with a CSV table"
   doAssert not sendsOverwrite(false, true, [sps]), "an unticked box was sent"
 
+proc previewDrawn() =
+  ## The selected file's preview under the file rows: bands for a point line, a header
+  ## row dimmed, an unread line marked and its field underlined, no bands for a P1 file,
+  ## and why a file that cannot be read has none.
+  withFixtures fx:
+    let samples = currentSourcePath().parentDir.parentDir / "samples" / "land"
+    let good = fx.dir / "good.s"
+    let bad = fx.dir / "bad.s"
+    let gone = fx.dir / "gone.s"
+    let table = fx.dir / "stations.csv"
+    writeFile(table, "line,point,x,y\n1,1,100.5,200.5\n")
+    writeFile(good, readFile(samples / "land.s"))
+    var rows = readFile(samples / "land.s").splitLines
+    rows[7][46 ..< 55] = "4X1234.5 " # line 8: its easting does not read
+    writeFile(bad, rows.join("\n"))
+    writeFile(gone, "H00 SPS format version num.     SPS 2.1;\n")
+    let p1 = fx.dir / "land.p1"
+    writeFile(p1, readFile(samples / "land.p1"))
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[good, bad, p1, gone, table] else: @[]
+    var steps: seq[Step]
+    proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
+    steps.add openImport()
+    steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.has("join.select stations.csv"))
+    steps.add Step(name: "the first file is previewed with bands, its header row dimmed",
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.line 7")
+      if result:
+        doAssert f.has("join.preview.band 7 easting"), "no band behind the easting"
+        doAssert f.has("join.preview.band 7 line"), "no band behind the line"
+        doAssert f.has("join.preview.dim 1"), "the header row is not dimmed"
+        doAssert not f.has("join.preview.dim 7"), "a point line is dimmed"
+        doAssert not f.has("join.preview.unread 7") and not f.has("join.preview.unread 8")
+        doAssert f.has("join.preview.ruler") and f.has("join.preview.detected")
+        let r = f.markOf("join.preview.band 7 easting")
+        doAssert r.size.x > 0 and f.markOf("join.preview.band 7 line").pos.x < r.pos.x
+        f.shot("preview-sps21.png"))
+    steps.add Step(name: "a file with a bad line", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.unread 8")
+      if result:
+        doAssert f.has("join.preview.under 8 easting"), "the failing field is not underlined"
+        doAssert not f.has("join.preview.under 8 line"), "a field that reads is underlined"
+        doAssert not f.has("join.preview.unread 7"), "a line that reads is marked"
+        f.shot("preview-bad-line.png"))
+    steps.add Step(name: "a P1 file has no bands", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select land.p1").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.line 3")
+      if result:
+        doAssert not f.has("join.preview.band 3 easting") and not f.has("join.preview.detected")
+        doAssert not f.has("join.preview.unread 3"))
+    steps.add Step(name: "a CSV table has no preview", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select stations.csv").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.csv")
+      if result: doAssert not f.has("join.preview.head") and not f.has("join.preview.line 1"))
+    steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
+      removeFile(gone)
+      f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.preview.failed")
+      if result: doAssert not f.has("join.preview.line 1"))
+    drive(steps, @[], fx.dir, dialogs = answer)
+    echo "tguijoin: preview drawn, ", steps.len, " steps"
+
 proc main*() =
+  previewDrawn()
   overwriteIsSentOnlyInAProject()
   overwriteWhereItActs()
   overwriteSurvey()

@@ -234,7 +234,7 @@ export shottable
 export crsstate except placeOf
 
 import appstate, statewalk, flows/previewrequest
-export statewalk, latestSurveyPreviewProblem
+export statewalk, latestSurveyPreviewProblem, latestSurveyPreviewFailure
 # What ui/, remote/ and view/ named before, by name: `export appstate` would pass on the
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
@@ -6551,6 +6551,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     else: state.crs.chooseUnit(cmd.unitChoice)
   of ckChooseCrs: state.chooseCrs(cmd)
   of ckSurveyUnits: state.applyCmdSurveyUnits(cmd)
+  of ckSurveyPreview: discard state.requestSurveyPreview(cmd.previewOf)
   of ckPrepare:
     state.prepareWanted = if cmd.path.len > 0: canonical(cmd.path) else: ""
     state.prepareNext()

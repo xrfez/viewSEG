@@ -1,0 +1,159 @@
+## The preview of a survey file in the "Import survey" window: its first lines in
+## the monospaced face under a column ruler, scrolling sideways past column 80.
+## A band behind each field of a point or relation line (`view/columnbands`), one
+## colour per field; header rows dimmed; a line that does not read marked with `!`
+## and its failing field underlined; a tab shown as one marked column. A file that
+## cannot be read shows why in the preview's place.
+##
+## The drawn rows are marked for tests, only for the lines in view:
+## `join.preview.line N`, `join.preview.dim N` (a header row), `join.preview.unread N`,
+## `join.preview.band N <field>` and `join.preview.under N <field>`.
+
+import std/[options, strutils, unicode]
+import imguin/cimgui
+import parseSEG/survey/sps
+import ../../view/[columnbands, theme]
+import fonts, marks, style
+
+const
+  TabMark = "\xE2\x86\x92" ## "→": the one-column mark a tab is shown as
+  Gutter = 6               ## cells before the text: the mark and the line number
+  VisibleLines = 8         ## rows the preview shows before it scrolls
+  BandAlpha = 80'u8
+
+func shownText(line: SpsPreviewLine): string =
+  ## The line as drawn: every tab is one cell, so the columns stay the reader's.
+  result = line.text.replace("\t", TabMark)
+
+func isHeaderRow(line: SpsPreviewLine): bool =
+  line.kind in {slHeaderLine, slHeader, slComment}
+
+func unread(line: SpsPreviewLine): bool =
+  ## A line the reader takes for a point or relation and cannot read, or one it
+  ## says something of as a whole.
+  (line.kind in {slPoint, slRelation} and not line.reads) or line.problem.len > 0
+
+func cellsOf(line: SpsPreviewLine): int =
+  ## The cells the line takes when drawn (a tab is one).
+  line.text.replace("\t", "t").runeLen
+
+proc drawLine(line: SpsPreviewLine; bands: bool; pos: ImVec2_c; cell, height: float32;
+    t: Theme; marks: var Marks) =
+  ## One row at `pos` (the left edge of the gutter).
+  let draw = igGetWindowDrawList()
+  let x0 = pos.x + float32(Gutter) * cell
+  let dimmed = bands and line.isHeaderRow
+  let bad = bands and line.unread
+  if bands and line.kind in {slPoint, slRelation}:
+    for band in line.columnBands(cell):
+      let colour = t.series[band.field mod t.series.len].withAlpha(BandAlpha)
+      ImDrawList_AddRectFilled(draw, ImVec2_c(x: x0 + band.x0, y: pos.y),
+        ImVec2_c(x: x0 + band.x1, y: pos.y + height), u32(colour), 0, 0)
+      marks.markRect("join.preview.band " & $line.number & " " & line.fields[band.field].name,
+        ImVec2_c(x: x0 + band.x0, y: pos.y), ImVec2_c(x: x0 + band.x1, y: pos.y + height))
+  if bad:
+    for band in line.columnBands(cell):
+      if line.fields[band.field].problem.len > 0:
+        let y = pos.y + height - 1
+        ImDrawList_AddLine(draw, ImVec2_c(x: x0 + band.x0, y: y),
+          ImVec2_c(x: x0 + band.x1, y: y), u32(t.roles[rlError]), 2)
+        marks.markRect("join.preview.under " & $line.number & " " &
+          line.fields[band.field].name, ImVec2_c(x: x0 + band.x0, y: y - 1),
+          ImVec2_c(x: x0 + band.x1, y: y + 1))
+  let number = (if bad: "!" else: " ") & align($line.number, Gutter - 2) & " "
+  ImDrawList_AddText_Vec2(draw, pos, u32(if bad: t.roles[rlError] else: t.roles[rlTextDim]),
+    number.cstring, nil)
+  let colour = if dimmed: t.roles[rlTextDim] else: t.roles[rlText]
+  let shown = line.shownText
+  ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: pos.y), u32(colour), shown.cstring, nil)
+  if '\t' in line.text:
+    var at = 0
+    for c in line.text:
+      if c == '\t':
+        ImDrawList_AddRect(draw, ImVec2_c(x: x0 + float32(at) * cell, y: pos.y),
+          ImVec2_c(x: x0 + float32(at + 1) * cell, y: pos.y + height),
+          u32(t.roles[rlWarning]), 0, 0, 1)
+      inc at
+  let (a, b) = (ImVec2_c(x: pos.x, y: pos.y),
+    ImVec2_c(x: x0 + float32(line.cellsOf) * cell, y: pos.y + height))
+  marks.markRect("join.preview.line " & $line.number, a, b)
+  if dimmed: marks.markRect("join.preview.dim " & $line.number, a, b)
+  if bad: marks.markRect("join.preview.unread " & $line.number, a, b)
+
+proc dimText(text: string; t: Theme) =
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+  igPushTextWrapPos(0)
+  igTextUnformatted(text.cstring, nil)
+  igPopTextWrapPos()
+  igPopStyleColor(1)
+
+proc drawSurveyPreview*(name: string; preview: Option[SpsPreview]; problem, failure: string;
+    bands: bool; fonts: Fonts; t: Theme; marks: var Marks) =
+  ## The preview block of file `name`: its heading, what was detected, the ruler and
+  ## the lines. `failure` (the file could not be read) or `problem` (its columns
+  ## do not hold) take the place of the lines; with neither and no preview the
+  ## read is under way. `bands` is false for a file without SPS fields (SEG P1).
+  if failure.len > 0 or problem.len > 0:
+    igTextUnformatted(("PREVIEW " & name).cstring, nil)
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+    igPushTextWrapPos(0)
+    igTextUnformatted((if failure.len > 0: name & " cannot be read: " & failure
+      else: problem).cstring, nil)
+    igPopTextWrapPos()
+    igPopStyleColor(1)
+    marks.mark("join.preview.failed")
+  elif preview.isNone:
+    igTextUnformatted(("PREVIEW " & name).cstring, nil)
+    dimText("Reading the first lines...", t)
+    marks.mark("join.preview.reading")
+  else:
+    let p = preview.get
+    igTextUnformatted(("PREVIEW " & name & ", " & (if p.truncated: "first " else: "all ") &
+      $p.lines.len & " lines").cstring, nil)
+    marks.mark("join.preview.head")
+    if bands:
+      dimText("Header rows: " & $p.headerLines & " (detected)   Read as: by the letter in " &
+        "column 1. SPS " & $p.revision & (if p.revisionDeclared: " (says H00)" else:
+        " (detected)") & ". Not editable yet.", t)
+      marks.mark("join.preview.detected")
+    var widest = 80
+    for line in p.lines: widest = max(widest, line.cellsOf)
+    let hasFont = fonts.faces[frMono] != nil
+    if hasFont: fonts.push(frMono)
+    let cell = igCalcTextSize("0", nil, false, -1).x
+    let height = igGetTextLineHeightWithSpacing()
+    let ruler = rulerMarks(widest, cell)
+    var tens, ones: string
+    for m in ruler:
+      tens.add m.tens
+      ones.add m.ones
+    let rows = float32(min(p.lines.len, VisibleLines) + 2)
+    igSetNextWindowContentSize(ImVec2_c(x: float32(Gutter + widest) * cell,
+      y: float32(p.lines.len + 2) * height))
+    if igBeginChild_Str("##surveypreview", ImVec2_c(x: 0, y: rows * height + height),
+        ImGui_ChildFlags_Borders.cint, ImGui_WindowFlags_HorizontalScrollbar.cint):
+      let origin = igGetCursorScreenPos()
+      let draw = igGetWindowDrawList()
+      let x0 = origin.x + float32(Gutter) * cell
+      ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y), u32(t.roles[rlTextDim]),
+        tens.cstring, nil)
+      ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y + height),
+        u32(t.roles[rlTextDim]), ones.cstring, nil)
+      marks.markRect("join.preview.ruler", ImVec2_c(x: x0, y: origin.y),
+        ImVec2_c(x: x0 + float32(widest) * cell, y: origin.y + 2 * height))
+      # only the rows in view are drawn and marked
+      let first = max(0, int(igGetScrollY() / height) - 2)
+      let last = min(p.lines.len - 1, first + VisibleLines + 4)
+      for i in first..last:
+        drawLine(p.lines[i], bands, ImVec2_c(x: origin.x, y: origin.y + float32(i + 2) * height),
+          cell, height, t, marks)
+    igEndChild()
+    if hasFont: fonts.pop()
+    marks.mark("join.preview.box")
+    if bands:
+      var unreadCount = 0
+      for line in p.lines:
+        if line.unread: inc unreadCount
+      if unreadCount > 0:
+        dimText($unreadCount & " of the " & $p.lines.len & " lines do not read with these " &
+          "columns (marked !).", t)

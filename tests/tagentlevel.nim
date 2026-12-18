@@ -44,7 +44,8 @@ const
     ckMapLayer, ckSelectPoints, ckHoverPoints,
     ckSelectShotRows,
     ckShowPoints, ckJoin,
-    ckClearSurvey, ckSelectUnmatched, ckSurveyUnits, ckChooseUnit, ckChooseCrs, ckRetry,
+    ckClearSurvey, ckSelectUnmatched, ckSurveyUnits, ckSurveyPreview, ckChooseUnit, ckChooseCrs,
+    ckRetry,
     ckStopReading, ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay,
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
     ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckIdleDraw, ckOpenPlot,
@@ -124,7 +125,8 @@ proc main*() =
   block classesAreTheDesignsTable:
     # a literal copy of the design's table; a kind named twice or missing fails
     const
-      Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckLookDatabase, ckListReferences,
+      Looks = {ckInspect, ckSurveyUnits, ckSurveyPreview, ckFileMemory, ckLookDatabase,
+        ckListReferences,
         ckOwnPosition, ckHover, ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
       Keeps = {ckMapFilters, ckMapOptions, ckFollowLatest, ckNoiseOptions, ckHeadersOptions,
         ckShotLogOptions,
@@ -159,7 +161,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 41 and counts[nWrite] == 6 and
+    doAssert counts[nLook] == 11 and counts[nKeep] == 41 and counts[nWrite] == 6 and
       counts[nNever] == 19 and counts[nChange] == 75, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

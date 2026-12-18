@@ -88,3 +88,7 @@ func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
 func problem*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's column validation error, or an empty string.
   result = state.problem
+
+func job*(state: SurveyPreviewState): JobId {.inline.} =
+  ## The job of the current request, `NoJob` before the first.
+  result = state.job

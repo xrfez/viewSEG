@@ -29,6 +29,10 @@
 ## nothing the headers say replaces them, and "As the headers say" in the
 ## dropdown takes one back.
 ##
+## **The preview:** a file row's `>` button selects it (the first ticked file when the window
+## opens), and its first lines are drawn under the rows (`surveypreviewdraw`; `ckSurveyPreview`
+## asks for them on a job): the ruler, a band per field, header rows dimmed, unread lines marked.
+##
 ## A floating window like any other: Tab moves between its controls, and
 ## the click that brings it forward does only that (Import and Select act only
 ## in a window that had the focus).
@@ -38,7 +42,7 @@ import imguin/cimgui
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, ofile, state]
 import ../../view/theme
-import chrome, clearsurvey, focus, icons, style
+import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
 type
   JoinUi* = object
@@ -62,6 +66,8 @@ type
     crsFormat: string
     fileUnits: SurveyUnit       ## what its headers say (`headerUnitOf`)
     reported: int               ## the join report shown last (its serial)
+    selected: string            ## the file row selected: the preview is of it
+    previewed: string           ## the file whose preview was asked for last
 
   JoinOutput* = object
     commands*: seq[Command]
@@ -90,6 +96,8 @@ func sendsOverwrite*(ticked, inProject: bool; files: openArray[JoinFile]): bool 
 proc open*(ui: var JoinUi) =
   ## Shows the window in front with merge selected.
   ui.overwrite = false
+  ui.selected = ""
+  ui.previewed = ""
   ui.shown = true
   ui.bringUp = true
 
@@ -262,8 +270,9 @@ proc drawOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Mar
     "a record's traces by their receiver stations, else their channel numbers")
 
 proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
-    marks: var Marks): JoinOutput =
-  ## The window, titled `title`, while it is open.
+    marks: var Marks; fonts = Fonts()): JoinOutput =
+  ## The window, titled `title`, while it is open. The selected file row's first lines
+  ## are drawn under the rows (`drawSurveyPreview`), in the monospaced face of `fonts`.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -322,6 +331,14 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     # -- the survey files
     igSeparatorText("Survey files")
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
+    var rows: seq[JoinFile] # every file row, ticked or not, in order
+    template selectRow(path: string; name: string) =
+      if igSelectable_Bool(if ui.selected == path: ">" else: " ", ui.selected == path, 0,
+          ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
+        ui.selected = path
+      marks.marked("join.select " & name)
+      tip("Show this file's first lines below")
+      igSameLine(0, -1)
     var ask: seq[JoinFile] # files whose headers are not read yet
     template headOf(f: JoinFile) =
       let h = st.surveyHead(f.path)
@@ -344,6 +361,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
       elif l.origin == loSurveyFile:
         inc loaded
         igPushID_Int(cint(li))
+        rows.add JoinFile(path: l.path, kind: (if l.kind == fkP1: jkP1 else: jkSps))
+        selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
         if igCheckbox((l.name & "  (" & $l.kind & ")").cstring, addr on):
           if on: ui.unticked.delete(ui.unticked.find(l.path))
@@ -373,6 +392,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
       marks.marked("join.leave " & ui.added[a].path.extractFilename)
       tip("Leave it out")
       igSameLine(0, -1)
+      rows.add ui.added[a]
+      selectRow(ui.added[a].path, ui.added[a].path.extractFilename)
       igTextUnformatted((ui.added[a].path.extractFilename & "  (" & $ui.added[a].kind &
         ")").cstring, nil)
       marks.mark("join.added " & ui.added[a].path.extractFilename)
@@ -400,6 +421,26 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     marks.marked("join.add")
     tip("SPS (S, R, X, O), SEG P1 files, or a CSV table of stations: line, point, x, y " &
       "(and index, elevation, kind) columns")
+    # -- the preview of the selected row, else of the first ticked file
+    var shownRow = -1
+    for r in 0 ..< rows.len:
+      if rows[r].path == ui.selected: shownRow = r
+    if shownRow < 0 and files.len > 0:
+      for r in 0 ..< rows.len:
+        if shownRow < 0 and rows[r].path == files[0].path: shownRow = r
+    let wanted = if shownRow >= 0 and rows[shownRow].kind != jkCsv: rows[shownRow].path else: ""
+    if wanted != ui.previewed:
+      ui.previewed = wanted
+      if wanted.len > 0: result.commands.add Command(kind: ckSurveyPreview, previewOf: wanted)
+    if shownRow >= 0:
+      let row = rows[shownRow]
+      if row.kind == jkCsv:
+        dim("A CSV table has no fixed columns to preview.", t)
+        marks.mark("join.preview.csv")
+      else:
+        drawSurveyPreview(row.path.extractFilename, st.latestSurveyPreview,
+          st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure, row.kind != jkP1,
+          fonts, t, marks)
     igAlignTextToFramePadding()
     igTextUnformatted("Their coordinates are in", nil)
     igSameLine(0, -1)

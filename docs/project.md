@@ -253,6 +253,19 @@ lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.
 
+**The preview.** Under the file rows (Project > Import survey, and the Project window's Import
+again) the window shows the first lines of one survey file: the row you select with its `>`
+button, or the first ticked file when the window opens. A job reads the head of the file;
+until it answers the window says it is reading, and a file that cannot be read (gone, no
+access, not a regular file) shows why in the preview's place. The lines are in the monospaced
+face under a column ruler, and scroll sideways past column 80. Each field of a point or
+relation line has a band behind it, one colour per field, from the columns the reader uses.
+Header rows are dimmed. A line the reader cannot read is marked `!` and its failing field is
+underlined; the count of such lines is said below. A tab is shown as one marked column. A SEG
+P1 file shows its lines without bands, a CSV table has no preview. The header rows and the
+read-as setting are shown as detected, not yet editable: no range is moved to make lines fit,
+and the file is never changed.
+
 Import survey, Import again, Update survey, Clear survey and opening a survey file on the map share
 one active operation. An Open can name several files. While an operation or Project >
 Database > Import runs, a second survey request is refused with “Survey work is running:

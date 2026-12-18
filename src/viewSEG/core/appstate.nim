@@ -938,3 +938,10 @@ func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
 func latestSurveyPreviewProblem*(state: AppState): lent string {.inline.} =
   ## The latest SPS preview's column validation error, or an empty string.
   result = problem(state.surveyPreview)
+
+func latestSurveyPreviewFailure*(state: AppState): string =
+  ## Why the latest preview's file could not be read (gone, no access, not a
+  ## regular file), or an empty string while the job runs or after it read.
+  let info = state.jobs.info(state.surveyPreview.job)
+  result = ""
+  if info.isSome and info.get.state == jsFailed: result = info.get.error
