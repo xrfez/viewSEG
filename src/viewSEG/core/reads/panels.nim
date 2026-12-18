@@ -366,7 +366,7 @@ func shotGridKeys*(state: AppState): seq[string] =
 
 func shotSpsWhy*(state: AppState; hasDestination: bool): string =
   ## Why the SPS export command cannot start, or "" when it can.
-  if state.spsJob != NoJob: "an SPS export is already running"
+  if state.spsJob != NoJob: SpsRunning
   elif not state.shotTableListed: EmptyShotTable
   elif not hasDestination: "no file name was given"
   else: ""

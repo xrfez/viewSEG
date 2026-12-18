@@ -593,8 +593,10 @@ proc shotLogTable() =
       spsDest: fx.dir / "points.sps")
     let running = options().rowOf("sps.run")
     doAssert not running["available"].getBool and
-      running{"whyNot"}.getStr == "an SPS export is already running",
+      running{"whyNot"}.getStr == SpsRunning,
       "The named options missed the running export"
+    doAssert st.shotLogWhy(slSpsRun) == SpsRunning,
+      "The window's Export tip and the sps.run row say different things"
     st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
       spsDest: fx.dir / "other.sps")
     doAssert running["whyNot"].getStr in st.log[st.log.len - 1].text,

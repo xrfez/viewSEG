@@ -331,7 +331,6 @@ const
   NoShotSort = "No column sort is set."
   NoSpsRows = "No shot of the shot table has a shot point, so there is nothing to write as SPS."
   SpsReading = "The log is still being read."
-  SpsRunning = "An SPS export is already running."
   ShotLayoutChange = "command \"" & $ckShotLayout & "\": slogLayout (columns, sort)."
 
 func shotLogWords*(option: ShotLogOption): OptionDoc {.inline.} =
@@ -363,7 +362,6 @@ func shotLogWhy*(st: AppState; option: ShotLogOption): string =
     elif table == nil or table.view.rows.len == 0: EmptyShotTable
     elif not table[].hasShotPoint: NoSpsRows
     else: ""
-  of slClearSort: clearShotSortWhy(st.shotLayout.sortColumns(st.shotGridKeys).len)
   of slLeftOut: shotLogWords(slLeftOut).explain
   else: ""
 
