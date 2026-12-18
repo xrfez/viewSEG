@@ -1539,8 +1539,8 @@ its first `HeadBytes` (64 KiB) only, on a job of its own on the lane of peeks
 (`ckSurveyUnits`, `surveyHeadWork`, `mkSurveyHead`, `jlPeeks`; a file on a drive that does
 not answer holds no open and no import, only the other peeks for up to `StallAfter`):
 `headUnitOf` reads SPS H20 and H201 (parseSEG's `gridUnit` of the header records
-alone), SEG P1's H2000, a CSV table's comment or bracketed column unit; the results are
-`AppState.heads`, by path, read once (one that failed is read again when asked again).
+alone) and SEG P1's H2000. The results are held in `AppState.heads` by path and read once
+(a failed read is retried when asked again).
 `surveyUnitsSaid` takes the first file's unit, words for each kind of file, and names
 the files that disagree. A seismic file's own unit is `headerUnitOf(Session.crs)`:
 `summary.coordinateUnits` made exact by the unit of length its CRS names

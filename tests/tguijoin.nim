@@ -50,6 +50,7 @@
 ## naming the replacement, the hover found no "replace the project's whole survey".
 ## With `inProject` removed from `sendsOverwrite`, "overwrite was sent with no project".
 ## Without the Add refusal, "Add accepted a CSV survey".
+## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
 ## With 60 header cards the longer reads said P1 for a file Import refused as unknown.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
@@ -88,6 +89,7 @@ from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
+from viewSEG/ui/imgui/shell {.all.} import joinFilters
 import viewSEG/view/theme
 import privatefiles
 import utils/[fixtures, records, waiting]
@@ -942,6 +944,12 @@ proc previewHeldChoices() =
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =
+  block addFilesFilter:
+    let extensions = ($joinFilters[0].pattern).split(';')
+    doAssert "txt" in extensions and "tsv" in extensions,
+      "Add files hid .txt or .tsv survey files"
+    doAssert "csv" notin extensions, "Add files offered CSV as a survey format"
+
   overwriteWhereItActs()
   importKinds()
   previewDrawn()
