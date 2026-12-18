@@ -23,9 +23,12 @@
 ## fullscreen. Fullscreen is granted by a window manager, and Xvfb has none: openbox is
 ## started on the test's display, and this part is skipped when it is not installed. There is
 ## one screen: the choice between screens is tested on made-up ones in `trelaunch`.
-## A plain start keeps the size and the place the window had at the stop, which the window manager
-## may have chosen: with the size or the place changed, "the saved size changed" or "the place kept
-## is not the window's".
+## Before starting openbox, a plain start requests the saved place. Then the test moves the window
+## to where openbox sometimes centres it. The place saved at stop must match that actual position.
+## Asking for (280, 50) instead of (100, 50) failed with "a plain start asked for some((280, 50))".
+## Suppressing the move failed with "the test window did not move". Saving the original coordinates
+## or changing the saved width failed with "the place kept is not the window's" or
+## "the saved size changed".
 ## With the new start given no fullscreen, "a fullscreen window was not passed on"; with it
 ## given fullscreen always, "an ordinary window was passed on as fullscreen"; with the start
 ## not asking SDL for fullscreen, "the start is not fullscreen"; with the program not passing
@@ -50,7 +53,7 @@
 ## New finished started the program again".
 ## Replying before the folder inspection says "The project open was stopped" for a missing folder.
 
-import std/[base64, json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
+import std/[assertions, base64, json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
 import viewSEG/core/[agentlevels, geometry, persist, screens, settings, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
@@ -64,6 +67,23 @@ const
   AsNewCopy = "VIEWSEG_TEST_AS_NEW_COPY" ## set: this binary is a new start, and only ends
   NewCopyCode = 7
   JobTime = 500                          ## ms for a job to hand its answer over once its work is seen done
+
+when defined(sdlStaticLinked):
+  {.passL: "-Wl,--wrap=SDL_SetWindowPosition".}
+
+  var
+    captureStartupPosition: bool
+    startupPosition: Option[(int, int)]
+
+  proc realSetWindowPosition(window: ptr SDL_Window; x, y: cint): bool {.
+    importc: "__real_SDL_SetWindowPosition", cdecl.}
+
+  proc recordWindowPosition(window: ptr SDL_Window; x, y: cint): bool {.
+    exportc: "__wrap_SDL_SetWindowPosition", cdecl.} =
+    if captureStartupPosition:
+      startupPosition = some((x.int, y.int))
+      captureStartupPosition = false
+    result = realSetWindowPosition(window, x, y)
 
 proc programEnv(root: string): StringTableRef =
   ## The program's environment: this one's, but for its folders, Wayland and the marker.
@@ -226,8 +246,95 @@ proc fullscreenProgram(root: string) =
   doAssert waitUntil((size = shotSize(socket); size == (1920, 1080)),
     initDuration(seconds = AnswerWithin)), "--fullscreen did not fill the screen: " & $size
 
-proc fullscreenAcross(root, dir: string) =
-  ## A fullscreen main window across a project change, and the new start's own window.
+proc windowStarts(root, dir: string) =
+  # A plain start and a fullscreen main window across a project change.
+  let config = dir / "config"
+  let saved = WindowPlacement(x: 100, y: 50, width: 1200, height: 800)
+  proc writeSettings(config: string) =
+    writeFile(config / SettingsFileName, settingsDocument(Settings(window: saved)))
+  proc options(runDir: string; hook: FrameHook; fullscreen = none((int, int))): RunOptions =
+    RunOptions(persist: true, relaunch: true, configDir: some(runDir / "config"),
+      logDir: some(runDir / "logs"), indexCacheDir: some(runDir / "cache"),
+      userThemeDir: some(runDir / "themes"), fullscreen: fullscreen, onFrame: hook,
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
+
+  proc argsAfterNew(full: bool): CommandLine =
+    ## What a new start is given after Project > New.
+    writeSettings(config)
+    let target = dir / ("Other" & $full)
+    var step = 0
+    var since: MonoTime
+    proc hook(f: FrameInfo) =
+      if f.index == 0: since = getMonoTime()
+      if step == 0 and f.core.project.dir.len > 0 and f.core.jobs.active.len == 0:
+        if full: doAssert SDL_SetWindowFullscreen(mainWindow(), true)
+        step = 1
+      elif step == 1 and isFullscreen() == full:
+        f.apply Command(kind: ckNewProject, projectPath: target)
+        step = 2
+      doAssert not overdue(f.index, 3000, since), "no new start was asked for"
+    let file = dir / ("args" & $full)
+    putEnv(AsNewCopy, file)
+    doAssert run(options(dir, hook)) == 0
+    delEnv(AsNewCopy)
+    doAssert waitUntil(fileExists(file)), "no new start"
+    parseCommandLine(readFile(file).splitLines)
+
+  proc start(runDir: string; fullscreen: Option[(int, int)]) =
+    # A start as the new start of a project change (some) or a plain one (none).
+    const desktopX = 360
+    const desktopY = 147
+    let configDir = runDir / "config"
+    writeSettings(configDir)
+    when defined(sdlStaticLinked):
+      startupPosition = none((int, int))
+      captureStartupPosition = fullscreen.isNone
+      defer: captureStartupPosition = false
+    var since: MonoTime
+    var checked = false
+    var seen = Rect()
+    proc hook(f: FrameInfo) =
+      if f.index == 0:
+        since = getMonoTime()
+        if fullscreen.isNone:
+          when defined(sdlStaticLinked):
+            captureStartupPosition = false
+            let asked = startupPosition
+          else:
+            # Without the linker wrapper, observe the first position on bare Xvfb.
+            let pos = f.mainWindowRect.pos
+            let asked = some((pos.x.int, pos.y.int))
+          doAssert asked == some((saved.x, saved.y)),
+            "a plain start asked for " & $asked & ", expected " & $(saved.x, saved.y)
+          f.moveMainWindow(desktopX, desktopY)
+      if f.index >= 30 and f.core.project.dir.len > 0:
+        let m = f.mainWindowRect
+        seen = m
+        if fullscreen.isSome:
+          doAssert isFullscreen() and m.size == f.screens[0].size,
+            "the start is not fullscreen: " & $m
+        else:
+          doAssert not isFullscreen() and m.size == vec2(1200, 800),
+            "a plain start is not at the saved size: " & $m
+        checked = true
+        f.stop()
+      doAssert not overdue(f.index, 3000, since), "the project did not open"
+    doAssert run(options(runDir, hook, fullscreen)) == 0
+    doAssert checked, "the run ended before the window was checked"
+    let kept = loadSettings(configDir / SettingsFileName).settings.window
+    if fullscreen.isSome:
+      doAssert kept == saved, "the saved size and place changed: " & $kept
+    else:
+      doAssert seen.pos == vec2(desktopX, desktopY), "the test window did not move: " & $seen
+      doAssert kept.width == saved.width and kept.height == saved.height and
+        not kept.maximized, "the saved size changed: " & $kept
+      doAssert vec2(float32(kept.x), float32(kept.y)) == seen.pos,
+        "the place kept is not the window's: " & $kept & " against " & $seen
+
+  let plain = root / "plain"
+  discard makeDefaultProject(plain / "config")
+  start(plain, none((int, int)))
+
   let openbox = findExe("openbox")
   if openbox.len == 0:
     echo "trelaunchrun: fullscreen skipped, no openbox to grant it"
@@ -245,72 +352,7 @@ proc fullscreenAcross(root, dir: string) =
     wm.close()
   doAssert waitUntil(fileExists(ready)), "openbox did not start"
 
-  let config = dir / "config"
   discard makeDefaultProject(config)
-  let saved = WindowPlacement(x: 100, y: 50, width: 1200, height: 800)
-  proc writeSettings() =
-    writeFile(config / SettingsFileName, settingsDocument(Settings(window: saved)))
-  proc options(hook: FrameHook; fullscreen = none((int, int))): RunOptions =
-    RunOptions(persist: true, relaunch: true, configDir: some(config),
-      logDir: some(dir / "logs"), indexCacheDir: some(dir / "cache"),
-      userThemeDir: some(dir / "themes"), fullscreen: fullscreen, onFrame: hook,
-      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
-
-  proc argsAfterNew(full: bool): CommandLine =
-    ## What a new start is given after Project > New.
-    writeSettings()
-    let target = dir / ("Other" & $full)
-    var step = 0
-    var since: MonoTime
-    proc hook(f: FrameInfo) =
-      if f.index == 0: since = getMonoTime()
-      if step == 0 and f.core.project.dir.len > 0 and f.core.jobs.active.len == 0:
-        if full: doAssert SDL_SetWindowFullscreen(mainWindow(), true)
-        step = 1
-      elif step == 1 and isFullscreen() == full:
-        f.apply Command(kind: ckNewProject, projectPath: target)
-        step = 2
-      doAssert not overdue(f.index, 3000, since), "no new start was asked for"
-    let file = dir / ("args" & $full)
-    putEnv(AsNewCopy, file)
-    doAssert run(options(hook)) == 0
-    delEnv(AsNewCopy)
-    doAssert waitUntil(fileExists(file)), "no new start"
-    parseCommandLine(readFile(file).splitLines)
-
-  proc start(fullscreen: Option[(int, int)]) =
-    ## A start as the new start of a project change (some) or a plain one (none).
-    writeSettings()
-    var since: MonoTime
-    var checked = false
-    var seen = Rect()
-    proc hook(f: FrameInfo) =
-      if f.index == 0: since = getMonoTime()
-      if f.index >= 30 and f.core.project.dir.len > 0:
-        let m = f.mainWindowRect
-        seen = m
-        if fullscreen.isSome:
-          doAssert isFullscreen() and m.size == f.screens[0].size,
-            "the start is not fullscreen: " & $m
-        else:
-          doAssert not isFullscreen() and m.size == vec2(1200, 800),
-            "a plain start is not at the saved size: " & $m
-        checked = true
-        f.stop()
-      doAssert not overdue(f.index, 3000, since), "the project did not open"
-    doAssert run(options(hook, fullscreen)) == 0
-    doAssert checked, "the run ended before the window was checked"
-    let kept = loadSettings(config / SettingsFileName).settings.window
-    if fullscreen.isSome:
-      doAssert kept == saved, "the saved size and place changed: " & $kept
-    else:
-      # The program asks for the saved place, but the window manager puts the window where
-      # it likes (openbox centres it in some runs): what is kept is the place it had.
-      doAssert kept.width == saved.width and kept.height == saved.height and
-        not kept.maximized, "the saved size changed: " & $kept
-      doAssert vec2(float32(kept.x), float32(kept.y)) == seen.pos,
-        "the place kept is not the window's: " & $kept & " against " & $seen
-
   let was = argsAfterNew(full = true)
   doAssert was.action == caRun and was.fullscreen == some((0, 0)),
     "a fullscreen window was not passed on: " & $was
@@ -318,9 +360,8 @@ proc fullscreenAcross(root, dir: string) =
   doAssert ordinary.action == caRun and ordinary.fullscreen.isNone,
     "an ordinary window was passed on as fullscreen: " & $ordinary
 
-  start(was.fullscreen)
-  start(some((-5000, 0))) # a screen that is gone
-  start(none((int, int)))
+  start(dir, was.fullscreen)
+  start(dir, some((-5000, 0))) # a screen that is gone
   fullscreenProgram(root)
 
 proc main*() =
@@ -432,7 +473,7 @@ proc main*() =
     let text = readFile(output)
     doAssert "already running" notin text, text
     checkSaved()
-    fullscreenAcross(root, canonical(root) / "full")
+    windowStarts(root, canonical(root) / "full")
   finally:
     for pid in pidsOf(root): discard posix.kill(Pid(pid), SIGKILL)
     removeDir(root)
