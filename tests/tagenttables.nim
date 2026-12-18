@@ -178,7 +178,7 @@ import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
 from viewSEG/core/vibprofile import VibQcProfile
-from viewSEG/core/vibqcdocs import CancelListingWhy, NoRows, NoRunGoing, UserChoiceWhy
+from viewSEG/core/vibqcdocs import NoRows, NoRunGoing, UserChoiceWhy
 from viewSEG/core/reportdocs import RunGoingWhy
 from viewSEG/core/filelist import MaxTreeFiles
 from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListing
@@ -1175,8 +1175,8 @@ proc main*() =
         row("subfolders")["value"].getStr == "on", "the folder is not the run's: " & $rowsOf(bare)
       for id in ["run", "folder", "subfolders"]:
         doAssert why(id) == RunGoingWhy, $row(id)
-      doAssert why("cancel") == CancelListingWhy, "Cancel while listing: " & $row("cancel")
-      doAssert "vibratorQc.listJob" in row("cancel")["change"].getStr, $row("cancel")
+      doAssert "no Cancel" in why("cancel") and "cancel job" in why("cancel") and
+        "vibratorQc.listJob" in why("cancel"), "Cancel while listing: " & $row("cancel")
       doAssert st.settle(st.folderRun(frVibrator).stage == rsDone), $st.folderRun(frVibrator)
       for id in ["copy", "export", "run", "folder"]:
         doAssert row(id)["available"].getBool, $row(id)
@@ -1194,8 +1194,8 @@ proc main*() =
       doAssert listing["state"].getStr == "listing", $listing
       let id = listing["listJob"].getInt
       doAssert id == started.body["job"].getInt and id > 0, $listing
-      doAssert "vibratorQc.listJob" in row("cancel")["change"].getStr,
-        "Cancel does not name vibratorQc.listJob"
+      doAssert "no Cancel" in why("cancel") and "cancel job" in why("cancel") and
+        "vibratorQc.listJob" in why("cancel"), "Cancel while listing: " & $row("cancel")
       let stopped = st.runCommand(bare, $(%*{"kind": "cancel job", "job": id}), applied)
       doAssert applied and not stopped.isError, stopped
       doAssert st.settle(st.folderRun(frVibrator).stage == rsCancelled)

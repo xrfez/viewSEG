@@ -212,7 +212,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `correlationOptions` | no | Each Correlation window's controls and their current values, only when named. |  |
 | `fkOptions` | no | Each F-K window's controls and their current values, only when named. |  |
 | `vibratorOptions` | no | Each Vibrator analysis window's controls and their current values, only when named. |  |
-| `vibratorQcOptions` | no | The Vibrator QC window's controls and their current values, only when named. |  |
+| `vibratorQcOptions` | no | The going or last Vibrator QC run and availability of the agent command, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -807,9 +807,10 @@ so. A state request for all parts gives `total`, `files` and `revision` with no 
 An agent at **change** runs a folder report with the same job the window's Run button
 starts: `run missing traces` and `run trace quality` run the folder, subfolders and untold
 choice the window keeps (set them first with `report options`), and `run vibrator qc` lists
-`vibFolder` (its subfolders with `vibSubfolders`) and judges every signature file in it with
-the project's vibrator QC configuration. The answer names the `job`; the window then shows the
-listing followed by judging. The Vibrator QC window follows its run until the user picks a
+`vibFolder` (its subfolders with `vibSubfolders`) and judges every listed signature file there
+with the project's vibrator QC configuration; recursive listings stop at 20,000 files. The
+answer names the `job`; the window then shows the listing followed by judging. The Vibrator QC
+window follows its run until the user picks a
 folder or files there: the pick is kept. The user can replace the folder or files during
 listing, which asks the old listing to stop. During judging, the window shows Cancel and keeps
 tick edits for the next Run. The report refuses a second run while it lists or judges.
