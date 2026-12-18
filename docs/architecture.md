@@ -287,6 +287,8 @@ project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
 It runs the map's record checks using units from `geometry`, holds the survey inputs
 until the worker returns, and handles geometry replies separately from pick results.
+It plans the map's spreads and reads the folder's shots too, and `followMapWork` runs the
+follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
 `core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them

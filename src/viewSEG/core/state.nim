@@ -125,7 +125,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       shotfollowtarget, shotlayout, shotlog, shotsort,
   shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
-  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
+  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveyjobs,
       threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
@@ -364,9 +364,9 @@ export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitin
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog, flowGeometry.GatherRunning,
   flowGeometry.GatherNoSensor, flowGeometry.GatherSurveyLoading,
   flowGeometry.GatherSurveyUpdating, flowGeometry.GatherNoFiles
-from flows/mapqc import endBreaksWork, endMapWork, followBreakFilters, followFirstBreaks,
-  followRecordQc, keepBreaks, storeQcLimits, storeVibProfile, storeVibWeights, takeFirstBreaks,
-  takeRecordQc, withoutSignatureFilters
+from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
+  storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
+  withoutSignatureFilters
 export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits, mapqc.MaxOwnHeaderBytes
 
 import std/importutils
@@ -4738,177 +4738,8 @@ proc projectFolder(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
-# ------------------------------------------------------- the map's work --
-# What the map shows besides the survey's layers, each made on a job that
-# follows what it depends on (`followMapWork`, after every command and
-# drained inbox): the relation records the planned spreads need.
-
-const ReceiversDerived = "The receivers' planned shots are made from the X records (no O " &
-  "records are loaded)."
-
-proc followSpreads(state: var AppState) =
-  ## Makes the relation records the map needs on a job when what they are
-  ## made from changed (the survey files, the template); the records made
-  ## before stay until the new ones come, and go when none are needed. A receiver
-  ## gather's O records made from the X records are the survey's one derivation
-  ## (`derivedFor`), which the Records window reads too: started here, not made again.
-  let want = state.wantedSpreads
-  template sp: untyped = state.spreads
-  if snReceivers in want.needs:
-    var ready = true
-    discard state.derivedFor(state.surveyXSource, ready)
-  if want == sp.inputs: return
-  if sp.job != NoJob:
-    discard state.jobs.cancel(sp.job)
-    sp.replaced.add sp.job
-  sp.job = NoJob
-  sp.inputs = want
-  let made = want.needs - {snReceivers}
-  if made == {}:
-    let words = if snReceivers in want.needs: @[ReceiversDerived] else: @[]
-    if not sp.relations.isNil or sp.words != words or sp.differing.len > 0:
-      sp.relations = nil
-      sp.words = words
-      sp.differing.setLen 0
-      sp.compared = 0
-      inc sp.revision
-  else:
-    var paths: seq[string] = @[]
-    var specs: seq[SurveyFileSpec] = @[]
-    var places: seq[FilePlace] = @[]
-    for f in want.files:
-      paths.add f.path
-      places.add state.placeOfSurvey(f.path)
-      specs.add initSurveyFileSpec(f.path, fkUnknown, source = places[^1].source)
-    sp.job = state.jobs.submit(JobSpec(title: "Plan the spreads for the map",
-      lane: jlBackground, auto: true, reads: paths), spreadWork(initSurveyRequest(specs), places,
-      want.spec, made, state.inbox.poster))
-
-proc takeSpreads(state: var AppState; m: sink Msg) =
-  ## The relation records the job asked for last made.
-  if m.job == state.spreads.job:
-    state.spreads.relations = move m.spreads
-    state.spreads.words = move m.spreadWords
-    if snReceivers in state.spreads.inputs.needs: state.spreads.words.insert(ReceiversDerived, 0)
-    state.spreads.differing = move m.differing
-    state.spreads.compared = m.compared
-    inc state.spreads.revision
-
-proc queueShots(state: var AppState) =
-  ## The listed files whose shots are to be read: seismic, steady, not read
-  ## as they are now and not waiting already (later, for one a try given up
-  ## on still hangs); and those no longer listed forgotten. Once per change
-  ## of the list's entries.
-  template x: untyped = state.shots
-  if x.listedRev == state.files.entriesRev: return
-  x.listedRev = state.files.entriesRev
-  var listed: HashSet[string]
-  for i in 0 ..< state.files.entries.len:
-    template e: untyped = state.files.entries[i]
-    # (a signature file is decoded in memory: it has no shots)
-    if e.kind.isSeismic and e.kind notin SignatureFileKinds:
-      listed.incl e.path
-      if e.status == fsSteady and e.path notin x.queued:
-        let now = e.path in x.files and x.files[e.path].size == e.size and
-          x.files[e.path].modified == e.modified
-        if not now:
-          if state.stillHangs(e.path): x.later.add (e.path, fs.now() + RetryAfter)
-          else: x.pending.add e.path
-          x.queued.incl e.path
-  var gone: seq[string]
-  for path in x.files.keys:
-    if path notin listed: gone.add path
-  x.forget(state.survey.layers, gone)
-  if x.started == MonoTime() and x.pending.len > 0: x.started = fs.now()
-
-proc followShots(state: var AppState) =
-  ## Reads the listed files' shots on background jobs, a batch at a time,
-  ## while the map can use them (`wantsShots`); a new listing starts again;
-  ## a job that does not answer is given up, the file it was on tried again
-  ## later and the rest read by the next job.
-  template x: untyped = state.shots
-  if x.gen != state.files.gen: # another listing
-    if x.job != NoJob:
-      discard state.jobs.cancel(x.job)
-      x.replaced.add x.job
-      x.givenUp.add x.job
-    x = ShotIndex(gen: state.files.gen, replaced: move x.replaced, stuck: move x.stuck,
-      givenUp: move x.givenUp, revision: x.revision + 1, listedRev: -1,
-      surveyRev: state.survey.layers.revision)
-  if x.surveyRev != state.survey.layers.revision: x.match(state.survey.layers)
-  if not state.survey.wantsShots: return
-  state.queueShots()
-  let now = fs.now()
-  var i = 0
-  while i < x.later.len:
-    if now >= x.later[i].at:
-      let path = x.later[i].path
-      if not state.stillHangs(path): # (else once that try is back)
-        x.stuck.keepItIf(it.path != path)
-        x.pending.add path
-        x.later.delete(i)
-        continue
-    inc i
-  if x.job != NoJob:
-    let info = state.jobs.info(x.job)
-    if info.isSome and info.get.state == jsRunning and
-        info.get.notAnsweringFor(now) >= StallAfter:
-      # The file it is on does not answer: tried again later, the rest now.
-      discard state.jobs.cancel(x.job)
-      x.replaced.add x.job
-      x.givenUp.add x.job
-      if x.jobPaths.len > 0:
-        x.stuck.add (x.jobPaths[0], x.job)
-        x.later.add (x.jobPaths[0], now + RetryAfter)
-        x.pending.insert(x.jobPaths[1 .. ^1], 0)
-      x.job = NoJob
-      x.jobPaths.setLen 0
-  # A job given up holds a thread while its drive does not answer: no more
-  # than `MaxHanging` of them; the next starts when one comes back.
-  if x.givenUp.len > 0: x.givenUp.keepItIf(state.jobs.workingOn(it))
-  let waiting = x.job == NoJob and x.pending.len > 0 and x.givenUp.len >= MaxHanging
-  if waiting != x.waiting:
-    x.waiting = waiting
-    inc x.revision
-  if x.job == NoJob and x.pending.len > 0 and not waiting:
-    let n = min(ShotBatch, x.pending.len)
-    x.jobPaths = x.pending[0 ..< n]
-    x.pending.delete(0 ..< n)
-    var choices: seq[OpenChoice]
-    for p in x.jobPaths: choices.add state.openChoices.getOrDefault(p)
-    x.job = state.jobs.submit(JobSpec(title: "Find the shots in the folder's files",
-      lane: jlBackground, auto: true, reads: x.jobPaths), shotsWork(x.gen, x.jobPaths,
-      state.indexCache,
-      state.inbox.poster, choices))
-
-proc takeShots(state: var AppState; m: sink Msg) =
-  ## A listed file's shots, read by a job of this listing.
-  template x: untyped = state.shots
-  if m.shotsGen == x.gen:
-    let path = m.shots.path
-    x.queued.excl path
-    x.take(state.survey.layers, move m.shots)
-    if x.pending.len == 0 and x.jobPaths.len == 0 and x.later.len == 0:
-      x.finished = fs.now()
-      let n = x.unplacedShots
-      if n > 0 and n != x.unplacedSaid:
-        state.log.add(sevInfo, "map", $n & (if n == 1: " shot has" else: " shots have") &
-          " no source line and point and " & (if n == 1: "is" else: "are") &
-          " not on the map.")
-      x.unplacedSaid = n
-
 proc breakKeyFor(state: AppState; i, gather: int): BreakKey {.inline.} =
   mapqc.breakKeyFor(state, i, gather)
-
-proc followMapWork(state: var AppState) =
-  ## After every command and drained inbox: the map's jobs follow what they
-  ## depend on.
-  state.followSpreads()
-  state.followShots()
-  state.followRecordQc()
-  state.followFirstBreaks()
-  state.followBreakFilters()
-  state.followUnits()
 
 proc showHeldBack(state: var AppState; path: string) =
   ## Panels that could not show `path` while a job had it to itself (the close
