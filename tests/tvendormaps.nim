@@ -35,6 +35,8 @@
 ## gathers, which cannot use that command.
 ## Comparing only map names, paths and target summaries missed a field offset
 ## edited in place while a SEG-Y file was open.
+## Said after a changed load, the summary came again on the next quiet reload (the reminder
+## inside the signature).
 ## Suppressing a repeated message signature hid a second edit on a quiet reload.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
@@ -192,10 +194,12 @@ proc main*() =
         "a second field offset edit on a quiet reload lost the layout reminder"
 
       let beforeUnchanged = st.lines.len
-      st.reload()
+      st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 4)
       doAssert not st.lines[beforeUnchanged .. ^1].anyIt(Reminder in it),
         "reloading an unchanged map said the layout reminder"
+      doAssert not st.lines[beforeUnchanged .. ^1].anyIt("vendor header map" in it),
+        "a quiet reload with the same maps said the summary again after a changed load"
 
       removeFile(mapFile)
       let beforeRemoval = st.lines.len

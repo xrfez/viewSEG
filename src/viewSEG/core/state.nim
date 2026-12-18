@@ -4269,18 +4269,23 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")
+  var reminder = ""
   if remindLayout:
     var ending = "."
     if state.sessions.allIt(not it.gathered):
       ending = " until they are reopened (File > Reopen with options...)."
     elif state.sessions.anyIt(not it.gathered):
       ending = "; a file opened from disk can be reopened (File > Reopen with options...)."
-    said.add (sevInfo, "The open files keep the layout they were opened with" & ending, "")
+    reminder = "The open files keep the layout they were opened with" & ending
+    said.add (sevInfo, reminder, "")
   for p in load.problems: said.add (sevWarning, p.problemLine, p.file)
   for line in load.shadowed: said.add (sevInfo, "The vendor header map " & line & ".", "")
   if state.missingMap: said.add (sevWarning, state.missingWords, "")
   var signature = ""
-  for (_, text, _) in said: signature.add text & "\n"
+  # (the reminder follows the change, not the load: left out, the next quiet reload of the
+  # same maps is quiet)
+  for (_, text, _) in said:
+    if text != reminder: signature.add text & "\n"
   if remindLayout or state.vendor.loud or signature != state.vendor.lastSaid:
     for (severity, text, file) in said:
       # (no map anywhere is said once, however many loads find none)
