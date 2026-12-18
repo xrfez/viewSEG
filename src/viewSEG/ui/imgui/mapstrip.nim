@@ -2,6 +2,7 @@
 
 import std/[math, options, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/app/mapcounts
 import ../../core/[geometry, mapdocs, noisearea, optiondocs, qclimits, state]
 import ../../view/[maplayers, theme]
@@ -613,9 +614,13 @@ proc drawStrip*(p: var MapStripUi; st: AppState; layers: openArray[MapLayerView]
         (if disabled: NotConvertible else: mapWords(o).explain))
       if disabled and igIsItemHovered(
           ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+        igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
         igTextUnformatted(lengthTip.cstring, nil)
+        igPopTextWrapPos()
         igEndTooltip()
       elif igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+        igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
         igTextUnformatted(lengthTip.cstring, nil)
+        igPopTextWrapPos()
         igEndTooltip()
     igEndPopup()

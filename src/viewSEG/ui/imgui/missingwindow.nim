@@ -16,6 +16,7 @@
 import std/[algorithm, options, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, missingreport,
   qualityjobs, reportdocs, reportrun, state]
 import ../../core/app/jobcountexport
@@ -152,7 +153,7 @@ proc tip(text: string) =
   if text.len == 0: return
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

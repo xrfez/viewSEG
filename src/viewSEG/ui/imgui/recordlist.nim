@@ -21,6 +21,7 @@
 
 import std/[algorithm, options]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/state
 import ../../view/theme
 import chrome, focus, listkeys, style, tablesort
@@ -66,7 +67,7 @@ proc cell(text: string; right = true) =
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

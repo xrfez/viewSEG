@@ -804,7 +804,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
   if hit.traces.len > 0:
     let tip = markTip(hit, tp.editMarks)
     if tip.len > 0:
-      igSetTooltip("%s", tip.cstring)
+      setWrappedTooltip(tip.cstring)
       marks.mark("plot.header.edit tip " & tip.replace("\n", " | "))
   ImDrawList_PopClipRect(dl)
 proc drawCursorLine(tp: var TracePanelUi; at, pos, size: ImVec2_c; m: Turn; tMs, dtMs: float64;

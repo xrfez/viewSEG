@@ -27,7 +27,7 @@ proc chip(label, text: string; ink: Rgba; markName: string; marks: var Marks) =
 proc tip(text: string; marks: var Marks) =
   ## The last item's tooltip, wrapped; marked "compare.tip:<text>" while open.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     marks.markRect("compare.tip:" & text, igGetItemRectMin(), igGetItemRectMax())

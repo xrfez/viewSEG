@@ -31,7 +31,7 @@ proc tip*(text: string) =
   ## Shows `text`, wrapped, when the preceding item is hovered, including when it is disabled.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * TipWidth)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

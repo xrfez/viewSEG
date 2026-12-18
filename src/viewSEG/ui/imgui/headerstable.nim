@@ -47,7 +47,7 @@ func cellText(x: float64): string =
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
@@ -105,7 +105,7 @@ proc drawChooser(ui: var TableUi; st: AppState; answer: TableAnswer; standard: S
             elif not on: fields.delete(fields.find(c.name))
           marks.mark("table.field " & c.name)
           if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-            igSetTooltip("%s", c.name.cstring)
+            setWrappedTooltip(c.name.cstring)
     igEndChild()
     if changed: st.setFields(fields, commands)
     igEndPopup()
@@ -285,12 +285,12 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       if extra > 0 and c == 1:
         marks.mark("table.header source file")
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-          igSetTooltip("%s", "The seismic file the trace was read from".cstring)
+          setWrappedTooltip("The seismic file the trace was read from".cstring)
       elif c > extra:
         let field = ui.view.fields[c - 1 - extra]
         marks.mark("table.header " & field)
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-          igSetTooltip("%s", (field & "\nClick to sort by it").cstring)
+          setWrappedTooltip((field & "\nClick to sort by it").cstring)
   igPopItemFlag()
   let specs = igTableGetSortSpecs()
   if specs != nil and specs.SpecsCount > 0 and specs.SpecsDirty:
@@ -362,14 +362,14 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
         if shiftMs != 0.0:
           if words.len > 0: words.add "\n"
           words.add shiftWords(shiftMs)
-        igSetTooltip("%s", words.cstring)
+        setWrappedTooltip(words.cstring)
         if hasF and row < 400: marks.mark("table.filter tip " & filterWords(filt))
         if shiftMs != 0.0 and row < 400: marks.mark("table.shift tip " & shiftWords(shiftMs))
       if extra > 0 and igTableNextColumn():
         let source = if trace >= 0: ses.gatherSource(trace) else: ""
         igTextUnformatted(source.extractFilename.cstring, nil)
         if source.len > 0 and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-          igSetTooltip("%s", source.cstring)
+          setWrappedTooltip(source.cstring)
         if row < 400: marks.mark("table.source " & $row)
       if hasF and row < 400: marks.mark("table.filter " & $row)
       if shiftMs != 0.0 and row < 400: marks.mark("table.shift " & $row)

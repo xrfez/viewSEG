@@ -221,7 +221,7 @@ proc main*() =
     doAssert "tip(seismicWords(soHideKilled).explain)" in gear
     doAssert "tip(filterAuxTip(hasAux))" in filters
     doAssert "tip(seismicWords(soGainChoose).explain)" in gain
-    doAssert "igSetTooltip(\"%s\", seismicWords(soShowWeak).explain.cstring)" in breaks
+    doAssert "setWrappedTooltip(seismicWords(soShowWeak).explain.cstring)" in breaks
     let filterDraws = filters.split("\nproc drawOwnFilter*", maxsplit = 1)
     doAssert filterDraws.len == 2, "expected panel and own filter draw routines"
     for i, name in ["panel filter", "own filter"]:

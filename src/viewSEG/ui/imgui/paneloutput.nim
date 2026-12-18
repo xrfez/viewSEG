@@ -5,6 +5,7 @@
 
 import std/strutils
 import imguin/cimgui
+from explainmenu import TipWidth
 from ../../core/seismicdocs import auxHint
 
 export auxHint
@@ -35,6 +36,7 @@ proc tip*(text: string; dim = Rgba()) =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
   ## `dim` when that colour is set.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     var rest = text
     while rest.len > 0:
       let nl = rest.find('\n')
@@ -44,11 +46,14 @@ proc tip*(text: string; dim = Rgba()) =
       if shade: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(dim))
       igTextUnformatted(row.cstring, nil)
       if shade: igPopStyleColor(1)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc tipAlways*(text: string) =
   ## A tooltip that shows on a disabled item too.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()

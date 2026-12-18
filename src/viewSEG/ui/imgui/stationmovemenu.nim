@@ -9,6 +9,7 @@
 import std/[math, options, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
+from explainmenu import TipWidth
 import parseSEG
 import ../../core/[join, state, stationmoves]
 import marks, menurows, placement
@@ -37,7 +38,7 @@ proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   ## is marked while the tooltip is open, with the tip's text after ":".
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     if not marks.isNil and markName.len > 0: marks[].mark(markName & ":" & text)

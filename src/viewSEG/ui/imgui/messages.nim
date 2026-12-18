@@ -29,6 +29,7 @@
 
 import std/[os, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[agentask, crashlogs, geometry, log, settings]
 import ../../view/[agentwords, theme]
 import focus, icons, marks, menus, style
@@ -115,7 +116,7 @@ proc details(e: LogEntry; jumps: bool) =
   ## The tooltip of a line: the whole message, wrapped, with its time and
   ## where it points.
   if igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 40)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(e.text.cstring, nil)
     var facts = e.stamp & "   " & $e.severity
     if e.source.len > 0: facts.add "   " & e.source
@@ -154,7 +155,9 @@ proc toggle(label, mark, help: string; on: bool; t: Theme; marks: var Marks): bo
   igPopStyleColor(if on: 2 else: 1)
   marks.mark(mark)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(help.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc strip(view: var LogView; log: MessageLog; t: Theme; marks: var Marks;
@@ -184,21 +187,27 @@ proc strip(view: var LogView; log: MessageLog; t: Theme; marks: var Marks;
     igSetClipboardText(text.cstring)
   marks.mark("messages.copy")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("Copy the lines shown to the clipboard", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, 4)
   if igSmallButton((IconClearAll & " Clear").cstring):
     view.cleared = log.nextSerial
   marks.mark("messages.clear")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("Empty this window (the session's log file keeps everything)", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, 4)
   if igSmallButton((IconExport & " " & menuLabel(maExportLog)).cstring):
     res.exportLog = true
   marks.mark("messages.export")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("Write every message of this session to a text file of your choice", nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc banner(ask: OpenAsk; total: int; t: Theme; marks: var Marks; res: var LogOutput) =
@@ -223,7 +232,7 @@ proc banner(ask: OpenAsk; total: int; t: Theme; marks: var Marks; res: var LogOu
     (res.askId, res.askChoice) = (ask.id, aaRun)
   marks.mark("messages.ask run")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(AskRunTip.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

@@ -31,6 +31,7 @@
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[filesdocs, geometry, recordingkind, state, traceorder]
 import ../../view/[editwait, filetable, recordingwords, theme]
 import chrome, focus, icons, listkeys, menus, style, surveycrsline, tablesort
@@ -75,7 +76,7 @@ proc tip(text: string; dim = Rgba()): bool {.discardable.} =
   ## `dim` when that colour is set (the same words and dim style as the toolbar).
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     var rest = text
     while rest.len > 0:
       let nl = rest.find('\n')
@@ -323,7 +324,9 @@ proc tipDisabled(text: string) =
   ## A tooltip on the last item, which shows on a disabled item too.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc treatMenuItem(e: FileEntry; o: FilesOption; commands: var seq[Command]; marks: var Marks) =
@@ -745,7 +748,9 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
             marks.mark("files.cell " & $c & " " & e.name)
           if cell.tip.len > 0 and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
               igBeginItemTooltip():
+            igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
             igTextUnformatted(cell.tip.cstring, nil)
+            igPopTextWrapPos()
             igEndTooltip()
   ImGuiListClipper_End(clipper)
   ImGuiListClipper_destroy(clipper)

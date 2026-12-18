@@ -8,6 +8,7 @@
 
 import std/[strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[geometry, optiondocs, shotlog, state]
 import ../../core/app/shotimport
 import ../../view/[shotlogwords, theme]
@@ -50,7 +51,7 @@ proc bufText(buf: openArray[char]): string =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 32)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

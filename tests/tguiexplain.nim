@@ -43,7 +43,9 @@ import imguin/cimgui
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs]
 import viewSEG/remote/tools
-import viewSEG/ui/imgui/[app, plotoutput, plotwindows]
+import viewSEG/ui/imgui/[app, plotwindows]
+from viewSEG/ui/imgui/plotoutput import NoteWrapEm
+from viewSEG/ui/imgui/explainmenu import TipWidth
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
 import viewSEG/view/maplayers
 import utils/[fixtures, sigfiles, waiting]
@@ -86,9 +88,8 @@ var cutFrames = 0 # consecutive frames the drawn tooltip had fewer glyphs than t
 proc drawsTooltip(text: string): bool =
   # The tooltip's text is one draw command of the content clip. Compare that command's
   # glyphs with the whole text, laid out here as one text with no clip: a tip() tooltip wraps
-  # at TipWrapEm, one drawn a line at a time (chrome's) does not wrap. A tooltip with fewer
-  # glyphs than the text is cut. A tooltip drawn a line at a time puts the item spacing between
-  # its lines, so a glyph may sit lower by that spacing for each line before it.
+  # at TipWidth. Check both layouts. A tooltip with fewer glyphs than the text is cut.
+  # A tooltip drawn a line at a time adds item spacing between its lines.
   # The binding declares ImDrawIdx as cushort. The C build uses unsigned int.
   {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   for i in 0..3:
@@ -102,7 +103,7 @@ proc drawsTooltip(text: string): bool =
     let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
     let clip = window.InnerClipRect
     let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
-    for wrap in [TipWrapEm * fontSize, 0'f32]:
+    for wrap in [TipWidth * fontSize, 0'f32]:
       let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
       defer: ImDrawList_destroy(expected)
       expected.ImDrawList_ResetForNewFrame()

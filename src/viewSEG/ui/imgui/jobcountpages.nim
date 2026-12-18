@@ -4,6 +4,7 @@
 
 import std/options
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/state
 import ../../core/records/jobcountread
 import ../../view/jobcountwords
@@ -30,7 +31,7 @@ const
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

@@ -15,6 +15,7 @@ from std/unicode import cmpRunesIgnoreCase
 from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
 import sdl3_nim
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
   namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing,
   settings, state, vendormaps, windowbook]
@@ -766,7 +767,7 @@ proc rightText(text: string) =
 proc hoverFull(text: string) =
   if text.len == 0: return
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 36)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

@@ -19,6 +19,7 @@
 ## this station" sends. Its rows follow the stored order and are not sorted.
 
 import imguin/cimgui
+from explainmenu import TipWidth
 import std/options
 import ../../core/[state, stationmoves, tracerules, windowbook]
 import ../../core/app/listsync
@@ -42,7 +43,7 @@ const TickColumns = 1 ## columns before the rule columns: the tick
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

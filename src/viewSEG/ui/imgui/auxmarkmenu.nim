@@ -6,6 +6,7 @@
 import std/[math, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[edits, state]
 import ../../view/[displayheader, editwait]
 from ../../core/seismicdocs import AuxMarkHint, anyMarked
@@ -51,7 +52,9 @@ func forceWords*(f: InForce; projectMarks: bool): string =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc fill(buf: var array[32, char]; text: string) =

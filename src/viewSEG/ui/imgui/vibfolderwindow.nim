@@ -17,6 +17,7 @@
 
 import std/[os, strutils, tables]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[filesystem, jobs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibqcdocs]
 import ../../view/vibfolderwords
@@ -391,7 +392,7 @@ proc tip(text: string; allowDisabled = false; marks: ptr Marks = nil; markName =
   var flags = ImGui_HoveredFlags_ForTooltip.cint
   if allowDisabled: flags = flags or ImGui_HoveredFlags_AllowWhenDisabled.cint
   if igIsItemHovered(flags) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     if marks != nil and markName.len > 0: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()

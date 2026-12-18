@@ -39,6 +39,7 @@
 
 import std/[options, os, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, state]
 import ../../view/theme
@@ -128,7 +129,7 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     if marks != nil and markName.len > 0: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()

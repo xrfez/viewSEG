@@ -12,6 +12,7 @@
 
 import std/[hashes, monotimes, os, strutils, tables, times]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[mapdocs, mapview, spatial, state, underlaystate, underlayplace, underlayrows, underlays]
 import ../../core/underlaytracker except CommandKind
 import ../../gpu/mapunderlay
@@ -192,7 +193,7 @@ func isGeoTiffName*(path: string): bool =
 proc tipOf(text: string) =
   if text.len > 0 and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(Wrap * igGetFontSize())
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

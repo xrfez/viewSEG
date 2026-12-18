@@ -8,6 +8,7 @@
 
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
+from explainmenu import setWrappedTooltip
 import ../../core/seismicdocs
 import ../../core/[breakmodel, firstbreaks, geometry, join, orientation, panels]
 import ../../view/[areabands, breakbars, plotink, theme]
@@ -123,7 +124,7 @@ proc drawLookChoice(d: var DisplaySettings; ink: PlotInk; marks: var Marks): boo
   if igCheckbox(seismicWords(soShowWeak).label.cstring, addr d.breakShowWeak): result = true
   marks.mark("plot.first break show weak")
   if igIsItemHovered(0):
-    igSetTooltip("%s", seismicWords(soShowWeak).explain.cstring)
+    setWrappedTooltip(seismicWords(soShowWeak).explain.cstring)
   var c = colourChoice("##breakPickColour", seismicWords(soPickColour).label, d.breakPickColour,
       ink.breakPick,
     marks, "plot.first break pick colour")
@@ -164,7 +165,7 @@ proc drawPickChoice(b: FirstBreaks; d: var DisplaySettings; t: Theme; marks: var
       result = true
     marks.mark("plot.first break pick on " & (if basis == pbSmoothed: "smoothed" else: "recorded"))
     if igIsItemHovered(0):
-      igSetTooltip("%s", breakBasisTip().cstring)
+      setWrappedTooltip(breakBasisTip().cstring)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   igTextWrapped("Smoothed: the picker reads a zero-phase high-cut copy of each trace, so a " &
     "break that builds slowly is found nearer its start. The samples shown are not changed.")
@@ -298,19 +299,19 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     marks.markRect(KeyToggleMarks[i], ImVec2_c(x: x, y: top.y),
       ImVec2_c(x: x + partW[i], y: top.y + height))
     if igIsItemHovered(0) and not igIsPopupOpen_Str(BreakPopup, 0):
-      igSetTooltip("%s", breakKeyTip(shown[i], i == 0, what).cstring)
+      setWrappedTooltip(breakKeyTip(shown[i], i == 0, what).cstring)
     x += partW[i]
   igSetCursorScreenPos(ImVec2_c(x: x, y: top.y))
   if igInvisibleButton("##breakKey", ImVec2_c(x: width - (x - top.x), y: height), 0):
     igOpenPopup_Str(BreakPopup, 0)
   if what.len > 0 and igIsItemHovered(0) and not igIsPopupOpen_Str(BreakPopup, 0):
-    igSetTooltip("%s", what.cstring)
+    setWrappedTooltip(what.cstring)
   igSetCursorScreenPos(ImVec2_c(x: top.x + width, y: top.y))
   if igInvisibleButton("##breakKeySettings", ImVec2_c(x: wheelW, y: height), 0):
     igOpenPopup_Str(BreakPopup, 0)
   let wheelHovered = igIsItemHovered(0)
   if wheelHovered and not igIsPopupOpen_Str(BreakPopup, 0):
-    igSetTooltip("%s", seismicWords(soBreakGear).explain.cstring)
+    setWrappedTooltip(seismicWords(soBreakGear).explain.cstring)
   marks.markRect(KeyWheelMark, ImVec2_c(x: top.x + width, y: top.y),
     ImVec2_c(x: top.x + width + wheelW, y: top.y + height))
   var m = d.breakModel

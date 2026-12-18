@@ -11,6 +11,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/seismicdocs
 import ../../core/[edits, state]
 import ../../view/theme
@@ -25,7 +26,9 @@ func label*(pr: Processing): string =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc send(p: Panel; pr: Processing; cmds: var seq[Command]) =

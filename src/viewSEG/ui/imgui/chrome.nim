@@ -15,6 +15,7 @@
 
 import std/[algorithm, math, strutils, unicode]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors, spectrumdocs]
 from ../../core/project import lastPart
 import ../../view/[agentwords, jobstatus, theme]
@@ -68,7 +69,9 @@ proc tooltip(text, shortcut: string; t: Theme; marks: ptr Marks = nil; markName 
       if same: igSameLine(0, -1)
       let dim = s.startsWith("Shortcut: ")
       if dim: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
       igTextUnformatted(s.cstring, nil)
+      igPopTextWrapPos()
       if dim: igPopStyleColor(1)
     var rest = text
     while rest.len > 0:
@@ -488,10 +491,12 @@ proc readoutField(fonts: Fonts; f: ReadoutField; value: string; t: Theme;
   igEndGroup()
   marks.mark("status." & $f)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     if f == rfRawAmplitude and rawTip.len > 0: igTextUnformatted(rawTip.cstring, nil)
     igTextUnformatted(($f & (if f == rfAmplitude: ", as displayed (after processing and " &
       "gain)" else: "") & (if joined: ", from the survey, not the trace header"
       else: "") & ". Right-click the bar to choose the fields.").cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, 16)
 
@@ -589,8 +594,10 @@ proc jobField(job: JobStatus; t: Theme; marks: var Marks; res: var StatusOutput)
     marks.mark("status.progress")
     if igIsItemClicked(0): res.showJobs = true
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
       igTextUnformatted(job.text.cstring, nil)
       igTextDisabled("Click for the Jobs window")
+      igPopTextWrapPos()
       igEndTooltip()
     igPopStyleVar(1)
     let pctX = x0 + cancelW + 6 + barW + 6
@@ -608,7 +615,9 @@ proc jobField(job: JobStatus; t: Theme; marks: var Marks; res: var StatusOutput)
     marks.mark("status.job")
     if igIsItemClicked(0): res.showJobs = true
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
       igTextUnformatted(job.text.cstring, nil)
+      igPopTextWrapPos()
       igEndTooltip()
     igSameLine(labelX + labelW, 12)
   let others = job.others
@@ -647,12 +656,14 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
   if a.clients > 0: marks.mark("status.agent connected")
   elif a.lingering: marks.mark("status.agent lingering")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(("Agent control is on: MCP clients connect through\n" & a.socket).cstring,
       nil)
     if a.names.len > 0:
       igTextUnformatted(("Connected: " & a.names.join(", ")).cstring, nil)
     igTextDisabled("Tools > Agent control turns it off. " &
       "See the Agent control guide (docs/agent-control.md).")
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, 8)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -662,7 +673,9 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
   if a.asks > 0: marks.mark("status.agent ask")
   if igIsItemClicked(0): res.openAgent = true
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(ChipTip.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, 16)
 
@@ -698,7 +711,7 @@ proc noteFields(notes: openArray[StatusNote]; edge: float32; marks: var Marks) =
     marks.mark(note.name & ".label:" & shown)
     if shown != note.text and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
         igBeginItemTooltip():
-      igPushTextWrapPos(igGetFontSize() * 40)
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
       igTextUnformatted(note.text.cstring, nil)
       marks.mark(note.name & ".tip:" & note.text)
       igPopTextWrapPos()
@@ -744,7 +757,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       marks.mark("status.refusal")
       marks.mark("status.refusal.label:" & cause)
       if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-        igPushTextWrapPos(igGetFontSize() * 40)
+        igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
         igTextUnformatted(refusal.cstring, nil)
         marks.mark("status.refusal.tip:" & refusal)
         igPopTextWrapPos()
@@ -755,7 +768,9 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       if igSmallButton((IconClose & "##refusal").cstring): result.closeRefusal = true
       marks.mark("status.refusal.close")
       if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+        igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
         igTextUnformatted("Close this line (Messages keeps the sentence)", nil)
+        igPopTextWrapPos()
         igEndTooltip()
     igSetCursorPosY(top + warningHeight)
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"

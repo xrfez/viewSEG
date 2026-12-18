@@ -3,6 +3,7 @@
 
 import std/[math, options, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/seismicdocs
 import ../../core/[components, geometry, state, wiggle]
 from ../../core/numbertext import toFloatGuarded
@@ -263,7 +264,9 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         igEndDisabled()
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
             ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+          igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
           igTextUnformatted(seismicWords(soBack).explain.cstring, nil)
+          igPopTextWrapPos()
           igEndTooltip()
     of sgDisplay:
       s.stripGroup(g, firstEdge, fullRight, 14, 0, started, onFirst):

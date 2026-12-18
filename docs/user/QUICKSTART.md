@@ -32,6 +32,11 @@ what it remembers (`viewSEG --paths` names it as config). A copy with another da
 such as one unpacked on a USB stick that can be written to, still starts. `--version`,
 `--paths`, `--help` and a call to a running copy still work while one is open.
 
+## Tooltips
+
+Hover over a control to see its help when available. Long tooltip text wraps at a shared
+width of 32 times the current font size.
+
 ## Open data
 
 **File** menu, or the shortcuts:

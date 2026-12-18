@@ -12,6 +12,7 @@
 
 import std/algorithm
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../view/theme
 import marks, style
 
@@ -64,8 +65,10 @@ proc entry(label, file: string; t: Theme; ticked: bool; room: string; res: var T
   if igIsItemHovered(ImGui_HoveredFlags_Stationary.cint or ImGui_HoveredFlags_DelayShort.cint):
     (res.rests, res.rested) = (true, file)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted((if file.len == 0: "Follow the system's light or dark theme"
       else: "Use this theme").cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
   drawSwatch(at, t)
 

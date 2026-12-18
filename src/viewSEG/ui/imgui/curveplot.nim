@@ -417,7 +417,9 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   let seenX = Span(lo: ended.X.Min, hi: ended.X.Max)
   let seenY = Span(lo: ended.Y.Min, hi: ended.Y.Max)
   if upShown != upLabel and ImPlot_IsAxisHovered(ImAxis_Y1.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(upLabel.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
   # (a view is moved by hand only with the pointer over the plot or an axis, or a button held)
   let touched = ImPlot_IsPlotHovered() or ImPlot_IsAxisHovered(ImAxis_X1.cint) or

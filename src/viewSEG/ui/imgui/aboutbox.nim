@@ -6,6 +6,7 @@
 ## Terms of Use. A modal popup: Escape or Close closes it.
 
 import imguin/cimgui
+from explainmenu import TipWidth
 import imguin/glad/gl
 import sdl3_nim
 import ../../core/versions
@@ -104,7 +105,9 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
         ui.lines)).cstring)
   marks.mark("about.copy")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("Copy the version lines to the clipboard", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
   if igButton("Close", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(
@@ -112,6 +115,8 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igCloseCurrentPopup()
   marks.mark("about.close")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("Close this box (Escape)", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igEndPopup()

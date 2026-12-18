@@ -16,6 +16,7 @@
 import std/[os, strutils]
 from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[optiondocs, reopendocs, state]
 import ../../view/theme
 import marks, placement, style
@@ -67,7 +68,7 @@ func shown*(ui: ReopenUi): bool {.inline.} =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

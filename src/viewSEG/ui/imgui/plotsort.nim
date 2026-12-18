@@ -13,6 +13,7 @@
 
 import std/[math, options, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[seismicdocs, state, vendorfieldlist]
 import ../../view/[strip, theme, vendorfieldmenu]
 import chrome, icons, style
@@ -27,7 +28,9 @@ type SortKeysUi* = object
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc send(p: Panel; order: seq[SortKey]; cmds: var seq[Command]) =
@@ -66,7 +69,9 @@ proc drawSortCombo*(p: Panel; s: Settings; marks: var Marks; cmds: var seq[Comma
         else: marks.mark("plot.sort.file order")
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
             ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+          igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
           igTextUnformatted(row.tip.cstring, nil)
+          igPopTextWrapPos()
           igEndTooltip()
         if clicked:
           let pick = sortPick(row, presets)

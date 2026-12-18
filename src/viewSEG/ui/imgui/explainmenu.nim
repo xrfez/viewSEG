@@ -16,8 +16,15 @@ import ../../view/theme
 import marks
 
 const
-  TipWidth* = 32'f32 ## wrap width of a tooltip and of this popover, in text heights
+  TipWidth* = 32'f32 ## wrap width of every tooltip and the Explain popover, in font sizes
   DragLimit = 4'f32  ## a right press that moved less than this is a click
+proc setWrappedTooltip*(text: cstring) =
+  ## Draws a tooltip at `TipWidth` and replaces any tooltip already shown this frame.
+  if igBeginTooltipEx(ImGui_TooltipFlags_OverridePrevious.cint, ImGui_WindowFlags_None.cint):
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
+    igTextUnformatted(text, nil)
+    igPopTextWrapPos()
+    igEndTooltip()
 
 var
   wanted = ""                 ## the mark whose popover opens at the next `explainShow`

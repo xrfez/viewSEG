@@ -3,6 +3,7 @@
 ## wrapped coloured text.
 
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[geometry, jobs, state]
 import style
 from ./refoutput import cutAtRune
@@ -37,7 +38,9 @@ proc tip*(text: string) =
   ## Shows `text` as a tooltip while the last item is hovered, even when disabled.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc wrappedIn*(text: string; colour: Rgba) =

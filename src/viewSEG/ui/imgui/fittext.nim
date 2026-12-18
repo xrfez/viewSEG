@@ -3,6 +3,7 @@
 
 import std/unicode
 import imguin/cimgui
+from explainmenu import TipWidth
 
 const Ellipsis* = "…"
 
@@ -62,5 +63,7 @@ proc fittedText*(text: string; maxWidth: float32) =
   igTextUnformatted(shown.cstring, nil)
   if shown != text and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
       igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()

@@ -22,6 +22,7 @@
 
 import std/strutils
 import imguin/cimgui
+from explainmenu import TipWidth
 import marks
 
 type
@@ -89,7 +90,7 @@ proc markRow*(marks: var Marks; name: string; row: SplitRow) =
 proc splitTip*(row: SplitRow; text: string) =
   ## A tooltip for the row while the pointer is over it and no submenu is open.
   if not row.begun and row.splitHovered and igBeginTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

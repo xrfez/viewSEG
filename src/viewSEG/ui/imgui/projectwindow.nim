@@ -12,6 +12,7 @@
 
 import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state]
 from ../../core/app/relaunch import CloseProjectHelp
 import ../../core/underlayrows
@@ -85,7 +86,7 @@ proc placeAgain*(ui: var ProjectUi) = ui.placeAgain = true
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     if marks != nil: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()

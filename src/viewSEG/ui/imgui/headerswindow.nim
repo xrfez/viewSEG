@@ -37,6 +37,7 @@
 
 import std/[math, monotimes, strutils, tables, times]
 import imguin/cimgui
+from explainmenu import TipWidth, setWrappedTooltip
 from parseSEG import SeismicKind, skSegy, skSegd, skSeg2, skUnknown
 import ../../core/state
 import ../../view/[byteview, headerviews, theme]
@@ -171,7 +172,7 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
   igEndDisabled()
   marks.mark("headers.summary reopen")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-    igSetTooltip("%s", ReopenTip.cstring)
+    setWrappedTooltip(ReopenTip.cstring)
   if ses.isSignature:
     igSameLine(0, -1)
     let other = if ses.signature.kind == sgDat: ".vib" else: ".dat"
@@ -180,7 +181,7 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
       output.openPair = true
     marks.mark("headers.summary pair")
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-      igSetTooltip("%s", (st.pairText(ses.path) & "\nShown in the same window; the other " &
+      setWrappedTooltip((st.pairText(ses.path) & "\nShown in the same window; the other " &
         "file's own button leads back.").cstring)
   # Made again when the file, its gather, its keys or the joins change, and
   # twice a second (the record's counts, a relation file loaded): not every
@@ -304,14 +305,14 @@ proc findCell(ui: var HeadersUi; id: string; marks: var Marks) =
     cast[cstring](addr ui.fieldFind[0]), csize_t(ui.fieldFind.len), 0, nil, nil)
   marks.mark(id & " find")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-    igSetTooltip("%s", ("Show only the fields whose description, name or value holds " &
+    setWrappedTooltip(("Show only the fields whose description, name or value holds " &
       "this text").cstring)
   if typed:
     igSameLine(0, -1)
     if igButton(("x##clear" & id).cstring, ImVec2_c(x: igGetFrameHeight(), y: 0)):
       zeroMem(addr ui.fieldFind[0], ui.fieldFind.len)
     marks.mark(id & " find clear")
-    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint): igSetTooltip("Every field again")
+    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint): setWrappedTooltip("Every field again")
 
 proc shortened(text: string; width: float32): string =
   ## `text` as it is, or cut with "..." to take at most `width` pixels.
@@ -417,7 +418,7 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
         igPopStyleColor(1)
         igPopClipRect()
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-          igSetTooltip("%s", row.title.cstring)
+          setWrappedTooltip(row.title.cstring)
         marks.mark(id & " note " & $i)
       elif row.title.len > 0:
         igTableSetBgColor(ImGui_TableBgTarget_RowBg1.cint, u32(t.roles[rlBar]), -1)
@@ -431,7 +432,7 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
         if igTableSetColumnIndex(columnOf(hcDescription, values)):
           igTextUnformatted(row.description.cstring, nil)
           if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-            igSetTooltip("%s", (row.description & "\n" & row.name & (if row.joined.len > 0:
+            setWrappedTooltip((row.description & "\n" & row.name & (if row.joined.len > 0:
               ": " & JoinedTip else: ", bytes " & row.bytes) &
               (if row.differs: "\nThe values differ." else: "")).cstring)
         fonts.withFont(frMono, 0):
@@ -466,7 +467,7 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
               if joined:
                 igPopStyleColor(1)
                 if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-                  igSetTooltip("%s", JoinedTip.cstring)
+                  setWrappedTooltip(JoinedTip.cstring)
                 if i < 400: marks.mark(id & " joined " & row.name & " " & $c)
               valueMenu(table, c, v, marks)
               if i < 400: marks.mark(id & " " & row.name & " " & $c)
@@ -769,7 +770,9 @@ proc drawSetsPage(ui: var HeadersUi; t: Theme; marks: var Marks) =
   marks.mark("headers.sets previous")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("The channel sets before these", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
   igBeginDisabled(page.b + 1 >= ui.sets)
@@ -778,7 +781,9 @@ proc drawSetsPage(ui: var HeadersUi; t: Theme; marks: var Marks) =
   marks.mark("headers.sets next")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted("The channel sets after these", nil)
+    igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
   dim(t, "Sets " & $(page.a + 1) & " to " & $(page.b + 1) & " of " & $ui.sets)
@@ -945,7 +950,7 @@ proc toggle(st: AppState; label, tip: string; on: bool; marks: var Marks; mark: 
   result = igCheckbox(label.cstring, addr v)
   marks.mark(mark)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(tip.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

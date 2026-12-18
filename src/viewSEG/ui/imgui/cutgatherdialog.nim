@@ -14,6 +14,7 @@
 
 import std/[math, options, os, tables]
 import imguin/cimgui
+from explainmenu import TipWidth
 from parseSEG import skSegd
 import processSEG/continuous/slice
 import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
@@ -163,7 +164,9 @@ proc takeBook(ui: var CutUi; st: AppState) =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc wrapped(text: string; width: float32) =

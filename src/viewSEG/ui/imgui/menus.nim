@@ -24,6 +24,7 @@
 
 import std/os
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[analysis, layouts]
 import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
@@ -294,8 +295,10 @@ proc item(a: MenuAction; res: var MenuResult; enabled = true) =
 proc tip(text: string; mark = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     if marked != nil and mark.len > 0: marked[].mark(mark & ".tip:" & text)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc drawRecent(recent, folders: openArray[string]; res: var MenuResult) =

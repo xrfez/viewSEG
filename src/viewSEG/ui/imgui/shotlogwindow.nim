@@ -12,6 +12,7 @@ import std/[algorithm, math, options, os, strutils, tables]
 from ../../core/numbertext import toFloatGuarded
 from ../../core/records/jobqueries import ShotDuplicate
 import imguin/cimgui
+from explainmenu import TipWidth
 import parseSEG/survey/sps
 import ../../core/[destwatch, geometry, optiondocs, shotlayout, shotlog, shotlogsps,
   shotsort, state]
@@ -138,7 +139,7 @@ proc beginTip(): bool =
     ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip()
 
 proc drawTip(text: string) =
-  igPushTextWrapPos(igGetFontSize() * 32)
+  igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
   igTextUnformatted(text.cstring, nil)
   igPopTextWrapPos()
   igEndTooltip()

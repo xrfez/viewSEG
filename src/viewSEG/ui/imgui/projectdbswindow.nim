@@ -9,6 +9,7 @@
 
 import std/[algorithm, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/properties
 import ../../core/state
 import ../../core/app/projectdbs
@@ -57,7 +58,7 @@ proc placeAgain*(ui: var ProjectDbsUi) =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 32)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

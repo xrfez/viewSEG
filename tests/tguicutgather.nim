@@ -45,6 +45,7 @@
 ## folder job"). Removing the missing-log reason from `drawFolder` fails the missing-log tip
 ## check after the valid length is restored and the folder is checked.
 ## Swapping "shot log" to "log shot" in that tip also fails the text check.
+## The enabled button's long tip must match the glyphs laid out at TipWidth.
 ## Not covered: a cut running (the file the cut needs is closed there) and a
 ## correlation that is not possible (the tick is not drawn without a shown file).
 ##
@@ -59,6 +60,7 @@ import parseSEG
 import viewSEG/core/[cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
   state, threads, windowbook]
 import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
+from viewSEG/ui/imgui/explainmenu import TipWidth
 import viewSEG/view/[cutwords, outputwords]
 import imguin/cimgui
 
@@ -147,7 +149,9 @@ proc tooltipTextIs(window: ptr ImGuiWindow; text: string): bool =
   defer: ImDrawList_destroy(expected)
   expected.ImDrawList_ResetForNewFrame()
   expected.ImDrawList_PushClipRectFullScreen()
-  expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
+  let fontSize = igGetFontSize()
+  expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, window.DC.CursorStartPos,
+    high(ImU32), text.cstring, nil, fontSize * TipWidth, nil)
   let draw = window.DrawList
   let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
   # The binding's ImDrawIdx is cushort. imguin builds Dear ImGui with 32-bit

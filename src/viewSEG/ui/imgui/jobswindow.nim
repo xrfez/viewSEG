@@ -9,6 +9,7 @@
 
 import std/[monotimes, strutils]
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[geometry, state]
 import ../../view/[joblist, theme]
 import chrome, icons, style
@@ -20,7 +21,7 @@ type
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
@@ -33,7 +34,9 @@ proc small(label, mark, help: string; enabled: bool; marks: var Marks): bool =
   marks.mark(mark)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(help.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc laneTag(lane: JobLane; t: Theme) =

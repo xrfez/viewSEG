@@ -8,6 +8,7 @@
 
 import std/os
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[filesdocs, state]
 import ../../view/theme
 import crschooser, icons, marks, style
@@ -51,7 +52,7 @@ proc drawSurveyCrsLine*(line: var SurveyCrsLine; st: AppState; t: Theme; marks: 
       line.chooser.open(geographic = true)
     marks.mark("files.crs.choose")
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-      igPushTextWrapPos(igGetFontSize() * 30)
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
       igTextUnformatted(foChooseSystem.filesTip(st).cstring, nil)
       igPopTextWrapPos()
       igEndTooltip()

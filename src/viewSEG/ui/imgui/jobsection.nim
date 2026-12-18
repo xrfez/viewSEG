@@ -6,6 +6,7 @@
 
 import std/options
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/state
 import ../../view/theme
 import icons, marks, style
@@ -30,7 +31,7 @@ proc tip(text: string) =
   if text.len == 0 or not igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) or not igBeginItemTooltip():
     return
-  igPushTextWrapPos(igGetFontSize() * 30)
+  igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
   igTextUnformatted(text.cstring, nil)
   igPopTextWrapPos()
   igEndTooltip()

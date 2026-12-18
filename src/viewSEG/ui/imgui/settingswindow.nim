@@ -4,6 +4,7 @@
 
 import std/math
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/[agentlevels, firstbreaks, itempool, noisearea, qclimits, state, units]
 import ../../view/[agentwords, theme]
 import icons, marks, style
@@ -28,7 +29,9 @@ proc openAtAgent*(ui: var SettingsUi) =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 const NoiseTips: array[NoiseChoice, string] = [

@@ -23,6 +23,7 @@
 
 import std/sequtils
 import imguin/cimgui
+from explainmenu import TipWidth
 import ../../core/state
 import ../../view/[memorylist, theme]
 import chrome, focus, icons, placement, style
@@ -68,7 +69,7 @@ proc placeAgain*(ui: var MemoryUi) =
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 30)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

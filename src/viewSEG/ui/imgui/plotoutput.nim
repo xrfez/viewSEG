@@ -3,6 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
+from explainmenu import TipWidth
 from ../../core/numbertext import toFloatGuarded
 import ../../core/[state, units]
 import ../../view/theme
@@ -15,15 +16,14 @@ type
     openReferences*: bool ## the References button was pressed
 
 const
-  TipWrapEm* = 36'f32  ## the width, in font sizes, a tooltip wraps at
   NoteWrapEm* = 30'f32 ## the width, in font sizes, of a `wrapped` paragraph
 
 proc tip*(text: string) =
   ## A tooltip of `text` while the item is hovered, including when it is disabled. The text
-  ## wraps at `TipWrapEm` font sizes, so a long one stays inside the window.
+  ## wraps at `TipWidth` font sizes.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetCursorPos().x + TipWrapEm * igGetFontSize())
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

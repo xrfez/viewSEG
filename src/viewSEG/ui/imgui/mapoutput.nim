@@ -73,7 +73,7 @@ proc tip*(text: string) =
   ## Dear ImGui from clearing the pressed item when that window gets focus.
   if text.len == 0: return
   if igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * TipWidth)
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()

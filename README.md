@@ -138,6 +138,8 @@ back to the main window's screen. See [window frames](docs/windows.md).
 Use [named layouts](docs/user/QUICKSTART.md#what-viewseg-remembers) to reuse a window
 arrangement across projects while keeping each project's window settings.
 
+[Hover help](docs/user/QUICKSTART.md#tooltips) wraps long explanations and paths.
+
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
