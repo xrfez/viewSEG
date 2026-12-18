@@ -26,7 +26,7 @@
 ## from an agent: every problem with it is a result with `isError`, never an
 ## exception.
 
-import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
+import std/[algorithm, base64, json, math, monotimes, options, os, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, geometry, join, log, reportdocs, shotlogsps, state,
   tracerules]
@@ -34,6 +34,7 @@ from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf,
 from ../core/app/jobcountcommit import NothingSelected, clearRefusal, jobCountQuestion
 from ../core/qclimits import LimitsKeepCounts
 from ../core/app/jobcountsstate import readySelection
+from ../core/app/pickstate import Replaced, known, mark
 from ../core/app/relaunch import startsAgainWords
 from ../core/records/jobcountread import MaxCountPage, crAll
 import protocol, schema, agenttables, toolargs, stateparts
@@ -410,6 +411,15 @@ type CommandCall* = object
   exporting: bool     ## an `export SPS` started and its reply waits for the job
   exportFrom: int     ## then: the first message that can say how it ended
 
+func replacedJson(r: Replaced): JsonNode =
+  ## The mark a verdict replaced; null for none, "unknown" when the marks were not read.
+  if not r.known: %"unknown"
+  elif r.mark.isNone: newJNull()
+  else:
+    let m = r.mark.get
+    %*{"verdict": $m.verdict, "pickMs": (if m.pickMs.isSome: %m.pickMs.get else: newJNull()),
+      "reason": m.reason, "madeAt": m.madeAt}
+
 func restartingAnswer(dir: string): string =
   startsAgainWords(dir) & ": the socket connection ends."
 
@@ -430,7 +440,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   var problems: seq[string]
   if kind == ckHover:
     for key in n.keys:
-      if key notin ["kind", "trace"]:
+      if not docAllows(key, kind):
         problems.add "\"" & $kind & "\" takes no field " & escapeJson(key.substr(0, 79))
   var first = newCommand(kind)
   if problems.len == 0: decodeFields(n, first, problems)
@@ -521,6 +531,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       inc state.askPass
       passed = true
   let before = state.log.nextSerial
+  let replaced = if kind == ckPickVerdict: state.replacedPick(c.panel, c.trace) else: Replaced()
   let restarting = state.relaunchWanted
   let preparing = state.relaunchPreparation
   let limits = state.project.doc.qcLimits
@@ -553,7 +564,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     if kind == ckQcLimits and state.project.doc.qcLimits != limits:
       done["sentence"] = %LimitsKeepCounts
     if kind == ckMapFilters: done["filters"] = state.mapFilterResults(DefaultListed)
-    if kind == ckPickVerdict and not ignored: done["handed"] = %true
+    if kind == ckPickVerdict and not ignored:
+      done["handed"] = %true
+      done["replaced"] = replacedJson(replaced)
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
       done["restarting"] = %restartingAnswer(state.relaunchProject)

@@ -4699,6 +4699,10 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
   ## The cached marks or refusal for the shown record of panel index `panel`; nil while reading.
   flowRecords.shownPickMarks(state, panel)
 
+proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced {.inline.} =
+  ## What a verdict on survey-wide `trace` of the record `panel` shows would replace.
+  flowRecords.replacedPick(state, panel, trace)
+
 proc keptListCommand(state: var AppState; cmd: Command) =
   let why = state.listsEditProblem()
   if why.len > 0: state.ignore(cmd, why)

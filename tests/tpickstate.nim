@@ -45,6 +45,11 @@
 ## the hover schema offered a field the tool refuses. Without waiting for write answers,
 ## handover left a verdict outstanding. Ignoring frame mail or the inbox during a forced
 ## reopen reported writes with known answers as unconfirmed.
+## Second-verdict answer, retry and revision (each guard removed alone): without `replaced` in
+## the tool's answer a KeyError; without `waitsOn` an unwritten verdict's old mark was named;
+## without the retry flag a failed read was kept at once; without the hover rule in `docAllows`
+## hover offered fields it refuses; with the standing in the revision a read in progress
+## changed it; without the source check a user's mark was named as replaced.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
@@ -56,6 +61,7 @@ from viewSEG/core/receivergather import sfSegd
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/[dbfind, pickstate]
+from viewSEG/remote/agenttables {.all.} import PickContext, revisionOf
 from viewSEG/core/app/gatheredits import WriteEntry, noteSent
 from viewSEG/core/appstate import RecWrite, Remembered, rwGather
 from viewSEG/core/pathlist import `[]`
@@ -70,6 +76,7 @@ from viewSEG/remote/tools import Frontend, busy, runCommand, stateReport
 import utils/[breakfiles, fixtures, records, waiting]
 
 privateAccess(Session)
+privateAccess(PickContext)
 
 const
   WaitMs = 30_000
@@ -250,27 +257,32 @@ proc kept(dir: string; shot: Session) =
     cache.takeRead(content, read)
     cache.followMarks(th, store, @[content])
     cache.takeRead(content, read)
-    doAssert cache.marksFor(store, content).isNil, "a late answer reached a reopened content"
+    doAssert cache.marksFor(store, content).standing == pmReading, "a late answer reached a reopened content"
     let reopened = th.readAnswers(box, store)
     doAssert reopened.len == 1, "a reopened content did not get its own read"
     cache.takeRead(content, reopened[0])
     doAssert cache.marksFor(store, content).rows.len == 2
-    doAssert cache.marksFor(NoStore, content).isNil, "marks crossed databases"
+    let (shown, none) = (cache.marksFor(store, content), PickMarks())
+    let revision = proc (marks: PickMarks): int =
+      revisionOf(FirstBreaks(), FileEdits(), PickContext(marks: marks), @[], 0)
+    doAssert revision(shown) == revision(none), "a read in progress changed the revision"
+    doAssert revision(unavailableMarks("busy")) != revision(none), "a reason changed no revision"
+    doAssert cache.marksFor(NoStore, content).standing == pmReading, "marks crossed databases"
     cache.changed(StoreChange(store: NoStore, ids: @[content]))
     cache.changed(StoreChange(store: store, ids: @[ContentId(0)]))
     let unchanged = cache.marksFor(store, content)
-    doAssert not unchanged.isNil and unchanged.rows.len == 2, "an unrelated change cleared marks"
+    doAssert unchanged.standing == pmReady and unchanged.rows.len == 2, "an unrelated change cleared marks"
     cache.followMarks(th, store, @[content])
     doAssert th.readAnswers(box, store).len == 0, "an unchanged content was read again"
     cache.changed(StoreChange(store: store, ids: @[content]))
     cache.followMarks(th, store, @[content])
-    doAssert cache.marksFor(store, content).isNil, "a changed content did not start reading"
+    doAssert cache.marksFor(store, content).standing == pmReading, "a changed content did not start reading"
     cache.changed(StoreChange(store: store, overflow: true))
     cache.followMarks(th, store, @[content])
     let changed = th.readAnswers(box, store)
     doAssert changed.len == 1, "two reads were in flight for the same content"
     cache.takeRead(content, changed[0])
-    doAssert cache.marksFor(store, content).isNil, "a superseded read became visible"
+    doAssert cache.marksFor(store, content).standing == pmReading, "a superseded read became visible"
     cache.followMarks(th, store, @[content])
     let refreshed = th.readAnswers(box, store)
     doAssert refreshed.len == 1, "the change during a read was lost"
@@ -284,8 +296,16 @@ proc kept(dir: string; shot: Session) =
     doAssert failed.len == 1 and failed[0].kind == akUnavailable,
       "a store switch did not ask the new store"
     cache.takeRead(content, failed[0])
-    doAssert cache.marksFor(other, content).whyNot == failed[0].why,
+    doAssert cache.marksFor(other, content).standing == pmReading,
+      "a failed read was kept without a second try"
+    cache.followMarks(th, other, @[content])
+    let second = th.readAnswers(box, store)
+    doAssert second.len == 1, "a failed read was not asked again"
+    cache.takeRead(content, second[0])
+    doAssert cache.marksFor(other, content).whyNot == second[0].why,
       "the marks did not give the read failure's reason"
+    cache.followMarks(th, other, @[content])
+    doAssert th.readAnswers(box, store).len == 0, "a failed read was asked a third time"
 
   block stoppedRead:
     var cache = PickState()
@@ -509,6 +529,7 @@ proc throughTheTool(malformed = false) =
     doAssert not answer["isError"].getBool, $answer
     let reply = parseJson(answer["content"][0]["text"].getStr)
     doAssert reply["handed"].getBool and not reply["ignored"].getBool, $reply
+    doAssert reply["replaced"].kind == JNull, "a first verdict said it replaced a mark: " & $reply
     # the answer is taken at the next drain: until then `wait` names the write
     doAssert busy(st, fe) == @["trace " & $(base + 5) & " of shot.sgy: its pick verdict's write"],
       $busy(st, fe)
@@ -572,6 +593,27 @@ proc throughTheTool(malformed = false) =
         "pickMs": ms, "reason": "within 5 ms of neighbours"}))
       doAssert not edge["isError"].getBool, $edge
       doAssert st.settle(st.pickWritesOut.len == 0)
+
+    block secondVerdictAnswer:
+      doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready")
+      let again = parseJson(command($(%*{"kind": "pick verdict", "panel": 1,
+        "trace": base + 5, "verdict": "bad", "reason": "second look"}))["content"][0]["text"]
+        .getStr)
+      doAssert again["handed"].getBool and again["replaced"]["verdict"].getStr == "good" and
+        again["replaced"]["reason"].getStr == "a clear break" and
+        again["replaced"]["pickMs"].kind == JNull and again["replaced"]["madeAt"].getBiggestInt > 0,
+        "a second verdict did not say what it replaced: " & $again
+      # the write refreshes the marks: until they are read again nothing is known
+      let third = parseJson(command(verdictJson(base + 5))["content"][0]["text"].getStr)
+      doAssert third["replaced"].getStr == "unknown", "unread marks gave a mark: " & $third
+      doAssert st.settle(st.pickWritesOut.len == 0 and
+        st.picks(){"marks", "state"}.getStr == "ready")
+      let other = parseJson(command($(%*{"kind": "pick verdict", "panel": 1,
+        "trace": base + 4, "verdict": "cannot judge", "pickMs": 120.0,
+        "reason": "noisy"}))["content"][0]["text"].getStr)
+      doAssert other["replaced"].kind == JNull, "another trace's mark was named: " & $other
+      doAssert st.settle(st.pickWritesOut.len == 0 and
+        st.picks(){"marks", "state"}.getStr == "ready")
 
     block changingGuide:
       display.breakModel = BreakModel(source: bmGiven, v1: 2000, interceptMs: 20)

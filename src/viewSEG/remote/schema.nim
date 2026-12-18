@@ -450,7 +450,9 @@ const Docs* = commandDocs(staticRead("../core/command.nim"))
 
 func docAllows*(field: string; kind: CommandKind): bool =
   ## Whether `field` belongs to commands of `kind` by its doc comment (a
-  ## variant's branch is shared by several kinds; each uses some of its fields).
+  ## variant's branch is shared by several kinds; each uses some of its fields). A hover
+  ## takes `trace` alone: the panel it names is the pointer's, never the agent's.
+  if kind == ckHover: return field in ["kind", "trace"]
   let users = Docs.fieldKinds.getOrDefault(field)
   users.len == 0 or $kind in users
 
@@ -559,7 +561,7 @@ proc commandFields*(): seq[CommandField] =
   for f in variantFields():
     var kinds: set[CommandKind] = {}
     for k in f.kinds:
-      if docAllows(f.name, k) and (k != ckHover or f.name != "panel"): kinds.incl k
+      if docAllows(f.name, k): kinds.incl k
     if kinds != {}: result.add CommandField(name: f.name, kinds: kinds, schema: f.schema)
 
 proc takes*(kind: CommandKind): seq[string] =

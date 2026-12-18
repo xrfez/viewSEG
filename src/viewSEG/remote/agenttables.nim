@@ -42,7 +42,7 @@ import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
-from ../core/app/pickstate import basisOf, PickMarks, rows, whyNot
+from ../core/app/pickstate import basisOf, PickMarks, PickStanding, rows, standing, whyNot
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
 from ../core/records/pickstore import PickMark
@@ -379,9 +379,10 @@ proc marksOf(marks: seq[PickMark]; trace: int; basis: uint64; live: float64): Js
     inc i
 
 proc marksStanding(marks: PickMarks): JsonNode =
-  if marks.isNil: %*{"state": "reading"}
-  elif marks.whyNot.len > 0: %*{"state": "whyNot", "whyNot": marks.whyNot}
-  else: %*{"state": "ready"}
+  case marks.standing
+  of pmReading: %*{"state": "reading"}
+  of pmWhyNot: %*{"state": "whyNot", "whyNot": marks.whyNot}
+  of pmReady: %*{"state": "ready"}
 
 proc shiftsOf(b: FirstBreaks; e: FileEdits; c: PickContext; i: int): tuple[align, edit: float64] =
   let t = b.first + i
@@ -426,7 +427,9 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
     h = h !& hash(a) !& hash(s)
-  h = h !& hash(c.marks.isNil) !& hash(c.marks.whyNot) !& hash(basis)
+  # The marks themselves, not whether a read is under way: a refresh that finds the same marks
+  # leaves the revision as it was.
+  h = h !& hash(c.marks.whyNot) !& hash(basis)
   var i = marks.firstMark(b.first)
   while i < marks.len and marks[i].trace < b.first + b.pickMs.len:
     let m = marks[i]
@@ -511,7 +514,7 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
     return unavailable("no trace can be off the model: " & b.modelNote)
   var skips = newSeq[Skip](b.pickMs.len)
   var kept: seq[int] = @[]
-  let marks {.cursor.} = if ctx.marks.isNil: default(seq[PickMark]) else: ctx.marks.rows
+  let marks {.cursor.} = ctx.marks.rows
   for i in 0 ..< b.pickMs.len:
     skips[i] = b.skipOf(i)
     if only != "marked" and b.matchesPick(skips[i], i, only): kept.add i
@@ -527,9 +530,9 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   var list = newJArray()
   for r in rows: list.add pickRow(b, keys, edits, ctx, skips[kept[r]], kept[r], marks, basis)
   var notes: seq[string] = @[]
-  if only == "marked" and ctx.marks.isNil:
+  if only == "marked" and ctx.marks.standing == pmReading:
     notes.add "stored marks are being read"
-  elif only == "marked" and ctx.marks.whyNot.len > 0:
+  elif only == "marked" and ctx.marks.standing == pmWhyNot:
     notes.add ctx.marks.whyNot
   elif kept.len == 0: notes.add "no trace of the record matches \"" & only & "\""
   elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"

@@ -12,7 +12,10 @@
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
 ## - Stored marks are read for confirmed contents shown with the overlay on. Reads share
-##   one cache per content, refreshed after writes and changes to those contents.
+##   one cache per content, refreshed after writes and changes to those contents. A failed
+##   read is asked again once before its reason is kept. `agentMarkAt` gives the mark a new
+##   verdict replaces, and `waitsOn` says when an earlier verdict on the trace is not in the
+##   marks yet.
 
 import std/[math, options, os, strutils, tables]
 from parseSEG import index
@@ -60,13 +63,25 @@ type
     key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
 
-  PickMarks* = ref object ## A completed read of a content's marks, or its refusal.
+  PickStanding* = enum
+    pmReading ## a read is due or in flight
+    pmReady   ## the read is complete: `rows` holds the marks
+    pmWhyNot  ## the marks cannot be shown: `whyNot` says why
+
+  PickMarks* = object ## The stored marks of a content, as far as a read has got.
+    standing: PickStanding
     rows: seq[PickMark]
     whyNot: string
+
+  Replaced* = object
+    ## What a verdict takes the place of, from the marks last read.
+    standing: PickStanding ## `pmReady`: `mark` is known (absent when none was kept)
+    mark: Option[PickMark] ## the agent's mark on that trace
 
   MarkRead = object
     request: RequestId
     dirty: bool
+    retried: bool ## a failed read was already asked again
     snapshot: PickMarks
 
   PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
@@ -79,24 +94,45 @@ const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
 
 func unavailableMarks*(why: string): PickMarks =
   ## A reason why the request cannot show stored marks.
-  PickMarks(whyNot: why)
+  PickMarks(standing: pmWhyNot, whyNot: why)
+
+func standing*(marks: PickMarks): PickStanding {.inline.} =
+  ## Whether the marks are being read, were read, or cannot be shown.
+  marks.standing
 
 func whyNot*(marks: PickMarks): string {.inline.} =
-  ## Why the marks are unavailable, or empty after a successful read or while reading.
-  if marks.isNil: "" else: marks.whyNot
+  ## Why the marks are unavailable; empty unless the standing is `pmWhyNot`.
+  marks.whyNot
 
 func rows*(marks: PickMarks): lent seq[PickMark] {.inline.} =
-  ## The stored marks in a completed snapshot, in file order, user before agent.
+  ## The stored marks of a completed read, in file order, user before agent; none otherwise.
   marks.rows
 
+func known*(r: Replaced): bool {.inline.} =
+  ## Whether the marks were read, so `mark` is the whole answer; `Replaced()` is not known.
+  r.standing == pmReady
+
+func mark*(r: Replaced): Option[PickMark] {.inline.} =
+  ## The agent's stored mark on the trace; none when nothing is kept or it is not known.
+  r.mark
+
+func agentMarkAt*(marks: PickMarks; trace: int): Replaced =
+  ## The agent's stored mark on file trace `trace` (the file's own ordinal). The standing
+  ## says whether the marks were read: with any other, nothing is known of the trace.
+  result = Replaced(standing: marks.standing)
+  if marks.standing == pmReady:
+    for m in marks.rows:
+      if m.trace == trace and m.source == psAgent: return Replaced(standing: pmReady, mark: some(m))
+
 func marksFor*(p: PickState; store: StoreId; content: ContentId): PickMarks =
-  ## The visible content's completed read, or nil while a read is due or in flight.
+  ## The visible content's completed read; reading while a read is due or in flight.
   if p.readStore == store and int64(content) in p.reads:
     result = p.reads[int64(content)].snapshot
 
 proc refresh(p: var PickState; content: int64) =
   p.reads[content].dirty = true
-  p.reads[content].snapshot = nil
+  p.reads[content].retried = false
+  p.reads[content].snapshot = PickMarks()
 
 proc changed*(p: var PickState; change: StoreChange) =
   ## Refresh visible contents named in a change from their own database.
@@ -130,14 +166,19 @@ func readContent*(p: PickState; ans: Answer): ContentId =
       if read.request == ans.request: return ContentId(id)
 
 proc takeRead*(p: var PickState; content: ContentId; ans: sink Answer) =
-  ## Take a matching read answer after reconciling which contents are still shown.
+  ## Take a matching read answer after reconciling which contents are still shown. A
+  ## failed read is asked again once, on the next `followMarks`, before its reason is kept.
   let id = int64(content)
   if id in p.reads and p.reads[id].request == ans.request:
     template read: untyped = p.reads[id]
     read.request = NoRequest
     if not read.dirty:
-      read.snapshot = if ans.kind == akOk: PickMarks(rows: ans.picks)
-                      else: unavailableMarks(ans.why)
+      if ans.kind == akOk:
+        read.snapshot = PickMarks(standing: pmReady, rows: ans.picks)
+      elif not read.retried: # a busy or failing database may answer the next time
+        (read.dirty, read.retried) = (true, true)
+      else:
+        read.snapshot = unavailableMarks(ans.why)
 
 func markTarget*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
     panel: PanelId; panelFound: bool; file: Session; standing: FileStanding;
@@ -374,6 +415,15 @@ proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
 func writesInFlight*(p: PickState): bool {.inline.} =
   ## Whether a verdict already handed to the database is waiting for its write answer.
   p.handed.len > 0
+
+func waitsOn*(p: PickState; trace: int): bool =
+  ## Whether a verdict on survey-wide `trace` still waits for content or a write answer, so
+  ## the marks last read may not hold it yet.
+  for h in p.handed:
+    if h.trace == trace: return true
+  for file in p.pending.values:
+    for m in file.marks:
+      if m.trace == trace: return true
 
 func writesOut*(p: PickState): seq[string] =
   ## What `wait` names of the verdicts waiting for content or a write answer.
