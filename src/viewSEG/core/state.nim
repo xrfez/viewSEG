@@ -355,7 +355,7 @@ import flows/files as flowFiles
 export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.surveyInEffect,
     flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
-# The station moves, by an alias: `geometry` is the name of no other module. No name of it is passed on.
+# The station moves, by an alias apart from core/geometry's types. No name of it is passed on.
 import flows/geometry as flowGeometry
 from flows/mapqc import endBreaksWork, followBreakFilters, followFirstBreaks, keepBreaks,
   storeQcLimits, storeVibProfile, storeVibWeights, takeFirstBreaks, withoutSignatureFilters
