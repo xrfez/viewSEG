@@ -102,10 +102,10 @@ proc nextBreakRevision(state: var AppState): int =
   inc state.breakRevisions
   state.breakRevisions
 
-proc keepBreaks*(state: var AppState; found: sink FirstBreaks) =
-  ## The first breaks a record's check found for itself (`core/recordqc`): kept
-  ## for the overlay, which then does not look for them. A result of the same key
-  ## that is not done (a job started at the same time) is given up for it.
+proc keepBreaks(state: var AppState; found: sink FirstBreaks) =
+  # The first breaks a record's check found for itself (`core/recordqc`): kept
+  # for the overlay, which then does not look for them. A result of the same key
+  # that is not done (a job started at the same time) is given up for it.
   for b in state.breaks.mitems:
     if b.key == found.key:
       if b.state == bkDone: return
@@ -119,13 +119,13 @@ proc keepBreaks*(state: var AppState; found: sink FirstBreaks) =
   found.revision = state.nextBreakRevision
   state.breaks.add found
 
-proc followFirstBreaks*(state: var AppState) =
-  ## The first-break overlay's jobs follow what the panels show: a record a
-  ## panel with the overlay on shows, as its file's keys and killed traces
-  ## are now, is found once (`core/firstbreakjobs`) and kept (the last few
-  ## records stay, so stepping back is instant); a result or a job of a key
-  ## no panel wants any more (an edit, a join, another record of the same
-  ## panel) is dropped, and a job still running is cancelled.
+proc followFirstBreaks(state: var AppState) =
+  # The first-break overlay's jobs follow what the panels show: a record a
+  # panel with the overlay on shows, as its file's keys and killed traces
+  # are now, is found once (`core/firstbreakjobs`) and kept (the last few
+  # records stay, so stepping back is instant); a result or a job of a key
+  # no panel wants any more (an edit, a join, another record of the same
+  # panel) is dropped, and a job still running is cancelled.
   var wanted: seq[(BreakKey, int)]
   for k in 0 ..< state.panels.len:
     let (on, key, i) = state.breakKeyOf(k)
@@ -206,10 +206,10 @@ proc followFirstBreaks*(state: var AppState) =
     if state.refreshAround(k) and state.panels[k].laidOut:
       state.resample(k)
 
-proc followBreakFilters*(state: var AppState) =
-  ## The map's first-break filters follow the result the overlay shows for the record shown
-  ## (`shownBreaks` of its panel), or would show with the overlay on: one result, so the flags
-  ## on the map and on the plot are the same traces. Made again only when that changes.
+proc followBreakFilters(state: var AppState) =
+  # The map's first-break filters follow the result the overlay shows for the record shown
+  # (`shownBreaks` of its panel), or would show with the overlay on: one result, so the flags
+  # on the map and on the plot are the same traces. Made again only when that changes.
   template bf: untyped = state.breakFilters
   let (on, key, i, k) = state.breakFiltersKey
   var made = (on: state.settings.map.filters * BreakFilters, file: NoSession, gather: -1,
@@ -536,13 +536,13 @@ proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
     total -= bytesOf(state.ownHeaders[0].own)
     state.ownHeaders.delete(0)
 
-proc followRecordQc*(state: var AppState) =
-  ## Reads the record shown on a job for the map's filters when one of
-  ## `TraceFilters` is on, or the template box (which draws the relation
-  ## record the check finds), and the record (its file, its keys, the
-  ## relation records it is checked against, how its traces are matched to
-  ## them, the station at its place) changed; what it found before goes.
-  ## The samples are read only for a filter that needs them.
+proc followRecordQc(state: var AppState) =
+  # Reads the record shown on a job for the map's filters when one of
+  # `TraceFilters` is on, or the template box (which draws the relation
+  # record the check finds), and the record (its file, its keys, the
+  # relation records it is checked against, how its traces are matched to
+  # them, the station at its place) changed; what it found before goes.
+  # The samples are read only for a filter that needs them.
   template q: untyped = state.recordQc
   let g = state.selection.activeGather
   let i = state.findSession(g.file)

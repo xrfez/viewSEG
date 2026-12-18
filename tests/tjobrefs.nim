@@ -1071,7 +1071,6 @@ proc main*() =
       st.shotTableView.view.rows.len == 6), "the import did not fill the table"
 
   block record_check_holds_stations:
-    privateAccess(AppState)
     for ending in CheckEnd:
       var pinned: ref SurveyGeometry = nil
       withFixtures fx:
