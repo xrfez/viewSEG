@@ -194,7 +194,8 @@ proc clearMapLayerChoices*(state: var AppState) =
 
 proc adoptLoadedMap*(state: var AppState; resetMissing = false) =
   ## By index: a survey layer is large, and only its origin and path are read.
-  ## `resetMissing`: a loaded layer the book does not name is shown at scale 1.
+  ## With `resetMissing`, a loaded layer the book can name but has no entry for is
+  ## shown at scale 1.
   let n = state.survey.layers.layers.len
   for i in 0 ..< n:
     state.adoptMapFile(state.survey.layers.layers[i].origin, state.survey.layers.layers[i].path,

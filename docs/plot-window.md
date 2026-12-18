@@ -2095,8 +2095,8 @@ drive does not answer opens as always; its edits wait until it can be read (a ch
 stopped, a hash that could not be taken or a lookup with no answer, goes on when the file
 is shown again; a lookup with no answer is asked again after 10 s by itself). A file opened
 again at the size and time it had is read again at its first and last bytes, so a rewrite
-that kept both is told too. Edits are
-written a frame after they are made. A file
+that kept both is told too. The next frame tries to queue the edits. A pending write for the
+same content can delay them. A file
 rewritten while it is open (another program wrote it, or a new output under the same name)
 loses the edits made on its earlier content, said ("was rewritten"): they stay remembered
 for that content, and come back with their history if the file is that content again (only

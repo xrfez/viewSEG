@@ -959,14 +959,13 @@ proc dropShotTableView*(state: var AppState) =
   inc state.shotLogsRev
 
 type DropOldJoins* = proc (state: var AppState) {.nimcall.}
-  ## What the hand-over calls to clear the state's joins before files are reopened; `core/state`
-  ## supplies it, and the joined files rejoin with fresh keys.
+  ## Clears stale joins and reopens shown files with their own keys.
 
 proc takeRecords*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins)
   ## Apply store status, read and write replies, and changes made by another program.
   ## An empty held-survey answer calls `dropOldJoins` to clear stale file joins.
 
-const HandOverWait* = initDuration(seconds = 2) ## Time for pending edits on a project or records database change.
+const HandOverWait* = initDuration(seconds = 2) ## Pending edits on project or records DB changes.
 
 proc handOverRecords*(state: var AppState; wait: Duration;
     dropOldJoins: DropOldJoins): seq[string] =
