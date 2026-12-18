@@ -1920,12 +1920,14 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   database holds. Rechecking a file on reopen suspends verdicts even when the size
   and modification time still match. An override must lie within that trace's sample
   times, read from the in-memory index built when the file opened.
-  `state` finds the panel, its file and how that file stands and hands
-  them over; pickstate refuses with the reason, or fills the program's own numbers from
+  `state` supplies the project's own store id only when that database is active.
+  Picks left visible while a new guide runs or after it fails cannot be judged.
+  `pickstate` refuses with the reason or fills the program's own numbers from
   the panel's live picks (the pick judged, the model's time, the residual against the
   model, a basis hashed from what the picks were made with: what they were picked on,
-  the high cut, the picker's window, the second pass and its guide model, and the
-  picker's constants) and sends one `rqPicksWrite`. The answer is taken in
+  the high cut, the picker's window, the second pass and its guide model, the
+  component switches and fitted component, the killed traces and the picker's
+  constants) and sends one `rqPicksWrite`. The answer is taken in
   `core/flows/records` by its request id; a failed write is said in Messages, `wait`
   names a write still out, and a switch of the database drops the writes still out.
   A step-5 database made before `pick_mark` gains the table on its first writable

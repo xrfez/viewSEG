@@ -96,7 +96,8 @@ as CSV or NIF.
 each picked break against a refraction model. It uses processSEG's rule to flag traces off
 the model or off their neighbours, on shot records and receiver gathers.
 With [agent control](docs/agent-control.md), you can keep a verdict or override for a
-specific trace in the project's records database once the file is identified.
+specific trace once the file is identified, the project's database is active and the
+picks for the current guide are ready.
 
 **Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
 or SEG-D with your edits and trace rules applied, and

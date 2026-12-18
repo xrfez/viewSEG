@@ -50,9 +50,7 @@ const
   DefaultWaitSeconds* = 30
   PanelKinds = {ckGather, ckView, ckDisplay, ckHeader, ckSort, ckReverseAll, ckBack,
     ckShowFile, ckShowTrace, ckEdit, ckOwnFilter, ckTimeShift, ckUndoEdit, ckRedoEdit,
-    ckClearEdits, ckFilter,
-    ckProcessing,
-    ckDisplayPreset}
+    ckClearEdits, ckFilter, ckProcessing, ckDisplayPreset, ckPickVerdict}
     ## the kinds of `Command`'s branch with `panel`, a display, a view, a filter
   RunKinds = {ckRunMissing, ckRunQuality, ckRunVibratorQc}
     ## the run commands: answered with the run's job

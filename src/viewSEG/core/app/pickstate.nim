@@ -30,7 +30,7 @@ type
     ## What a verdict is about, as `state` finds it for the panel a command names
     ## (`markTarget`).
     project: bool ## a project is open
-    store: StoreId ## the records database open now
+    store: StoreId ## the project's own records database, NoStore when it is not active
     storeState: StoreState ## where it stands
     storeWhy: string ## why it could not be opened
     panel: PanelId ## the panel the command names
@@ -52,12 +52,13 @@ type
     ## The verdict writes still out.
     handed: seq[HandedMark] ## oldest first
 
-const BasisVersion = 1'u64 ## changes when the basis is made from other inputs
+const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
 
 func markTarget*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
     panel: PanelId; panelFound: bool; file: Session; standing: FileStanding;
     content: ContentId; overlay, made: bool; breaks: sink FirstBreaks): MarkTarget =
-  ## What a verdict is about: the records database and the record panel `panel` shows.
+  ## The record shown in `panel` and the active database. Pass `NoStore` for `store`
+  ## unless the database belongs to the open project.
   MarkTarget(project: project, store: store, storeState: storeState, storeWhy: storeWhy,
     panel: panel, panelFound: panelFound, file: file, standing: standing, content: content,
     overlay: overlay, made: made, breaks: breaks)
@@ -73,7 +74,8 @@ func mix(h: var uint64; x: float64) {.inline.} =
 func basisOf*(b: FirstBreaks): uint64 =
   ## A hash of what the picks of `b` were made with: what they were picked on, the high
   ## cut, the picker's window, whether the guided pass made them, the model that guided it,
-  ## and the picker's fixed constants. Equal settings give an equal basis in every run.
+  ## the picker's constants, component selection, fitted component and killed traces.
+  ## Equal settings give an equal basis in every run.
   result = 0xcbf29ce484222325'u64
   result.mix(BasisVersion)
   result.mix(uint64(ord(b.pickedOn)))
@@ -85,10 +87,20 @@ func basisOf*(b: FirstBreaks): uint64 =
   for x in [guide.v1, guide.interceptMs, guide.v2, guide.crossover, FirstPassWindowMs,
       GuidedWindowMs, PickHighCutHz, PickHighCutSlope, PickCutNyquistShare, PickMinCutHz]:
     result.mix(x)
+  # The component switches and killed trace numbers are in ascending order.
+  result.mix(uint64(b.key.off.len))
+  for component in b.key.off: result.mix(uint64(component))
+  result.mix(uint64(b.fittedFrom.len))
+  for c in b.fittedFrom: result.mix(uint64(ord(c)))
+  result.mix(uint64(b.key.killed.len))
+  for trace in b.key.killed: result.mix(uint64(trace))
 
 func storeWords(t: MarkTarget): string =
   case t.storeState
-  of ssReady: ""
+  of ssReady:
+    if t.store == NoStore:
+      "the project's id cannot be read or its own records database is not active"
+    else: ""
   of ssOpening: "the project's records database is still opening: call wait and send it again"
   of ssReadOnly: "the project's records database is read-only, so a verdict cannot be kept"
   of ssUnavailable:
@@ -114,10 +126,12 @@ func breaksWords(t: MarkTarget): string =
       "it on (command display, firstBreaks true), call wait, and send it again"
   elif not t.made:
     "the first breaks of this record are not being made: call wait and send it again"
-  elif t.breaks.state == bkComputing:
+  elif t.breaks.state == bkComputing or t.breaks.guided == gdMaking:
     "the first breaks of this record are being made: call wait and send it again"
   elif t.breaks.state == bkFailed:
     "the first breaks of this record could not be made: " & t.breaks.why
+  elif t.breaks.guided == gdFailed:
+    "the first breaks guided by this model could not be made: " & t.breaks.guideWhy
   else: ""
 
 func spanOf(t: MarkTarget; trace: int): Slice[float64] =
@@ -159,12 +173,12 @@ func refusal(t: MarkTarget; cmd: Command): string =
     return "there is no " & $t.panel
   if t.file.isNil:
     return "no record is shown in " & $t.panel & ": show a file first (command show file)"
-  if t.file.derived:
-    return $t.panel & " shows a correlated record: a verdict is kept on the " &
-      "traces of the file as recorded; show them (command correlate, correlate false)"
   if t.file.gathered:
     return $t.panel & " shows a receiver gather: a verdict is kept on a trace of " &
       "its own file's record; show that record (command show trace)"
+  if t.file.derived:
+    return $t.panel & " shows a correlated record: a verdict is kept on the " &
+      "traces of the file as recorded; show them (command correlate, correlate false)"
   result = t.standingWords
   if result.len == 0: result = t.breaksWords
   if result.len == 0: result = t.pickWords(cmd, cmd.trace - t.file.base)
@@ -185,7 +199,8 @@ proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
   ## Hands `cmd`'s verdict (`ckPickVerdict`) on its trace of the record `t` is about to the
   ## records database, made at `madeAt` (Unix nanoseconds). "" when it was handed; otherwise
   ## why it is refused, and nothing is sent. An override must fall between the first
-  ## and last samples of that trace in file time.
+  ## and last samples of that trace in file time. The picks must belong to the guide
+  ## shown and the database to the open project.
   result = t.refusal(cmd)
   if result.len > 0: return
   let trace = cmd.trace - t.file.base

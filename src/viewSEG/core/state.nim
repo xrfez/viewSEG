@@ -4678,7 +4678,7 @@ proc pickVerdict(state: var AppState; cmd: Command) =
       of rsNew: fsNew
       of rsReading, rsLookingUp, rsChecking: fsIdentifying
       of rsSession: fsSession
-  let target = markTarget(state.inProject, state.recordsStore, state.recordsState,
+  let target = markTarget(state.inProject, state.tableAccess.store, state.recordsState,
     state.recordsWhy, cmd.panel, k >= 0, (if i < 0: nil else: state.sessions[i]), standing,
     (if r < 0: NoContent else: state.remembered[r].content), i >= 0 and
     state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,

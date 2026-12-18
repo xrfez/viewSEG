@@ -15,13 +15,16 @@
 ## `handed` in the tool's answer, a KeyError; without the `wait` line, `busy` named nothing.
 ## A record-wide span, a default trace, or ignoring reidentification each let the tool
 ## hand a verdict to the database that should have been refused.
+## Without the guide and project database checks, old picks or the user's database
+## were accepted. Checking the origin first called a gather correlated. Leaving out
+## the panel chose panel 0. Omitting the component or killed traces gave equal bases.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, times]
 import parseSEG
 from processSEG/synth import addNoise, addRicker
 from viewSEG/core/flows/files import identify
 from std/importutils import privateAccess
-import viewSEG/core/[edits, firstbreaks, inbox, log, panels, project, projectnif, state]
+import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project, projectnif, state]
 import viewSEG/core/session {.all.}
 import viewSEG/core/app/pickstate
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
@@ -72,8 +75,15 @@ proc refusals(th: StoreThread; shot: Session) =
   p.refused(th, aim(file = nil), ask(), "no record is shown in panel 1")
   p.refused(th, aim(file = Session(path: "/data/shot.sgy", base: Base, origin: "/data/raw.sgy")),
     ask(), "shows a correlated record")
-  p.refused(th, aim(file = Session(path: "/data/shot.sgy", base: Base, gatherTitle: "R 7 1")),
-    ask(), "shows a receiver gather")
+  block receiverGather:
+    let gather = Session(path: freshGatherKey("R 7 1"), base: Base)
+    gather.asGathered("R 7 1", @[], @[])
+    p.refused(th, aim(file = gather), ask(), "shows a receiver gather")
+  block failedGuide:
+    var breaks = handMade()
+    breaks.guided = gdFailed
+    breaks.guideWhy = "stopped"
+    p.refused(th, aim(breaks = breaks), ask(), "could not be made: stopped")
   p.refused(th, aim(standing = fsIdentifying), ask(), "still being identified")
   p.refused(th, aim(standing = fsSession), ask(), "is remembered in this run")
   p.refused(th, aim(standing = fsNew), ask(), "has no content in the project's records database")
@@ -122,7 +132,23 @@ proc basis() =
   other = b
   other.highCutHz = 60
   doAssert basisOf(b) != basisOf(other), "the high cut is not in the basis"
-  doAssert basisOf(b) == 15846028161209005218'u64, "the basis changed between builds: " & $basisOf(b)
+  block fittedComponent:
+    var vertical = b
+    vertical.fittedFrom = "the vertical traces"
+    other = b
+    other.fittedFrom = "the inline traces"
+    doAssert basisOf(vertical) != basisOf(other), "same basis for vertical and inline fits"
+  block componentSelection:
+    other = b
+    other.key.off = @[1'u8]
+    doAssert basisOf(b) != basisOf(other), "same basis with a component switched off"
+  block killedSelection:
+    var first = b
+    first.key.killed = @[1]
+    other = b
+    other.key.killed = @[2]
+    doAssert basisOf(first) != basisOf(other), "same basis for different killed traces"
+  doAssert basisOf(b) == 17547549666439492333'u64, "the basis changed between builds: " & $basisOf(b)
 
 proc kept(dir: string; shot: Session) =
   let box = initInbox()
@@ -211,11 +237,12 @@ proc unevenShot(fx: Fixtures): string =
   let problems = writer.close()
   doAssert problems.len == 0, $problems
 
-proc throughTheTool() =
+proc throughTheTool(malformed = false) =
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
     var st = initAppState()
+    defer: st.shutdown()
     st.rememberFilesIn(config)
     let fe = Frontend()
     proc command(json: string): JsonNode =
@@ -228,22 +255,30 @@ proc throughTheTool() =
     var answer = command(verdictJson(0))
     doAssert answer["isError"].getBool and "no project is open" in $answer, $answer
     let job = fx.dir / "project"
-    st.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert st.settle(st.inProject), "the project was not made"
+    if malformed:
+      createDir(job)
+      writeFile(documentOf(job), "(project (version " & $ProjectVersion &
+        ") (name \"Shot\") (id 1))")
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+    else:
+      st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady)
     let path = fx.unevenShot()
     setLastModificationTime(path, initTime(getTime().toUnix - 3600, 0))
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
       st.decided(path))
     let base = st.sessions[0].base
-    answer = command(verdictJson(base + 5))
-    doAssert answer["isError"].getBool and "has no content" in $answer, $answer
+    if not malformed:
+      answer = command(verdictJson(base + 5))
+      doAssert answer["isError"].getBool and "has no content" in $answer, $answer
     st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 3],
       on: true)
     doAssert st.settle(st.allWritten and st.recordState(path) == rsConfirmed),
       $st.recordState(path)
-    answer = command(verdictJson(base + 5))
-    doAssert answer["isError"].getBool and "overlay is off" in $answer, $answer
+    if not malformed:
+      answer = command(verdictJson(base + 5))
+      doAssert answer["isError"].getBool and "overlay is off" in $answer, $answer
     var display = st.panel(MainPanel).layers[0].display
     display.firstBreaks = true
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
@@ -258,6 +293,11 @@ proc throughTheTool() =
       let reply = command($request)
       doAssert reply["isError"].getBool and words in $reply, words & " expected, got " & $reply
       doAssert st.pickWritesOut.len == 0, "a refused verdict was handed"
+
+    if malformed:
+      doAssert st.project.doc.id.len == 0 and st.recordsFile == recordsFileIn(config)
+      expectRefusal(parseJson(verdictJson(base + 5)), "the project's id cannot be read")
+      return
 
     block shortTrace:
       for ms in [900.0, 49.9, 249.1]:
@@ -275,7 +315,9 @@ proc throughTheTool() =
     st.apply Command(kind: ckPickVerdict, origin: coWindow, panel: MainPanel, trace: base + 5,
       verdict: pvGood, reason: "a clear break")
     doAssert st.log.len == before + 1 and "the windows do not give one" in st.log[st.log.len - 1].text
-    answer = command(verdictJson(base + 5))
+    let defaultPanel = parseJson(verdictJson(base + 5))
+    defaultPanel.delete("panel")
+    answer = command($defaultPanel)
     doAssert not answer["isError"].getBool, $answer
     let reply = parseJson(answer["content"][0]["text"].getStr)
     doAssert reply["handed"].getBool and not reply["ignored"].getBool, $reply
@@ -294,6 +336,13 @@ proc throughTheTool() =
       doAssert not edge["isError"].getBool, $edge
       doAssert st.settle(st.pickWritesOut.len == 0)
 
+    block changingGuide:
+      display.breakModel = BreakModel(source: bmGiven, v1: 2000, interceptMs: 20)
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+      doAssert st.shownBreaks(st.findPanel(MainPanel)).guided == gdMaking
+      expectRefusal(parseJson(verdictJson(base + 5)), "are being made")
+      doAssert st.settle(busy(st, fe).len == 0)
+
 proc main*() =
   basis()
   withFixtures fx:
@@ -306,6 +355,7 @@ proc main*() =
     th.refusals(shot)
     kept(fx.dir, shot)
   throughTheTool()
+  throughTheTool(malformed = true)
 
 when isMainModule:
   main()
