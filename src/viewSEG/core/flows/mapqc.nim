@@ -618,8 +618,8 @@ proc followRecordQc*(state: var AppState) =
     state.settings.join.traceMatch, placed, samples,
     own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask, cached,
     amplitude = state.amplitudeInEffect))
-  if not rel.isNil: state.survey.qcHeld.add (q.job, rel)
-  if not stations.isNil: state.survey.qcHeld.add (q.job, stations)
+  if not rel.isNil: state.survey.holdRecordQc(q.job, rel)
+  if not stations.isNil: state.survey.holdRecordQc(q.job, stations)
 
 proc takeRecordQc*(state: var AppState; m: sink Msg) =
   ## What the filters' job found in the record it read, while that record,
@@ -649,10 +649,7 @@ proc endMapWork*(state: var AppState; job: JobInfo): bool =
   ## Finishes a record check, shot load or spread job and notes a failure on the filters, the
   ## log or the spreads' words.
   ## Keeps abandoned checks' survey inputs alive and returns whether the job was handled.
-  if job.abandoned: # its work still runs, and reads them: kept until it is back
-    for c in state.survey.qcHeld:
-      if c.job == job.id: state.survey.leftChecks.add c
-  state.survey.qcHeld.keepItIf(it.job != job.id) # the relations it read
+  state.survey.finishRecordQc(job)
   template q: untyped = state.recordQc
   let gone = q.replaced.find(job.id)
   if gone >= 0:

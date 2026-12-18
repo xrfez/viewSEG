@@ -322,7 +322,7 @@ const
       "session files options units plan survey words geometry relations"),
     ("surveystate.SurveyState",
       "layers loading droppedLoads checking leftChecks joining joins joinReports " &
-      "batchSurvey qcHeld loadNamed surveyLeave surveyDbJobs surveyCount"),
+      "batchSurvey loadNamed surveyLeave surveyDbJobs surveyCount"),
     ("surveywork.SurveyKeep",
       "resume update")]
   # Every loose field of `AppState`, by the group of fields it belongs to. Shrinks only.

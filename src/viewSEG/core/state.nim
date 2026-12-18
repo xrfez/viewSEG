@@ -1140,7 +1140,7 @@ proc keepForStragglers(state: var AppState) =
   for p in state.closing: GC_ref(p.session)
   for c in state.survey.checking: GC_ref(c.relations)
   for c in state.survey.leftChecks: GC_ref(c.relations)
-  for c in state.survey.qcHeld: GC_ref(c.relations)
+  for _, geometry in state.survey.recordQcHolds: GC_ref(geometry)
   for c in state.survey.batchSurvey.held: GC_ref(c.geometry) # a batch write or a scan reads it
   for c in state.survey.batchSurvey.left: GC_ref(c.geometry)
   for c in state.survey.batchSurvey.pins: GC_ref(c.pin) # a scan fills its sink through its address

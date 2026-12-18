@@ -51,11 +51,10 @@
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
 ##
-## The map's record check holds what it reads until its job is back: `record_check_holds_stations`
-## queues a check behind the held lane, on a file joined to a survey, and sees the survey's
-## stations on `qcHeld` for that job. Seen to fail: `followRecordQc`'s
-## `qcHeld.add (q.job, stations)` replaced by `discard`, "the record check does not hold the
-## stations it reads".
+## A replaced map check keeps its stations and relations while its worker is stopped in
+## the read, including after abandonment and a file or project close. Quit pins its inputs
+## beyond the state's lifetime. Seen to fail with the station hold, the abandoned check's
+## transfer to leftChecks, its job ID comparison or the quit pin removed separately.
 ##
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
@@ -120,12 +119,13 @@
 ## job end before cancel under load (`batch_replaced`: the job was already done). `Patience`
 ## (`utils/waiting`) is what a test waits to see a project opened.
 
-import std/[atomics, importutils, os, osproc, sequtils, strutils]
+import std/[assertions, atomics, importutils, os, osproc, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputjobs, project, reportrun,
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibprofile]
 import viewSEG/core/app/[reportruns, shotimport, shottable]
+from viewSEG/core/app/surveystate import recordQcHolds
 import viewSEG/core/records/jobqueries
 import viewSEG/core/reads/panels as readPanels
 import utils/[fixtures, waiting]
@@ -598,7 +598,10 @@ func pinProblems(files: openArray[(string, string)]): seq[string] =
 
 type
   HeldJob = enum
-    hjBlocker, hjVibratorList, hjBatch, hjVibratorQc, hjShotImport, hjShotAsk, hjWrite
+    hjBlocker, hjVibratorList, hjBatch, hjVibratorQc, hjShotImport, hjShotAsk, hjWrite, hjRecord
+
+  CheckEnd = enum
+    ceClose, ceLeave, ceQuit
 
 # The hook reports the phase text. Each job kind is held at this fixture's first phase.
 const FirstPhase = [
@@ -608,7 +611,8 @@ const FirstPhase = [
   hjVibratorQc: "judging 1 file",
   hjShotImport: "reading",
   hjShotAsk: "comparing the shot log with the shot table",
-  hjWrite: "writing"
+  hjWrite: "writing",
+  hjRecord: "reading the record"
 ]
 
 var
@@ -1068,29 +1072,78 @@ proc main*() =
 
   block record_check_holds_stations:
     privateAccess(AppState)
-    withFixtures fx:
-      let sps = fx.surveySps()
-      var st = initAppState(indexCache = fx.dir / "cache")
-      defer: st.finish
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveyShotSegy("held.sgy"))
-      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
-      let before = st.joinReport.serial
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
-        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
-          JoinFile(path: sps.x, kind: jkSps)], joinOptions: JoinOptions(),
-        joinUnits: JoinUnits(survey: suMetres))
-      doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob),
-        "the join did not end"
-      let stations = st.stationsOf(0)
-      doAssert stations != nil, "the file has no stations"
-      st.jobs.holdLane()
-      var s = st.settings
-      s.map.filters = {mfPositionOff}
-      st.apply Command(kind: ckSettings, settings: s)
-      let job = st.recordQc.job
-      doAssert job != NoJob, "no record check was queued"
-      doAssert st.survey.qcHeld.anyIt(it.job == job and it.relations == stations),
-        "the record check does not hold the stations it reads"
+    for ending in CheckEnd:
+      var pinned: ref SurveyGeometry = nil
+      withFixtures fx:
+        let sps = fx.surveySps()
+        var st = initAppState(indexCache = fx.dir / "cache")
+        defer:
+          gate.open()
+          setJobHook(nil)
+          if ending != ceQuit: discard st.shutdown()
+        if ending == ceLeave:
+          st.rememberFilesIn(fx.dir / "config")
+          st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+          doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveyShotSegy("held.sgy"))
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        let before = st.joinReport.serial
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+          joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+            JoinFile(path: sps.x, kind: jkSps)], joinOptions: JoinOptions(),
+          joinUnits: JoinUnits(survey: suMetres))
+        doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob and
+          st.jobs.active.len == 0),
+          "the join did not end"
+        let stations = st.stationsOf(0)
+        doAssert stations != nil, "the file has no stations"
+        let (relations, _) = st.qcRelations(st.shownDomain)
+        doAssert relations != nil, "the file has no relations"
+        armHook(hjRecord)
+        var s = st.settings
+        s.map.filters = {mfPositionOff}
+        st.apply Command(kind: ckSettings, settings: s)
+        let job = st.recordQc.job
+        doAssert job != NoJob and waitUntil(seen.load == 1), "the check did not start"
+        doAssert (job, stations) in toSeq(st.survey.recordQcHolds),
+          "the record check does not hold the stations it reads"
+        s.map.filters.incl mfUndecodable
+        st.apply Command(kind: ckSettings, settings: s)
+        let next = st.recordQc.job
+        doAssert next != NoJob and next != job and job in st.recordQc.replaced
+        doAssert (job, relations) in toSeq(st.survey.recordQcHolds)
+        doAssert (next, stations) in toSeq(st.survey.recordQcHolds)
+        if ending == ceQuit:
+          pinned = stations
+          doAssert not st.shutdown(wait = initDuration(milliseconds = 50))
+          doAssert st.jobs.workingOn(job)
+          gate.open()
+          doAssert waitUntil(not st.jobs.workingOn(job))
+        else:
+          armHook(hjRecord) # Keep both workers out while only the first is abandoned.
+          doAssert st.jobs.tend(getMonoTime() + CancelGrace)
+          doAssert waitUntil(seen.load == 1)
+          discard st.drainInbox()
+          doAssert st.jobs.workingOn(job) and job notin st.recordQc.replaced
+          doAssert (job, stations) notin toSeq(st.survey.recordQcHolds)
+          doAssert (next, stations) in toSeq(st.survey.recordQcHolds)
+          doAssert not st.survey.leftChecks.anyIt(it.job == next), "the new check was abandoned"
+          if ending == ceLeave:
+            st.apply Command(kind: ckCloseProject)
+            doAssert not st.inProject
+          else:
+            st.apply Command(kind: ckClose, file: st.sessions[0].id)
+          discard st.drainInbox()
+          doAssert st.sessions.len == 0 and st.jobs.workingOn(job)
+          for geometry in [stations, relations]:
+            doAssert st.survey.leftChecks.anyIt(it.job == job and it.relations == geometry),
+              "the abandoned check lost its survey input"
+          gate.open()
+          doAssert st.settle(not st.jobs.workingOn(job) and not st.jobs.workingOn(next))
+          doAssert not st.survey.leftChecks.anyIt(it.job == job)
+          doAssert toSeq(st.survey.recordQcHolds).len == 0
+      if ending == ceQuit:
+        doAssert not isUniqueRef(pinned), "quit released the running check's stations"
 
 when isMainModule:
   main()

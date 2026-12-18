@@ -127,7 +127,7 @@ type
       ## X records, reads in place, kept alive until it ends (destroyed after `jobs`,
       ## whose runners stop first)
     leftChecks*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
-      ## those of checks (and of the map's record checks, `qcHeld`) listed
+      ## those of checks (including the map's record checks) listed
       ## cancelled while their work still ran (abandoned, `Jobs.tend`): kept
       ## until the work is back (`Jobs.workingOn`)
     joining*: Joining
@@ -139,10 +139,8 @@ type
       ## the geometries each job given their addresses reads (`holdSurvey`, `holdGeometry`)
       ## and the other objects it is given so (`holdRef`), until it ends; and the join kept
       ## for the next scan (`keepJoin`)
-    qcHeld*: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
-      ## the relation records and the stations geometry (the file's join's, else the
-      ## project's survey) each check of the record shown for the map's filters reads in
-      ## place, kept until it ends
+    qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
+      # The map's record checks read their relations and stations in place.
     loadNamed*: tuple[paths: seq[string]; busyAtOpen: SurveyRefusal; chosen: string]
       ## the files the listing was asked for: loaded when it finds them survey files, unless
       ## survey work is refused then or was when they were named (`busyAtOpen`); `chosen`:
@@ -181,6 +179,24 @@ proc dropHeldAsk*(survey: var SurveyState) {.inline.} =
   ## left: its answer, when it comes, is not taken (`tookHeld`), and survey work in the next
   ## project does not wait for it.
   survey.heldAsk = NoRequest
+
+proc holdRecordQc*(survey: var SurveyState; job: JobId; geometry: ref SurveyGeometry) {.inline.} =
+  ## Keeps the relations or stations read by a map check alive even if another check replaces it.
+  survey.qcHeld.add (job, geometry)
+
+proc finishRecordQc*(survey: var SurveyState; job: JobInfo) =
+  ## Releases this job's inputs, moving an abandoned check's holds to `leftChecks`
+  ## until `Jobs.workingOn` clears.
+  if job.abandoned:
+    for c in survey.qcHeld:
+      if c.job == job.id: survey.leftChecks.add c
+  survey.qcHeld.keepItIf(it.job != job.id)
+
+iterator recordQcHolds*(survey: SurveyState): (JobId, ref SurveyGeometry) =
+  ## Yields each map check and the geometry to pin at quit. Abandoned checks already
+  ## moved to `leftChecks` are pinned separately.
+  for c in survey.qcHeld:
+    yield (c.job, c.relations)
 
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own
