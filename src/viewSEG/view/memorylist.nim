@@ -25,12 +25,12 @@ type
     silent*: bool    ## its drive did not answer the look
 
 proc memoryRows*(records: openArray[FileRecord]; now = getTime()): seq[MemoryRow] =
-  ## A row per record, in their order (the newest opened first).
+  ## A row per record including its pick count, in their order (the newest opened first).
   for r in records:
     let days = if r.opened == Time(): 0 else: max(0, int((now - r.opened).inDays))
     result.add MemoryRow(doc: r.doc, name: r.name, path: r.path,
       opened: (if r.opened == Time(): "" else: r.opened.local.format("yyyy-MM-dd HH:mm")),
-      days: days, kept: keptWords(r.edits), size: sizeText(r.identity.size),
+      days: days, kept: keptWords(r.edits, r.marks), size: sizeText(r.identity.size),
       entry: sizeText(r.bytes), gone: r.gone, unreached: r.unreached, looking: r.looking,
       silent: r.silent)
 
@@ -48,12 +48,12 @@ func counted(n: int64; one, many: string): string =
   insertSep($n, ',') & " " & (if n == 1: one else: many)
 
 func countsWords*(c: Counts): string =
-  ## What the records database holds, in a sentence: its files (those with edits kept and
-  ## with a choice made among them), the places they were seen, the edit sets set apart,
-  ## its job rows, its size on disk and the free part (later writes reuse it; the file is
-  ## not rebuilt).
+  ## Summarizes the files with edits, choices and pick marks, total marks, sightings,
+  ## set-apart edits, job rows and the space used and free on disk.
   "It holds " & counted(c.contents, "file", "files") & " (" & insertSep($c.withEdits, ',') &
-    " with edits kept, " & insertSep($c.withTreat, ',') & " with a choice made), " &
+    " with edits kept, " & insertSep($c.withTreat, ',') & " with a choice made, " &
+    insertSep($c.withMarks, ',') & " with pick marks), " &
+    counted(c.marks, "pick mark", "pick marks") & ", " &
     counted(c.sightings, "place seen", "places seen") & ", " &
     counted(c.apart, "edit set set apart", "edit sets set apart") & " and " &
     counted(c.jobRows, "job row", "job rows") & ": " & sizeText(c.bytes) & " on disk, " &
@@ -74,7 +74,7 @@ proc planWords*(plan: openArray[ContentRow]; before: int64): string =
     $(plan.len - kept) & " that keep nothing. The file keeps its size and reuses the space."
 
 proc planNames*(plan: openArray[ContentRow]; rows: openArray[MemoryRow]): seq[string] =
-  ## The plan's contents that keep edits or a choice, by the name File memory lists them
+  ## The plan's contents that keep edits, choices or pick marks, by the name File memory lists them
   ## under (with what is kept), the oldest first; one the list lacks by its size.
   var at = initTable[string, int]()
   for i, r in rows: at[r.doc] = i
@@ -89,7 +89,7 @@ func aboutWords*(recordsFile, project: string): string =
   ## working database of the open project `project` (its local file `recordsFile`, never in
   ## the project folder, D148), the records database of a run with no project ("" for
   ## `project`), or nothing in a run that keeps nothing ("" for `recordsFile`).
-  "What viewSEG remembers about the files you opened: their kills and polarity reversals, " &
+  "What viewSEG remembers about the files you opened: trace edits, choices and pick marks, " &
     "kept by each file's content (so a file renamed or moved keeps them) in " &
     (if recordsFile.len == 0: "nothing in this run"
     elif project.len > 0: "the working database of the project " & project &

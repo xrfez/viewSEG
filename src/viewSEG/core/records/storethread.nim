@@ -58,7 +58,9 @@
 ## and a new empty one starts; a newer one is left for `db.open` to refuse. One of
 ## the current version that lacks a table, column, index or trigger of it (an
 ## earlier build of the same step made it) is closed and renamed aside the same way
-## after the open. A read-only open is not renamed. A `StoreBusy` while
+## after the open. A missing `pick_mark` is the exception. A writable open adds
+## it in place and a read-only open treats it as empty. A read-only database
+## with any other gap is refused without renaming it. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
 ## A creation another open commits while this one reads the schema is not refused
 ## as older: `open` reads the version and the table count in one transaction, and
@@ -455,7 +457,8 @@ proc retireIncomplete(w: var Worker; s: var Slot; mode: DatabaseMode; code: var 
   ## True when the opened database of `s` holds the whole current schema, or when
   ## it did not and was set aside (as an older one is, D305) and a new one opened
   ## in its place. A read-only one is not renamed: it is closed and not used.
-  ## A writable one gains a missing `pick_mark` first (`addMarks`).
+  ## A missing `pick_mark` alone is allowed. A writable open adds it first
+  ## (`addMarks`) and a read-only open works without it.
   if mode == dmReadWrite and not s.addMarks():
     return false
   let gap = s.lacking(mode)
@@ -639,25 +642,26 @@ proc readFor(w: Worker; q: var Queued) =
     w.d.reply(q, q.answerFor(akUnavailable, why))
   else:
     var ans = q.answerFor()
+    let noMarks = w.slots[i].noMarks
     try:
       case q.req.kind
-      of rqLookup: ans.lookups = w.slots[i].db.lookup(q.req.items)
-      of rqContents: ans.rows = w.slots[i].db.contentsById(q.req.ids)
+      of rqLookup: ans.lookups = w.slots[i].db.lookup(q.req.items, noMarks)
+      of rqContents: ans.rows = w.slots[i].db.contentsById(q.req.ids, noMarks)
       of rqSightings:
         for id in q.req.ids:
           ans.sightings.add w.slots[i].db.sightingsOf(id)
       of rqPage:
-        ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
+        ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0), noMarks)
       of rqPlan:
-        ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
+        ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids, noMarks)
       of rqShots: ans.shotTable = w.slots[i].db.readShotTable()
-      of rqCounts: ans.counts = w.slots[i].db.counts()
+      of rqCounts: ans.counts = w.slots[i].db.counts(noMarks)
       else: discard
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
 
-proc picksTurn(w: Worker; q: var Queued) =
+proc picksTurn(w: var Worker; q: var Queued) =
   ## A pick read or write of an open project store. A store that could not be opened
   ## and a read-only one refuse a write with one answer. A stored mark that cannot be
   ## read is left out of the answer and logged.
@@ -676,7 +680,9 @@ proc picksTurn(w: Worker; q: var Queued) =
     let id = q.req.pickContent
     try:
       if writing:
-        w.slots[i].db.writePicks(id, q.req.picks)
+        let number = w.slots[i].db.writePicks(id, q.req.picks)
+        if number == w.slots[i].lastSeq + 1:
+          w.slots[i].lastSeq = number
       else:
         var skipped: seq[string] = @[]
         ans.picks = w.slots[i].db.readPicks(id, skipped)

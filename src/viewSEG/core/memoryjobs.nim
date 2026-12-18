@@ -8,8 +8,8 @@
 ##   records database holds of the stamps of all the gather's source files, in one request.
 ## - `fullHashWork` (the lane of hashes): the hash of every byte of the file,
 ##   which confirms the identity or tells the files apart.
-## - `listMemoryWork`: the contents the records database keeps edits or a choice for, for
-##   the File memory window; then `lookWork`: whether each file is where it was last seen,
+## - `listMemoryWork`: contents with edits, choices or pick marks for the File memory
+##   window. Then `lookWork` checks whether each file is where it was last seen,
 ##   folder by folder (a folder whose drive does not answer holds only its
 ##   own entries).
 ## - `exportEditsWork`: a file's list, with each edited trace's record and
@@ -26,7 +26,7 @@
 
 import std/[options, os, strutils, tables, times]
 import parseSEG
-import filememory, filesystem, identity, inbox, jobs, nif, threads, treatas
+import filememory, filesystem, identity, inbox, jobs, nif, threads
 import app/gathersources
 import records/[queries, storeprotocol, storethread]
 
@@ -102,7 +102,7 @@ proc fullHashWork*(path: string; id: FileIdentity; modified: Time;
 const MaxListed* = 100_000 ## the most contents File memory lists
 
 proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
-  ## Posts `mkMemoryList`: the contents the records database keeps edits or a choice for, the
+  ## Posts `mkMemoryList`: the contents the records database keeps edits, choices or marks for,
   ## most recently seen first, each with where it was seen last (`FileRecord.doc` is its key,
   ## `recordKey`).
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -114,7 +114,7 @@ proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
     else:
       var rows: seq[ContentRow] = @[]
       for r in page.rows:
-        if (r.edits.isSome and r.edits.get.lists.len > 0) or r.treatOf.isSet:
+        if r.keepsSomething:
           rows.add r
       var ids: seq[ContentId] = @[]
       for r in rows: ids.add r.id
@@ -129,7 +129,7 @@ proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork {.jobMaker.} =
         if not ctx.progress(i, rows.len): raise newException(JobCancelledError, "cancelled")
         var rec = FileRecord(identity: FileIdentity(size: r.size, quick: r.quick,
           full: r.full.get(0), fullKnown: r.full.isSome), doc: recordKey(r.id),
-          traces: int(r.traces), treat: r.treatOf,
+          traces: int(r.traces), treat: r.treatOf, marks: r.marks,
           opened: timeOfNs(r.lastOpened.get(r.lastSeen)), looking: true)
         if int64(r.id) in latest:
           let s = latest[int64(r.id)]

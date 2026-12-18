@@ -113,7 +113,9 @@ envelope and others.
 [reference archive](docs/user/references.md#reference-archive) live in the project folder.
 New projects can copy the display presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the
-survey, edits, first-break marks, shot table and job counts. Reopening restores the survey from that database. After a project folder
+survey, edits, first-break marks, shot table and job counts. [File memory](docs/project.md)
+shows how many pick marks each file keeps before you remove records.
+Reopening restores the survey from that database. After a project folder
 moves on the same computer, viewSEG offers to reuse its database only if the destination
 can accept it. You confirm the move, and Messages explains any failure.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project

@@ -1897,13 +1897,18 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The automatic pick and model time are evidence for that mark only. Automatic picks
   are recomputed. Times on a trace are in ms before any edit shift.
   `rqPicksWrite` replaces the supplied keys together and `rqPicksRead` reads one
-  content. A reason is stored cut to 256 bytes, as a station move's note is. A store
+  content. The write advances `last_seen` to the newest mark time if later, so
+  compaction rechecks the file's age against any marks made since the preview.
+  The store thread records its own change number only if no other writer intervened.
+  A reason is stored cut to 256 bytes, as a station move's note is. A store
   that could not be opened and a read-only one refuse a pick write with the same
   answer; nothing is kept in memory instead. A stored row that is not a valid mark is
-  left out of a read and logged; the content's other marks are still read.
+  left out of a read and logged, including a source or verdict with a noncanonical
+  spelling. The content's other marks are still read.
   A step-5 database made before `pick_mark` gains the table on its first writable
   open, in place (no version change, nothing set aside); a read-only open or a
-  folder copy's check uses it without the table, and its pick reads find no marks.
+  folder copy's check uses it without the table. Its pick reads find no marks and
+  its content rows and removal plan count zero marks.
   A changed file leaves its marks with the old content. A marked content counts
   as having data for compaction. Removing it deletes its marks. Joining identical
   contents keeps both sets of marks, taking the newer judgement for the same trace
@@ -2059,13 +2064,15 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   their `FileEdits` (`merge`: the union, both histories); a path that changes on disk leaves
   the group with a copy (`unlink`). **The folder listing** reads what each listed file is
   treated as with its kind, one lookup for a batch of files (`kindsWork`), never a walk of the
-  store. **The File memory window** reads the contents with edits or a choice on a job
+  store. **The File memory window** reads contents with edits, choices or pick marks
+  (`ContentRow.keepsSomething`) on a job
   (`listMemoryWork`: one page and their sightings, `memoryList`, each named by its key
   `recordKey`), then looks at where each file is, folder by folder (`lookWork`: gone, its
   folder not reached, or "not answering" once a folder's look has been silent `StallAfter`,
   the folders after it looked at by a new job) and removes those the user confirms
   (`ckForgetFiles`, each said in the log). What the database holds (`ckLookDatabase`) is
-  read by a job that asks the store thread (`countsRequest`: `counts`, the job tables' rows
+  read by a job that asks the store thread (`countsRequest`: `counts`, including pick
+  marks and how many files have them, the job tables' rows
    together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents
    open files are, are bound to, are checked against or park edits of (`spareIds` in
    `recordspage`; state passes those ids) and kept in

@@ -68,6 +68,7 @@ type
       ## confirmed, so callers ask `confirmedOf`.
     edits*: Option[EditsRow]
     treat*: Option[TreatRow]
+    marks*: int64 ## Stored pick marks for this content, zero without a pick table.
 
   OfferKind* = enum
     okApart   ## an edit set tied to no confirmed content
@@ -123,6 +124,8 @@ type
   Counts* = object
     ## What the records database holds (`counts`).
     contents*, withEdits*, withTreat*, sightings*, apart*: int64
+    marks*: int64     ## Stored pick marks across all files.
+    withMarks*: int64 ## Files with at least one stored pick mark.
     jobRows*: int64   ## the rows of the job tables together (`JobTablePrefixes`)
     bytes*: int64     ## the database file's size, all its pages
     freeBytes*: int64 ## the part of `bytes` that is free pages: space a later write reuses
@@ -146,7 +149,8 @@ const
     "c.last_seen, c.last_opened, c.changed_seq, "
   EditsColumns = ", e.revision, e.changed_at, e.killed, e.reversed, e.excluded, " &
     "e.filtered, e.shifted, e.aux, e.all_reversed, e.lists, e.extra, " &
-    "t.kind, t.grouping, t.sub, t.changed_at, t.kind_at, t.grouping_at, t.sub_at"
+    "t.kind, t.grouping, t.sub, t.changed_at, t.kind_at, t.grouping_at, t.sub_at, " &
+    "(SELECT count(*) FROM pick_mark WHERE content_id = c.id)"
   ContentFrom = " FROM content c LEFT JOIN edits e ON e.content_id = c.id " &
     "LEFT JOIN treat t ON t.content_id = c.id "
   ContentByStampSql* = "SELECT " & ContentColumns &
@@ -171,6 +175,14 @@ const
     "ORDER BY c.last_seen DESC, c.id DESC LIMIT ?1 OFFSET ?2"
     ## a page of contents, the most recently seen first
 
+proc prepareWithMarks(db: Database; sql: string; noMarks: bool): Statement =
+  # A read-only database from before pick_mark sees an empty set in both the
+  # count and the bare-content test. No table is created on that connection.
+  if noMarks:
+    db.prepare("WITH pick_mark(content_id) AS (SELECT NULL WHERE 0) " & sql)
+  else:
+    db.prepare(sql)
+
 proc optInt(st: Statement; i: int): Option[int64] =
   if st.columnIsNull(i): none(int64) else: some(st.columnInt(i))
 
@@ -193,7 +205,7 @@ proc contentAt(st: Statement): ContentRow =
     quick: unbits(st.columnInt(2)), traces: (if st.columnIsNull(4): 0 else: st.columnInt(4)),
     firstSeen: st.columnInt(5), lastSeen: st.columnInt(6),
     lastOpened: st.optInt(7), changedSeq: st.columnInt(8),
-    confirmed: st.columnInt(9) != 0)
+    confirmed: st.columnInt(9) != 0, marks: st.columnInt(28))
   if not st.columnIsNull(3):
     result.full = some(unbits(st.columnInt(3)))
   if not st.columnIsNull(10):
@@ -219,14 +231,15 @@ proc apartOffers(st: Statement): seq[Offer] =
       modified: st.columnInt(4), madeAt: st.columnInt(5), why: st.columnText(6),
       lists: st.columnText(7))
 
-proc lookup*(db: Database; items: openArray[LookupItem]): seq[Lookup] =
+proc lookup*(db: Database; items: openArray[LookupItem]; noMarks = false): seq[Lookup] =
   ## For each item (in order): the contents with its size and quick hash, each marked
   ## `confirmed` when a sighting of it has the stamp's modification time, with their
-  ## edits and treat rows; and the offers at its path: the edit sets set apart there,
-  ## and the other contents with edits seen there (not those already in `contents`).
+  ## edits, treat and pick count (zero for `noMarks`). Offers at the path include
+  ## edit sets set apart there and other contents with edits seen there, excluding
+  ## those already in `contents`.
   ## All items are read under one snapshot.
   result = newSeq[Lookup](items.len)
-  let byStamp = db.prepare(ContentByStampSql)
+  let byStamp = db.prepareWithMarks(ContentByStampSql, noMarks)
   let apart = db.prepare(ApartAtPathSql)
   let atPath = db.prepare(OffersAtPathSql)
   db.reading:
@@ -265,8 +278,8 @@ proc confirmedOf*(l: Lookup): Option[ContentId] =
   if found != 1:
     result = none(ContentId)
 
-proc rows(db: Database; sql: string; a, b: int64): seq[ContentRow] =
-  let st = db.prepare(sql)
+proc rows(db: Database; sql: string; a, b: int64; noMarks: bool): seq[ContentRow] =
+  let st = db.prepareWithMarks(sql, noMarks)
   st.bindInt(1, a)
   if b >= 0:
     st.bindInt(2, b)
@@ -279,9 +292,10 @@ proc currentSeq*(db: Database): int64 =
   if st.step():
     result = st.columnInt(0)
 
-proc contentsChangedSince*(db: Database; since: int64): seq[ContentRow] =
+proc contentsChangedSince*(db: Database; since: int64; noMarks = false): seq[ContentRow] =
   ## The contents written after sequence number `since`, oldest change first.
-  db.rows(ChangedSinceSql, since, -1)
+  ## Pick counts are zero on an earlier database without the table (`noMarks`).
+  db.rows(ChangedSinceSql, since, -1, noMarks)
 
 type ChangedIds* = object
   ## What `changedIds` found.
@@ -304,15 +318,17 @@ proc changedIds*(db: Database; since: int64; limit: Natural): ChangedIds =
         result.more = true
     result.currentSeq = db.currentSeq
 
-proc listContents*(db: Database; limit: Natural; offset: Natural = 0): seq[ContentRow] =
-  ## A page of contents with their edits and treat, the most recently seen first.
-  db.rows(ListPageSql, int64(limit), int64(offset))
+proc listContents*(db: Database; limit: Natural; offset: Natural = 0;
+    noMarks = false): seq[ContentRow] =
+  ## A page of contents with edits, treat and pick counts (zero for `noMarks`),
+  ## the most recently seen first.
+  db.rows(ListPageSql, int64(limit), int64(offset), noMarks)
 
-proc contentsById*(db: Database; ids: openArray[ContentId]): seq[ContentRow] =
+proc contentsById*(db: Database; ids: openArray[ContentId]; noMarks = false): seq[ContentRow] =
   ## The contents with these ids, in the order given; one that does not exist is
-  ## absent from the result.
-  let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
-    "WHERE c.id = ?1")
+  ## absent from the result. Pick counts are zero for `noMarks`.
+  let st = db.prepareWithMarks("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+    "WHERE c.id = ?1", noMarks)
   for id in ids:
     st.reset()
     st.bindInt(1, int64(id))
@@ -371,17 +387,21 @@ proc fileBytes*(db: Database): int64 =
   ## The size of the database file: its pages (what a checkpoint leaves on disk).
   db.pragmaInt("page_count") * db.pragmaInt("page_size")
 
-proc counts*(db: Database): Counts =
-  ## How many contents, edits rows, chosen treats, sightings and set-apart edit sets the
-  ## database holds, the rows of its job tables together, and the size of its file (its
-  ## pages, and the free ones among them). Every row is counted: for the store thread,
-  ## never the UI thread.
+proc counts*(db: Database; noMarks = false): Counts =
+  ## Counts contents, files with edits, choices or pick marks, individual marks,
+  ## sightings, set-apart edit sets and job rows. Includes total and free file sizes.
+  ## Both pick counts are zero for `noMarks`. Runs on the store thread.
   proc one(db: Database; table: string): int64 =
     let st = db.prepare("SELECT count(*) FROM " & table)
     if st.step(): result = st.columnInt(0)
   result = Counts(contents: db.one("content"), withEdits: db.one("edits"),
     withTreat: db.one("treat WHERE kind IS NOT NULL OR grouping IS NOT NULL OR " &
       "sub IS NOT NULL"), sightings: db.one("sighting"), apart: db.one("apart"))
+  let marks = db.prepareWithMarks("SELECT count(*), count(DISTINCT content_id) FROM pick_mark",
+    noMarks)
+  discard marks.step()
+  result.marks = marks.columnInt(0)
+  result.withMarks = marks.columnInt(1)
   var tables: seq[string] = @[]
   let names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
   while names.step():
@@ -395,19 +415,20 @@ proc counts*(db: Database): Counts =
 const NoPickMarks = "NOT EXISTS(SELECT 1 FROM pick_mark WHERE content_id = c.id)"
 
 proc compactionPlan*(db: Database; seenBefore: int64;
-    keep: openArray[ContentId]): seq[ContentRow] =
+    keep: openArray[ContentId]; noMarks = false): seq[ContentRow] =
   ## The contents last seen before `seenBefore` (Unix ns), and every bare content (no
   ## edits, treat or pick marks) whenever seen, except those in `keep` or held by a job:
   ## what removing old records would take, oldest first. Nothing is removed here.
+  ## An earlier database without the pick table (`noMarks`) has no marks.
   var spared = initHashSet[int64]()
   for id in keep:
     spared.incl int64(id)
-  let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+  let st = db.prepareWithMarks("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
     "WHERE (c.last_seen < ?1 OR (e.revision IS NULL AND " & NoPickMarks &
     " AND (t.content_id IS NULL OR " &
     "(t.kind IS NULL AND t.grouping IS NULL AND t.sub IS NULL)))) AND NOT EXISTS(" &
     "SELECT 1 FROM job_owner_file WHERE content_id = c.id) " &
-    "ORDER BY c.last_seen, c.id")
+    "ORDER BY c.last_seen, c.id", noMarks)
   st.bindInt(1, seenBefore)
   while st.step():
     let row = contentAt(st)
@@ -727,8 +748,9 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
 proc compact*(db: Database; ch: ChangeSeq; planned: openArray[ContentId]; seenBefore: int64;
     keep: openArray[ContentId]): int64 =
   ## Removes the contents of `planned` (a plan the user was shown) that
-  ## `compactionPlan(seenBefore, keep)` still holds: one given edits, marks, a choice or a job's
-  ## file since, or in `keep`, stays. How many went.
+  ## `compactionPlan(seenBefore, keep)` still holds. A mark made at or after the cutoff
+  ## advances the last sighting past the age test. The caller includes open and edited
+  ## files to spare in `keep`. Returns the number removed.
   need(db, ch)
   var still = initHashSet[int64]()
   for r in db.compactionPlan(seenBefore, keep):
@@ -919,9 +941,8 @@ func treatOf*(row: ContentRow): TreatAs =
   if row.treat.isSome: toTreatAs(row.treat.get) else: TreatAs()
 
 func keepsSomething*(row: ContentRow): bool =
-  ## Whether a content keeps edits or a choice of what it is treated as: what File memory
-  ## lists. First-break marks live separately.
-  (row.edits.isSome and row.edits.get.lists.len > 0) or row.treatOf.isSet
+  ## Whether File memory lists this content for its edits, choice or pick marks.
+  (row.edits.isSome and row.edits.get.lists.len > 0) or row.treatOf.isSet or row.marks > 0
 
 # ------------------------------------------------------------- times ---
 

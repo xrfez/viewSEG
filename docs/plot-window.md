@@ -2126,16 +2126,21 @@ does not answer holds only its own entries: after 3 seconds they say "not answer
 entry selected, those not opened for a number of days (90 to begin with), or those whose
 file is gone; each removal lists what it takes away and asks first (a listing that comes
 meanwhile does not change what it takes), and Messages names each entry forgotten.
+The list includes files with only first-break pick marks. It shows how many judgements
+and overrides will be lost when you forget a file.
 Nothing is ever dropped on its own. Below the list it says what the records database holds,
 read on the store thread when the window opens and on Refresh: its files (those with edits
-kept and those with a choice made), the places they were seen, the edit sets set apart, the
+kept, a choice made or pick marks), its total pick marks, the places the files were seen,
+the edit sets set apart, the
 rows of its job tables (sources, receivers, preplot, shots, grids and counts) together, and
 the size of its file with the free part of it (later writes reuse that part). Under that,
 what removing old records would take: every file not seen for the age limit with what is
 kept of it, and every file that keeps nothing, but never a file open now nor one a job's
 file holds. **Remove old records** lists those that keep
 something (by name, with what is kept) and asks first; confirming then removes what the
-plan still names (a file opened or edited since stays). The file keeps its size and reuses
+plan still names. A mark counts as a sighting at the time it was made. A file marked
+since the preview stays, as do open files and those with pending edits.
+The database keeps its size and reuses
 the space; Messages says how many files were forgotten, never that the file was made
 smaller. It starts at once, never waiting behind a job such as quality control: a file
 opened after you confirm is opened after the removal (as it is on disk when the removal

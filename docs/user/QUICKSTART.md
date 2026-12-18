@@ -3011,13 +3011,14 @@ See [Handing a list over](../plot-window.md#handing-a-list-over) for format and 
 it, when you last opened it, what is kept, its size, the entry's size, and whether the
 file is still where it was. Remove the entry you select, those not opened for a number of
 days, or those whose file is gone: each asks first, listing what goes, and Messages names
-each one. Below the list it says what the records database holds: how many files (those
-with edits kept, those with a choice made), the places they were seen, the edit sets set
+each one. A file with only pick marks is listed too. Removing its entry deletes those
+marks. Below the list you can see how many files have edits, choices or pick marks,
+the total number of pick marks, the places the files were seen, the edit sets set
 apart, the rows of the project's job tables, and its size on disk with the free part
 (later writes reuse it), and what removing old records would take (files not seen for the
 age limit with what is kept of them, and files that keep nothing; never a file open now).
-**Remove old records** lists it and asks first, then deletes it
-in one step. The file keeps its size and reuses the space; Messages says how many went,
+**Remove old records** lists the entries and asks first. A new pick mark counts as a
+sighting, so a file marked after the preview stays when you confirm. The file keeps its size and reuses the space; Messages says how many went,
 never that the file was made smaller. It stays dimmed
 while a file open now is still being identified. The age limit (365
 days to begin with; 0 for none) is set at the window's foot: when the database opens and

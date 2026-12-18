@@ -65,7 +65,8 @@ type
     path*: string ## where it was last seen
     opened*: Time ## when it was last opened
     modified*: Time ## its modification time then: a file moved keeps it
-    edits*: EditLists ## what is kept, by trace index from 0
+    edits*: EditLists ## Trace edits by index from 0.
+    marks*: int64 ## Pick marks counted for File memory, separate from the edit lists.
     treat*: TreatAs ## what the user told viewSEG to treat the file as (kind, order)
     traces*: int ## the file's traces when its edits were made; 0 when not known
     doc*: string
@@ -1057,9 +1058,8 @@ func merged*(base, ours, theirs: EditLists): EditLists =
   result.shifts = mergedShifts(base, ours, theirs)
   result.auxMarks = mergedAux(base, ours, theirs)
 
-func keptWords*(l: EditLists): string =
-  ## What `l` keeps, in words: "3 killed, 1 reversed, all reversed";
-  ## "nothing" for none.
+func keptWords*(l: EditLists; marks = 0'i64): string =
+  ## Summarizes the edits and any stored pick marks, or "nothing" for none.
   var parts: seq[string]
   if l.lists[teKilled].len > 0: parts.add $l.lists[teKilled].len & " killed"
   if l.lists[teReversed].len > 0: parts.add $l.lists[teReversed].len & " reversed"
@@ -1069,4 +1069,6 @@ func keptWords*(l: EditLists): string =
   if l.auxMarks.len > 0:
     parts.add $l.auxMarks.len & (if l.auxMarks.len == 1: " auxiliary mark" else: " auxiliary marks")
   if l.allReversed: parts.add "all reversed"
+  if marks > 0:
+    parts.add $marks & (if marks == 1: " pick mark" else: " pick marks")
   if parts.len == 0: "nothing" else: parts.join(", ")

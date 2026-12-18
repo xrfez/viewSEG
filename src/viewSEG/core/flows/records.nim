@@ -618,7 +618,8 @@ proc takeHashed*(state: var AppState; m: sink Msg) =
 proc forgetFiles*(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
   ## (`recordKey`, `apartKey`: File memory's and the offers' `doc`) are removed from the records
-  ## database, each said in the log. Forgetting an open file clears its trace edits and
+  ## database along with any pick marks. The log names each entry and its kept marks.
+  ## Forgetting an open file clears its trace edits and
   ## history while its active treat-as choice stays. Its content is made again at its next
   ## kept edit.
   if not keeps(cmd.origin):
@@ -660,7 +661,8 @@ proc forgetFiles*(state: var AppState; cmd: Command) =
         state.bound.del n
         state.parked.del n
       let name = if rec.name.len > 0: rec.name else: key
-      state.log.add(sevInfo, "file memory", "Forgot " & name & " (" & keptWords(rec.edits) &
+      let kept = keptWords(rec.edits, rec.marks)
+      state.log.add(sevInfo, "file memory", "Forgot " & name & " (" & kept &
         (if rec.path.len > 0: ", last seen at " & rec.path else: "") & ").")
       state.memoryList.records.keepItIf(it.doc != key)
       inc state.memoryList.revision

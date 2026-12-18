@@ -21,11 +21,13 @@ written or the save would put the document over its limits, Messages gives the r
 viewSEG refuses the open and releases any lock it took. Every open of the project (from the
 window, by an agent, at a start, the default project) records in it the project's name, its
 folder and the time of the open. Edit > File memory... names it and its path, lists the
-files it remembers, says what it holds (its files, edits, job rows, size on disk and the
+files it remembers, says what it holds (its files, edits, pick marks, job rows, size on disk and the
 free part later writes reuse) and what removing old records would take (the files not seen
 for the age limit, a setting of 365 days to begin with, and those that keep nothing).
-Remove old records deletes that plan in one step once you confirm; the file keeps its size
-and reuses the space. It stays off while a file open now is still being identified
+A file with only first-break judgements or overrides shows its pick count. Forgetting
+the file removes those marks. A mark counts as a sighting at the time it was made.
+When you confirm Remove old records, viewSEG checks the plan again and spares a file
+marked since the preview. The database keeps its size and reuses the space. It stays off while a file open now is still being identified
 (docs/plot-window.md). A project's records start empty. Records made with the project open in an earlier version are in the
 program's own database and are not shown in the project; they are shown with no project
 open. Edits made with no project are not brought into a new project. A database written by

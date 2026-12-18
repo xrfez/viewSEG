@@ -13,14 +13,23 @@
 ## Without the row skip one bad stored row hides every other mark of its content; without
 ## its log line the store thread drops it unsaid.
 ## Without the cut a reason grows without bound.
+## Without the mark count or the shared kept check the plan or File memory loses a file.
+## Without the latest mark time a late write is compacted away. Older marks must not age it.
+## Without the empty-table fallback an earlier read-only database cannot be planned.
+## Without exact spellings a corrupt source or verdict is accepted. Changing >= to > in
+## the join replaces the survivor's override on a tie. Without tracking consecutive writes
+## a poll reports our own mark or misses the intervening writer.
 
-import std/[assertions, locks, options, os, sequtils, strutils, tempfiles]
+import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles]
 from std/importutils import privateAccess
-import viewSEG/core/inbox
+import viewSEG/core/[inbox, jobs, state]
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, travelnames, travelstore]
 from viewSEG/core/stationmoves import MaxMoveNote
 import viewSEG/core/records/storethread {.all.}
 import viewSEG/core/store/db
+from viewSEG/remote/tools import Frontend, stateReport
+import viewSEG/view/memorylist
+import utils/[records, waiting]
 
 const
   WaitMs = 30_000
@@ -49,6 +58,8 @@ proc earlierStepFive(path: string) =
     "VALUES(1,'sps','RS','survey.sps','survey.sps',0,'')"
   d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
     "source_type, source_id) VALUES(7, 1, 'live', 1, 'airgun', 's1')"
+  d.writing(ch):
+    discard d.upsertContent(ch, 100, 7, none(uint64), 2, 10)
   d.exec "PRAGMA journal_mode=DELETE"
   d.close()
 
@@ -64,9 +75,102 @@ proc kept(path: string): bool =
     d.prepare("SELECT 1 FROM job_source WHERE time_utc_us=7").step()
   d.close()
 
+proc fileMemory(dir: string) =
+  let config = dir / "memory"
+  createDir(config / RecordsFolder)
+  let d = open(recordsFileIn(config), RecordsAppId, Migrations)
+  var id, bare: ContentId
+  d.writing(ch):
+    id = d.upsertContent(ch, 100, 7, none(uint64), 2, 10)
+    bare = d.upsertContent(ch, 100, 8, none(uint64), 2, 60)
+    doAssert d.upsertSighting(ch, id, dir / "old.sgy", "old.sgy", 10, 10)
+  d.writePicks(id, @[Manual, Judgment])
+  var st = initAppState()
+  defer: st.shutdown()
+  st.rememberFilesIn(config)
+  doAssert st.settle(st.recordsReady and not st.recordsPage.looking)
+  st.apply Command(kind: ckLookDatabase)
+  st.apply Command(kind: ckFileMemory)
+  doAssert st.settle(st.recordsPage.planned and not st.recordsPage.looking and
+    st.memoryList.listed and st.memoryList.records.allIt(not it.looking))
+  let page = st.recordsPage
+  doAssert page.plan.mapIt(it.id) == @[id, bare]
+  doAssert "1 not seen since" in planWords(page.plan, page.planBefore), "plan called marks empty"
+  let rows = memoryRows(st.memoryList.records)
+  doAssert rows.len == 1, "wrong File memory rows"
+  doAssert rows[0].kept == "2 pick marks", "wrong kept words"
+  doAssert planNames(page.plan, rows) == @["old.sgy  (2 pick marks)"], "plan omitted marks"
+  doAssert goneRows(rows) == @[0] and notOpenedFor(rows, 1) == @[0]
+  doAssert page.plan[0].marks == 2 and page.dbCounts.withMarks == 1
+  doAssert "2 pick marks" in countsWords(page.dbCounts), "counts omitted marks"
+  let answer = parseJson(st.stateReport(Frontend(), """{"parts":["memory"]}"""))
+  let memory = parseJson(answer["content"][0]["text"].getStr)["memory"]
+  doAssert memory["files"][0]["kept"].getStr == "2 pick marks", "memory omitted marks"
+  doAssert memory["files"][0]["marks"].getInt == 2
+  doAssert memory["database"]["withMarks"].getInt == 1
+  doAssert memory["database"]["marks"].getInt == 2, "memory count omitted marks"
+  doAssert memory["database"]["plan"]["keeping"].getInt == 1, "memory plan omitted marks"
+  var late = Unknown
+  late.madeAt = page.planBefore + 1
+  d.writePicks(id, @[late, Manual])
+  d.writing(ch):
+    doAssert d.compact(ch, page.plan.mapIt(it.id), page.planBefore, []) == 1, "late mark lost"
+  d.writePicks(id, @[Judgment])
+  doAssert d.contentsById([id])[0].lastSeen == late.madeAt, "older mark aged content"
+  doAssert d.readAll(id) == @[Manual, Judgment, late]
+  let item = LookupItem(stamp: Stamp(size: 100, quick: 7, modified: 10))
+  doAssert d.lookup([item])[0].contents[0].marks == 3
+  doAssert d.contentsChangedSince(0)[0].marks == 3
+  st.apply Command(kind: ckFileMemory)
+  doAssert st.settle(not st.memoryList.listing)
+  st.apply Command(kind: ckForgetFiles, forget: @[rows[0].doc])
+  doAssert st.settle(st.allWritten and st.memoryList.records.len == 0)
+  doAssert st.log.anyIt("Forgot old.sgy (3 pick marks" in it.text), "Forget omitted marks"
+  doAssert d.readAll(id).len == 0, "Forget left marks"
+
+proc changeNotice(path: string) =
+  # Drive each poll explicitly so the other connection's commit cannot race a timer.
+  privateAccess(StoreObj)
+  privateAccess(Worker)
+  privateAccess(Slot)
+  privateAccess(Queued)
+  let box = initInbox()
+  var queue = StoreObj(poster: box.poster())
+  let store = StoreId(1)
+  var worker = Worker(d: addr queue, slots: @[Slot(id: store, kind: skProject, state: ssReady,
+    db: open(path, RecordsAppId, Migrations))])
+  let side = open(path, RecordsAppId, Migrations)
+  var ours, theirs: ContentId
+  side.writing(ch):
+    ours = side.upsertContent(ch, 100, 1, none(uint64), 2, 10)
+  worker.poll()
+  var mail: seq[Msg] = @[]
+  box.drainInto(mail)
+  var q = Queued(req: picksWriteRequest(store, ours, @[Manual]))
+  worker.picksTurn(q)
+  side.writing(ch):
+    theirs = side.upsertContent(ch, 100, 2, none(uint64), 2, 10)
+  worker.poll()
+  mail = @[]
+  box.drainInto(mail)
+  doAssert mail.anyIt(it.kind == mkRecordsDone and it.recAnswer.kind == akOk)
+  doAssert mail.anyIt(it.kind == mkRecordsChanged and it.recChange.ids == @[theirs]),
+    "local mark reported"
+  side.writing(ch):
+    theirs = side.upsertContent(ch, 100, 3, none(uint64), 2, 10)
+  q = Queued(req: picksWriteRequest(store, ours, @[Judgment]))
+  worker.picksTurn(q)
+  worker.poll()
+  mail = @[]
+  box.drainInto(mail)
+  doAssert mail.anyIt(it.kind == mkRecordsChanged and theirs in it.recChange.ids),
+    "foreign write skipped"
+
 proc main*() =
   let dir = createTempDir("tpickstore-", "")
   defer: removeDir(dir)
+  fileMemory(dir)
+  changeNotice(dir / "notice.vsdb")
   block fresh:
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)
     let st = d.prepare("""SELECT count(*) FROM pragma_table_list
@@ -127,13 +231,16 @@ proc main*() =
     var earlier = Judgment
     earlier.madeAt = 4
     discard th.checked(picksWriteRequest(project, keep, @[earlier]))
+    var tied = Manual
+    tied.pickMs = some(19.0)
+    discard th.checked(picksWriteRequest(project, keep, @[tied]))
     let joined = th.checked(writeRequest(project, @[joinOp(dup, keep, 55)]))
     doAssert joined.results[0].join.done, joined.results[0].failed
-    doAssert th.checked(picksReadRequest(project, keep)).picks == @[Manual, Judgment, override],
-      "join lost verdict"
+    doAssert th.checked(picksReadRequest(project, keep)).picks == @[tied, Judgment, override],
+      "join lost winning mark"
     doAssert th.checked(picksReadRequest(project, dup)).picks.len == 0
     discard th.checked(picksWriteRequest(project, keep, @[Unknown]))
-    doAssert th.checked(picksReadRequest(project, keep)).picks == @[Manual, Judgment, Unknown]
+    doAssert th.checked(picksReadRequest(project, keep)).picks == @[tied, Judgment, Unknown]
     discard th.checked(closeRequest(project))
 
   block cleanup:
@@ -158,6 +265,9 @@ proc main*() =
     d.writing(ch):
       id = d.upsertContent(ch, 10, 1, none(uint64), 2, 22)
     d.writePicks(id, @[Manual])
+    doAssert "1 pick mark," in countsWords(d.counts)
+    doAssert keptWords(EditLists(), 1) == "1 pick mark", "singular pick count"
+    doAssert keptWords(EditLists()) == "nothing", "empty pick count"
     template invalid(field, value: untyped) =
       block:
         var mark = Judgment
@@ -189,10 +299,11 @@ proc main*() =
     doAssert both[1].reason.len == MaxMoveNote and both[1].reason == other.reason[0 ..< 256],
       "reason not cut"
     for (bad, trace) in [("polarity=2", "trace 0"), ("verdict='guess'", "trace 0"),
-        ("source='auto'", "trace 0"), ("pick_ms=NULL", "trace 0"), ("trace=5", "trace 5")]:
+        ("source='auto'", "trace 0"), ("source='u_ser'", "trace 0"), ("verdict='n_one'", "trace 0"),
+            ("pick_ms=NULL", "trace 0"), ("trace=5", "trace 5")]:
       d.exec "UPDATE pick_mark SET " & bad & " WHERE trace=0"
       skipped = @[]
-      doAssert d.readPicks(id, skipped).len == 1, "bad row hid the others: " & bad
+      doAssert d.readPicks(id, skipped).len == 1, "bad row read: " & bad
       doAssert skipped.len == 1 and trace in skipped[0], "bad row not reported: " & bad
       d.exec "DELETE FROM pick_mark WHERE source='user' OR trace<>1"
       d.writePicks(id, @[Manual])
@@ -230,13 +341,21 @@ proc main*() =
     doAssert looked.problem == cpGood, "copy refused: " & looked.words
     let ro = th.openStore(older, skProject, dmReadOnly)
     doAssert th.checked(picksReadRequest(ro, ContentId(1))).picks.len == 0, "read-only unused"
+    let plan = th.ask(planRequest(ro, 0, @[]), WaitMs)
+    doAssert plan.kind == akOk and plan.rows.len == 1, "read-only plan failed"
+    doAssert not plan.rows[0].keepsSomething and plan.rows[0].marks == 0
+    let item = LookupItem(stamp: Stamp(size: 100, quick: 7))
+    doAssert th.checked(lookupRequest(ro, @[item])).lookups[0].contents == plan.rows
+    doAssert th.checked(contentsRequest(ro, @[plan.rows[0].id])).rows == plan.rows
+    doAssert th.checked(pageRequest(ro, 5, 0)).rows == plan.rows
+    doAssert "0 pick marks" in countsWords(th.checked(countsRequest(ro)).counts)
     discard th.checked(closeRequest(ro))
     let opened = th.openStore(older, skProject)
     let id = th.addContent(opened, 9)
     discard th.checked(picksWriteRequest(opened, id, @[Manual, Judgment]))
     doAssert th.checked(picksReadRequest(opened, id)).picks == @[Manual, Judgment]
     var side = open(older, RecordsAppId, Migrations)
-    side.exec "UPDATE pick_mark SET polarity=2 WHERE source='user'"
+    side.exec "UPDATE pick_mark SET source='u_ser' WHERE source='user'"
     side.close()
     var mail: seq[Msg] = @[]
     box.drainInto(mail)

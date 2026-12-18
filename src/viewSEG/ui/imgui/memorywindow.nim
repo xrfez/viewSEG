@@ -1,6 +1,6 @@
 ## The "File memory" window (Edit > File memory...): what viewSEG remembers
-## about the files opened (their kills and polarity reversals, kept beside
-## them by their content, `core/filememory`), a row per file: the name it
+## about the files opened (trace edits, choices and pick marks, kept by
+## content, `core/filememory`), a row per file: the name it
 ## was last seen under, when it was last opened, what is kept, the file's
 ## size and its entry's. Entries go only through this window: the one
 ## selected, those not opened for a number of days, or those whose file is
@@ -9,7 +9,7 @@
 ##
 ## Above the list, where what it lists is kept: the open project's working database and its
 ## file on this computer (never in the project folder). Below the list, what the records
-## database holds: its files, edits, job rows and
+## database holds: its files, edits, pick marks, job rows and
 ## size on disk (the free part shown), and what removing old records would take
 ## (`ckLookDatabase`, read on the store thread); Remove old records lists the plan and asks
 ## first, then deletes it in one write (`ckCompactDatabase`). The file keeps its size and
@@ -102,8 +102,8 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
       let r = ui.going[j]
       igBulletText("%s", (r.name & "  (" & r.kept & ")").cstring)
     if n > shownRows: igBulletText("%s", ("and " & $(n - shownRows) & " more").cstring)
-    igTextWrapped("%s", ("Their kills and polarity reversals are no longer brought back " &
-      "when they are opened. The files themselves are not touched.").cstring)
+    igTextWrapped("%s", ("Their saved trace edits, choices and pick marks will be deleted. " &
+      "The files themselves are not touched.").cstring)
     igSeparator()
     if igButton((IconTrash & "  Remove").cstring, ImVec2_c(x: 0, y: 0)):
       var docs: seq[string]
@@ -113,7 +113,7 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
       ui.going.setLen 0
       igCloseCurrentPopup()
     marks.mark("memory.confirm.remove")
-    tip("Forget these files' kills and polarity reversals (the files themselves stay)")
+    tip("Forget these files' edits, choices and pick marks (the files themselves stay)")
     igSameLine(0, -1)
     if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
         false):
@@ -142,8 +142,8 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     for j in 0 ..< shownNames: igBulletText("%s", names[j].cstring)
     if names.len > shownNames: igBulletText("%s", ("and " & $(names.len - shownNames) &
       " more").cstring)
-    igTextWrapped("%s", ("Their kills and polarity reversals are no longer brought back " &
-      "when they are opened. The file keeps its size and reuses the space. " &
+    igTextWrapped("%s", ("Their trace edits, choices and pick marks will be deleted. " &
+      "The database keeps its size and reuses the space. " &
       "The files themselves are not touched; files open now are kept.").cstring)
     igSeparator()
     let identifying = st.fileIdentifying

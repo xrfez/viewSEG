@@ -1351,7 +1351,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     for i in 0 ..< min(m.records.len, limit):
       let f = m.records[i]
       files.add %*{"name": f.name, "path": f.path, "opened": $f.opened, "kept":
-        keptWords(f.edits), "size": f.identity.size, "gone": f.gone, "unreached": f.unreached,
+        keptWords(f.edits, f.marks), "marks": f.marks, "size": f.identity.size, "gone": f.gone,
+            "unreached": f.unreached,
         "looking": f.looking, "notAnswering": f.silent, "key": f.doc}
     let rec = state.recordsStatus
     let page = state.recordsPage
@@ -1362,7 +1363,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       "files": files, "problems": m.problems,
       "database": {"counted": page.counted, "looking": page.looking, "why": page.lookWhy,
         "files": c.contents, "withEdits": c.withEdits, "withChoice": c.withTreat,
-        "placesSeen": c.sightings, "setApart": c.apart, "jobRows": c.jobRows,
+        "withMarks": c.withMarks, "marks": c.marks, "placesSeen": c.sightings, "setApart": c.apart,
+        "jobRows": c.jobRows,
         "bytes": c.bytes, "freeBytes": c.freeBytes, "compacting": page.compacting,
         "plan": {"planned": page.planned, "files": page.plan.len, "keeping": page.plan.countIt(
           it.keepsSomething), "why": page.planWhy}}}
@@ -1385,6 +1387,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
+  ## File memory includes stored pick counts per file and across the database.
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
