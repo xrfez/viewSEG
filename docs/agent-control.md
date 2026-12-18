@@ -961,7 +961,9 @@ shot table, its stored references, its stored job counts and a backup of its rec
 deleting a reference, storing a reference from a record, adding or clearing the job counts, and
 backing up the records database into the project folder).
 Supported writes outside the project require write and your approval. With no project open,
-importing a shot log and updating the survey also require write and approval. A run grant supplies
+importing a shot log, importing the survey again, updating the survey and every reference change
+(storing, generating, storing from a record, renaming or deleting) also require write and
+approval: the door raises them to write (`RaisedWithoutProject`). A run grant supplies
 approval for the same kind of write into the same folder.
 When approval is needed, the command replies with
 `{"status":"asked","ask":"<id>","words":...}` and waits for your answer.

@@ -139,6 +139,32 @@ proc main*() =
       doAssert not st.leaveAsking, "asked a second time"
       discard st.shutdown()
 
+    block no_records_home_generate_writes_nothing:
+      # Seen to fail: without the leave's empty-home check the archive is `references`
+      # beside the working directory, and the Generate writes there. The Generate is refused
+      # by `refsWritable` (reads/survey.nim) only while the archive in force is empty.
+      let home = getCurrentDir()
+      let cwd = fx.dir / "NoHomeCwd"
+      createDir(cwd)
+      setCurrentDir(cwd)
+      var st = initAppState()
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "NoHome", dataFolders: @[field])
+      doAssert st.settled(st.project.dir == fx.dir / "NoHome" and st.jobs.active.len == 0),
+        "the project was not made"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settled(st.project.dir.len == 0 and st.jobs.active.len == 0),
+        "Close did not leave the project"
+      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "door", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 200, dtMs: 2,
+        amplitude: 1))
+      doAssert not st.writes("Generate a reference"), "a Generate with no archive was submitted"
+      doAssert st.settled(st.jobs.active.len == 0)
+      var entries = 0
+      for _ in walkDir(cwd): inc entries
+      doAssert entries == 0, "a Generate after a test-only Close wrote to the working directory"
+      discard st.shutdown()
+      setCurrentDir(home)
+
     block other_ordered_writes:
       var st = start(config, fx.dir / "Others", @[field])
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[

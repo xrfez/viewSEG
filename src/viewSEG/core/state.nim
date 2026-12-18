@@ -3325,7 +3325,8 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.dbFind.drop()
   state.releaseLock()
   # With no project (tests only) the config folder's archive is the one in force, read again.
-  state.refsHome = referencesFolder(state.recordsHome)
+  # With no records home there is none: the archive stays empty and writes nothing.
+  state.refsHome = if state.recordsHome.len > 0: referencesFolder(state.recordsHome) else: ""
   state.refs = ReferenceIndex()
   state.refsLoaded = false
   inc state.refsRev

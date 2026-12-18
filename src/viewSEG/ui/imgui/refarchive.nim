@@ -346,20 +346,19 @@ proc stepSelection(ui: var ArchiveUi; st: AppState; step: ListStep) =
   var ids = @[NoneRow]
   let index = st.references
   for i in orderOf(index, ui.sort, ui.descending): ids.add index.entries[i].id
-  if ids.len > 0:
-    let at = ids.find(ui.selected)
-    let last = ids.high
-    let to = case step
-      of lsNext: min(at + 1, last)
-      of lsPrevious: max(at - 1, 0)
-      of lsPageDown: min(max(at, 0) + 10, last)
-      of lsPageUp: max(max(at, 0) - 10, 0)
-      of lsFirst: 0
-      of lsLast: last
-      of lsNone: at
-    if to != at:
-      ui.selected = ids[to]
-      ui.scrollToSelected = true
+  let at = ids.find(ui.selected)
+  let last = ids.high
+  let to = case step
+    of lsNext: min(at + 1, last)
+    of lsPrevious: max(at - 1, 0)
+    of lsPageDown: min(max(at, 0) + 10, last)
+    of lsPageUp: max(max(at, 0) - 10, 0)
+    of lsFirst: 0
+    of lsLast: last
+    of lsNone: at
+  if to != at:
+    ui.selected = ids[to]
+    ui.scrollToSelected = true
 
 const ConfirmId = "Delete this reference?###refs.confirm"
 

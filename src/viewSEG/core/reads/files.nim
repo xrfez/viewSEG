@@ -120,7 +120,7 @@ func refViews*(state: AppState): lent seq[RefView] {.inline.} =
   state.refViews
 
 func referenceArchiveTitle*(state: AppState): string =
-  ## Which archive the window shows: the project's name, or the main one.
+  ## Which archive the window shows: the project's name; with no project (tests only) `main`.
   if state.project.dir.len > 0: "project " & state.project.doc.name else: "main"
 
 func keyOf*(state: AppState; path: string): string =

@@ -192,7 +192,8 @@ const NeedOf*: array[CommandKind, Need] = [
   ## `ckClearSurvey`'s floor is the change. Whether the project keeps the survey
   ## is not in the command: `clearSurveyRefusal` answers, and the door uses that.
   ## `ckUpdateSurvey`, `ckImportAgain`, `ckImportShotLog` and the stored-reference kinds are
-  ## keep. Stored references belong to the open project.
+  ## keep. Stored references belong to the open project. With no project the door raises them
+  ## to write (`RaisedWithoutProject`).
 ## `ckUnderlay` is a change, including `find`: an add at keep is the same class
 ## (the floor is not raised; a write is the handler's keep gate, not a higher
 ## Need). Below keep an agent cannot change an underlay the project keeps, and
