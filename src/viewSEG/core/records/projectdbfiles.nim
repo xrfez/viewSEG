@@ -283,13 +283,12 @@ proc removeProjectDb*(config, key: string): DbRemoval =
 
 # ------------------------------------------------- a folder renamed or moved ---
 
-proc holdsRecords(path: string): bool =
-  ## Whether the database at `path` holds a row in a table other than `meta` and
-  ## `job_meta` (one row the schema makes), read as `readMeta` reads; one that cannot be read
-  ## holds some.
+proc holdsRecords(path: string; logged: bool): bool =
+  # Whether the database at `path` holds a row in a table other than `meta` and
+  # `job_meta` (one row the schema makes), read as `readMeta` reads; one that cannot be read
+  # holds some.
   result = true
   try:
-    let logged = fs.fileExists(path & "-wal")
     var c = db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
       immutable = not logged)
     try:
@@ -318,7 +317,8 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
   let root = config / RecordsFolder / ProjectsFolder
   let own = localDir(config, result.into) / WorkingName
-  if not fs.dirExists(root) or (fs.fileExists(own) and holdsRecords(own)): return
+  if not fs.dirExists(root) or (fs.fileExists(own) and holdsRecords(own, fs.fileExists(own &
+      "-wal"))): return
   var keys: seq[string] = @[]
   try:
     for kind, path in fs.walkDirChecked(root):
@@ -350,7 +350,8 @@ proc moveProjectDb*(config: string; offered: ProjectDb; into: string): DbMove =
   ## Rechecks that the offered database is still there, records the same missing project
   ## folder, and has a different key. An empty working database at `into` can be replaced
   ## with the take. Other files there, including archives, refuse the move and stay in place.
-  ## Returns the reason if the take could not proceed.
+  ## Clears a previous take's aside only after the same checks. A refusal names the aside
+  ## when it blocks the move. Returns the reason if the take could not proceed.
   let key = offered.key
   result = DbMove(key: key, into: into)
   if not isProjectKey(key) or not isProjectKey(into):
@@ -378,13 +379,8 @@ proc moveProjectDb*(config: string; offered: ProjectDb; into: string): DbMove =
     return
   of rGone: discard
   let dest = localDir(config, into)
-  let own = dest / WorkingName
-  let replacing = fs.fileExists(own)
-  if replacing and holdsRecords(own):
-    result.why = "this project folder's records database holds records now"
-    return
   try:
-    if not fs.moveDbFolder(source, dest, emptyDb = if replacing: WorkingName else: ""):
+    if not fs.moveDbFolder(source, dest, WorkingName, holdsRecords):
       result.why = "this project folder has a records database already"
   except CatchableError as e:
     result.why = e.msg

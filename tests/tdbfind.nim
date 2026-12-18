@@ -33,6 +33,9 @@
 ## Without the list-edit refusal during the question, a kept trace rule was accepted and lost.
 ## With the empty-store promise still in the refusal, Yes said it opened a new empty database
 ## after opening the destination database that had acquired a survey.
+## Refusing every existing aside blocked Yes after an interrupted take. Skipping the row
+## check removed a survey. Without the file and folder checks, an archive or the target of
+## a link was removed. Ignoring failed cleanup let the take proceed with the aside still there.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -89,6 +92,8 @@ proc answer(st: var AppState; yes: bool) =
   st.answerDbFind(yes)
   doAssert st.settle(not st.dbFind.asking and not st.dbFind.taking and st.recordsReady and
     not st.surveyBusy and st.jobs.active.len == 0), "the answer did not end"
+
+proc noRecords(path: string; logged: bool): bool {.nimcall.} = false
 
 proc main*() =
   withFixtures fx:
@@ -177,14 +182,58 @@ proc main*() =
       doAssert readFile(own) == empty and readFile(oldDb) == saved,
         "the failed rename changed the databases"
 
-    block asideExists:
+    block unsafeAside:
       let own = dbOf(config, renamed)
       let aside = own.parentDir & ".before-take"
+      let main = aside / WorkingName
+      let archive = aside / "records-old-schema-1.vsdb"
       createDir(aside)
-      let moved = moveProjectDb(config, offered, keyOf(renamed))
-      doAssert moved.why == aside & " exists already", moved.why
-      doAssert fileExists(oldDb) and fileExists(own) and dirExists(aside)
+      proc refused(reason: string) =
+        let moved = moveProjectDb(config, offered, keyOf(renamed))
+        doAssert aside in moved.why, reason
+        doAssert fileExists(oldDb) and fileExists(own) and dirExists(aside)
+      refused("empty folder taken")
+      copyFile(oldDb, main)
+      refused("populated aside taken")
+      doAssert readFile(main) == readFile(oldDb)
+      copyFile(own, main)
+      copyFile(oldDb, archive)
+      refused("archive in aside ignored")
+      doAssert readFile(main) == readFile(own) and readFile(archive) == readFile(oldDb)
       removeDir(aside)
+      when defined(posix):
+        let target = fx.dir / "linked"
+        createDir(target)
+        copyFile(own, target / WorkingName)
+        createSymlink(target, aside)
+        refused("linked aside taken")
+        doAssert fileExists(target / WorkingName), "linked database removed"
+        removeFile(aside)
+
+    block stoppedBetweenRenames:
+      let privateConfig = fx.dir / "stopped"
+      let source = localDir(privateConfig, offered.key)
+      let aside = dbOf(privateConfig, renamed).parentDir & ".before-take"
+      createDir(source)
+      copyFile(oldDb, source / WorkingName)
+      createDir(aside)
+      copyFile(dbOf(config, renamed), aside / WorkingName)
+      refusedPath = aside
+      setFsHook(moveFault)
+      try:
+        let moved = moveProjectDb(privateConfig, offered, keyOf(renamed))
+        doAssert aside in moved.why and dirExists(source), "ignored failed aside removal"
+      finally:
+        setFsHook(nil)
+        refusedPath = ""
+      copyFile(dbOf(config, renamed), aside / WorkingName)
+      st = start(privateConfig)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking and fileExists(aside / WorkingName)
+      st.answer(yes = true)
+      doAssert not dirExists(aside), "Yes left the empty aside behind"
+      doAssert st.project.surveyHeld and not dirExists(source)
+      st.shutdown()
 
     block oldFolderReturned:
       st = start(config)
@@ -255,7 +304,7 @@ proc main*() =
       setFsHook(moveFault)
       try:
         doAssertRaises(OSError):
-          discard fs.moveDbFolder(source, dest)
+          discard fs.moveDbFolder(source, dest, WorkingName, noRecords)
       finally:
         setFsHook(nil)
       doAssert sourceLists == 1, "the move reported the source listing more than once"
@@ -293,14 +342,22 @@ proc main*() =
       st.shutdown()
 
     block renamedYes:
+      let own = dbOf(config, renamed)
+      let aside = own.parentDir & ".before-take"
+      createDir(aside)
+      copyFile(own, aside / WorkingName)
+      writeFile(aside / (WorkingName & "-wal"), "")
+      writeFile(aside / (WorkingName & "-shm"), "")
       st = start(config)
       st.openProject(renamed)
       doAssert st.dbFind.asking, "not asked again after no"
+      doAssert fileExists(aside / WorkingName), "the question cleared the aside before Yes"
       st.answer(yes = true)
       doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
       doAssert st.project.surveyHeld and st.project.doc.store.receivers > 0,
         "the survey did not come back"
       doAssert not dirExists(oldDb.parentDir), "the old database's folder is still there"
+      doAssert not dirExists(aside), "Yes did not clear the stale database and side files"
       doAssert st.said("This project uses the records database kept for " & job)
       st.shutdown()
       # another database of the id whose folder is gone: still not offered
@@ -387,7 +444,7 @@ proc main*() =
       st.openProject(third) # its database holds no records: asked again
       st.answer(yes = false) # its database is open now: the store holds it
       doAssertRaises(IOError):
-        discard fs.moveDbFolder(st.recordsFile.parentDir, fx.dir / "out")
+        discard fs.moveDbFolder(st.recordsFile.parentDir, fx.dir / "out", WorkingName, noRecords)
       doAssert fileExists(st.recordsFile)
       st.shutdown()
 

@@ -1442,37 +1442,58 @@ proc renameDbDir(dir, dest: string): bool {.raises: [IOError, OSError].} =
       if cRename(cstring(dir), cstring(dest)) != 0: failWith(int(posix.errno))
       result = true
 
-proc moveDbFolder*(_: FileSystem; dir, dest: string; emptyDb = ""): bool {.
-    raises: [IOError, OSError].} =
+type
+  RecordsCheck = proc (path: string; logged: bool): bool {.nimcall, gcsafe.}
+
+proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] =
+  # A missing folder needs no replacement. An existing one must have a readable main file.
+  result = @[]
+  if not sidePresent(dir): return
+  if fs.getFileInfo(dir, followSymlink = false).kind != pcDir:
+    raise newException(IOError, dir & " is not a plain directory")
+  let allowed = [name, name & "-wal", name & "-shm"]
+  for _, path in fs.walkDirChecked(dir):
+    let file = path.lastPathPart
+    if file notin allowed:
+      raise newException(IOError, "this project folder's records directory also contains " & file)
+    requireClosed(path, false)
+    result.add file
+  if holdsRecords(dir / name, name & "-wal" in result):
+    raise newException(IOError, "this project folder's records database holds records now")
+
+proc clearStaleAside(aside, name: string; holdsRecords: RecordsCheck) =
+  try:
+    let files = checkedDbFiles(aside, name, holdsRecords)
+    for file in files:
+      fs.removeClosedDb(aside / file)
+    if files.len > 0 and not fs.tryRemoveEmptyDir(aside):
+      raise newException(IOError, "cannot remove the empty folder")
+  except OSError, IOError:
+    raise newException(IOError, "cannot clear " & aside & ": " & getCurrentExceptionMsg())
+
+proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
+    holdsRecords: RecordsCheck): bool =
   ## Renames a closed database's folder and syncs its parent. Every source entry must be
   ## a plain file, and every database file must be closed. Raises when a check or rename
   ## fails. Returns false if the destination exists at the rename.
   ##
-  ## If the caller verified the destination's working database is empty, pass its basename
-  ## as `emptyDb`. Only that file and its WAL and SHM may be set aside and removed. An
-  ## archive or any other entry in the destination refuses the move, as does a destination
-  ## that is a link. The previous folder is restored if the take fails, or kept aside if it
-  ## cannot be put back.
+  ## Only a working database and its WAL and SHM may be replaced in the destination or
+  ## cleared from a previous take's `.before-take` folder. Neither folder may be a link.
+  ## `holdsRecords` checks the main file with its WAL if present and must return true
+  ## for a missing or unreadable database. A failed take restores the previous folder
+  ## or keeps it aside if it cannot be put back.
   ##
   ## The caller serialises database opens and moves for both folders. The move never copies.
   for kind, path in fs.walkDirChecked(dir):
     if kind != pcFile: raise newException(IOError, path & " is not a plain file")
     if hasDbName(path): requireClosed(path, false)
-  if emptyDb.len == 0:
+  let files = checkedDbFiles(dest, workingName, holdsRecords)
+  let aside = dest & ".before-take"
+  clearStaleAside(aside, workingName, holdsRecords)
+  if files.len == 0:
     enter(foWrite, dest)
     result = renameDbDir(dir, dest)
   else:
-    if fs.getFileInfo(dest, followSymlink = false).kind != pcDir:
-      raise newException(IOError, dest & " is not a plain directory")
-    let allowed = [emptyDb, emptyDb & "-wal", emptyDb & "-shm"]
-    var files: seq[string] = @[]
-    for _, path in fs.walkDirChecked(dest):
-      let name = path.lastPathPart
-      if name notin allowed:
-        raise newException(IOError, "this project folder's records directory also contains " & name)
-      requireClosed(path, false)
-      files.add name
-    let aside = dest & ".before-take"
     enter(foWrite, aside)
     if not renameDbDir(dest, aside):
       raise newException(IOError, aside & " exists already")

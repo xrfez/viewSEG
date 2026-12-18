@@ -98,7 +98,8 @@ envelope and others.
 **Keep a job in a project.** A project is always open. Its settings and reference archive
 live in the project folder. The local records database holds the survey, edits, shot table
 and job counts. Reopening restores the survey from that database. After a project folder
-moves on the same computer, viewSEG asks before taking its database.
+moves on the same computer, viewSEG asks before taking its database or clearing an empty
+database left by an interrupted move.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for locating moved data folders across Linux and Windows, merging or replacing surveys,
