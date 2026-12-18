@@ -71,6 +71,7 @@ import std/[importutils, options, os, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[coords, crsdef, crsrows, join, nif, project, projectnif]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/geometry import takeCrs
 import viewSEG/remote/schema
 import utils/[fixtures, waiting]
 

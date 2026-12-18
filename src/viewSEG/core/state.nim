@@ -357,6 +357,8 @@ export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFi
 
 # The station moves, by an alias apart from core/geometry's types. No name of it is passed on.
 import flows/geometry as flowGeometry
+export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitingForCrs,
+  flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog
 from flows/mapqc import endBreaksWork, followBreakFilters, followFirstBreaks, keepBreaks,
   storeQcLimits, storeVibProfile, storeVibWeights, takeFirstBreaks, withoutSignatureFilters
 export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits
@@ -1508,16 +1510,6 @@ func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
   ## The systems the user chose by hand for survey files (`ckChooseCrs`); what the headers
   ## say never replaces them.
   state.crs.crsChoices
-
-func waitingForCrs*(state: AppState): seq[string] =
-  ## The survey files refused for want of a coordinate system, in the order refused, but one
-  ## being loaded: the Files window's line names them.
-  state.crs.waitingForCrs.filterIt(not state.surveyLoading(it))
-
-proc chooseWaitingCrs*(state: var AppState; code: string) =
-  ## Choose system...'s OK in the Files window: `code` is chosen for every file of
-  ## `waitingForCrs`, one system for all (D331); they load together once it is looked up.
-  state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
 func crsSerial(state: AppState): int {.inline.} =
   state.crs.crsSerial
@@ -5015,123 +5007,10 @@ proc projectFolder(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
-proc projectCrs(state: var AppState; cmd: Command) =
-  ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
-  ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
-  ## Nor is a project's system changed while
-  ## the project has a survey (set or taken away alike; the lock starts when the survey is
-  ## in, so a system asked for before it is not refused). Taking the system away makes a
-  ## look-up still to be answered stale, whether or not a system is set.
-  template p: untyped = state.project
-  if state.refuseBelowKeep(cmd): discard
-  else:
-    let was = state.mapCrs.isSome
-    if state.crs.projectCrs(cmd, state.jobs, state.log, state.inbox, state.crsLocked):
-      if not was: state.ignore(cmd, "no coordinate system is set")
-      else:
-        if state.inProject:
-          p.doc.crs = none(CrsDef)
-          p.doc.crsLater = @[]
-          state.projectChanged()
-        state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
-          else: "The coordinate system for this run") & " is taken away.")
-        state.reopenUnderlays()
-
-proc chooseCrs(state: var AppState; cmd: Command) =
-  ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken
-  ## back (an answer still to come is stale). Once that file is loaded, a change or a
-  ## clearing is refused and changes nothing.
-  let c = cmd.crsChoice
-  let loaded = c.path.len > 0 and state.surveyLoaded(c.path)
-  let lockedWords = if loaded: state.fileCrsLockedWords(c.path.extractFilename, cmd.origin) else: ""
-  let mayStore = stores(cmd.origin, knKeep, state.agentLevel)
-  let drop = state.crs.chooseCrs(cmd, state.jobs, state.log, state.inbox, loaded, lockedWords,
-    mayStore)
-  if drop.len > 0: state.dropChosenOnSurvey(drop)
-
-proc takeCrs(state: var AppState; m: Msg) =
-  ## A system the job looked up: set as the project's (kept in the project; the run's with no
-  ## project open) or kept as a survey file's; or why it was not. An answer that is not the
-  ## latest ask for its target is dropped. One that arrives after that survey file is loaded
-  ## is refused and stores nothing, as a change asked then is.
-  template p: untyped = state.project
-  let asked = state.crs.fileAsk(m.crsKey)
-  let loaded = m.crsFor == cfFile and state.surveyLoaded(m.crsKey)
-  let lockedWords = if loaded: state.fileCrsLockedWords(m.crsKey.extractFilename,
-      asked.origin) else: ""
-  let tail = state.crs.takeCrs(m, state.log, state.mapCrs, state.crsLocked, state.inProject,
-    loaded, lockedWords)
-  if tail.keepPath.len > 0: state.keepChosenOnSurvey(tail.keepPath, tail.keepDef)
-  if tail.setProject:
-    p.doc.crs = some(m.crsDef)
-    state.projectChanged()
-  if tail.say.len > 0: state.log.add(tail.sev, "project", tail.say)
-  if tail.reopen: state.reopenUnderlays()
-  for path in tail.waited: state.keepChosenOnSurvey(path, m.crsDef)
-  if tail.waited.len > 0 and not state.refuseSurveyWork():
-    for path in tail.waited: state.loadSurvey(path)
-
 # ------------------------------------------------------- the map's work --
 # What the map shows besides the survey's layers, each made on a job that
 # follows what it depends on (`followMapWork`, after every command and
 # drained inbox): the relation records the planned spreads need.
-
-func unitSources*(state: AppState): seq[tuple[what: string; unit: SurveyUnit]] =
-  ## Each unit the data name for the survey's coordinates, in the order the
-  ## map takes them (the first is the map's): the project's coordinate system (or the one
-  ## chosen for this run: its axes' unit), then the units confirmed with an
-  ## import (or worked out by it from the headers), then each survey file's
-  ## (SPS H20, H201), then each open seismic file's: the unit it was
-  ## imported with, else its headers' (SEG-Y's measurement system, a CRS:
-  ## `headerUnitOf`).
-  let crs = state.mapCrs
-  if crs.isSome and unitOfWord(crs.get.unit) != suNotGiven:
-    result.add ((if state.crs.runCrs == crs: "the coordinate system chosen for this run"
-      else: "the project's coordinate system"), unitOfWord(crs.get.unit))
-  for j in state.survey.joins:
-    if j.units.survey != suNotGiven:
-      let i = state.findSession(j.session)
-      result.add ((if j.units.surveyFromHeaders: "the survey imported for "
-        else: "the units confirmed for ") & (if i >= 0: state.sessions[i].name
-        else: "an import"), j.units.survey)
-  for i in 0 ..< state.survey.layers.layers.len:
-    template l: untyped = state.survey.layers.layers[i]
-    if l.origin == loSurveyFile and l.layerUnit != suNotGiven:
-      result.add (l.name, l.layerUnit)
-  for s in state.sessions:
-    if s.noSeismic: continue # auxiliary traces have no place on the map
-    let j = state.joinedOf(s.id)
-    if j >= 0 and state.survey.joins[j].units.file != suNotGiven:
-      result.add ((if state.survey.joins[j].units.fileFromHeaders: s.name & "'s headers, as imported"
-        else: "the units confirmed for " & s.name & "'s headers"), state.survey.joins[j].units.file)
-    else:
-      let u = headerUnitOf(s.crs)
-      if u != suNotGiven: result.add (s.name & "'s headers", u)
-
-func unitsDisagree*(state: AppState): string =
-  ## When the loaded files name different units: what each says and which
-  ## the map uses, "map.s says US survey feet, shot.sgy's headers metres:
-  ## the map uses US survey feet"; "" when they agree (or none says).
-  let all = state.unitSources
-  let units = state.differingUnits(all)
-  if units.len < 2: return
-  var parts: seq[string]
-  for u in units:
-    var names: seq[string]
-    for (what, v) in all:
-      if v == u and names.len < 3: names.add what
-    parts.add names.join(", ") & " " & $u
-  "The coordinates' units disagree (" & parts.join("; ") & "): the map uses " & $units[0] &
-    ", the first, and converts nothing"
-
-proc followUnits(state: var AppState) =
-  ## Says once in the log when the loaded files' units come to disagree.
-  let words = state.unitsDisagree
-  if words != state.crs.unitsWarned:
-    # Once a session for the same units (stepping through files that say the same
-    # does not repeat it with another file's name).
-    let kind = state.differingUnits(state.unitSources).mapIt($it).join(",")
-    state.crs.followUnits(state.log, words, kind)
 
 const ReceiversDerived = "The receivers' planned shots are made from the X records (no O " &
   "records are loaded)."
@@ -5670,13 +5549,6 @@ proc rereadKinds(state: var AppState) =
       state.files.entries[i].kindState = ksUnread
       state.files.changedAt(i)
   state.startKinds()
-
-proc needCrsCatalog*(state: var AppState) =
-  ## Asks for the list of coordinate systems: the first call starts the job,
-  ## later ones (while it reads, or once it is read) do nothing. After a job
-  ## that was cancelled or failed, a later call starts it again; not in a build
-  ## with no coordinate library, which says so for good.
-  state.crs.needCrsCatalog(state.jobs, state.inbox)
 
 var reportRunHook: proc (state: var AppState; cmd: Command): string {.nimcall.}
 var reportListedHook: proc (state: var AppState) {.nimcall.}

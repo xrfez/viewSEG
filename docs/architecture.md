@@ -296,8 +296,15 @@ changed by a command (`underlayCommand`), each picture opened on a job (`startUn
 `takeUnderlay`), the open project's list loaded and dropped (`loadProjectUnderlays`,
 `dropUnderlays`), the pictures placed again when the map's system changes (`reopenUnderlays`),
 the stall notes and the end of a job without an answer (`noteUnderlayStalls`,
-`underlayJobEnded`). It uses `base` for refusals and the map's follow-up, and `survey` to mark
-the project document changed. `core/state` passes on none of its names.
+`underlayJobEnded`). It also holds the units and coordinate systems of the survey: the
+project's system set or taken away (`projectCrs`), a survey file's system chosen (`chooseCrs`)
+and a looked-up system taken in (`takeCrs`), the files waiting for a system and the one choice
+for all of them (`waitingForCrs`, `chooseWaitingCrs`), the system list asked for
+(`needCrsCatalog`), and the units the data name, their order, and the log line when they
+disagree (`unitSources`, `unitsDisagree`, `followUnits`). It uses `base` for refusals and the
+map's follow-up, `files` to refuse survey work, and `survey` to mark the project document
+changed and to load or keep a file's system. `core/state` passes on `unitSources`,
+`unitsDisagree`, `waitingForCrs`, `chooseWaitingCrs` and `needCrsCatalog`.
 The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
 processSEG's exclusion rules into the viewer's words.
 
