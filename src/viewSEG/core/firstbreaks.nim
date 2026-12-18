@@ -20,7 +20,7 @@
 ## - What the model is, in words (`modelWords`, for the key's tooltip) and as
 ##   numbers (`velocityUnit`, `segments`): a refraction fit to the record's own
 ##   picks, its velocity or velocities in the offsets' unit per second.
-## - Each trace's signal-to-noise ratio about the fit's time (`snrDb`, `snrOf`), or why it has
+## - Each trace's signal-to-noise ratio about the default fit (`snrDb`, `snrOf`), or why it has
 ##   none (`snrWhy`), and the record's median (`snr`): `core/snrwindows`. The readout ends with
 ##   them.
 
@@ -147,9 +147,9 @@ type
       ## and the traces beside a trace are those nearest in offset
     snrDb*: seq[float64]
       ## per trace of the record: its signal-to-noise ratio in dB (`core/snrwindows`) around the
-      ## time of the record's own fit (a given model, `withModel`, does not move it); NaN for none
+      ## default fit's time, independent of the picks shown and any given model. NaN for none
     snrWhy*: seq[SnrReason] ## per trace: why it has no `snrDb` (`snMeasured` when it has one)
-    snrGapMs*: float64 ## the gap between the two windows: the guide window of the record's fit
+    snrGapMs*: float64 ## the guide window of the default fit, between the two SNR windows
     snr*: SnrSummary ## the median of `snrDb` and how many traces have a value
     revision*: int ## bumped when the lists change
 
@@ -436,10 +436,12 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   ## file time (`modelOf`). The pick time is display time: file time (`pickOf`) plus the
   ## edit shift the plot applies (`displayShiftMs`), so it matches the pick bar on the
   ## drawn trace. The difference is that display pick less the file-time model. "" when
-  ## the record has no result for it, or the trace has neither time.
+  ## the trace has neither time nor an SNR result. A killed or dead trace keeps its reason
+  ## and the record's median even without a time.
   let shift = displayShiftMs(edits, trace, b.dtMs, ruleKilled)
   let (p, m) = (b.pickOf(trace) + shift, b.modelOf(trace))
-  if not (known(p) or known(m)): return ""
+  let i = b.place(trace)
+  if not (known(p) or known(m) or i in 0 ..< b.snrDb.len): return ""
   result = "first break: "
   if known(m): result.add "model " & ms(m) else: result.add "no model"
   result.add ", "
@@ -447,7 +449,6 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   let d = p - m
   if known(d):
     result.add ", " & (if d >= 0: "+" else: "") & formatFloat(d, ffDecimal, 1) & " ms"
-  let i = b.place(trace)
   if i >= 0 and i < b.rule.flagged.len:
     if i < b.rule.firstPick.len and b.rule.firstPick[i]:
       result.add ", the first pass's pick (the guided one was not within the window)"

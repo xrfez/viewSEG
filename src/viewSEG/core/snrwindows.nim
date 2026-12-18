@@ -1,7 +1,7 @@
 ## The signal-to-noise ratio of each trace of a record, around the time the record's first-break
-## model gives it (`core/firstbreaks`' `modelMs`): the two windows, the columns a read of them
-## needs, why a trace has no value, and the record's median. The numbers are fixed; nothing
-## here reads a file (the job that picks the record measures it, `core/firstbreakjobs`).
+## model gives it with default picking, whatever picks are shown. This module defines the
+## windows, the columns to read, the reasons for no value and the record's median.
+## The job that picks the record reads the samples (`core/firstbreakjobs`).
 ##
 ## - **What is measured**: processSEG's windowed SNR (`qc/snr`, estimator `seRatio`, each
 ##   window's mean removed): the mean power of the `SnrSignalMs` after the model time over that

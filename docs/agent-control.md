@@ -762,7 +762,7 @@ traces are picked as one record by offset, with shot statics not removed. In `ge
 source's position changes from row to row and the receiver's is the same on every row;
 `positionsFrom` says the positions are the shot files' (the survey's where they were joined to
 it). The position check of the map's filter does not run on a gather: `positionError` is null
-and `positionCheck` says why. A correlated view still has no picks.
+and `positionCheck` says why. A correlated view gives picks on its listen-time samples.
 
 Each trace's `marks` cell is an array of stored first-break judgments and overrides from
 the project's records database. It has at most one object per `source` (`user` or `agent`).
@@ -807,9 +807,10 @@ residuals are those of another guide's picks.
 
 **Signal-to-noise** (`picks`): `snrDb` is each trace's ratio in dB, as the overlay's readout gives
 it ([plot window](plot-window.md#first-break-overlay)): (signal + noise) / noise, the mean power of
-the 500 ms after the record's first-break model time over that of up to 500 ms before it, the
-gap between them the model's guide window (`snrGapMs` in the summary), each window's mean removed;
-noise alone reads about 0 dB. An unrotated node needs one live geophone on each of its three
+the 500 ms after the record's default first-break model time over that of up to 500 ms before it.
+The gap between the windows is the model's guide window (`snrGapMs` in the summary). The
+default fit uses smoothed picks when available, whatever pick display is selected. Each window's
+mean is removed. Noise alone reads about 0 dB. An unrotated node needs one live geophone on each of its three
 axes. They share one value when the total noise power is positive. A trace with none
 has `null`, and `why` says "no SNR: " and the reason: killed, dead in the headers, no first-break
 model time, no room before (or after) the first break, constant samples before it, samples that are
@@ -885,7 +886,7 @@ the plot shows (change the view with command `view`), and a strip outside the vi
 with a sentence. The bars are painted at the overlay's size for the display's scale and in its
 colours (a flagged trace's link and a weak pick lighter); with the traces closer than three
 pixels the overlay's lines are painted instead of bars; the Aux window draws no overlay, so its
-strip is refused (a receiver gather's plot has one like any record's; a correlated view's has none).
+strip is refused (receiver gathers and correlated views both support the strip).
 If the plot's image is not the size of the view it was drawn for the strip
 is refused too, and asks to be tried again. Geometry the same way:
 

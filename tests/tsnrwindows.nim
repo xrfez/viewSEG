@@ -8,6 +8,8 @@
 ## count check accepted a duplicate inline or four rows. Rejecting one flat axis lost the
 ## node's value, omitting the zero-total check lost its reason. Checking the whole chunk
 ## rejected a NaN outside both windows. Omitting the finite reference row gave "no room".
+## Returning early when both times were absent hid row 5's reason and the median.
+## Using the displayed fit for SNR gave "pick choice moved SNR".
 ## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
 ## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
 ## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
@@ -111,19 +113,19 @@ proc setFilters(st: var AppState; filters: set[MapFilter]) =
   s.map.filters = filters
   st.apply Command(kind: ckSettings, settings: s)
 
-proc shownBreaks(path: string; overlay: bool): FirstBreaks =
+proc shownBreaks(path: string; overlay: bool; basis = pbSmoothed): FirstBreaks =
   ## The first breaks the state keeps for `path`: picked by the overlay's job, or by the
   ## record's check (the map's noise filters) with the overlay off.
   var st = initAppState()
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
   doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
     st.jobs.active.len == 0)
-  if overlay:
-    var d = st.panel(MainPanel).layers[0].display
-    d.firstBreaks = true
-    st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-  else:
-    st.setFilters({mfNoisy, mfWeak, mfLouder, mfNotJudged})
+  var d = st.panel(MainPanel).layers[0].display
+  d.firstBreaks = overlay
+  d.breakPickOn = basis
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  if not overlay:
+    st.setFilters({mfNoisy, mfWeak, mfLouder, mfNotJudged, mfBreakOffModel})
   doAssert st.settle(st.firstBreaks.len == 1 and st.firstBreaks[0].state == bkDone and
     st.jobs.active.len == 0), "no first breaks were kept"
   result = st.firstBreaks[0]
@@ -168,6 +170,13 @@ proc main*() =
       doAssert b.snr.measured == Count - 3, $b.snr
       doAssert snrText(b.snrDb[5], b.snrWhy[5]) == "SNR not measured: killed"
       doAssert "missing" notin snrText(NaN, snDead)
+
+      for i in [5, Dead]:
+        doAssert b.pickMs[i].isNaN and b.modelMs[i].isNaN
+        let words = b.readoutText(i)
+        doAssert snrText(NaN, b.snrWhy[i]) in words and b.snr.summaryWords in words,
+          "no SNR readout for row " & $i
+      doAssert b.readoutText(-1) == "" and b.readoutText(Count) == ""
 
   block samplesThatAreNotNumbers:
     withFixtures fx:
@@ -261,6 +270,21 @@ proc main*() =
         doAssert same(scan.snrDb[i], overlay.snrDb[i]) and scan.snrWhy[i] == overlay.snrWhy[i],
           "the scan's value of trace " & $i & " differs: " & $scan.snrDb[i] & " against " &
           $overlay.snrDb[i]
+
+  block oneReferenceForBothPickChoices:
+    withFixtures fx:
+      let path = fx.snrShot("basis.sgy")
+      var f = openSeismic(path, keys = true)
+      var workers = newProcessPool(2)
+      let scan = breaksOfRecord(addr f, path, 0 ..< f.len, [], shared = addr workers)
+      f.close()
+      for overlay in [true, false]:
+        let raw = shownBreaks(path, overlay, pbAsRecorded)
+        doAssert raw.pickedOn == pbAsRecorded and scan.pickedOn == pbSmoothed
+        doAssert raw.snr == scan.snr and raw.snrGapMs == scan.snrGapMs, "pick choice moved SNR"
+        for i in 0 ..< Count:
+          doAssert same(raw.snrDb[i], scan.snrDb[i]) and raw.snrWhy[i] == scan.snrWhy[i],
+            "pick choice moved row " & $i
 
   block theWindowsAndTheirWords:
     let p = snrParams(40)

@@ -493,9 +493,9 @@ func gatherMoved*(s: Session): lent seq[ReceiverBase] {.inline.} = s.gatherBases
 func gatherOffsetScale*(s: Session): lent seq[float64] {.inline.} = s.gatherScale
   ## Per trace of a receiver gather, what an offset worked out from its coordinates is
   ## multiplied by to be in the gather's unit; empty for another session.
-func findsFirstBreaks*(s: Session): bool {.inline.} = not s.derived or s.gathered
-  ## Whether the first-break overlay finds the first breaks in this session: a file on disk,
-  ## or a receiver gather (its own traces, each from another shot). Not a correlated view.
+func findsFirstBreaks*(s: Session): bool {.inline.} =
+  ## The overlay can pick a file on disk, a receiver gather or a view's correlated traces.
+  not s.derived or s.gathered or s.isCorrelatedView
 func gatherSources*(s: Session): lent seq[string] {.inline.} = s.gatherPaths
   ## The files a receiver gather's traces come from, each once; none for another session.
 func name*(s: Session): string =

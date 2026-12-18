@@ -661,9 +661,9 @@ made (Messages names it), and a killed trace (its file's kill or a project rule'
 not drawn) gets no pick. The offsets are in one unit: traces whose
 files name another length unit are converted exactly; one whose file names none is taken as it
 is only when no other unit is named, else no pick is made for it (and Messages says so). Each trace is from another shot, so shot statics
-(time zero, hole depth, uphole) are not removed; the key's tooltip says so. A correlated view
-still has no first breaks, and the map's first-break filters say they are not for a receiver
-gather.
+(time zero, hole depth, uphole) are not removed. The key's tooltip says so. The map's
+first-break filters are unavailable for a receiver gather. On a correlated view the overlay
+picks the listen-time traces, just as the record's check does.
 
 **Showing one kind.** Click the key's "pick" or its "model" to hide that kind of bar and see
 the other alone; a hidden one stays in the key, dimmed with a hollow swatch and its word
@@ -819,13 +819,15 @@ changed is dropped. The status bar adds, for the trace under the pointer, the mo
 pick's and their difference.
 
 **Signal-to-noise.** The same job measures each trace's signal-to-noise ratio, in dB, about the
-record's own fitted model (a given model does not move it): the mean power of the 500 ms after
-the model's time over that of up to 500 ms before it, with a gap as wide as the model's guide
-window (20 to 100 ms) between them, each window's mean removed, on the samples as loaded (a raw
-sweep record: its correlated view, as the picks are). It reads (signal + noise) / noise: noise
-alone is about 0 dB. An unrotated node needs one live vertical, inline and crossline geophone
-each. They share one value from the sums of their powers. One flat noise window is fine if the
-total noise power is positive. A hydrophone has its own value. Only samples in the trace's two
+record's default fit. It uses the smoothed picking pass when available, even when the displayed
+picks are As recorded. A given model does not move the windows. The ratio compares the mean
+power of the 500 ms after the model's time with that of up to 500 ms before it. The gap
+between them is as wide as the model's guide window (20 to 100 ms). Each window's mean is
+removed from the samples as loaded, using the listen traces on a correlated view. The ratio
+is (signal + noise) / noise. Noise alone reads about 0 dB. An unrotated node needs one live
+geophone on each axis (vertical, inline and crossline). They share one value from the sums
+of their powers. One flat noise window is fine if the total noise power is positive.
+A hydrophone has its own value. Only samples in the trace's two
 windows count. The record's figure is the median of its measured traces, with
 "n of m measured". The status bar's first-break words end with the trace's value, "SNR 12.3 dB",
 or why it has none ("SNR not measured: killed", "dead in the headers", "no first-break model

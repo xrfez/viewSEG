@@ -18,7 +18,7 @@
 ##   first-break filters give a reason that is a gather's.
 ## - The agent's tables name each trace's source file, trace number, source station and shot
 ##   time; the gather's note replaces the derived one.
-## - A correlated view (derived, not a gather) still finds no first breaks.
+## - A derived file without gather or correlated samples finds no first breaks.
 ##
 ## Seen to fail: with the neighbours taken along the receiver's stations (the shot's rule), the
 ## shown order changed the flags ("the order changed the neighbours"); with the interval taken
@@ -418,8 +418,8 @@ proc main*() =
       st.firstBreaks[0].state == bkDone, "the check's picks are not the gather's"
     st.shutdown()
 
-  block aCorrelatedViewStillFindsNoFirstBreaks:
-    # a session derived from a file on disk (the correlated view's kind) that is not a gather
+  block aDerivedFileWithoutListenSamples:
+    # a derived session with neither a gather nor a correlated view
     var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 1), "raw.sgy")
     w.writeTrace(shotKeys(0), shotSamples(0))
     var bytes = w.finishBytes()

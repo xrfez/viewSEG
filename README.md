@@ -95,7 +95,7 @@ as CSV or NIF.
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
 each picked break against a refraction model. It uses processSEG's rule to flag traces off
 the model or off their neighbours, on shot records and receiver gathers. It shows
-signal-to-noise ratios for individual traces and complete unrotated nodes.
+signal-to-noise ratios for traces and complete unrotated nodes, including on correlated views.
 With [agent control](docs/agent-control.md), you can keep a verdict or override and
 its reason for a specific trace once the file is identified, the project's database is
 active and the picks for the current guide are ready.

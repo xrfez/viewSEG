@@ -9,14 +9,14 @@
 ## of length 1000 and time zero 0; noise QC picking on the raw record (`view
 ## picks @[106.0, ...] vs @[80.0, ...]`); rows of a file cut short
 ## reported undecodable (`a cut view reports undecodable @[6, 7, 8, 9]`); the view's one time zero
-## for every trace (`view spectrum time zero 12.0`); a first-break job asked for on a view
-## (with the view left out of the state's skip: `first breaks were asked for on a view`);
+## for every trace (`view spectrum time zero 12.0`); skipping the overlay job gave
+## "no correlated overlay", dropping its view handle gave "overlay picked raw samples";
 ## a failed view row with samples in the analysis reader (`a failed view row has 800 samples`).
 ## Under AddressSanitizer (`nim asan`), with `counts` declared in the view's branch of
 ## record QC (`recordqc.nim`): heap-use-after-free in `numSamples` from `traceAmplitudeInto`.
 ## The plain run passes with that bug too: only the sanitizer sees it.
 
-import std/[atomics, locks, math, monotimes, os, times]
+import std/[assertions, atomics, locks, math, os]
 import parseSEG
 import processSEG
 import processSEG/qc/record
@@ -36,7 +36,7 @@ const
   SweepLen = 200
   Listen = 800
   RefAux = 3
-  Extra = 6         ## live traces after the reference auxiliary
+  Extra = 20        ## live traces after the reference auxiliary
   Constant = 2
 
 var
@@ -71,11 +71,11 @@ proc delayedSweep(sweep: openArray[float32]; samples, delay: int): seq[float32] 
     let j = i - delay
     if j >= 0 and j < sweep.len: result[i] = sweep[j]
 
-proc writeRaw(path: string; sweep: openArray[float32]) =
+proc writeRaw(path: string; sweep: openArray[float32]; extra = Extra) =
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
     format: st5, text: @["C01 correlated view readers"]))
-  for i in 0 .. RefAux + Extra:
-    var buf: seq[float32]
+  for i in 0 .. RefAux + extra:
+    var buf: seq[float32] = @[]
     var k = initTraceKeys()
     if i == Constant:
       buf = newSeq[float32](Record)
@@ -85,7 +85,7 @@ proc writeRaw(path: string; sweep: openArray[float32]) =
       buf = delayedSweep(sweep, Record, 0)
       (k.traceCode, k.status) = (5'i16, tsAuxiliary)
     else:
-      buf = delayedSweep(sweep, Record, 40 + 60 * i)
+      buf = delayedSweep(sweep, Record, 40 + 28 * i)
       (k.traceCode, k.status) = (1'i16, tsLive)
     k.record = 7.0
     k.channel = float64(i + 1)
@@ -359,7 +359,7 @@ proc main*() =
     when defined(windows):
       break cutShortWhileOpen # Windows refuses to cut a file that is mapped
     let cutPath = dir / "cut.sgy"
-    writeRaw(cutPath, sweep)
+    writeRaw(cutPath, sweep, extra = 6)
     var plainFile = openSeismic(cutPath, keys = true)
     var viewFile = openSeismic(cutPath, keys = true)
     let plain = newSession(cutPath, plainFile)
@@ -396,8 +396,7 @@ proc main*() =
     doAssert viewRead.rows[0].len == Listen, "the view row before the cut was lost"
 
   doAssert virtMaps.load == 0, "the virtual path was mapped " & $virtMaps.load & " times"
-  # A view is derived: the first-break overlay asks for no job for it.
-  block noFirstBreaksOnAView:
+  block listenTimeOverlay:
     var st = initAppState()
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
@@ -411,10 +410,15 @@ proc main*() =
     var d = st.panel(MainPanel).layers[0].display
     d.firstBreaks = true
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-    let since = getMonoTime()
-    doAssert st.settle(st.panel(MainPanel).laidOut and st.jobs.active.len == 0 and
-      getMonoTime() - since > initDuration(milliseconds = 150)), "the view was not laid out"
-    doAssert st.firstBreaks.len == 0, "first breaks were asked for on a view"
+    doAssert st.settle(st.panel(MainPanel).laidOut and st.jobs.active.len == 0)
+    doAssert st.firstBreaks.len == 1, "no correlated overlay"
+    let overlay = st.shownBreaks(st.findPanel(MainPanel))
+    doAssert samePicks(overlay.pickMs, viewNoise.qcBreaks.pickMs), "overlay picked raw samples"
+    doAssert overlay.snr.measured > 0, "no listen-time SNR"
+    doAssert overlay.snr == viewNoise.qcBreaks.snr and
+      samePicks(overlay.snrDb, viewNoise.qcBreaks.snrDb) and
+      overlay.snrWhy == viewNoise.qcBreaks.snrWhy, "overlay and record QC differ"
+    doAssert virtMaps.load == 0, "the overlay mapped the virtual path"
     st.shutdown()
 
   echo "tcorrviewreaders: ok"

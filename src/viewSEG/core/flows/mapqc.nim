@@ -185,7 +185,7 @@ proc followFirstBreaks(state: var AppState) =
       var b = FirstBreaks(key: key, state: bkComputing, first: traces.a)
       b.job = state.jobs.submit(JobSpec(title: "Find the first breaks of the record shown",
         lane: jlBackground, auto: true, reads: @[s.path]), firstBreaksWork(s.filePtr, s.path,
-        key, traces, state.inbox.poster, gather = s.gathered, unitOff = s.gatherUnitOff))
+        key, traces, state.inbox.poster, s.gathered, s.gatherUnitOff, s.correlatedView))
       state.breaks.add b
   # what each panel's overlay shows, made again only when its result or model changed
   var views: seq[BreakView]

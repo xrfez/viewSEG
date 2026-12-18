@@ -26,7 +26,8 @@
 ##    times are `ShotFit.modelMs` (or the one line's), and `FirstBreaks.setRule` decides
 ##    which traces are off with processSEG's rule (`qc/breakrule`).
 ##
-## 5. **Signal-to-noise**: with the record's fit trusted, the record is read once more a chunk at a
+## 5. **Signal-to-noise**: the reference is the default fit, even for As recorded picks.
+##    With a trusted fit the record is read once more a chunk at a
 ##    time, only the columns the windows about each trace's fit time span (a view's listen traces
 ##    whole), and each trace's ratio is measured on the samples as loaded with processSEG's
 ##    `windowPowersInto` and `unitSnrDb` (`core/snrwindows`: the windows, one value for an
@@ -160,7 +161,7 @@ proc rotatedOf(f: SeismicFile; traces: Slice[int]; keys: openArray[TraceKeys]): 
         result[i] = false # no orientation to read: taken as not rotated
 
 proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
-    keys: openArray[TraceKeys]; view: CorrelateView;
+    keys: openArray[TraceKeys]; modelMs: openArray[float64]; view: CorrelateView;
     viewWs: var CorrelateWorkspace; cols: int; rotated: openArray[bool];
     progress: BreakProgress; total: int; b: var FirstBreaks): string =
   ## Measures the signal-to-noise ratio (`core/snrwindows`) of each trace of `b` that has a model
@@ -177,7 +178,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   var wanted = newSeq[bool](n)
   for i in 0 ..< n:
     powers[i] = WindowPowers(signal: NaN, noise: NaN)
-    if b.snrWhy[i] == snNoModel and not b.modelMs[i].isNaN:
+    if b.snrWhy[i] == snNoModel and not modelMs[i].isNaN:
       (wanted[i], b.snrWhy[i]) = (true, snMeasured)
   var first = traces.a
   while first <= traces.b:
@@ -187,7 +188,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
       for t in part:
         let i = t - traces.a
         if wanted[i]:
-          let s = readSpan(b.modelMs[i], keys[i].t0Ms, b.dtMs, b.snrGapMs, cols)
+          let s = readSpan(modelMs[i], keys[i].t0Ms, b.dtMs, b.snrGapMs, cols)
           if s.len > 0: span = (if span.len == 0: s else: min(span.a, s.a) .. max(span.b, s.b))
     else:
       span = 0 .. cols - 1
@@ -215,7 +216,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
         let i = part.a - traces.a + r
         chunkKeys.add keys[i]
         counts.add (if view == nil: own.numSamples(r) else: cols)
-        refMs[r] = b.modelMs[i]
+        refMs[r] = modelMs[i]
         if wanted[i] and r in failed:
           (wanted[i], b.snrWhy[i]) = (false, snUnreadable)
         if not wanted[i]: skip.add r
@@ -284,6 +285,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   result say what they did): smoothing is skipped, and said, when the interval leaves
   ##   the cut under `PickMinCutHz` or the longest trace is no longer than twice the filter's
   ##   margin. The filter runs on whole traces (each to its live length) of a copy of each chunk.
+  ## - SNR always uses the default fit and its gap. With As recorded picks this takes a
+  ##   separate smoothed guided pass when smoothing is available.
   ## - With `view`, the samples are that view's listen time, each trace read whole through
   ##   `readListenTraces` (so the picks are those of the correlated file), and `path` is not
   ##   mapped; the traces keep the keys of the raw file, each its own `t0Ms`.
@@ -353,10 +356,11 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var smoothingFlow: PipelinePlan[float32] # the same filter, for the pool
   var smoothed = false
   var cutHz = 0.0
-  if pick == pbSmoothed:
+  proc prepareSmoothing(): string =
+    result = ""
     let cut = pickCutHz(dt)
     if cut == 0:
-      result.pickNote = "The picks are made on the samples as recorded: the sample interval (" &
+      result = "The picks are made on the samples as recorded: the sample interval (" &
         $dt & " ms) leaves less than " & $int(PickMinCutHz) & " Hz for a high cut."
     else:
       try:
@@ -366,11 +370,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
             float32, dt, cols)
           (smoothed, cutHz) = (true, cut)
         else:
-          result.pickNote = "The picks are made on the samples as recorded: the traces (" &
+          result = "The picks are made on the samples as recorded: the traces (" &
             $cols & " samples) are too short for the high cut's margin (" &
             $smoothing.requiredMargin & " samples on each side)."
       except ValueError as e:
-        result.pickNote = "The picks are made on the samples as recorded: " & e.msg
+        result = "The picks are made on the samples as recorded: " & e.msg
+  if pick == pbSmoothed: result.pickNote = prepareSmoothing()
   var own: ProcessPool # (made only when the caller gave none: the threads start here)
   if shared == nil: own = newProcessPool(if workers > 0: workers else: defaultBreakWorkers())
   let pool = if shared == nil: addr own else: shared
@@ -733,28 +738,37 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.geometry.ownComparable = own.nComparable
     result.geometry.guideWindowMs = shownW
     result.setRule()
-    result.snrGapMs = guideWindowMs(final.tr.sigmaMs)
-  # the signal-to-noise ratio of each trace about the record's own fit (no model: none)
+  # The scan uses the default fit. For As recorded, keep the picks and rule above and
+  # obtain that same fit for SNR only, with the same fallback to the trusted first pass.
   result.snrWhy = snrStart(why, keys)
   if final.tr.trusted:
+    var reference = final
+    if pick == pbAsRecorded and prepareSmoothing().len == 0:
+      let smooth = guidedBy(firstTrim.fit.fitModel, picks, total - n, firstW)
+      stopIfCut()
+      let refit = trimOf(smooth)
+      reference = if refit.tr.trusted: refit else: firstTrim
+    result.snrGapMs = guideWindowMs(reference.tr.sigmaMs)
     let rotated = if result.fittedFrom.len > 0: rotatedOf(f, traces, keys) else: @[]
-    cutStop = measureSnr(file, path, traces, keys, view, viewWs, cols, rotated, progress,
-      total, result)
+    cutStop = measureSnr(file, path, traces, keys, reference.fit.modelMs, view, viewWs, cols,
+      rotated, progress, total, result)
     stopIfCut()
   result.snr = snrSummary(result.snrDb)
 
 proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
-    traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[]): JobWork {.jobMaker.} =
+    traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[];
+    view: CorrelateView = CorrelateView()): JobWork {.jobMaker.} =
   ## The work of a job that finds the first breaks of record `key.gather`
   ## (`traces`) of open file `key.file` (`file`, at `path`) and posts them
-  ## (`mkFirstBreaks`). Submitted with the file in `reads`.
+  ## (`mkFirstBreaks`). Submitted with the file in `reads`. For a correlated `view` the
+  ## worker reads listen-time traces from the raw file.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var found: FirstBreaks
     {.cast(gcsafe).}:
       ctx.setPhase "picking and fitting the first breaks"
       found = breaksOfRecord(file, path, traces, key.killed,
         proc (done, total: int): bool = ctx.progress(done, total), key.off, key.guide,
-        key.pick, gather = gather, unitOff = unitOff)
+        key.pick, view = view, gather = gather, unitOff = unitOff)
       found.key = key
     discard ctx.progress(1, 1)
     clearCycleRoots()
