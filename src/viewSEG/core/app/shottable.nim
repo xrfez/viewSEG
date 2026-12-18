@@ -133,11 +133,11 @@ const
     ## history, so no undo or redo reaches one)
   NoShotTable* = "there is no shot table: open a project"
     ## why the table's grid layout is not set with no project open
-  EmptyShotTable* = "the shot table holds no shots: import a shot log first"
-    ## why an SPS export is refused when the table has no shot
-  SpsRunning* = "An SPS export is already running."
-    ## why an SPS export is refused while one is under way: the Export tip and the
-    ## agent's sps.run row both say it
+  EmptyShotTable* = ## why an SPS export is refused when the table has no shot
+    "the shot table holds no shots: import a shot log first"
+  SpsRunning* = ## why an SPS export is refused while one is under way: the Export tip
+                  ## and the agent's sps.run row both say it
+    "An SPS export is already running."
   SessionNotEdited* = "The cell was not changed: this shot table is for this run only " &
     "(the project cannot keep it), and it is not edited."
     ## why a cell edit, undo or redo of a table held for this run only is refused

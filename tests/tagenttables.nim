@@ -599,8 +599,9 @@ proc shotLogTable() =
       "The window's Export tip and the sps.run row say different things"
     st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
       spsDest: fx.dir / "other.sps")
-    doAssert running["whyNot"].getStr in st.log[st.log.len - 1].text,
-      "The command accepted a second export"
+    doAssert st.log[st.log.len - 1].text ==
+      "Ignored \"export SPS\": An SPS export is already running.",
+      "a second export: " & st.log[st.log.len - 1].text
     doAssert st.settle(not st.spsRunning), "the SPS export did not end"
     doAssert loaded.rowOf("undo")["value"].getStr == "0" and
       loaded.rowOf("undo"){"whyNot"}.getStr == "No cell edit to undo.", "Undo has no history yet"
