@@ -266,7 +266,7 @@ const
     ("core/flows/geometry.nim", "takeUnderlay", 64),
     ("core/flows/base.nim", "newSource", 65),
     ("core/flows/base.nim", "show", 79),
-    ("core/flows/base.nim", "closeSession", 101),
+    ("core/flows/base.nim", "closeSession", 102),
     ("core/flows/survey.nim", "takeSurvey", 138),
     ("core/flows/survey.nim", "finishImport", 75),
     ("core/flows/survey.nim", "startJoin", 117),

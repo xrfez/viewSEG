@@ -40,11 +40,11 @@
 ## Rewriting a closed file before a frame took its close job's end, under wine (and on
 ## Windows), was refused for good: "cannot move the output into place: Access denied".
 
-import std/[options, os, sequtils, strutils, times]
+import std/[atomics, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[edits, identity, processing, receivergather, session, state, filesystem]
 import viewSEG/core/app/gathersources
-import viewSEG/core/records/[queries, storethread]
+import viewSEG/core/records/[queries, storeprotocol, storethread]
 import utils/[fixtures, gatherfiles, records, waiting]
 
 const
@@ -294,13 +294,26 @@ proc main*() =
       st.openFile(d)
       st.joinSurvey(fx)
       let was = jobAskMs
+      # the store is paused, so the lookup cannot be answered before its deadline
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      let access = st.recordsAccess
+      doAssert not access.isNone, "no records database to pause"
+      doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) != NoRequest,
+        "the pause was not queued"
+      doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
       jobAskMs = 0
-      let g = st.gather(dir)
-      jobAskMs = was
-      doAssert g.len == 5 and st.editsAt(g.path).isEmpty, $st.editsAt(g.path).shown
-      doAssert "What is remembered of the files could not be looked up (the records " &
-        "database did not answer in time): no remembered edit is shown." in st.gatherSaid,
-        st.gatherSaid
+      try:
+        let g = st.gather(dir)
+        doAssert g.len == 5 and st.editsAt(g.path).isEmpty, $st.editsAt(g.path).shown
+        doAssert "What is remembered of the files could not be looked up (the records " &
+          "database did not answer in time): no remembered edit is shown." in st.gatherSaid,
+          st.gatherSaid
+      finally:
+        jobAskMs = was
+        pauseRelease.store(1_000_000)
+        pauseGate = false
       st.shutdown()
 
     block nothingRemembered:

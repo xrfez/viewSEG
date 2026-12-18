@@ -694,7 +694,8 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## it to cancel; a protected job refuses, and a wanted reopen with `keepLayers`
   ## keeps its job. When the close job ends, the file is released to the closer
   ## thread, which closes it once no job reads it; `isClosing` holds until the closer has
-  ## let it go, and then the log says "Closed". `quiet` logs nothing when it is closed. With `keepLayers`, the panels
+  ## let it go, and then the log says "Closed", once no session still maps the path.
+  ## `quiet` logs nothing when it is closed. With `keepLayers`, the panels
   ## that showed it keep their layers (display, order, view) for the file
   ## to be shown again, opened anew; they show nothing meanwhile.
   var s = move state.sessions[i]

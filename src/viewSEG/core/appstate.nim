@@ -45,14 +45,16 @@ type
     ## An open or close job the state waits for.
     job: JobId = NoJob
     path: string
-    session: Session           ## a closing file's session, kept until its close job ends
-    panel: PanelId             ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
-    gather: int                ## an open: the gather shown first (a file opened again: the one it showed)
-    returns: bool              ## an open that shows a file again after a change on disk
-    unwanted: bool             ## an open no longer wanted (another file was chosen): dropped when it comes
+    session: Session
+      ## a closing file's session, handed to the closer when its close job ends;
+      ## the entry stays, with this nil, until the closer has let the file go
+    panel: PanelId ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
+    gather: int ## an open: the gather shown first (a file opened again: the one it showed)
+    returns: bool ## an open that shows a file again after a change on disk
+    unwanted: bool ## an open no longer wanted (another file was chosen): dropped when it comes
     surveyOpen: ref SurveyOpen ## shared by the probes of one Open request
-    follow: bool               ## an open "Follow the latest" made: shown only when the file is whole
-    quiet: bool                ## a close of a file the plot stepped away from: not logged
+    follow: bool ## an open "Follow the latest" made: shown only when the file is whole
+    quiet: bool ## a close of a file the plot stepped away from: not logged
     released: bool
       ## a close whose job ended: the file is with the closer thread, and "Closed" is
       ## said when that thread has let it go (`mkClosed`)
