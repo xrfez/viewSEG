@@ -152,6 +152,41 @@ func shortEndMs(track: SweepTrack; p: TrackParams; counts: openArray[int];
           track.timeMs[m] + 500.0 * float64(windowPeriods(p, f)) / f <= last:
         result = track.timeMs[m]
 
+func recordedShare(e: SweepExtent; shortest: int;
+    traceEnd, cutMs, marginMs: float64): float64 =
+  result = NaN
+  if shortest > 0 and not (e.startMs.isNaN or e.endMs.isNaN) and
+      e.endMs > e.startMs and traceEnd + marginMs < e.endMs:
+    let judgedEnd = if cutMs.isNaN: traceEnd else: min(cutMs, traceEnd)
+    result = 100 * max(0.0, judgedEnd - e.startMs) / (e.endMs - e.startMs)
+
+func measuredForceAgreement(stats, other: WindowStats; tg, tw: SweepTrack): (float64, float64) =
+  # window by window: the level ratio recorded / formed here in dB (its range along the
+  # sweep: a constant gain is no mismatch) and the difference of the signed phases
+  var lo, hi = NaN
+  for i in 0 ..< min(stats.startMs.len, other.startMs.len):
+    if stats.meanForce[i] > 0 and other.meanForce[i] > 0:
+      let r = 20 * log10(stats.meanForce[i] / other.meanForce[i])
+      lo = if lo.isNaN: r else: min(lo, r)
+      hi = if hi.isNaN: r else: max(hi, r)
+  let rangeDb = if lo.isNaN: NaN else: hi - lo
+  var maxPhase = NaN
+  for i in 0 ..< min(stats.startMs.len, other.startMs.len):
+    var sx, sy = 0.0
+    var n = 0
+    for m in 0 ..< tg.len:
+      let t = tg.timeMs[m]
+      if t >= stats.startMs[i] and t < stats.startMs[i] + stats.windowMs and
+          not (tg.phaseDeg[m].isNaN or tw.phaseDeg[m].isNaN):
+        let d = degToRad(tg.phaseDeg[m] - tw.phaseDeg[m])
+        sx += cos(d)
+        sy += sin(d)
+        inc n
+    if n > 0:
+      let d = abs(radToDeg(arctan2(sy, sx)))
+      maxPhase = if maxPhase.isNaN: d else: max(maxPhase, d)
+  result = (rangeDb, maxPhase)
+
 proc ownShape(x: openArray[float32]; dtMs: float64): SweepShape =
   ## The sweep of `x` tracked as a reference of its own (`sweepShape`): the stored reference
   ## as stored, before it is moved to a recorded pilot.
@@ -719,12 +754,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     for role in [vsGroundForce, vsMass, vsBaseplate]:
       if at[role] >= 0: shortest = min(shortest, counts[at[role]])
     let traceEnd = float64(shortest - 1) * dtMs
-    if shortest > 0 and not (e0.startMs.isNaN or e0.endMs.isNaN) and
-        e0.endMs > e0.startMs and traceEnd + SweepTimeSteps * stepMs < e0.endMs:
-      # the share judged: to the judged part's end (the last point whose window lies in the
-      # traces, `cutMs`), not to their last sample
-      let judgedEnd = if cutMs.isNaN: traceEnd else: min(cutMs, traceEnd)
-      result.qc.recordedPct = 100 * max(0.0, judgedEnd - e0.startMs) / (e0.endMs - e0.startMs)
+    # The judged part ends at the last point whose window lies within the traces.
+    result.qc.recordedPct = recordedShare(e0, shortest, traceEnd, cutMs, SweepTimeSteps * stepMs)
+    if not result.qc.recordedPct.isNaN:
       let words = "the last " & gapText(e0.endMs - max(traceEnd, e0.startMs)) &
         " of the project's reference sweep lie past the end of this file's traces: not judged"
       result.qc.lengthWords = if result.qc.lengthWords.len > 0:
@@ -744,32 +776,8 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     # the sum formed here with the typed masses tells another story (phase by window, the
     # level ratio's range in dB)
     let other = statsOf(u.tracks[vsWeightedSum])
-    # window by window: the level ratio recorded / formed here in dB (its range along the
-    # sweep: a constant gain is no mismatch) and the difference of the signed phases
-    var lo, hi = NaN
-    for i in 0 ..< min(stats.startMs.len, other.startMs.len):
-      if stats.meanForce[i] > 0 and other.meanForce[i] > 0:
-        let r = 20 * log10(stats.meanForce[i] / other.meanForce[i])
-        lo = if lo.isNaN: r else: min(lo, r)
-        hi = if hi.isNaN: r else: max(hi, r)
-    let rangeDb = if lo.isNaN: NaN else: hi - lo
-    var maxPhase = NaN
-    let tg = u.tracks[vsGroundForce]
-    let tw = u.tracks[vsWeightedSum]
-    for i in 0 ..< min(stats.startMs.len, other.startMs.len):
-      var sx, sy = 0.0
-      var n = 0
-      for m in 0 ..< tg.len:
-        let t = tg.timeMs[m]
-        if t >= stats.startMs[i] and t < stats.startMs[i] + stats.windowMs and
-            not (tg.phaseDeg[m].isNaN or tw.phaseDeg[m].isNaN):
-          let d = degToRad(tg.phaseDeg[m] - tw.phaseDeg[m])
-          sx += cos(d)
-          sy += sin(d)
-          inc n
-      if n > 0:
-        let d = abs(radToDeg(arctan2(sy, sx)))
-        maxPhase = if maxPhase.isNaN: d else: max(maxPhase, d)
+    let (rangeDb, maxPhase) = measuredForceAgreement(stats, other, u.tracks[vsGroundForce],
+      u.tracks[vsWeightedSum])
     if rangeDb > 3 or maxPhase > 10:
       result.judgeWarning = "the recorded GF does not match M and B with the typed masses " &
         "(level ratio varies by " & number(rangeDb, 1) & " dB along the sweep, phase differs " &
