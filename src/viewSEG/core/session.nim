@@ -122,6 +122,7 @@ type
       ## a receiver gather: per trace, the index in `gatherPaths` of the file it was read from
     gatherTrace: seq[int32]
       ## a receiver gather: per trace, its trace number in that file
+    gatherSpans: seq[Slice[float64]] # original sample times in ms, in gather order
     gatherLeft: seq[int]
       ## a receiver gather: its traces that get no pick for their offset's unit
     gatherBases: seq[ReceiverBase] ## a receiver gather: `gatherMoved`
@@ -336,11 +337,13 @@ proc freshGatherKey*(title: string): string =
 
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
     traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]; moved: seq[ReceiverBase] = @[];
-    offsetScale: seq[float64] = @[]) =
+    offsetScale: seq[float64] = @[]; spans: seq[Slice[float64]] = @[]) =
   ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
   ## gather: titled `title`, with no file on disk behind it (its `origin` is its own
   ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
   ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
+  ## `spans` gives each source trace's first and last sample times in ms. Omit only
+  ## when all traces retain their original time axes and lengths.
   ## `moved` are the receiver fields station moves had replaced when it was made
   ## (`gatherMoved`), `offsetScale` what `applyFileMoves` takes (`gatherOffsetScale`).
   assert fileOf.len == s.file.len, "a source file is named for each trace"
@@ -350,6 +353,7 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   s.gatherPaths = sources
   s.gatherFile = fileOf
   s.gatherTrace = traceOf
+  s.gatherSpans = spans
   s.gatherLeft = unitOff
   s.gatherBases = moved
   s.gatherScale = offsetScale
@@ -484,6 +488,15 @@ func gatherSourceTrace*(s: Session; trace: int): int =
   ## The trace number in its source file of trace `trace` (the session's own index) of a
   ## receiver gather; -1 for another session, a trace outside it, or when it is not known.
   if s.gathered and trace in 0 ..< s.gatherTrace.len: int(s.gatherTrace[trace]) else: -1
+func sourceSpan*(s: Session; trace: Natural): Slice[float64] =
+  ## First through last sample in file time (ms) for a valid session trace index.
+  ## A gather keeps the source times even where it padded, cut or shifted samples.
+  if s.gatherSpans.len > 0:
+    return s.gatherSpans[trace]
+  let key = s.file.index.keys[trace]
+  let samples = int(s.file.index.entries[trace].numSamples)
+  result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
+
 func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
   ## The traces of a receiver gather that get no pick: their offset is in no unit that can be
   ## told to be the gather's, or a distance of angles (`core/receivergather`).

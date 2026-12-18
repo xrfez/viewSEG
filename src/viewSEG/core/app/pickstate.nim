@@ -19,7 +19,6 @@
 ##   content and file trace.
 
 import std/[math, options, os, strutils, tables]
-from parseSEG import index
 from ../stationmoves import cleanNote
 import ../[breakmodel, command, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
@@ -272,16 +271,18 @@ func breaksWords(t: MarkTarget): string =
     "the first breaks guided by this model could not be made: " & t.breaks.guideWhy
   else: ""
 
-func spanOf(t: MarkTarget; trace: int): Slice[float64] =
-  # The background read indexed each trace, including traces the picker skipped.
-  let key = t.file.file.index.keys[trace]
-  let samples = int(t.file.file.index.entries[trace].numSamples)
-  result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
+func traceWords*(t: MarkTarget; trace: int): string =
+  ## The survey-wide trace named by a verdict and its source in the answer and `wait`.
+  result = "trace " & $trace
+  if t.file.gathered:
+    result.add " (trace " & $t.sourceTrace & " of " & t.source.extractFilename & ")"
+  else:
+    result.add " of " & t.file.path.extractFilename
 
 func pickWords(t: MarkTarget; cmd: Command): string =
   # Check the lower bound before subtracting the file base from an arbitrary id.
   let trace = if cmd.trace < t.file.base + t.breaks.first: -1 else: cmd.trace - t.file.base
-  let named = "trace " & $cmd.trace
+  let named = if t.file.gathered: t.traceWords(cmd.trace) else: "trace " & $cmd.trace
   if t.breaks.place(trace) < 0:
     named & " is not in the record " & $t.panel & " shows"
   elif cleanNote(cmd.reason).isEmptyOrWhitespace:
@@ -294,8 +295,8 @@ func pickWords(t: MarkTarget; cmd: Command): string =
   elif cmd.pickMs.isSome and cmd.pickMs.get.classify notin {fcNormal, fcSubnormal, fcZero,
       fcNegZero}:
     "pickMs is not a finite time in ms"
-  elif cmd.pickMs.isSome and cmd.pickMs.get notin t.spanOf(trace):
-    let span = t.spanOf(trace)
+  elif cmd.pickMs.isSome and cmd.pickMs.get notin t.file.sourceSpan(trace):
+    let span = t.file.sourceSpan(trace)
     "pickMs " & $cmd.pickMs.get & " is outside the samples of " & named & " (" & $span.a &
       " to " & $span.b & " ms, file time)"
   else: ""
@@ -345,19 +346,11 @@ proc hand(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
     fileTrace: fileTrace)
   result = ""
 
-func traceWords*(t: MarkTarget; trace: int): string =
-  ## The survey-wide trace named by a verdict and its source in the answer and `wait`.
-  result = "trace " & $trace
-  if t.file.gathered:
-    result.add " (trace " & $t.sourceTrace & " of " & t.source.extractFilename & ")"
-  else:
-    result.add " of " & t.file.path.extractFilename
-
 proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
     madeAt: int64): string =
   ## Takes a verdict with the program's evidence at `madeAt` (Unix nanoseconds). Returns
   ## "" after handing the write over or queuing it for the file's first content. Otherwise
-  ## returns the refusal and sends nothing. An override must be within the trace's samples
+  ## returns the refusal and sends nothing. An override must be within the source trace's samples
   ## in file time. A gather uses its own picks and the source file's trace number.
   ## The picks must belong to the current guide and the database to the
   ## open project. The reason must contain text after cleaning and truncation.

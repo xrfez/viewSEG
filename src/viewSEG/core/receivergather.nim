@@ -50,7 +50,8 @@
 ##
 ## The first-break overlay works on the session (`core/firstbreakjobs`, `gather`): the traces keep
 ## what the join changed in their keys (`markJoined`), the file each came from and its trace
-## number there (`gatherSourceTrace`).
+## number there (`gatherSourceTrace`), and its sample times before padding, cutting or
+## shifting (`sourceSpan`).
 ##
 ## The offsets of a gather are in one unit (`unitPlan`): the project's when it is a length, else
 ## the one most traces' files name, else none. Every trace whose file names a length unit is
@@ -193,6 +194,8 @@ type
   GatherRow = object
     keys: TraceKeys
     groups: set[JoinGroup]
+    # First through last sample in the source file, in ms.
+    span: Slice[float64]
     trace: int32
     unit: SurveyUnit
     survey: bool
@@ -526,6 +529,8 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
             inc c.notAdded
             break
           else:
+            let start = t.keys.startMs
+            let span = start .. start + float64(t.samples.len - 1) * (c.intervalUs / 1000)
             if t.samples.len < c.length: inc c.padded
             elif t.samples.len > c.length: inc c.cut
             if whole != 0:
@@ -534,8 +539,8 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
               t.samples = t.samples.shiftedBy(int(whole), c.length)
             else: t.samples.setLen c.length
             t.keys.t0Ms = c.t0Ms
-            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace, unit: t.unit,
-              survey: t.survey, angular: t.angular,
+            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace, span: span,
+              unit: t.unit, survey: t.survey, angular: t.angular,
               samples: move t.samples, file: file, order: c.rows.len, moved: t.moved,
               movedUnit: t.movedUnit, coordUnit: t.coordUnit)
             inc added
@@ -730,7 +735,9 @@ proc buildSession(c: var Collected; ask: GatherAsk): Session =
     opened.mindex.markJoined(i, r.groups) # the survey's positions stay known as its own
   result = newSession(key, opened, size, getTime())
   var fileOf, traceOf = newSeq[int32](c.rows.len)
-  for i, r in c.rows: (fileOf[i], traceOf[i]) = (r.file, r.trace)
+  var spans = newSeq[Slice[float64]](c.rows.len)
+  for i, r in c.rows:
+    (fileOf[i], traceOf[i], spans[i]) = (r.file, r.trace, r.span)
   var left: seq[int] = @[]
   for i, r in c.rows:
     if r.left: left.add i
@@ -741,7 +748,7 @@ proc buildSession(c: var Collected; ask: GatherAsk): Session =
     if r.moved.isSome:
       moved.add r.moved.get
       moved[^1].index = i
-  result.asGathered(title, c.paths, fileOf, traceOf, left, moved, scale)
+  result.asGathered(title, c.paths, fileOf, traceOf, left, moved, scale, spans)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =

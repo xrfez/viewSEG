@@ -1926,8 +1926,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Outstanding writes are matched to the previous mark by content and file trace
   across panels. The picks table keeps its last completed marks snapshot while the
   same content refreshes. Replacement answers need a current read of that content.
-  An override must lie within that trace's sample
-  times, read from the in-memory index built when the file opened.
+  An override must lie within the source trace's sample times. A shot record uses
+  its in-memory index. A receiver gather keeps each trace's original span alongside
+  the source file trace number before padding, cutting or shifting the samples.
   `state` supplies the project's own store id only when that database is active.
   Picks left visible while a new guide runs or after it fails cannot be judged.
   `pickstate` refuses with the reason or fills the program's own numbers from

@@ -794,6 +794,10 @@ own confirmed lookup. If a newer gather read different content, gather again. If
 source has no known content yet, open it with `open file`, call `wait` and send the verdict
 again. The command never rereads or changes the source file.
 
+Give an override (`pickMs`) in file time, from the first through the last sample of
+the source trace. The gather can shift a trace onto its time axis and pad it with
+zeros. A time in that padding is refused with the source trace's time range.
+
 **Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. The plot draws a
 pick moved by its trace's header alignment (`alignMs`) and edit shift (`editShiftMs`), at
 `drawnPickMs`, and the model moved by the alignment only, at `drawnModelMs`: plot time, the time

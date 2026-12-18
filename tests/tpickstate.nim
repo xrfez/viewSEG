@@ -55,6 +55,10 @@
 ## snapshot during refresh changed the marked table. Ignoring a due or in-flight read
 ## exposed a previous mark, and keeping the old refusal hid the next read.
 ## The direct cached agent-mark lookup returned unknown for a ready mark.
+## Without waiting for the read after verification, the first shot verdict sometimes
+## reported "unknown" while the marks were still being read.
+## Using the gather window for pickMs accepted zeros before a shifted trace and after
+## its last sample. The exact source endpoints must still be accepted.
 ## The blanket gather refusal blocked the first source write. Removing the identity checks
 ## let changed files take a verdict. Ignoring a held or bound content lost its mark. Using
 ## the gather index for the write or previous mark lost the replacement across panels.
@@ -546,6 +550,8 @@ proc throughTheTool(malformed = false) =
       expectRefusal(parseJson(verdictJson(base + 5)), "is remembered in this run")
       st.remembered[at].state = rsConfirmed
 
+    doAssert st.settle(st.replacedPick(MainPanel, base + 5).known),
+      "the shot's marks were not read again after verification"
     let before = st.log.len
     st.apply Command(kind: ckPickVerdict, origin: coWindow, panel: MainPanel, trace: base + 5,
       verdict: pvGood, reason: "a clear break")
@@ -797,8 +803,16 @@ proc throughTheTool(malformed = false) =
       (key.srcLine, key.srcPoint) = (1.0, 1099.0)
       (key.component, key.sensorType) = (1'u8, 2'u8)
       (key.intervalUs, key.time, key.status) = (2000.0, 1_700_000_000.0, tsLive)
+      key.t0Ms = 4.0
       writer.writeTrace(key, newSeq[float32](100))
       doAssert writer.close().len == 0
+      # First in file order sets the window, second in shot time after sorting.
+      var longer = openSeismicWriter(fx.dir / "a.sgd", SegdOutputOptions(sampleIntervalUs: 2000,
+        numSamples: 200))
+      key.time += 60.0
+      key.t0Ms = 0.0
+      longer.writeTrace(key, newSeq[float32](200))
+      doAssert longer.close().len == 0
       st.apply Command(kind: ckBrowse, paths: @[fx.dir])
       doAssert st.settle(st.fileList.folder == fx.dir and not st.fileList.scanning)
       st.apply Command(kind: ckReceiverGather, gatherLine: 100.0, gatherPoint: 105.0,
@@ -811,7 +825,11 @@ proc throughTheTool(malformed = false) =
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
         "receiver.sgd has no content in the records database yet: open it (command open file)" &
         " and send it again")
-      let g = st.sessions[st.shownFile(k)].base
+      let gather = st.sessions[st.shownFile(k)]
+      doAssert gather.len == 2 and gather.gatherSource(0) == receiver
+      doAssert gather.file.index.keys[0].t0Ms == 0.0 and
+        gather.file.index.entries[0].numSamples == 200
+      let g = gather.base
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[g], on: true)
       doAssert st.settle(st.allWritten and busy(st, fe).len == 0)
       let bound = rowAtDb(projectDb(config, job), receiver)
@@ -823,6 +841,17 @@ proc throughTheTool(malformed = false) =
       privateAccess(AppState)
       let kept = st.records.ask(picksReadRequest(st.recordsStore, bound.get.id), WaitMs).picks
       doAssert kept.len == 1 and kept[0].trace == 0 and kept[0].reason == "no signal", $kept
+      for ms in [0.0, 204.0]:
+        expectRefusal(%*{"kind": "pick verdict", "trace": g, "pickMs": ms,
+          "reason": "check padding"}, "outside the samples of trace " & $g &
+          " (trace 0 of receiver.sgd) (4.0 to 202.0 ms, file time)")
+      for ms in [4.0, 202.0]:
+        let edge = command($(%*{"kind": "pick verdict", "trace": g, "pickMs": ms,
+          "reason": "at the sample boundary"}))
+        doAssert not edge["isError"].getBool, $edge
+      doAssert st.settle(busy(st, fe).len == 0)
+      let last = st.records.ask(picksReadRequest(st.recordsStore, bound.get.id), WaitMs).picks
+      doAssert last.len == 1 and last[0].pickMs == some(202.0), $last
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == path and
         busy(st, fe).len == 0)
