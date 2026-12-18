@@ -240,7 +240,7 @@ proc sayings(st: AppState; word: string): int =
     if e.text.contains(word): inc result
 
 proc lastSaid(log: MessageLog): string =
-  # The newest message from the receiver gather.
+  ## The newest message from the receiver gather.
   for i in countdown(log.len - 1, 0):
     if log[i].source == "receiver gather": return log[i].text
 
