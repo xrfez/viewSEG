@@ -7,6 +7,10 @@
 ## On Windows the reserved name aux.sgy prevented fixture creation. Without
 ## shutdown in shotLogTable or projectSettings, the nested query kept the
 ## state alive and removing records.vsdb failed with a sharing violation.
+## On Windows, outputOptionsNamed left the project it made open, so removing the
+## fixture folder failed on output project/.lock (sharing violation). Seen to fail
+## with that close left out. seismicOptionsNamed left its survey file open, so
+## removing that fixture folder failed once the project lock was gone.
 ##
 ## With the named Trace quality read omitted, "Trace quality options must be readable".
 ## Removing its named-only check, the no-scan reason, or the no-database reason fails
@@ -1287,16 +1291,19 @@ proc main*() =
       for (id, value) in [("names", "Source stem"), ("text", "Field"), ("binary", "Set")]:
         let item = selected.row(id)
         doAssert item["available"].getBool and item["value"] == %value, $item
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
+        "the Output project stayed open"
 
   block seismicOptionsNamed:
     var st = initAppState()
-    defer: st.shutdown()
     const part = """{"parts":["seismicOptions"]}"""
     let empty = st.stateReport(Frontend(), part)
     doAssert not empty.isError, "the named seismicOptions part was refused"
     doAssert empty.body["seismicOptions"]["options"].len == 0,
       "the start screen has no Seismic strip"
     withFixtures fx:
+      defer: st.shutdown()
       let path = fx.surveySegy()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0)
