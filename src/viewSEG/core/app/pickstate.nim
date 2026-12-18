@@ -10,7 +10,7 @@
 ##   first content is made. `wait` names each pending verdict (`writesOut`). A second
 ##   verdict on a trace replaces the first.
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
-##   A database switch stops tracking writes already handed to the database.
+##   A database switch reports unconfirmed writes and stops tracking them.
 
 import std/[math, options, os, strutils, tables]
 from parseSEG import index
@@ -271,9 +271,12 @@ proc made*(p: var PickState; path: string; th: StoreThread; store: StoreId;
     if why.len > 0: log.notKept(m.trace, name, why)
 
 proc restart*(p: var PickState; log: var MessageLog) =
-  ## Drop pending verdicts when the open records database changes. Ignore any later
-  ## replies to writes already handed to the previous store.
+  ## Report waiting verdicts and unconfirmed writes when the database changes.
+  ## Ignore later replies to the old database's writes.
   p.dropPending("the records database changed", log)
+  for h in p.handed:
+    log.add(sevWarning, "first breaks", "The pick verdict on trace " & $h.trace &
+      " of " & h.file & " may not have been kept before the records database changed.")
   p.handed.setLen(0)
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =

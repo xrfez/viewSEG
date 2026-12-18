@@ -1933,7 +1933,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   constants) and sends one `rqPicksWrite`. The answer is taken in
   `core/flows/records` by its request id; a failed write is said in Messages, `wait`
   names a verdict waiting for content or a write answer. A switch of the database
-  stops tracking writes already handed to it.
+  reports that each unconfirmed write may not have been kept and stops tracking it.
   A step-5 database made before `pick_mark` gains the table on its first writable
   open, in place (no version change, nothing set aside); a read-only open or a
   folder copy's check uses it without the table. Its pick reads find no marks and

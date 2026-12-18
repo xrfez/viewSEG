@@ -23,15 +23,21 @@
 ## a write. Removing either database restart left a verdict in the wait list.
 ## Before the content make was wired, the first verdict was refused and the make
 ## failure, file change, new lookup, Forget and project close had no "was not kept" message.
-## Removing either gather cleanup left a verdict in wait without a warning. With the project departure check removed, a restart lost its warning.
+## Removing either gather cleanup left a verdict in wait without a warning. With the
+## project departure check removed, a restart lost its warning.
 ## Taking away the request or file-state check handed a verdict after the file changed.
+## Before the hover field check, the tool accepted a panel on hover. With the field
+## allowlist removed it refused a valid trace. Decoding after the check listed an
+## unknown field twice. Both records restart paths originally lost the unconfirmed
+## write without a warning.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
 import parseSEG
 from processSEG/synth import addNoise, addRicker
 import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project,
-  projectnif]
+  projectnif, references]
+from viewSEG/core/receivergather import sfSegd
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/[dbfind, pickstate]
@@ -222,9 +228,10 @@ proc kept(dir: string; shot: Session) =
     doAssert q.verdict(th, ask(), aim(store = store, content = ContentId(998)), 81) == ""
     q.restart(log)
     doAssert q.writesOut.len == 0, "a write of the database left is still named"
+    doAssert log.len == 2 and "may not have been kept" in log[1].text
     let answers = th.doneAnswers(box, store)
     doAssert answers.len >= 1 and answers.anyIt(it.kind != akOk), "the failed write's answer"
-    doAssert q.take(answers, log) == 0 and log.len == 1,
+    doAssert q.take(answers, log) == 0 and log.len == 2,
       "the failed answer of a database no longer open was said"
 
 proc pendingMakes() =
@@ -343,6 +350,24 @@ proc throughTheTool(malformed = false) =
       expectRefusal(parseJson(verdictJson(base + 5)), "the project's id cannot be read")
       return
 
+    block hoverFields:
+      let valid = command($(%*{"kind": "hover", "trace": base + 5}))
+      doAssert not valid["isError"].getBool, $valid
+      for (name, value) in [("panel", %7), ("path", %"shot.sgy"), ("verdict", %"good"),
+          ("pickMs", %20.0), ("reason", %"a clear break"), ("gather", %0),
+          ("processing", newJObject()), ("unknown", %true)]:
+        var request = %*{"kind": "hover", "trace": base + 5}
+        request[name] = value
+        let reply = command($request)
+        doAssert reply["isError"].getBool and ("takes no field " & escapeJson(name)) in
+          reply["content"][0]["text"].getStr, "hover accepted " & name & ": " & $reply
+      let extra = command($(%*{"kind": "hover", "trace": base + 5, "panel": 7,
+        "unknown": true}))
+      let reason = extra["content"][0]["text"].getStr
+      doAssert extra["isError"].getBool and reason.count("takes no field") == 2 and
+        ("takes no field " & escapeJson("panel")) in reason and
+        ("takes no field " & escapeJson("unknown")) in reason, $extra
+
     block shortTrace:
       for ms in [900.0, 49.9, 249.1]:
         expectRefusal(%*{"kind": "pick verdict", "panel": 1, "trace": base + 6,
@@ -359,6 +384,18 @@ proc throughTheTool(malformed = false) =
       doAssert st.editsChecking(path) and st.recordState(path) == rsConfirmed
       expectRefusal(parseJson(verdictJson(base + 5)), "still being identified")
       doAssert st.settle(not st.editsChecking(path))
+    block sessionOnly:
+      privateAccess(AppState)
+      privateAccess(Remembered)
+      let at = st.rememberedAt(path)
+      let lookup = RequestId(high(uint64))
+      st.remembered[at].lookup = lookup
+      st.takeRecords(Msg(kind: mkRecordsLookedUp, recAnswer: Answer(
+        store: st.recordsStore, request: lookup, kind: akFailed, why: "could not identify")))
+      doAssert st.recordState(path) == rsSession
+      expectRefusal(parseJson(verdictJson(base + 5)), "is remembered in this run")
+      st.remembered[at].state = rsConfirmed
+
     let before = st.log.len
     st.apply Command(kind: ckPickVerdict, origin: coWindow, panel: MainPanel, trace: base + 5,
       verdict: pvGood, reason: "a clear break")
@@ -391,22 +428,99 @@ proc throughTheTool(malformed = false) =
       expectRefusal(parseJson(verdictJson(base + 5)), "are being made")
       doAssert st.settle(busy(st, fe).len == 0)
 
-    # Before another drain, only the switch can clear the pending verdict.
+    proc expectUnconfirmed(before: int; traces: openArray[int]) =
+      var warnings: seq[string] = @[]
+      for i in before..<st.log.len:
+        let entry = st.log[i]
+        if entry.severity == sevWarning and "may not have been kept" in entry.text:
+          warnings.add entry.text
+      doAssert warnings.len == traces.len, "the switch did not report every verdict: " & $warnings
+      for i, trace in traces:
+        doAssert ("trace " & $trace & " of shot.sgy") in warnings[i], $warnings[i]
+
+    # Before another drain, only the switch can clear the pending verdicts.
     block reopenStore:
+      let before = st.log.len
       answer = command(verdictJson(base + 5))
-      doAssert st.pickWritesOut.len == 1, $answer
+      let second = command(verdictJson(base + 7))
+      doAssert st.pickWritesOut.len == 2, $answer & $second
       st.adoptRecords(dropOldJoins, force = true)
       doAssert st.pickWritesOut.len == 0, "reopening left a verdict pending"
+      expectUnconfirmed(before, [base + 5, base + 7])
+      expectRefusal(parseJson(verdictJson(base + 5)), "still opening: call wait")
       doAssert st.settle(st.recordsReady and st.recordState(path) == rsConfirmed and
         busy(st, fe).len == 0)
+
+    block correlatedRecord:
+      # A record with mixed sample intervals cannot be correlated.
+      var samples = newSeq[float32](200)
+      samples.addRicker(2, 40, 30, 1)
+      let uniform = fx.tracesSegy("uniform.sgy", @[samples, samples], dtMs = 2)
+      let k = st.findPanel(MainPanel)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: uniform)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == uniform and
+        st.panel(MainPanel).laidOut and st.decided(uniform))
+      doAssert st.settle(st.referencesLoaded), "the reference archive was not read"
+      st.apply Command(kind: ckStoreReference,
+        refStore: StoredReference(name: "sweep", trace: st.sessions[st.shownFile(k)].base,
+          fromMs: 0, toMs: 100))
+      doAssert st.settle(st.references.entries.anyIt(it.name == "sweep"))
+      let reference = st.references.entries.filterIt(it.name == "sweep")[0].id
+      st.apply Command(kind: ckSelectReference, refId: reference)
+      st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].derived),
+        "the correlated record was not shown"
+      expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
+        "shows a correlated record")
+      st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == uniform)
+
+    block receiverGather:
+      let receiver = fx.dir / "receiver.sgd"
+      var writer = openSeismicWriter(receiver, SegdOutputOptions(sampleIntervalUs: 2000,
+        numSamples: 100))
+      var key = initTraceKeys()
+      (key.record, key.channel, key.rcvLine, key.rcvPoint) = (1.0, 1.0, 100.0, 105.0)
+      (key.srcLine, key.srcPoint) = (1.0, 1099.0)
+      (key.component, key.sensorType) = (1'u8, 2'u8)
+      (key.intervalUs, key.time, key.status) = (2000.0, 1_700_000_000.0, tsLive)
+      writer.writeTrace(key, newSeq[float32](100))
+      doAssert writer.close().len == 0
+      st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert st.settle(st.fileList.folder == fx.dir and not st.fileList.scanning)
+      st.apply Command(kind: ckReceiverGather, gatherLine: 100.0, gatherPoint: 105.0,
+        gatherComponent: -1, gatherFamily: sfSegd)
+      let k = st.findPanel(MainPanel)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].gathered),
+        "the receiver gather was not shown"
+      expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
+        "shows a receiver gather")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == path and
+        busy(st, fe).len == 0)
+
+    let trace = st.sessions[st.shownFile(st.findPanel(MainPanel))].base + 5
     block waitForChoice:
       privateAccess(AppState)
-      answer = command(verdictJson(base + 5))
+      let before = st.log.len
+      answer = command(verdictJson(trace))
       doAssert st.pickWritesOut.len == 1, $answer
       st.dbFind.offer(job, FoundDb(offered: ProjectDb(key: "old-folder")), config, st.recordsFile)
       st.adoptRecords(dropOldJoins)
       doAssert st.recordsFile.len == 0
       doAssert st.pickWritesOut.len == 0, "waiting for a database left a verdict pending"
+      expectUnconfirmed(before, [trace])
+
+    block readOnlyAndUnavailable:
+      # Deliver status from real opens. A read-only store is never used to keep a verdict.
+      privateAccess(AppState)
+      st.recordsStore = st.records.openStore(projectDb(config, job), skProject, dmReadOnly)
+      doAssert st.settle(st.recordsStatus.state == ssReadOnly)
+      expectRefusal(parseJson(verdictJson(trace)), "records database is read-only")
+      discard st.records.closeStore(st.recordsStore)
+      st.recordsStore = st.records.openStore(fx.dir, skProject)
+      doAssert st.settle(st.recordsStatus.state == ssUnavailable)
+      expectRefusal(parseJson(verdictJson(trace)), "records database could not be opened")
 
 type FirstVerdict = enum
   fvKept, fvMakeFailed, fvChanged, fvBoundElsewhere, fvNewAgain, fvForgotten, fvProjectClosed,

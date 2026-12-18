@@ -428,8 +428,12 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if kind == ckFollowLatest and not n.hasKey("followLatest"):
     return refused(["followLatest is required for follow latest"])
   var problems: seq[string]
+  if kind == ckHover:
+    for key in n.keys:
+      if key notin ["kind", "trace"]:
+        problems.add "\"" & $kind & "\" takes no field " & escapeJson(key.substr(0, 79))
   var first = newCommand(kind)
-  decodeFields(n, first, problems)
+  if problems.len == 0: decodeFields(n, first, problems)
   if problems.len > 0: return refused(problems)
   var c = newCommand(kind)
   state.prefill(first, c)
