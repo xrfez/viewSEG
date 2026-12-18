@@ -19,10 +19,15 @@
 ## file drew an extra shot. Accepting unnamed grid cards invented a station. Reading
 ## other logical formats as P1 admitted a synthetic P2 shot. A lone ordinate in a row
 ## gave it an incomplete position. Keeping grid pairs in parts duplicated positions.
+## With the format check in the read loop, a late non-survey file made a direct
+## join parse the preceding S file twice and a project import parse it before refusing.
+## Checking CSV as survey data dropped the table. Ignoring an open failure reported
+## the wrong reason. Ignoring the chosen SPS kind dropped a readable project original.
 
-import std/[assertions, json, options, os, sequtils, sets, strutils, tables, times]
+import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[inbox, jobsurvey, ofile]
+import viewSEG/core/[filesystem, inbox, jobsurvey, ofile]
+from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveyparts, surveypoints]
 from viewSEG/core/records/storethread import ask
 import viewSEG/core/state {.all.}
@@ -168,6 +173,120 @@ proc said(st: AppState; text: string): bool =
   for e in st.log:
     if text in e.text: return true
 
+const
+  PrecheckSource = "precheck.s"
+  PrecheckOther = "precheck-other.s"
+  PrecheckCsv = "precheck.csv"
+  PrecheckUnread = "precheck-unread.r"
+
+var
+  sourceReads, readsBeforeSniff, csvReads: Atomic[int]
+  otherRead: Atomic[bool]
+
+proc watchSurveyReads(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  let name = path.extractFilename
+  if op == foOpen and name == PrecheckUnread:
+    raiseOSError(OSErrorCode(13), path)
+  if op == foRead:
+    case name
+    of PrecheckOther: otherRead.store(true)
+    of PrecheckCsv: discard csvReads.fetchAdd(1)
+    else: discard
+
+proc countSurveyParses(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  if phase == "Reading " & PrecheckSource or phase.startsWith("reading " & PrecheckSource & " ("):
+    discard sourceReads.fetchAdd(1)
+    if not otherRead.load(): discard readsBeforeSniff.fetchAdd(1)
+
+proc checkSurveyPreflight(root: string) =
+  let source = root / PrecheckSource
+  let other = root / PrecheckOther
+  copyFile(Land & ".s", source)
+  writeFile(other, "A text file with no survey records.\n")
+  var failures: seq[string] = @[]
+  for door in ["direct join", "project import", "remote join"]:
+    var st = start(root / ("config-precheck-" & door))
+    if door == "project import": st.openNew(root / "JobPrecheck")
+    st.show()
+    let before = st.joinReport.serial
+    sourceReads.store(0)
+    readsBeforeSniff.store(0)
+    otherRead.store(false)
+    setJobHook(countSurveyParses)
+    setFsHook(watchSurveyReads)
+    try:
+      if door == "remote join":
+        st.useLiveAgentLevel(alChange)
+        var files = newJArray()
+        for path in [source, other]: files.add %*{"path": path, "kind": "SPS"}
+        var applied = false
+        let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": files}),
+          applied)
+        doAssert applied and not parseJson(reply)["isError"].getBool, reply
+      else:
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: sps(source, other))
+      doAssert st.settle(st.joinReport.serial > before and not st.importing and
+          st.jobs.active.len == 0)
+    finally:
+      setFsHook(nil)
+      setJobHook(nil)
+    doAssert st.said(PrecheckOther & " is not an SPS or SEG P1"), st.joinReport.words.join(" ")
+    let expected = ord(door != "project import")
+    if sourceReads.load() != expected or readsBeforeSniff.load() != 0:
+      failures.add door & " parsed S " & $sourceReads.load() & " times (" &
+        $readsBeforeSniff.load() & " before the refusal), expected " & $expected & " after the sniff"
+    if door == "project import":
+      doAssert st.joinReport.outcome == joFailed
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM survey_file") == 0
+    else:
+      doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
+    discard st.shutdown()
+  doAssert failures.len == 0, failures.join("; ")
+
+  block tableAndMissingFile:
+    var st = start(root / "config-precheck-table")
+    st.show()
+    let table = root / PrecheckCsv
+    let gone = root / "precheck-gone.r"
+    let unread = root / PrecheckUnread
+    writeFile(table, "kind,line,point,x,y,z\nS,2001,101,2002585,499560,828\n")
+    copyFile(Land & ".r", gone)
+    copyFile(Land & ".r", unread)
+    let files = @[JoinFile(path: table, kind: jkCsv, role: crColumn)] & sps(gone, unread)
+    removeFile(gone)
+    csvReads.store(0)
+    setFsHook(watchSurveyReads)
+    try:
+      st.joinAt(Shots, files)
+    finally:
+      setFsHook(nil)
+    doAssert st.said("there is no file " & gone), st.joinReport.words.join(" ")
+    doAssert st.said(PrecheckUnread & " cannot be read"), st.joinReport.words.join(" ")
+    doAssert csvReads.load() == 1, "the CSV table was sniffed or read again"
+    doAssert st.joins[0].survey.csvRows == 1
+    discard st.shutdown()
+
+  block chosenFormat:
+    var st = start(root / "config-precheck-chosen")
+    st.openNew(root / "JobPrecheckChosen")
+    var card = ""
+    for line in lines(source):
+      if line.startsWith("S"):
+        card = line
+        break
+    doAssert card.len == 80
+    card[0] = 'A'
+    let forced = root / "forced.stations"
+    writeFile(forced, "Survey title\n" & card)
+    let choices = initSpsChoices(revision = sps21, headerLines = 1, readAs = sraSources)
+    st.apply Command(kind: ckJoin, joinFiles: @[
+      JoinFile(path: forced, kind: jkSps, choices: some(choices))])
+    doAssert st.settle(st.joinReport.serial > 0 and not st.importing and st.jobs.active.len == 0)
+    doAssert st.joinReport.outcome == joMapOnly, "the pre-check refused the chosen SPS kind: " &
+      st.joinReport.words.join(" ")
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 1
+    discard st.shutdown()
+
 proc main*() =
   doAssert fileExists(Land & ".s") and fileExists(Land & ".r") and fileExists(Land & ".x") and
     fileExists(Shots) and fileExists(Obn & ".s") and fileExists(Obn & ".r") and
@@ -177,6 +296,8 @@ proc main*() =
   createDir(root)
   let csv = root / "two.csv"
   writeFile(csv, Csv)
+
+  checkSurveyPreflight(root)
 
   block receiverPlanMatchesStoredCount:
     let headers = @[SpsHeader(code: "00", description: "SPS format version num.",

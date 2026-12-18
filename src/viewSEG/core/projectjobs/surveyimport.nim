@@ -59,9 +59,10 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
     again = false): JobWork {.jobMaker.} =
   ## With `again`, merge the document's originals only if all can be opened, each for the
   ## kinds it kept (`onlyKinds`; all when none are named).
-  ## Reads and stages each original on a worker, merges or overwrites in one transaction, and
-  ## rebuilds the layers from the committed survey. If the rebuild fails, reports that the
-  ## survey was saved and the previous map stays visible until reopen, and still posts the
+  ## Checks every original's format on a worker before reading or staging records. Merges or
+  ## overwrites in one transaction and rebuilds the layers from the committed survey.
+  ## If the rebuild fails, reports that the survey was saved and the previous map stays
+  ## visible until reopen, and still posts the
   ## import's options, units and held files (`committed`) for the document. A completed
   ## overwrite reports when its parsed files supplied neither X nor O records.
   result = proc(ctx: JobContext) {.gcsafe.} =
@@ -71,6 +72,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
     {.cast(gcsafe).}:
       try:
         let request = if again: listedRequest(doc, dir) else: selection
+        for input in request.files: precheckImportFile(input)
         let overwrite = request.mode == simOverwrite
         var commit = SurveyCommit(lineNames: opts.lineNaming, trailingDigits: opts.trailingDigits,
           overwrite: overwrite, replace: (if overwrite: {spX, spO} else: {}))

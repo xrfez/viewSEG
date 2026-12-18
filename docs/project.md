@@ -670,9 +670,12 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
 ### The held survey
 
-Each SPS or SEG P1 original is read in order by a background job. The project holds
-its path, identity and hash, headers, and the choices for reading and placing its
-records. SPS points and named SEG P1 shots retain their original station fields,
+The background job checks the format of the selected survey files before reading
+any records. A file that fails the check stops a project import. A join for the
+current session leaves that file out and reads the rest. CSV tables go directly
+to the table reader. The project then reads each original in order and
+holds its path, identity and hash, headers, and the choices for reading and placing
+its records. SPS points and named SEG P1 shots retain their original station fields,
 coordinates and order within the supplying file. SPS points also retain their codes.
 X and O relations and SEG P1 shotpoint details are stored in packed parts, each with
 a hash that is checked when read.

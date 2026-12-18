@@ -911,6 +911,33 @@ proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
         let stop = min(start + PartRecords, lf.records.len)
         stage(packP1Info(lf.records.toOpenArray(start, stop - 1)), [])
 
+proc readImportPrefix(f: File; path: string; size: int64; prefix: var string): FileKind =
+  prefix = newString(min(size, SniffBytes))
+  if prefix.len > 0:
+    prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
+  result = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), path.extractFilename,
+    whole = prefix.len == size)
+
+func hasSpsOverride(spec: SurveyFileSpec): bool =
+  let choices = spec.choices
+  result = choices.pointColumns.isSome or choices.relationColumns.isSome or
+    choices.readAs != sraLetter
+
+proc refuseNonSurvey(name: string) {.noinline, noreturn.} =
+  raise newException(IOError, name & " is not an SPS or SEG P1 file")
+
+proc precheckImportFile*(spec: SurveyFileSpec) =
+  ## Checks that a project import can open the original and recognise its prefix.
+  ## Explicit SPS columns or record kinds let the reader decide if the rows fit.
+  ## Raises on an unreadable original or an unrecognised format. Run on the worker.
+  var f: File
+  let info = checkedOpen(spec.path, f)
+  defer: close(f)
+  var prefix: string
+  let kind = readImportPrefix(f, spec.path, info.size, prefix)
+  if not (kind.isSurvey or spec.hasSpsOverride):
+    refuseNonSurvey(spec.path.extractFilename)
+
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
@@ -939,12 +966,10 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       if offset < front: quick.update(data.toOpenArray(0, int(min(last, front) - offset) - 1))
       if last > back: quick.update(data.toOpenArray(int(max(back - offset, 0)), data.high))
     offset = last
-  var prefix = newString(min(info.size, SniffBytes))
-  if prefix.len > 0: prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
+  var prefix: string
+  let kind = readImportPrefix(f, path, info.size, prefix)
   hashBytes(prefix)
-  let kind = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), name, whole = offset == info.size)
-  let selected = spec.choices.pointColumns.isSome or spec.choices.relationColumns.isSome or
-    spec.choices.readAs != sraLetter
+  let selected = spec.hasSpsOverride
   var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
@@ -1016,7 +1041,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       raise newException(IOError, name & " has no survey records")
     for content in contents: parsed.draft.contents.add $content
   else:
-    raise newException(IOError, name & " is not an SPS or SEG P1 survey file")
+    refuseNonSurvey(name)
   let after = fs.getFileInfo(path)
   if offset != info.size or after.id != info.id or after.size != info.size or
       after.lastWriteTime != info.lastWriteTime:
@@ -1085,8 +1110,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## for all of them (`noDatumWords`). A relation file has
   ## no points and is not placed. CSV tables are not transformed. A direct import
   ## (`direct`) formats the flagged-station tables before posting the result and
-  ## leaves unreadable files out of the match, each posted when its read fails
-  ## (`mkUnreadSurvey`). A rematch still needs the whole set.
+  ## leaves unreadable files out of the match, each posted when its check or read fails
+  ## (`mkUnreadSurvey`). File formats are checked before reading records. CSV tables
+  ## go straight to their table reader. A rematch still needs the whole set.
   ## The posted reports keep the short names and any formatted table.
   ##
   ## A failed read can leave part of a file in the geometry. In that case the
@@ -1134,8 +1160,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         for k in start ..< said.len:
           if "has no mapping" notin said[k].msg: told.add said[k]
         p.take(told)
-      # Check the paths before reading any points. A missing last file must
-      # not make the worker parse the preceding files twice.
+      # Check every path and survey format before parsing any of the selected files.
+      var kinds = newSeq[FileKind](files.len)
       for i in selected:
         reading = i
         let jf = files[i]
@@ -1145,6 +1171,12 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
           raise newException(IOError, jf.path.extractFilename &
             " is not a regular file (a named pipe, a device)")
+        if jf.kind != jkCsv:
+          var opened: bool
+          kinds[i] = sniff(jf.path, opened)
+          let name = jf.path.extractFilename
+          if not opened: raise newException(IOError, name & " cannot be read")
+          if not kinds[i].isSurvey: refuseNonSurvey(name)
       for i in selected:
         reading = i
         let jf = files[i]
@@ -1155,16 +1187,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         var p = Problems(to: to, job: ctx.id, name: name)
         ctx.setPhase "reading " & name & (if files.len > 1: " (" & $(i + 1) & " of " &
           $files.len & ")" else: "")
-        # What it is, by its first bytes: the dialog's guess (by the name) may be wrong.
-        var kind = jf.kind
-        var sniffed = fkUnknown
-        if kind != jkCsv:
-          var opened = true
-          sniffed = sniff(jf.path, opened)
-          if not opened: raise newException(IOError, name & " cannot be read")
-          kind = if sniffed == fkP1: jkP1
-                 elif sniffed.isSurvey: jkSps
-                 else: raise newException(IOError, name & " is not an SPS or SEG P1 file")
+        let sniffed = kinds[i]
+        let kind = case sniffed
+          of fkUnknown: jkCsv
+          of fkP1: jkP1
+          else: jkSps
         if needCrs.len > 0:
           # A file wants a system: the rest are only checked for the same, so that one system
           # is chosen for all of them; nothing more is read into the join.

@@ -18,7 +18,7 @@
 ## - Clear survey forgets them, and every choice;
 ## - File > Open and the Import survey window's map-only import make them wait the same way;
 ## - Import survey with a seismic file open (samples/land/shots.sgy): one refusal names both,
-##   a relation file after them is opened for its kind only, and both wait;
+##   both wait, and the project holds none of the refused import;
 ## - the agent's `choose crs` stores a system and loads nothing (the file still waits); a
 ##   load then places the file from it, and it waits no more;
 ## - a projected system chosen for such a file (EPSG:32040) is refused and forgotten, on a
@@ -35,6 +35,7 @@
 ## that refusal named Choose system.... Before a load looked at the map, an on-map file
 ## waited. Before the lookup asked for a geographic system, EPSG:32040 was stored and both
 ## files left the list. With a period added to the refusal, the log line ended with two.
+## Without the format pre-check, the relation original was opened only for its records.
 
 import std/[algorithm, importutils, os, strutils]
 from std/sequtils import keepItIf
@@ -238,7 +239,7 @@ when HaveCoords:
         let files = @[JoinFile(path: a, kind: jkP1), JoinFile(path: b, kind: jkSps)]
         template importBoth: untyped = Command(kind: ckJoin, joinFile: st.shots,
           joinFiles: files, joinUnits: JoinUnits(surveyFromHeaders: true, fileFromHeaders: true))
-        # with a relation file after them, which is not read once a file is refused
+        # Include a relation file after the two originals that need a datum.
         let x = field / "c.x"
         copyFile(sgy.parentDir / "land.x", x)
         var withX = importBoth
@@ -250,8 +251,9 @@ when HaveCoords:
         setFsHook(nil)
         setIoHook(nil)
         doAssert st.joinReport.outcome == joFailed, st.story
-        doAssert calls(foOpen, x) == 1, "c.x was opened " & $calls(foOpen, x) &
-          " times: a file after the refused ones is opened for its kind only, not read"
+        doAssert calls(foOpen, x) == 2, "c.x was opened " & $calls(foOpen, x) &
+          " times, expected one format check and one read"
+        doAssert not st.project.surveyHeld, "the refused import left a held survey"
         doAssert st.said("a.p1 and b.r give latitude and longitude, and their headers " &
           "name no datum") > 0, "one refusal names both: " & st.story
         doAssert st.said("Import the survey again to match them") > 0,
