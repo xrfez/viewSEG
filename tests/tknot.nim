@@ -56,6 +56,9 @@
 ## behind".
 ## With Aux waiting on its own, choosing another file in Seismic left the
 ## cut file open with neither window showing it.
+## With the live watch running during a simulated cut on Windows, it reported
+## the unchanged file as stable and reopened it before the test sent its
+## stable report. The wait for zero open files timed out.
 
 import std/[assertions, atomics, importutils, locks, options, os, sequtils, strutils, times]
 import parseSEG
@@ -236,11 +239,17 @@ proc forgetPanel(st: var AppState; panel: PanelId) =
   st.tiles.delete(k)
   st.panels.delete(k)
 
+proc initCutState(): AppState =
+  # Changing the open files triggers a look even with a long watch interval.
+  # Keep the watch registrations, but let the test supply every report.
+  result = initAppState()
+  result.folderWatch.stop()
+
 proc checkWatchedCut(change: WatchChange) =
   withFixtures fx:
     let path = fx.surveySegy()
     let other = fx.oneTraceSegy()
-    var st = initAppState(watchEvery = initDuration(hours = 1))
+    var st = initCutState()
     defer:
       if change in {AdoptedDuringOpen, AskedThird}: faultyfs.releaseAll()
       st.shutdown()
@@ -346,7 +355,7 @@ proc checkWatchedCut(change: AuxChange) =
   withFixtures fx:
     let path = twoRecordsSegy(fx.dir)
     let other = fx.spectrumAuxSegy()
-    var st = initAppState(watchEvery = initDuration(hours = 1))
+    var st = initCutState()
     defer: st.shutdown()
     st.showIt(path)
     let old = st.sessions[0].id
@@ -442,7 +451,7 @@ proc checkProjectForgetsWaits(move: ProjectMove) =
   withFixtures fx:
     let path = fx.surveySegy()
     let name = path.extractFilename
-    var st = initAppState(watchEvery = initDuration(hours = 1))
+    var st = initCutState()
     defer: st.shutdown()
     proc made(st: var AppState; dir: string): bool =
       st.settle(st.inProject and st.project.dir == dir and st.projectOpening.len == 0 and
