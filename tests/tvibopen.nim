@@ -38,6 +38,7 @@
 ## `usableWeight`, `noForce` finds a ground-force role for a 3e15 lb weight.
 
 import std/[assertions, json, os, sequtils, strutils]
+import viewSEG/core/units
 import parseSEG
 import parseSSVIB
 import parseSEG/model/indexwalk
@@ -510,7 +511,7 @@ proc main*() =
           doAssert vibrator.startsWith("Vibrator 1 (1 sweep): " & settings & ";"), vibrator
           var job = [NaN, NaN, NaN]
           job[field] = 10000
-          let qc = weightFindings(listed.weights, job[0], job[1], job[2])
+          let qc = weightFindings(listed.weights, job[0], job[1], job[2], usMetric)
           if field == 0 and grouped == "unavailable":
             # an unusable hold-down weight is a finding with a job weight typed
             doAssert qc == @["hold-down weight unavailable (job: 10000 kg)"], $qc

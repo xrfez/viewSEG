@@ -21,6 +21,7 @@
 ## "(no project reference is chosen)", `lateAgainstProject` names it.
 
 import std/[math, monotimes, options, os, strutils, times]
+import viewSEG/core/units
 import parseSEG
 import parseSEG/common/diagnostics
 import parseSSDAT
@@ -73,7 +74,7 @@ proc runJob(files: seq[FolderListed]; ask: VibQcAsk; weights = VibJobWeights();
   let jobs = initJobs()
   let sink = FolderQcSink()
   let id = jobs.submit(folderQcSpec(files, reference.path),
-    folderQcWork(ask, weights, files, addr sink[], reference = reference))
+    folderQcWork(ask, weights, files, addr sink[], usMetric, reference = reference))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the folder job did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -554,7 +555,7 @@ proc main*() =
     let sink = FolderQcSink()
     let files = @[listed(plain), listed(other), listed(rev)]
     let id = lane.submit(folderQcSpec(files),
-      folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+      folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the cancelled job did not finish"
     setJobHook(nil)

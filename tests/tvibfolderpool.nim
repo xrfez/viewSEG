@@ -9,6 +9,7 @@
 ## left untaken not listed as skipped, `cancelWhileRunning` finds the job done, not cancelled.
 
 import std/[os, strutils, times]
+import viewSEG/core/units
 import viewSEG/core/[analysis, itempool, jobs, project, signatures, sigjudge, sweepinfo,
   vibfolderjobs, vibfolderqc, vibjudge, vibprofile,
   settings, sigtypes, threads, units]
@@ -35,7 +36,7 @@ proc runOn(threads: int; files: seq[FolderListed]; ask: VibQcAsk): tuple[
   let jobs = initJobs()
   jobs.setItemThreads(threads)
   let sink = FolderQcSink()
-  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
     "the folder job did not finish"
   (jobs.info(id).get.state, sink.result)
@@ -104,7 +105,7 @@ proc main*() =
       setJobHook(stopAtThird)
       let sink = FolderQcSink()
       let id = lane.submit(folderQcSpec(files),
-        folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+        folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
       doAssert waitUntil(lane.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
         "the cancelled job did not finish"
       setJobHook(nil)
@@ -127,7 +128,7 @@ proc main*() =
       jobs.setItemThreads(4)
       let sink = FolderQcSink()
       let id = jobs.submit(folderQcSpec(files),
-        folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+        folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
       sleep 150
       discard jobs.cancel(id)
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),

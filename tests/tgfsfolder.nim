@@ -29,6 +29,7 @@
 ## With the trace code range check removed, a code of 32768 raises RangeDefect.
 
 import std/[assertions, math, os, strutils]
+import viewSEG/core/units
 import viewSEG/core/[analysis, jobs, nif, project, projectnif, settings, signatures, sigtypes,
   state, sweepinfo, threads, vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
@@ -39,7 +40,7 @@ proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
 proc runJob(files: seq[FolderListed]; ask: VibQcAsk): FolderTable =
   let jobs = initJobs()
   let sink = FolderQcSink()
-  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the job did not finish"
   doAssert jobs.state(id) == jsDone, jobs.info(id).get.error
   sink.result

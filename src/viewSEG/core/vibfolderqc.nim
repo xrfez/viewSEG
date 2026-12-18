@@ -156,29 +156,29 @@ func closeLb(headerLb, jobKg: float64): bool =
   let d = abs(headerLb - jobLb)
   d <= 0.5 or d <= 0.001 * max(abs(headerLb), abs(jobLb))
 
-func weightBit(name: string; headerLb, jobKg: float64): string =
+func weightBit(name: string; headerLb, jobKg: float64; massUnits: UnitSystem): string =
   if closeLb(headerLb, jobKg): return ""
   result = name & " " & judgedWeightText(headerLb, groupDigits(int64(round(headerLb)))) &
-    ", the job's " & sensible(jobKg) & " kg"
+    ", the job's " & sensible(massBoxValue(jobKg, massUnits)) & " " & massName(massUnits)
 
 func weightFindings*(header: VibWeights; holdDownKg, baseplateKg,
-    reactionKg: float64; massUnits = usMetric): seq[string] =
+    reactionKg: float64; massUnits: UnitSystem): seq[string] =
   ## Where a `.vib` header's weights are not the job's. Words only: nothing
   ## is corrected or rescaled. Empty when the job set none, or they agree.
   ## With a hold-down job weight typed, a header hold-down weight that is
   ## unusable (NaN, infinite or above 1,000,000 lb) is its own finding,
   ## "hold-down weight unavailable (job: <weight>)". The job weight in that
-  ## finding is shown as in the job box in `massUnits`. An unusable weight in
-  ## a reported mismatch reads "unavailable".
+  ## finding and in any reported mismatch is shown in the job box's `massUnits`.
+  ## An unusable weight in a reported mismatch reads "unavailable".
   var bits: seq[string] = @[]
   if not holdDownKg.isNaN and not usableWeight(header.holdDownLb):
     let shown = sensible(massBoxValue(holdDownKg, massUnits))
     result.add "hold-down weight unavailable (job: " & shown & " " & massName(massUnits) & ")"
   else:
-    let bit = weightBit("hold-down", header.holdDownLb, holdDownKg)
+    let bit = weightBit("hold-down", header.holdDownLb, holdDownKg, massUnits)
     if bit.len > 0: bits.add bit
-  for bit in [weightBit("baseplate", header.baseplateLb, baseplateKg),
-      weightBit("reaction mass", header.massLb, reactionKg)]:
+  for bit in [weightBit("baseplate", header.baseplateLb, baseplateKg, massUnits),
+      weightBit("reaction mass", header.massLb, reactionKg, massUnits)]:
     if bit.len > 0: bits.add bit
   if bits.len == 0: return
   result.add "Header weights differ from the job's (" & bits.join("; ") & "). " &

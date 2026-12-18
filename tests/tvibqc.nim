@@ -38,6 +38,7 @@
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
 
 import std/[assertions, math, os, random, strutils]
+import viewSEG/core/units
 import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
   vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/core/vibanalysis
@@ -1645,6 +1646,7 @@ proc folderRow(path: string; reference: string; delayLimit = SweepDelaySamples):
   let jobs = initJobs()
   let sink = FolderQcSink()
   let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, addr sink[],
+      usMetric,
     reference = FolderReference(path: reference, name: "plan", exactTopHz: 80)))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
   doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error

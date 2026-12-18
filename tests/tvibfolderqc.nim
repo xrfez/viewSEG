@@ -79,12 +79,20 @@ proc main*() =
   block weightsAreWords:
     let header = VibWeights(holdDownLb: 40000, baseplateLb: 6000, massLb: 4000)
     let sameKg = 40000.0 * KgPerLb
-    doAssert weightFindings(header, sameKg, 6000.0 * KgPerLb, 4000.0 * KgPerLb).len == 0
-    let found = weightFindings(header, 10000, NaN, NaN)
+    doAssert weightFindings(header, sameKg, 6000.0 * KgPerLb, 4000.0 * KgPerLb,
+      usMetric).len == 0
+    let found = weightFindings(header, 10000, NaN, NaN, usMetric)
     doAssert found.len == 1, $found
     doAssert "differ" in found[0] and "hold-down" in found[0], found[0]
     doAssert "Nothing is corrected or rescaled" in found[0], found[0]
-    doAssert weightFindings(VibWeights(), NaN, 10000, 10000).len == 0
+    doAssert weightFindings(VibWeights(), NaN, 10000, 10000, usMetric).len == 0
+
+  block mismatchUsesJobBoxUnit:
+    ## Seen to fail when mismatch words quote the job weight in kg in a pounds run.
+    let header = VibWeights(holdDownLb: 40000)
+    let found = weightFindings(header, 10000, NaN, NaN, usImperial)
+    doAssert found.len == 1, $found
+    doAssert "the job's 22046.2 lb" in found[0], found[0]
 
   block unusableHoldDownIsFinding:
     ## With a hold-down job weight typed, an unusable header hold-down weight
@@ -93,14 +101,14 @@ proc main*() =
     ## 2,000,000 lb produced the generic mismatch.
     let jobKg = 10000.0
     let words = "hold-down weight unavailable (job: " & sensible(jobKg) & " kg)"
-    for bad in [NaN, Inf, 2_000_000.0]:
+    for bad in [NaN, Inf, -Inf, 2_000_000.0]:
       let header = VibWeights(holdDownLb: bad, baseplateLb: 6000, massLb: 4000)
-      doAssert weightFindings(header, jobKg, NaN, NaN) == @[words], $bad
-    let allNan = weightFindings(VibWeights(), jobKg, NaN, NaN)
+      doAssert weightFindings(header, jobKg, NaN, NaN, usMetric) == @[words], $bad
+    let allNan = weightFindings(VibWeights(), jobKg, NaN, NaN, usMetric)
     doAssert allNan == @[words], $allNan
     let usable = VibWeights(holdDownLb: 40000, baseplateLb: 6000, massLb: 4000)
-    doAssert weightFindings(usable, 40000.0 * KgPerLb, NaN, NaN).len == 0
-    doAssert weightFindings(VibWeights(holdDownLb: NaN), NaN, NaN, NaN).len == 0
+    doAssert weightFindings(usable, 40000.0 * KgPerLb, NaN, NaN, usMetric).len == 0
+    doAssert weightFindings(VibWeights(holdDownLb: NaN), NaN, NaN, NaN, usMetric).len == 0
 
   block folderWeightFindings:
     withFixtures fx:
@@ -349,7 +357,7 @@ proc main*() =
         let sink = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files), folderQcWork(applied(profileOf(QcLimits(),
           500.0, 5, asB, ForceScale(), NaN, NaN, "", NaN), []), VibJobWeights(), files,
-          addr sink[]))
+          addr sink[], usMetric))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
         var seen = 0

@@ -666,9 +666,8 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
   finish(target, table)
 
 proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListed];
-    sink: ptr FolderQcSinkObj; choice = SignatureChoice();
-    reference = FolderReference(); choices: seq[SignatureChoice] = @[];
-    massUnits = usMetric): JobWork {.jobMaker.} =
+    sink: ptr FolderQcSinkObj; massUnits: UnitSystem; choice = SignatureChoice();
+    reference = FolderReference(); choices: seq[SignatureChoice] = @[]): JobWork {.jobMaker.} =
   ## Judges each of `files` in order, on a job thread (`folderQcSpec`).
   ## `weights` are compared with a `.vib` header and never applied. An unavailable hold-down
   ## finding shows the job weight in `massUnits`. `choice`

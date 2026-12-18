@@ -120,6 +120,7 @@
 ## (`utils/waiting`) is what a test waits to see a project opened.
 
 import std/[assertions, atomics, importutils, os, osproc, sequtils, strutils, times]
+import viewSEG/core/units
 import parseSEG
 import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputjobs, project, reportrun,
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
@@ -810,7 +811,7 @@ proc main*() =
     let judged = FolderQcSink()
     let read = ShotLogSink()
     let list = folderListWork(choice, addr listed[])
-    let judge = folderQcWork(VibQcAsk(), VibJobWeights(), @[], addr judged[])
+    let judge = folderQcWork(VibQcAsk(), VibJobWeights(), @[], addr judged[], usMetric)
     let imported = importShotLog(Sample, ShotLogMap(), false, addr read[])
     doAssert isUniqueRef(listed), "the listing's work holds its sink"
     doAssert isUniqueRef(judged), "the QC run's work holds its sink"

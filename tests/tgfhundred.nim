@@ -36,6 +36,7 @@
 ## the command, "heap-use-after-free" in `showPlot`.
 
 import std/[math, os, strutils]
+import viewSEG/core/units
 import viewSEG/core/[analysis, jobs, log, project, projectnif, settings, signatures, sigtypes,
   state, sweepinfo, threads, units, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
@@ -157,7 +158,7 @@ proc main*() =
       proc judged(ask: VibQcAsk): array[2, bool] =
         let sink = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files),
-          folderQcWork(ask, VibJobWeights(), files, addr sink[]))
+          folderQcWork(ask, VibJobWeights(), files, addr sink[], usMetric))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         for row in sink.result.rows:
           let k = if row.path == a: 0 else: 1
@@ -223,7 +224,7 @@ proc main*() =
       proc run(ask: VibQcAsk): FolderQcSink =
         result = FolderQcSink()
         let id = jobs.submit(folderQcSpec(files),
-          folderQcWork(ask, VibJobWeights(), files, addr result[]))
+          folderQcWork(ask, VibJobWeights(), files, addr result[], usMetric))
         doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
       for row in run(ask).result.rows:
         doAssert row.forceWhy == "", row.path & ": " & row.forceWhy

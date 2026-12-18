@@ -60,8 +60,8 @@ proc submitJudge(st: AppState; config: VibQcConfig; files: seq[FolderListed]): (
     FolderQcSink) =
   let sink = FolderQcSink()
   let job = st.jobs.submit(folderQcSpec(files, config.reference.path),
-    folderQcWork(config.ask, config.weights, files, addr sink[], reference = config.reference,
-      choices = folderChoices(st, files), massUnits = st.settings.units))
+    folderQcWork(config.ask, config.weights, files, addr sink[], st.settings.units,
+      reference = config.reference, choices = folderChoices(st, files)))
   st.holdRef(job, sink)
   (job, sink)
 

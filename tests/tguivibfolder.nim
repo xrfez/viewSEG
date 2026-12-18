@@ -44,6 +44,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[json, math, monotimes, options, os, strutils]
+import viewSEG/core/units
 import parseSSDAT
 import viewSEG/core/app/reportruns
 import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, sigdat,
@@ -228,7 +229,7 @@ proc main*() =
       let jobs = initJobs()
       let sink = FolderQcSink()
       let id = jobs.submit(folderQcSpec(files),
-        folderQcWork(config.ask, config.weights, files, addr sink[]))
+        folderQcWork(config.ask, config.weights, files, addr sink[], usMetric))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
         "the independent run did not finish"
       let info = jobs.info(id).get

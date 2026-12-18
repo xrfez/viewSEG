@@ -433,8 +433,9 @@ share one value (same unit, same curve).
   The settings wheel, fleet lines and Properties show a header weight as “unavailable” if it is
   non-finite or its magnitude exceeds 1,000,000 lb. A weight of exactly 1,000,000 lb is usable.
   The 100 % force taken from the hold-down uses that judge too: an unavailable hold-down gives
-  no 100 % force, and the note says unavailable. Folder QC uses the same wording when it reports
-  a weight mismatch. Properties and agent reads preserve the precision of usable weights. The
+  no 100 % force, and the note says unavailable. Folder QC uses the job weight in the job box's
+  unit for both unavailable-weight and mismatch findings, so one run uses one unit system.
+  Properties and agent reads preserve the precision of usable weights. The
   file table, its clipboard and File headers > Vendor show the raw values.
 - **The force note.** The ground-force analysis describes the header weights used to compute
   the ground force. The note uses the same weight limit, and the made-force analysis uses
