@@ -37,19 +37,24 @@ type
     rulerLength: cdouble = 10 ## what the bar measures on a ruler
     rulerUnit: LengthUnit = luCm
 
+  PresetRename = object
+    sourceIndex, previousTargetIndex: int
+    name: string
+
   PlotGearUi* = object
     ## The gear popover's own state between frames.
-    tab: string           ## The active tab after the last draw.
-    picking: int          ## the colour whose picker is open (as `colourKeys` lists them)
-    hex: array[12, char]  ## what the picker's `#rrggbb` box holds
-    componentPicking: int ## the component colour whose picker is open (0..3)
+    tab: string                ## The active tab after the last draw.
+    picking: int               ## the colour whose picker is open (as `colourKeys` lists them)
+    hex: array[12, char]       ## what the picker's `#rrggbb` box holds
+    componentPicking: int      ## the component colour whose picker is open (0..3)
     componentHex: array[12, char]
     presetBox: array[4 * MaxPresetName + 1, char]
       ## the Display presets section's name box: UTF-8, up to 4 bytes a character
-    presetMenu: string    ## The preset whose right-click menu was drawn.
+    presetMenu: string         ## The preset whose right-click menu was drawn.
     renameBox: array[4 * MaxPresetName + 1, char]
       ## a preset's right-click menu's name box: its new name
-    presetPicked: string  ## the preset clicked last there: Rename and Delete act on it
+    presetPicked: string       # The preset Rename and Delete act on.
+    presetRename: PresetRename # The rename to check against the next live list.
     calib: CalibrationUi
 
 var vendorFilter: array[64, char] # the filter box of the vendor fields submenu
@@ -540,16 +545,24 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
   ## says (the one shown now drawn selected), or to right-click, for a menu
   ## that applies, renames or deletes it without drawing it first; a box for
   ## a name, Save (the display shown, under that name), Rename and Delete
-  ## (the preset clicked or right-clicked last).
+  ## (the preset clicked or right-clicked last). Follow a rename once it takes effect.
   let presets {.cursor.} = st.livePresets
   let shown = presets.shownPreset(p.layers[0].display)
   template command(action: PresetAction; name: string; newName = "") =
     res.commands.add Command(kind: ckDisplayPreset, panel: p.id, presetAction: action,
       presetName: name, presetNewName: newName)
+  template requestRename(index: int; oldName, newName: string) =
+    gear.presetRename = PresetRename(sourceIndex: index, previousTargetIndex: presets.find(newName),
+      name: newName)
+    command(paRename, oldName, newName)
+  let rename = move gear.presetRename
   let typed = ($cast[cstring](addr gear.presetBox[0])).strip
   if presets.len == 0:
     igTextUnformatted("None yet: name the display shown and Save it.", nil)
   for i, q in presets:
+    # A rename stays in its slot. A conflicting row could later move into that slot.
+    if i == rename.sourceIndex and rename.previousTargetIndex in [-1, i] and q.name == rename.name:
+      gear.presetPicked = rename.name
     if igSelectable_Bool((q.name & "##preset" & $i).cstring, i == shown,
         ImGui_SelectableFlags_NoAutoClosePopups.cint, ImVec2_c(x: 0, y: 0)):
       gear.presetPicked = q.name
@@ -587,8 +600,7 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
       igEndDisabled()
       marks.mark("plot.preset menu rename")
       if (clicked or renamed) and newName.len > 0 and newName != q.name:
-        command(paRename, q.name, newName)
-        gear.presetPicked = newName
+        requestRename(i, q.name, newName)
         igCloseCurrentPopup()
       if igMenuItem_Bool(presetMenuDeleteLabel(q.name).cstring, nil, false, true):
         command(paDelete, q.name)
@@ -611,12 +623,12 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
   igEndDisabled()
   marks.mark("plot.preset save")
   tipAlways(seismicWords(soPresetSave).explain)
-  let known = presets.find(gear.presetPicked) >= 0
+  let picked = presets.find(gear.presetPicked)
+  let known = picked >= 0
   igSameLine(0, -1)
   igBeginDisabled(not known or typed.len == 0 or typed == gear.presetPicked)
   if igButton((seismicWords(soPresetRename).label & "##preset").cstring, ImVec2_c(x: 0, y: 0)):
-    command(paRename, gear.presetPicked, typed)
-    gear.presetPicked = typed
+    requestRename(picked, gear.presetPicked, typed)
   igEndDisabled()
   marks.mark("plot.preset rename")
   tipAlways(presetRenameTip(gear.presetPicked, known))

@@ -36,10 +36,12 @@
 ## off the reference" (the column on the edge).
 ##
 ## Without the shared preset read, this test fails to build with "undeclared field: 'livePresets'".
+## Picking the requested name before the rename takes effect makes Delete after a refusal
+## remove Other and leave Section.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[json, math, monotimes, options, os, sequtils]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
@@ -124,28 +126,27 @@ proc main*() =
       result = proc (f: FrameInfo): bool =
         inc frames
         frames >= n
-    proc click(mark: string) =
+    proc click(mark: string; button = 1) =
       step("to " & mark, proc (f: FrameInfo) =
         let r = f.markOf(mark)
         doAssert r.size.x > 0, mark & " is not shown"
         pointAt = r.centre
         f.moveMouse(pointAt), after(2))
       step("click " & mark, proc (f: FrameInfo) =
-        f.pressMouse(pointAt, true)
-        f.pressMouse(pointAt, false), after(3))
-    proc key(k: SimKey) =
+        f.pressMouse(pointAt, true, button)
+        f.pressMouse(pointAt, false, button), after(3))
+    proc key(k: SimKey; mods: set[SimMod] = {}) =
       step("key " & $k, proc (f: FrameInfo) =
-        f.pressKey(k, true)
+        f.pressKey(k, true, mods)
         f.pressKey(k, false), after(3))
-    proc typeInto(mark, text: string) =
+    proc typeInto(mark, text: string; enter = true) =
       click(mark)
+      key(skEnd)
+      key(skHome, {smShift})
       step("type " & text & " into " & mark, proc (f: FrameInfo) =
         doAssert f.typing, mark & " does not take the keys"
-        f.pressKey(skCtrl, true, {smCtrl})
-        f.typeText("a")
-        f.pressKey(skCtrl, false)
         f.typeText(text), after(2))
-      key(skEnter)
+      if enter: key(skEnter)
     proc held(f: FrameInfo) =
       ## Notes the tiles shown and the request, to see that nothing is read.
       ids.setLen 0
@@ -282,6 +283,58 @@ proc main*() =
         let d = f.display
         doAssert d.colourMap == cmRedBlack and d.clipPercentile == 95 and d.mode == dmDensity
         f.offReference("second run"))
+
+    click("plot.more")
+    typeInto("plot.preset name", "Other", enter = false)
+    click("plot.preset save")
+    step("Other saved", noop, proc (f: FrameInfo): bool =
+      f.core.project.doc.displayPresets.find("Other") >= 0)
+    proc checkRename(menu: bool; conflict: string) =
+      let route = if menu: "context menu" else: "gear"
+      click("plot.preset.Section")
+      if menu:
+        click("plot.preset.Section", button = 3)
+        typeInto("plot.preset menu name", conflict, enter = false)
+        click("plot.preset menu rename")
+      else:
+        typeInto("plot.preset name", conflict, enter = false)
+        click("plot.preset rename")
+      step(route & " refused " & conflict, noop, proc (f: FrameInfo): bool =
+        let refusal = "Ignored \"display preset\": a display preset is named \"" &
+          conflict & "\" already"
+        f.messages.anyIt(refusal in it.text))
+      click("plot.preset delete")
+      step(route & " deleted Section", noop, proc (f: FrameInfo): bool =
+        doAssert f.core.livePresets.find(conflict) >= 0, route & " Delete removed " & conflict
+        doAssert f.core.project.doc.displayPresets.find("Other") >= 0,
+          route & " Delete removed stored Other"
+        doAssert f.core.livePresets.find("Section") < 0, route & " Delete left Section"
+        true)
+      typeInto("plot.preset name", "Section", enter = false)
+      click("plot.preset save")
+      if menu:
+        click("plot.preset.Section", button = 3)
+        typeInto("plot.preset menu name", "Renamed", enter = false)
+        click("plot.preset menu rename")
+      else:
+        typeInto("plot.preset name", "Renamed", enter = false)
+        click("plot.preset rename")
+      step(route & " renamed Section", noop, proc (f: FrameInfo): bool =
+        f.core.project.doc.displayPresets.find("Renamed") >= 0)
+      click("plot.preset delete")
+      step(route & " deleted Renamed", noop, proc (f: FrameInfo): bool =
+        doAssert f.core.livePresets.find("Renamed") < 0, route & " Delete left Renamed"
+        true)
+
+    checkRename(false, "Other")
+    typeInto("plot.preset name", "Section", enter = false)
+    click("plot.preset save")
+    proc saveTemporary(f: FrameInfo) =
+      f.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+        presetAction: paSave, presetName: "Temporary")
+    step("temporary preset", saveTemporary, proc (f: FrameInfo): bool =
+      f.core.livePresets.find("Temporary") >= 0)
+    checkRename(true, "Temporary")
     runSteps("second run", config, file, steps)
     echo "tguidisplay: colour maps, a preset and the clip percentile, by hand, kept"
 

@@ -606,7 +606,8 @@ the Plot checkboxes:
   there, in any case, is replaced in its place); **Rename** gives the preset clicked or
   right-clicked last the name in the box; **Delete** forgets it. A name is not empty and at most 64
   characters; at most 32 presets are kept. What cannot be done (no such preset, a name
-  taken) is said in the Messages window.
+  taken) is said in the Messages window. If a rename is refused, the original preset
+  stays picked for **Delete**.
 
 The project keeps its presets in `project.nif`. Presets from an old `settings.nif` are
 ignored and disappear from that file the next time settings are saved.
