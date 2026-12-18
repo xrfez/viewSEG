@@ -39,7 +39,8 @@
 
 import std/[assertions, math, os, random, strutils]
 import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
-  vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+  vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+import viewSEG/core/vibanalysis {.all.}
 import viewSEG/core/signatures except QcLimit
 from viewSEG/core/state import AppState
 from viewSEG/core/vibdocs import vibSettingTip, vsSameSweep
@@ -47,6 +48,10 @@ import processSEG/core/shift
 import processSEG/vibroseis/vibqc
 import parseSSDAT/types
 import utils/[sigfiles, vibsynth, waiting]
+
+# processSEG exports the same entry point.
+when not declared(lineTopHz):
+  from processSEG/vibroseis/sweepedge import lineTopHz
 
 const
   Hundred = 1000.0 ## the 100 % force, in the traces' own unit
@@ -1102,24 +1107,25 @@ proc forceAgreementLimits() =
   ## The recorded GF against GF from M and B (masses 3000 and 1000 kg): the warning when the
   ## level ratio's range along the sweep is over 3 dB, or the phase differs by over 10 degrees,
   ## each seen from both sides. The recorded GF is 1 degree off its reference.
-  ## Seen to fail: with the limits 4 dB and 5 degrees, "a range of 3.5 dB" and "a phase of 8
-  ## degrees" (7 read) failed; with 3 dB and 10 degrees made 2 and 12, "2.5 dB"
-  ## and "12 degrees" (11 read) failed.
-  proc warns(phaseDeg, gain: float64): string =
+  # Seen to fail: 4 dB suppressed the 3.5 dB warning and 2 dB warned at 2.5 dB.
+  # A 7.5 degree limit warned at 8 degrees and a 13 degree limit suppressed the 12 degree warning.
+  proc warns(phaseDeg, gain: float64): string {.nimcall.} =
     let (m, b) = massesFor(phaseDeg)
     var gf = good() # one second of it at `gain` times its amplitude: the ratio moves by that
     gf.burstAtS = 3.0
     gf.burstLenS = 1.0
     gf.burstGain = gain
     fourRows(gf, m, b, AnalysisParams()).judgeWarning
-  let Said = "the recorded GF does not match M and B with the typed masses ("
+  const Said = "the recorded GF does not match M and B with the typed masses ("
   doAssert warns(1, 1.0).len == 0
   doAssert warns(1, 1.334).len == 0, "2.5 dB" # 20·log10(1.334)
   let level = warns(1, 1.496) # 3.5 dB
   doAssert Said in level and "level ratio varies by 3.5 dB" in level, level
-  doAssert warns(8, 1.0).len == 0, "a phase of 7 degrees"
-  let phase = warns(12, 1.0) # 11 degrees
-  doAssert Said in phase and "phase differs by up to 11 degrees" in phase, phase
+  let under = warns(9, 1.0)
+  doAssert under.len == 0, "8 degrees should pass: " & under
+  let over = warns(13, 1.0)
+  doAssert Said in over and "phase differs by up to 12 degrees" in over,
+    "12 degrees should warn: " & over
 
 proc recordedShareMargin() =
   ## A trace that ends within one tracked step (10 ms) of the reference sweep's end is the
@@ -1144,6 +1150,42 @@ proc roundedTopStep() =
   doAssert roundedTop(49.73) == 49.7
   doAssert roundedTop(120.0) == 120.0
   doAssert roundedTop(220.4) == 220.0 # beyond 100 Hz a half hertz is within 0.5 %
+
+proc lineTopLimits() =
+  # Use a known reference track and extent so the band selection cannot mask the fit.
+  # Seen to fail: 2 % kept the 1.1 % point, 0.30 slack accepted the 396 ms end,
+  # and minimums of 19 and 21 fitted 19 points and rejected 20 points, respectively.
+  # At 50 Hz the shortest even-period window of at least 100 ms is six periods (120 ms).
+  # The -40 dB cosine-squared taper has 2/π·asin(0.1) of its length left at the cutoff.
+  # Expected frequencies extend the 1 Hz per 10 ms line by that share of the whole taper.
+  # Use 22 flat points for the taper cases so they do not depend on the count edge.
+  block keep_within_one_percent:
+    let inside = lineTopTrack(22, 380, [51.0 / 0.991, 52.0, 53.0])
+    let outside = lineTopTrack(22, 380, [51.0 / 0.989, 52.0, 53.0])
+    # At 0.9 % off the first taper point is kept, and 320 ms + 60 ms reaches the end.
+    # At 1.1 % off it loses the line at once, so the fit extends only to 290 ms + 60 ms.
+    let kept = lineTopHz(inside, inside.extent)
+    let lost = lineTopHz(outside, outside.extent)
+    doAssert near(kept, 59.613, 0.001), "0.9 % off should keep the taper: " & $kept
+    doAssert near(lost, 56.409, 0.001), "1.1 % off should lose the taper: " & $lost
+
+  block end_within_a_quarter_of_slack:
+    let inside = lineTopTrack(22, 394, [51.0, 52.0, 53.0])
+    let outside = lineTopTrack(22, 396, [51.0, 52.0, 53.0])
+    # The last point is at 320 ms. The end is 14 or 16 ms away from 320 + 60 ms,
+    # on either side of the 15 ms limit. With no clean end, use the last point.
+    let clean = lineTopHz(inside, inside.extent)
+    let short = lineTopHz(outside, outside.extent)
+    doAssert near(clean, 61.108, 0.001), "14 ms off should use the sweep end: " & $clean
+    doAssert near(short, 53.204, 0.001), "16 ms off should use the last point: " & $short
+
+  block at_least_twenty_flat_points:
+    let short = lineTopTrack(19, 380, [])
+    let enough = lineTopTrack(20, 380, [])
+    let noTop = lineTopHz(short, short.extent)
+    let top = lineTopHz(enough, enough.extent)
+    doAssert noTop.isNaN, "19 flat points should have no fit: " & $noTop
+    doAssert near(top, 50.0, 0.001), "20 flat points should have a fit: " & $top
 
 proc sameSweepReadsTheSame() =
   ## Noise under the difference limit is still the plan; noise over it, another taper, or a
@@ -1851,6 +1893,8 @@ proc noPilotWord() =
       "the recorded reference" notin other.qc.line), other.qc.line
 
 proc main*() =
+  lineTopLimits()
+  forceAgreementLimits()
   noPilotWord()
   theDelayThreshold()
   pilotMatchIsExact()
@@ -1867,7 +1911,6 @@ proc main*() =
   roundedTopStep()
   baseTests()
   judgeChoice()
-  forceAgreementLimits()
   fullScalePerSignal()
   targetForce()
   bandWarnings()

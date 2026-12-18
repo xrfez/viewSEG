@@ -10,6 +10,7 @@
 
 import std/[math, os]
 import parseSEG
+from processSEG/vibroseis/sweeptrack import SweepExtent, SweepTrack
 
 type
   SynthSweep* = object
@@ -78,6 +79,20 @@ func referenceOf*(s: SynthSweep): SynthSweep =
   result.h3 = 0
   result.burstLenS = 0
   result.cutAtS = Inf
+
+func lineTopTrack*(flatPoints: range[1..30]; endMs: float64;
+    taperHz: openArray[float64]): SweepTrack =
+  ## A rising reference track at 10 ms steps. The flat part ends at 290 ms and 50 Hz,
+  ## rising by 1 Hz per point. `taperHz` supplies the measured points from 300 ms on.
+  let flatStart = 290 - 10 * float64(flatPoints - 1)
+  result = SweepTrack(extent: SweepExtent(startMs: 0, endMs: endMs,
+    flatStartMs: flatStart, flatEndMs: 290))
+  for i in 0..<flatPoints:
+    result.timeMs.add flatStart + 10 * float64(i)
+    result.referenceHz.add 50 - float64(flatPoints - 1 - i)
+  for i, hz in taperHz:
+    result.timeMs.add 300 + 10 * float64(i)
+    result.referenceHz.add hz
 
 proc writeVibSegy*(path: string; rows: openArray[seq[float32]]; dtMs: float64;
     codes: openArray[int16] = [21'i16, 20, 18, 19]) =
