@@ -12,6 +12,8 @@
 ## Using the displayed fit for SNR gave "pick choice moved SNR".
 ## Removing the late read checks separately lost an unreadable row, kept picks after a cut
 ## or read again after a cut during the smoothed SNR pass for As recorded picks.
+## Leaving that smoothed pass out of the progress total gave "as recorded: progress (2050, 2050)
+## then (1537, 2050)" on a record of three chunks.
 ## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
 ## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
 ## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
@@ -56,13 +58,15 @@ type
 
 func kindOf(i: int): Kind = Kind(i mod 3)
 
-func offsetOf(i: int): float64 = 100.0 + 50.0 * float64(i)
+func offsetOf(i: int; count = Count): float64 =
+  ## The offset of trace `i` of `count`: any count spans the offsets of `Count` traces.
+  100.0 + 50.0 * float64(i * Count) / float64(count)
 
 func arrivalMs(x: float64): float64 = 20.0 + 0.4 * x
 
 proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true;
-    nanAt = -1; fault = fNone): string =
-  ## `Count` traces of white noise (`Sigma`), with a sine of `SignalHz` from the first break on:
+    nanAt = -1; fault = fNone; count = Count): string =
+  ## `count` traces of white noise (`Sigma`), with a sine of `SignalHz` from the first break on:
   ## every third trace strong, the next weak, the next noise alone. With `nodes`, every three
   ## traces are an unrotated node's vertical, crossline and inline components at one station,
   ## whose coordinates are in the headers when `stations`.
@@ -70,11 +74,11 @@ proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true;
   var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1,
     text: @["C01 signal-to-noise test"]))
   var buf = newSeq[float32](Samples)
-  for i in 0 ..< Count:
+  for i in 0 ..< count:
     var k = initTraceKeys()
     (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), Dt * 1000, tsLive)
     k.t0Ms = if i == LateT0: LateStartMs else: 0.0
-    k.offset = offsetOf(i)
+    k.offset = offsetOf(i, count)
     if nodes:
       k.traceCode = int16(12 + i mod 3)
       k.offset = offsetOf(i - i mod 3)
@@ -297,6 +301,24 @@ proc main*() =
           doAssert same(raw.snrDb[i], scan.snrDb[i]) and raw.snrWhy[i] == scan.snrWhy[i],
             "pick choice moved row " & $i
 
+  block progressNeverGoesBack:
+    # As recorded picks take one more, smoothed, pass for the reference: it is counted
+    withFixtures fx:
+      let path = fx.snrShot("progress.sgy", count = 2 * BreakChunk + 1) # three chunks
+      var f = openSeismic(path, keys = true)
+      defer: f.close()
+      for basis in [pbSmoothed, pbAsRecorded]:
+        var calls: seq[(int, int)] = @[]
+        proc record(done, total: int): bool =
+          calls.add (done, total)
+          result = true
+        let b = breaksOfRecord(addr f, path, 0 ..< f.len, [], record, pick = basis)
+        doAssert b.twoPass and b.snr.measured > 0 and calls.len > 0
+        for c in 1 ..< calls.len:
+          doAssert calls[c][1] == calls[0][1] and calls[c][0] >= calls[c - 1][0] and
+            calls[c][0] <= calls[c][1], $basis & ": progress " & $calls[c - 1] & " then " &
+            $calls[c]
+
   block unreadableOnlyDuringSnr:
     withFixtures fx:
       let path = fx.snrShot("late-row.sgy")
@@ -326,7 +348,7 @@ proc main*() =
           let prefix = readFile(path)[0 ..< int(f.traceEntry(10).offset)]
           var cut = false
           proc cutFile(done, total: int): bool =
-            if done == total and not cut:
+            if done == 2 * f.len and not cut: # after the second pick pass
               writeFile(path, prefix)
               cut = true
             result = true

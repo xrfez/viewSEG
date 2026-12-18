@@ -379,7 +379,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var own: ProcessPool # (made only when the caller gave none: the threads start here)
   if shared == nil: own = newProcessPool(if workers > 0: workers else: defaultBreakWorkers())
   let pool = if shared == nil: addr own else: shared
-  let passes = if guide.given: 3 else: 2
+  # As recorded picks may take one more pass, the smoothed one of the SNR's reference: the last
+  let passes = (if guide.given: 3 else: 2) + (if pick == pbAsRecorded: 1 else: 0)
   let total = n * passes
   var cutStop = ""
   type Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
