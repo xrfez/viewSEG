@@ -13,8 +13,9 @@
 ## The same holds for a move made while the project's question for its held survey files is
 ## still pending (`askingHeld`): the empty answer, and the unavailable one of a database
 ## that is locked, apply it (`takeHeldAsk` -> `dropOldJoins` -> `drainProjectMoves`), by the
-## window, by an agent and by undo, with the record open before the project and opened after
-## the move. Omitting the drain left the header position where it was. "The database missing"
+## window, by an agent and by undo, with the record open before the move and opened after it.
+## Sending the held-files request before the lists were read refused the move, leaving X at 7000
+## instead of 500100. Omitting the drain left the header position where it was. "The database missing"
 ## in the `missingDatabase` blocks is a fresh empty one, an answer with no files; a database
 ## that cannot be opened answers `akUnavailable` (the locked blocks).
 ##
@@ -22,14 +23,15 @@
 ## or locked. Omitting the drain in `dropOldJoins` left receiver X at 500000 instead of
 ## 500400 after a locked database made the survey restore fail.
 
-import std/[assertions, math, options, os, sequtils, strutils]
+import std/[assertions, importutils, math, options, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[project, state, stationmoves]
+import viewSEG/core/[inbox, project, state, stationmoves]
+from viewSEG/core/app/surveystate import SurveyState
 from viewSEG/core/openchoice import OpenChoice
 from viewSEG/core/flows/files import surveyBusy, surveyWorkRuns
 import viewSEG/core/records/liststore
 from viewSEG/core/store/db import Database
-from viewSEG/core/records/storeprotocol import StoreState
+from viewSEG/core/records/storeprotocol import AnswerKind, NoRequest, StoreState, `==`
 from viewSEG/core/records/storethread import storeBusyMs
 import utils/[farsurvey, fixtures, listprojects, steps, waiting]
 
@@ -62,30 +64,57 @@ proc checkReceiver(st: var AppState; x: float64) =
 type Way = enum
   byWindow, byAgent, byUndo
 
+proc holdHeldReply(st: var AppState): Msg =
+  # Keep the store's actual reply aside so a record can open while the question is out.
+  privateAccess(AppState)
+  privateAccess(SurveyState)
+  let request = st.survey.heldAsk
+  doAssert request != NoRequest, "the held-files request did not follow the list read"
+  var mail: seq[Msg] = @[]
+  var reply = none(Msg)
+  doAssert waitUntil(block:
+    st.inbox.drainInto(mail)
+    for message in mail.mitems:
+      if message.kind == mkRecordsPage and message.recAnswer.request == request:
+        reply = some(move message)
+      else:
+        st.heldMail.add(move message)
+    reply.isSome), "the store did not answer the held-files request"
+  result = reply.get
+
 proc movedWhileAsking(dir, config, job, record: string; way: Way; opened: bool; lockPath: string;
     base: float64) =
   ## Opens `job` and makes a move after the question for the held survey files is asked and
   ## before its answer is taken; the answer then applies it.
+  privateAccess(AppState)
+  privateAccess(SurveyState)
   let wait = storeBusyMs
   storeBusyMs = 100
   defer: storeBusyMs = wait
   let locked = lockPath.len > 0
-  var others: seq[Database]
-  if locked: others.add lockWrites(lockPath)
+  var other = if locked: lockWrites(lockPath) else: Database()
   defer:
-    for other in others.mitems: unlockWrites(other)
+    if locked: unlockWrites(other)
   var st = initAppState()
   st.rememberFilesIn(dir / config)
   defer: st.shutdown()
-  if opened: st.showRecord(record)
   st.apply Command(kind: ckOpenProject, projectPath: job)
-  # Drains until the question is asked and stops there, with no drain between it and the move
-  # that could take the answer.
-  for _ in 1..5000:
-    discard st.drainInbox()
-    if st.asking: break
-    sleep(1)
-  doAssert st.asking, "the question for the held files was not asked, or it was already answered"
+  doAssert waitUntil((discard st.drainInbox(); st.inProject)), "the project did not open"
+  doAssert st.listSync.opening and st.projectSurveyLoading,
+    "matching did not wait for the database to open"
+  doAssert st.survey.heldAsk == NoRequest, "the held-files request was sent before the list read"
+  doAssert waitUntil((discard st.drainInbox(); not st.listSync.opening)), "the list read did not end"
+  let reply = st.holdHeldReply()
+  let answer = if locked: akUnavailable else: akOk
+  doAssert reply.recAnswer.kind == answer and reply.recAnswer.surveyFiles.len == 0,
+    "expected no held survey files and an answer of " & $answer
+  let baseline = st.project.doc.stationMoves
+  if base == 7000:
+    doAssert baseline.mapIt(it.x) == @[7000.0, 7100.0], "the database's moves were not read"
+  if opened:
+    st.showRecord(record)
+    st.checkReceiver(500000)
+  doAssert st.asking, "the held-files question was not pending at the move"
   var expected = 500100.0
   case way
   of byWindow: st.apply moveCmd(101, 500100, 6000000)
@@ -97,12 +126,24 @@ proc movedWhileAsking(dir, config, job, record: string; way: Way; opened: bool; 
     expected = 500200
   of byUndo:
     st.apply moveCmd(101, 500100, 6000000)
-    doAssert st.undoKeptEdit()
+    doAssert st.undoKeptEdit(), "the pending move could not be undone"
     expected = base
+  doAssert not st.said("the project is still opening"),
+    "the pending station move was refused because its lists were still opening"
   doAssert st.asking, "the move took the answer"
-  doAssert st.settle(not st.asking and st.inProject), "the question was not answered"
+  st.heldMail.add(reply)
+  doAssert st.settle(not st.surveyBusy), "the held-files check did not finish"
   if not opened: st.showRecord(record)
   st.checkReceiver(expected)
+  let kept = st.project.doc.stationMoves
+  if way == byWindow:
+    let expectedMoves = if base == 7000: @[expected, 7100.0] else: @[expected]
+    doAssert kept.mapIt(it.x) == expectedMoves, "the window move did not merge with the saved list"
+  else:
+    doAssert kept == baseline, "the temporary or undone move changed the saved list"
+  if not locked:
+    doAssert st.settle(st.recRequests.len == 0), "the merged list's write did not finish"
+    doAssert readListsAt(st.recordsFile).moves == kept, "the database did not keep the merged list"
 
 proc main*() =
   block commandOnTheList:
@@ -175,7 +216,8 @@ proc main*() =
         let id = st.sessions[0].id
         st.apply Command(kind: ckReopen, reopenPath: record,
           openChoice: OpenChoice(verifyAll: true))
-        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id),
+          "the record did not reopen"
         st.checkReceiver(500200)
         st.useLiveAgentLevel(alLook)
         st.checkReceiver(7000)
@@ -229,25 +271,29 @@ proc main*() =
         st.checkReceiver(500000)
 
   block movesWhileTheQuestionIsPending:
-    withFixtures fx:
-      let record = fx.twoSetSegd()
-      let job = fx.dir / "job"
-      var st = initAppState()
-      st.rememberFilesIn(fx.dir / "config")
-      createDir(fx.dir / "field")
-      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
-      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
-      st.apply moveCmd(101, 7000, 1)
-      let db = st.recordsFile
-      st.shutdown()
-      for way in Way:
-        for opened in [false, true]:
-          # a database with the move: its answer has no survey files
-          movedWhileAsking(fx.dir, "config", job, record, way, opened, "", 7000)
-          # a database that is fresh and empty
-          movedWhileAsking(fx.dir, "other config", job, record, way, opened, "", 500000)
-          # a database that is locked: the unavailable answer
+    for way in Way:
+      for opened in [false, true]:
+        withFixtures fx:
+          let record = fx.twoSetSegd()
+          let job = fx.dir / "job"
+          var st = initAppState()
+          st.rememberFilesIn(fx.dir / "config")
+          createDir(fx.dir / "field")
+          st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+          doAssert waitUntil((discard st.drainInbox(); st.inProject)), "the project was not made"
+          doAssert waitUntil((discard st.drainInbox(); not st.listSync.opening)),
+            "the new project's list read did not end"
+          doAssert not st.surveyBusy, "a new project should not check for a held survey"
+          st.apply moveCmd(101, 7000, 1)
+          st.apply moveCmd(102, 7100, 2)
+          let db = st.recordsFile
+          st.shutdown()
+          # A locked database gives an unavailable answer. Test it before changing its list.
           movedWhileAsking(fx.dir, "config", job, record, way, opened, db, 500000)
+          # A database with saved moves and no survey files.
+          movedWhileAsking(fx.dir, "config", job, record, way, opened, "", 7000)
+          # A fresh database with neither moves nor survey files.
+          movedWhileAsking(fx.dir, "other config", job, record, way, opened, "", 500000)
 
   block keysFollowAndOwnPosition:
     withFixtures fx:

@@ -695,15 +695,17 @@ proc restoreSurvey*(state: var AppState; layers: bool) =
   state.submitRestore(access, layers)
 
 proc askHeldSurvey*(state: var AppState) =
-  ## At a project's open: asks its records database for the survey files it holds, and
-  ## restores the survey only when it holds one (`takeHeldAsk`). One that holds none
-  ## starts no job. The Project window can now show the missing survey notice.
+  ## Checks for held survey files after the database's open status and lists are taken.
+  ## Matching waits from project open through this check. An empty reply starts no restore.
   let access = state.projectSurveyAccess
   if access.isNone: return
+  if state.recordsState == ssOpening:
+    state.survey.waitForHeldStore()
+    return
   discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
   let request = state.records.send(Request(store: access.store, kind: rqHeldSurveyFiles))
+  state.survey.askedHeld(request)
   if request == NoRequest: state.submitRestore(access, layers = true)
-  else: state.survey.askedHeld(request)
 
 proc takeHeldAsk*(state: var AppState; ans: Answer;
     empty: proc (state: var AppState) {.nimcall.}): bool =

@@ -154,6 +154,7 @@ type
       ## load, the records database's fill and clear, the survey's removal from the
       ## project). While one is, survey commands are refused and a project close or open
       ## waits for it (`surveyLeave`).
+    heldStoreOpening: bool ## the survey check waits for the database's open status
     heldAsk: RequestId = NoRequest
       ## the open project's question to its records database: does it hold a survey file?
       ## Its survey is restored only when it does. While it is asked, survey work waits.
@@ -161,11 +162,20 @@ type
     unread: seq[string] ## originals awaiting the result of the project's survey restore
 
 func askingHeld*(survey: SurveyState): bool {.inline.} =
-  ## Whether the open project's records database is asked for the survey files it holds.
-  survey.heldAsk != NoRequest
+  ## Whether the check for the project's held survey files waits for the store or its reply.
+  survey.heldStoreOpening or survey.heldAsk != NoRequest
+
+func waitingForHeldStore*(survey: SurveyState): bool {.inline.} =
+  ## Whether the held-files request waits for the records database's open status.
+  survey.heldStoreOpening
+
+proc waitForHeldStore*(survey: var SurveyState) {.inline.} =
+  ## Begins the survey check while the records database is still opening.
+  survey.heldStoreOpening = true
 
 proc askedHeld*(survey: var SurveyState; request: RequestId) {.inline.} =
-  ## Keeps `request` as the question to the records database (`askingHeld`).
+  ## Tracks the held-files request, or ends the wait when `request` is `NoRequest`.
+  survey.heldStoreOpening = false
   survey.heldAsk = request
 
 proc tookHeld*(survey: var SurveyState; request: RequestId): bool =
@@ -175,10 +185,8 @@ proc tookHeld*(survey: var SurveyState; request: RequestId): bool =
   if result: survey.heldAsk = NoRequest
 
 proc dropHeldAsk*(survey: var SurveyState) {.inline.} =
-  ## Gives up the question asked (`askedHeld`) unanswered, as the project that asked it is
-  ## left: its answer, when it comes, is not taken (`tookHeld`), and survey work in the next
-  ## project does not wait for it.
-  survey.heldAsk = NoRequest
+  ## Cancels the project's held-files check on leave. A late answer is ignored.
+  survey.askedHeld(NoRequest)
 
 proc holdRecordQc*(survey: var SurveyState; job: JobId; geometry: ref SurveyGeometry) {.inline.} =
   ## Keeps the relations or stations read by a map check alive even if another check replaces it.

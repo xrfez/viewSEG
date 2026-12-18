@@ -51,7 +51,7 @@ from base import EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, kep
 from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify, lostRecords
 from geometry as flowGeometry import queueOpenMoves
 from plots import resample
-from survey as flowSurvey import projectChanged, takeHeldAsk
+from survey as flowSurvey import askHeldSurvey, projectChanged, takeHeldAsk
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -1077,6 +1077,7 @@ proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
           state.followMoves(false)
         if st.traceRules != state.project.doc.traceRules:
           state.adoptRuleBaseline(st.traceRules)
+      if state.survey.waitingForHeldStore: state.askHeldSurvey()
       if st.state == ssUnavailable:
         if not state.recordsSaid:
           state.recordsSaid = true

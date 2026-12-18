@@ -1431,11 +1431,14 @@ If the project's id field is present but cannot be read, its station moves and t
 kept for this session only, and Messages says the project's id cannot be read.
 Changing or removing one does not replace the other moves the database keeps. Just after a
 project opens, a move or a rule is refused until its moves and rules are read. Messages says
-"the project is still opening". When the database cannot take a change (a full disk, a locked or
+"the project is still opening". Once the lists are read, you can move a station while the survey check is in progress.
+If the check finds no usable survey, the open files apply the move to their header positions as
+soon as it finishes. When the database cannot take a change (a full disk, a locked or
 unavailable database), Messages says "The station moves were not kept: " and why (or the trace rules, or both), and
 the window of that list says so, also when the list is empty: the change holds for this
 run, and the next change tries again. With no project open, it holds for this
-run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is
+run only, and the Messages say so; a project made next keeps the moves made before it. Once the
+survey check is complete, open files take a move at once, and what follows it is
 the map, the template box, the missing-trace checks and the Output window's positions (unless
 "Keep the file's own positions" is ticked). A move wins over a survey's position. It never
 changes a survey file or a recording; there is no Undo for it, **Remove** is the way back.
