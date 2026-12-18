@@ -161,6 +161,8 @@ const
     ("core/flows/survey", "core/flows/base"),
     # the open cycle calls the shared writers (ignore, the log) below it
     ("core/flows/project", "core/flows/base"),
+    # a project open adopts the map layers the survey loaded, by `adoptMapFile`
+    ("core/flows/project", "core/flows/survey"),
     # the FFT and analysis windows and a panel's view call the shared writers below them (a
     # panel shown, its reader, the log line of a refused command, an edit and the settings
     # kept, the close of a file a following window let go)

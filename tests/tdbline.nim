@@ -13,6 +13,7 @@
 
 import std/[importutils, os, strutils]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/project import askFolderCopy, takeFolderCopy
 import viewSEG/core/records/travelnames
 import utils/[faultyfs, fixtures, records, waiting]
 

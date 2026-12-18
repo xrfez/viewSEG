@@ -1,19 +1,31 @@
 ## The project open cycle: opening or making a project, the default opened when
 ## none is, a failure that falls back to it, and the question asked before leaving
-## while ordered writing work runs. Where the default project is, and which
+## while ordered writing work runs; the saves of the settings, the window layout and the
+## project's document, and the folder copy offer. Where the default project is, and which
 ## project a start opens, is set here. The carry-out of an open that has finished
 ## stays in `core/state`.
 
-import std/[importutils, options, sequtils, strutils]
+import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, threads]
 import ../app/lifecycle
 from ../reads/files import canonical
 from ../reads/project import livePresets, liveProcessing, writingWork
-from ../reads/settings import needsKeepWords
+from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
+from ../diskio import replace, statCopies
+from ../mapstate import MapLayerKey
+from ../records/travelnames import FolderCopyName
+from ../writeest import sizeWords
+from ../projectnif import projectDocumentChecked
+from ../settingsnif import settingsDocument
+from ../survey import layers
+from ../layouts import Layout, layoutDocument
+from ../windowbook import WindowBook
 import base
+from survey as flowSurvey import adoptMapFile
 
 privateAccess(AppState)
 privateAccess(ProjectState)
+privateAccess(SaveTrack)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
 
@@ -143,3 +155,189 @@ proc openStartupProject*(state: var AppState; project: Option[string]; by: Comma
     lane: jlInteractive, cancellable: false), startProjectWork(request, named,
     state.projectGap, DefaultProjectOptions, denied, state.inbox.poster,
     state.recordsHome))
+
+# ------------------------------------------------------ saves and the folder copy --
+
+const SaveRetry* = initDuration(seconds = 10)
+  ## how long after a failed save of a document the next try waits, at the soonest
+
+proc clearMapLayerChoices*(state: var AppState) =
+  ## The size and tick of every map layer the book can name, gone. A project open
+  ## replaces the book, and those of the one before must not carry across. A tick the
+  ## book does not keep (the highlight, a file the project does not hold) lasts the
+  ## session. Not a layout save.
+  let dir = state.project.dir
+  var hidden: seq[MapLayerKey] = @[]
+  var dropped = false
+  for key in state.map.hidden:
+    if mapFileToken(dir, key.path).len == 0: hidden.add key
+    else: dropped = true
+  if hidden.len != state.map.hidden.len: state.map.hidden = hidden
+  var kept = initTable[MapLayerKey, float32]()
+  for key, scale in state.map.scales:
+    if mapFileToken(dir, key.path).len == 0: kept[key] = scale
+    else: dropped = true
+  if kept.len != state.map.scales.len: state.map.scales = kept
+  if dropped: inc state.map.revision
+
+proc adoptLoadedMap*(state: var AppState; resetMissing = false) =
+  ## By index: a survey layer is large, and only its origin and path are read.
+  ## `resetMissing`: a loaded layer the book does not name is shown at scale 1.
+  let n = state.survey.layers.layers.len
+  for i in 0 ..< n:
+    state.adoptMapFile(state.survey.layers.layers[i].origin, state.survey.layers.layers[i].path,
+      resetMissing)
+
+proc takeWindows*(state: var AppState; book: WindowBook) =
+  ## Makes `book` the window book in effect and the one a save writes,
+  ## without marking a save. A start and a project open use it. Map layer sizes and
+  ## ticks the book keeps follow it, and do not carry across from the one it replaces.
+  ## A tick the book does not keep lasts the session.
+  assertUiThread()
+  if state.windows != book or state.keptWindows != book:
+    state.windows = book
+    state.keptWindows = book
+    inc state.windowsRev
+  state.clearMapLayerChoices()
+  state.adoptLoadedMap()
+
+proc handing(state: var AppState; doc: SavedDoc; name: string): int =
+  ## Notes that a save of `doc` goes to the disk thread, whose outcome comes (`takeSaved`);
+  ## the number of this handing, which the outcome carries back.
+  inc state.saves[doc].serial
+  state.saves[doc].inFlight = true
+  state.saves[doc].name = name
+  state.saves[doc].serial
+
+proc forgetSaves*(state: var AppState) =
+  ## The project's document and the window layout are another file now (a project opened
+  ## or left): the outcome of a save of the old one is no longer news.
+  for doc in [sdLayout, sdProject]:
+    inc state.saves[doc].serial
+    state.saves[doc].inFlight = false
+    state.saves[doc].failed = false
+    state.saves[doc].warned = false
+
+proc saveSettings*(state: var AppState; first = false) =
+  ## Hands the settings to the disk thread; `first`: before what waits there.
+  let file = state.settingsFile
+  if file.len > 0:
+    state.disk.replace(file, settingsDocument(state.kept), "the settings", first = first,
+      report = sdSettings, revision = state.keptRev,
+      serial = state.handing(sdSettings, "the settings"))
+  state.savedRev = state.keptRev
+
+proc saveArrangement*(state: var AppState; first = false) =
+  ## Hands the window layout to the disk thread; `first`: before what waits
+  ## there. It is the open project's (in its folder); with no project open,
+  ## nothing is saved. A book that is not the default is written even when the arrangement is
+  ## still empty, so a window setting is not lost. A file already known to exist
+  ## is rewritten even when the book is back at the defaults, so a layer returned
+  ## to untouched does not stay in the file. That is remembered from the load and
+  ## from a write handed here, never looked up on this thread.
+  let book = state.keptWindows
+  if state.project.dir.len > 0 and
+      (state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk):
+    let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
+    state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
+      "the project's window layout", first = first, report = sdLayout,
+      revision = state.layoutRev,
+      serial = state.handing(sdLayout, "the project's window layout"))
+    state.layoutOnDisk = true
+  state.layoutSaved = state.layoutRev
+
+proc saveProject*(state: var AppState; first = false; again = false) =
+  ## Hands the project's document to the disk thread, when it changed (or `again`: its
+  ## last save has not reported yet); `first`: before what waits there.
+  template p: untyped = state.project
+  if p.dir.len > 0 and (p.docRev != p.savedRev or again):
+    let (text, why) = projectDocumentChecked(p.doc)
+    if why.len > 0:
+      if p.refusedRev != p.docRev: state.log.add(sevError, "project", why)
+      p.refusedRev = p.docRev
+      return # stays marked as needing a save
+    state.diskIo.replace(documentOf(p.dir), text, "the project " & p.doc.name, first = first,
+      report = sdProject, revision = p.docRev,
+      serial = state.handing(sdProject, "the project " & p.doc.name))
+  p.savedRev = p.docRev
+
+proc takeSaved*(state: var AppState; m: Msg) =
+  ## The disk thread wrote a saved document, or could not (it has said why, once). A failure
+  ## makes the document need a save again, tried after `SaveRetry` (`persist`) and at the
+  ## quit; a success after a failure says so.
+  assertUiThread()
+  let doc = m.outcomeDoc
+  template t: untyped = state.saves[doc]
+  if m.outcomeSerial != t.serial: return # of an older save: the newer one will report
+  t.inFlight = false
+  if m.outcomeOk:
+    if t.warned:
+      state.log.add(sevInfo, "files", "Saved " & t.name & " after an earlier failure.")
+    t.warned = false
+    t.failed = false
+  else:
+    t.warned = true
+    case doc
+    of sdSettings:
+      if state.savedRev == m.outcomeRev: state.savedRev = m.outcomeRev - 1
+    of sdLayout:
+      if state.layoutSaved == m.outcomeRev: state.layoutSaved = m.outcomeRev - 1
+    of sdProject:
+      if state.project.savedRev == m.outcomeRev: state.project.savedRev = m.outcomeRev - 1
+    of sdNone: discard
+    t.failed = true
+    t.failedRev = m.outcomeRev
+    t.retryAt = (if state.persistAt == MonoTime(): getMonoTime() else: state.persistAt) +
+      SaveRetry
+
+proc askFolderCopy*(state: var AppState) =
+  ## Asks the disk thread whether the project folder holds a records copy, and the local
+  ## file's date. A look already waiting for this folder is replaced.
+  if state.project.dir.len == 0:
+    state.folderCopyState = ""
+    state.folderCopyPending = false
+    return
+  inc state.folderCopySerial
+  state.folderCopyPending = true
+  if state.folderCopyState.len == 0: state.folderCopyState = "checking"
+  state.diskIo.statCopies(state.project.dir / FolderCopyName, state.recordsPath,
+    state.folderCopySerial)
+
+proc refreshFolderCopy*(state: var AppState) =
+  ## Asks again when the Project menu or the confirmation is about to show the copy, unless
+  ## a look is already on its way.
+  if state.folderCopyPending: return
+  state.askFolderCopy()
+
+proc takeFolderCopy*(state: var AppState; text: string) =
+  ## The disk thread's look at the folder copy and the local file. An older look is dropped,
+  ## and so is any look once no project is open.
+  if state.project.dir.len == 0: return
+  let p = text.split('\t')
+  if p.len < 7: return
+  var serial = 0
+  try: serial = parseInt(p[0])
+  except ValueError: return
+  if serial != state.folderCopySerial: return
+  state.folderCopyPending = false
+  proc words(status, size, unix: string): tuple[at, size: string] =
+    if status != "yes":
+      let at = if status == "silent": "does not answer" else: "not there"
+      return (at, "")
+    var n = 0'i64
+    var sz = 0'i64
+    try:
+      n = parseBiggestInt(unix)
+      sz = parseBiggestInt(size)
+    except ValueError:
+      return ("not there", "")
+    let c = fromUnix(n).local
+    (intToStr(c.year, 4) & "-" & intToStr(ord(c.month), 2) & "-" &
+      intToStr(c.monthday, 2) & " " & intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2),
+      sizeWords(sz))
+  let copy = words(p[1], p[2], p[3])
+  let local = words(p[4], p[5], p[6])
+  state.folderCopyState = if p[1] == "yes": "yes" elif p[1] == "silent": "silent" else: "no"
+  state.folderCopyAt = copy.at
+  state.folderCopySize = copy.size
+  state.localAt = local.at
