@@ -4258,9 +4258,6 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.chosenRef = state.settings.referenceId
   state.vibLayouts = state.settings.vibRoles
   inc state.refsRev
-  var s = state.settings
-  if p.doc.hasBreakModel: s.plot.display.breakModel = p.userBreakModel
-  state.takeSettings(s)
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()
     state.keptWindows = WindowBook()
@@ -4421,8 +4418,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   for j, s in state.sessions:
     if not s.derived:
       wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
-  let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
-                       else: state.settings.plot.display.breakModel
   if wasIn: state.leaveProject(switchRecords = false)
   elif not news.created:
     state.saveProject()
@@ -4441,7 +4436,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, by: by,
-    userBreakModel: userBreakModel, surveyJob: NoJob,
+    surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   p.doc.store = StoreInfo()
   state.dropHeld()
@@ -4476,9 +4471,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.change(by, s):
       s.recentProjects.addRecent(dir, MaxRecent)
       s.lastProject = dir
-  var s = state.settings
-  if p.doc.hasBreakModel: s.plot.display.breakModel = p.doc.breakModel
-  state.takeSettings(s)
   if news.layoutFound:
     if news.layout.len > 0:
       state.loaded = Layout(imgui: news.layout, windows: news.windows)
@@ -7845,8 +7837,6 @@ proc applyCmdDisplay(state: var AppState; cmd: Command) =
     let was = p.layers[0].display
     let wasLimits = p.viewLimits(p.view.columns)
     let aux = p.role == prAux
-    # whoever sent it: the settings file takes it as it is; the Aux window's is wiggles
-    # with the gain types it offers
     let d = if aux: cmd.display.bounded.forAux else: cmd.display.bounded
     p.layers[0].display = d
     inc p.revision
@@ -7867,20 +7857,15 @@ proc applyCmdDisplay(state: var AppState; cmd: Command) =
         if d.overlap == was.overlap: kept.overlap = mine.overlap else: p.look.excl lfOverlap
       if lfFills in p.look:
         if d.fills == was.fills: kept.fills = mine.fills else: p.look.excl lfFills
-    let modelChanged = d.breakModel != was.breakModel
+    kept.breakModel = BreakModel()
     if aux:
       state.change(cmd.origin, s):
         s.aux.display = carried(s.aux.display, state.settings.aux.display, kept)
     else:
-      if state.inProject: kept.breakModel = state.settings.plot.display.breakModel
       state.change(cmd.origin, s):
         s.plot.display = carried(s.plot.display, state.settings.plot.display, kept)
-    if modelChanged and state.inProject and not aux:
-      # the project's model: kept in it, not in the user's settings
-      state.change(coAgent, s): s.plot.display.breakModel = d.breakModel
-      if keeps(cmd.origin):
-        state.project.doc.breakModel = d.breakModel
-        state.project.doc.hasBreakModel = true
+      if d.breakModel != was.breakModel and state.project.choices.editBreakModel(
+          state.project.doc.breakModel, d.breakModel, keeps(cmd.origin)):
         state.projectChanged()
     # New limits (a wiggle mode's widest view, the margin of the overlap,
     # a turn): the view stays where it is, a wider one (from density, or

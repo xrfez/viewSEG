@@ -19,6 +19,7 @@
 ##   (imported "2026-11-15T21:42:10Z"))
 ##  (processing (dc none) (band bandPass) (f1 4.0) ...)
 ##  (displayPresets (preset "Section" (mode density) ...))
+##  (breakModel (source fitted) (v1 0.0) (interceptMs 0.0) (v2 0.0) (crossover 0.0))
 ##  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
 ##   (part "text" (text "abc"))))
 ##  (outputPattern "Line"))
@@ -691,7 +692,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
   if d.hasOutputBinaries: w.writeOutputBinaries(d)
   if d.outputBinary.len > 0: w.value("outputBinary", d.outputBinary)
   if d.auxMarks.len > 0 or d.auxMarksLater.len > 0: w.writeAuxMarks(d)
-  if d.hasBreakModel: w.writeBreakModel(d.breakModel)
+  w.writeBreakModel(d.breakModel)
   if d.lastShotMap.isSome: w.writeLastShotMap(d.lastShotMap.get)
   if not d.shotLayout.isDefault or d.shotTableLater.len > 0: w.writeShotTable(d)
   for n in d.later: w.add n
@@ -699,7 +700,8 @@ proc writeProject(d: ProjectDoc): NifWriter =
   w
 
 proc projectDocument*(d: ProjectDoc): string =
-  ## Writes all listed files, including unheld entries. Counts come from the database.
+  ## Writes all listed files, including unheld entries, and the plot choices even at
+  ## their defaults. Counts come from the database.
   writeProject(d).finish
 
 proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =
@@ -1997,6 +1999,7 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
   ## Survey entries are listed in `unheld` until the records database confirms them.
+  ## Missing plot choices mean no presets, no filters and a fitted first-break model.
   ## Raises `NifError` when it is not a project document.
   var r = Reading(name: name)
   result = ProjectDoc(version: 0)
@@ -2092,7 +2095,6 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
           r.problem(c, "(outputBinary) needs a name that is not too long")
       of "breakModel":
         result.breakModel = readBreakModel(c, name, BreakModel(), r.problems)
-        result.hasBreakModel = true
       of "referenceId": r.text(c, result.referenceId)
       of "lastFolder": r.text(c, result.lastFolder)
       of "includeSubfolders": r.flag(c, result.includeSubfolders)

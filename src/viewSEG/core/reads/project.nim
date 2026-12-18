@@ -37,6 +37,7 @@ import ../session
 import ../pathlist
 import ../app/relaunch
 from ../displaypresets import DisplayPreset
+from ../breakmodel import BreakModel
 privateAccess(AppState)
 privateAccess(VendorState)
 privateAccess(Remembered)
@@ -276,6 +277,11 @@ func livePresets*(state: AppState): lent seq[DisplayPreset] {.inline.} =
 func liveProcessing*(state: AppState): Processing {.inline.} =
   ## Returns the filters a fresh Seismic layer or an explicit New project takes.
   state.project.choices.effectiveProcessing(state.project.doc.processing)
+
+
+func liveBreakModel*(state: AppState): BreakModel {.inline.} =
+  ## Returns the first-break model a fresh Seismic layer takes.
+  state.project.choices.effectiveBreakModel(state.project.doc.breakModel)
 
 
 proc livePatterns*(state: AppState): CatalogHold[OutputPattern] =

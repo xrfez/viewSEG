@@ -2007,9 +2007,11 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   accepted edit by name on the document. Apply and agent edits leave it alone.
   `core/reads/project.liveProcessing` combines the project's filters with the temporary
   filter choices in `core/app/plotchoices`. A plot filter edit saves only the changed
-  groups. `saveArrangement` writes the arrangement and the windows' job settings to the
-  project's `layout.nif`. An in-process close (`leaveProject`) restores the user setting
-  for the break model that the project overrode. It keeps the arrangement and resets both
+  groups. A fresh Seismic layer takes `core/reads/project.liveBreakModel`, the temporary
+  model in `PlotChoices` or the model in the document. A window's `ckDisplay` saves a
+  changed model only for Seismic. Replacing the project clears the temporary choices.
+  `saveArrangement` writes the arrangement and the windows' job settings to the
+  project's `layout.nif`. An in-process close (`leaveProject`) keeps the arrangement and resets both
   the live and saved window books to their defaults. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
   command records the project the new start opens (`core/app/lifecycle`, passed on by

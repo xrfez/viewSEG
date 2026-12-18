@@ -836,10 +836,10 @@ of the compared traces are flagged. The velocity's unit is the offsets' (the
 file's, or the import's); a file that names none takes the project's survey's, when it
 names a length, and the tooltip says so (only the label: nothing is converted). **Use this record's fit** copies the fitted numbers of the record shown into
 the boxes and switches to Given: a model calculated once on a good record and held for the
-others. It is kept in the project when one is open. The settings always write the saved
-`breakModel` inside the plot's display in `settings.nif`, including the default fitted
-model. A preset does not carry it. The noisy-trace test's exclusion area keeps using the
-fitted model.
+others. Changing the model here saves it in `project.nif`. A new project starts with
+**Fitted to this record**. An agent's model lasts for this session only. Changing a
+colour leaves the saved model alone. Presets omit the model. The noisy-trace test's
+exclusion area keeps using the fitted model.
 
 ## Polarity
 

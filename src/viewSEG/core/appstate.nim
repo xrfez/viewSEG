@@ -126,7 +126,6 @@ type
     refusedRev: int               ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     choices: PlotChoices
-    userBreakModel: BreakModel    # Restored on close: the first-break model in effect before open.
     by: CommandOrigin             ## who opened it
 
   Asked* = object

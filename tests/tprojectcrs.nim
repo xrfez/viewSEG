@@ -8,7 +8,8 @@
 ##   header said;
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
-## - a document with no system written without a CRS node, with default filters and empty presets;
+## - a document with no system written without a CRS node, with default filters, empty presets
+##   and a fitted model (omitting the model from the expected document failed the comparison);
 ## - the files' systems as one node, each entry with its original's paths and identity: an
 ##   entry with a different path or identity is reported
 ##   and left out; the node kept as it was by a program that does not know it;
@@ -116,7 +117,13 @@ const WithoutCrs = """
   (f3 60.0)
   (f4 80.0)
   (aux false))
- (displayPresets))
+ (displayPresets)
+ (breakModel
+  (source fitted)
+  (v1 0.0)
+  (interceptMs 0.0)
+  (v2 0.0)
+  (crossover 0.0)))
 """
 
 proc sample(): ProjectDoc =

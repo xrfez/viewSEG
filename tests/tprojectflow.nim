@@ -21,7 +21,7 @@
 ## - an original that changed (an S file that grew) is said and offered, not
 ##   taken; "Update from the original" imports it again and the map has the
 ##   new source; an original gone leaves its held source records available;
-## - Close project: the user's filters are back, and what is
+## - Close project: what is
 ##   remembered without a project is the program's own again;
 ## - Files can list a project folder without opening it. An explicit project
 ##   open then opens that project;
@@ -92,11 +92,17 @@
 ## Including automatic matches in the session message said no O was made for a held survey.
 ## With the saved admission reduced to a busy flag, delayed Open, Browse and a drop
 ## reported survey work instead of the open-time check.
-import std/[algorithm, atomics, importutils, locks, monotimes, options, os, sequtils, strutils, times]
+## Saving an unchanged model dirtied the project. Copying the model through settings
+## put Given in the user display. Replaying a colour edit saved a temporary model.
+## Ignoring the origin stored the agent model. Unconditional projectChanged dirtied the
+## project on a colour edit.
+import std/[algorithm, assertions, atomics, importutils, locks, monotimes, options, os, sequtils,
+    strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[agentlevels, filesystem, jobs, layouts, project, projectnif]
+import viewSEG/core/[agentlevels, breakmodel, filesystem, geometry, jobs, layouts, project,
+  projectnif]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/surveystate import askedHeld, tookHeld
 from viewSEG/core/records/storeprotocol import RequestId
@@ -179,6 +185,76 @@ proc showFile(st: var AppState; path: string) =
   doAssert st.settle(st.sessions.len >= 1 and st.sessions[^1].path == path and
     st.panel(MainPanel).laidOut), "not shown: " & path
   doAssert st.settle(not st.editsChecking(path)), "stayed being checked: " & path
+
+proc checkBreakModel(dir, record: string) =
+  let folder = dir / "Models"
+  let cfg = dir / "model-config"
+  let given = BreakModel(source: bmGiven, v1: 2300, interceptMs: 12)
+  let temporary = BreakModel(source: bmGiven, v1: 2900, interceptMs: 8)
+  var st = start(cfg)
+  st.apply Command(kind: ckNewProject, projectPath: folder)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+  st.showFile(record)
+  var d = st.panel(MainPanel).layers[0].display
+  doAssert d.breakModel == BreakModel(), "New did not start fitted"
+  d.breakModel = given
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.project.doc.breakModel == given, "Given did not reach the document"
+  doAssert st.settings.plot.display.breakModel == BreakModel(), "Given in the user display"
+  st.shutdown()
+
+  st = start(cfg)
+  st.apply Command(kind: ckOpenProject, projectPath: folder)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+  st.showFile(record)
+  d = st.panel(MainPanel).layers[0].display
+  doAssert d.breakModel == given, "Given lost on reopen"
+  let rev = st.project.revision
+  d.breakModel = temporary
+  st.apply Command(kind: ckDisplay, panel: MainPanel, origin: coAgent, display: d)
+  doAssert st.project.doc.breakModel == given, "agent model stored"
+  d.breakModelColour = Rgba(r: 72, g: 100, b: 128, a: 255)
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.project.doc.breakModel == given, "colour saved a temporary model"
+  doAssert st.project.revision == rev, "colour dirtied the project"
+  st.apply Command(kind: ckClose, file: st.sessions[0].id)
+  doAssert st.settle(st.sessions.len == 0)
+  st.showFile(record)
+  doAssert st.panel(MainPanel).layers[0].display.breakModel == temporary,
+    "fresh layer lost the temporary model"
+  st.shutdown()
+
+  st = start(cfg)
+  st.apply Command(kind: ckOpenProject, projectPath: folder)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+  st.showFile(record)
+  d = st.panel(MainPanel).layers[0].display
+  doAssert d.breakModel == given, "temporary model survived restart"
+  let before = st.project.revision
+  d.breakModel = temporary
+  st.apply Command(kind: ckDisplay, panel: MainPanel, origin: coAgent, display: d)
+  d.breakModel = given
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.project.revision == before, "unchanged model dirtied the project"
+  st.apply Command(kind: ckAuxWindow, onScreen: true)
+  doAssert st.settle(st.auxIndex >= 0 and st.panels[st.auxIndex].layers.len > 0)
+  d.breakModel = temporary
+  st.apply Command(kind: ckDisplay, panel: st.panels[st.auxIndex].id, display: d)
+  doAssert st.project.doc.breakModel == given, "Aux changed the project model"
+  doAssert st.settings.aux.display.breakModel == BreakModel(), "Aux stored a model"
+  d.breakModel = BreakModel()
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.project.doc.breakModel == BreakModel(), "fitted did not replace Given"
+  doAssert st.project.revision > before, "fitted did not mark the document changed"
+  d.breakModel = temporary
+  st.apply Command(kind: ckDisplay, panel: MainPanel, origin: coAgent, display: d)
+  st.keepDefaultProjectIn(cfg)
+  st.openDefaultProject()
+  doAssert st.settle(st.project.dir == st.defaultProjectDir and st.projectOpening.len == 0)
+  st.showFile(record)
+  doAssert st.panel(MainPanel).layers[0].display.breakModel == BreakModel(),
+    "the default project inherited a temporary model"
+  st.shutdown()
 
 proc surveyLayers(st: AppState): int =
   for l in st.survey.layers:
@@ -755,6 +831,7 @@ proc main*() =
     let config = fx.dir / "config"
     let before = listing(field)
     var joined: TraceKeys
+    checkBreakModel(fx.dir, record)
     block filterGroups:
       let folder = fx.dir / "Filters"
       let cfg = fx.dir / "filter-config"

@@ -6,6 +6,7 @@ import ../[command, displaypresets, panels, processing]
 type PlotChoices* = object ## Overrides that differ from the project document.
   presets: Option[seq[DisplayPreset]]
   filters: Option[Processing]
+  model: Option[BreakModel]
 
 func presetOverride*(choices: PlotChoices): lent Option[seq[DisplayPreset]] {.inline.} =
   ## Borrows the list in effect when it differs from the document, even if empty.
@@ -73,3 +74,17 @@ proc editProcessing*(choices: var PlotChoices; stored: var Processing; before, a
     result = saved != stored
     stored = saved
   choices.filters = if next == stored: none(Processing) else: some(next)
+
+
+func effectiveBreakModel*(choices: PlotChoices; stored: BreakModel): BreakModel {.inline.} =
+  ## Returns the temporary first-break model when it differs from the project.
+  choices.model.get(stored)
+
+proc editBreakModel*(choices: var PlotChoices; stored: var BreakModel; model: BreakModel;
+    keep: bool): bool =
+  ## Sets the model in effect and, when `keep`, the project's model.
+  ## Returns whether the stored model changed.
+  if keep:
+    result = stored != model
+    stored = model
+  choices.model = if model == stored: none(BreakModel) else: some(model)

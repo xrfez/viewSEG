@@ -2,8 +2,8 @@
 
 A project is the home of one job's work. The local records database keeps the survey
 across restarts and file changes. The project folder keeps the plot's filters, display
-presets and window arrangement. To take the survey to another computer, bring a database
-backup or import the originals again there.
+presets, first-break model and window arrangement. To take the survey to
+another computer, bring a database backup or import the originals again there.
 
 A project is always open. When no other project is open, viewSEG opens the default
 project (see “Opening, making and closing a project” below). If that fails, viewSEG
@@ -149,7 +149,7 @@ inside its old `survey/` folder untouched.
   such as `.viewseg`, and there is none.)
 - **`project.nif`** describes the project. It has its name, data folders, survey import
   options and units, and the
-  project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: a project with an id keeps them in its records database (below), and a writable project with no id keeps them for this session only. An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
+  project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: a project with an id keeps them in its records database (below), and a writable project with no id keeps them for this session only. An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
   position replaces the header's and the survey's for a trace recorded at or after
@@ -713,8 +713,8 @@ second.
   64 KiB are read with its modification time when it opens (a few milliseconds). Its kills
   and reversals are kept under its content in the records database, so a file renamed or
   moved keeps them, and another file under the same name does not get them. The path is
-  kept only as where the file was seen. (The project's filters and presets are the
-  project's, not a file's.)
+  kept only as where the file was seen. Filters, display presets and the first-break
+  model apply across the project.
 - **Shown at once when the stamp proves it, else checked first.** When the size, the ends
   and the modification time are those of a file remembered, its edits are shown at once.
   When only the size and the ends are (a file copied or touched since), the file is hashed
@@ -751,6 +751,7 @@ second.
 | Kills, reversals, "reverse all" (the store's home) | yes | |
 | The plot's filters | yes | named filter presets |
 | Display presets | yes | |
+| First-break model | yes | |
 | Output name patterns | yes | |
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
@@ -915,14 +916,17 @@ settings: `recentProjects` (newest first), `lastProject` (the project open at th
 and `reopenProject` (on: the program starts with that project). A settings file from
 before has none of these and takes their defaults, without a message.
 
-Display presets and plot filters are kept in `project.nif`.
+Display presets, plot filters and the first-break model are kept in `project.nif`.
+A project without these entries starts with no presets, filters off and a model
+fitted to each record. Changing the model in the Seismic window saves it.
+An agent's model lasts only for the session.
 A plot filter edit saves only the changed group. Raw affects the current layer.
 The spectrum's Aux button and agent filter commands last for the session.
 The program skips plot filter entries in older `settings.nif` files and drops them
 the next time it saves the settings.
 
 The windows' arrangement and job settings (the Files window's sort order, filter text, and controller and
-vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path; the shot table's layer is named `shot table`, so its size and tick come back with the project like any other), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project opens the default project: its presets, filters, windows and window settings come back (default docking when that project has no layout).
+vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path; the shot table's layer is named `shot table`, so its size and tick come back with the project like any other), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project opens the default project: its presets, filters, first-break model, windows and window settings come back (default docking when that project has no layout).
 
 ## Opening, making and closing a project
 
@@ -932,7 +936,8 @@ the data folders (the folder Files lists, by default; Add a data folder...), and
 display presets*. With the box ticked, the new project keeps the presets in effect
 when it is created, including temporary changes. With the box clear, the new project
 starts without display presets. New always copies the plot filters in effect, including
-temporary filter edits. Raw starts off on a fresh layer. A project is open at every
+temporary filter edits. New always starts with a fitted first-break model.
+Raw starts off on a fresh layer. A project is open at every
 moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
@@ -1079,7 +1084,7 @@ The modules: `core/project` (the types and rules: parts, paths, re-pointing),
 `core/projectjobs/surveyrestore` (the held survey),
 `core/projectjobs` (the jobs above), `ui/imgui/projectwindow` (the Project and New
 project windows). `core/state` holds the project open (`AppState.project`), its commands,
-and the hooks: the store's home, the layout's file, the presets' and filters' home, and
+and the hooks: the store's home, the layout's file, the home of presets, filters and the first-break model, and
 each opened file queued to be matched (`followProject`).
 
 ## Agent control
@@ -1089,7 +1094,8 @@ each opened file queued to be matched (`followProject`).
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
   units; sources, receivers, relations (X records) and receiverRelations (O records), as the
   records database holds them, stations placed on the map or not; `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
-  the number of display presets it stores, and whether it holds its own filters.
+  the number of display presets it stores. The panels report the filters and first-break
+  model in effect.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
   `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the
   restart with either value), `bringMemory` (accepted, and brings nothing, true or false: a

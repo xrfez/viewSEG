@@ -36,7 +36,7 @@ import ../records/[storeprotocol, storethread]
 from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
   timeOfNs, toEditLists
 import ../app/[gatheredits, gathersources, jobcountsstate, surveystate]
-from ../reads/project import liveProcessing
+from ../reads/project import liveBreakModel, liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
 from ../reads/survey import shownUnderlayBounds, templateAvailable
@@ -557,16 +557,16 @@ proc followAux*(state: var AppState) =
 
 proc show*(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   ## Points layer 0 of `panel` at `gather` of `file`. A later record of the
-  ## same file keeps the filter, including which components are off. Another
-  ## file, or a new plot, takes the Seismic / Aux choice a new plot starts
-  ## with (a file with no auxiliary traces shows its seismic traces, and that
-  ## does not change the choice) and starts its component buttons all on. A
-  ## new plot also takes the display, order and filters chosen last.
+  ## same file keeps the filter, including which components are off. Another file
+  ## or a new plot takes the remembered Seismic / Aux choice with all components on.
+  ## A file without auxiliary traces shows its seismic traces and leaves the choice intact.
+  ## A new plot takes the display, order, filters and first-break model in effect.
   let k = state.findPanel(panel)
   if k < 0: return
   if state.panels[k].layers.len == 0: # a new plot: as the user last had one
     var layer = recordLayer(file, gather)
     layer.display = state.settings.plot.display
+    layer.display.breakModel = state.liveBreakModel
     layer.processing = state.liveProcessing
     layer.order = state.settings.plot.order
     state.applyRememberedTraces(file, layer.filter)

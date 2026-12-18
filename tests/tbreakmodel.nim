@@ -12,7 +12,7 @@
 ##   crossover, and switches to given; a record that has no fit gives no model;
 ## - two segments are continuous at the crossover, a trace with no offset (or killed) has
 ##   no model time, a velocity of 0 is not a given model, the numbers are bounded;
-## - the model is remembered: in the settings file with the display, in the project document;
+## - the project remembers the model and starts fitted when it is absent;
 ## - the key's words and the tooltip's: "model (given: 2500 m/s)", the numbers and the
 ##   record's own median.
 ##
@@ -33,12 +33,15 @@
 ##   model, "project document". With a window-edge pick kept and compared when
 ##   `abs(pick - model) <= band`, the guided 100 m error said "median -20.0 ms" and compared
 ##   46 traces instead of "no pick within 20 ms".
+## Omitting the fitted model failed "missing fitted model on save". Keeping an override on return
+## to the stored value failed "equal override masked the document".
 ## With the writer omitting `(breakShowPicks true)`, the plot section failed its default check.
 
 import std/[assertions, math, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[breakmodel, firstbreakjobs, firstbreaks, join, project, projectnif,
   settingsnif, settings, panels, geometry, nif]
+import viewSEG/core/app/plotchoices
 import utils/[breakfiles, fixtures]
 
 const Truth = BreakModel(source: bmGiven, v1: 2500, interceptMs: 20)
@@ -203,23 +206,24 @@ proc main*() =
       doAssert not g.modelOf(4).isNaN and g.modelled == Traces - 1
       doAssert not g.pickOf(3).isNaN and not g.mismatched(3)
 
-  block rememberedInSettingsAndProject:
+  block rejoinedDocument:
+    var choices = PlotChoices()
+    var stored = BreakModel()
+    doAssert not choices.editBreakModel(stored, Truth, keep = false)
+    doAssert choices.effectiveBreakModel(stored) == Truth
+    doAssert not choices.editBreakModel(stored, BreakModel(), keep = false)
+    doAssert choices.effectiveBreakModel(Truth) == Truth, "equal override masked the document"
+
+  block modelInProject:
     let m = BreakModel(source: bmGiven, v1: 2400, interceptMs: 12.5, v2: 3800, crossover: 900)
-    var s = Settings()
-    s.plot.display.breakModel = m
-    let text = settingsDocument(s)
-    doAssert "(breakModel" in text, text
-    var problems: seq[string]
-    let back = readSettings(text, "settings.nif", Settings(), problems)
-    doAssert back.plot.display.breakModel == m, $back.plot.display.breakModel
-    var d = ProjectDoc(name: "P")
-    d.breakModel = m
-    d.hasBreakModel = true
-    let doc = projectDocument(d)
-    doAssert "(breakModel" in doc, "project document: " & doc
-    let pb = readProject(doc, "project.nif", problems)
-    doAssert pb.hasBreakModel and pb.breakModel == m, $pb.breakModel
-    doAssert not readProject(projectDocument(ProjectDoc(name: "P")), "x", problems).hasBreakModel
+    var problems: seq[string] = @[]
+    let doc = projectDocument(ProjectDoc(name: "P", breakModel: m))
+    doAssert readProject(doc, "project.nif", problems).breakModel == m
+    let old = readProject("(project (version 1) (name \"P\"))", "project.nif", problems)
+    doAssert problems.len == 0 and old.breakModel == BreakModel(), "missing model was not fitted"
+    let roots = parseNif(projectDocument(old), "project.nif").filterIt(it.isTree("project"))
+    doAssert roots.len == 1 and roots[0].kids.anyIt(it.isTree("breakModel")),
+      "missing fitted model on save"
     doAssert asPreset(DisplaySettings(breakModel: m)).breakModel == BreakModel(),
       "a preset keeps no model"
 

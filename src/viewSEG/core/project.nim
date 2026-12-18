@@ -190,8 +190,7 @@ type
       ## by position; each `marked`, with its shift in `ms`
     auxMarksLater*: seq[NifNode]
       ## children of `(auxMarks)` this version does not know, written back
-    breakModel*: BreakModel ## the first-break overlay's model in the project
-    hasBreakModel*: bool ## `breakModel` was set in the project (else the user's)
+    breakModel*: BreakModel ## the first-break model, fitted to each record by default
     referenceId*: string
       ## the reference the plots use in this project; "" is the recorded reference, or the aux reference
     lastFolder*: string

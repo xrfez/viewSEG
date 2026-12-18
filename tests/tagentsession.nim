@@ -1,3 +1,4 @@
+## Keeping the model in the display settings failed "model in settings".
 ## What an agent changes without a window: commands go through the `command`
 ## tool (`runCommand`), as agent control gives them. Most changes last for the
 ## session; the values in `KeepReached` are saved at the keep level.
@@ -109,9 +110,9 @@ const Reached = {
   "plot.display.timeGain": "display", "plot.display.dbPerS": "display",
   "plot.display.power": "display", "plot.display.untilMs": "display",
   "plot.display.clipPercentile": "display", "plot.display.overlap": "display",
-  "plot.display.firstBreaks": "display", "plot.display.breakModel.source": "display",
-  "plot.display.breakModel.v1": "display", "plot.display.breakModel.interceptMs": "display",
-  "plot.display.breakModel.v2": "display", "plot.display.breakModel.crossover": "display",
+  "plot.display.firstBreaks": "display", "plot.display.breakModel.source": "",
+  "plot.display.breakModel.v1": "", "plot.display.breakModel.interceptMs": "",
+  "plot.display.breakModel.v2": "", "plot.display.breakModel.crossover": "",
   "plot.display.breakPickColour": "display", "plot.display.breakModelColour": "display",
   "plot.display.breakSize": "display", "plot.display.breakShowPicks": "display",
   "plot.display.breakShowModel": "display", "plot.display.breakShowWeak": "display",
@@ -372,6 +373,27 @@ proc main*() =
 
     proc firstTrace(st: AppState): int =
       st.sessions[st.findSession(st.panel(MainPanel).layers[0].source.file)].base
+
+    block projectModel:
+      var st = appIn(fx.dir / "model-config")
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "the agent's job")
+      doAssert st.settle(st.inProject and busy(st, fe).len == 0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: theirs)
+      doAssert st.settle(st.sessions.len == 1 and busy(st, fe).len == 0)
+      var model = Everything.breakModel
+      for level in [alChange, alKeep, alWrite]:
+        st.agentLevel = level
+        model.v1 += 10
+        st.agent(%*{"kind": "display", "display": {"breakModel": toJson(model)}})
+        doAssert st.panel(MainPanel).layers[0].display.breakModel == model, $level
+        doAssert st.project.doc.breakModel == BreakModel(), "model saved at " & $level
+        doAssert st.settings.plot.display.breakModel == BreakModel(), "model in settings"
+      st.agentLevel = alLook
+      var changed = false
+      let fitted = %*{"kind": "display", "display": {"breakModel": {"source": "fitted"}}}
+      discard st.runCommand(fe, $fitted, changed)
+      doAssert not changed and st.panel(MainPanel).layers[0].display.breakModel == model
+      st.shutdown()
 
     block theUsersOwn:
       # the settings the user left: a file opened by hand, in the user's folder
@@ -637,6 +659,7 @@ proc main*() =
       # Fixed, with no amplitude yet: it takes one from the data shown
       st.agent(%*{"kind": "display", "display": {"gain": "fixed", "fixedClip": nil}})
       let shown = st.panel(MainPanel).layers[0].display
+      doAssert shown.breakModel == Everything.breakModel, "partial display lost the model"
       doAssert shown.gain == dgFixed and shown.fixedClip > 0, "no amplitude from the data"
       doAssert shown.mode == Everything.mode and shown.overlap == Everything.overlap,
         "what is shown is the agent's"
