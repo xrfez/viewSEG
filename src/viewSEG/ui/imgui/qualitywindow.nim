@@ -21,7 +21,6 @@ import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityrep
   settings, state]
 import ../../core/app/jobcountexport
 import ../../view/qualitywords
-from explainmenu import TipWidth
 import focus, icons, jobcountbutton, jobcountpages, marks, overflow, windows
 
 type

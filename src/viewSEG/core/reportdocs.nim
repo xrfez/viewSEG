@@ -10,8 +10,8 @@ from reads/files import recordsOn
 export ReportWindow
 
 type
-  ReportOption* = enum
-    ## Every control of the two windows that the user can set or press.
+  ReportOption* = enum ## Overview controls: File and Folder tabs, folder, subfolders, Run,
+                       ## untold, station side (Trace quality), CSV export, statistics and filter.
     roTabFile = "tab.file"
     roTabFolder = "tab.folder"
     roFolder = "folder"
@@ -90,8 +90,8 @@ const
     ## why Run does not start again while the window's folder run goes
   RunCommand: array[ReportWindow, string] = [
     "command \"" & $ckRunQuality & "\": runs the folder with the options above, the " &
-      "same job as Run; the job is in the answer and the result in this part's `run`. " &
-      "Requires change.",
+      "same job as Run; the job is in the answer. To read the result, request `quality` " &
+      "and read `quality.run`. Requires change.",
     "command \"" & $ckRunMissing & "\": runs the folder with the options above, the " &
       "same job as Run; the job is in the answer and the result in this part's `run`. " &
       "Requires change."]
@@ -515,7 +515,8 @@ func qualityReportDoc(o: ReportOption; st: AppState): OptionDoc =
   of roRun: discard
 
 func qualityDocs*(st: AppState; overview = false): seq[OptionDoc] =
-  ## Trace quality controls in draw order. The overview gives the original report rows.
+  ## Trace quality controls in draw order. The overview keeps the original IDs with
+  ## current availability and command text.
   if overview:
     for o in ReportOption:
       result.add o.qualityReportDoc(st)

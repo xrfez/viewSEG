@@ -498,6 +498,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   Stop gives the running scan's job number for `cancel job`. The tab, station filter and
   sort, export choices and Database selection belong to the user in the window. The read
   works with the window open, closed or never opened.
+- The overview gives ten `quality.*` rows and nine `missing.*` rows. Both include the
+  File and Folder tabs, folder, subfolders, Run, untold choice, Export CSV, statistics
+  checkbox and filter. Only Trace quality includes the station-side choice.
 - The named `quality` and `missing` parts include their respective option rows and a
   paged folder `run` result. Each row has an `id`, `label`, `explain`, `value`, `available`
   with `whyNot` when unavailable, and either `change` with the command or `refused` with

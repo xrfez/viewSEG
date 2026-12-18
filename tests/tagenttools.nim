@@ -4,6 +4,7 @@
 ## "State does not describe the Columns options".
 ## Removing the folder Stop check for an active run leaves Stop available after cancellation.
 ## Removing the missing-page or held-read-error check fails the Trace quality Database read.
+## Giving Run the old result location fails "Run must name the part that holds quality.run".
 ##
 ## - the protocol's framing and parsing, bounded: lines cut and limited,
 ##   JSON nested too deep refused before it is parsed (a comment, which
@@ -1707,6 +1708,11 @@ proc main*() =
       doAssert named["options"] ==
         st.stateReport(fe, """{"parts":["quality"]}""").body["quality"]["options"],
         "the named read did not follow report options"
+      for row in named["options"]:
+        if row["id"].getStr == "quality.run":
+          doAssert "quality.run" in row["change"].getStr and
+            "request `quality`" in row["change"].getStr,
+            "Run must name the part that holds quality.run"
       let current = options("quality")
       doAssert current["quality.folder"]["value"] == %qualityFolder, "report folder path"
       doAssert current["quality.subfolders"]["value"] == %"off"

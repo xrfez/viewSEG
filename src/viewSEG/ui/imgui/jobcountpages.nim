@@ -8,7 +8,6 @@ from explainmenu import TipWidth
 import ../../core/[reportdocs, state]
 import ../../core/records/jobcountread
 import ../../view/jobcountwords
-from explainmenu import TipWidth
 import marks
 
 type
