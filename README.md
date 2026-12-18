@@ -194,7 +194,8 @@ viewSEG is released often. Later:
   [checking moved code and its operator imports](docs/architecture.md#checking-code-moves), and
   [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
-  spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
+  spectra, trace amplitude and vibrator sweep measurements use
+  [processSEG](https://github.com/xrfez/processSEG).
 
 ## License
 

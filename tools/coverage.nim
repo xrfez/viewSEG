@@ -141,19 +141,7 @@ const
       "which calls parseSEG's where it compiles (core/surveyjobs)",
     "StopCheck": "the viewer's own abandon check (core/analysis, core/fkanalysis), " &
       "not processSEG's",
-    "lineTopHz": "the viewer's own fit of the reference frequency track (core/vibanalysis)",
-    "markedTopHz": "the viewer's own fallback band edge (core/vibanalysis)",
-    "recordedPct": "the share recorded from the viewer's QC report (core/vibjudge)",
-    "roundedTop": "the viewer's own rounding of the sweep top frequency (core/vibanalysis)",
-    "shortEndMs": "the viewer's own cutoff for QC of a short trace (core/vibanalysis)",
-    "SweepShape": "the viewer's own shape measurement (core/vibanalysis/sweepfacts)",
-    "SweepEndDb": "the viewer's own envelope threshold (core/vibanalysis/sweepfacts)",
-    "SweepTimeSteps": "the viewer's own time tolerance (core/vibanalysis/sweepfacts)",
-    "SweepLengthShare": "the viewer's own length tolerance (core/vibanalysis/sweepfacts)",
-    "SweepLengthFloorMs": "the viewer's own length floor (core/vibanalysis/sweepfacts)",
-    "SweepHzSteps": "the viewer's own frequency step tolerance (core/vibanalysis/sweepfacts)",
-    "SweepHzFloor": "the viewer's own frequency floor (core/vibanalysis/sweepfacts)",
-    "SweepBandShare": "the viewer's own bandwidth tolerance (core/vibanalysis/sweepfacts)",
+    "recordedPct": "processSEG's calculation (core/vibanalysis); the report field holds its result",
     "recordSamples": "the correlated view's raw record length (core/correlateview), " &
       "not processSEG's flow op"}
     ## Library names `src/` names for something of its own too (a field, its

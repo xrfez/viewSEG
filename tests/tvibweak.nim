@@ -20,6 +20,7 @@
 import std/strutils
 import parseSEG
 import processSEG/vibroseis/[sweep, taper]
+from processSEG/vibroseis/sweepedge import markedTopHz, plausible
 import viewSEG/core/[analysis, vibanalysis]
 import utils/sweepsyn
 

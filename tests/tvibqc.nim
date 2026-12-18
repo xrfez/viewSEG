@@ -40,18 +40,16 @@
 import std/[assertions, math, os, random, strutils]
 import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
   vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
-import viewSEG/core/vibanalysis {.all.}
+import viewSEG/core/vibanalysis
 import viewSEG/core/signatures except QcLimit
 from viewSEG/core/state import AppState
 from viewSEG/core/vibdocs import vibSettingTip, vsSameSweep
 import processSEG/core/shift
-import processSEG/vibroseis/vibqc
+import processSEG/vibroseis/[sweepshape, vibqc]
+from processSEG/vibroseis/sweepedge import lineTopHz
+from processSEG/vibroseis/sweeptrack import SweepExtent, SweepTrack
 import parseSSDAT/types
 import utils/[sigfiles, vibsynth, waiting]
-
-# processSEG exports the same entry point.
-when not declared(lineTopHz):
-  from processSEG/vibroseis/sweepedge import lineTopHz
 
 const
   Hundred = 1000.0 ## the 100 % force, in the traces' own unit
@@ -974,7 +972,7 @@ proc sweepTolerances() =
   ## frequency, 0.5 Hz and 1 % of the band.
   ## Seen to fail: with `>=` for `>`, a length 100 ms off read as another sweep; with the
   ## floors left out, a length 11 ms off and a start 0.08 Hz off read as another sweep.
-  let plan = SweepShape(startHz: 8, endHz: 80, lengthMs: 10000, startStepHz: 0.072,
+  let plan = SweepShape(why: srNone, startHz: 8, endHz: 80, lengthMs: 10000, startStepHz: 0.072,
     endStepHz: 0.072, stepMs: 10)
   block lengths:
     var pilot = plan
@@ -1018,62 +1016,63 @@ proc sweepTolerances() =
     pilot.endHz = 20.51
     doAssert not sweepDifference(narrow, pilot).same
   block not_compared:
-    let d = sweepDifference(SweepShape(why: "too few points of it could be tracked"), plan)
+    let d = sweepDifference(SweepShape(why: srFewPoints), plan)
     doAssert not d.same and d.words.startsWith("sweeps not compared: the project's " &
       "reference's sweep cannot be read"), d.words
 
 proc sweepFailsOneQuantity() =
-  ## `sweepFails` (the verdict on the recorded pilot's sweep against the plan's): one
+  ## `compareShapes` (the verdict on the recorded pilot's sweep against the plan's): one
   ## quantity off at a time, each on both sides of its tolerance, and each read or not read.
   ## Plan: 8-80 Hz in 10 s read from 0 to 10 000 ms, tracked every 10 ms.
   ## Seen to fail: with `startRead` dropped from the length's and the start's term, "a start
   ## off alone but not read" failed; with `endRead` dropped, "an end cut by the traces"; with
   ## the length's term left out, "a length off alone"; with the start's, the end's, "a start
   ## off alone", "an end off alone".
-  let plan = SweepShape(startHz: 8, endHz: 80, lengthMs: 10000, firstMs: 0, lastMs: 10000,
+  let plan = SweepShape(why: srNone, startHz: 8, endHz: 80, lengthMs: 10000, firstMs: 0,
+    lastMs: 10000,
     startStepHz: 0.072, endStepHz: 0.072, stepMs: 10)
   let traceEnd = 10000.0
   block a_pilot_the_plan:
-    doAssert not sweepFails(plan, plan, traceEnd)
+    doAssert not compareShapes(plan, plan, traceEnd).fails
   block a_length_off_alone:
     var pilot = plan
     pilot.lengthMs = 10200 # 100 ms is the most it may differ by
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot.lengthMs = 10050
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.lengthMs = 9800
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
   block a_start_off_alone:
     var pilot = plan
     pilot.startHz = 12 # 0.72 Hz is the most it may differ by
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot.startHz = 8.4
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.startHz = 4
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
   block an_end_off_alone:
     var pilot = plan
     pilot.endHz = 75
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot.endHz = 79.6
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.endHz = 85
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
   block a_start_off_alone_but_not_read:
     # the pilot's start taken on to before the row's first sample, beyond one step (10 ms):
     # its start is no reading of the sweep's, nor its length; the end is still compared
     var pilot = plan
     pilot.startHz = 12
     pilot.firstMs = -5
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot.firstMs = -20
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.endHz = 70
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot = plan
     pilot.lengthMs = 10500
     pilot.firstMs = -20
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
   block an_end_cut_by_the_traces:
     # the envelope still up within one step of the traces' end: the sweep runs on past them,
     # so neither its end frequency nor its length is a reading
@@ -1081,34 +1080,34 @@ proc sweepFailsOneQuantity() =
     pilot.endHz = 70
     pilot.lastCut = true
     pilot.lastMs = 9985 # 15 ms short of the traces' end: read
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot.lastMs = 9995 # 5 ms short: not read
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.lastCut = false # a sweep that ended there with its taper is read
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
     pilot = plan
     pilot.lengthMs = 9500
     pilot.lastCut = true
     pilot.lastMs = 9995
-    doAssert not sweepFails(plan, pilot, traceEnd)
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
     pilot.startHz = 12 # the start is still compared
-    doAssert sweepFails(plan, pilot, traceEnd)
+    doAssert compareShapes(plan, pilot, traceEnd).fails
   block an_unread_sweep_never_fails:
     var pilot = plan
     pilot.startHz = 12
-    pilot.why = "it was not tracked"
-    doAssert not sweepFails(plan, pilot, traceEnd)
-    pilot.why = ""
+    pilot.why = srFewPoints
+    doAssert not compareShapes(plan, pilot, traceEnd).fails
+    pilot.why = srNone
     var other = plan
-    other.why = "its frequency could not be read off its phase"
-    doAssert not sweepFails(other, pilot, traceEnd)
+    other.why = srNoPhase
+    doAssert not compareShapes(other, pilot, traceEnd).fails
 
 proc forceAgreementLimits() =
   ## The recorded GF against GF from M and B (masses 3000 and 1000 kg): the warning when the
   ## level ratio's range along the sweep is over 3 dB, or the phase differs by over 10 degrees,
   ## each seen from both sides. The recorded GF is 1 degree off its reference.
-  # Seen to fail: 4 dB suppressed the 3.5 dB warning and 2 dB warned at 2.5 dB.
-  # A 7.5 degree limit warned at 8 degrees and a 13 degree limit suppressed the 12 degree warning.
+  ## Seen to fail: 4 dB suppressed the 3.5 dB warning and 2 dB warned at 2.5 dB.
+  ## A 7.5 degree limit warned at 8 degrees and a 13 degree limit suppressed the 12 degree warning.
   proc warns(phaseDeg, gain: float64): string {.nimcall.} =
     let (m, b) = massesFor(phaseDeg)
     var gf = good() # one second of it at `gain` times its amplitude: the ratio moves by that
@@ -1152,13 +1151,14 @@ proc roundedTopStep() =
   doAssert roundedTop(220.4) == 220.0 # beyond 100 Hz a half hertz is within 0.5 %
 
 proc lineTopLimits() =
-  # Use a known reference track and extent so the band selection cannot mask the fit.
-  # Seen to fail: 2 % kept the 1.1 % point, 0.30 slack accepted the 396 ms end,
-  # and minimums of 19 and 21 fitted 19 points and rejected 20 points, respectively.
-  # At 50 Hz the shortest even-period window of at least 100 ms is six periods (120 ms).
-  # The -40 dB cosine-squared taper has 2/π·asin(0.1) of its length left at the cutoff.
-  # Expected frequencies extend the 1 Hz per 10 ms line by that share of the whole taper.
-  # Use 22 flat points for the taper cases so they do not depend on the count edge.
+  ## Use a known reference track and extent so the band selection cannot mask the fit.
+  ## Seen to fail: 2 % kept the 1.1 % point, 0.30 slack accepted the 396 ms end,
+  ## and minimums of 19 and 21 fitted 19 points and rejected 20 points, respectively.
+  ## On the falling sweep, adding reach at the start made the 1.1 % case too short.
+  ## At 50 Hz the shortest even-period window of at least 100 ms is six periods (120 ms).
+  ## The -40 dB cosine-squared taper has 2/π·asin(0.1) of its length left at the cutoff.
+  ## Expected frequencies extend the 1 Hz per 10 ms line by that share of the whole taper.
+  ## Use 22 flat points for the taper cases so they do not depend on the count edge.
   block keep_within_one_percent:
     let inside = lineTopTrack(22, 380, [51.0 / 0.991, 52.0, 53.0])
     let outside = lineTopTrack(22, 380, [51.0 / 0.989, 52.0, 53.0])
@@ -1178,6 +1178,32 @@ proc lineTopLimits() =
     let short = lineTopHz(outside, outside.extent)
     doAssert near(clean, 61.108, 0.001), "14 ms off should use the sweep end: " & $clean
     doAssert near(short, 53.204, 0.001), "16 ms off should use the last point: " & $short
+
+  block falling_sweep:
+    # Mirror the rising inputs around 450 ms, so the measured line reaches toward the start.
+    func fallingLineTopTrack(endMs: float64; taperHz: array[3, float64]): SweepTrack =
+      let rising = lineTopTrack(22, endMs, taperHz)
+      result = SweepTrack(extent: SweepExtent(startMs: 450 - endMs, endMs: 450,
+        flatStartMs: 450 - rising.extent.flatEndMs, flatEndMs: 450 - rising.extent.flatStartMs))
+      for i in countdown(rising.timeMs.high, 0):
+        result.timeMs.add 450 - rising.timeMs[i]
+        result.referenceHz.add rising.referenceHz[i]
+
+    let kept = fallingLineTopTrack(380, [51.0 / 0.991, 52, 53])
+    let lost = fallingLineTopTrack(380, [51.0 / 0.989, 52, 53])
+    let keptHz = lineTopHz(kept, kept.extent)
+    let lostHz = lineTopHz(lost, lost.extent)
+    doAssert near(keptHz, 59.613, 0.001), "falling: 0.9 % off should keep the taper: " & $keptHz
+    doAssert near(lostHz, 56.409, 0.001), "falling: 1.1 % off should lose the taper: " & $lostHz
+
+    let clean = fallingLineTopTrack(394, [51.0, 52, 53])
+    let short = fallingLineTopTrack(396, [51.0, 52, 53])
+    let cleanHz = lineTopHz(clean, clean.extent)
+    let shortHz = lineTopHz(short, short.extent)
+    doAssert near(cleanHz, 61.108, 0.001), "falling: 14 ms off should use the sweep start: " &
+      $cleanHz
+    doAssert near(shortHz, 53.204, 0.001), "falling: 16 ms off should use the first point: " &
+      $shortHz
 
   block at_least_twenty_flat_points:
     let short = lineTopTrack(19, 380, [])

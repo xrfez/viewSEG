@@ -25,17 +25,18 @@
 ##
 ## Pure: samples in, an `AnalysisResult` out; never raises.
 
-import std/[algorithm, math, sequtils, strutils]
+import std/[math, strutils]
 import parseSEG
 import processSEG/core/[rows, types, units, workspace]
-import processSEG/vibroseis/[sweeptrack, vibqc]
+import processSEG/fft/hilbert
+import processSEG/vibroseis/[sweepshape, sweeptrack, vibqc]
+from processSEG/vibroseis/sweepedge import lineTopHz, markedTopHz, plausible, roundedTop
 import analysis, signalend, sweepedge, vibalign, vibjudge
 import vibanalysis/[planmatch, sweepfacts]
 
 export VibRole, VibSignal
 export PilotPlan, PilotPlanResult, noClearMatchWords, pilotMatchesPlan
-export SweepTimeSteps, SweepLengthShare, SweepLengthFloorMs, SweepHzSteps, SweepHzFloor,
-  SweepBandShare, SweepEndDb, SweepShape, sweepShape, sweepDifference, sweepFails
+export roundedTop, sweepDifference
 
 const
   OrderMarginDeg* = 20.0
@@ -128,80 +129,19 @@ func weightedUnit(u: AmplitudeUnit): string =
   ## traces as recorded (counts) unless calibrated.
   if u == auForce: "N" elif u == auRecorded: "kg × as recorded" else: "kg × " & $u
 
-func windowPeriods(p: TrackParams; f: float64): int =
-  ## The periods of the tracker's window at reference frequency `f`: `cycles`, or where
-  ## those are shorter than `minWindowMs` the smallest even number that reaches it.
-  result = p.cycles
-  let need = p.minWindowMs * f / 1000
-  if float64(result) / f * 1000 < p.minWindowMs: result = 2 * int(ceil(need / 2))
-
-func shortEndMs(track: SweepTrack; p: TrackParams; counts: openArray[int];
-    at: array[VibRole, int]; dtMs: float64; cols: int): float64 =
-  ## The last point (ms) of the reference's track whose window lies inside the shortest
-  ## of the signal rows, when one is shorter than the reference (or than the longest row);
-  ## NaN when none is, or no point does.
-  result = NaN
-  var shortest = cols
-  for role in [vsGroundForce, vsMass, vsBaseplate]:
-    if at[role] >= 0: shortest = min(shortest, counts[at[role]])
-  if shortest < cols and shortest > 0:
-    let last = float64(shortest - 1) * dtMs
-    for m in countdown(track.len - 1, 0):
-      let f = track.referenceHz[m]
-      if result.isNaN and not f.isNaN and f > 0 and
-          track.timeMs[m] + 500.0 * float64(windowPeriods(p, f)) / f <= last:
-        result = track.timeMs[m]
-
-func recordedShare(e: SweepExtent; shortest: int;
-    traceEnd, cutMs, marginMs: float64): float64 =
-  result = NaN
-  if shortest > 0 and not (e.startMs.isNaN or e.endMs.isNaN) and
-      e.endMs > e.startMs and traceEnd + marginMs < e.endMs:
-    let judgedEnd = if cutMs.isNaN: traceEnd else: min(cutMs, traceEnd)
-    result = 100 * max(0.0, judgedEnd - e.startMs) / (e.endMs - e.startMs)
-
-func measuredForceAgreement(stats, other: WindowStats; tg, tw: SweepTrack): (float64, float64) =
-  # window by window: the level ratio recorded / formed here in dB (its range along the
-  # sweep: a constant gain is no mismatch) and the difference of the signed phases
-  var lo, hi = NaN
-  for i in 0 ..< min(stats.startMs.len, other.startMs.len):
-    if stats.meanForce[i] > 0 and other.meanForce[i] > 0:
-      let r = 20 * log10(stats.meanForce[i] / other.meanForce[i])
-      lo = if lo.isNaN: r else: min(lo, r)
-      hi = if hi.isNaN: r else: max(hi, r)
-  let rangeDb = if lo.isNaN: NaN else: hi - lo
-  var maxPhase = NaN
-  for i in 0 ..< min(stats.startMs.len, other.startMs.len):
-    var sx, sy = 0.0
-    var n = 0
-    for m in 0 ..< tg.len:
-      let t = tg.timeMs[m]
-      if t >= stats.startMs[i] and t < stats.startMs[i] + stats.windowMs and
-          not (tg.phaseDeg[m].isNaN or tw.phaseDeg[m].isNaN):
-        let d = degToRad(tg.phaseDeg[m] - tw.phaseDeg[m])
-        sx += cos(d)
-        sy += sin(d)
-        inc n
-    if n > 0:
-      let d = abs(radToDeg(arctan2(sy, sx)))
-      maxPhase = if maxPhase.isNaN: d else: max(maxPhase, d)
-  result = (rangeDb, maxPhase)
-
-proc ownShape(x: openArray[float32]; dtMs: float64): SweepShape =
-  ## The sweep of `x` tracked as a reference of its own (`sweepShape`): the stored reference
-  ## as stored, before it is moved to a recorded pilot.
+proc measureSweep(x: openArray[float32]; track: SweepTrack; dtMs: float64;
+    hp: var HilbertPlan[float32]; ws: var Workspace): SweepShape =
+  # Reuse the plan for a second reference of the same length. A different length needs
+  # its own FFT padding so the measured frequencies keep the same bits.
+  let samples = max(1, x.len)
   try:
-    let tp = initSweepTrackPlan(float32, TrackParams(harmonics: 1), dtMs, x.len)
-    var ws = initWorkspace()
-    ws.reserve(tp.workspaceSize)
-    var r = initSweepReference(tp)
-    tp.referenceInto(x, r, ws)
-    var t = initSweepTrack(tp)
-    tp.trackInto(x, r, t, ws)
-    result = sweepShape(t, x, dtMs)
-  except ValueError as e:
-    result = SweepShape(startHz: NaN, endHz: NaN, lengthMs: NaN, startStepHz: NaN,
-      endStepHz: NaN, stepMs: NaN, firstMs: NaN, lastMs: NaN, why: e.msg)
+    if samples != hp.samples:
+      reset(hp)
+      hp = initHilbertPlan(float32, samples)
+    ws.reserve(hp.shapeWorkspace)
+    result = measureShape(x, track, dtMs, hp, ws)
+  except ValueError:
+    result = SweepShape()
 
 func gapText(ms: float64): string =
   ## A gap between two sweeps' (or a sweep's and a trace's) ends for a sentence: in ms below
@@ -231,103 +171,10 @@ func announce(words: string; ms: float64; over: bool): string =
 func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
   ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.
   if r.hz >= nyquistHz: "it lies at or above half the sampling rate"
-  elif not chordHz.isNaN and r.hz < 0.995 * chordHz:
+  elif not chordHz.isNaN and not plausible(r.hz, chordHz, nyquistHz):
     "it lies below the largest frequency Ref shows"
   elif r.uncertaintyHz > 0.05 * r.hz: "it is uncertain by more than 5 %"
   else: ""
-
-func lineTopHz(track: SweepTrack; e: SweepExtent): float64 =
-  ## The top frequency of the line through the reference's frequency track over the flat part
-  ## (f or ln f against time, whichever fits better), taken to the sweep's measured end with a
-  ## cosine-squared taper's share added (the estimate before `readTop`, unrounded). NaN without
-  ## a sweep or enough points.
-  result = NaN
-  if e.startMs.isNaN or e.endMs.isNaN or e.flatStartMs.isNaN or e.flatEndMs.isNaN: return
-  var ts, fs: seq[float64] = @[]
-  for m in 0 ..< track.len:
-    let (t, f) = (track.timeMs[m], track.referenceHz[m])
-    if not f.isNaN and f > 0 and t >= e.flatStartMs and t <= e.flatEndMs:
-      ts.add t / 1000
-      fs.add f
-  if ts.len < 20: return
-  func line(xs, ys: seq[float64]): (float64, float64) =
-    ## least squares: intercept and slope
-    var (sx, sy, sxx, sxy) = (0.0, 0.0, 0.0, 0.0)
-    for i in 0 ..< xs.len:
-      sx += xs[i]
-      sy += ys[i]
-      sxx += xs[i] * xs[i]
-      sxy += xs[i] * ys[i]
-    let n = float64(xs.len)
-    let d = n * sxx - sx * sx
-    if d == 0: return (sy / n, 0.0)
-    let b = (n * sxy - sx * sy) / d
-    ((sy - b * sx) / n, b)
-  let lf = fs.mapIt(ln(it))
-  let (a1, b1) = line(ts, fs)
-  let (a2, b2) = line(ts, lf)
-  var (e1, e2) = (0.0, 0.0)
-  for i in 0 ..< ts.len:
-    e1 += (a1 + b1 * ts[i] - fs[i]) ^ 2
-    e2 += (exp(a2 + b2 * ts[i]) - fs[i]) ^ 2
-  let rising = fs[^1] > fs[0]
-  # the sweep's envelope is measured down to `minReferenceDb` below its peak: a cos² taper
-  # goes on a little past that point (this fraction of its length, of the rest of it)
-  let share = 2 / PI * arcsin(sqrt(pow(10.0, -abs(TrackParams().minReferenceDb) / 20)))
-  let more = share / (1 - share)
-  func predict(t: float64): float64 =
-    if e1 <= e2: a1 + b1 * t else: exp(a2 + b2 * t)
-  # the sweep's end: the stretch of the track beyond the flat part that keeps to the line (a
-  # window's frequency within 1 % of it), a window longer at most; noise or a transient after
-  # the sweep (or before a sweep that falls) lies beyond it and stretches no taper
-  let (p0, flatStart, flatEnd) = (TrackParams(), e.flatStartMs, e.flatEndMs)
-  var edge = if rising: flatEnd else: flatStart
-  var lost = false # the line is lost (not just the end of the measured points)
-  for k in 0 ..< track.len:
-    let m = if rising: k else: track.len - 1 - k
-    let (t, f) = (track.timeMs[m], track.referenceHz[m])
-    if not ((rising and t <= flatEnd) or (not rising and t >= flatStart)):
-      if (rising and t > e.endMs) or (not rising and t < e.startMs): break
-      if f.isNaN: break
-      if abs(f - predict(t / 1000)) > 0.01 * f:
-        lost = true
-        break
-      edge = t
-  let endHz = max(1.0, if rising: fs[^1] else: fs[0])
-  let slack = 500.0 * float64(windowPeriods(p0, endHz)) / endHz
-  # the measured points end a half window short of the sweep's own end: the sweep's end is
-  # then known (`endMs`); where they stop for another reason the sweep ends about there
-  # (a half window on where the line was lost: its taper is down in the noise)
-  let toEnd = abs((if rising: e.endMs - edge else: edge - e.startMs) - slack)
-  let clean = toEnd <= 0.25 * slack
-  let reach = if lost: slack else: 0.0
-  let endMs = if clean: e.endMs else: min(e.endMs, edge + reach)
-  let startMs = if clean: e.startMs else: max(e.startMs, edge - reach)
-  let at = (if rising: endMs + more * max(0.0, endMs - flatEnd)
-    else: startMs - more * max(0.0, flatStart - startMs)) / 1000
-  let est = if e1 <= e2: a1 + b1 * at else: exp(a2 + b2 * at)
-  if not (est > 0 and est < Inf): return
-  result = est
-
-func plausible*(hz, chordHz, nyquistHz: float64): bool =
-  ## a top frequency below half the sampling rate and not below the largest one measured
-  hz > 0 and hz < nyquistHz and (chordHz.isNaN or hz >= 0.995 * chordHz)
-
-func markedTopHz*(readHz, lineHz, libraryHz, chordHz, nyquistHz: float64): float64 =
-  ## The band's edge when the reading is marked: the median of those of the reading, the line's
-  ## top (`lineTopHz`) and the library's estimate that are plausible (two: their mean); NaN when
-  ## none is.
-  var c: seq[float64] = @[]
-  for v in [readHz, lineHz, libraryHz]:
-    if plausible(v, chordHz, nyquistHz): c.add v
-  c.sort()
-  if c.len == 0: NaN elif c.len == 2: 0.5 * (c[0] + c[1]) else: c[c.len div 2]
-
-func roundedTop*(est: float64): float64 =
-  ## `est` rounded to a whole hertz when it lies within 0.5 % of one (a designed 6 to 220 Hz
-  ## sweep reads 220, not 220.4), else to a tenth.
-  let whole = round(est)
-  if abs(est - whole) <= 0.005 * est: whole else: round(est * 10) / 10
 
 func ratesDiffer(planDt, recordDt: float64): bool =
   ## True when both intervals are lengths and they are not the same rate.
@@ -440,6 +287,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     keys[i] = initTraceKeys()
     counts[i] = r.len
     if r.len > 0: copyMem(addr work[i * cols], addr r[0], r.len * sizeof(float32))
+  var shortest = cols
+  for role in [vsGroundForce, vsMass, vsBaseplate]:
+    if at[role] >= 0: shortest = min(shortest, counts[at[role]])
   let scaled = sig.given and at[vsGroundForce] >= 0 and sig.gfToN > 0 and sig.gfToN < Inf
   if scaled:
     # the user's force scale, for the display and the verdict: the samples in memory stay
@@ -541,7 +391,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       cutLooked = true
       # a trace shorter than the reference ends the judged part: its zero-padded rest is no
       # measurement (a point whose window reaches past its last sample stays out)
-      let cut = shortEndMs(results[0].tracks[vsReference], tp.params, counts, at, dtMs, cols)
+      let cut = shortEndMs(results[0].tracks[vsReference], tp.params, shortest, cols, dtMs)
       if cut.isNaN: break
       cutMs = cut
       limits.toMs = if limits.toMs.isNaN: cutMs else: min(limits.toMs, cutMs)
@@ -683,15 +533,30 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       # (what the vibrator did against what it was told), never judged
       result.qc.plan.fileRows = judgePlan(statsOf(pilotOwn[0].tracks[judged]).summary,
         p.qcWindowMs, p.qc).rows
-    var planShape = if plan.storedRow.len > 0: ownShape(plan.storedRow, dtMs)
-      else: sweepShape(u.tracks[vsReference], rows[at[vsReference]], dtMs)
-    if plan.storedRow.len > 0 and not plan.shiftMs.isNaN:
-      # where the plan's sweep lies in this record: moved as its samples were
-      planShape.firstMs += plan.shiftMs
-      planShape.lastMs += plan.shiftMs
-    let pilotShape = if pilotOwn.len > 0: sweepShape(pilotOwn[0].tracks[vsReference],
-      rows[recorded], dtMs)
-      else: SweepShape(why: "it was not tracked")
+    var planShape, pilotShape: SweepShape
+    block:
+      var hp: HilbertPlan[float32]
+      var shapeWs = initWorkspace()
+      if plan.storedRow.len > 0:
+        # Measure the stored samples on their own track, before the shift into the record.
+        try:
+          let tp = initSweepTrackPlan(float32, TrackParams(harmonics: 1), dtMs, plan.storedRow.len)
+          shapeWs.reserve(tp.workspaceSize)
+          var reference = initSweepReference(tp)
+          tp.referenceInto(plan.storedRow, reference, shapeWs)
+          var track = initSweepTrack(tp)
+          tp.trackInto(plan.storedRow, reference, track, shapeWs)
+          planShape = measureSweep(plan.storedRow, track, dtMs, hp, shapeWs)
+        except ValueError:
+          discard # The sweep is unreadable, so there is no shape difference to describe.
+        if not plan.shiftMs.isNaN:
+          planShape.firstMs += plan.shiftMs
+          planShape.lastMs += plan.shiftMs
+      else:
+        planShape = measureSweep(rows[at[vsReference]], u.tracks[vsReference], dtMs, hp, shapeWs)
+      pilotShape = if pilotOwn.len > 0:
+          measureSweep(rows[recorded], pilotOwn[0].tracks[vsReference], dtMs, hp, shapeWs)
+        else: SweepShape()
     let d = sweepDifference(planShape, pilotShape, plan.aux)
     let match = pilotMatchesPlan(PilotPlan(
       plan: if plan.storedRow.len > 0: plan.storedRow else: rows[at[vsReference]],
@@ -731,9 +596,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     result.qc.plan.opposite = phaseFails and not (avgPhase.isNaN or p.qc.avgPhaseDeg.isNaN) and
       180 - avgPhase <= p.qc.avgPhaseDeg
     var past: seq[string] = @[]
-    # the gaps are the sweeps' as read (-20 dB, as `sweepFails` trusts), not the tracker's
-    # extent, which reads noise in a listen time or before a lead-in as sweep
-    if planShape.why.len == 0 and pilotShape.why.len == 0:
+    # Use the sweep ends read at -20 dB. The tracked extent can follow noise into the
+    # listen time or the lead-in.
+    if planShape.why == srNone and pilotShape.why == srNone:
       # beyond the length's tolerance: two sweeps' ends are read no closer than that
       let tolMs = max([SweepTimeSteps * stepMs, SweepLengthShare * planShape.lengthMs,
         SweepLengthFloorMs])
@@ -750,12 +615,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     # the reference sweep past the force traces' end (zero-padded, never judged): the verdict
     # passes only on the part recorded. A reference longer only by time after its sweep (its
     # listen time) loses nothing.
-    var shortest = cols
-    for role in [vsGroundForce, vsMass, vsBaseplate]:
-      if at[role] >= 0: shortest = min(shortest, counts[at[role]])
     let traceEnd = float64(shortest - 1) * dtMs
     # The judged part ends at the last point whose window lies within the traces.
-    result.qc.recordedPct = recordedShare(e0, shortest, traceEnd, cutMs, SweepTimeSteps * stepMs)
+    result.qc.recordedPct = recordedPct(e0, traceEnd, cutMs, SweepTimeSteps * stepMs)
     if not result.qc.recordedPct.isNaN:
       let words = "the last " & gapText(e0.endMs - max(traceEnd, e0.startMs)) &
         " of the project's reference sweep lie past the end of this file's traces: not judged"
@@ -776,13 +638,14 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     # the sum formed here with the typed masses tells another story (phase by window, the
     # level ratio's range in dB)
     let other = statsOf(u.tracks[vsWeightedSum])
-    let (rangeDb, maxPhase) = measuredForceAgreement(stats, other, u.tracks[vsGroundForce],
+    let agreement: ForceAgreement = forceAgreement(stats, other, u.tracks[vsGroundForce],
       u.tracks[vsWeightedSum])
-    if rangeDb > 3 or maxPhase > 10:
+    if agreement.mismatch:
+      let level = number(agreement.rangeDb, 1)
+      let phase = number(agreement.maxPhaseDeg, 0)
       result.judgeWarning = "the recorded GF does not match M and B with the typed masses " &
-        "(level ratio varies by " & number(rangeDb, 1) & " dB along the sweep, phase differs " &
-        "by up to " & number(maxPhase, 0) & " degrees): check the masses, or judge GF from " &
-        "M and B"
+        "(level ratio varies by " & level & " dB along the sweep, phase differs " &
+        "by up to " & phase & " degrees): check the masses, or judge GF from M and B"
   # What is judged, drawn: the judged signal alone (with Details: the other signals, M and B,
   # the recorded pilot and the harmonics too), the windows past a peak limit in the error colour
   let details = p.details
