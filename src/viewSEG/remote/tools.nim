@@ -136,6 +136,7 @@ proc toolList*(): string =
         "the shot-log import's Columns controls (shotColumnsOptions, only when named), " &
         "the Trace quality and Missing traces controls (qualityOptions and missingOptions, " &
         "only when named), " &
+        "the Headers controls (headersOptions, only when named), " &
         "the file list (fileList), the Reopen with options controls (reopenOptions, only " &
         "when named in parts), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &

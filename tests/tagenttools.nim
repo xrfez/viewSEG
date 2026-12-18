@@ -1306,13 +1306,18 @@ proc main*() =
       doAssert headers{"columns"} == %*["Description", "Name"] and
         headers{"tableFields"} == %*["keys.channel", "trace.sourceX"] and
         headers{"tableScope"} == %"file", "headers state lacks the saved options: " & $headers
+      const saved = ["headers.tab", "headers.trace-tab", "headers.follow-pointer",
+        "headers.as-displayed", "headers.columns", "headers.table-fields", "headers.table-scope"]
       var ids: seq[string]
       for option in headers["options"]:
         ids.add option["id"].getStr
-        doAssert "headers options" in option["change"].getStr and
-          "Requires keep" in option["change"].getStr, "headers option change: " & $option
-      doAssert ids == @["headers.tab", "headers.trace-tab", "headers.follow-pointer",
-        "headers.as-displayed", "headers.columns", "headers.table-fields", "headers.table-scope"]
+        if ids[^1] in saved:
+          doAssert "headers options" in option["change"].getStr and
+            "Requires keep" in option["change"].getStr, "headers option change: " & $option
+      for id in saved:
+        doAssert id in ids, "the saved option row is gone: " & id
+      let overview = st.stateReport(fe, "{}").body["headers"]["options"]
+      doAssert overview.mapIt(it["id"].getStr) == @saved, "the overview keeps its seven rows"
 
       let fields = commandSchema()["properties"]["headersOptions"]["properties"]
       doAssert fields.len == 7 and fields["tableScope"]["enum"] == %*["record", "file"]
@@ -2118,7 +2123,8 @@ proc main*() =
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
             "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
-            "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions"]), part
+            "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
+            "headersOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

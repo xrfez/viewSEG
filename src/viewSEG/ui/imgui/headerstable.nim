@@ -17,18 +17,16 @@
 import std/[math, os, strutils]
 import imguin/cimgui
 from parseSEG import SeismicKind
-import ../../core/[explain, state]
+import ../../core/[explain, headersdocs, state]
 from ../../core/editmarks import shiftWords
 import ../../view/[headerviews, theme]
 import chrome, explainmenu, fonts, icons, marks, style
 
-const FindRangeExample* = "10..20"
-  ## The range example, in the Find hint and in its tooltip
+export FindRangeExample
 
 func findValueTip*(): string =
   ## The Find box's tooltip: the same range example as the hint.
-  "Keep the rows whose field holds this value, or a value in this range (" &
-    FindRangeExample & "); empty: every row"
+  hoFindValue.headersTip
 
 type
   TableUi* = object
@@ -69,21 +67,22 @@ proc drawChooser(ui: var TableUi; st: AppState; answer: TableAnswer; standard: S
     t: Theme; marks: var Marks; commands: var seq[Command]) =
   ## Columns...: a tick per field of the file's traces (its keys first), a
   ## filter above them.
-  if igButton("Columns...", ImVec2_c(x: 0, y: 0)): igOpenPopup_Str("##columns", 0)
+  if igButton(hoFields.headersLabel.cstring, ImVec2_c(x: 0, y: 0)): igOpenPopup_Str("##columns", 0)
   marks.mark("table.columns")
-  tip("Choose the header fields shown as columns")
+  tip(hoFields.headersTip)
   if igBeginPopup("##columns", 0):
     marks.markWindow("table.chooser")
     igSetNextItemWidth(igGetFontSize() * 18)
     if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
-    discard igInputTextWithHint("##filter", "Filter fields", cast[cstring](addr ui.chooser[0]),
+    discard igInputTextWithHint("##filter", hoFieldFilter.headersLabel.cstring, cast[cstring](
+        addr ui.chooser[0]),
       csize_t(ui.chooser.len), 0, nil, nil)
-    tip("Show only the fields whose name or description holds this text")
+    tip(hoFieldFilter.headersTip)
     let filter = ($cast[cstring](addr ui.chooser[0])).toLowerAscii
     igSameLine(0, -1)
-    if igSmallButton("Defaults"): st.setFields(@DefaultTableFields, commands)
+    if igSmallButton(hoFieldDefaults.headersLabel.cstring): st.setFields(@DefaultTableFields, commands)
     marks.mark("table.chooser defaults")
-    tip("The columns a trace table shows at first")
+    tip(hoFieldDefaults.headersTip)
     var fields = st.settings.headers.tableFields
     var changed = false
     if igBeginChild_Str("##fields", ImVec2_c(x: igGetFontSize() * 30, y: igGetFontSize() * 24),
@@ -155,7 +154,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   let k = st.findPanel(MainPanel)
   let shown = if k >= 0: st.shownFile(k) else: -1
   if shown < 0:
-    igTextDisabled("No file is shown.")
+    igTextDisabled(NoFileShown.cstring)
     return
   let ses = st.sessions[shown]
   let settings = st.settings.headers
@@ -167,15 +166,14 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   igTextUnformatted("Rows", nil)
   for s in TableScope:
     igSameLine(0, -1)
-    if igRadioButton_Bool((if s == tsRecord: "The record shown" else: "The whole file").cstring,
+    if igRadioButton_Bool((if s == tsRecord: hoScopeRecord else: hoScopeFile).headersLabel.cstring,
         settings.tableScope == s) and settings.tableScope != s:
       var x = st.settings
       x.headers.tableScope = s
       commands.add Command(kind: ckSettings, settings: x)
       ui.view.rows = 0 .. -1
     marks.mark("table.scope " & $s)
-    tip(if s == tsRecord: "Show one row per trace of the record shown"
-        else: "Show one row per trace of the whole file")
+    tip((if s == tsRecord: hoScopeRecord else: hoScopeFile).headersTip)
   sameLineIfRoom("Columns...", 2)
   ui.drawChooser(st, answer, ses.facts.summary.standard, t, marks, commands)
   sameLineIfRoom("Graph: Receiver point")
@@ -193,7 +191,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       marks.mark("table.graph " & f)
     igEndCombo()
   marks.mark("table.graph choice")
-  tip("A column drawn along the rows above the table, in the order shown")
+  tip(hoGraph.headersTip)
   # Find: a column and a value or a range.
   igAlignTextToFramePadding()
   igTextUnformatted("Find", nil)
@@ -212,7 +210,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   marks.mark("table.find field")
   igSameLine(0, -1)
   igSetNextItemWidth(igGetFontSize() * 10)
-  discard igInputTextWithHint("##findvalue", ("a value, or " & FindRangeExample).cstring,
+  discard igInputTextWithHint("##findvalue", findValueText().cstring,
     cast[cstring](addr ui.find[0]), csize_t(ui.find.len), 0, nil, nil)
   marks.mark("table.find value")
   tip(findValueTip())
@@ -223,7 +221,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   let finding = parseFind(typed).valid
   if not typed.isEmptyOrWhitespace:
     igSameLine(0, -1)
-    if igSmallButton("Clear##find"):
+    if igSmallButton((hoFindValueClear.headersLabel & "##find").cstring):
       zeroMem(addr ui.find[0], ui.find.len)
       ui.view.findValue = ""
     marks.mark("table.find clear")

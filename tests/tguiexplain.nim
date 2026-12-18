@@ -38,6 +38,8 @@
 ## other than its row's reason fails "Trace quality database.previous tooltip cut".
 ## Drawing the ordinary Missing traces Run help while disabled fails "Missing traces run
 ## tooltip cut".
+## Drawing the Headers Follow the pointer, Reopen, Rows, Columns, Graph or Find tooltips with
+## other words than their named-read rows fails "Headers <id> tooltip cut".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -597,6 +599,24 @@ proc main*() =
       f.apply(Command(kind: ckCloseRefView, refWindow: f.core.refViews[0].id)),
       proc (f: FrameInfo): bool = f.core.refViews.len == 0)
 
+    proc reportTip(window, prefix, id, mark: string; field = "explain") =
+      let part = prefix & "Options"
+      let request = $(%*{"parts": [part]})
+      var expected = ""
+      var cutFrames = 0
+      proc start(f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        for row in f.report(request)[part]["options"]:
+          if row["id"].getStr == prefix & "." & id:
+            expected = row{field}.getStr
+            if field == "whyNot" and expected.len == 0:
+              expected = row["explain"].getStr
+        doAssert expected.len > 0, "no " & window & " " & field & " for " & id
+        f.moveMouse(rect.centre)
+      step(window & " " & id & " tooltip matches the named read", start,
+        proc (f: FrameInfo): bool = drawsTooltip(expected, window & " " & id, cutFrames))
+
     # --- the Generate dialog (a sweep), and the Headers window's graph
     click("menu.Analysis")
     click("menu.Generate a reference...")
@@ -620,6 +640,21 @@ proc main*() =
       let text = f.report(headersPart)["headers"]["table"]["explain"].getStr
       doAssert text == explain(pkHeaderGraph, graphFacts("Offset", "the record shown")), text
       true)
+    proc headersTip(id, mark: string; field = "explain") =
+      reportTip("Headers", "headers", id, mark, field)
+    headersTip("table-scope.record", "table.scope record")
+    headersTip("table-scope.file", "table.scope file")
+    headersTip("table-fields", "table.columns")
+    headersTip("table.graph", "table.graph choice")
+    headersTip("table.find.value", "table.find value")
+    click("headers.tab summary")
+    step("the Summary is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("headers.summary reopen").size.x > 0)
+    headersTip("summary.reopen", "headers.summary reopen")
+    click("headers.tab trace")
+    step("the Trace tab is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("headers.follow").size.x > 0)
+    headersTip("follow-pointer", "headers.follow")
     click("headers.tab summary")
     proc unseenGraph(f: FrameInfo): bool =
       if f.markOf("table.explain").size.x > 0: return false
@@ -638,24 +673,6 @@ proc main*() =
       doAssert map["layers"].len > 0 and not map.hasKey("explain"),
         "a closed Map has an explanation"
       true)
-
-    proc reportTip(window, prefix, id, mark: string; field = "explain") =
-      let part = prefix & "Options"
-      let request = $(%*{"parts": [part]})
-      var expected = ""
-      var cutFrames = 0
-      proc start(f: FrameInfo) =
-        let rect = f.markOf(mark)
-        doAssert rect.size.x > 0, mark & " is not shown"
-        for row in f.report(request)[part]["options"]:
-          if row["id"].getStr == prefix & "." & id:
-            expected = row{field}.getStr
-            if field == "whyNot" and expected.len == 0:
-              expected = row["explain"].getStr
-        doAssert expected.len > 0, "no " & window & " " & field & " for " & id
-        f.moveMouse(rect.centre)
-      step(window & " " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(expected, window & " " & id, cutFrames))
 
     proc qualityTip(id, mark: string; field = "explain") =
       reportTip("Trace quality", "quality", id, mark, field)

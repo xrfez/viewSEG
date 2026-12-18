@@ -4,7 +4,8 @@
 import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, mapdocs, mapunits, optiondocs, plotdocs, properties, reopendocs, reportdocs,
+  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, plotdocs, properties, reopendocs,
+  reportdocs,
   seismicdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
   state, traceorder,
@@ -65,6 +66,9 @@ const
         "only when named."),
     StatePart(name: "missingOptions",
       about: "The Missing traces window's controls and the values the application holds, " &
+        "only when named."),
+    StatePart(name: "headersOptions",
+      about: "The Headers window's controls and the values the application holds, " &
         "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
@@ -849,7 +853,7 @@ proc vendorJson*(v: VendorShown): JsonNode =
         "flags": f.flags}
     result.add %*{"map": b.map, "mapFile": b.mapFile, "block": b.name, "fields": fields}
 
-proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
+proc headersJson(state: AppState; fe: Frontend; limit: int; overview: bool): JsonNode =
   ## The Headers window: its saved options (with what each does, and the command
   ## that sets it), what it has on screen (what its
   ## reader reads), the traces its Trace tab is about and what was read of
@@ -862,7 +866,7 @@ proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
     "columns": toJson(view.columns), "tableFields": toJson(view.tableFields),
     "tableScope": $view.tableScope, "onScreen": toJson(ins.parts)}
   var options = newJArray()
-  for o in view.headersDocs: options.add optionJson(o)
+  for o in state.headersDocs(overview): options.add optionJson(o)
   result["options"] = options
   var answered = newJArray()
   let statuses = state.surveyStatuses(ins.answer.traces)
@@ -1290,7 +1294,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
           "sources": toJson(l.counts[prSource]), "receivers": toJson(l.counts[prReceiver])}}
     r["survey"] = layers
     r["surveyMissingGrids"] = state.missingGridsJson
-  if "headers" in wanted: r["headers"] = state.headersJson(fe, limit)
+  if "headers" in wanted: r["headers"] = state.headersJson(fe, limit, overview = parts == nil)
   if "shotLog" in wanted:
     let view = state.settings.shotLog
     var options = newJArray()
@@ -1339,6 +1343,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
   if "shotLog" in wanted: r["shotLog"]["table"] = state.shotTablePart(table.page)
+  if parts != nil and "headersOptions" in wanted:
+    r["headersOptions"] = optionsJson(state.headersDocs)
   if parts != nil and "qualityOptions" in wanted:
     r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
@@ -1408,8 +1414,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
-  ## `qualityOptions` and `missingOptions` give the corresponding report controls when
-  ## named, independently of the frontend.
+  ## `qualityOptions`, `missingOptions` and `headersOptions` give the corresponding window's
+  ## controls when named, independently of the frontend.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

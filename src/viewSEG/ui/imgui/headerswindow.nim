@@ -39,7 +39,7 @@ import std/[math, monotimes, strutils, tables, times]
 import imguin/cimgui
 from explainmenu import TipWidth, setWrappedTooltip
 from parseSEG import SeismicKind, skSegy, skSegd, skSeg2, skUnknown
-import ../../core/state
+import ../../core/[headersdocs, state]
 import ../../view/[byteview, headerviews, theme]
 import chrome, focus, fonts, headerstable, menus, style
 from windows import awHeaders, beginClosable
@@ -156,7 +156,7 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
   ## recognised, why it is wanted), then a line per fact, headings between.
   let (s, gather) = st.shownSession
   if s < 0:
-    igTextDisabled("No file is shown.")
+    igTextDisabled(NoFileShown.cstring)
     return
   let ses = st.sessions[s]
   if ses.facts.summary.standard == skUnknown:
@@ -168,21 +168,21 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
     igPopStyleColor(1)
     marks.mark("headers.summary unknown")
   igBeginDisabled(ses.gathered)
-  if igButton("Reopen with options...##summary", ImVec2_c(x: 0, y: 0)): output.reopen = true
+  if igButton((hoReopen.headersLabel & "##summary").cstring, ImVec2_c(x: 0,
+      y: 0)): output.reopen = true
   igEndDisabled()
   marks.mark("headers.summary reopen")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-    setWrappedTooltip(ReopenTip.cstring)
+    setWrappedTooltip(hoReopen.headersTip.cstring)
   if ses.isSignature:
     igSameLine(0, -1)
     let other = if ses.signature.kind == sgDat: ".vib" else: ".dat"
-    if igButton(("Open the " & other & " of this sweep##summarypair").cstring,
+    if igButton((pairLabel(other) & "##summarypair").cstring,
         ImVec2_c(x: 0, y: 0)):
       output.openPair = true
     marks.mark("headers.summary pair")
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-      setWrappedTooltip((st.pairText(ses.path) & "\nShown in the same window; the other " &
-        "file's own button leads back.").cstring)
+      setWrappedTooltip((st.pairText(ses.path) & PairTipTail).cstring)
   # Made again when the file, its gather, its keys or the joins change, and
   # twice a second (the record's counts, a relation file loaded): not every
   # frame.
@@ -301,18 +301,18 @@ proc findCell(ui: var HeadersUi; id: string; marks: var Marks) =
   let typed = ui.fieldFind[0] != '\0'
   let clear = if typed: igGetFrameHeight() + igGetStyle().ItemSpacing.x else: 0
   igSetNextItemWidth(max(igGetContentRegionAvail().x - clear, igGetFontSize() * 4))
-  discard igInputTextWithHint(("##find" & id).cstring, "Find a field or a value",
+  discard igInputTextWithHint(("##find" & id).cstring, hoFind.headersLabel.cstring,
     cast[cstring](addr ui.fieldFind[0]), csize_t(ui.fieldFind.len), 0, nil, nil)
   marks.mark(id & " find")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-    setWrappedTooltip(("Show only the fields whose description, name or value holds " &
-      "this text").cstring)
+    setWrappedTooltip(hoFind.headersTip.cstring)
   if typed:
     igSameLine(0, -1)
-    if igButton(("x##clear" & id).cstring, ImVec2_c(x: igGetFrameHeight(), y: 0)):
+    if igButton((hoFindClear.headersLabel & "##clear" & id).cstring, ImVec2_c(x: igGetFrameHeight(), y: 0)):
       zeroMem(addr ui.fieldFind[0], ui.fieldFind.len)
     marks.mark(id & " find clear")
-    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint): setWrappedTooltip("Every field again")
+    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint): setWrappedTooltip(
+        hoFindClear.headersTip.cstring)
 
 proc shortened(text: string; width: float32): string =
   ## `text` as it is, or cut with "..." to take at most `width` pixels.
@@ -765,24 +765,24 @@ proc drawSetsPage(ui: var HeadersUi; t: Theme; marks: var Marks) =
   ## side by side: buttons to the pages before and after, and which are shown.
   let page = pageOf(ui.sets, ui.setsPage)
   igBeginDisabled(page.a == 0)
-  if igSmallButton("Previous##setspage"): dec ui.setsPage
+  if igSmallButton((hoSetsPrevious.headersLabel & "##setspage").cstring): dec ui.setsPage
   igEndDisabled()
   marks.mark("headers.sets previous")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted("The channel sets before these", nil)
+    igTextUnformatted(hoSetsPrevious.headersTip.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
   igBeginDisabled(page.b + 1 >= ui.sets)
-  if igSmallButton("Next##setspage"): inc ui.setsPage
+  if igSmallButton((hoSetsNext.headersLabel & "##setspage").cstring): inc ui.setsPage
   igEndDisabled()
   marks.mark("headers.sets next")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted("The channel sets after these", nil)
+    igTextUnformatted(hoSetsNext.headersTip.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
@@ -795,7 +795,7 @@ proc drawFileHeaders(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme;
   ## record shown, for SEG-D).
   let (s, gather) = st.shownSession
   if s < 0:
-    igTextDisabled("No file is shown.")
+    igTextDisabled(NoFileShown.cstring)
     return
   let ses = st.sessions[s] # a ref: the tables' makers keep it
   template facts: untyped = ses.facts
@@ -1027,9 +1027,8 @@ proc drawTraceData(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerIn
   ## and a column per trace; the row at the plot's cursor time marked.
   template answer: untyped = st.inspection.answer
   let view = st.settings.headers
-  if st.toggle("As displayed", "The samples after the edits (kills, polarity reversals), " &
-      "the polarity of the plot and its gain's processing, as the status bar's amplitude " &
-      "reads them; off, as the file holds them.", view.asDisplayed, marks, "headers.displayed"):
+  if st.toggle(hoAsDisplayed.headersLabel, hoAsDisplayed.headersTip, view.asDisplayed, marks,
+      "headers.displayed"):
     var s = st.settings
     s.headers.asDisplayed = not view.asDisplayed
     output.commands.add Command(kind: ckSettings, settings: s)
@@ -1141,9 +1140,8 @@ proc drawTrace(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerInPlot
   ## The Trace tab: the traces chosen (the selection, or the one under the
   ## pointer), with Header and Data.
   let view = st.settings.headers
-  if st.toggle("Follow the pointer", "With no trace selected, show the trace under the " &
-      "pointer in the plot (or the traces of the receiver under it on the map). Off: only " &
-      "the traces selected.", view.followPointer, marks, "headers.follow"):
+  if st.toggle(hoFollow.headersLabel, hoFollow.headersTip, view.followPointer, marks,
+      "headers.follow"):
     var s = st.settings
     s.headers.followPointer = not view.followPointer
     output.commands.add Command(kind: ckSettings, settings: s)

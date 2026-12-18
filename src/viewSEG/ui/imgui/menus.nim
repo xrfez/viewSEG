@@ -33,9 +33,10 @@ from ../../core/app/relaunch import CloseProjectHelp
 from ../../core/seismicdocs import NeedsRelationFile, SeismicOption, seismicWords, soBreak,
   soTemplate
 from ../../core/filesdocs import FollowHelp, FollowWords
+from ../../core/headersdocs import ReopenTip
 from ../../view/cutwords import CutMenuTip
 from ../../view/ruleslist import RuleListTip
-export FollowHelp, FollowWords
+export FollowHelp, FollowWords, ReopenTip
 import clearjobcounts, clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
@@ -243,12 +244,6 @@ const
     awMessages: IconLog, awSpectrum: IconPulse, awAux: IconPlot, awMissing: IconTable,
     awQuality: IconTable, awVibFolder: IconTable, awOutput: IconLog,
     awShotLog: IconTable, awRules: IconTable]
-
-const
-  ReopenTip* = "Open the file the plot window shows again, with other options: its " &
-    "standard when it is read as the wrong one, every trace header checked, " &
-    "two's-complement mantissas, mapped or not. Its kills and polarity reversals stay"
-    ## File > Reopen with options... and the Headers Summary button
 
 func menuIcon*(a: MenuAction): string =
   ## The glyph `a` is drawn with, in its menu and wherever that action is.

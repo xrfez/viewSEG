@@ -184,6 +184,8 @@
 ## With the busy wait of the records thread left at its 30 s, the failed moves write
 ## ("the write did not fail") can outlast the 60 s every wait is given on a loaded machine.
 
+## Headers: with the `headersOptions` read given in the overview too, "the named read appeared in the
+## overview" failed.
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils, tables, times]
 import parseSEG
@@ -997,6 +999,44 @@ proc main*() =
     doAssert overview["missing"]["options"].len == 9, "the overview lost the original report rows"
     doAssert "missingOptions" in toolList(), "the Missing traces read is missing from the tool list"
     doAssert st.stateReport(fe, """{"parts":["missing"]}""").body["missing"]["options"] == rows
+
+  block headersOptionsNamed:
+    let st = initAppState()
+    let fe = Frontend()
+    let envelope = parseJson(st.stateReport(fe, """{"parts":["headersOptions"]}"""))
+    doAssert not envelope{"isError"}.getBool, "the named Headers read was refused"
+    let reply = parseJson(envelope["content"][0]["text"].getStr)
+    doAssert reply.hasKey("headersOptions"), "the named Headers read was refused"
+    let rows = reply["headersOptions"]["options"]
+    let ids = ["tab", "summary.reopen", "summary.pair", "find", "find.clear", "sets.previous",
+      "sets.next", "follow-pointer", "trace-tab", "as-displayed", "columns", "table-scope",
+      "table-scope.record", "table-scope.file", "table-fields", "table-fields.filter",
+      "table-fields.defaults", "table.graph", "table.find.field", "table.find.value",
+      "table.find.clear"]
+    doAssert rows.len == ids.len, "the Headers read should cover all controls"
+    var byId: Table[string, JsonNode]
+    for i, id in ids:
+      let row = rows[i]
+      doAssert row["id"].getStr == "headers." & id, $row
+      doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+      doAssert row.hasKey("change") != row.hasKey("refused"), $row
+      byId[id] = row
+    for id in ["find", "find.clear", "sets.previous", "sets.next", "table-fields.filter",
+        "table.graph", "table.find.field", "table.find.value", "table.find.clear"]:
+      doAssert byId[id]["value"].getStr == "" and "user's choice" in byId[id]["refused"].getStr,
+        "a window-only control is the user's: " & id
+    doAssert byId["summary.reopen"]["whyNot"].getStr == "No file is shown."
+    doAssert byId["summary.pair"]["whyNot"].getStr == "No file is shown."
+    doAssert byId["table-scope.record"]["whyNot"].getStr == "No file is shown."
+    doAssert byId["follow-pointer"]["value"].getStr == "on" and
+      byId["follow-pointer"]["available"].getBool
+    doAssert "headers options" in byId["table-scope"]["change"].getStr
+    doAssert "reopen" in byId["summary.reopen"]["change"].getStr
+    let overview = st.stateReport(fe, "{}").body
+    doAssert not overview.hasKey("headersOptions"), "the named read appeared in the overview"
+    doAssert overview["headers"]["options"].len == 7, "the overview lost the original rows"
+    doAssert "headersOptions" in toolList(), "the Headers read is missing from the tool list"
+    doAssert st.stateReport(fe, """{"parts":["headers"]}""").body["headers"]["options"] == rows
 
   block seismicOptionsNamed:
     var st = initAppState()

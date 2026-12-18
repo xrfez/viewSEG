@@ -35,6 +35,8 @@
 ## selectable file row" failed. With template half-widths printed by `$`, "the half-width
 ## reads with the box's one decimal" failed ("12.25").
 ##
+## Headers rows: with `whyNot` giving no reason for a row that needs a file, "no file shown" failed.
+##
 ## Reopen rows with no `change` or `refused` ("neither: ...") failed before they were filled.
 ##
 ## Spectrum, broken one at a time: with the window's dB radio given a literal label,
@@ -66,9 +68,10 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-  plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state,
-  traceorder,
+import viewSEG/core/[filesdocs, foldjobs, headersdocs, mapdocs, mapkinds, optiondocs,
+  reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
+  spectrumdocs, state,
+  traceorder, tracetable,
   underlaystate, underlays, vibdocs, vibqcdocs, windowbook]
 from viewSEG/core/vibjudge import ProjectReferencePrefix
 from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
@@ -103,6 +106,32 @@ proc main*() =
     for row in st.missingDocs:
       doAssert row.id.startsWith("missing.") and row.id != "missing.side", $row
 
+
+  block headersWindowOptions:
+    var st = initAppState()
+    let rows = st.headersDocs
+    doAssert rows.len == ord(high(HeadersOption)) + 1 and st.headersDocs(overview = true).len == 7
+    var seen: HashSet[string]
+    for o in HeadersOption:
+      let row = rows[ord(o)]
+      doAssert row.id == "headers." & $o and row.id notin seen, $row
+      seen.incl row.id
+      doAssert row.label == o.headersLabel and row.explain.len > 0, $row
+      doAssert (row.change.len > 0) != (row.refused.len > 0), "change or refused: " & $row
+      if row.refused.len > 0:
+        doAssert row.value == "" and "user's choice" in row.refused, $row
+      if o notin {hoTab, hoFollow, hoTraceTab, hoAsDisplayed, hoColumns, hoScope}:
+        doAssert not row.available and row.whyNot == NoFileShown, "no file shown: " & $row
+      else:
+        doAssert row.available and row.whyNot == "", $row
+    var s = st.settings
+    s.headers.followPointer = false
+    s.headers.tableScope = tsFile
+    st.apply Command(kind: ckSettings, settings: s)
+    for row in st.headersDocs:
+      if row.id == "headers.follow-pointer": doAssert row.value == "off", $row
+      if row.id == "headers.table-scope.file": doAssert row.value == "on", $row
+      if row.id == "headers.table-scope.record": doAssert row.value == "off", $row
 
   block shotColumnsOptionWords:
     var st = initAppState()
