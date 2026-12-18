@@ -256,9 +256,12 @@ Shutdown also releases project locks held by unread open replies.
 `core/state` supplies the join cleanup (`dropOldJoins`) for the leave and the open. On a
 completed open, `takeOpened` captures correlation marks before leaving the old project. It binds
 the new records store before requesting survey restore, starts the data-folder listing, checks
-which open files need their correlation marks refreshed, and loads underlays last. The flow
-also reads the vendor header maps (`reloadVendorMaps`), takes a data folder added, removed or
-moved (`projectFolder`), and holds the relaunch switch and the reply to a checked Open
+which open files need their correlation marks refreshed, and loads underlays last. `takeProject`
+handles inspection replies separately from open replies and passes survey restore replies to the
+survey flow. `endProjectWork` settles project jobs that ended without clearing their request and
+keeps a deferred open pending. The flow also reads the vendor header maps (`reloadVendorMaps`),
+takes a data folder added, removed or moved (`projectFolder`), and holds the relaunch switch
+and the reply to a checked Open
 (`relaunchOnProjectChange`, `replyBeforeOpen`, `finishOpenReply`, `cancelOpenCheck`).
 While no project is open and one is being opened, `apply` waits for every command.
 A window command waits and runs once that

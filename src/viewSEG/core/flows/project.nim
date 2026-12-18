@@ -38,8 +38,8 @@ from files import askCorrelateAgain, planReferenceOf, RefPlan, startListing, sur
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
 from plots import resample
 from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory, writeLists
-from survey as flowSurvey import adoptMapFile, askHeldSurvey, lookAgain, projectChanged,
-  resetDerived
+from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,
+  projectChanged, resetDerived, sayOriginals, takeRestored
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -762,3 +762,94 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
     if oi >= 0 and marksKey(state.planReferenceOf(oi).marked) != was:
       state.askCorrelateAgain(path)
   state.loadProjectUnderlays()
+
+proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
+  ## Takes a project job's reply. Survey restore goes to the survey flow.
+  ## `dropOldJoins` supplies the join cleanup for opening or restoring.
+  case m.news.kind
+  of pnInspected:
+    if m.job == state.project.job:
+      state.project.job = NoJob
+      if m.news.openProblem.len > 0:
+        state.openFailed(m.news.openProblem, false, refused = true)
+      else:
+        state.openRefusal = ""
+        state.relaunch.inspected(m.job, m.news.dir, state.project.jobBy, state.log)
+  of pnOpened:
+    if m.news.startup.isSome and m.job == state.project.job:
+      if m.news.failure.len > 0:
+        state.openFailed(m.news.failure, false, refused = true)
+        state.project.job = NoJob
+        state.projectGap.abandonOpen()
+        return
+      let start = m.news.startup.get
+      if not start.useOrigin: state.project.jobBy = coWindow
+      if start.refusal.len > 0: state.openFailed(start.refusal, false)
+      state.projectGap.browseFirst(start.files, start.quiet)
+      if m.news.dir.len == 0:
+        state.project.job = NoJob
+        state.projectGap.answered()
+        return
+    state.takeOpened(move m, dropOldJoins)
+  of pnSurvey: state.takeRestored(move m, dropOldJoins)
+  of pnLooked:
+    template p: untyped = state.project
+    if m.job == p.lookJob and m.news.dir == p.dir:
+      p.lookJob = NoJob
+      p.folders = move m.news.folders
+      inc p.revision
+  of pnOriginals:
+    template p: untyped = state.project
+    if m.job == p.originalsJob and m.news.dir == p.dir:
+      p.originalsJob = NoJob
+      p.originals = move m.news.originals
+      # An original whose time moved but whose hash still matches: the new
+      # time is recorded, so that no later open reads it whole again.
+      for i, o in p.originals:
+        if i < p.doc.survey.len:
+          if o.confirmed and p.doc.survey[i].modified != o.modified:
+            p.doc.survey[i].modified = o.modified
+            state.projectChanged()
+          elif o.readChanged and p.doc.survey[i].changedModified != o.modified:
+            # found changed by reading it whole: not read again until it moves
+            p.doc.survey[i].changedModified = o.modified
+            state.projectChanged()
+      inc p.revision
+      state.sayOriginals()
+
+proc endProjectWork*(state: var AppState; job: JobInfo): bool =
+  ## Handles an ended project job whose reply did not clear it, and returns true
+  ## if the job belongs to the project. Keeps a deferred open pending. An open
+  ## that ended without a reply is answered as one refused.
+  template p: untyped = state.project
+  result = true
+  if job.id == p.job:
+    if state.survey.surveyLeave.hasOpen: return
+    p.job = NoJob
+    discard state.relaunch.tookMade(job.id)
+    state.projectGap.answered()
+    let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
+    state.openFailed(state.projectGap.failureWords(p.jobDir, reason),
+      not state.projectGap.isDefault(p.jobDir))
+  elif job.id == p.surveyJob:
+    p.surveyJob = NoJob
+    if job.state in {jsFailed, jsCancelled}:
+      if p.survey == srKeeping and p.doc.hasImport:
+        p.doc.importing.setLen 0
+        state.projectChanged()
+      p.survey = if not p.geometry.isNil: srLoaded
+                 elif job.state == jsFailed: srFailed
+                 else: srNone
+      p.surveyNote = job.error
+      inc p.revision
+      if job.state == jsFailed:
+        state.log.add(sevError, "project", "The project's survey: " & job.error & ".")
+      else: state.log.add(sevInfo, "project", job.spec.title & " was cancelled.")
+      state.drainProjectMoves()
+  elif job.id == p.lookJob: p.lookJob = NoJob
+  elif job.id == p.originalsJob:
+    p.originalsJob = NoJob
+    if job.state == jsFailed:
+      state.log.add(sevWarning, "project", "The survey's original files could not be looked " &
+        "at: " & job.error & ".")
+  else: result = false
