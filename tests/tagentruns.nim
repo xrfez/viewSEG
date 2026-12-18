@@ -30,9 +30,11 @@
 ## A Vibrator QC run's files are compared once every save is written (`filesOf`): the set-up's
 ## settings are saved `SaveDelay` after they change, so a run slowed past it saw
 ## config/settings.nif appear. Without the flush before the run, "running wrote a file"
-## (config/settings.nif), every time.
+## (config/settings.nif), every time. A layout save queued before the second snapshot
+## (`ckLayout`) is in it only because that snapshot flushes: with `tree` instead of
+## `filesOf` there, "a pending layout save escaped the final flush".
 
-import std/[json, options, os, sequtils, strutils]
+import std/[algorithm, json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
   state, vibfolderconf, vibfolderjobs]
@@ -97,7 +99,7 @@ proc filesOf(st: var AppState; dir: string): seq[string] =
   ## `tree(dir)` once every save `st` has due or waiting is written (`flushFiles`): a change
   ## is saved `SaveDelay` after it, which a slow run would otherwise see land.
   st.flushFiles()
-  tree(dir)
+  result = tree(dir)
 
 proc writeTraceAt(w: var SeismicWriter; record, channel: int; line, point: float64;
     samples: openArray[float32]; srcPoint = 1.0) =
@@ -331,8 +333,18 @@ proc main*() =
         let row = run["rows"][i]
         doAssert row[0] == %r.path.extractFilename and row[2] == %r.vibrator, $row
         doAssert row[columns.find("sentence")] == %r.sentence, $row
+      # a layout save still waiting is not on disk until this flush writes it
+      let layoutPath = fx.dir / "job" / "layout.nif"
+      if fileExists(layoutPath): removeFile(layoutPath)
+      st.apply Command(kind: ckLayout, arrangement: "[Window][Probe]\n")
       let after = st.filesOf(fx.dir)
-      doAssert after == before, "running wrote a file: " & $after
+      doAssert "job/layout.nif" in after,
+        "a pending layout save escaped the final flush: " & $after
+      var wrote = after.filterIt(it != "job/layout.nif")
+      var had = before.filterIt(it != "job/layout.nif")
+      wrote.sort()
+      had.sort()
+      doAssert wrote == had, "running wrote a file: " & $after
       # a folder with no signature file: listed, then failed with the reason
       let empty = fx.dir / "empty"
       createDir(empty)
