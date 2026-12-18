@@ -719,7 +719,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
       igBeginDisabled(not input.canClose)
       item(maClose, result)
       igEndDisabled()
-      tip("Close the file the plot window shows")
+      tip("Close the file the plot window shows. It is free to replace once Messages says Closed.")
       igBeginDisabled(not (input.canClose and input.canReopen))
       item(maReopen, result)
       igEndDisabled()

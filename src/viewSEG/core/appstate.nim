@@ -53,6 +53,9 @@ type
     surveyOpen: ref SurveyOpen ## shared by the probes of one Open request
     follow: bool               ## an open "Follow the latest" made: shown only when the file is whole
     quiet: bool                ## a close of a file the plot stepped away from: not logged
+    released: bool
+      ## a close whose job ended: the file is with the closer thread, and "Closed" is
+      ## said when that thread has let it go (`mkClosed`)
     by: CommandOrigin
       ## an open: who asked for it (the user's goes to the recent files kept)
     reopened: bool

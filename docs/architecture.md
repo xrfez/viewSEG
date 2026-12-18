@@ -1089,7 +1089,8 @@ after the walk still closes the file on the job's thread and posts nothing. A cl
 takes the file out of every view at once, cancels the jobs that use it, and queues a
 close job that needs the file exclusively; when that job ends (after every job that read
 the file, and every hold on it), the UI thread hands the file to the closer's thread
-(`core/closer`, Network drives below). The close job cannot be
+(`core/closer`, Network drives below), which posts `mkClosed` once it has let the file go:
+only then does Messages say "Closed" and the file stop counting as closing. The close job cannot be
 cancelled or removed: until it has run, a job may still be reading the file. Paths are
 made absolute and normalized when a file is opened, so every job names a file the same
 way and one file is never opened twice.

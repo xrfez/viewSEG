@@ -63,6 +63,8 @@ type
     mkMemoryList ## every file the records database remembers, for the File memory window
     mkMemoryLooked
       ## whether the files remembered in one folder are where they were seen
+    mkClosed
+      ## a file the closer thread has let go of (`core/closer`)
     mkSaved
       ## whether the disk thread wrote a document the program keeps (the settings, the window
       ## layout, the project's file), and which revision of it
@@ -384,6 +386,8 @@ type
       lookedFolder*: string ## the folder looked in
       looked*: seq[tuple[doc: string; gone, unreached: bool]]
         ## each document of a file last seen there, and where it stands
+    of mkClosed:
+      closedPath*: string ## the file
     of mkSaved:
       outcomeDoc*: SavedDoc ## the document
       outcomeRev*: int ## the revision the save was handed with

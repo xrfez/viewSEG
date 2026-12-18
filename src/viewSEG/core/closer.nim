@@ -11,6 +11,8 @@
 ##   after its close job (which waits for every job and every reader's hold
 ##   on it), or one it never handed to a reader (an open no longer wanted, a
 ##   prepared file not stepped to).
+## - **Told.** A file handed over with `report` is announced (`mkClosed`) once it is closed,
+##   which is when `AppState` says "Closed" and the file is free to replace.
 ## - **ORC.** The UI thread empties its list of cycle roots before it hands
 ##   a file over (`core/threads`, "Handing objects to another thread"), and
 ##   the thread empties its own after each file.
@@ -19,16 +21,24 @@
 ##   memory and the files it has not closed yet.
 
 import std/[locks, monotimes, os, times]
-import session, threads
+import inbox, jobs, session, threads
 
 const CloserStopWait* = initDuration(milliseconds = 500)
   ## how long `stop` waits by default
 
 type
+  Handed = object
+    ## A file handed over, and whether the state waits to hear it let go.
+    session: Session
+    path: string
+    report: bool
+
   CloserObj = object
     lock: Lock
     changed: Cond
-    files: seq[Session] ## to close, oldest first
+    files: seq[Handed] ## to close, oldest first
+    poster: Poster     ## where a released file is reported (`mkClosed`)
+    held: bool         ## the thread takes no file (`hold`)
     quit, ended, abandoned: bool
     started: bool
     thread: Thread[ptr CloserObj]
@@ -47,11 +57,11 @@ func isNil*(x: Closer): bool {.inline.} =
   ## Whether `x` is none.
   x.p == nil
 
-proc take(p: ptr CloserObj): Session =
-  ## The oldest file handed over, waiting for one; nil once `stop` asked
-  ## and none is left.
+proc take(p: ptr CloserObj): Handed =
+  ## The oldest file handed over, waiting for one while none is or the thread is
+  ## held; none (a nil session) once `stop` asked and none is left.
   withLock p.lock:
-    while p.files.len == 0 and not p.quit:
+    while (p.files.len == 0 or p.held) and not p.quit:
       wait(p.changed, p.lock)
     if p.files.len > 0:
       result = move p.files[0]
@@ -63,31 +73,42 @@ proc run(p: ptr CloserObj) {.thread.} =
     # Taken by a call, not in place under the lock: Nim 2.4 compiles a
     # `s = nil` after `s` was moved into inside `withLock`'s try as a plain
     # store, which left every file open and mapped to the end of the run.
-    var s = p.take()
-    if s.isNil: break
-    s = nil # unmapped and closed here
+    var h = p.take()
+    if h.session.isNil: break
+    h.session = nil # unmapped and closed here
     clearCycleRoots()
+    if h.report: p.poster.post Msg(job: NoJob, kind: mkClosed, closedPath: h.path)
   withLock p.lock:
     p.ended = true
 
-proc newCloser*(): Closer =
-  ## Starts the thread.
+proc newCloser*(poster: sink Poster): Closer =
+  ## Starts the thread; it reports the files it released through `poster`.
   let p = cast[ptr CloserObj](allocShared0(sizeof(CloserObj)))
   initLock p.lock
+  p.poster = poster
   initCond p.changed
   result = Closer(p: p)
   createThread(p.thread, run, p)
   p.started = true
 
-proc drop*(x: Closer; s: sink Session) =
+proc drop*(x: Closer; s: sink Session; report = false) =
   ## Hands `s`, which nothing reads any more, to the thread, which closes
-  ## its file. UI thread.
+  ## its file. With `report`, the thread posts `mkClosed` with the file's path
+  ## once the file is closed. UI thread.
   if s.isNil: return
   if x.p == nil:
     return # (`s` is released here)
   clearCycleRoots() # nothing of `s` stays listed on this thread
   withLock x.p.lock:
-    x.p.files.add s
+    x.p.files.add Handed(session: s, path: s.path, report: report)
+    signal(x.p.changed)
+
+proc hold*(x: Closer; on: bool) =
+  ## Makes the thread take no file while `on`, so a test sees the state between a
+  ## hand-over and the close. `stop` ends a hold.
+  if x.p == nil: return
+  withLock x.p.lock:
+    x.p.held = on
     signal(x.p.changed)
 
 proc stop*(x: Closer; deadline = getMonoTime() + CloserStopWait): bool {.discardable.} =
@@ -98,6 +119,7 @@ proc stop*(x: Closer; deadline = getMonoTime() + CloserStopWait): bool {.discard
   if x.p.abandoned: return false
   withLock x.p.lock:
     x.p.quit = true
+    x.p.held = false
     signal(x.p.changed)
   var ended = false
   while true:

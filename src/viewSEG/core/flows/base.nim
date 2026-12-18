@@ -73,12 +73,13 @@ proc diskIo*(state: var AppState): lent DiskIo =
   if state.disk.isNil: state.disk = newDiskIo(state.inbox.poster)
   state.disk
 
-proc release*(state: var AppState; s: sink Session) =
+proc release*(state: var AppState; s: sink Session; report = false) =
   ## Lets go of `s`, which nothing reads any more: its file is closed on the
-  ## closer's thread, never on this one (a share may hold a close).
+  ## closer's thread, never on this one (a share may hold a close). With `report`,
+  ## the closer's `mkClosed` message says when it has.
   if s.isNil: return
-  if state.closer.isNil: state.closer = newCloser()
-  state.closer.drop(s)
+  if state.closer.isNil: state.closer = newCloser(state.inbox.poster)
+  state.closer.drop(s, report)
 
 const NoContent* = ContentId(0)
   ## no content: what a remembered file holds until its content is known, and what a write
@@ -692,8 +693,8 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## Takes open file `i` out of every view at once and asks the jobs that use
   ## it to cancel; a protected job refuses, and a wanted reopen with `keepLayers`
   ## keeps its job. When the close job ends, the file is released to the closer
-  ## thread, which closes it once no job reads it;
-  ## `quiet` logs nothing when it is closed. With `keepLayers`, the panels
+  ## thread, which closes it once no job reads it; `isClosing` holds until the closer has
+  ## let it go, and then the log says "Closed". `quiet` logs nothing when it is closed. With `keepLayers`, the panels
   ## that showed it keep their layers (display, order, view) for the file
   ## to be shown again, opened anew; they show nothing meanwhile.
   var s = move state.sessions[i]

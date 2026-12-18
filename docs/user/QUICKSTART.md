@@ -374,9 +374,10 @@ in the background, so the window stays responsive however slow the drive is.
   read, as on a share that stops answering, holds only the thread that made it.
 - **On Windows, close a file before another program replaces it.** While viewSEG
   shows a mapped file, Windows lets another program add to it or delete it, but not
-  overwrite it, cut it or rename another file over it: close it in viewSEG first (or
-  reopen it unmapped with **Reopen with options...**, which allows an overwrite but still
-  not a rename over it).
+  overwrite it, cut it or rename another file over it: close it in viewSEG first and
+  replace it once Messages says "Closed <file>" (the file is let go a moment after the
+  Close, and the message is the sign). Or reopen it unmapped with **Reopen with options...**,
+  which allows an overwrite but still not a rename over it.
 
 ## Step through the records of a file
 

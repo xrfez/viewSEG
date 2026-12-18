@@ -7,7 +7,7 @@
 ##   own filters and time shifts follow their trace. `take` binds the one content a lookup
 ##   confirms, with its revision and lists; contents not confirmed by the time are
 ##   `ssUnconfirmed`; none, with another content's edits at the path, `ssChanged`.
-## - A first run edits four shot files (kills, a reversal, an exclusion) and ends; one file is
+## - A first run edits three shot files (kills, a reversal, an exclusion) and ends; one file is
 ##   then rewritten, and one copied under another name and time. A second run, which opens
 ##   only a file with no edits, gathers the station: the remembered kill and reversal and
 ##   exclusion of the files never opened in it are shown on the gather's traces, each source
@@ -34,6 +34,9 @@
 ## failed; with the session stamp not compared in `showsOpen`, "a's kill shows after the
 ## rewrite"; with the changed mark not set, "the gather does not say the file changed".
 ## With an unavailable project database, the survey join timed out before the rewrite.
+## With the wait for the file's release taken out of `rewriteShot`, or the reader or the held
+## closer not waited for, "b let go while a reader holds it" / "b let go while the closer holds
+## it" failed (Linux can replace an open file, so the rewrite alone showed nothing).
 ## Rewriting a closed file before a frame took its close job's end, under wine (and on
 ## Windows), was refused for good: "cannot move the output into place: Access denied".
 
@@ -75,9 +78,10 @@ proc shotFile(path: string; record: int64; time: float64; extra = 0'f32) =
 proc rewriteShot(st: var AppState; path: string; record: int64; time: float64;
     extra: float32) =
   ## `shotFile` over a file this run had open and has closed. Its session leaves the list
-  ## at once, but the file is closed only once a frame takes the end of its close job
-  ## (`closeSession`); until then Windows refuses the move over it ("Access is denied").
-  doAssert st.settle(not st.sessions.anyIt(it.path == path) and st.jobs.active.len == 0),
+  ## at once, but the file is held until its close job has ended and the closer thread has let
+  ## it go (`closeSession`); until then Windows refuses the move over it ("Access is denied").
+  ## The wait has a deadline (`Patience`): a closer that is slow to run does not end it early.
+  doAssert st.settle(not st.sessions.anyIt(it.path == path) and not st.isClosing(path)),
     "not closed: " & path
   shotFile(path, record, time, extra)
 
@@ -252,7 +256,21 @@ proc main*() =
       # one is shown
       st.openFile(b)
       doAssert st.editsAt(b).has(teReversed, AtStation)
+      # a reader holds b across the switch to d, then the closer is held: the file is not
+      # let go (so a rewrite would wait) until the reader and the closer have both let go
+      proc freed(st: var AppState): bool =
+        discard st.drainInbox()
+        not st.isClosing(b)
+      doAssert st.jobs.hold(b)
       st.show(d)
+      doAssert not waitUntil(st.freed, initDuration(milliseconds = 300)),
+        "b let go while a reader holds it"
+      st.holdCloser(true)
+      doAssert st.jobs.release(b)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert not waitUntil(st.freed, initDuration(milliseconds = 300)),
+        "b let go while the closer holds it"
+      st.holdCloser(false)
       st.rewriteShot(b, 2, Time0 + 200, extra = 0.5)
       let g2 = st.gather(dir)
       doAssert st.lookOf(g2, "b-shot2.sgy").standing == ssChanged

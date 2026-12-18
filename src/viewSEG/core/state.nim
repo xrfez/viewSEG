@@ -1637,6 +1637,26 @@ proc noteScales(state: var AppState) =
     "component" & (if other > 0: ", " & $other & " are left as recorded" else: "") &
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
 
+proc takeClosed(state: var AppState; path: string) =
+  ## The closer thread let go of `path`: the file is free to replace, and the log says so.
+  for i, p in state.closing:
+    if p.released and p.path == path:
+      let name = path.extractFilename
+      if not p.quiet: state.log.add(sevInfo, name, "Closed " & name & ".")
+      state.closing.delete(i)
+      return
+
+proc isClosing*(state: AppState; path: string): bool =
+  ## Whether a file taken out of the views is still held, by its close job or by the closer
+  ## thread that has not yet let it go.
+  state.closing.anyIt(it.path == path)
+
+proc holdCloser*(state: var AppState; on: bool) =
+  ## Makes the closer thread take no file while `on` (for a test to see a file between
+  ## its close job and its release).
+  if state.closer.isNil: state.closer = newCloser(state.inbox.poster)
+  state.closer.hold(on)
+
 proc kindFromOpen(state: var AppState) =
   ## The shown file's facts give its row of Files its kind (`openTells`): the whole file read
   ## as the probe reads it, so it wins over the probe's answer.
@@ -1846,10 +1866,11 @@ proc onFinished(state: var AppState; job: JobInfo) =
   for i, p in state.closing:
     if p.job == job.id:
       let path = p.path
-      let name = path.extractFilename
-      if job.state == jsDone and not p.quiet: state.log.add(sevInfo, name, "Closed " & name & ".")
-      state.release(move state.closing[i].session) # nothing reads it now
-      state.closing.delete(i)
+      # the file reads as closing until the closer has let it go (`takeClosed`)
+      state.closing[i].released = true
+      state.closing[i].job = NoJob
+      if job.state != jsDone: state.closing[i].quiet = true
+      state.release(move state.closing[i].session, report = true) # nothing reads it now
       state.showHeldBack(path)
       return
   let old = state.oldScans.find(job.id)
@@ -4239,6 +4260,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkRecordsInfo: state.recordsPage.take(state.log, move m)
     of mkProjectDbs: state.projectDbs.take(state.log, move m)
     of mkDbTaken: state.takeDbTaken(move m)
+    of mkClosed: state.takeClosed(m.closedPath)
     of mkSaved: state.takeSaved(m)
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:

@@ -10,9 +10,15 @@
 ## still mapped" after its close, and every file stepped through stayed
 ## mapped and open to the end of the run.
 ##
+## An explicit Close says "Closed <file>" once the closer has let the file go, not when the
+## close is queued: with the closer held, the close job ends and nothing is said, the file reads
+## as closing and stays mapped; released, the line comes and the file is no longer mapped.
+## Seen to fail: with the line logged where the close job ends (before the hand-over), "Closed"
+## was said while the file was still mapped and held.
+##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
-import std/[os, strutils]
+import std/[os, strutils, times]
 import viewSEG/core/state
 import utils/[fixtures, waiting]
 
@@ -60,6 +66,34 @@ proc main*() =
       discard st.shutdown()
       doAssert not mapped(dir / ("step" & $(Files - 1) & ".sgy")), "the quit closes the last file"
       echo "tcloser: ", Files, " files stepped through, one open at a time"
+
+    block closedLine:
+      withFixtures fx:
+        let path = fx.dir / "closed.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        var s = st.settings
+        s.files.prepareNext = false
+        st.apply Command(kind: ckSettings, settings: s)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and mapped(path))
+        proc said(st: AppState): bool =
+          for e in st.log:
+            if e.text == "Closed closed.sgy.": return true
+        proc drained(st: var AppState): bool =
+          discard st.drainInbox()
+          st.said
+        st.holdCloser(true)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+        # the close job has ended; the closer holds the file
+        doAssert not waitUntil(st.drained, initDuration(milliseconds = 300))
+        doAssert not st.said, "Closed was said before the closer let the file go"
+        doAssert st.isClosing(path) and mapped(path)
+        st.holdCloser(false)
+        doAssert st.settle(st.said), "Closed was never said"
+        doAssert not mapped(path) and not st.isClosing(path), "Closed was said with the file held"
+        discard st.shutdown()
 
 when isMainModule:
   main()
