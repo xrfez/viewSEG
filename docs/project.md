@@ -208,9 +208,11 @@ supply no additional stations.
 A header-only receiver file keeps its own provenance. Unless you choose **Overwrite the
 whole survey**, an import never removes a source. Stations omitted by a later file or
 by Update stay in the survey.
-An X file replaces the X template as
-a whole. Its generated O follows it, and the import may supply an explicit O file
-alongside it.
+Choose one X relation file per import. With the usual SPS reading choices, Import
+counts names ending in `.x`, `.x01`, `.xps` or `.rel` as X files even when the preview
+says **unknown**. To select an `.x01` file in **Add files**, choose **All files**.
+An X file replaces the X template as a whole. Its generated O follows it, and the
+import may supply an explicit O file alongside it.
 
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens. A CSV table disables it.
@@ -266,7 +268,7 @@ units lookup identifies the kind from the first 4 KiB, just as Import does. A fu
 ending within that prefix count. If the prefix contains only header cards, the
 reader uses the filename to tell the SPS record kind. An H00 declaration naming SPS
 is enough to identify SPS. Without it the reader needs at least three headers and
-an SPS filename ending, such as `.r` for receivers.
+an SPS filename ending, such as `.r` for receivers or `.x01` for relations.
 If the kind is **unknown**, Import cannot identify the file as SPS or SEG P1 even if
 the longer preview shows data below the headers.
 A SEG P1 file shows its lines as they are, with no bands and no marks.

@@ -19,7 +19,7 @@
 ## (SPS headers are often longer than 4 KiB), by an `H00` record that names
 ## SPS, or by three header records and a name ending as SPS files do. Which
 ## records it holds comes from its data records, else from that ending
-## (`.s`, `.sps`, `.r`, `.rps`, `.x`, `.xps`, `.ops` ...). A SEG P1 file is
+## (`.s`, `.sps`, `.r`, `.rps`, `.x`, `.x01`, `.xps`, `.ops` ...). A SEG P1 file is
 ## known by its data records: a blank first column, `N` or `S` in column 35
 ## and `E` or `W` in column 45. Fixed 80-byte cards without line ends are
 ## read as such; EBCDIC survey files are not recognised.
@@ -109,10 +109,11 @@ func digitsOrBlank(field: string): bool =
 const
   SourceEndings = [".s", ".sps", ".src", ".sou", ".shot", ".shp"]
   ReceiverEndings = [".r", ".rps", ".rcv", ".rec"]
-  RelationEndings = [".x", ".xps", ".rel", ".ops"]
+  RelationEndings = [".x", ".x01", ".xps", ".rel", ".ops"]
 
 func spsByName*(name: string): FileKind =
-  ## The kind of SPS file a name says it is; `fkSps` when it says none.
+  ## Infer the SPS kind from the filename, returning `fkSps` for an unknown ending.
+  ## Relation files include `.x`, `.x01`, `.xps`, `.rel` and `.ops`.
   let ext = name.splitFile.ext.toLowerAscii
   if ext in SourceEndings: fkSpsSource
   elif ext in ReceiverEndings: fkSpsReceiver

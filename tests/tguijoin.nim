@@ -37,6 +37,9 @@
 ## S file is not on the map"; with Import disabled while no file is open (as
 ## before), "Import, no file open did not happen".
 ## Without the relation-file check, Import starts when two X files are selected.
+## Without .x01 among the relation endings, Import accepted line.x01 beside a.x
+## when the contents of line.x01 were unknown. With only headers in the first
+## 4 KiB, Add also missed the SPS X kind of line.x01.
 ## Without the overwrite checkbox, the project import offers no overwrite.
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
 ## unselected S and X stay. Without resetting on open, the notice remains on reopening.
@@ -360,12 +363,14 @@ proc importNoFile() =
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: no file open, ", steps.len, " steps"
 
-proc refuseTwoRelations() =
+proc refuseTwoRelations(second: string) =
   withFixtures fx:
     let sps = fx.surveySps()
-    let (a, b) = (fx.dir / "a.x", fx.dir / "b.x")
+    let (a, b) = (fx.dir / "a.x", fx.dir / second)
     copyFile(sps.x, a)
-    copyFile(sps.x, b)
+    if second == "line.x01": writeFile(b, "unrecognised contents\n")
+    else: copyFile(sps.x, b)
+    let refusal = "Name one relation file: a.x and " & second & " both hold relations"
     var steps: seq[Step] = @[]
     let answer = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[a, b] else: @[]
@@ -374,7 +379,7 @@ proc refuseTwoRelations() =
         "the window started an import of two X files"
       doAssert f.core.survey.layers.len == 0, "the refused import changed the map"
       for e in f.core.log:
-        if e.text == "Name one relation file: a.x and b.x both hold relations": return true
+        if e.text == refusal: return true
       result = false)
     drive(steps, @[], fx.dir, dialogs = answer)
 
@@ -720,7 +725,8 @@ proc kindAtImport(name, text, label: string; expected: FileKind; match = false) 
 proc importKinds() =
   let samples = currentSourcePath().parentDir.parentDir / "samples" / "land"
   let p1 = readFile(samples / "land.p1")
-  let long = repeat("H" & repeat(' ', 79) & "\n", 60) & p1
+  let headers = repeat("H" & repeat(' ', 79) & "\n", 60)
+  let long = headers & p1
   let last = p1.splitLines[2]
   kindAtImport("exact.dat", "H" & repeat(' ', 4094 - last.len) & "\n" & last, "unknown", fkUnknown)
   kindAtImport("long.dat", long, "unknown", fkUnknown)
@@ -728,7 +734,9 @@ proc importKinds() =
   kindAtImport("land.dat", p1, "SEG P1", fkP1, match = true)
   kindAtImport("land.s", readFile(samples / "land.s"), "SPS S", fkSpsSource)
   kindAtImport("land.r", readFile(samples / "land.r"), "SPS R", fkSpsReceiver)
-  kindAtImport("land.x", readFile(samples / "land.x"), "SPS X", fkSpsRelation)
+  let relations = readFile(samples / "land.x")
+  kindAtImport("land.x", relations, "SPS X", fkSpsRelation)
+  kindAtImport("line.x01", headers & relations, "SPS X", fkSpsRelation)
 
 proc tableAfterLookup() =
   withFixtures fx:
@@ -1021,7 +1029,8 @@ proc main*() =
   joinWindow()
   importAdded()
   importNoFile()
-  refuseTwoRelations()
+  refuseTwoRelations("b.x")
+  refuseTwoRelations("line.x01")
   importPointCodes()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
