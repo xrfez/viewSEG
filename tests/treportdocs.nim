@@ -12,7 +12,8 @@
 ## Seen to fail: with `valueOf` returning "" for the folder, "the folder follows the
 ## settings" failed; with `whyNot` ignoring `relationsLayer` for the Missing traces window,
 ## "without relation records" failed; with the layer id made from the name alone, "two
-## files of one name" failed; with Run's `change` left empty, "run names its command" failed.
+## files of one name" failed; with Run's `change` left empty, "run names its command" failed;
+## with the figures label set back to "Statistics", "figures row is labelled" failed.
 
 import std/[os, sets, strutils]
 import viewSEG/core/[optiondocs, reportdocs, state]
@@ -92,6 +93,17 @@ proc main*() =
       doAssert not d.available and d.whyNot == NoRelationsWhy, "without relation records: " & $d
     for o in [roFolder, roSubfolders, roUntold]:
       doAssert m.byId("missing." & $o).available
+
+  block runAndFiguresWords:
+    let st = initAppState()
+    let q = st.qualityDocs.byId("quality.run").change
+    let m = st.missingDocs.byId("missing.run").change
+    doAssert "quality.run" in q and "missing.run" notin q, "quality run reads quality.run: " & q
+    doAssert "missing.run" in m and "quality" notin m and "this part" notin m,
+      "missing run names its own read: " & m
+    let f = st.missingDocs.byId("missing.figures")
+    doAssert f.label == "Statistic lines",
+      "figures row is labelled by the lines it helps: " & f.label
 
   block withRelationRecordsAndAFile:
     withFixtures fx:

@@ -47,7 +47,7 @@ type
     moAddCancel = "add.cancel"              ## Cancel in the Add job counts question.
     moFileStop = "file.stop"                ## Stop the File scan.
     moFolderStop = "folder.stop"            ## Stop the Folder scan.
-    moFigures = "figures"                   ## Help for the scan's figures.
+    moFigures = "figures"                   ## Hover help of each statistic line, not a control.
     moSkipped = "skipped"                   ## Show skipped files.
     moUnmatched = "unmatched"               ## Show unmatched records.
     moNotChecked = "notchecked"             ## Show files left out of the Folder scan.
@@ -88,13 +88,10 @@ const
   NoCommand = "The window keeps this; no command is offered to an agent."
   RunGoingWhy* = "A run is going: wait for it to end, or stop it (\"cancel job\")."
     ## why Run does not start again while the window's folder run goes
-  RunCommand: array[ReportWindow, string] = [
-    "command \"" & $ckRunQuality & "\": runs the folder with the options above, the " &
-      "same job as Run; the job is in the answer. To read the result, request `quality` " &
-      "and read `quality.run`. Requires change.",
-    "command \"" & $ckRunMissing & "\": runs the folder with the options above, the " &
-      "same job as Run; the job is in the answer and the result in this part's `run`. " &
-      "Requires change."]
+  RunCommand = "command \"" & $ckRunQuality & "\": runs the folder with the options above, " &
+    "the same job as Run; the job is in the answer. To read the result, request `quality` " &
+    "and read `quality.run`. Requires change."
+    ## the Trace quality Run's command; Missing traces words its own in missingReportDoc
 
 static:
   # A field of either view without an option here: the table must say what it does.
@@ -217,7 +214,7 @@ func missingLabel*(o: MissingOption): string =
   of moAddConfirm: qoAddConfirm.qualityLabel
   of moAddCancel: qoAddCancel.qualityLabel
   of moFileStop, moFolderStop: QualityStopLabel
-  of moFigures: "Statistics"
+  of moFigures: "Statistic lines"
   of moSkipped: "Skipped"
   of moUnmatched: "Unmatched"
   of moNotChecked: "Not checked"
@@ -448,7 +445,8 @@ func reportDoc(w: ReportWindow; o: ReportOption; st: AppState): OptionDoc =
   of roFolder, roSubfolders, roUntold:
     result.change = ReportChange
   of roRun:
-    result.change = RunCommand[w]
+    if w == rwQuality:
+      result.change = RunCommand
   else:
     result.refused = NoCommand
 

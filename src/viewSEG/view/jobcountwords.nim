@@ -6,8 +6,6 @@ import ../core/records/jobcountread
 import ../core/reportdocs
 
 const
-  DatabaseTabName* = qoDatabase.qualityLabel
-  DatabaseTabTip* = qoDatabase.qualityTip
   NoJobCounts* = QualityNoJobCounts
   ReadingCounts* = "Reading the job counts..."
   NoRecordsDb* = QualityNoDatabase
