@@ -7,11 +7,17 @@
 ## Accepting a second survey request during publication changed the pending survey.
 ## Using the receiver's actual index in jobReceiverRuns hid the X call at index 1
 ## from an index-2 lookup, while the stored station count still included both calls.
+## With P1 grid positions held only in packed parts, the P1-only import left no source rows.
+## Including incomplete coordinates refused the import. Treating a blank reshoot as an index
+## lost its station. Packing an unnamed card added metadata, and skipping the payload-size
+## check consumed the cursor before refusing the block. Treating an angular P1 as a grid P1
+## lost its angular source count. Superseding an incoming draft or a file with retained points
+## refused publication. Skipping placement for grid P1 rows lost the layer's placement report.
 
-import std/[assertions, json, options, os, sequtils, sets, strutils, times]
+import std/[assertions, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey, ofile]
-import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveypoints]
+import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveyparts, surveypoints]
 from viewSEG/core/records/storethread import ask
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
@@ -467,21 +473,204 @@ proc main*() =
     discard st.shutdown()
 
   block p1Survey:
-    var st = start(root / "config-p1-survey")
-    st.openNew(root / "JobP1Survey")
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s", Land & ".r"))
-    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
-    let before = st.joinReport.serial
-    st.apply Command(kind: ckJoin, joinFile: NoSession,
-      joinFiles: @[JoinFile(path: Land & ".p1", kind: jkP1)])
-    doAssert st.settle(st.joinReport.serial > before and st.project.survey == srLoaded and
-      st.jobs.active.len == 0)
-    let db = st.recordsFile
-    doAssert cell(db, "SELECT count(*) FROM survey_file WHERE name IN ('land.p1','land.r')") == 2
-    doAssert cell(db, "SELECT count(*) FROM survey_file WHERE name='land.s'") == 0
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
-    discard st.shutdown()
+    let p1Path = root / "grid.p1"
+    let sPath = root / "grid.s"
+    let anglesPath = root / "angles.p1"
+    const p1Head = "H0100 P1/90\nH1500 Geodetic datum as plotted WGS 84\n"
+    var shot = initP1Record()
+    (shot.lineName, shot.point, shot.reshoot) = ("2001", 101.0, 'A')
+    (shot.easting, shot.northing) = (500010.0, 6000000.0)
+    (shot.latitude, shot.longitude) = (43.0, -110.0)
+    (shot.dayOfYear, shot.hour, shot.minute, shot.second) = (17, 12, 30, 59)
+    let first = encodeP1(shot)
+    shot.easting = 500019
+    let repeat = encodeP1(shot)
+    (shot.point, shot.easting) = (102.0, 500020.0)
+    shot.reshoot = ' '
+    let second = encodeP1(shot)
+    var unnamed = initP1Record()
+    (unnamed.latitude, unnamed.longitude) = (43.0, -110.0)
+    let p1Text = p1Head & @[first, repeat, second, encodeP1(unnamed)].join("\n") & "\n"
+    writeFile(p1Path, p1Text)
+    (shot.point, shot.easting, shot.northing) = (104.0, NaN, NaN)
+    writeFile(anglesPath, p1Head & encodeP1(shot) & "\n")
+    var source = initSpsPoint(pkSource)
+    (source.line, source.point, source.index) = (2001.0, 101.0, 2)
+    (source.easting, source.northing) = (500030.0, 6000000.0)
+    var extra = source
+    (extra.point, extra.easting) = (103.0, 500040.0)
+    let headers = @[SpsHeader(code: "00", description: "SPS format version num.",
+      data: "SPS 2.1;")]
+    doAssert writeSps(SpsFile(headers: headers, points: @[source, extra]), sPath).len == 0
+
+    let xPath = root / "grid.x"
+    let relation = SpsRelation(recordType: 'X', fieldRecord: 1, recordIncrement: 1,
+      instrumentCode: '1', srcLine: 2001, srcPoint: 101, srcIndex: 2, fromChannel: 1,
+      toChannel: 1, channelIncrement: 1, rcvLine: 10, fromReceiver: 20, toReceiver: 20, rcvIndex: 1)
+    doAssert writeSps(SpsFile(headers: headers, relations: @[relation]), xPath).len == 0
+    let field = root / "p1shots"
+    createDir(field)
+    var writer = openSeismicWriter(field / "shot.sgy",
+      SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
+    var key = initTraceKeys()
+    (key.record, key.channel, key.intervalUs, key.status) = (1.0, 1.0, 2000.0, tsLive)
+    writer.writeTrace(key, [1.0'f32, 2.0'f32])
+    doAssert writer.close().len == 0
+
+    let p1 = JoinFile(path: p1Path, kind: jkP1)
+    let spsFile = JoinFile(path: sPath, kind: jkSps)
+    proc waitImport(st: var AppState; before: int) =
+      doAssert st.settle(st.joinReport.serial > before and not st.importing and
+        st.jobs.active.len == 0), "P1 import did not finish"
+      doAssert st.joinReport.outcome in {joMapOnly, joJoined}, st.joinReport.words.join(" ")
+      doAssert st.project.survey == srLoaded, st.project.surveyNote
+
+    proc importFiles(st: var AppState; files: varargs[JoinFile]) =
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @files)
+      st.waitImport(before)
+
+    proc checkSource(st: AppState; point, x: int; index = 2'i16) =
+      let station = Station(line: 2001, point: float64(point), index: index)
+      let key = stationKey(station.line, station.point, station.index)
+      let survey = st.projectSurvey()
+      doAssert survey != nil and key in survey[].table.sources and
+        survey[].table.sources[key].x == float64(x), "held geometry disagrees at " & $point
+      var found = 0
+      for layer in st.survey.layers:
+        let at = layer.stationPoint(prSource, station)
+        if at >= 0:
+          inc found
+          doAssert layer.points[prSource].index.x(at) == float64(x),
+            "map source disagrees at " & $point
+          doAssert layer.placed.points == layer.points[prSource].len,
+            "held P1 source rows bypassed placement"
+      doAssert found == 1, "expected one map source at " & $point
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source WHERE line=2001 AND point=" &
+        $point & " AND idx=" & $index & " AND easting=" & $x & " AND northing=6000000") == 1,
+        "held source row disagrees at " & $point
+
+    block p1AloneAndUpdate:
+      let job = root / "JobP1Survey"
+      var st = start(root / "config-p1-survey")
+      defer: discard st.shutdown()
+      st.openNew(job)
+      st.importFiles(p1)
+      let db = st.recordsFile
+      doAssert cell(db, "SELECT count(*) FROM preplot_source") == 2,
+        "P1 alone did not hold two source rows"
+      doAssert st.project.doc.store.sources == 2, "P1 source counts included packed metadata"
+      doAssert st.said("1 with conflicting positions"), "P1 repeat was not reported"
+      doAssert cell(db, "SELECT count(*) FROM survey_file WHERE contents='S'") == 1,
+        "P1 metadata listed the same kind twice"
+      readDb(db, proc (d: Database) =
+        let id = d.prepare("SELECT id FROM survey_file WHERE name='grid.p1'")
+        doAssert id.step()
+        let info = d.surveyPartPage(id.columnInt(0)).get.part
+        doAssert info.kind == spP1GridInfo and info.records == 3,
+          "P1 metadata included an unnamed record"
+        var cursor = initBlockCursor(info.data)
+        doAssertRaises DamagedPartError:
+          discard cursor.readP1Info(100)
+        let record = cursor.readP1Info(uint32(info.records)).records[0]
+        doAssert record.easting.isNaN and record.northing.isNaN, "P1 parts duplicated grid positions"
+        doAssert (record.reshoot, record.latitude, record.longitude) == ('A', 43.0, -110.0)
+        doAssert (record.dayOfYear, record.hour, record.minute, record.second) == (17, 12, 30, 59))
+      st.checkSource(101, 500010)
+      st.checkSource(102, 500020, 0)
+
+      (shot.point, shot.easting, shot.northing, shot.reshoot) = (101.0, 500050.0, 6000000.0, 'A')
+      writeFile(p1Path, p1Head & encodeP1(shot) & "\n")
+      st.lookAtOriginals()
+      doAssert st.settle(st.project.offer)
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckUpdateSurvey)
+      st.waitImport(before)
+      doAssert st.project.doc.store.sources == 2, "Update lost the omitted P1 source"
+      st.checkSource(101, 500050)
+      st.checkSource(102, 500020, 0)
+      writeFile(p1Path, p1Text)
+
+    for p1First in [true, false]:
+      let suffix = $p1First
+      let job = root / ("JobMixedP1" & suffix)
+      var st = start(root / ("config-mixed-p1-" & suffix))
+      defer: discard st.shutdown()
+      st.openNew(job)
+      if p1First:
+        st.importFiles(p1)
+        st.importFiles(spsFile)
+      else:
+        st.importFiles(spsFile)
+        st.importFiles(p1)
+      let db = st.recordsFile
+      doAssert cell(db, "SELECT count(*) FROM preplot_source") == 3,
+        "mixing P1 and S lost a source"
+      doAssert st.project.doc.store.sources == 3, "mixed sources were miscounted"
+      st.checkSource(101, if p1First: 500030 else: 500010)
+      st.checkSource(102, 500020, 0)
+      st.checkSource(103, 500040)
+      doAssert cell(db, "SELECT count(*) FROM survey_part p JOIN survey_file f ON p.file=f.id " &
+        "WHERE f.name='grid.p1'") > 0, "mixing P1 and S lost the P1 parts"
+
+      st.importFiles(JoinFile(path: anglesPath, kind: jkP1))
+      doAssert cell(db, "SELECT count(*) FROM preplot_source") == 3,
+        "angles-only P1 changed the grid source rows"
+      doAssert cell(db, "SELECT count(*) FROM survey_part p JOIN survey_file f ON p.file=f.id " &
+        "WHERE f.name='angles.p1'") > 0, "angles-only P1 lost its parts"
+      doAssert st.project.doc.store.sources == 4, "angles-only shotpoint was not counted once"
+      let layer = st.survey.findFile(anglesPath)
+      doAssert layer >= 0 and st.survey.layers[layer].points[prSource].len == 1,
+        "angles-only P1 lost its map source"
+      st.checkSource(102, 500020, 0)
+      st.checkSource(103, 500040)
+      st.importFiles(JoinFile(path: anglesPath, kind: jkP1))
+      doAssert st.project.doc.store.sources == 4, "reimport counted the same P1 original twice"
+
+      st.importFiles(JoinFile(path: xPath, kind: jkSps))
+      st.apply Command(kind: ckBrowse, paths: @[field])
+      doAssert st.settle(not st.fileList.scanning and st.fileList.folder == field)
+      st.apply Command(kind: ckReceiverGather, gatherLine: 10, gatherPoint: 20, gatherComponent: -1)
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.anyIt(it.gathered)),
+        "the mixed survey did not give a receiver gather"
+      let gather = st.sessions.filterIt(it.gathered)[0]
+      doAssert gather.file.index.keys.len == 1 and
+        gather.file.index.keys[0].srcX == (if p1First: 500030.0 else: 500010.0),
+        "the receiver gather disagrees with the held source position"
+
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[p1], overwrite: true)
+      st.waitImport(before)
+      doAssert st.project.doc.store.sources == 2 and st.project.doc.store.relations == 0,
+        "P1 overwrite kept earlier files"
+      st.checkSource(101, 500010)
+      st.checkSource(102, 500020, 0)
+
+    block p1AgentAndImportAgain:
+      let job = root / "JobP1Again"
+      var st = start(root / "config-p1-agent")
+      st.openNew(job)
+      st.useLiveAgentLevel(alKeep)
+      var applied = false
+      let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
+        {"path": p1Path, "kind": "SEG P1"}]}), applied)
+      doAssert applied and not parseJson(reply)["isError"].getBool, reply
+      st.waitImport(0)
+      st.checkSource(101, 500010)
+      st.flushFiles()
+      discard st.shutdown()
+
+      var again = start(root / "config-p1-again")
+      defer: discard again.shutdown()
+      again.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert again.settle(again.inProject and again.recordsReady and again.jobs.active.len == 0)
+      doAssert again.surveyNotice.len > 0, "the P1 original was not offered for Import again"
+      let before = again.joinReport.serial
+      again.apply Command(kind: ckImportAgain)
+      again.waitImport(before)
+      doAssert again.project.doc.store.sources == 2, "Import again miscounted the P1 sources"
+      again.checkSource(101, 500010)
+      again.checkSource(102, 500020, 0)
 
   block mapOnly:
     let config = root / "config-map-import"

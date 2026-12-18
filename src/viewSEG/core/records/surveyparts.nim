@@ -18,6 +18,7 @@ const
   RelationMinBytes = 1 + 4 + 8 + 4 + 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 8 + 4
   P1MinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8
   AngleMinBytes = 8 + 8
+  P1InfoMinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8 + 5 * 4
 
 proc raw*[T](s: var string; x: T) {.inline.} =
   ## Appends a fixed-width field in little-endian order.
@@ -264,11 +265,13 @@ type
     head*: string                   ## The original P1 file's leading text, when supplied.
     headers*: seq[SpsHeader]        ## The SPS H records in original order.
 
-  SurveyPartKind* = enum    ## The record codec and the kind to replace.
-    spX = "x"               ## Source-domain SPS relations.
-    spO = "o"               ## Receiver-domain SPS relations.
-    spP1 = "p1"             ## SEG P1 shotpoints.
-    spP1Angles = "p1angles" ## Geographic coordinates paired with SEG P1 shotpoints.
+  SurveyPartKind* = enum          ## The record codec and the kind to replace.
+    spX = "x"                     ## Source-domain SPS relations.
+    spO = "o"                     ## Receiver-domain SPS relations.
+    spP1 = "p1"                   ## Legacy SEG P1 shotpoints with grid coordinates.
+    spP1Angles = "p1angles"       ## Geographic coordinates paired with legacy SEG P1 shotpoints.
+    spP1GridInfo = "p1grid"       ## Shotpoint details for a P1 whose grid coordinates use source rows.
+    spP1AngularInfo = "p1angular" ## Shotpoint details for a P1 that supplies only angles.
 
   SurveyPartCommit* = object      ## Packed changes made in the same transaction as the points.
     files*: seq[int64]            ## Incoming files to publish in order.
@@ -297,6 +300,47 @@ proc packP1Angles*(lf: PLogicalFile): SurveyPart =
   ## Packs the coordinates paired with the shotpoints written by `packP1`.
   result = SurveyPart(kind: spP1Angles)
   result.records = result.data.putP1Angles(lf)
+
+proc packP1Info*(records: openArray[P1Record]; anglesOnly: bool): SurveyPart =
+  ## Packs the shotpoint identities, reshoot codes, angles, depths and times in file order.
+  ## The source rows hold the grid coordinates. Supply at most `PartRecords` records.
+  result = SurveyPart(kind: if anglesOnly: spP1AngularInfo else: spP1GridInfo)
+  for r in records:
+    if r.lineName.len > 0 or not r.point.isNaN:
+      inc result.records
+      result.data.str r.lineName
+      result.data.str r.pointName
+      result.data.raw r.point
+      result.data.raw r.reshoot
+      result.data.raw r.longitude
+      result.data.raw r.latitude
+      result.data.raw r.depthOrElevation
+      for value in [r.year, r.dayOfYear, r.hour, r.minute, r.second]:
+        result.data.raw int32(value)
+
+proc readP1Info*(c: var BlockCursor; count: uint32): PLogicalFile =
+  ## Reads the P1 shotpoint details with missing grid coordinates.
+  ## Raises `DamagedPartError` for damaged data.
+  c.needRecords(count, P1InfoMinBytes)
+  result = PLogicalFile(format: pfP1, records: newSeqOfCap[P1Record](int(count)))
+  for i in 0..<int(count):
+    var r = initP1Record()
+    r.lineName = c.getStr
+    r.pointName = c.getStr
+    c.get r.point
+    c.get r.reshoot
+    c.get r.longitude
+    c.get r.latitude
+    c.get r.depthOrElevation
+    var year, day, hour, minute, second: int32
+    c.get year
+    c.get day
+    c.get hour
+    c.get minute
+    c.get second
+    (r.year, r.dayOfYear, r.hour, r.minute, r.second) =
+      (int(year), int(day), int(hour), int(minute), int(second))
+    result.records.add r
 
 proc bindFileInt[T: int64 | uint64](s: Statement; i: int; value: Option[T]) =
   if value.isSome: s.bindInt(i, cast[int64](value.get))
@@ -406,7 +450,7 @@ proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
 
 type HeldSurveyCounts* = object ## What the published survey files hold, by kind.
   receivers*, sources*: int
-    ## Stations (line, point and index), placed or not; `sources` with the SEG P1 shotpoints.
+    ## Stations (line, point and index), placed or not, including angular P1 shotpoints.
   xRecords*, oRecords*: int
     ## Relation records of the source and of the receiver domain.
 
@@ -429,8 +473,8 @@ proc heldSurveyCounts*(db: Database): HeldSurveyCounts =
     case parts.columnText(0)
     of $spX: result.xRecords = records
     of $spO: result.oRecords = records
-    of $spP1: result.sources += records
-    else: discard # the angles of the P1 shotpoints counted above
+    of $spP1, $spP1AngularInfo: result.sources += records
+    else: discard # Grid P1 stations are counted in the source rows.
 
 proc dropSurveyDraft*(db: Database; id: int64) =
   ## Discards an unpublished file and its staged records.

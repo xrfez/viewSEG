@@ -1,9 +1,11 @@
 ## Import keeps the format recognized from the records, including when the extension
 ## suggests another format. Reopen uses the held rows and parts after originals disappear.
-## Import order preserves independent kinds, with the later of SEG P1 and SPS S supplying
-## the sources. Re-importing an unread original leaves the previous held map and rows.
+## Import preserves the angular SEG P1 parts and SPS source rows in either order.
+## Re-importing an unread original leaves the previous held map and rows.
 ## Trusting the filename's format lost the sources of a SEG P1 file named renamed.s.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
+## Superseding a different original lost its angular P1 parts. Superseding other formats
+## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
 
 import std/[os, strutils]
 import parseSEG
@@ -43,7 +45,7 @@ proc importFile(st: var AppState; path: string; guess: JoinFileKind) =
 proc checkSources(st: AppState; p1: bool) =
   doAssert st.mapCount(prSource) == 6
   doAssert st.rows("SELECT count(*) FROM preplot_source") == (if p1: 0 else: 6)
-  doAssert st.rows("SELECT coalesce(sum(records),0) FROM survey_part WHERE kind='p1'") ==
+  doAssert st.rows("SELECT coalesce(sum(records),0) FROM survey_part WHERE kind='p1angular'") ==
     (if p1: 6 else: 0)
 
 proc main*() =
@@ -77,11 +79,25 @@ proc main*() =
       st.checkSources(p1)
       if p1:
         st.importFile(Land & ".s", jkSps)
-        st.checkSources(false)
+        doAssert st.rows("SELECT count(*) FROM preplot_source") == 6
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 1
         st.importFile(Land & ".p1", jkP1)
-        st.checkSources(true)
+        doAssert st.rows("SELECT count(*) FROM preplot_source") == 6
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 2
         doAssert st.mapCount(prReceiver) == 96
         doAssert st.rows("SELECT count(*) FROM preplot_receiver") == 96
+        writeFile(path, readFile(Land & ".s"))
+        st.importFile(path, jkSps)
+        doAssert st.joinReport.outcome == joMapOnly
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 2,
+          "SPS replaced P1 details at the same path"
+        writeFile(path, readFile(Land & ".r"))
+        st.importFile(path, jkSps)
+        writeFile(path, readFile(Land & ".p1"))
+        st.importFile(path, jkP1)
+        doAssert st.joinReport.outcome == joMapOnly, st.joinReport.words.join(" ")
+        doAssert st.rows("SELECT count(*) FROM preplot_receiver") == 96,
+          "P1 replaced a receiver original at the same path"
       discard st.shutdown()
     block rewrittenOriginal:
       let config = fx.dir / "config-edited"

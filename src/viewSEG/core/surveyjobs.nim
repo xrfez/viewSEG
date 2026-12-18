@@ -516,6 +516,10 @@ func p1Number(lineName: string): float64 =
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
+func p1Index(reshoot: char): int16 {.inline.} =
+  # As parseSEG's join: a reshoot code is the point index (blank: any).
+  if reshoot in {'A'..'Z'}: int16(ord(reshoot) - ord('A') + 2) else: 0'i16
+
 proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
     lines: JoinOptions): SurveyLayer =
   ## The layer of SEG P1 file `path`, read as `file`.
@@ -526,10 +530,7 @@ proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
         if r.lineName.len > 0 or not r.point.isNaN: # (else a record kept raw)
           # As parseSEG's join: a text line name mapped, or its trailing digits.
           let line = b.lineOf(r.lineName, p1Number(r.lineName))
-          # As parseSEG's join: a reshoot code is the point index (blank: any).
-          let index = if r.reshoot in {'A' .. 'Z'}: int16(ord(r.reshoot) - ord('A') + 2)
-                      else: 0'i16
-          b.addPoint(prSource, line, r.point, index, r.easting, r.northing, NaN)
+          b.addPoint(prSource, line, r.point, p1Index(r.reshoot), r.easting, r.northing, NaN)
   result = b.finish()
 
 proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
@@ -885,7 +886,8 @@ func fitWords(c: SpsChoices): string =
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
-  ## to `stage` as they are parsed and returns the original identities and points.
+  ## to `stage` as they are parsed and returns the original identities and points,
+  ## including the grid positions of P1 shotpoints in the file's coordinate system.
   ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
   ## A record that does not fit them is counted unread and not staged. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
@@ -933,12 +935,18 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       parsed.draft.format = sfP1
       parsed.draft.head = prefix.headOf
       parsed.draft.contents = "S"
+      var ordinal = 0
       for lf in p1.files:
+        for r in lf.records:
+          inc ordinal
+          if not (r.easting.isNaN or r.northing.isNaN):
+            parsed.points[spSource].add SurveyPoint(lineName: r.lineName, pointName: r.pointName,
+              line: readNumber(p1Number(r.lineName)), point: readNumber(r.point),
+              idx: int(p1Index(r.reshoot)), n: ordinal, easting: some(r.easting),
+              northing: some(r.northing))
         for start in countup(0, lf.records.high, PartRecords):
           let stop = min(start + PartRecords, lf.records.len)
-          let part = PLogicalFile(format: lf.format, records: lf.records[start ..< stop])
-          stage(part.packP1(), [])
-          stage(part.packP1Angles(), [])
+          stage(packP1Info(lf.records.toOpenArray(start, stop - 1), parsed.anglesOnly), [])
   elif kind in SpsKinds or selected:
     let domain = relationDomainOf(path)
     parsed.draft.domain = some(domain)

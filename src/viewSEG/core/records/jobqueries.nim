@@ -901,13 +901,6 @@ proc publishSurvey(db: Database; commit: SurveyCommit): SurveyCommitReport =
   for file in commit.files:
     db.finishSurveyDraft(file.id, file.draft)
     if 'O' in file.draft.contents: db.clearSurveyParts(spO)
-    if file.draft.format == sfP1:
-      db.clearSurveyParts(spP1)
-      db.clearSurveyParts(spP1Angles)
-      db.exec "DELETE FROM preplot_source"
-    elif file.points[spSource].len > 0:
-      db.clearSurveyParts(spP1)
-      db.clearSurveyParts(spP1Angles)
     for kind, points in file.points:
       if points.len > 0:
         var report = SurveyPointMerge()
@@ -917,6 +910,14 @@ proc publishSurvey(db: Database; commit: SurveyCommit): SurveyCommitReport =
         result.repeated += report.repeated
         result.conflicts += report.conflicts
         if report.example.len > 0: result.examples.add file.draft.name & " " & report.example
+    if file.draft.format == sfP1:
+      # Supersede an earlier read of this P1 original when it no longer supplies source rows.
+      let earlier = db.prepare("""
+        DELETE FROM survey_file WHERE state=1 AND kind='p1' AND path=?
+        AND id NOT IN (SELECT file FROM preplot_source)
+        """)
+      earlier.bindText(1, file.draft.path)
+      discard earlier.step()
     # A new read of the same header-only original supersedes its earlier description.
     let same = db.prepare("""
       DELETE FROM survey_file WHERE state=1 AND path=? AND id NOT IN
@@ -936,10 +937,12 @@ proc publishSurvey(db: Database; commit: SurveyCommit): SurveyCommitReport =
     mark.once()
   db.exec """
     CREATE TEMP TABLE survey_active AS
-    SELECT file,'R' AS kind,count(*) AS records FROM preplot_receiver GROUP BY file
-    UNION ALL SELECT file,'S',count(*) FROM preplot_source GROUP BY file
-    UNION ALL SELECT file,CASE survey_part.kind WHEN 'x' THEN 'X' WHEN 'o' THEN 'O' ELSE 'S' END,0
-      FROM survey_part JOIN survey_file ON id=file WHERE state=1 GROUP BY file,2
+    SELECT file,kind,sum(records) AS records FROM (
+      SELECT file,'R' AS kind,count(*) AS records FROM preplot_receiver GROUP BY file
+      UNION ALL SELECT file,'S',count(*) FROM preplot_source GROUP BY file
+      UNION ALL SELECT file,CASE survey_part.kind WHEN 'x' THEN 'X' WHEN 'o' THEN 'O' ELSE 'S' END,0
+        FROM survey_part JOIN survey_file ON id=file WHERE state=1 GROUP BY file,2
+    ) GROUP BY file,kind
     """
   db.exec "CREATE INDEX temp.survey_active_file ON survey_active(file)"
   let gone = db.prepare("""

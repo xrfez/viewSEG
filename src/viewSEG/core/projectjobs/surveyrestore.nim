@@ -160,18 +160,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
       except CoordError as e:
         refusePlacement(path, e)
         continue
-    for role in SurveyPointKind:
-      for page in access.heldPoints(role, held.id, ctx):
-        sps.points = newSeqOfCap[SpsPoint](page.len)
-        for row in page: sps.points.add pointOf(row.point, role)
-        placing.place(sps)
-        g[].addSps(sps)
-        if layers:
-          for q in sps.points:
-            let r = if role == spReceiver: prReceiver else: prSource
-            builder.addPoint(r, builder.lineOf(q.lineName, q.line), q.point,
-              pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
-      sps.points.setLen 0
+    var gridP1 = false
     var p1: PLogicalFile
     var pf = P1File(name: draft.name)
     for part in access.heldParts(held.id, ctx):
@@ -194,7 +183,11 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
           p1.records[i].longitude = angle.lon
           p1.records[i].latitude = angle.lat
         pf.files.add move p1
-    if pf.files.len > 0:
+      of spP1AngularInfo:
+        pf.files.add cursor.readP1Info(uint32(part.records))
+      of spP1GridInfo:
+        gridP1 = true
+    if gridP1 or pf.files.len > 0:
       try:
         beginPlace(pf.anglesOnly)
         placing.place(pf)
@@ -212,6 +205,18 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
               builder.addPoint(prSource, builder.lineOf(r.lineName, p1Number(r.lineName)),
                 r.point, int16(index), r.easting, r.northing, NaN)
       g[].addP1(pf)
+    for role in SurveyPointKind:
+      for page in access.heldPoints(role, held.id, ctx):
+        sps.points = newSeqOfCap[SpsPoint](page.len)
+        for row in page: sps.points.add pointOf(row.point, role)
+        placing.place(sps)
+        g[].addSps(sps)
+        if layers:
+          for q in sps.points:
+            let r = if role == spReceiver: prReceiver else: prSource
+            builder.addPoint(r, builder.lineOf(q.lineName, q.line), q.point,
+              pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
+      sps.points.setLen(0)
     names.add draft.name
     if layers:
       var layer = builder.finish()

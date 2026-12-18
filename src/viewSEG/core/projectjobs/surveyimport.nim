@@ -102,7 +102,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
               names[domain] = path
               geos[domain].addSps(SpsFile(name: name, relations: @relations), domain)
               commit.replace.incl part.kind
-            of spP1, spP1Angles: discard
+            of spP1, spP1Angles, spP1GridInfo, spP1AngularInfo: discard
             discard access.surveyAnswer(stageSurveyPartRequest(access.store, id, partNumber, part))
             inc partNumber
           var parsed = readImportFile(input, ctx, to, stage)
