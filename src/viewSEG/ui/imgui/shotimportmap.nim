@@ -56,7 +56,7 @@ proc tip(text: string) =
     igEndTooltip()
 
 proc optionTip(option: ColumnsOption; marks: var Marks; why = "") =
-  ## The control's tooltip: its words from the table the agent's read has, or `why`.
+  # Show the table's explanation or the reason the control is unavailable.
   let words = columnsWords(option)
   let text = if why.len > 0: why else: words.explain
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

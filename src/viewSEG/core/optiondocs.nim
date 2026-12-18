@@ -487,24 +487,25 @@ const
     "dateTimePattern to supply a pattern with the command."
   ColumnsGuessRefused = "Guess again fills the user's unapplied map in the Columns window."
 
-func applyChange(review, map: string): string =
-  ## Apply's command, accepting the staged import with `map`.
-  ColumnsCommand & "logAcceptMap (true), " & review & " and logMap (" & map &
-    "). Requires keep."
+func applyChange(review: string; edit = ""): string =
+  # Apply takes the whole object returned beside the rows.
+  ColumnsCommand & "logAcceptMap (true), " & review & " and logMap (shotColumnsOptions.map" &
+    edit & "). Requires keep."
 
 func valueChange(review, field: string): string =
-  ## A value row's command: the control's field is given in the whole map Apply sends.
-  applyChange(review, "the whole map to apply, with its " & field) &
-    " The value shown is from the staged map." & ColumnsDraft
+  # The displayed value describes the staged map, even while the user edits the draft.
+  applyChange(review, ", with its " & field & " changed") &
+    " Apply sends the whole map. The value shown is from the staged map." & ColumnsDraft
 
 func columnsWords*(option: ColumnsOption): OptionDoc {.inline.} =
   ## The label and explanation the Columns window uses for this control.
   ColumnsTable[option]
 
-func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
+func columnsDocs*(offer: MapOffer; writingJobCounts = false): seq[OptionDoc] =
   ## Describes the staged map and its Apply validation. A value row's change is Apply's
-  ## command with the map that holds the value. Unapplied edits belong to the user in the
-  ## window. A missing offer leaves the controls without values.
+  ## command with the corresponding field changed in `shotColumnsOptions.map`. A job-count
+  ## write blocks both Apply and Cancel. Unapplied edits belong to the user in the window.
+  ## A missing offer leaves the controls without values.
   let map = offer.map
   var roles, names: seq[string]
   var review = "logReview (matching the staged import)"
@@ -518,6 +519,8 @@ func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
   for option in ColumnsOption:
     var row = columnsWords(option)
     row.whyNot = if not offer.open: NoColumnsImport
+                 elif writingJobCounts and option notin {coPresets, coGuess}:
+                   "job counts are being committed"
                  elif option == coApply: mapFault(map)
                  else: ""
     case option
@@ -547,7 +550,7 @@ func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
       row.change = valueChange(review, "names")
     of coPresets: row.refused = ColumnsPresetsRefused
     of coApply:
-      row.change = applyChange(review, "the map to apply") &
+      row.change = applyChange(review) &
         " Availability is for the staged map." & ColumnsDraft
     of coCancel:
       row.change = ColumnsCommand & "logDropMap (true) and " & review & ". Requires keep."
@@ -556,8 +559,8 @@ func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
     result.add row
 
 func shotColumnsDocs*(st: AppState): seq[OptionDoc] {.inline.} =
-  ## `columnsDocs` of the import the application holds staged.
-  columnsDocs(st.shotImportMapping)
+  ## The staged import's controls with the current availability of Apply and Cancel.
+  columnsDocs(st.shotImportMapping, st.jobCounts.writing)
 
 const ComponentColourNoun* = "colour of that component's traces and its button"
   ## What a component colour row says it sets, without its article or full stop: the row's

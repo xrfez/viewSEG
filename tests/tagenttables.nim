@@ -9,6 +9,9 @@
 ## Without the Columns command descriptions, "Apply does not say how to accept the staged map".
 ## With the Show Columns row kept, "a row that is no control of the window"; with a value
 ## row's change naming logPath and logMapped again, "describes the import's paths".
+## Omitting the staged map lost the object Apply needs. Returning it unconditionally
+## exposed a map with no import. Ignoring the job-count write left Cancel available.
+## Without the field in valueChange, Delimiter did not say which field of the map it is.
 ##
 ## - the row builders on a hand-made result: every value is the program's own (`pickOf`,
 ##   `modelOf`, `differenceMs`, the rule's flags), a number the program lacks is `null`, never
@@ -205,6 +208,7 @@ from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
+from viewSEG/remote/schema import toJson
 import utils/[breakfiles, chosenref, fixtures, listprojects, sigfiles, vibfiles, waiting]
 from utils/records import recordsReady
 
@@ -704,9 +708,7 @@ proc shotLogTable() =
       "the command with no shot point: " & withoutProject.log[withoutProject.log.len - 1].text
 
 proc shotColumnsRows() =
-  ## The Columns window of a shot-log import is read by name from the staged import the
-  ## application holds: no import, no value and the reason; a staged one, its map's values and
-  ## Apply's reason; the same value after the dialog is answered says none again.
+  # Read the staged map by name, cancel it, then apply an edited map and an unchanged one.
   withFixtures fx:
     var st = initAppState()
     defer: discard st.shutdown()
@@ -715,10 +717,10 @@ proc shotColumnsRows() =
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
     const part = """{"parts":["shotColumnsOptions"]}"""
     st.agentLevel = alKeep
-    proc rows(): JsonNode =
+    proc columns(): JsonNode =
       let reply = st.stateReport(Frontend(), part)
       doAssert not reply.isError, "the Columns options must be readable without a frontend"
-      reply.body["shotColumnsOptions"]["options"]
+      result = reply.body["shotColumnsOptions"]
     proc rowOf(all: JsonNode; option: ColumnsOption): JsonNode =
       for row in all:
         if row["id"].getStr == columnsWords(option).id: return row
@@ -730,7 +732,9 @@ proc shotColumnsRows() =
       doAssert applied and not answer.isError, answer
     doAssert not st.stateReport(Frontend(), "{}").body.hasKey("shotColumnsOptions"),
       "the Columns options leaked into the overview"
-    var none = rows()
+    let empty = columns()
+    doAssert not empty.hasKey("map"), "map with no staged import"
+    let none = empty["options"]
     for option in ColumnsOption:
       let row = none.rowOf(option)
       doAssert row["label"].getStr == columnsWords(option).label and
@@ -744,8 +748,11 @@ proc shotColumnsRows() =
     importLog(%*{"logPath": held, "logShowMap": true})
     doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
       "the map was not held"
-    let staged = rows()
+    let read = columns()
+    let staged = read["options"]
     let map = st.shotImportMapping.map
+    doAssert read.hasKey("map"), "missing staged map"
+    doAssert read["map"] == toJson(map), "the staged map differs from Apply's map"
     doAssert staged.rowOf(coDelimiter)["value"].getStr == $map.delimiter
     doAssert staged.rowOf(coSkip)["value"].getStr == $map.skipLines
     doAssert staged.rowOf(coHeader)["value"].getStr == (if map.hasHeader: "on" else: "off")
@@ -761,7 +768,8 @@ proc shotColumnsRows() =
     let reviewArg = "logReview (" & $review & ")"
     let applyChange = staged.rowOf(coApply){"change"}.getStr
     doAssert "logAcceptMap (true)" in applyChange and reviewArg in applyChange and
-      "logMap" in applyChange, "Apply does not say how to accept the staged map"
+      "logMap" in applyChange and "shotColumnsOptions.map" in applyChange,
+      "Apply does not say how to accept the staged map"
     let cancelChange = staged.rowOf(coCancel){"change"}.getStr
     doAssert "logDropMap (true)" in cancelChange and reviewArg in cancelChange,
       "Cancel does not say how to discard the staged map"
@@ -775,7 +783,8 @@ proc shotColumnsRows() =
     for option in [coDelimiter, coSkip, coHeader, coClock, coPattern, coSentinels, coRole,
         coName]:
       let change = staged.rowOf(option)["change"].getStr
-      doAssert "logAcceptMap (true)" in change and reviewArg in change and "logMap" in change,
+      doAssert "logAcceptMap (true)" in change and reviewArg in change and
+        "logMap" in change and "shotColumnsOptions.map" in change,
         "the value row does not carry Apply's command: " & $option & ": " & change
       doAssert "Unapplied edits are the user's" in change,
         "The staged value needs a scope for " & $option
@@ -792,11 +801,28 @@ proc shotColumnsRows() =
     let held2 = offer.columnsDocs[ord(coApply)]
     doAssert not held2.available and held2.whyNot == fault, "Apply's reason: " & held2.whyNot
     doAssert offer.columnsDocs[ord(coDelimiter)].available
+    # A clear stays busy until the next drain, even if the worker has already finished.
+    st.apply Command(kind: ckClearJobCounts, jobConfirmed: true)
+    doAssert st.jobCounts.writing
+    let busy = columns()
+    doAssert busy["map"] == read["map"]
+    for option in [coCancel, coApply, coDelimiter, coSkip, coHeader, coClock, coPattern,
+        coSentinels, coRole, coName]:
+      let row = busy["options"].rowOf(option)
+      doAssert not row["available"].getBool and
+        row{"whyNot"}.getStr == "job counts are being committed", "busy " & $option
+    for option in [coPresets, coGuess]:
+      doAssert busy["options"].rowOf(option) == staged.rowOf(option), $option
+    doAssert not st.shotColumnsDocs[ord(coCancel)].available, "busy Cancel in the core read"
+    doAssert st.settle(not st.jobCounts.writing), "the job-count clear did not finish"
+    doAssert columns()["options"] == staged, "a finished clear still blocks the map"
     importLog(%*{"logDropMap": true, "logReview": review})
     doAssert st.settle(not st.shotImportMapping.open), "the dialog was not answered"
-    none = rows()
-    doAssert not none.rowOf(coApply)["available"].getBool and
-      none.rowOf(coDelimiter){"value"}.getStr == "", "a dropped import kept its value"
+    let dropped = columns()
+    doAssert not dropped.hasKey("map"), "Cancel kept the map"
+    doAssert not dropped["options"].rowOf(coApply)["available"].getBool and
+      dropped["options"].rowOf(coDelimiter){"value"}.getStr == "",
+      "a dropped import kept its value"
     doAssert not st.shotTableListed, "Cancel installed the staged log"
 
     let supplied = %*{"delimiter": "semicolon", "hasHeader": true,
@@ -809,19 +835,46 @@ proc shotColumnsRows() =
     importLog(%*{"logPath": held, "logMapped": true, "logMap": skipping, "logShowMap": true})
     doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
       "the mapped import was not held"
-    let restaged = rows()
+    let mapped = columns()
+    let restaged = mapped["options"]
     doAssert restaged.rowOf(coSkip)["value"].getStr == "1", $restaged.rowOf(coSkip)
     let skipChange = restaged.rowOf(coSkip)["change"].getStr
     let review2 = st.shotImportMapping.review
     doAssert "logAcceptMap (true)" in skipChange and
       "logReview (" & $review2 & ")" in skipChange, skipChange
-    importLog(%*{"logAcceptMap": true, "logReview": review2, "logMap": supplied})
+    let edited = mapped["map"]
+    edited["skipLines"] = %0
+    importLog(%*{"logAcceptMap": true, "logReview": review2, "logMap": edited})
     doAssert st.settle(st.shotTableListed and not st.shotImportMapping.open and
       st.jobs.active.len == 0), "Apply did not install the mapped import"
     let table = st.shotTableView
     doAssert table.view.rows.len == 1 and
       table.view.rows[0].timeUtcUs == some(1_300_000_001_000_000'i64),
       "the full semicolon map did not read the expected time"
+    doAssert toJson(st.project.doc.lastShotMap.get.map) == edited
+
+    let depths = fx.dir / "depths.csv"
+    writeFile(depths, """
+GPSTB;Depth
+1300000001000000;1,5
+1300000002000000;2,25
+""")
+    importLog(%*{"logPath": depths, "logShowMap": true, "logAnswer": "remove"})
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "the decimal-comma import was not held"
+    let offerDepths = st.shotImportMapping
+    let whole = columns()["map"]
+    doAssert offerDepths.map.decimalComma and whole == toJson(offerDepths.map)
+    for field in ["decimalComma", "timeSplit", "lengthUnit"]:
+      doAssert whole.hasKey(field), "missing " & field
+    importLog(%*{"logAcceptMap": true, "logReview": offerDepths.review, "logMap": whole})
+    doAssert st.settle(st.shotTableListed and not st.shotImportMapping.open and
+      st.jobs.active.len == 0), "Apply did not install the decimal-comma import"
+    doAssert st.project.doc.lastShotMap.get.map == offerDepths.map, "Apply changed the map"
+    let shots = st.shotTableView.view.rows
+    doAssert shots.len == 2 and shots[0].sourceDepth == 1.5 and shots[1].sourceDepth == 2.25,
+      "Apply lost the decimal-comma depths"
+    doAssert not columns().hasKey("map"), "Apply kept the map"
 
 proc flaggedShotRow() =
   ## A row the Shot log window flags carries that status text; a clean row is empty.

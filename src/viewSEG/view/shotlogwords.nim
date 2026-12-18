@@ -27,18 +27,18 @@ const
   NoShotLogHelp* = "No shot log is loaded or kept"
   SessionOnly* = "session only"
   NoLog* = "No shot log is loaded."
-  ShotTableName* = "Shot table" ## the grid's name for the project's shot table
+  ShotTableName* = "Shot table"                 ## the grid's name for the project's shot table
   SessionTableNote* = "for this run only, not kept"
     ## the top line's note on a table an import filled where no database keeps it
   Reading* = "Reading..."
   ColumnsButton* = "Columns..."
-  ApplyButton* = columnsWords(coApply).label
-  CancelButton* = columnsWords(coCancel).label
-  GuessButton* = columnsWords(coGuess).label
-  TimeSourceTip* = TimeSourceText
-  PatternTip* = columnsWords(coPattern).explain
-  PresetsHint* = columnsWords(coPresets).label
-  PresetsTip* = columnsWords(coPresets).explain
+  ApplyButton* = columnsWords(coApply).label    ## Accepts the complete column map.
+  CancelButton* = columnsWords(coCancel).label  ## Discards the staged import.
+  GuessButton* = columnsWords(coGuess).label    ## Rebuilds the draft from the file.
+  TimeSourceTip* = TimeSourceText               ## How GPSTB takes precedence over Time (UTC).
+  PatternTip* = columnsWords(coPattern).explain ## How to write a Time (UTC) pattern.
+  PresetsHint* = columnsWords(coPresets).label  ## Prompt for the time pattern list.
+  PresetsTip* = columnsWords(coPresets).explain ## How a preset fills the editable pattern.
   TimePresets* = [(label: "Unix microseconds", pattern: "epoch microseconds"),
     (label: "Unix seconds", pattern: "epoch seconds"),
     (label: "2024-03-01 00:00:00.000000", pattern: "yyyy-mo-dd hh:mi:ss.ffffff"),
@@ -46,7 +46,7 @@ const
     (label: "2024 061 00:00:00 (day of year)", pattern: "yyyy ddd hh:mi:ss")]
     ## the Time pattern box's pick-list: the epoch forms, then calendar forms of the kind
     ## `detectTimePattern` proposes
-  NameTip* = columnsWords(coName).explain
+  NameTip* = columnsWords(coName).explain ## Naming rules for user-defined columns.
   PointerRow = "Trace under the pointer: row "
   SignatureRow = "Selected signature: row "
   FileRow = "Selected file: row "

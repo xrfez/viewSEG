@@ -6,6 +6,8 @@
 ##
 ## Seen to fail: with the Presets row left with neither a command nor a refusal, "Columns
 ## command for coPresets".
+## With the map reference omitted, Apply did not name the staged map. Omitting the field
+## from a value row lost the link between the control and the field Apply sends.
 ## Seen to fail: with the Show Columns row kept, "a row that is no control of Columns".
 ## Seen to fail: with `filterDocs` reading the filter's value from `hits`
 ## rather than the settings, "a filter is on when the settings say so" failed;
@@ -99,6 +101,14 @@ proc main*() =
         "Columns display words differ for " & $option
       doAssert (row.change.len > 0) != (row.refused.len > 0), "Columns command for " & $option
       doAssert row.explain.len > 0 and row.value == "", "Columns row of no import " & $option
+    doAssert "shotColumnsOptions.map" in docs[ord(coApply)].change,
+      "Apply does not name the staged map"
+    for (option, field) in [(coDelimiter, "delimiter"), (coSkip, "skipLines"),
+        (coHeader, "hasHeader"), (coClock, "clock"), (coPattern, "dateTimePattern"),
+        (coSentinels, "sentinels"), (coRole, "roles"), (coName, "names")]:
+      let change = docs[ord(option)].change
+      doAssert "Apply" in change and "shotColumnsOptions.map" in change and
+        field in change, "Apply needs the staged map with its " & field & " changed"
     doAssert PatternTip == columnsWords(coPattern).explain and
       NameTip == columnsWords(coName).explain and PresetsTip == columnsWords(coPresets).explain
 

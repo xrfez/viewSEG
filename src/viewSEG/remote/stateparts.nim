@@ -1207,7 +1207,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if parts != nil and "shotLogOptions" in wanted:
     r["shotLogOptions"] = optionsJson(state.shotLogDocs)
   if parts != nil and "shotColumnsOptions" in wanted:
-    r["shotColumnsOptions"] = optionsJson(state.shotColumnsDocs)
+    let offer = state.shotImportMapping
+    let columns = optionsJson(columnsDocs(offer, state.jobCounts.writing))
+    if offer.open: columns["map"] = toJson(offer.map)
+    r["shotColumnsOptions"] = columns
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1389,7 +1392,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## corresponding part is named: `reopenOptions`, `seismicOptions`, `mapOptions`,
   ## `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
-  ## `shotLogOptions` or `shotColumnsOptions`.
+  ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
+  ## gives both the option rows and the complete `map` object to pass as `logMap`.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
