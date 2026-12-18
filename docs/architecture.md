@@ -237,7 +237,7 @@ match made again when a file is opened again (`carryOver`, which calls `startJoi
 `endJoin` when a join's job ends (`onFinished`). The station-move job, with the readers it
 pauses and resumes, is not the join's and stays there as well.
 `core/flows/project.nim` holds the project open cycle, the project's saves and its leave
-routine, above `base`, `survey`, `records`, `geometry` and `plots`.
+routine, above `base`, `files`, `survey`, `records`, `geometry` and `plots`.
 It opens or makes a project (`openProject`, `newProject`), opens or makes the default
 (`openDefault`), says why an open failed (`openFailed`), and starts the project a run
 opens (`openStartupProject`). It sets the folder the default lives in (`keepDefaultProjectIn`)
@@ -252,7 +252,10 @@ thread (`saveSettings`, `saveArrangement`, `saveProject`) and take the outcome o
 `leaveProject` cancels shot-log writes, queues the saves, clears the session, hands over
 pending edits and queues the lock release. It then restores the user state and adopts the
 user records store when requested; it reloads the reference archive itself (`loadReferences`).
-`core/state` supplies only the join cleanup (`dropOldJoins`) that the leave hands on. The flow
+`core/state` supplies the join cleanup (`dropOldJoins`) for the leave and the open. On a
+completed open, `takeOpened` captures correlation marks before leaving the old project. It binds
+the new records store before requesting survey restore, starts the data-folder listing, checks
+which open files need their correlation marks refreshed, and loads underlays last. The flow
 also reads the vendor header maps (`reloadVendorMaps`), takes a data folder added, removed or
 moved (`projectFolder`), and holds the relaunch switch and the reply to a checked Open
 (`relaunchOnProjectChange`, `replyBeforeOpen`, `finishOpenReply`, `cancelOpenCheck`).

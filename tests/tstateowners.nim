@@ -161,6 +161,8 @@ const
     ("core/flows/survey", "core/flows/base"),
     # the open cycle calls the shared writers (ignore, the log) below it
     ("core/flows/project", "core/flows/base"),
+    # An adopted project can relist its data and refresh marked files.
+    ("core/flows/project", "core/flows/files"),
     # a project open adopts the map layers the survey loaded, by `adoptMapFile`
     ("core/flows/project", "core/flows/survey"),
     # leaving drops underlays and hands pending edits over to the records store;
@@ -209,7 +211,6 @@ const
     ("shutdown", 102),
     ("followInspect", 184), ("selectShotRows", 64),
     ("endMemoryWork", 67), ("takeImported", 61),
-    ("takeOpened", 146),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
@@ -220,6 +221,7 @@ const
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
+    ("core/flows/project.nim", "takeOpened", 146),
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "takeMade", 66),

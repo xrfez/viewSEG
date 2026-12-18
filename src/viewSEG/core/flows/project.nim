@@ -2,25 +2,29 @@
 ## none is, a failure that falls back to it, and the question asked before leaving
 ## while ordered writing work runs. This flow closes a project and hands over its edits.
 ## It also saves settings, the window layout and the project document, and offers a
-## folder copy. Where the default project is, and which
-## project a start opens, is set here. The carry-out of an open that has finished
-## stays in `core/state`.
+## folder copy. It sets where the default project lives, chooses the startup
+## project and adopts the result of a completed open.
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
-import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, shotimport, shottable,
+import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport, shottable,
   surveycount, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
-from ../reads/survey import addFolderRefusal, vendorFolders
-from ../reads/project import lastFolderAfterRemove, livePresets, liveProcessing, writingWork
+from ../reads/survey import addFolderRefusal, marksKey, originIndex, vendorFolders
+from ../reads/project import lastFolderAfterRemove, lastFolderStart, livePresets, liveProcessing,
+  writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
 from ../diskio import replace, statCopies
 from ../mapstate import MapLayerKey
-from ../records/travelnames import FolderCopyName
+from ../records/travelnames import FolderCopyName, isProjectId
 from ../writeest import sizeWords
 from ../projectnif import projectDocumentChecked
-from ../settingsnif import settingsDocument
+from ../settingsnif import MaxRecent, settingsDocument
+from ../settings import addRecent
+from ../stationmoves import StationMoves, len
+from ../tracerules import TraceRules, len
+from ../sensors import SensorTable, len
 from ../filesystem import FileLock
 from ../references import ReferenceIndex, referencesFolder
 from ../referencejobs import listWork
@@ -30,10 +34,11 @@ from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
 from ../windowbook import WindowBook
 import base
-from geometry import dropUnderlays, queueOpenMoves
+from files import askCorrelateAgain, planReferenceOf, RefPlan, startListing, surveyWorkRuns
+from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
 from plots import resample
-from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory
-from survey as flowSurvey import adoptMapFile, lookAgain, projectChanged, resetDerived
+from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory, writeLists
+from survey as flowSurvey import adoptMapFile, askHeldSurvey, lookAgain, projectChanged, resetDerived
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -42,6 +47,7 @@ privateAccess(SaveTrack)
 privateAccess(ShotLogWork)
 privateAccess(Pending)
 privateAccess(Overlay)
+privateAccess(RefPlan)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
 proc loadReferences*(state: var AppState; folder: string)
@@ -597,3 +603,150 @@ proc cancelOpenCheck*(state: var AppState) =
   discard state.jobs.cancel(job)
   state.project.job = NoJob
   state.finishOpenReply(job, false)
+
+proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
+  ## A project opened (or made) by its job: the session becomes its own. One that
+  ## cannot be written is not adopted: the previous project stays, as when the
+  ## document is missing, and the log and the status line say why. Startup has already
+  ## handled any fallback on its job.
+  template p: untyped = state.project
+  template news: untyped = m.news
+  if m.job != p.job:
+    if news.lock.locked:
+      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    return
+  if news.failure.len == 0 and news.refusal.len == 0 and state.surveyWorkRuns:
+    state.survey.surveyLeave.deferOpen(move m)
+    return
+  p.job = NoJob
+  let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
+  let by = p.jobBy
+  let useSurvey = p.useSurvey
+  let dir = news.dir
+  let isDefault = state.projectGap.isDefault(dir)
+  state.projectGap.answered()
+  if not isDefault: state.openRefusal = "" # the default opened instead keeps saying why
+  if news.failure.len > 0:
+    state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
+    return
+  if news.refusal.len > 0:
+    state.openFailed(news.refusal, not isDefault, refused = true)
+    return
+  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
+  if sentence.len > 0:
+    if news.lock.locked:
+      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    state.openFailed(sentence, not isDefault, refused = true)
+    return
+  if made:
+    discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+      cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    state.relaunch.made(dir, news.doc.name, by, state.log)
+    return
+  let wasIn = p.dir.len > 0
+  var wasMarks: seq[(string, string)] = @[]
+  for j, s in state.sessions:
+    if not s.derived:
+      wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
+  if wasIn: state.leaveProject(dropOldJoins, switchRecords = false)
+  elif not news.created:
+    state.saveProject()
+    state.clearSession()
+    state.forgetFileMemory(dropOldJoins)
+  if news.created and wasIn: discard
+  elif news.created:
+    # handed to the user's database, then forgotten: not shown, and not copied in
+    state.forgetFileMemory(dropOldJoins)
+  let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
+  let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
+  let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()
+  # made with no project open and not carried into an existing one: said below
+  let (droppedMoves, droppedRules) =
+    if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
+    else: (0, 0)
+  p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
+    folders: move news.folders, by: by,
+    surveyJob: NoJob,
+    lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  p.doc.store = StoreInfo()
+  state.dropHeld()
+  state.crs.voidCrsAsks()
+  state.jobCounts.leavePreview(state.jobs)
+  state.forgetSaves()
+  inc state.rulesRevision # (the project's rules are another list now)
+  state.dbFind.offer(dir, move news.found, state.recordsHome, state.recordsPath)
+  state.adoptRecords(dropOldJoins)
+  if carried.len > 0:
+    p.doc.stationMoves = carried # (the open files already follow them)
+    state.projectChanged()
+  if carriedRules.len > 0:
+    p.doc.traceRules = carriedRules
+    state.projectChanged()
+  if (carried.len > 0 or carriedRules.len > 0): state.writeLists(BothLists)
+  if carriedSensors.len > 0:
+    p.doc.sensors = carriedSensors
+    state.projectChanged()
+  inc p.revision
+  state.refsHome = referencesFolder(dir)
+  state.refs = ReferenceIndex()
+  state.refsLoaded = false
+  inc state.refsRev
+  state.loadReferences(state.refsHome)
+  if not isDefault: # what is opened when nothing else is remembered
+    state.change(by, s):
+      s.recentProjects.addRecent(dir, MaxRecent)
+      s.lastProject = dir
+  if news.layoutFound:
+    if news.layout.len > 0:
+      state.loaded = Layout(imgui: news.layout, windows: news.windows)
+      inc state.loads
+      state.arrangement = news.layout
+    state.takeWindows(news.windows)
+    state.layoutSaved = state.layoutRev
+  elif state.arrangement.len > 0:
+    state.takeWindows(WindowBook())
+    inc state.layoutRev # the windows as they are, the project's own from now on
+    state.layoutAt = getMonoTime()
+  else:
+    state.takeWindows(WindowBook())
+  state.layoutOnDisk = news.layoutFound
+  state.logProblems("project", news.problems)
+  if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
+    state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
+  state.vendor.choice = p.doc.vendorChoice
+  state.reloadVendorMaps()
+  state.log.add(sevInfo, "project", (if news.created: "Made the project " else:
+    "Opened the project ") & p.doc.name & " (" & dir & ")" &
+    ".")
+  state.askFolderCopy()
+  state.log.sayCarried(carried.len, carriedRules.len, droppedMoves, droppedRules,
+    p.doc.fileMoves, p.doc.fileRules,
+    not isProjectId(p.doc.id))
+  var missing: seq[string] = @[]
+  var first = ""
+  for i, f in p.folders:
+    if f.state == psFound and first.len == 0: first = f.path
+    elif f.state == psMissing and i < p.doc.data.len: missing.add p.doc.data[i].displayName
+  if missing.len > 0:
+    state.log.add(sevWarning, "project", "The data " & (if missing.len == 1: "folder " &
+      missing[0] & " is" else: "folders " & missing.join(", ") & " are") & " not where the " &
+      "project last found " & (if missing.len == 1: "it" else: "them") & ": Locate... in the " &
+      "Project window says where " & (if missing.len == 1: "it is" else: "they are") & " now.")
+  if not news.created and first.len > 0:
+    # the folder the Files panel listed last in this project, else its first data folder
+    # (the scan finds out whether the last one is still there)
+    let start = p.lastFolderStart(first)
+    state.lastFolderTried = (start, if start != first: first else: "")
+    state.startListing(@[start], start, "", by)
+  if not news.created and state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
+  if news.created: state.queueOpenMoves()
+  if news.created and not wasIn: state.dropShotLogs()
+  # The project's edits are in place. An open file whose marks are not those its
+  # correlated view was made with is asked for again, as a mark changed by hand.
+  for (path, was) in wasMarks:
+    let oi = state.originIndex(path)
+    if oi >= 0 and marksKey(state.planReferenceOf(oi).marked) != was:
+      state.askCorrelateAgain(path)
+  state.loadProjectUnderlays()
