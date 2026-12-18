@@ -1,4 +1,4 @@
-## Seen to fail: the step of manySources repeated 40 times on the UI thread failed the processor-time budget (1867 ms); a 60 ms sleep in the step passed.
+## Runs alone: the UI-thread CPU and elapsed-time assertions in manySources.
 ## Edits made on a receiver gather (`core/app/gatheredits`): each is made in the source file of
 ## the trace, as one step of each file's history, and kept in the records database in one
 ## request, all or none.
@@ -39,8 +39,8 @@
 ##   agent); one not touching it is made, and the newer gather edits it.
 ##
 ## Seen to fail: a 550 ms busy loop inside the 5000-source ask exceeded the processor
-## budget; a 1100 ms sleep inside the ask exceeded the wall-clock bound. With an agent's gather
-## edit written (the send not skipped when `keeps` is false), "an agent's gather edit sent a
+## budget; a 1100 ms sleep inside the ask exceeds the 1000 ms elapsed-time bound. With an agent's
+## gather edit written (the send not skipped when `keeps` is false), "an agent's gather edit sent a
 ## write"; with a file left out of `taken`, "the
 ## session-only file is taken back too"; with a write in flight not refused before the edit,
 ## "being written"; with an unchanged list written, "unchanged lists are written", "an
@@ -319,6 +319,7 @@ proc manySources(dir: string) =
   const
     N = 5000
     CpuBudgetMs = when defined(release): 33 else: 500
+    UiWallBudgetMs = 1000
     # GetThreadTimes rounds to system ticks. Allow one 15.625 ms tick of rounding error.
     CpuClockSlack = when defined(windows): initDuration(microseconds = 15_625)
                     else: initDuration()
@@ -336,18 +337,22 @@ proc manySources(dir: string) =
   var keys = paths
   var changed: seq[string]
   var refused: bool
-  # The budget is the UI thread's own processor time: a slow or preempted runner stretches the
-  # clock, not the work, so no wall-clock number is asserted (it failed at 529 and 513 ms on
-  # Windows CI). Work moved onto the UI thread raises this time; a frame's sleep does not.
+  # The elapsed-time check catches stalls on the UI thread, including preemption; 1000 ms allows
+  # the reported 513 and 529 ms Windows CI runs against the old 500 ms limit. The processor-time
+  # check catches work moved onto the UI thread; slower execution can raise that time too.
+  let uiStart = getMonoTime()
   let cpu0 = threadCpuTime()
   let said = ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
     newSeq[SourceFacts](N), 2.0, true, keys, edits, changed, refused)
   var entries: seq[WriteEntry]
   let ops = ge.writeOps(changed, looks, keys, newSeq[OpenedWrite](N), edits, entries)
   let uiCpu = threadCpuTime() - cpu0
+  let uiElapsed = getMonoTime() - uiStart
   doAssert not refused and changed.len == N and ops.len == N, said
   doAssert uiCpu < initDuration(milliseconds = CpuBudgetMs) + CpuClockSlack,
     "the UI thread's share used " & $uiCpu.inMilliseconds & " ms of processor time"
+  doAssert uiElapsed < initDuration(milliseconds = UiWallBudgetMs),
+    "the UI step took " & $uiElapsed.inMilliseconds & " ms elapsed"
   let config = dir / "db.vsdb"
   var box = initInbox()
   let th = newStoreThread(box.poster)
