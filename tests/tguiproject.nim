@@ -19,11 +19,9 @@
 ## - the Project window draws no station moves (the Trace rules window lists them), in a
 ##   project with an id and in one whose file has none.
 ##
-## Seen to fail: with the New project window not reporting the arrangement before Make, "Lagging"
-## was in the new project's layout.nif.
-## With the frontend's own arrangement report forced every frame and the lag injected a step
-## before the click, "the core's arrangement is out of date did not happen" (the report replaced
-## the lag); the lag is now put in the frame that clicks Make.
+## Seen to fail: with the frontend's arrangement report forced every frame and Make's own
+## layout command removed, "Lagging" was in the new project's layout.nif. With the release
+## check removed from the frame callback, "the lag was put in before Make's release" failed.
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
 ## when the project offers an update, "the Project window offers the update"
@@ -45,6 +43,7 @@
 ## Without a mark the original listed as unimported was invisible to a pick.
 ## Without the notice the Project window did not offer Import again.
 import std/[assertions, math, monotimes, options, os, strutils, times]
+import imguin/cimgui
 from viewSEG/core/projectnif import projectDocument
 import parseSEG
 import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
@@ -67,6 +66,12 @@ proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
   f.pressMouse(at, true)
   f.pressMouse(at, false)
+
+proc lagOnRelease(_: ptr ImGuiContext; hook: ptr ImGuiContextHook) {.cdecl.} =
+  if igIsMouseReleased_Nil(ImGui_MouseButton_Left.cint):
+    let f = cast[ptr FrameInfo](hook.UserData)[]
+    f.apply Command(kind: ckLayout, arrangement: "[Window][Lagging]\nPos=1,2\n\n")
+    doAssert "Lagging" in f.core.arrangement, "the lag was not put in"
 
 proc surveyLayers(st: AppState): int =
   for l in st.survey.layers:
@@ -226,26 +231,32 @@ proc main*() =
         doAssert mark == Expected, "Unexpected tooltip mark: " & mark
         return true
       result = false)
-    # The core's copy of the arrangement lags the real one by up to a second: Make takes the
-    # real one. The frontend's own report can replace a lag injected earlier, so the lag is
-    # put in again in the frame that clicks Make, and nothing waits for it to stay.
-    proc lag(f: FrameInfo) =
-      f.apply Command(kind: ckLayout, arrangement: "[Window][Lagging]\nPos=1,2\n\n")
+    # NewFramePost sees the release before Make is drawn. The previous frame's report has
+    # already run, and this frame's report runs after Make applies its commands.
+    var makeFrame: FrameInfo # the hook borrows this until the layout check starts
+    var releaseHook: ImGuiID
+    proc watchMake(f: FrameInfo) =
+      makeFrame = f
+      var hook = ImGuiContextHook(Type: ImGui_ContextHookType_NewFramePost,
+        Callback: lagOnRelease, UserData: addr makeFrame)
+      releaseHook = igAddContextHook(igGetCurrentContext(), addr hook)
+    step("the core has no lag before clicking Make", watchMake, proc (f: FrameInfo): bool =
+      doAssert "Lagging" notin f.core.arrangement, "the lag was put in before Make's release"
+      result = true)
     step("click newproject.make with the core's arrangement out of date", noop,
       proc (f: FrameInfo): bool =
       let r = f.markOf("newproject.make")
-      if r.size.x > 0 and wait mod 6 == 3:
-        lag(f)
-        doAssert "Lagging" in f.core.arrangement, "the lag was not put in"
-        f.click(r.centre)
-      f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
-    proc nothing(f: FrameInfo) = discard
+      if r.size.x > 0 and wait mod 6 == 3: f.click(r.centre)
+      result = f.core.inProject and f.core.project.dir == dir and
+        f.windowTitle == "viewSEG - field")
+    proc stopWatchingMake(f: FrameInfo) =
+      igRemoveContextHook(igGetCurrentContext(), releaseHook)
     proc layoutIsNow(f: FrameInfo): bool =
       var problems: seq[string] = @[]
       let text = readLayout(readFile(dir / "layout.nif"), "layout.nif", problems).imgui
       doAssert "Lagging" notin text and "[Docking]" in text, text
       result = true
-    step("the new project's layout is the arrangement now", nothing, layoutIsNow)
+    step("the new project's layout is the arrangement now", stopWatchingMake, layoutIsNow)
     # A project change closes the files open (D368): the record is opened again in it.
     proc showRecord(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
