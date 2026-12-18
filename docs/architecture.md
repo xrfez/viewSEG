@@ -291,7 +291,13 @@ with its result and end (`takeMoves`, `finishMoves`), the readers of the panels 
 file paused for it and resumed, and the read of a trace's own header position
 (`askOwnPosition`). It uses `base` for the move queue and the held bases, and `survey` to read
 a file's positions again. The change of the project's document (`followMoves` with
-`docChanged`) stays in `core/state`. `core/state` passes on none of its names.
+`docChanged`) stays in `core/state`. The same module holds the underlays of the map: the list
+changed by a command (`underlayCommand`), each picture opened on a job (`startUnderlay`,
+`takeUnderlay`), the open project's list loaded and dropped (`loadProjectUnderlays`,
+`dropUnderlays`), the pictures placed again when the map's system changes (`reopenUnderlays`),
+the stall notes and the end of a job without an answer (`noteUnderlayStalls`,
+`underlayJobEnded`). It uses `base` for refusals and the map's follow-up, and `survey` to mark
+the project document changed. `core/state` passes on none of its names.
 The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
 processSEG's exclusion rules into the viewer's words.
 

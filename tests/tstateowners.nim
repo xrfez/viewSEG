@@ -187,7 +187,7 @@ const
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 161),
-    ("underlayCommand", 99), ("takeUnderlay", 64), ("followRecordQc", 84),
+    ("followRecordQc", 84),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
@@ -198,6 +198,8 @@ const
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
+    ("core/flows/geometry.nim", "underlayCommand", 99),
+    ("core/flows/geometry.nim", "takeUnderlay", 64),
     ("core/flows/base.nim", "newSource", 65),
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 101),
