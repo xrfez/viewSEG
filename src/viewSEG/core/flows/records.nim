@@ -1,10 +1,12 @@
 ## The station moves and trace rules lists of the project: what follows a change of either list
-## (`followMoves`, `followRules`: the project marked changed, the lists written, the open
-## files taking the moves, the panels read again), the edits that change a list and keep it
-## in the history (`applyMoveEdit`, `rememberRuleEdit`), what refuses an edit while the lists
-## are opening or the database is imported (`listsEditProblem`), the lists written to the
-## store (`writeLists`) and the two calls that replace a list (`setStationMoves`,
-## `setTraceRules`).
+## (a station edit, `followMoves`: with a stored change the project marked changed and the lists
+## written, the open files given the moves; a rule edit, `followRules`: with a stored change the
+## project marked changed and the lists written, the panels that show traces read again), the
+## edits that change a list and keep it in the history (`applyMoveEdit`, `rememberRuleEdit`),
+## what refuses an edit while the lists are opening or the database is imported
+## (`listsEditProblem`), the lists written to the store (`writeLists`), the two calls that
+## replace a list (`setStationMoves`, `setTraceRules`) and the two commands that edit one
+## (`stationMove`, `traceRuleCommand`).
 
 import std/[importutils, math, options, sequtils, strutils, tables]
 import parseSEG
@@ -46,8 +48,9 @@ proc followMoves*(state: var AppState; docChanged: bool) =
 
 proc applyMoveEdit*(state: var AppState; origin: CommandOrigin;
     edit: proc(value: var StationMoves): KeptFit): EditKept =
-  ## Applies `edit` to the moves in effect, and again to the document when
-  ## `stores`. The document is never assigned the list in effect.
+  ## Applies `edit` to the moves in effect, and again to the document when it has both an
+  ## active overlay and keep authority (`stores`). The document is never assigned the list in
+  ## effect.
   let live0 = state.stationMoves
   let kept0 = state.project.doc.stationMoves
   let on0 = state.moveOverlay.on

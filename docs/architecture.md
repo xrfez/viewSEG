@@ -292,15 +292,17 @@ follow-ups in order: spreads, shots, record checks, first breaks, break filters,
 It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).
 `core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
 `core/flows/records.nim` holds the project's two lists, the station moves and the trace rules:
-what follows a change of either (`followMoves` and `followRules` with `docChanged`: the project
-marked changed, the lists written to the records database by `writeLists`, the open files given
-the moves, the panels that show traces read again), the edit that changes the moves
-(`applyMoveEdit`) or the rules (`rememberRuleEdit`) and keeps it in the history, what refuses
-an edit while the lists are opening or the database is being imported (`listsEditProblem`), and
-the two calls that replace a list (`setStationMoves`, `setTraceRules`). It uses `base` for the
+what follows a change of either: a station edit (`followMoves`, with `docChanged`) queues the
+moves of the open files and, for a stored change, marks the project changed and writes the lists
+to the records database (`writeLists`); a rule edit (`followRules`) reads the panels that show
+traces again and, for a stored change, marks the project changed and writes the lists. It holds
+the edit that changes the moves (`applyMoveEdit`) or the rules (`rememberRuleEdit`) and keeps it
+in the history, what refuses an edit while the lists are opening or the database is being
+imported (`listsEditProblem`), the two calls that replace a list (`setStationMoves`,
+`setTraceRules`) and the two commands that edit one (`stationMove`, `traceRuleCommand`). It uses `base` for the
 overlay edit and the history, `geometry` to queue the open files' moves, `plots` to resample
-and `survey` to mark the project changed. `core/state` imports it as `flowRecords` and passes
-on `setStationMoves` and `setTraceRules`.
+and `survey` to mark the project changed. `core/state` imports it as `flowRecords`, dispatches the two commands to it and passes
+on `setStationMoves` and `setTraceRules`. `utcWords` (a time in words) is in `reads/helpers`.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the
