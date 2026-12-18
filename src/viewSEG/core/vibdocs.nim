@@ -210,7 +210,6 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
       let fileRefPlace = if planeAt >= 0: st.vibReferencePlace(planeAt) else: -1
       result.value = refShown(st.chosenProjectName, w.params.projectReference, place,
         fileRefPlace, st.vibRefNoun(w), names)
-      result.explain = result.explain & "\n" & ProjectRefTip & "\n" & FileRefTip
     else:
       result.value = if place in 0 ..< names.len: names[place] else: "none"
     if signature:

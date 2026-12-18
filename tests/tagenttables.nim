@@ -144,6 +144,8 @@
 ## With Reset still saying targetPct 100 on a signature file, "a signature reset kept a target".
 ## With Judge set still saying it is not remembered, "Judge set said it is not remembered".
 ## With the settings row omitting the wheel's findings, "the settings row omitted the finding".
+## With the Ref row adding the tips of the combo's entries, "the Ref row said more than its
+## name cell".
 ## With Roles... offered on a SEG-Y window, "Roles... was offered on a SEG-Y window".
 ## With the kg and lb row omitted, "the units row was not the Units setting".
 ## With Advanced offered on a SEG-Y window, "Advanced was offered on a SEG-Y window".
@@ -1278,8 +1280,10 @@ proc main*() =
         doAssert refRow["value"].getStr == "Project's reference: Plan 1",
           "Plan 1 was not the shown reference: " & refRow["value"].getStr
         doAssert "projectReference" in refRow["change"].getStr, refRow["change"].getStr
-        doAssert ProjectRefTip in refRow["explain"].getStr and
-          FileRefTip in refRow["explain"].getStr
+        doAssert refRow["explain"].getStr == st.vibTip(st.plots[0], voRef) and
+          ProjectRefTip notin refRow["explain"].getStr and
+          FileRefTip notin refRow["explain"].getStr,
+          "the Ref row said more than its name cell: " & refRow["explain"].getStr
         var weighted = st.plots[0].params
         weighted.roles.judge = joWeighted
         (weighted.reactionMassKg, weighted.baseplateMassKg) = (1800.0, 900.0)
