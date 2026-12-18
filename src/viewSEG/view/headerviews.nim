@@ -8,9 +8,9 @@
 
 import std/[math, strutils, tables]
 import parseSEG
-import ../core/[components, properties, state]
+import ../core/[components, headers, properties, state]
 
-export properties
+export MaxSideBySide, properties
 
 type
   TableRow* = object
@@ -45,11 +45,6 @@ type
 
 func bytesOf(r: FieldRow): string =
   if r.last <= r.first: $r.first else: $r.first & "-" & $r.last
-
-const MaxSideBySide* = 64
-  ## value columns a header table shows side by side, at most (Dear ImGui
-  ## takes fewer than 512 columns; a SEG-D record may have 65 535 channel
-  ## sets a scan type): more come a page at a time (`pageOf`)
 
 func pageOf*(columns, page: int): Slice[int] =
   ## The value columns of `columns` that page `page` shows, `MaxSideBySide`

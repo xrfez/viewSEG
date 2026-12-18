@@ -68,7 +68,7 @@ const
       about: "The Missing traces window's controls and the values the application holds, " &
         "only when named."),
     StatePart(name: "headersOptions",
-      about: "The Headers window's controls and the values the application holds, " &
+      about: "Headers controls and their values, plus saved and default column arrays, " &
         "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
@@ -1344,7 +1344,12 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
   if "shotLog" in wanted: r["shotLog"]["table"] = state.shotTablePart(table.page)
   if parts != nil and "headersOptions" in wanted:
-    r["headersOptions"] = optionsJson(state.headersDocs)
+    let opts = state.settings.headers.headersOptionsOf
+    let part = optionsJson(state.headersDocs)
+    part["columns"] = toJson(opts.columns)
+    part["tableFields"] = toJson(opts.tableFields)
+    part["defaultTableFields"] = toJson(@DefaultTableFields)
+    r["headersOptions"] = part
   if parts != nil and "qualityOptions" in wanted:
     r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
@@ -1415,7 +1420,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
   ## `qualityOptions`, `missingOptions` and `headersOptions` give the corresponding window's
-  ## controls when named, independently of the frontend.
+  ## controls when named, independently of the frontend. `headersOptions` includes
+  ## the saved columns and trace-table fields and the default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

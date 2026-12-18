@@ -109,8 +109,12 @@ proc main*() =
 
   block headersWindowOptions:
     var st = initAppState()
+    defer: st.shutdown()
     let rows = st.headersDocs
     doAssert rows.len == ord(high(HeadersOption)) + 1 and st.headersDocs(overview = true).len == 7
+    doAssert rows[ord(hoScope)].label == "Rows", "the table scope uses the window's Rows label"
+    doAssert rows[ord(hoFindValue)].label == findValueText(),
+      "the Find value row uses the window's hint"
     var seen: HashSet[string]
     for o in HeadersOption:
       let row = rows[ord(o)]
@@ -119,7 +123,8 @@ proc main*() =
       doAssert row.label == o.headersLabel and row.explain.len > 0, $row
       doAssert (row.change.len > 0) != (row.refused.len > 0), "change or refused: " & $row
       if row.refused.len > 0:
-        doAssert row.value == "" and "user's choice" in row.refused, $row
+        doAssert row.value == "" and ("user's choice" in row.refused or
+          "clipboard" in row.refused), $row
       if o notin {hoTab, hoFollow, hoTraceTab, hoAsDisplayed, hoColumns, hoScope}:
         doAssert not row.available and row.whyNot == NoFileShown, "no file shown: " & $row
       else:

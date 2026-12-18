@@ -139,6 +139,8 @@
 ## accepted ..." names the value; without Description put back into a partial command, "a partial
 ## edit of a bare columns list"; without its level or core refusal, "headers options door" or
 ## "headers options core gate"; without the prefill, the omitted fields do not stay.
+## Swapping two saved Headers rows fails "the overview keeps its seven rows". Reading raw
+## saved columns from a file without Description fails "the columns array must be command-ready".
 ## Before map options existed, "map options failed at keep" reported the missing command.
 ## Without bounding the template, "map template was not bounded"; without keeping omitted
 ## fields, "map options changed an omitted field" or "map fold state"; without accepting every
@@ -1362,6 +1364,13 @@ proc main*() =
       st.useLiveAgentLevel(alKeep)
       var bare = st.settings
       bare.headers.columns = {hcName}
+      st.apply Command(kind: ckSettings, settings: bare)
+      let options = st.stateReport(fe, """{"parts":["headersOptions"]}""").body["headersOptions"]
+      let columns = options["columns"]
+      doAssert columns == %*["Description", "Name"], "the columns array must be command-ready"
+      let replaceColumns = %*{"kind": "headers options", "headersOptions": {"columns": columns}}
+      let roundTrip = st.runCommand(fe, $replaceColumns, applied)
+      doAssert not roundTrip.isError, roundTrip
       st.apply Command(kind: ckSettings, settings: bare)
       let repaired = st.runCommand(fe, command, applied)
       doAssert not repaired.isError, "a partial edit of a bare columns list: " & repaired

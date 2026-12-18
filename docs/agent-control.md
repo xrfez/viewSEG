@@ -217,7 +217,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `shotColumnsOptions` | no | The shot-log import's Columns window controls and the map the import was staged with, only when named. |  |
 | `qualityOptions` | no | The Trace quality window's controls and the values the application holds, only when named. |  |
 | `missingOptions` | no | The Missing traces window's controls and the values the application holds, only when named. |  |
-| `headersOptions` | no | The Headers window's controls and the values the application holds, only when named. |  |
+| `headersOptions` | no | Headers controls and their values, plus saved and default column arrays, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -497,18 +497,25 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   Use `report options` with `reportWindow: "missing"` and the field named by the row.
   Run uses `run missing traces`, Add job counts gives the preview's `jobConsumer`, and
   Stop gives the running scan's job number for `cancel job`. The tab, station filter and
-  sort, export choices and Database selection belong to the user in the window. The read
-  works with the window open, closed or never opened.
-- Request `{"parts":["headersOptions"]}` for the Headers window's controls with their tooltip
-  text in draw order: the tabs, Reopen with options, the sweep's partner button, Find, the
-  channel sets' Previous and Next, Follow the pointer, As displayed, the trace table's Rows,
-  Columns, Filter fields, Defaults, Graph and Find. The tab, ticks, columns and Rows follow
-  the saved options and are set with `headers options`; Reopen and the partner button take
-  `reopen`, with the file the row's value names. The Find texts, the graphed column, the
-  field filter and the sets' page belong to the user in the window and give no value. The
-  rows of what needs a file say "No file is shown." without one. The read works with the
-  window open, closed or never opened; the named `headers` part keeps its seven saved
-  options in the overview and gives these rows when named.
+  sort, export choices and Database selection belong to the user in the window. The statistic
+  lines row gives hover help. The read works with the window open, closed or never opened.
+- Request `{"parts":["headersOptions"]}` for the Headers window's controls and tooltips.
+  For `headers options`, read the saved replacement arrays at `headersOptions.columns` and
+  `headersOptions.tableFields`. The columns array includes `Description`, which the window
+  always shows. To restore the default fields, pass
+  `headersOptions.defaultTableFields` as the command's `headersOptions.tableFields` array.
+  Reopen uses `reopen` with the file named in the row. The sweep partner button uses
+  `{"kind":"open pair","panel":1}` with `path` omitted, so it uses the signature file
+  shown in the main panel and can search for its partner.
+- Graph, Find field, Find value and sort describe the reader's held trace-table request.
+  Read the complete request at `headers.table.asked` and send it as `table` in
+  `headers shown`, with `inspect` including `trace table`. Use `graph`, `findField`,
+  `findValue`, `sortBy` and `descending` in that request. Unsubmitted choices in the
+  window and clipboard actions belong to the user. Previous and Next require a record
+  with more than one page of channel sets. Previous is unavailable on the first page and
+  Next is unavailable on the last. The window holds the current page.
+  Both reads work with the window open, closed or never opened. The overview gives
+  seven saved `headers.options` rows, and the named `headers` part gives the full set.
 - The overview gives ten `quality.*` rows and nine `missing.*` rows. Both include the
   File and Folder tabs, folder, subfolders, Run, untold choice, Export CSV, statistics
   checkbox and filter. Only Trace quality includes the station-side choice.

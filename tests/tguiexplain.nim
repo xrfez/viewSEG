@@ -40,6 +40,8 @@
 ## tooltip cut".
 ## Drawing the Headers Follow the pointer, Reopen, Rows, Columns, Graph or Find tooltips with
 ## other words than their named-read rows fails "Headers <id> tooltip cut".
+## Replacing the field chooser's tooltip with "Wrong field filter help" fails the
+## named-read comparison for table-fields.filter.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -599,7 +601,7 @@ proc main*() =
       f.apply(Command(kind: ckCloseRefView, refWindow: f.core.refViews[0].id)),
       proc (f: FrameInfo): bool = f.core.refViews.len == 0)
 
-    proc reportTip(window, prefix, id, mark: string; field = "explain") =
+    proc reportTip(window, prefix, id, mark: string; field = "explain"; leading = "") =
       let part = prefix & "Options"
       let request = $(%*{"parts": [part]})
       var expected = ""
@@ -615,7 +617,7 @@ proc main*() =
         doAssert expected.len > 0, "no " & window & " " & field & " for " & id
         f.moveMouse(rect.centre)
       step(window & " " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(expected, window & " " & id, cutFrames))
+        proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
 
     # --- the Generate dialog (a sweep), and the Headers window's graph
     click("menu.Analysis")
@@ -647,6 +649,19 @@ proc main*() =
     headersTip("table-fields", "table.columns")
     headersTip("table.graph", "table.graph choice")
     headersTip("table.find.value", "table.find value")
+    click("table.columns")
+    step("the Headers field chooser", noop,
+      proc (f: FrameInfo): bool = f.markOf("table.chooser filter").size.x > 0)
+    headersTip("table-fields.filter", "table.chooser filter")
+    headersTip("table-fields.defaults", "table.chooser defaults")
+    step("the field chooser closes", proc (f: FrameInfo) =
+      let at = f.markOf("messages").centre
+      f.moveMouse(at)
+      f.pressMouse(at, true, 1)
+      f.pressMouse(at, false, 1), proc (f: FrameInfo): bool =
+        f.markOf("table.chooser").size.x == 0)
+    reportTip("Headers", "headers", "table.sort", "table.header keys.record",
+      leading = "keys.record\n")
     click("headers.tab summary")
     step("the Summary is drawn", noop,
       proc (f: FrameInfo): bool = f.markOf("headers.summary reopen").size.x > 0)
@@ -655,6 +670,21 @@ proc main*() =
     step("the Trace tab is drawn", noop,
       proc (f: FrameInfo): bool = f.markOf("headers.follow").size.x > 0)
     headersTip("follow-pointer", "headers.follow")
+    step("a trace is selected for the Headers tabs", proc (f: FrameInfo) =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      f.apply(Command(kind: ckSelect, traces: @[f.core.sessions[shown].base],
+        mode: smReplace)), proc (f: FrameInfo): bool =
+        f.markOf("headers.trace tab header").size.x > 0)
+    step("the trace fields are ready", noop,
+      proc (f: FrameInfo): bool = f.markOf("headers.trace find").size.x > 0)
+    headersTip("find", "headers.trace find")
+    click("headers.trace find")
+    step("the Headers field filter has text", proc (f: FrameInfo) = f.typeText("time"),
+      proc (f: FrameInfo): bool = f.markOf("headers.trace find clear").size.x > 0)
+    headersTip("find.clear", "headers.trace find clear")
+    click("headers.trace find clear")
+    click("headers.trace tab data")
+    headersTip("as-displayed", "headers.displayed")
     click("headers.tab summary")
     proc unseenGraph(f: FrameInfo): bool =
       if f.markOf("table.explain").size.x > 0: return false
@@ -850,6 +880,34 @@ proc main*() =
         vibOptionTip(id, mark)
       vibOptionTip("units", "job.unit kg", 0)
       vibOptionTip("units", "job.unit lb", 1)
+      step("the signature wheel closes", proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+          f.markOf("new plot 1.advanced").size.x == 0)
+      click("menu.View")
+      click("menu.window.headers")
+      step("the signature partner button is drawn", noop,
+        proc (f: FrameInfo): bool = f.markOf("headers.summary pair").size.x > 0)
+      headersTip("summary.pair", "headers.summary pair")
+      click("headers.summary pair")
+      step("the signature partner is shown", noop, proc (f: FrameInfo): bool =
+        let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+        shown >= 0 and f.core.sessions[shown].path == dat)
+
+    let manySets = fx.manySetsSegd(65)
+    step("show a record with two pages of channel sets", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: manySets, listFolder: false)),
+      proc (f: FrameInfo): bool =
+        let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+        shown >= 0 and f.core.sessions[shown].path == manySets)
+    click("headers.tab file")
+    step("the Channel sets tab is ready", noop,
+      proc (f: FrameInfo): bool = f.markOf("headers.file tab Channel sets").size.x > 0)
+    click("headers.file tab Channel sets")
+    step("the first page of sets is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("headers.sets st1cs1.channelType 0").size.x > 0)
+    headersTip("sets.previous", "headers.sets previous")
+    headersTip("sets.next", "headers.sets next")
 
     var at = 0
     var started = false

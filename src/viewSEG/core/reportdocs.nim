@@ -214,7 +214,7 @@ func missingLabel*(o: MissingOption): string =
   of moAddConfirm: qoAddConfirm.qualityLabel
   of moAddCancel: qoAddCancel.qualityLabel
   of moFileStop, moFolderStop: QualityStopLabel
-  of moFigures: "Statistic lines"
+  of moFigures: "Help for the statistic lines"
   of moSkipped: "Skipped"
   of moUnmatched: "Unmatched"
   of moNotChecked: "Not checked"
@@ -592,6 +592,8 @@ func missingDoc(o: MissingOption; st: AppState): OptionDoc =
       elif view.page.state == cpEmpty: QualityNoJobCounts
       else: o.missingDbWhy(view)
     result.refused = UserAction
+  of moFigures:
+    result.refused = "Informational. This row gives hover help for the statistic lines."
   of moDatabase, moDbSide, moDbAllRows, moDbSort, moReceiverLine..moMissing:
     result.whyNot = UserChoice
     result.refused = UserChoice

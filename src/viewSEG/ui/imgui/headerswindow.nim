@@ -145,8 +145,9 @@ proc shownSession(st: AppState): (int, int) =
 proc copyMenu(id: string; value: string; lines: openArray[SummaryLine]) =
   ## The right-click menu of a row: copy its value, or every line.
   if igBeginPopupContextItem(id.cstring, ImGui_PopupFlags_MouseButtonRight.cint):
-    if igMenuItem_Bool("Copy", "Ctrl+C", false, true): igSetClipboardText(value.cstring)
-    if igMenuItem_Bool("Copy the summary", nil, false, true):
+    if igMenuItem_Bool(hoCopyValue.headersLabel.cstring, "Ctrl+C", false, true):
+      igSetClipboardText(value.cstring)
+    if igMenuItem_Bool(hoCopySummary.headersLabel.cstring, nil, false, true):
       igSetClipboardText(summaryText(lines).cstring)
     igEndPopup()
 
@@ -176,8 +177,7 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
     setWrappedTooltip(hoReopen.headersTip.cstring)
   if ses.isSignature:
     igSameLine(0, -1)
-    let other = if ses.signature.kind == sgDat: ".vib" else: ".dat"
-    if igButton((pairLabel(other) & "##summarypair").cstring,
+    if igButton((pairLabel(ses.signature.kind) & "##summarypair").cstring,
         ImVec2_c(x: 0, y: 0)):
       output.openPair = true
     marks.mark("headers.summary pair")
@@ -285,11 +285,12 @@ proc valueMenu(table: FieldTable; column: int; value: string; marks: var Marks) 
   ## The right-click menu of a value: copy it, its column, or the table.
   if igBeginPopupContextItem("##value", ImGui_PopupFlags_MouseButtonRight.cint):
     marks.markWindow("headers.value menu")
-    if igMenuItem_Bool("Copy", "Ctrl+C", false, true): igSetClipboardText(value.cstring)
-    if table.columns.len > 1 and igMenuItem_Bool(("Copy the column of " &
+    if igMenuItem_Bool(hoCopyValue.headersLabel.cstring, "Ctrl+C", false, true):
+      igSetClipboardText(value.cstring)
+    if table.columns.len > 1 and igMenuItem_Bool((hoCopyColumn.headersLabel & " " &
         table.columns[column]).cstring, nil, false, true):
       igSetClipboardText(tableText(table, column).cstring)
-    if igMenuItem_Bool("Copy the table", nil, false, true):
+    if igMenuItem_Bool(hoCopyTable.headersLabel.cstring, nil, false, true):
       igSetClipboardText(tableText(table).cstring)
     igEndPopup()
   if igIsItemFocused() and igGetIO_Nil().KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_C, false):
@@ -308,7 +309,8 @@ proc findCell(ui: var HeadersUi; id: string; marks: var Marks) =
     setWrappedTooltip(hoFind.headersTip.cstring)
   if typed:
     igSameLine(0, -1)
-    if igButton((hoFindClear.headersLabel & "##clear" & id).cstring, ImVec2_c(x: igGetFrameHeight(), y: 0)):
+    if igButton((hoFindClear.headersLabel & "##clear" & id).cstring,
+        ImVec2_c(x: igGetFrameHeight(), y: 0)):
       zeroMem(addr ui.fieldFind[0], ui.fieldFind.len)
     marks.mark(id & " find clear")
     if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint): setWrappedTooltip(
@@ -500,7 +502,8 @@ proc drawText(ui: var HeadersUi; id, key: string; lines: proc (): string; fonts:
     fonts.withFont(frMono, 0):
       igTextUnformatted(cstring(text), nil)
     if igBeginPopupContextWindow("##copytext", ImGui_PopupFlags_MouseButtonRight.cint):
-      if igMenuItem_Bool("Copy the text", "Ctrl+C", false, true): igSetClipboardText(text.cstring)
+      if igMenuItem_Bool(hoCopyText.headersLabel.cstring, "Ctrl+C", false, true):
+        igSetClipboardText(text.cstring)
       igEndPopup()
     if igIsWindowFocused(0) and igGetIO_Nil().KeyCtrl and igIsKeyPressed_Bool(ImGui_Key_C, false):
       igSetClipboardText(text.cstring)
@@ -844,10 +847,10 @@ proc drawFileHeaders(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme;
             $facts.extendedText.len & "\n" & lines.join("\n")
         parts.join("\n\n"), fonts, marks)
       igEndTabItem()
-    if facts.stanzas.len > 0 and subTab("Stanzas", marks):
+    if facts.stanzas.len > 0 and subTab(hoStanza.headersLabel, marks):
       ui.drawStanzas(facts.stanzas, fileKey, fonts, t, marks)
       igEndTabItem()
-    if facts.userData.len > 0 and subTab("User data", marks):
+    if facts.userData.len > 0 and subTab(hoUserData.headersLabel, marks):
       ui.drawUserData(facts.userData, fileKey, fonts, t, marks)
       igEndTabItem()
   of skSegd:
@@ -931,7 +934,7 @@ proc drawFileHeaders(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme;
     if v.path == ses.path and (v.blocks.len > 0 or v.problems.len > 0 or v.rule.len > 0) and
         (standard != skSegd or (gather in 0 ..< ses.gathers.len and
         v.record == ses.file.segdRecordOf(ses.gathers[gather].traces.a))) and
-        subTab("Vendor", marks):
+        subTab(hoVendor.headersLabel, marks):
       drawVendor(v, t, fonts, marks)
       igEndTabItem()
   if standard != skSeg2:
@@ -988,7 +991,7 @@ proc drawTraceHeader(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; ma
     if v.blocks.len > 0 or v.problems.len > 0 or v.rule.len > 0:
       igDummy(ImVec2_c(x: 0, y: igGetStyle().ItemSpacing.y * 2))
       igSetNextItemOpen(not ui.vendorClosed, ImGui_Cond_Always.cint)
-      let open = igCollapsingHeader_TreeNodeFlags(("Vendor, trace " &
+      let open = igCollapsingHeader_TreeNodeFlags((hoVendor.headersLabel & ", trace " &
         $(answer.traces[k].trace + 1) & "##vendortrace" & $k).cstring, 0)
       if igIsItemToggledOpen(): ui.vendorClosed = not open
       marks.mark("headers.vendor trace " & $k)
@@ -1109,15 +1112,16 @@ proc drawTraceData(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerIn
               if i < 64: marks.mark("headers.data " & $i & " " & $c)
               if igBeginPopupContextItem("##sample", ImGui_PopupFlags_MouseButtonRight.cint):
                 marks.markWindow("headers.data menu")
-                if igMenuItem_Bool("Copy", "Ctrl+C", false, true): igSetClipboardText(v.cstring)
-                if igMenuItem_Bool(("Copy the column of " & traceLabel(d, withFile) &
+                if igMenuItem_Bool(hoCopyValue.headersLabel.cstring, "Ctrl+C", false, true):
+                  igSetClipboardText(v.cstring)
+                if igMenuItem_Bool((hoCopyColumn.headersLabel & " " & traceLabel(d, withFile) &
                     cutWords(n, 1)).cstring, nil, false, true):
                   var all: seq[TraceDetail]
                   for kk in traces: all.add answer.traces[kk]
                   igSetClipboardText(dataText(all, c).cstring)
                 marks.mark("headers.data copy column")
-                if igMenuItem_Bool(("Copy the table" & cutWords(n, traces.len)).cstring, nil,
-                    false, true):
+                if igMenuItem_Bool((hoCopyTable.headersLabel & cutWords(n, traces.len)).cstring,
+                    nil, false, true):
                   var all: seq[TraceDetail]
                   for kk in traces: all.add answer.traces[kk]
                   igSetClipboardText(dataText(all).cstring)
@@ -1156,7 +1160,7 @@ proc drawTrace(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerInPlot
     var shown = ui.shownTraceTab
     let headerFlags = if select and wanted == ttHeader: ImGui_TabItemFlags_SetSelected.cint
                       else: 0.cint
-    let header = igBeginTabItem("Header", nil, headerFlags)
+    let header = igBeginTabItem(cstring($ttHeader), nil, headerFlags)
     marks.mark("headers.trace tab header")
     if header:
       shown = ttHeader
@@ -1165,7 +1169,7 @@ proc drawTrace(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerInPlot
       igEndTabItem()
     let dataFlags = if select and wanted == ttData: ImGui_TabItemFlags_SetSelected.cint
                     else: 0.cint
-    let data = igBeginTabItem("Data", nil, dataFlags)
+    let data = igBeginTabItem(cstring($ttData), nil, dataFlags)
     marks.mark("headers.trace tab data")
     if data:
       shown = ttData

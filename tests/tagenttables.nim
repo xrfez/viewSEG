@@ -184,8 +184,9 @@
 ## With the busy wait of the records thread left at its 30 s, the failed moves write
 ## ("the write did not fail") can outlast the 60 s every wait is given on a loaded machine.
 
-## Headers: with the `headersOptions` read given in the overview too, "the named read appeared in the
-## overview" failed.
+## Headers: putting the named part in the overview fails "the named read appeared in the
+## overview". The old rows fail the pair command, held Graph and Find, replacement arrays,
+## Copy actions, sort row, gather refusal and absent paging checks.
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils, tables, times]
 import parseSEG
@@ -990,6 +991,8 @@ proc main*() =
         " check against: import a survey with an X or O relation file."
     doAssert byId["file.add"]["whyNot"].getStr == "no project is open"
     doAssert byId["folder.stop"]["whyNot"].getStr == "No scan is running for this tab."
+    doAssert byId["figures"]["label"] == %"Help for the statistic lines" and
+      byId["figures"]["refused"].getStr.startsWith("Informational."), $byId["figures"]
     for id in ["database.side", "database.allrows", "database.sort", "filter", "statistics"]:
       doAssert byId[id]["value"].getStr == "" and "user's choice" in byId[id]["refused"].getStr
     doAssert byId["database.export"]["whyNot"].getStr ==
@@ -1000,43 +1003,180 @@ proc main*() =
     doAssert "missingOptions" in toolList(), "the Missing traces read is missing from the tool list"
     doAssert st.stateReport(fe, """{"parts":["missing"]}""").body["missing"]["options"] == rows
 
+  block headersCommandContracts:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.agentLevel = alKeep
+      const named = """{"parts":["headersOptions","headers"]}"""
+      var failures: seq[string]
+      template expect(condition: bool; message: string) =
+        if not condition: failures.add message
+      proc readPart(): JsonNode = st.stateReport(Frontend(), named).body
+      proc row(report: JsonNode; id: string): JsonNode =
+        for item in report["headersOptions"]["options"]:
+          if item["id"].getStr == "headers." & id: return item
+        result = newJObject()
+
+      let initial = readPart()
+      for (id, label) in [("copy.value", "Copy"), ("summary.copy", "Copy the summary"),
+          ("copy.column", "Copy the column of"), ("copy.table", "Copy the table"),
+          ("copy.text", "Copy the text"), ("table.copy.row", "Copy the row"),
+          ("table.copy.rows", "Copy the rows read")]:
+        let item = initial.row(id)
+        expect(item{"label"}.getStr == label and "clipboard" in item{"refused"}.getStr,
+          "missing user-only Copy action " & label)
+
+      let dir = fx.dir / "4321" / "20010203"
+      let datTime = DatTime(year: 2001, month: 2, day: 3, hour: 4, second: 30,
+        nanosecond: 500_000_000)
+      let vibTime = VibTime(year: 2001, month: 2, day: 3, hour: 4, second: 30)
+      let path = datFile(dir, "4321_0.dat", SynthDat(samples: 600, serial: 4321,
+        vibrator: 12, trigger: datTime))
+      let partner = vibFile(dir, "0007.VIB", SynthVib(start: vibTime))
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path, listFolder: false)
+      doAssert st.settle(st.sessions.len == 1 and st.shownFile(st.findPanel(MainPanel)) >= 0)
+      let dat = readPart()
+      let pair = dat.row("summary.pair")
+      expect(pair["available"].getBool and "not looked for yet" in pair["value"].getStr and
+        "open pair" in pair["change"].getStr and "Omit path" in pair["change"].getStr and
+        "main panel" in pair["change"].getStr, "the partner row must search with path omitted")
+      expect(pair["label"].getStr == "Open the .vib of this sweep", "the .dat button names .vib")
+      for id in ["sets.previous", "sets.next"]:
+        let page = dat.row(id)
+        expect(not page["available"].getBool and
+          page["whyNot"].getStr == "The record shown has no channel sets to page through.",
+          "signature file should have no paging: " & id)
+      var applied = false
+      expect(not st.runCommand(Frontend(), """{"kind":"open pair","panel":1}""", applied).isError,
+        "open pair refused the advertised request")
+      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == partner),
+        "open pair did not find the signature partner: " & st.pairText(path)
+      let vib = readPart().row("summary.pair")
+      doAssert vib["label"] == %"Open the .dat of this sweep" and
+        "4321_0.dat" in vib["value"].getStr, $vib
+
+      let segy = fx.surveySegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: segy, listFolder: false)
+      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == segy)
+      let request = %*{"fields": ["keys.offset"], "graph": "keys.offset",
+        "findField": "keys.offset", "findValue": "10..20", "sortBy": "keys.offset",
+        "descending": true, "rows": {"a": 0, "b": 9}}
+      let inspect = %*{"kind": "headers shown", "inspect": ["trace table"], "table": request}
+      doAssert not st.runCommand(Frontend(), $inspect, applied).isError
+      let shown = readPart()
+      let asked = shown["headers"]["table"]["asked"]
+      for (id, field) in [("table.graph", "graph"), ("table.find.field", "findField"),
+          ("table.find.value", "findValue")]:
+        let item = shown.row(id)
+        expect(item{"value"} == asked[field] and item{"value"} == request[field] and
+          "headers shown" in item{"change"}.getStr and "headers.table.asked" in
+          item{"change"}.getStr and "user" in item{"change"}.getStr,
+          "held reader request and the user's choice are separate for " & field)
+      let unrelated = %*{"kind": "headers shown", "inspect": ["record headers"],
+        "table": request}
+      doAssert not st.runCommand(Frontend(), $unrelated, applied).isError
+      let record = readPart()
+      for id in ["table.graph", "table.find.field", "table.find.value", "table.sort"]:
+        doAssert record.row(id){"value"} == %"", "inactive trace-table request leaks into " & id
+      let sort = shown.row("table.sort")
+      expect(sort{"value"}.getStr == "keys.offset (descending)" and
+        "Click to sort by it" in sort{"explain"}.getStr and "sortBy" in
+        sort{"change"}.getStr and "descending" in sort{"change"}.getStr,
+        "sort row must describe the held sortBy and descending")
+
+      let settings = %*{"columns": ["Description", "Name"], "tableFields": ["a, b"]}
+      let command = %*{"kind": "headers options", "headersOptions": settings}
+      doAssert not st.runCommand(Frontend(), $command, applied).isError
+      let saved = readPart()
+      let arrays = saved["headersOptions"]
+      expect(arrays{"columns"} == settings["columns"] and
+        arrays{"tableFields"} == settings["tableFields"] and
+        arrays{"defaultTableFields"} == %(@DefaultTableFields),
+        "saved and default arrays are missing or lose field boundaries")
+      for (id, field) in [("columns", "columns"), ("table-fields", "tableFields"),
+          ("table-fields.defaults", "defaultTableFields")]:
+        expect("headersOptions." & field in saved.row(id){"change"}.getStr,
+          "replacement array is not named for " & id)
+      if arrays.hasKey("defaultTableFields"):
+        command["headersOptions"]["tableFields"] = arrays["defaultTableFields"]
+        expect(not st.runCommand(Frontend(), $command, applied).isError and
+          st.settings.headers.tableFields == @DefaultTableFields, "Defaults array is not reusable")
+
+      let session = st.sessions[st.shownFile(st.findPanel(MainPanel))]
+      session.asGathered("Receiver gather", @[segy], newSeq[int32](session.len))
+      let reopen = readPart().row("summary.reopen")
+      let why = readPart()["headers"]["options"].elems.filterIt(it["id"] ==
+          %"headers.summary.reopen")
+      expect(not reopen["available"].getBool and reopen["whyNot"] == %GatherNoReopen and
+        why == @[reopen], "Headers Reopen must give the receiver gather command's refusal")
+
+      let empty = fx.dir / "headers only.sgy"
+      writeFile(empty, readFile(segy)[0..<3600])
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: empty, listFolder: false)
+      doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == empty)
+      let noRecord = readPart()
+      for id in ["sets.previous", "sets.next"]:
+        let page = noRecord.row(id)
+        doAssert not page["available"].getBool, "no record for channel-set paging: " & id
+      let ordinary = noRecord.row("summary.pair")
+      doAssert not ordinary["available"].getBool and ordinary["value"].getStr == "" and
+        ordinary["label"] == %"Open the .vib / .dat of this sweep", $ordinary
+
+      for count in [64, 65]:
+        let sets = fx.manySetsSegd(count)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: sets, listFolder: false)
+        doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+          st.sessions[st.shownFile(st.findPanel(MainPanel))].path == sets)
+        let pages = readPart()
+        let previous = pages.row("sets.previous")
+        let next = pages.row("sets.next")
+        doAssert previous["available"] == %(count > 64) and next["available"] == %(count > 64),
+          "page availability with " & $count & " channel sets"
+        doAssert "first page" in previous["refused"].getStr and
+          "last page" in next["refused"].getStr, "paging refusals name the page boundaries"
+      doAssert failures.len == 0, failures.join("\n")
+
   block headersOptionsNamed:
-    let st = initAppState()
+    var st = initAppState()
+    defer: st.shutdown()
     let fe = Frontend()
-    let envelope = parseJson(st.stateReport(fe, """{"parts":["headersOptions"]}"""))
-    doAssert not envelope{"isError"}.getBool, "the named Headers read was refused"
-    let reply = parseJson(envelope["content"][0]["text"].getStr)
-    doAssert reply.hasKey("headersOptions"), "the named Headers read was refused"
-    let rows = reply["headersOptions"]["options"]
-    let ids = ["tab", "summary.reopen", "summary.pair", "find", "find.clear", "sets.previous",
-      "sets.next", "follow-pointer", "trace-tab", "as-displayed", "columns", "table-scope",
-      "table-scope.record", "table-scope.file", "table-fields", "table-fields.filter",
-      "table-fields.defaults", "table.graph", "table.find.field", "table.find.value",
-      "table.find.clear"]
-    doAssert rows.len == ids.len, "the Headers read should cover all controls"
-    var byId: Table[string, JsonNode]
-    for i, id in ids:
-      let row = rows[i]
-      doAssert row["id"].getStr == "headers." & id, $row
+    const named = """{"parts":["headersOptions"]}"""
+    const headers = """{"parts":["headers"]}"""
+    let envelope = st.stateReport(fe, named)
+    doAssert not envelope.isError, "the named Headers read was refused"
+    let part = envelope.body["headersOptions"]
+    let rows = part["options"]
+    doAssert rows.len == 33, "the Headers read should cover all controls"
+    var ids: seq[string]
+    for row in rows:
+      ids.add row["id"].getStr
       doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
       doAssert row.hasKey("change") != row.hasKey("refused"), $row
-      byId[id] = row
+    let original = ["tab", "summary.reopen", "summary.pair", "find", "find.clear",
+      "sets.previous", "sets.next", "follow-pointer", "trace-tab", "as-displayed",
+      "columns", "table-scope", "table-scope.record", "table-scope.file", "table-fields",
+      "table-fields.filter", "table-fields.defaults", "table.graph", "table.find.field",
+      "table.find.value", "table.find.clear"].mapIt("headers." & it)
+    doAssert ids.filterIt(it in original) == original, "an existing Headers row moved or vanished"
     for id in ["find", "find.clear", "sets.previous", "sets.next", "table-fields.filter",
-        "table.graph", "table.find.field", "table.find.value", "table.find.clear"]:
-      doAssert byId[id]["value"].getStr == "" and "user's choice" in byId[id]["refused"].getStr,
-        "a window-only control is the user's: " & id
-    doAssert byId["summary.reopen"]["whyNot"].getStr == "No file is shown."
-    doAssert byId["summary.pair"]["whyNot"].getStr == "No file is shown."
-    doAssert byId["table-scope.record"]["whyNot"].getStr == "No file is shown."
-    doAssert byId["follow-pointer"]["value"].getStr == "on" and
-      byId["follow-pointer"]["available"].getBool
-    doAssert "headers options" in byId["table-scope"]["change"].getStr
-    doAssert "reopen" in byId["summary.reopen"]["change"].getStr
+        "table.find.clear", "file.block", "file.stanzas", "file.user-data", "trace.vendor"]:
+      let at = ids.find("headers." & id)
+      doAssert at >= 0 and rows[at]["value"].getStr == "" and
+        "user's choice" in rows[at]["refused"].getStr, "a window-only control is the user's: " & id
+    for id in ["summary.reopen", "summary.pair", "table-scope.record", "sets.previous",
+        "sets.next"]:
+      doAssert rows[ids.find("headers." & id)]["whyNot"].getStr == "No file is shown."
+    let follow = rows[ids.find("headers.follow-pointer")]
+    doAssert follow["value"].getStr == "on" and follow["available"].getBool
     let overview = st.stateReport(fe, "{}").body
     doAssert not overview.hasKey("headersOptions"), "the named read appeared in the overview"
     doAssert overview["headers"]["options"].len == 7, "the overview lost the original rows"
     doAssert "headersOptions" in toolList(), "the Headers read is missing from the tool list"
-    doAssert st.stateReport(fe, """{"parts":["headers"]}""").body["headers"]["options"] == rows
+    doAssert st.stateReport(fe, headers).body["headers"]["options"] == rows
 
   block seismicOptionsNamed:
     var st = initAppState()

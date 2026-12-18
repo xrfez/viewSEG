@@ -13,7 +13,7 @@
 ## settings" failed; with `whyNot` ignoring `relationsLayer` for the Missing traces window,
 ## "without relation records" failed; with the layer id made from the name alone, "two
 ## files of one name" failed; with Run's `change` left empty, "run names its command" failed;
-## with the figures label set back to "Statistics", "figures row is labelled" failed.
+## with the old figures label, "figures row must describe its hover help" failed.
 
 import std/[os, sets, strutils]
 import viewSEG/core/[optiondocs, reportdocs, state]
@@ -102,8 +102,8 @@ proc main*() =
     doAssert "missing.run" in m and "quality" notin m and "this part" notin m,
       "missing run names its own read: " & m
     let f = st.missingDocs.byId("missing.figures")
-    doAssert f.label == "Statistic lines",
-      "figures row is labelled by the lines it helps: " & f.label
+    doAssert f.label == "Help for the statistic lines" and f.refused.startsWith("Informational."),
+      "figures row must describe its hover help: " & $f
 
   block withRelationRecordsAndAFile:
     withFixtures fx:

@@ -9,7 +9,7 @@
 ## (read off the UI thread), Channel sets puts the channel sets side by side
 ## with the fields that differ marked, and External shows the external
 ## header's bytes. A record of 600 channel sets shows them 64 side by side,
-## a page at a time (Next, to the last page).
+## a page at a time. Previous on page one and Next on the last page keep the page shown.
 ##
 ## The Trace tab (SEG-Y): empty until a trace is chosen; the trace under the
 ## pointer in the plot, kept when the pointer goes to the Headers window; a
@@ -341,6 +341,12 @@ proc main*() =
           doAssert f.shown("headers.sets page") and f.shown("headers.sets next"),
             "no line of the pages"
           f.shoot("headers-sets-many-segd.png"))),
+      ("Previous on page one", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.sets previous")
+        result = wait > 8
+        if result:
+          doAssert f.shown("headers.sets st1cs1.channelType 0"),
+            "Previous changed the first page")),
       ("next page", Step(proc (f: FrameInfo; wait: int): bool =
         f.click(wait, "headers.sets next")
         # (a row is named by its first column's set: now set 65)
@@ -348,7 +354,13 @@ proc main*() =
         if result: f.shoot("headers-sets-many-next-segd.png"))),
       ("last page", Step(proc (f: FrameInfo; wait: int): bool =
         for k in 0 ..< 8: f.click(wait - 10 * k, "headers.sets next")
-        result = wait > 90 and f.shown("headers.sets st1cs577.channelType 0")))],
+        result = wait > 90 and f.shown("headers.sets st1cs577.channelType 0"))),
+      ("Next on the last page", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.sets next")
+        result = wait > 8
+        if result:
+          doAssert f.shown("headers.sets st1cs577.channelType 0"),
+            "Next changed the last page"))],
       fx.dir / "cache")
 
     # Pick the Summary's first row. A long folder path can wrap onto

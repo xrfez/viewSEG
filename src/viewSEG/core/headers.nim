@@ -30,6 +30,7 @@ import fielddocs, openchoice, tracetable, traceids, vendormaps
 export FileSummary, ChannelSetSummary, JoinGroup, openchoice, vendormaps
 
 const
+  MaxSideBySide* = 64        ## At most this many value columns fit beside each header field.
   MaxRawBytes* = 1024 * 1024 ## the bytes of a block without named fields kept to show, at most
 
 type

@@ -77,10 +77,12 @@ proc drawChooser(ui: var TableUi; st: AppState; answer: TableAnswer; standard: S
     discard igInputTextWithHint("##filter", hoFieldFilter.headersLabel.cstring, cast[cstring](
         addr ui.chooser[0]),
       csize_t(ui.chooser.len), 0, nil, nil)
+    marks.mark("table.chooser filter")
     tip(hoFieldFilter.headersTip)
     let filter = ($cast[cstring](addr ui.chooser[0])).toLowerAscii
     igSameLine(0, -1)
-    if igSmallButton(hoFieldDefaults.headersLabel.cstring): st.setFields(@DefaultTableFields, commands)
+    if igSmallButton(hoFieldDefaults.headersLabel.cstring):
+      st.setFields(@DefaultTableFields, commands)
     marks.mark("table.chooser defaults")
     tip(hoFieldDefaults.headersTip)
     var fields = st.settings.headers.tableFields
@@ -163,7 +165,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   template answer: untyped = st.inspection.answer.table
   # Rows: the record or the file; the columns; the graph.
   igAlignTextToFramePadding()
-  igTextUnformatted("Rows", nil)
+  igTextUnformatted(hoScope.headersLabel.cstring, nil)
   for s in TableScope:
     igSameLine(0, -1)
     if igRadioButton_Bool((if s == tsRecord: hoScopeRecord else: hoScopeFile).headersLabel.cstring,
@@ -174,18 +176,19 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       ui.view.rows = 0 .. -1
     marks.mark("table.scope " & $s)
     tip((if s == tsRecord: hoScopeRecord else: hoScopeFile).headersTip)
-  sameLineIfRoom("Columns...", 2)
+  sameLineIfRoom(hoFields.headersLabel, 2)
   ui.drawChooser(st, answer, ses.facts.summary.standard, t, marks, commands)
-  sameLineIfRoom("Graph: Receiver point")
+  let graphPrefix = hoGraph.headersLabel & ": "
+  sameLineIfRoom(graphPrefix & "Receiver point")
   igSetNextItemWidth(igGetFontSize() * 12)
   let graphLabel = if ui.view.graph.len == 0: "No graph"
-                   else: "Graph: " & columnLabel(ui.view.graph, answer.catalogue)
+                   else: graphPrefix & columnLabel(ui.view.graph, answer.catalogue)
   if igBeginCombo("##graph", graphLabel.cstring, 0):
     if igSelectable_Bool("No graph", ui.view.graph.len == 0, 0, ImVec2_c(x: 0, y: 0)):
       ui.view.graph = ""
     marks.mark("table.graph none")
     for f in ui.view.fields:
-      if igSelectable_Bool(("Graph: " & columnLabel(f, answer.catalogue) & "##" & f).cstring,
+      if igSelectable_Bool((graphPrefix & columnLabel(f, answer.catalogue) & "##" & f).cstring,
           ui.view.graph == f, 0, ImVec2_c(x: 0, y: 0)):
         ui.view.graph = f
       marks.mark("table.graph " & f)
@@ -194,7 +197,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
   tip(hoGraph.headersTip)
   # Find: a column and a value or a range.
   igAlignTextToFramePadding()
-  igTextUnformatted("Find", nil)
+  igTextUnformatted(FindLabel.cstring, nil)
   igSameLine(0, -1)
   if ui.view.findField.len > 0 and ui.view.findField notin ui.view.fields:
     ui.view.findField = ""
@@ -288,7 +291,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
         let field = ui.view.fields[c - 1 - extra]
         marks.mark("table.header " & field)
         if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-          setWrappedTooltip((field & "\nClick to sort by it").cstring)
+          setWrappedTooltip((field & "\n" & hoSort.headersTip).cstring)
   igPopItemFlag()
   let specs = igTableGetSortSpecs()
   if specs != nil and specs.SpecsCount > 0 and specs.SpecsDirty:
@@ -376,10 +379,10 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
         marks.markWindow("table.menu")
         var labels: seq[string]
         for f in ui.view.fields: labels.add columnLabel(f, answer.catalogue)
-        if igMenuItem_Bool("Copy the row", nil, false, true):
+        if igMenuItem_Bool(hoCopyRow.headersLabel.cstring, nil, false, true):
           igSetClipboardText(traceTableText(labels, answer, r .. r).cstring)
-        if igMenuItem_Bool(("Copy the rows read (" & $answer.rowTraces.len & ")").cstring, nil,
-            false, true):
+        if igMenuItem_Bool((hoCopyRows.headersLabel & " (" & $answer.rowTraces.len & ")").cstring,
+            nil, false, true):
           igSetClipboardText(traceTableText(labels, answer).cstring)
         marks.mark("table.copy rows")
         igEndPopup()
