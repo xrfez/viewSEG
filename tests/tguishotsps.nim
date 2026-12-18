@@ -6,7 +6,9 @@
 ## written and left out; another log merged into the table keeps the file chosen; a
 ## name taken after the window looked at it is refused by the export's job, the panel
 ## says so and the file is kept; the window's thread makes no file call through any
-## of it; a table with no shot point leaves the button dim, with its reason.
+## of it; a table with no shot point leaves the button dim, with its reason, and the command
+## and its row refuse it with that reason (removing the refusal from shotSpsWhy: "The command
+## row did not say the window's reason").
 ## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
 ## its dialog; the steps answer Keep with its button, and Remove for the log with no
 ## shot point. A menu import whose columns are not remembered stops on the column map
@@ -261,15 +263,16 @@ proc main*() =
         prefix & disabledWhy in f.markNames(prefix))
 
     let omitted = fx.dir / "omitted.sps"
-    step("the command accepts a table without shot points", proc (f: FrameInfo) =
+    step("the command refuses a table without shot points", proc (f: FrameInfo) =
       let answer = f.core.stateReport(f.frontend, """{"parts":["shotLogOptions"]}""")
       let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
       for row in reply["shotLogOptions"]["options"]:
         if row["id"].getStr == "shot-log.sps.run":
-          doAssert row["available"].getBool, "The command row refused a table without shot points"
+          doAssert not row["available"].getBool and row["whyNot"].getStr == disabledWhy,
+            "The command row did not say the window's reason: " & $row
       f.apply(Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(), spsDest: omitted)),
       proc (f: FrameInfo): bool =
-        not f.core.spsRunning and "No row could be written." in f.core.spsOutcome)
+        not f.core.spsRunning and not fileExists(omitted))
 
     var at = 0
     var started = false

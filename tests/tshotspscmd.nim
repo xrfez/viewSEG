@@ -14,13 +14,15 @@
 ## row was left out". With the empty table's refusal removed, "an empty table was not
 ## refused". With the export reading the loaded log's rows, "the table's edit is not in
 ## the file".
+## Seen to fail: with the no-shot-point refusal removed from shotSpsWhy, "a table with no
+## shot point was not refused" (the command started a job) and the sps.run row had no reason.
 ## Seen to fail: with the job passing `replace = true`, "an existing file was
 ## replaced". With the command asking the drive whether the name is taken, the
 ## list of file calls on the UI thread is not empty.
 
 import std/[options, os, strutils]
 import parseSEG
-import viewSEG/core/[shotlog, shotlogsps, threads]
+import viewSEG/core/[optiondocs, shotlog, shotlogsps, threads]
 import viewSEG/core/app/shottable
 import viewSEG/core/state {.all.}
 import utils/[faultyfs, fixtures, waiting]
@@ -86,6 +88,27 @@ proc main*() =
       doAssert st.settle(not st.spsRunning and st.jobs.active.len == 0)
       doAssert fileExists(dir / "run.sps"), "the run's table was not exported"
       doAssert "1000" in readFile(dir / "run.sps")
+      discard st.shutdown()
+
+    block no_shot_point_is_refused:
+      # rows, but none has a shot point: the window's Export is dimmed with NoSpsRows
+      let noPointLog = dir / "nopoint.csv"
+      writeFile(noPointLog, "line,x,y,time\n10,500.5,2000.5," & at(0) & "\n" &
+        "10,501.5,2001.5," & at(10) & "\n")
+      var st = start(dir / "config-np")
+      st.project(dir / "jobnp")
+      st.importInto(noPointLog, mapOf(@[crSourceLine, crX, crY, crTime]), 2)
+      doAssert not st.shotTableView[].hasShotPoint, "the table has a shot point"
+      let dest = dir / "np.sps"
+      st.apply Command(kind: ckExportShotSps, spsOptions: opts, spsDest: dest)
+      doAssert not st.spsRunning and st.jobs.active.len == 0,
+        "a table with no shot point was not refused"
+      doAssert st.log[st.log.len - 1].text ==
+        "Ignored \"export SPS\": " & NoSpsRows,
+        "the refusal: " & st.log[st.log.len - 1].text
+      doAssert st.shotSpsWhy(true) == NoSpsRows and st.shotLogWhy(slSpsRun) == NoSpsRows,
+        "the command and the window's tip say different things"
+      doAssert not fileExists(dest), "a file was written"
       discard st.shutdown()
 
     block export_writes_the_table:

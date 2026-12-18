@@ -336,8 +336,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   The filter, Problems only, Only selected, Allow editing, tabs and unsubmitted SPS options
   belong to the user in the window. Their rows give an empty value. The `export SPS` command takes
   its own `spsOptions` and requires a file name in `spsDest`. Its row reports whether the command
-  can start with a supplied destination. A running export or an empty table prevents it from
-  starting. The same read works with the window open, closed or never opened, and with the app
+  can start with a supplied destination. A running export, an empty table or a table in which no shot has a shot point prevents it from
+  starting; the row and the refusal give the sentence the window's Export tip gives. The same read works with the window open, closed or never opened, and with the app
   minimized.
 - `shotLog`: The Shot log window's saved option (`shotLog`: `followPlot`, and `options` with what it does and the command that sets it) and the shot table as the window holds it (`table`). `table.columns` lists every column but an ignored one, in catalogue order (the window may hide or move some), each with its `col` (what `edit shot log cell` takes as `logCol`) and `name`. `table.rows` is a page of the shots in time order, paged like the other tables (`rows`, `offset`, `total`, `next`; rows only when `shotLog` is named in `parts`). Each row has `row` (the number `select shot log rows` and `edit shot log cell` take), `time` (as the window's Time (UTC) column), `timeUs`, `cells` (one text per column in the order of `columns`) and `problems` (the Shot log window's status tooltip for that row: the texts it flags, joined with "; ", empty when the row has no warning). `table.revision` changes when the table does. With no shot table read, `rows` is empty and `notes` says so. Nothing is read from disk to answer.
 - `componentColours`: The component colours (`componentColours`: `hydrophone`, `vertical`, `inline` and `crossline`, each `#rrggbb`, and `options` with what each does and the command that sets it).

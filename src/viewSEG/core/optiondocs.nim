@@ -329,7 +329,6 @@ const
   NoUndoShot = "No cell edit to undo."
   NoRedoShot = "No cell edit to redo."
   NoShotSort = "No column sort is set."
-  NoSpsRows = "No shot of the shot table has a shot point, so there is nothing to write as SPS."
   SpsReading = "The log is still being read."
   ShotLayoutChange = "command \"" & $ckShotLayout & "\": slogLayout (columns, sort)."
 

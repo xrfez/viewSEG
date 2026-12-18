@@ -28,6 +28,8 @@
 ## Without the named Shot log options read, it is refused on a bare frontend.
 ## Counting the raw layout keys makes Clear sort available for an absent column.
 ## Removing the running or empty-table export refusals loses those reasons from the read.
+## Removing the no-shot-point refusal from shotSpsWhy loses NoSpsRows from the sps.run row and the
+## command (seen: "sps.run for a table with no shot point").
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
@@ -674,6 +676,24 @@ proc shotLogTable() =
     let temporary = withoutProject.stateReport(Frontend(), optionsPart).body["shotLogOptions"]
     doAssert temporary["options"].rowOf("edit-cell"){"whyNot"}.getStr == SessionNotEdited,
       "The named options missed the read-only table"
+    # rows but no shot point: the row and the command give the window's own sentence
+    let noPoint = fx.dir / "nopoint.csv"
+    writeFile(noPoint, "X,Y,UTC microseconds\n5,6,1300000010000000\n7,8,1300000020000000\n")
+    withoutProject.apply Command(kind: ckImportShotLog, logPath: noPoint)
+    doAssert withoutProject.settle(withoutProject.shotTableListed and
+      withoutProject.jobs.active.len == 0 and withoutProject.shotTableView.view.rows.len == 2),
+      "the log without a shot point was not read"
+    doAssert not withoutProject.shotTableView[].hasShotPoint, "the log has a shot point"
+    let noRows = withoutProject.stateReport(Frontend(), optionsPart)
+      .body["shotLogOptions"]["options"].rowOf("sps.run")
+    doAssert not noRows["available"].getBool and noRows{"whyNot"}.getStr == NoSpsRows,
+      "sps.run for a table with no shot point: " & $noRows
+    withoutProject.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
+      spsDest: fx.dir / "nopoint.sps")
+    doAssert not withoutProject.spsRunning and
+      withoutProject.log[withoutProject.log.len - 1].text ==
+      "Ignored \"export SPS\": " & NoSpsRows,
+      "the command with no shot point: " & withoutProject.log[withoutProject.log.len - 1].text
 
 proc flaggedShotRow() =
   ## A row the Shot log window flags carries that status text; a clean row is empty.

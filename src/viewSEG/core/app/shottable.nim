@@ -135,6 +135,9 @@ const
     ## why the table's grid layout is not set with no project open
   EmptyShotTable* = ## why an SPS export is refused when the table has no shot
     "the shot table holds no shots: import a shot log first"
+  NoSpsRows* = ## why an SPS export is refused when no shot of the table has a shot point: the
+                 ## Export tip and the agent's command and sps.run row all say it
+    "No shot of the shot table has a shot point, so there is nothing to write as SPS."
   SpsRunning* = ## why an SPS export is refused while one is under way: the Export tip
                   ## and the agent's sps.run row both say it
     "An SPS export is already running."
