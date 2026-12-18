@@ -949,7 +949,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
   let shown = state.shownFile(state.findPanel(MainPanel))
   if shown >= 0:
     for c in state.earlierOf(state.sessions[shown].path):
-      earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
+      earlier.add %*{"key": c.doc, "kept": keptWords(c.edits, c.marks), "marks": c.marks,
+        "traces": c.traces,
         "opened": $c.opened, "unconfirmed": c.unconfirmed}
   if not state.inProject:
     let crs = state.mapCrs

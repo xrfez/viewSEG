@@ -84,6 +84,7 @@ type
     quick*: Option[uint64]
     modified*, madeAt*: int64
     traces*: int64              ## okContent: its trace count when last seen, 0 when not known
+    marks*: int64               ## okContent: its stored pick marks (Forget removes them too)
 
   LookupItem* = object
     path*: string
@@ -159,9 +160,11 @@ const
     ## the lookup of the contents with a stamp's size and quick hash (`?1` size,
     ## `?2` quick bits, `?3` modified)
   OffersAtPathSql* = "SELECT s.content_id, s.name, c.size, c.quick, s.modified, " &
-    "e.changed_at, e.lists, c.traces FROM sighting s JOIN edits e ON e.content_id = s.content_id " &
+    "e.changed_at, e.lists, c.traces, " &
+    "(SELECT count(*) FROM pick_mark WHERE content_id = s.content_id) " &
+    "FROM sighting s JOIN edits e ON e.content_id = s.content_id " &
     "JOIN content c ON c.id = s.content_id WHERE s.path = ?1"
-    ## other contents with edits seen at a path (`?1`)
+    ## other contents with edits seen at a path (`?1`), each with its pick mark count
   ApartAtPathSql* = "SELECT id, name, size, quick, modified, made_at, why, lists " &
     "FROM apart WHERE path = ?1"
     ## the edit sets set apart at a path (`?1`)
@@ -241,7 +244,7 @@ proc lookup*(db: Database; items: openArray[LookupItem]; noMarks = false): seq[L
   result = newSeq[Lookup](items.len)
   let byStamp = db.prepareWithMarks(ContentByStampSql, noMarks)
   let apart = db.prepare(ApartAtPathSql)
-  let atPath = db.prepare(OffersAtPathSql)
+  let atPath = db.prepareWithMarks(OffersAtPathSql, noMarks)
   db.reading:
     for i, item in items:
       byStamp.reset()
@@ -265,7 +268,8 @@ proc lookup*(db: Database; items: openArray[LookupItem]; noMarks = false): seq[L
             name: atPath.columnText(1), size: atPath.columnInt(2),
             quick: some(unbits(atPath.columnInt(3))), modified: atPath.columnInt(4),
             madeAt: atPath.columnInt(5), lists: atPath.columnText(6),
-            traces: if atPath.columnIsNull(7): 0 else: atPath.columnInt(7))
+            traces: if atPath.columnIsNull(7): 0 else: atPath.columnInt(7),
+            marks: atPath.columnInt(8))
 
 proc confirmedOf*(l: Lookup): Option[ContentId] =
   ## The content a lookup confirms: some only when exactly one content has a sighting

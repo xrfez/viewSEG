@@ -342,7 +342,8 @@ proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
     state.log.add(sevWarning, name, name & " is not the file your edits were made on " &
       "(output again since " & (if c.opened != Time(): c.opened.local.format(
       "yyyy-MM-dd HH:mm") else: "it was last opened") & ": other contents): its " &
-      keptWords(c.edits) & " are not applied. They are kept as an earlier output of " & name &
+      keptWords(c.edits, c.marks) & " are not applied. They are kept as an earlier output of " &
+          name &
       ", to look at, apply or forget (Project > Project...).")
 
 proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
@@ -360,7 +361,7 @@ proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
   state.earlier[r.path] = list
   state.log.add(sevWarning, name, name & ": the edits made on " &
     (if c.opened != Time(): c.opened.local.format("yyyy-MM-dd HH:mm") else: "an earlier day") &
-    " (" & keptWords(c.edits) & ") are not confirmed as made on this file's content: " &
+    " (" & keptWords(c.edits, c.marks) & ") are not confirmed as made on this file's content: " &
     "they are kept apart (Project window: Apply or Forget).")
 
 proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLists) =
@@ -385,7 +386,7 @@ proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
       list.add FileRecord(doc: (if o.kind == okApart: apartKey(o.apartId)
         else: recordKey(o.contentId)), name: o.name, path: r.path,
         opened: timeOfNs(o.madeAt), modified: timeOfNs(o.modified), edits: l,
-        traces: int(o.traces), unconfirmed: o.kind == okApart,
+        traces: int(o.traces), marks: o.marks, unconfirmed: o.kind == okApart,
         identity: FileIdentity(size: o.size, quick: o.quick.get(0)))
   for c in unconfirmed:
     if c.edits.isSome:
@@ -394,7 +395,8 @@ proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
       let l = c.edits.get.toEditLists(problems, high(int), outside)
       if not l.isEmpty:
         list.add FileRecord(doc: recordKey(c.id), path: r.path, edits: l,
-          opened: timeOfNs(c.edits.get.changedAt), traces: int(c.traces), unconfirmed: true,
+          opened: timeOfNs(c.edits.get.changedAt), traces: int(c.traces), marks: c.marks,
+          unconfirmed: true,
           identity: FileIdentity(size: c.size, quick: c.quick))
   r.offers.setLen 0
   for c in list:

@@ -19,17 +19,20 @@
 ## Without exact spellings a corrupt source or verdict is accepted. Changing >= to > in
 ## the join replaces the survivor's override on a tie. Without tracking consecutive writes
 ## a poll reports our own mark or misses the intervening writer.
+## Without the mark count in OffersAtPathSql (or its copy into the offer) an earlier output
+## with two edits and two pick marks is listed, said and reported by the agent as edits
+## only, while Forget removes the marks.
 
 import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles]
 from std/importutils import privateAccess
-import viewSEG/core/[inbox, jobs, state]
+import viewSEG/core/[edits, inbox, jobs, state]
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, travelnames, travelstore]
 from viewSEG/core/stationmoves import MaxMoveNote
 import viewSEG/core/records/storethread {.all.}
 import viewSEG/core/store/db
 from viewSEG/remote/tools import Frontend, stateReport
 import viewSEG/view/memorylist
-import utils/[records, waiting]
+import utils/[fixtures, records, waiting]
 
 const
   WaitMs = 30_000
@@ -128,6 +131,49 @@ proc fileMemory(dir: string) =
   doAssert st.log.anyIt("Forgot old.sgy (3 pick marks" in it.text), "Forget omitted marks"
   doAssert d.readAll(id).len == 0, "Forget left marks"
 
+proc earlierOutput(dir: string) =
+  ## An earlier output of a file's name (another size) with edits and two pick marks is
+  ## listed with both counts, in the log and in the agent's list; Forget removes both.
+  withFixtures fx:
+    let shown = fx.dir / "field" / "line7.sgy"
+    createDir(shown.parentDir)
+    copyFile(fx.manyTracesSegy(40, 40), shown)
+    let config = dir / "earlier"
+    createDir(config / RecordsFolder)
+    var d = open(recordsFileIn(config), RecordsAppId, Migrations)
+    var id: ContentId
+    let seen = int64(1_700_000_000) * 1_000_000_000
+    var lists = EditLists()
+    lists.lists[teKilled] = @[3, 4]
+    d.writing(ch):
+      id = d.upsertContent(ch, getFileSize(shown) + 4096, 9, none(uint64), 40, seen)
+      doAssert d.upsertSighting(ch, id, shown, "line7.sgy", seen, seen)
+      doAssert d.writeEdits(ch, id, 0, lists.toEditsRow(seen)).outcome == ewWritten
+    d.writePicks(id, @[Manual, Judgment])
+    let item = LookupItem(path: shown,
+      stamp: Stamp(size: getFileSize(shown), quick: 1, modified: 5))
+    doAssert d.lookup([item])[0].offers[0].marks == 2, "the offer lost its marks"
+    doAssert d.lookup([item], noMarks = true)[0].offers[0].marks == 0
+    d.close()
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
+    doAssert st.settle(st.earlierOf(shown).len == 1), "the earlier output is not listed"
+    doAssert st.earlierOf(shown)[0].marks == 2
+    doAssert st.log.anyIt("2 killed, 2 pick marks" in it.text and "not applied" in it.text),
+      "the log omitted the marks"
+    let answer = parseJson(st.stateReport(Frontend(), """{"parts":["project"]}"""))
+    let earlier = parseJson(answer["content"][0]["text"].getStr)["project"]["earlierOutputs"]
+    doAssert earlier[0]["marks"].getInt == 2 and "2 pick marks" in earlier[0]["kept"].getStr,
+      "the agent's list omitted the marks"
+    st.apply Command(kind: ckForgetFiles, forget: @[st.earlierOf(shown)[0].doc])
+    doAssert st.settle(st.allWritten and st.earlierOf(shown).len == 0)
+    doAssert st.log.anyIt("(2 killed, 2 pick marks" in it.text), "Forget omitted marks"
+    var after = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadOnly)
+    doAssert after.readAll(id).len == 0, "Forget left marks"
+    after.close()
+
 proc changeNotice(path: string) =
   # Drive each poll explicitly so the other connection's commit cannot race a timer.
   privateAccess(StoreObj)
@@ -170,6 +216,7 @@ proc main*() =
   let dir = createTempDir("tpickstore-", "")
   defer: removeDir(dir)
   fileMemory(dir)
+  earlierOutput(dir)
   changeNotice(dir / "notice.vsdb")
   block fresh:
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)

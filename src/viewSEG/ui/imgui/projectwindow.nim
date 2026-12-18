@@ -231,8 +231,8 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     let on = if c.name.len > 0: c.name else: s.name
     if c.unconfirmed:
       igTextUnformatted(("Edits you made on " & on & " on " & made & ", not confirmed as made " &
-        "on this content: " & keptWords(c.edits)).cstring, nil)
-    else: igTextUnformatted(("Edits: " & keptWords(c.edits) & lastOpened(c)).cstring, nil)
+        "on this content: " & keptWords(c.edits, c.marks)).cstring, nil)
+    else: igTextUnformatted(("Edits: " & keptWords(c.edits, c.marks) & lastOpened(c)).cstring, nil)
     marks.mark("project.earlier." & $i)
     let fits = c.traces > 0 and c.traces == s.len
     let (given, takenOff) = st.replaceCounts(s.path, c.edits)
@@ -250,7 +250,8 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         replaceEdits: c.unconfirmed)
     igSameLine(0, -1)
     if button("Forget them", "project.earlier.forget." & $i,
-        "Remove what is remembered about the earlier output (said in Messages)", true, marks) and
+        "Remove what is remembered about the earlier output, its pick marks too (said in " &
+          "Messages)", true, marks) and
         ui.focusProject.acts:
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
