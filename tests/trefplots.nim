@@ -213,7 +213,7 @@ proc main*() =
       let proj = fx.dir / "job"
       st.apply Command(kind: ckNewProject, projectPath: proj, projectName: "Job")
       doAssert st.settle(st.inProject and st.referencesLoaded), "the project archive was not read"
-      doAssert st.references.entries.len == 0, "a new project started with the main archive"
+      doAssert st.references.entries.len == 0, "a new project started with another archive"
       doAssert st.chosenReference == "", "the project's choice is not the file's pilot"
       st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "the pilot",
         trace: id, fromMs: 0, toMs: -1))
@@ -225,8 +225,6 @@ proc main*() =
       st.flushFiles()
       st.apply Command(kind: ckCloseProject)
       doAssert not st.inProject
-      doAssert st.referencesHome == st.referencesHome # the main folder is back
-      doAssert st.references.entries.len >= 1
       doAssert st.chosenReference == "", "closing the project did not restore the file's pilot"
       # the choice kept in the project comes back with it
       st.apply Command(kind: ckOpenProject, projectPath: proj)

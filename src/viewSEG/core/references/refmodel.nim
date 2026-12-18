@@ -199,7 +199,6 @@ type
   ReferenceNews* = object
     ## What a reference job posts.
     home*: string                 ## the archive folder it acted on
-    main*: bool                   ## whether the job read the archive for the no-project state
     index*: ReferenceIndex
     act*: RefAct
     failure*: string

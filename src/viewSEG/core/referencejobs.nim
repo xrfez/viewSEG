@@ -10,8 +10,8 @@ proc post(to: Poster; job: JobId; news: ReferenceNews) =
   clearCycleRoots()
   to.post Msg(job: job, kind: mkReferences, refNews: news)
 
-proc failed(to: Poster; job: JobId; home, msg: string; main = false; broken = false) =
-  var news = ReferenceNews(home: home, main: main, act: raFailed, failure: msg,
+proc failed(to: Poster; job: JobId; home, msg: string; broken = false) =
+  var news = ReferenceNews(home: home, act: raFailed, failure: msg,
     indexBroken: broken)
   try:
     news.index = loadIndex(home)
@@ -19,11 +19,11 @@ proc failed(to: Poster; job: JobId; home, msg: string; main = false; broken = fa
     discard
   post(to, job, news)
 
-proc listWork*(folder: string; main: bool; to: Poster): JobWork {.jobMaker.} =
+proc listWork*(folder: string; to: Poster): JobWork {.jobMaker.} =
   ## Reads the archive in `folder`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the reference archive"
-    var news = ReferenceNews(home: folder, main: main, act: raListed)
+    var news = ReferenceNews(home: folder, act: raListed)
     try:
       news.index = loadIndex(folder)
       if news.index.problems.len > 0:

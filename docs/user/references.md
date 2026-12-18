@@ -153,7 +153,7 @@ one waveform, so it cannot be compared as A or B.
 ## Reference archive
 
 **Reference archive...** lists the open project's references. They travel with the project
-folder. Opening the window reads the archive again.
+folder; there is one archive per project. Opening the window reads the archive again.
 
 Files from the former Main archive are still in the `references` folder under your viewSEG
 settings folder. You can bring them into a project in two ways.

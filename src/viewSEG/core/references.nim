@@ -5,9 +5,9 @@
 ## interval in the trace header, the name in the textual header) and an
 ## index document, `index.nif`, in the format of the program's other
 ## documents. The folder is the project's `references` when a project is
-## open, and the program's own (beside the file memory) otherwise. This
-## module holds the document and the files. It reads and writes them, so
-## a caller on the UI thread does not call the procs that do: a job does
+## open (one archive per project; with no project, which only a test reaches, the
+## `references` folder beside the file memory). This module holds the document and the
+## files. It reads and writes them, so a caller on the UI thread does not call the procs that do: a job does
 ## (`core/referencejobs`). What a dialog shows of an open file's index
 ## (`indexedSpan`) is already in memory.
 

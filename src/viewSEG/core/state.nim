@@ -774,7 +774,7 @@ proc takeSaved(state: var AppState; m: Msg) =
 
 # ----------------------------------------------------------- file memory --
 
-proc loadReferences(state: var AppState; folder: string; main: bool)
+proc loadReferences(state: var AppState; folder: string)
 
 proc rememberFilesIn*(state: var AppState; dir: string) =
   ## From now on, remembers the trace edits of the files opened (the user's
@@ -796,10 +796,9 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
   state.recordsStore = state.records.openStore(state.recordsPath, skUser)
   if state.recordsStore == NoStore:
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
-  state.mainRefsHome = referencesFolder(dir)
   if state.project.dir.len == 0:
-    state.refsHome = state.mainRefsHome
-    state.loadReferences(state.mainRefsHome, main = true)
+    state.refsHome = referencesFolder(dir)
+    state.loadReferences(state.refsHome)
 
 proc setCorrelateLimit*(state: var AppState; bytes: int64) =
   ## A correlated copy of more than `bytes` bytes is not held in memory: Correlate then
@@ -3791,10 +3790,12 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.survey.dropHeldAsk() # a leave does not wait for its answer
   state.dbFind.drop()
   state.releaseLock()
-  state.refsHome = state.mainRefsHome
-  state.refs = state.mainRefs
-  state.refsLoaded = state.mainRefsLoaded
+  # With no project (tests only) the config folder's archive is the one in force, read again.
+  state.refsHome = referencesFolder(state.recordsHome)
+  state.refs = ReferenceIndex()
+  state.refsLoaded = false
   inc state.refsRev
+  state.loadReferences(state.refsHome)
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()
     state.keptWindows = WindowBook()
@@ -3999,14 +4000,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     p.doc.sensors = carriedSensors
     state.projectChanged()
   inc p.revision
-  if state.refsHome == state.mainRefsHome:
-    state.mainRefs = state.refs
-    state.mainRefsLoaded = state.refsLoaded
   state.refsHome = referencesFolder(dir)
   state.refs = ReferenceIndex()
   state.refsLoaded = false
   inc state.refsRev
-  state.loadReferences(state.refsHome, main = false)
+  state.loadReferences(state.refsHome)
   if not isDefault: # what is opened when nothing else is remembered
     state.change(by, s):
       s.recentProjects.addRecent(dir, MaxRecent)
@@ -6033,11 +6031,11 @@ proc stepTrace(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "spectrum", state.spectra[w].title & " is frozen: it keeps its " &
       "trace (the plot's selection stepped to trace " & $(p.shown[to] + 1) & ")")
 
-proc loadReferences(state: var AppState; folder: string; main: bool) =
+proc loadReferences(state: var AppState; folder: string) =
   ## Reads the archive in `folder`, off this thread.
   if folder.len == 0: return
   discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
-    listWork(folder, main, state.inbox.poster))
+    listWork(folder, state.inbox.poster))
 
 proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
   # Only a window selection changes the saved id.
@@ -6393,9 +6391,6 @@ proc takeReferences(state: var AppState; m: sink Msg) =
     if n.act == raFailed and n.failure.len > 0:
       state.log.add(sevWarning, "references", n.failure & ".")
     return
-  if n.home.len > 0 and n.home == state.mainRefsHome:
-    state.mainRefs = n.index
-    state.mainRefsLoaded = true
   if n.home.len > 0 and n.home == state.refsHome:
     state.refs = n.index
     state.refsLoaded = true
@@ -7507,7 +7502,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.openProject(projectDirOf(canonical(cmd.projectPath)), cmd.origin,
         leaving = some(cmd))
   of ckListReferences:
-    state.loadReferences(state.refsHome, main = false)
+    state.loadReferences(state.refsHome)
   of ckStoreReference: state.storeReference(cmd)
   of ckGenerateReference: state.generateReference(cmd)
   of ckPilotReference: state.pilotReference(cmd)

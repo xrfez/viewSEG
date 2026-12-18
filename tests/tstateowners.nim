@@ -202,12 +202,12 @@ const
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
-    ("takeOpened", 149),
+    ("takeOpened", 146),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
-    ("takeReferences", 82), ("treatAs", 67), ("applyCommand", 300),
+    ("takeReferences", 79), ("treatAs", 67), ("applyCommand", 300),
     ("drainInbox", 247)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
@@ -363,8 +363,8 @@ const
       "userRecordsPath recordsSaid writeSaid heldMail bound parked recRequests remembered " &
       "memoryList memoryJob memoryExpect memoryRetired memoryLooks lookGiven memoryWork"),
     ("references and correlation",
-      "sigChoices pairSearch pairAnswers refsHome mainRefsHome refs mainRefs " &
-      "lastFolderTried sessionHundreds refsLoaded mainRefsLoaded refsRev correlateOn " &
+      "sigChoices pairSearch pairAnswers refsHome refs " &
+      "lastFolderTried sessionHundreds refsLoaded refsRev correlateOn " &
       "correlateNote profileNoted profileNoteBase profileNoteAt profileNoteFile correlateSaid " &
       "picksSaid correlateLimit correlateRef correlateGen correlate correlateRetired refViews " &
       "pilotShown"),

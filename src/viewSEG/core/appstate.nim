@@ -655,10 +655,9 @@ type
     recRequests: Table[uint64, RecWrite]
       ## by request id: what each request handed to the store thread was for
     refsHome: string
-      ## the archive in force (`references` of the project, or the program's own)
-    mainRefsHome: string ## the program's own archive
+      ## the archive in force (`references` of the project; with no project, tests only, the
+      ## config folder's)
     refs: ReferenceIndex ## the archive in force, as last read
-    mainRefs: ReferenceIndex ## the archive cached for the no-project state
     lastFolderTried: (string, string)
       ## a project opened on the folder listed last (the first), and the data folder to list
       ## instead should that listing fail
@@ -666,7 +665,6 @@ type
       ## without a project: the one 100 % force given in this run, kept as a project's profile
       ## keeps it (only its 100 % force fields are used); never saved
     refsLoaded: bool
-    mainRefsLoaded: bool
     refsRev: int ## bumps when the archive or the choice changes, so a plot asks again
     correlateOn: bool ## the Seismic window shows the correlated record
     correlateNote: string ## a status sentence (no reference, a failure); not the hover

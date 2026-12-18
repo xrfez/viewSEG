@@ -410,7 +410,7 @@ proc main*() =
     var st = initAppState()
     st.keepSettingsIn(cfg, loadSettings(cfg / SettingsFileName))
     st.rememberFilesIn(cfg)
-    doAssert st.settle(st.referencesLoaded), "the main archive was not read"
+    doAssert st.settle(st.referencesLoaded), "the archive was not read"
     let fe = Frontend()
     st.agentLevel = alKeep
     for damaged in [false, true]:
