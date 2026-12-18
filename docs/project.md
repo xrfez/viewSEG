@@ -807,7 +807,8 @@ second.
   output's edits under the file, with **Apply them to this file** (one step: Edit > Undo
   takes it back; offered only when the two have the same number of traces, and the
   button says why when they do not) and **Forget them**, which removes the earlier
-  output's pick marks too: the row, the message and the agent's `earlierOutputs` give their
+  output's pick marks too. The Forget tooltip gives the count when the earlier output has pick
+  marks. The row, the message and the agent's `earlierOutputs` give their
   count beside the edits ("2 killed, 2 pick marks"). Reopening refreshes the counts in
   the Project window and `earlierOutputs`. Nothing is moved onto the new file by itself.
   Once applied, the earlier output is neither said nor listed again: its edits are the file's own.

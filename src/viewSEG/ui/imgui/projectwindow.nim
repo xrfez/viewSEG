@@ -229,10 +229,12 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     let made = (if c.opened == Time(): "an earlier day" else:
       c.opened.local.format("yyyy-MM-dd HH:mm"))
     let on = if c.name.len > 0: c.name else: s.name
+    igPushTextWrapPos(0)
     if c.unconfirmed:
       igTextUnformatted(("Edits you made on " & on & " on " & made & ", not confirmed as made " &
         "on this content: " & keptWords(c.edits, c.marks)).cstring, nil)
     else: igTextUnformatted(("Edits: " & keptWords(c.edits, c.marks) & lastOpened(c)).cstring, nil)
+    igPopTextWrapPos()
     marks.mark("project.earlier." & $i)
     let fits = c.traces > 0 and c.traces == s.len
     let (given, takenOff) = st.replaceCounts(s.path, c.edits)
@@ -249,10 +251,13 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       res.commands.add Command(kind: ckImportEdits, panel: MainPanel, listPath: c.doc,
         replaceEdits: c.unconfirmed)
     igSameLine(0, -1)
+    let pickMarks = case c.marks
+      of 0: ""
+      of 1: ", including its pick mark"
+      else: ", including its " & $c.marks & " pick marks"
     if button("Forget them", "project.earlier.forget." & $i,
-        "Remove what is remembered about the earlier output, its pick marks too (said in " &
-          "Messages)", true, marks) and
-        ui.focusProject.acts:
+        "Remove what is remembered about the earlier output" & pickMarks & " (said in Messages)",
+        true, marks) and ui.focusProject.acts:
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
 
