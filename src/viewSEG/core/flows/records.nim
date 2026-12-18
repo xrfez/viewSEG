@@ -10,6 +10,14 @@
 ##
 ## Apply remembered treat-as choices and queue records writes for treat-as choices and
 ## kept trace edits. Open paths that share content share their edits.
+##
+## What is treated as what (`showTreat`, `loadTreat`, `storeTreat`), the content made at a
+## file's first kept edit (`makeContent`), the kept edits written (`storeEdits`) and the
+## words for edits not confirmed written (`sayUnwritten`) are here, with the identity of an
+## open file: what the records database holds of its stamp (`takeIdentified`, `takeLookup`),
+## the content it is confirmed to be or the new one it becomes (`confirm`, `becomeNew`), its
+## hash of every byte (`takeHashed`, `reidentify`), the files that share a content
+## (`linkSame`) and the contents the user asked to forget (`forgetFiles`).
 
 import std/[importutils, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -256,8 +264,10 @@ proc loadTreat*(state: var AppState; path: string; t: TreatAs; pending = false) 
 
 proc makeContent*(state: var AppState; i: int) =
   ## Queues the creation of a new content for the file at `remembered[i]` on its first
-  ## kept edit or choice. The same transaction writes any kept edits. A file of unknown
-  ## full hash is created without using its size and quick hash to match another content.
+  ## kept edit or choice. The same transaction writes any kept edits, so a content is never
+  ## left made without them; the files that share its edits are bound to it once it is made
+  ## (`takeMade`). A file of unknown full hash is created without using its size and quick
+  ## hash to match another content.
   template r: untyped = state.remembered[i]
   if r.state != rsNew or r.making != NoRequest or r.content != NoContent: return
   var traces = 0
@@ -300,7 +310,9 @@ proc writeEdits(state: var AppState; c: ContentId; e: FileEdits; path: string) =
 proc storeEdits*(state: var AppState) =
   ## Queues changed kept edits for open files and for content parked when a file was
   ## rewritten. Creates content first for new files and sends at most one write per
-  ## content at a time. Records writes wait while an import holds the store.
+  ## content at a time. Called once a frame, so a crash loses at most a frame's edits.
+  ## Nothing is written while no records store is open (the edits are kept for the session
+  ## only) or while an import holds the store.
   if state.importHold or not state.recordsOn: return
   var done = initHashSet[int64]()
   for i in 0 ..< state.remembered.len:
