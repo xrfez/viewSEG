@@ -39,6 +39,7 @@ from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConfl
   sfDuplicate, timeOfNs, toEditLists, treatOf
 import ../app/[dbfind, gatheredits, jobcountpoll, jobcounttabs, listsync, mapcounts, mapfold,
   recordspage, rulechanges, shottable]
+from ../app/surveystate import waitingForHeldStore
 from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsAccess,
   recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
 from ../reads/settings import keeps, stores
