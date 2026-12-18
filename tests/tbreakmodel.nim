@@ -35,6 +35,7 @@
 ##   46 traces instead of "no pick within 20 ms".
 ## Omitting the fitted model failed "missing fitted model on save". Keeping an override on return
 ## to the stored value failed "equal override masked the document".
+## Writing default models to the settings failed "plot saved a model".
 ## With the writer omitting `(breakShowPicks true)`, the plot section failed its default check.
 
 import std/[assertions, math, sequtils, strutils]
@@ -282,12 +283,12 @@ proc main*() =
     let fields = parseNif("""
       (breakShowPicks true) (breakShowModel true) (breakShowWeak false)
       (breakPickOn smoothed) (breakPickColour "#00000000") (breakModelColour "#00000000")
-      (breakModel (source fitted) (v1 0.0) (interceptMs 0.0) (v2 0.0) (crossover 0.0))
       (fixedClip 0.0)
       """, "display defaults")
     for name in ["plot", "aux"]:
       let section = root[0].kids.filterIt(it.isTree(name))
       doAssert section.len == 1, "expected one " & name & " section"
+      doAssert not section[0].kids.anyIt(it.isTree("breakModel")), name & " saved a model"
       for field in fields:
         let written = section[0].kids.filterIt(it.isTree(field.tag))
         doAssert written == @[field], name & " must write the default for " & field.tag

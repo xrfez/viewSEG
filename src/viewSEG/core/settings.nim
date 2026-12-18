@@ -1,4 +1,5 @@
-## The user's settings: everything the program remembers between runs.
+## The user's preferences across projects. Each project keeps its own display
+## presets, plot filters and first-break model.
 ## The theme, where the main window was, the recent files, folders and
 ## projects (and the project open at the quit, opened again at start), what
 ## a new plot window starts with (display, order, display header, which traces), how
@@ -65,8 +66,8 @@ type
   PlotDefaults* = object
     ## What a new plot window starts with: the display, the order, the
     ## display header and which traces (seismic, auxiliary) were chosen last.
-    ## The project holds the plot filters. Which components are off is not kept: that choice
-    ## holds for one file and starts all on for the next.
+    ## The project holds the plot filters and first-break model. Component switches
+    ## apply to one file and start all on for the next.
     display*: DisplaySettings
     order*: seq[SortKey]
     header*: HeaderChoice
@@ -367,10 +368,11 @@ proc calibrate*(s: var Settings; monitor: string; ppi: float64) =
   s.calibrations = kept
 
 func remembered*(d: DisplaySettings): DisplaySettings =
-  ## `d` as new plot windows keep it: shown. (The polarity is not a display
-  ## setting: `Layer.reversed`.)
+  ## Returns the display defaults for a new plot. It starts visible and takes
+  ## its first-break model separately from the project.
   result = d
   result.visible = true
+  result.breakModel = BreakModel()
 
 func sameScale*(a, b: ForceScale): bool =
   ## Whether two force scales are the same (an empty one, NaN, equal to another).
@@ -446,6 +448,7 @@ func cleaned*(s: Settings): (Settings, int) =
   ## and how many entries were dropped. A position tolerance out of its range is brought into
   ## it (`boundedTolerance`), uncounted. A recent file listed twice, or a
   ## sort key given twice in one order, is kept once without counting.
+  ## Both plot displays drop their live first-break models.
   var r = s
   r.calibrations.setLen 0
   for i in countdown(s.calibrations.high, 0):

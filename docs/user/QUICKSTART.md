@@ -2914,16 +2914,18 @@ The quiet half second starts again after the change appears. Off draws every ref
 
 ## What viewSEG remembers
 
-Everything you set is kept for the next run, in `settings.nif` in the settings folder
-(`config/` next to the program, or the folder `viewSEG --paths` names): the theme, whether
-the windows draw less often when idle, where
+Your [project](../project.md) keeps its display presets, plot filters and first-break
+model. Your personal settings include the overlay's visibility, colours, marker size
+and picking basis. viewSEG saves them in `settings.nif` in the settings folder
+(`config/` next to the program, or the folder `viewSEG --paths` names).
+This file also keeps the theme, whether the windows draw less often when idle, where
 the window was and its size, the recent files and folders, **Units** (metric or imperial,
 below), how the plot looks (display
 mode, fills, overlap, colours, the gain type and amount and every setting of every gain
 type, also the ones not in use: the AGC window, Fixed's amplitude, Normalized's choices,
 Exponential's rate, power and cutoff; the sort order and the display header: a new plot
 starts as you left the last one; polarity is not kept), the cursor
-time line, whether the first-break overlay is on, scale units and screen calibrations, the status bar's fields, the sort presets
+time line, scale units and screen calibrations, the status bar's fields, the sort presets
 and your own sort keys, the Messages window's toggles, and the Headers window's tabs,
 toggles and columns, and the options of each kind of graph window (above). It is saved a
 second after a change and when you quit.

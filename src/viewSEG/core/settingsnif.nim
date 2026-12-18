@@ -67,18 +67,17 @@
 ##   (envelope (phaseAgainst reference) (phaseShow absolute))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
 ##   (fk (floorDb -60.0) (colourMap viridis) (raw false)))
-##  (displayPresets)
 ##  (tray (icon true) (minimize false))
 ##  (componentColours (hydrophone "#2e6bb0") (vertical "#1e8a45") (inline "#b0860b")
 ##   (crossline "#0e8a86"))
 ##  (agent (level keep)))
 ## ```
 ##
-## Reading is forgiving where it can be and says what it did: a setting that
-## is missing keeps the value it had (a default), a setting it does not
-## know is skipped, and a value it cannot use (the wrong kind, out of range)
-## leaves that one setting as it was. Each of these is a *problem*, one line
-## in plain words with the document's line. A document that is not NIF at
+## Missing settings keep their defaults. The reader silently skips old display
+## presets, plot processing and both displays' break models. The project document
+## uses the codecs below for those choices. Other unknown settings and unusable
+## values are reported with their line numbers and leave the corresponding
+## defaults in effect. A document that is not NIF at
 ## all raises `NifError` (`core/nif`) instead: the caller decides what then.
 ##
 ## The names written for choices (`wiggle`, `rcvLine`, `inch`) are this
@@ -213,7 +212,7 @@ proc keys(w: var NifWriter; order: openArray[SortKey]) =
 const BreakSourceNames: array[BreakModelSource, string] = ["fitted", "given"]
 
 proc writeBreakModel*(w: var NifWriter; m: BreakModel) =
-  ## `m` as a `(breakModel ...)` tree (the project document keeps one too).
+  ## Writes the project's first-break model as a `(breakModel ...)` tree.
   w.open("breakModel")
   w.choice("source", BreakSourceNames[m.source])
   w.value("v1", m.v1)
@@ -233,8 +232,8 @@ proc writeHeader(w: var NifWriter; h: HeaderChoice) =
   w.close()
 
 proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
-  ## `d`'s settings; its orientation, its first-break model, colours and pick
-  ## basis only when `turned` (a display preset keeps none of them: `asPreset`).
+  # Only settings keep orientation, overlay colours and pick basis. The model
+  # is written separately in the project document.
   if turned: w.choice("orientation", OrientationNames[d.orientation])
   w.choice("mode", ModeNames[d.mode])
   w.open("fills")
@@ -243,7 +242,6 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.value("overlap", d.overlap)
   w.value("firstBreaks", d.firstBreaks)
   if turned:
-    w.writeBreakModel(d.breakModel)
     w.value("breakPickColour", colourText(d.breakPickColour))
     w.value("breakModelColour", colourText(d.breakModelColour))
   w.value("breakShowPicks", d.breakShowPicks)
@@ -380,7 +378,7 @@ proc writeJoinOptions*(w: var NifWriter; j: JoinOptions) =
   w.close()
 
 proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
-  ## Writes the project's `(displayPresets ...)` tree. Settings write an empty list.
+  ## Writes the project's `(displayPresets ...)` tree.
   ## A preset writes no orientation, first-break model, overlay colours or
   ## pick basis. For a display stored with `asPreset`, the first-break
   ## visibility flags and marker size are written at their defaults.
@@ -393,7 +391,8 @@ proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   w.close()
 
 proc settingsDocument*(s: Settings): string =
-  ## Writes `s` as a NIF document. Files, Map and display choices are written
+  ## Writes `s` without project presets, plot filters or first-break models.
+  ## Files, Map and the remaining display choices are written
   ## even at their defaults, so they override site defaults on the next start.
   ## A Fixed amplitude of `0.0` means unset. The vibrator's `setupOpen` is written
   ## once it has been set (`setupSet`, also set by a site file's value). Invalid
@@ -581,7 +580,6 @@ proc settingsDocument*(s: Settings): string =
   w.spectrumDisplay("live", s.spectrum.live)
   w.close()
   w.writePlotOptions(s.plotOptions)
-  w.writeDisplayPresets([]) # only the project keeps named displays
   w.open("tray")
   w.value("icon", s.tray.icon)
   w.value("minimize", s.tray.minimize)
@@ -802,7 +800,9 @@ proc display(r: var Reading; n: NifNode; d: var DisplaySettings) =
         if ok: d.fills = fills
       of "overlap": r.number(c, MinOverlap, MaxOverlap, d.overlap)
       of "firstBreaks": r.flag(c, d.firstBreaks)
-      of "breakModel": r.breakModel(c, d.breakModel)
+      of "breakModel":
+        # Retired in both settings displays. Keep validating project preset contents.
+        if n.tag == "preset": r.breakModel(c, d.breakModel)
       of "breakPickColour": r.colour(c, d.breakPickColour)
       of "breakModelColour": r.colour(c, d.breakModelColour)
       of "breakShowPicks": r.flag(c, d.breakShowPicks)
@@ -1166,7 +1166,8 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
-  ## Applies `doc` from `parseNif` over `base`. Ignores old display presets.
+  ## Applies `doc` from `parseNif` over `base`. Silently skips old display presets,
+  ## plot filters and the first-break models of both displays.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
   ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
   ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`

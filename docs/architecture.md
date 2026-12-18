@@ -1732,7 +1732,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   settings); one with settings that cannot be used gives the others, and a copy is kept;
   the log says which, with the line, the first 20 problems one by one and a count of the
   rest. A reset keeps a backup of its own (no two resets share a name, even before the
-  first is written). A release that is not portable may carry site defaults in its
+  first is written). The reader skips legacy `displayPresets`, `plot.processing`,
+  `plot.breakModel` and `aux.breakModel` entries without reporting a problem or
+  scheduling a rewrite. Only the project document saves those plot choices.
+  A release that is not portable may carry site defaults in its
   `config/settings.nif`. The exports (`ckExportSettings`, `ckExportLayout`, `ckExportLog`)
   never write over a seismic file the program has open, is opening or closing, or lists.
   In the menus every import and export sits with what it is about: Project (the survey and

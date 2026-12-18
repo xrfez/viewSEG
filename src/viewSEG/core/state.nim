@@ -7857,7 +7857,6 @@ proc applyCmdDisplay(state: var AppState; cmd: Command) =
         if d.overlap == was.overlap: kept.overlap = mine.overlap else: p.look.excl lfOverlap
       if lfFills in p.look:
         if d.fills == was.fills: kept.fills = mine.fills else: p.look.excl lfFills
-    kept.breakModel = BreakModel()
     if aux:
       state.change(cmd.origin, s):
         s.aux.display = carried(s.aux.display, state.settings.aux.display, kept)

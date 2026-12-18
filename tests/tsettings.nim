@@ -34,7 +34,7 @@
 ## Omitting cleared Files and Map choices brought the site's values back after shutdown.
 ## Omitting the cleared display flags, break size and normalise window (first breaks, picks,
 ## model, weak, around, sizes) brought the site's values back: `clearedDisplayOverSite` failed.
-## Omitting reset picking basis, colours, model or Fixed amplitude brought the site's value
+## Omitting reset picking basis, colours or Fixed amplitude brought the site's value
 ## back in `resetDisplayOverSite`. Rejecting 0 or keeping it as an amplitude also failed.
 ## Writing a negative Fixed amplitude verbatim failed `invalidFixedAmplitude`.
 ## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
@@ -42,6 +42,8 @@
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
 ## Dropping the lower bounds accepted negative bins, one sector or too small a tolerance.
 ##
+## Reading old models restored Given from the site. Reporting their contents caused
+## unwanted warnings and a rewrite. Writing the old keys left them in a settings export.
 ## Reading presets into settings kept an old preset on the next write.
 ## Treating the old key as unknown reported a problem.
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
@@ -124,7 +126,6 @@ proc everyFieldSet(): Settings =
   result.plot = PlotDefaults(
     display: DisplaySettings(orientation: orTimeAcross, mode: dmWiggleDensity,
       fills: {wfNegative}, colours: pcCustom,
-      breakModel: BreakModel(source: bmGiven, v1: 2400, interceptMs: 5, v2: 3500, crossover: 800),
       breakPickColour: Rgba(r: 10, g: 200, b: 30, a: 255),
       breakModelColour: Rgba(r: 250, g: 128, b: 0, a: 255), breakSize: bzSmall,
       breakShowPicks: false, breakShowModel: false, breakShowWeak: true,
@@ -471,12 +472,95 @@ proc main*() =
       "settings.nif", Settings(), problems)
     doAssert bad.output.segyRevision == orSame and problems.len == 1, $problems
 
-  block oldDisplayPresets:
-    var problems: seq[string] = @[]
-    let old = readSettings("""(settings (version 1) (displayPresets (preset "LegacyLook")))""",
-      "settings.nif", Settings(), problems)
-    doAssert problems.len == 0, "old preset key reported a problem"
-    doAssert "LegacyLook" notin settingsDocument(old), "settings kept an old display preset"
+  block retiredPlotChoices:
+    withFixtures fx:
+      let dir = tmp / "retired"
+      createDir(dir)
+      let site = dir / "site.nif"
+      let user = dir / SettingsFileName
+      let imported = dir / "import.nif"
+      let exported = dir / "export.nif"
+      const old = """
+        (settings (version 1) (theme "site")
+          (displayPresets (preset "LegacyLook" (mode density)))
+          (plot (processing (band lowCut) (f1 2.0) (f2 6.0))
+            (breakModel (source given) (v1 2400)) (breakSize large))
+          (aux (breakModel (source given) (v1 3200))))
+        """
+      writeFile(site, old)
+      writeFile(user, old.replace("site", "user"))
+      writeFile(imported, old.multiReplace([("site", "imported"), ("2400", "unknown")]))
+      let loaded = loadSettings(user, site)
+      doAssert loaded.notes.len == 0 and not loaded.rewrite and backups(dir).len == 0,
+        "retired entries caused a warning or rewrite"
+      doAssert loaded.defaults.theme == "site" and loaded.settings.theme == "user"
+      for s in [loaded.defaults, loaded.settings]:
+        doAssert s.plot.display.breakModel == BreakModel() and
+          s.aux.display.breakModel == BreakModel(), "old settings supplied a model"
+        doAssert s.plot.display.breakSize == bzLarge
+      var st = initAppState()
+      st.keepSettingsIn(dir, loaded)
+      st.rememberFilesIn(dir)
+      let folder = fx.dir / "New"
+      st.apply Command(kind: ckNewProject, projectPath: folder, takePresets: false)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      let record = fx.surveySegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.livePresets.len == 0 and st.liveProcessing == Processing()
+      var d = st.panel(MainPanel).layers[0].display
+      doAssert d.breakModel == BreakModel(), "New inherited Given"
+      d.breakModel = BreakModel(source: bmGiven, v1: 2100)
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
+        presetName: "Mine")
+      let filters = Processing(dc: dcMean)
+      st.apply Command(kind: ckProcessing, panel: MainPanel, processing: filters)
+      st.apply Command(kind: ckImportSettings, docPath: imported)
+      doAssert st.settle(st.log.has("Settings imported from " & imported & "."))
+      doAssert st.settings.theme == "imported"
+      doAssert st.settings.plot.display.breakModel == BreakModel()
+      doAssert st.settings.aux.display.breakModel == BreakModel()
+      st.apply Command(kind: ckExportSettings, docPath: exported)
+      st.flushFiles()
+      doAssert st.settle(st.log.has("Settings exported to " & exported & "."))
+      st.apply Command(kind: ckResetSettings)
+      doAssert st.settings.theme == "site" and st.settings.plot.display.breakModel == BreakModel()
+      doAssert st.livePresets.mapIt(it.name) == @["Mine"] and st.liveProcessing == filters
+      doAssert st.project.doc.breakModel == d.breakModel
+      st.flushFiles()
+      doAssert backups(dir).len == 1
+      for path in [exported, backups(dir)[0], user]:
+        let text = readFile(path)
+        let roots = parseNif(text, path).filterIt(it.isTree("settings"))
+        doAssert roots.len == 1
+        for section in roots[0].kids:
+          doAssert not section.isTree("displayPresets"), path & " kept display presets"
+          if section.isTree("plot") or section.isTree("aux"):
+            doAssert not section.kids.anyIt(it.isTree("breakModel") or it.isTree("processing")),
+              path & " kept filters or a model"
+            doAssert section.kids.anyIt(it.isTree("breakModelColour"))
+      let missing = fx.dir / "Missing"
+      createDir(missing)
+      writeFile(missing / ProjectFileName, "(project (version 1) (name \"Missing\"))")
+      st.apply Command(kind: ckOpenProject, projectPath: missing)
+      doAssert st.settle(st.project.dir == missing and st.projectOpening.len == 0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.livePresets.len == 0
+      let layer = st.panel(MainPanel).layers[0]
+      doAssert layer.processing == Processing() and layer.display.breakModel == BreakModel(),
+        "missing project entries inherited plot choices"
+      st.shutdown()
+
+  block rememberedDisplay:
+    var raw = Settings()
+    raw.plot.display.breakModel = BreakModel(source: bmGiven, v1: 3000)
+    raw.aux.display.breakModel = raw.plot.display.breakModel
+    let clean = cleaned(raw)[0]
+    doAssert clean.plot.display.breakModel == BreakModel() and
+      clean.aux.display.breakModel == BreakModel(), "remembered display kept a model"
+    doAssert settingsDocument(raw) == settingsDocument(Settings()), "writer kept live models"
 
   block everyField:
     let s = everyFieldSet()
@@ -486,7 +570,7 @@ proc main*() =
     for name, a, b in fieldPairs(s, d):
       doAssert a != b, "field " & name & " is at its default"
     for name, a, b in fieldPairs(s.plot.display, d.plot.display):
-      when name != "visible": # not kept: `remembered`
+      when name notin ["visible", "breakModel"]: # omitted by `remembered`
         doAssert a != b, "display field " & name & " is at its default"
     for name, a, b in fieldPairs(s.noise, d.noise):
       doAssert a != b, "noise field " & name & " is at its default"
@@ -793,14 +877,12 @@ proc main*() =
       let user = dir / SettingsFileName
       const inherited = DisplaySettings(breakPickOn: pbAsRecorded,
         breakPickColour: Rgba(r: 255, a: 255), breakModelColour: Rgba(b: 255, a: 255),
-        breakModel: BreakModel(source: bmGiven, v1: 2400, interceptMs: 5, v2: 3500,
-          crossover: 800), fixedClip: 0.5)
+        fixedClip: 0.5)
       writeFile(site, """
         (settings (version 1) (plot
           (breakPickOn asRecorded)
           (breakPickColour "#ff0000")
           (breakModelColour "#0000ff")
-          (breakModel (source given) (v1 2400) (interceptMs 5) (v2 3500) (crossover 800))
           (fixedClip 0.5)))
         """)
       writeFile(user, "(settings (version 1))")
@@ -819,7 +901,6 @@ proc main*() =
       doAssert d.breakPickOn == pbSmoothed, "the site's picking basis came back"
       doAssert d.breakPickColour == Rgba(), "the site's pick colour came back"
       doAssert d.breakModelColour == Rgba(), "the site's model colour came back"
-      doAssert d.breakModel == BreakModel(), "the site's break model came back"
       doAssert d.fixedClip.isNaN, "the Fixed amplitude must be unset after restart"
 
   block invalidFixedAmplitude:
