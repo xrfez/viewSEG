@@ -26,6 +26,8 @@
 ## "stopped before goto ffid"; with the named Seismic read giving the Go to boxes while the
 ## popup is shut, "the closed popup's place". With an empty Place defaulting to the
 ## current record in the read, "the open popup's cleared Place must read empty" failed.
+## With 40 ms sleeps in the popup stages and the fixed-frame input sequence, the
+## run failed with "the open popup must read the typed Place".
 ##
 ## Without clearing the popup state before the window is drawn, the hidden plot's Place
 ## still reads the popup text. With the FFID typed on a fixed frame, before the box had
@@ -36,14 +38,62 @@
 ##
 ## Runs alone: it bounds the frame times while the list scrolls.
 
-import std/[algorithm, math, monotimes, options, os, strutils, times]
+import std/[algorithm, assertions, math, monotimes, options, os, strutils, times]
+import imguin/cimgui
 import viewSEG/core/[geometry, seismicdocs, state]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
+type
+  PressPhase = enum
+    aim, downQueued, upQueued, released
+  Press = object
+    phase: PressPhase
+    at: Vec2
+
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc pressRelease(f: FrameInfo; live: Rect; press: var Press): bool =
+  # Aim at the drawn target and let ImGui see each half of the click.
+  let mouse = igGetMousePos()
+  let origin = igGetMainViewport().Pos
+  let scale = igGetIO_Nil().DisplayFramebufferScale
+  let pointer = vec2((mouse.x - origin.x) * scale.x, (mouse.y - origin.y) * scale.y)
+  let down = igIsMouseDown_Nil(ImGui_MouseButton_Left.cint)
+  case press.phase
+  of aim:
+    if live.size.x > 0:
+      press.at = live.centre
+      if live.contains(pointer):
+        f.pressMouse(press.at, true)
+        press.phase = downQueued
+      else:
+        f.moveMouse(press.at)
+  of downQueued:
+    if down:
+      f.pressMouse(press.at, false)
+      press.phase = upQueued
+  of upQueued:
+    if not down: press.phase = released
+  of released: discard
+  result = press.phase == released
+
+proc tap(f: FrameInfo; key: SimKey) =
+  f.pressKey(key, true)
+  f.pressKey(key, false)
+
+proc openGoto(f: FrameInfo; press: var Press; shortcutSent: var bool): bool =
+  if not shortcutSent:
+    if f.pressRelease(f.markOf("plot.data"), press):
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.pressKey(skG, true, {smCtrl})
+      shortcutSent = true
+  elif f.markOf("goto.position").size.x > 0:
+    f.pressKey(skG, false, {smCtrl})
+    f.pressKey(skCtrl, false)
+    result = true
 
 proc gatherShown(f: FrameInfo): int =
   let p = f.core.panels[f.core.findPanel(MainPanel)]
@@ -63,6 +113,14 @@ proc ffidValue(f: FrameInfo): string =
     if row.id == seismicWords(soFfid).id: return row.value
   ""
 
+proc clearPlace(f: FrameInfo; sent: var bool): bool =
+  if f.markOf("goto.position").size.x > 0 and f.typing:
+    if not sent:
+      f.tap(skBackspace) # Place starts selected.
+      sent = true
+    else:
+      result = f.placeValue == ""
+
 proc main*() =
 
   let shots = getEnv("VIEWSEG_SCREENSHOTS")
@@ -73,9 +131,11 @@ proc main*() =
       stage = 0
       wait = 0 # frames since the stage began, at `since`
       since = getMonoTime()
-      at, ffidAt: Vec2
+      at: Vec2
       reached: seq[string]
-      ffidPhase, ffidWait = 0
+      plotPress, recordPress, ffidPress: Press
+      shortcutSent, backspaceSent, placeTyped, placeSubmitted: bool
+      recordClicked, ffidTyped, ffidSubmitted: bool
     proc key(f: FrameInfo; k: SimKey; mods: set[SimMod] = {}) =
       case wait
       of 1:
@@ -155,68 +215,58 @@ proc main*() =
         f.click("plot.next record")
         reach("next", 2)
       of 12:
-        f.click("plot.data")
-        if wait == 8: f.pressKey(skCtrl, true, {smCtrl})
-        if wait == 9: f.pressKey(skG, true, {smCtrl})
-        if wait == 10: f.pressKey(skG, false, {smCtrl})
-        if wait == 11: f.pressKey(skCtrl, false)
-        if wait > 14 and f.markOf("goto").size.x > 0: next "goto open"
+        if f.openGoto(plotPress, shortcutSent): next "goto open"
       of 13:
-        if wait == 2: f.key(skBackspace) # the place starts selected
-        if wait == 6:
-          doAssert f.markOf("goto.position").size.x > 0 and f.placeValue == "",
-            "the open popup's cleared Place must read empty"
-        if wait == 8: f.typeText("1")
-        if wait == 12:
-          doAssert f.placeValue == "1", "the open popup must read the typed Place"
-        if wait == 14: f.pressKey(skEnter, true)
-        if wait == 15: f.pressKey(skEnter, false)
-        reach("goto place", 0)
+        if placeSubmitted:
+          if f.markOf("goto").size.x == 0 and f.gatherShown == 0 and f.laidOut:
+            next "goto place"
+        elif placeTyped:
+          if f.markOf("goto.position").size.x > 0 and f.typing and f.placeValue == "1":
+            f.tap(skEnter)
+            placeSubmitted = true
+        elif f.clearPlace(backspaceSent):
+          f.typeText("1")
+          placeTyped = true
       of 14:
-        # The record's number opens the popup too. Wait for the FFID box before clicking it.
-        if wait > 6 and f.markOf("goto.ffid").size.x > 0: next "goto ffid open"
-        else: f.click("plot.record", focusing = true)
+        if f.pressRelease(f.markOf("plot.record"), recordPress):
+          if f.markOf("goto.ffid").size.x > 0:
+            next "goto ffid open"
+          elif not recordClicked:
+            # A click in an unfocused window can just bring it forward.
+            recordClicked = true
+            recordPress = Press()
       of 15:
-        # Records and the box must be ready before the field is driven. The click
-        # point is taken once, as other clicks are: a later centre can miss the box.
         let want = $(FirstRecord + 1)
-        let ready = f.core.sessions.len > 0 and
-          findRecord(f.core.sessions[0].records, float64(FirstRecord + 1)) >= 0 and
-          f.markOf("goto.ffid").size.x > 0 and f.laidOut
-        if f.gatherShown == 1 and f.laidOut and ffidPhase > 0:
-          if shots.len > 0: discard f.savePng(shots / "records-survey.png")
-          next "goto ffid"
-        elif ffidPhase == 0:
-          if ready: ffidPhase = 1
-        else:
-          inc ffidWait
-          if ffidWait == 1:
-            ffidAt = f.markOf("goto.ffid").centre
-            f.moveMouse(ffidAt)
-          elif ffidWait == 3: f.pressMouse(ffidAt, true)
-          elif ffidWait == 5: f.pressMouse(ffidAt, false)
-          elif ffidWait == 8 and f.typing: f.typeText(want)
-          if f.ffidValue == want and ffidPhase == 1 and ffidWait > 8:
-            f.pressKey(skEnter, true)
-            ffidPhase = 2
-          elif ffidPhase == 2:
-            f.pressKey(skEnter, false)
-            ffidPhase = 3
-          elif ffidPhase == 1 and ffidWait > 20: (ffidPhase, ffidWait) = (0, 0)
-          elif ffidPhase == 3 and ffidWait > 36: (ffidPhase, ffidWait) = (0, 0)
+        let field = f.markOf("goto.ffid")
+        if ffidSubmitted:
+          if f.markOf("goto").size.x == 0 and f.gatherShown == 1 and f.laidOut:
+            if shots.len > 0: discard f.savePng(shots / "records-survey.png")
+            next "goto ffid"
+        elif ffidTyped:
+          if field.size.x > 0 and f.typing and f.ffidValue == want:
+            f.tap(skEnter)
+            ffidSubmitted = true
+        elif f.core.sessions.len > 0 and
+            findRecord(f.core.sessions[0].records, float64(FirstRecord + 1)) >= 0 and f.laidOut:
+          if f.pressRelease(field, ffidPress) and field.size.x > 0 and f.typing:
+            f.typeText(want)
+            ffidTyped = true
       of 16: # the popup is shut: the named read gives the place of the record shown
-        if wait > 12:
-          var record, place, ffid = "(missing)"
-          for row in f.frontend.seismicOptions():
-            if row.id == seismicWords(soRecord).id: record = row.value
-            if row.id == seismicWords(soPlace).id: place = row.value
-            if row.id == seismicWords(soFfid).id: ffid = row.value
-          doAssert place == record.split(' ')[0] and ffid == "",
-            "the closed popup's place \"" & place & "\" and FFID \"" & ffid &
-              "\" are not the record's \"" & record & "\""
-          next "goto closed"
+        var record, place, ffid = "(missing)"
+        for row in f.frontend.seismicOptions():
+          if row.id == seismicWords(soRecord).id: record = row.value
+          if row.id == seismicWords(soPlace).id: place = row.value
+          if row.id == seismicWords(soFfid).id: ffid = row.value
+        doAssert place == record.split(' ')[0] and ffid == "",
+          "the closed popup's place \"" & place & "\" and FFID \"" & ffid &
+            "\" are not the record's \"" & record & "\""
+        next "goto closed"
       else: f.stop()
-      if overdue(wait, 3000, since): f.stop() # given up: the checks below say where
+      if overdue(wait, 3000, since):
+        if stage == 13 and not placeSubmitted:
+          doAssert placeTyped, "the open popup's cleared Place must read empty"
+          doAssert false, "the open popup must read the typed Place"
+        f.stop() # The checks below say which step was missed.
 
     let code = run(RunOptions(openPaths: @[fx.surveySegy()],
       windowSize: (1600, 1000), indexCacheDir: some(fx.dir / "cache"), theme: forceDark,
@@ -230,6 +280,9 @@ proc main*() =
 
     # A popup draft belongs to a drawn plot. Hide the plot while Place is empty.
     (stage, wait, since) = (0, 0, getMonoTime())
+    plotPress = Press()
+    shortcutSent = false
+    backspaceSent = false
     var hiddenChecked = false
     proc onHidden(f: FrameInfo) =
       inc wait
@@ -238,15 +291,9 @@ proc main*() =
       of 0:
         if f.laidOut and f.markOf("plot.data").size.x > 0: nextStage()
       of 1:
-        f.click("plot.data")
-        if wait == 8: f.pressKey(skCtrl, true, {smCtrl})
-        if wait == 9: f.pressKey(skG, true, {smCtrl})
-        if wait == 10: f.pressKey(skG, false, {smCtrl})
-        if wait == 11: f.pressKey(skCtrl, false)
-        if wait > 14 and f.markOf("goto.position").size.x > 0: nextStage()
+        if f.openGoto(plotPress, shortcutSent): nextStage()
       of 2:
-        if wait == 2: f.key(skBackspace)
-        if wait > 4 and f.placeValue == "":
+        if f.clearPlace(backspaceSent):
           f.apply Command(kind: ckFilter, panel: MainPanel,
             filter: TraceFilter(seismic: false, auxiliary: true))
           nextStage()
