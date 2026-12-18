@@ -409,7 +409,9 @@ share one value (same unit, same curve).
   weights the vibrators state and lists each with its vibrators, naming none as odd. A difference
   in the accelerometer sensitivities alone is told in the same way, as sensitivities. Sweeps whose
   vibrator is not known are listed and not compared. It is a finding only: nothing is corrected
-  or rescaled. The settings wheel, fleet lines and Properties show non-finite weights and
+  or rescaled. While the sweep has a verdict, the settings wheel flags the finding and includes
+  it in its tooltip. The flag and tooltip finding disappear if the sweep can no longer be judged.
+  The settings wheel, fleet lines and Properties show non-finite weights and
    weights too large to format as “unavailable”. The 100 % force taken from the hold-down
    uses that judge too: an unusable hold-down gives no 100 % force, and the note says
    unavailable. Folder QC uses the same wording when it

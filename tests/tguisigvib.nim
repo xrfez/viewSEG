@@ -11,7 +11,8 @@
 ##   the hold-down weight, the controller's table "from the .dat of this sweep";
 ## - a folder of `.vib` files of three vibrators, one of them with other weights: the
 ##   difference is told under the verdict and the wheel carries a warning mark, in a second
-##   window too; the wheel lists the weights per vibrator;
+##   window too; the wheel lists the weights per vibrator. With an incompatible reference the
+##   closed wheel skips the folder scan and drops any findings from the earlier verdict;
 ## - the identity line (trigger time, controller, vibrator) is drawn on each, and a `.dat` that
 ##   tripped controller limits tells them under the verdict with their probable meanings;
 ## - the wheel's groups are those that apply: a signature file has no Masses group (a muted
@@ -28,14 +29,16 @@
 ## kept in one list for every window, the second window's "told in a second window" did not
 ## finish; with Reset not told the window is a signature file's, the drive level came back as
 ## 100 ("Reset options keeps nothing typed"); with the box's width fixed, "the 100 % force box
-## did not grow".
+## did not grow". Calling vibFindings without a verdict failed with "the closed wheel scanned
+## the folder without a verdict". Updating findings only while judged failed with
+## "the wheel kept a warning after the verdict was lost".
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[assertions, importutils, math, monotimes, options, os, strutils, times]
 import parseSSDAT
 import parseSSVIB
-import viewSEG/core/[analysis, filelist, geometry, settings, state]
-import viewSEG/ui/imgui/app
-import utils/[fixtures, sigfiles, waiting]
+import viewSEG/core/[analysis, filelist, geometry, references, settings, state, vibdocs]
+import viewSEG/ui/imgui/[app, plotwindows, vibsettings]
+import utils/[fixtures, sigfiles, vibfiles, waiting]
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -67,7 +70,7 @@ template step(list: var seq[Step]; stepName: string; actBody, doneBody: untyped)
     act: proc (f {.inject.}: FrameInfo) = actBody,
     done: proc (f {.inject.}: FrameInfo): bool = doneBody)
 
-proc steps(file: string; tmp: string; list: seq[Step]; browse = "") =
+proc steps(file: string; tmp: string; list: seq[Step]; browse = ""; persist = false) =
   ## Runs `list` in order, each acting once when it is reached and done when its condition
   ## holds for a few frames; `file` is shown first (after `browse`, a folder, is listed).
   var at = 0
@@ -112,7 +115,8 @@ proc steps(file: string; tmp: string; list: seq[Step]; browse = "") =
       f.stop()
   let code = run(RunOptions(windowSize: (1500, 1000), theme: forceDark,
     userThemeDir: some(tmp / "no-user-themes"), indexCacheDir: some(tmp / "cache"),
-    openPaths: (if browse.len == 0: @[file] else: @[]), onFrame: onFrame))
+    openPaths: (if browse.len == 0: @[file] else: @[]), onFrame: onFrame, persist: persist,
+    configDir: some(tmp / "config"), logDir: some(tmp / "logs")))
   doAssert code == 0 and failed.len == 0, failed
 
 proc main*() =
@@ -305,12 +309,44 @@ proc main*() =
           second: secs mod 60)
         let p = vibFile(dir, intToStr(k, 4) & ".VIB", v)
         if first.len == 0: first = p
+      let plan = fx.vibFourSegy()
+      var refId = ""
       var list: seq[Step] = @[]
-      list.step "the window opened":
+      list.step "the incompatible reference stored":
+        f.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "2 ms plan",
+          trace: f.core.sessions[0].base, fromMs: 0, toMs: -1))
+      do:
+        for entry in f.core.references.entries:
+          if entry.name == "2 ms plan": refId = entry.id
+        refId.len > 0
+      list.step "the reference chosen":
+        f.apply Command(kind: ckSelectReference, refId: refId)
+      do: f.core.chosenReference == refId
+      list.step "the fleet listed and its first sweep shown":
+        f.apply Command(kind: ckBrowse, paths: @[dir])
+        f.apply Command(kind: ckShowFile, panel: MainPanel, path: first)
+      do:
+        f.core.sessions.len == 1 and f.core.sessions[0].path == first and
+          not f.core.fileList.scanning and f.core.fileList.entries.len == 12
+      list.step "the unjudged window opened":
         f.apply Command(kind: ckOpenPlot, plotView: avVibrator,
           plotTraces: @[f.core.sessions[0].base])
       do:
-        f.shown(W & ".findings") and f.shown(W & ".wheel warning")
+        f.shown(W & ".wheel") and not f.core.plots[0].waiting and
+          f.core.plots[0].result.problem.len > 0
+      list.step "the closed wheel skips the scan without a verdict":
+        privateAccess(PlotWindowsUi)
+        privateAccess(VibSettingsUi)
+        doAssert f.plotWindows.vib.weights.revision == -1,
+          "the closed wheel scanned the folder without a verdict"
+        doAssert not f.shown(W & ".findings") and not f.shown(W & ".wheel warning"),
+          "the unjudged window showed findings"
+        var p = f.core.plots[0].params
+        p.projectReference = false
+        f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: p)
+      do:
+        not f.core.plots[0].waiting and f.core.plots[0].result.vibJudged and
+          f.shown(W & ".findings") and f.shown(W & ".wheel warning")
       list.step "the default window with the warning":
         f.shoot("sigvib-fleet.png")
       do: true
@@ -325,13 +361,33 @@ proc main*() =
       list.step "the wheel closed":
         f.clickAtLeft(W & ".verdict")
       do: not f.shown(W & ".fleet")
+      list.step "the first window loses its verdict":
+        var p = f.core.plots[0].params
+        p.projectReference = true
+        f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: p)
+      do:
+        not f.core.plots[0].waiting and not f.core.plots[0].result.vibJudged and
+          f.core.plots[0].result.problem.len > 0 and f.shown(W & ".wheel")
+      list.step "the old warning disappeared":
+        doAssert not f.shown(W & ".findings") and not f.shown(W & ".wheel warning"),
+          "the wheel kept a warning after the verdict was lost"
+        f.moveMouse(f.markOf(W & ".wheel").centre)
+      do:
+        let id = "vibrator." & $f.core.plots[0].id & ".settings"
+        var tipMatches = false
+        for row in f.core.vibratorDocs():
+          if row.id == id:
+            tipMatches = f.shown(W & ".wheel tip " & row.explain.replace("\n", " | "))
+        tipMatches
       list.step "told in a second window":
-        f.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+        var p = f.core.plots[0].params
+        p.projectReference = false
+        f.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotParams: p,
           plotTraces: @[f.core.sessions[0].base])
       do:
         f.core.plots.len == 2 and f.shown("new plot 2.findings") and
           f.shown("new plot 2.wheel warning")
-      steps(first, fx.dir / "c", list, browse = dir)
+      steps(plan, fx.dir / "c", list, persist = true)
   echo "tguisigvib: ok"
 
 when isMainModule:

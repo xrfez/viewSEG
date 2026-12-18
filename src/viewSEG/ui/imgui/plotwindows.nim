@@ -624,11 +624,11 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   ## A window's contents: its settings, its words, its plots and reading.
   let name = w.markName
   marks.markWindow(name)
-  # what the settings wheel holds that is a finding, noted every frame: none while the window
-  # has no verdict (`vibFindingLines`), so the wheel keeps none of an earlier one
+  # Skip the folder scan without a verdict and clear the wheel's earlier findings.
   var found: seq[string] = @[]
   if w.view == avVibrator:
-    found = ui.vib.vibFindings(st, w, st.findPlot(w.id))
+    if w.result.vibJudged:
+      found = ui.vib.vibFindings(st, w, st.findPlot(w.id))
     ui.vib.noteFindings(w.id, found)
   if w.view == avVibrator and w.result.vibJudged:
     drawIdentity(w, name, t, marks)
