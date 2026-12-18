@@ -69,6 +69,8 @@
 ## marks a relation the reader accepts. Without the detected prefix, the title
 ## is drawn as unread. Using the extension for P1 draws an SPS ruler with bands and settings.
 ## The old read-as and revision labels claim detection for a held file with saved choices.
+## With the old blank selectors the added rows have no visible selection controls.
+## With index-based IDs, removing the preceding file changes the surviving selector's ID.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -713,6 +715,10 @@ proc previewDrawn() =
     let answer = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[good, bad, p1, p1Txt, titled, named, gone, table] else: @[]
     var steps: seq[Step]
+    var p1Selector = ""
+    proc selector(f: FrameInfo; name: string): string =
+      for mark in f.markNames("join.selector " & name & " > "):
+        return mark
     proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
     proc previewJob(f: FrameInfo; name: string): JobId =
       result = NoJob
@@ -732,6 +738,11 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.dim 7"), "a point line is dimmed"
         doAssert not f.has("join.preview.unread 7") and not f.has("join.preview.unread 8")
         doAssert f.has("join.preview.ruler") and f.has("join.preview.detected")
+        for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s",
+            "stations.csv"]:
+          doAssert f.selector(name).len > 0, "a row has no visible selector: " & name
+        doAssert f.has("join.selected good.s"), "the first ticked row is not highlighted"
+        p1Selector = f.selector("land.dat")
         let r = f.markOf("join.preview.band 7 easting")
         doAssert r.size.x > 0 and f.markOf("join.preview.band 7 line").pos.x < r.pos.x
         f.shot("preview-sps21.png"))
@@ -741,6 +752,9 @@ proc previewDrawn() =
       if not requestedBad and f.previewJob("bad.s") != NoJob:
         doAssert f.has("join.preview.reading") and not f.has("join.preview.line 7"),
           "the request frame shows the previous file's lines"
+        doAssert f.has("join.selected bad.s") and not f.has("join.selected good.s") and
+            f.markOf("join.selected bad.s").centre == f.markOf("join.select bad.s").centre,
+          "the row asking for the preview is not highlighted"
         requestedBad = true
       result = f.has("join.preview.unread 8")
       if result:
@@ -821,6 +835,12 @@ proc previewDrawn() =
     steps.add Step(name: "opening again previews the first file", act: proc (f: FrameInfo) =
       discard, done: proc (f: FrameInfo): bool =
       f.has("join.preview.line 7") and not f.has("join.preview.unread 8"))
+    steps.add Step(name: "the selector ID survives removing a preceding row",
+      act: proc (f: FrameInfo) = f.click(f.markOf("join.leave bad.s").centre),
+      done: proc (f: FrameInfo): bool =
+      result = not f.has("join.select bad.s")
+      if result:
+        doAssert f.selector("land.dat") == p1Selector, "removing a row changed the selector ID")
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: preview drawn, ", steps.len, " steps"
 
@@ -849,6 +869,8 @@ proc previewHeldChoices() =
       done: proc (f: FrameInfo): bool =
       result = f.markOf("join.preview.line 3").size.x > 0
       if result:
+        doAssert f.markOf("join.selected held.r").size.x > 0,
+          "the held file's selector is not highlighted"
         doAssert f.markOf("join.preview.dim 2").size.x > 0, "the saved header count was ignored"
         doAssert f.markOf("join.preview.band 3 easting").size.x > 0, "forced receiver lost its band"
         doAssert f.markOf("join.preview.dim 3").size.x == 0, "forced receiver dimmed as a header"

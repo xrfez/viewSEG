@@ -254,8 +254,8 @@ Restore access and click **Import again** to retry. Generated O records are rebu
 and do not count as originals. You can also bring the survey with **Database > Import**.
 
 **The preview.** In Project > Import survey, the window shows the first lines of the file
-you select with its `>` button, or the first ticked file when the window opens. Selecting
-a row again rereads its file. While the selected file is being read, the window says so.
+you select with its `>` button, or the first ticked file when the window opens. Each file
+has a selector and the active selector is outlined. Selecting a row again rereads its file. While the selected file is being read, the window says so.
 A read failure or cancellation appears in the preview and stays there if you clear finished jobs.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
 Each field of a point or relation line has a band behind it, one colour per field, from the

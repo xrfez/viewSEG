@@ -274,7 +274,8 @@ proc drawOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Mar
 proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
-  ## are drawn in the monospaced face of `fonts`. Selection may submit its preview job.
+  ## are drawn in the monospaced face of `fonts`. The effective row's selector is
+  ## outlined. Selection may submit its preview job.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -334,12 +335,15 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     igSeparatorText("Survey files")
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
     var rows: seq[JoinFile] # every file row, ticked or not, in order
+    var selectors: seq[(ImVec2_c, ImVec2_c)]
     template selectRow(path: string; name: string) =
-      if igSelectable_Bool(if ui.selected == path: ">" else: " ", ui.selected == path, 0,
-          ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
+      const label = ">"
+      if igSelectable_Bool(label, false, 0, ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
         ui.selected = path
         ui.previewed = ""
+      selectors.add (igGetItemRectMin(), igGetItemRectMax())
       marks.marked("join.select " & name)
+      marks.mark("join.selector " & name & " " & label & " " & $igGetItemID())
       tip("Show this file's first lines below")
       igSameLine(0, -1)
     var ask: seq[JoinFile] # files whose headers are not read yet
@@ -363,7 +367,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           "another X file is imported.")
       elif l.origin == loSurveyFile:
         inc loaded
-        igPushID_Int(cint(li))
+        igPushID_Str(l.path.cstring)
         rows.add JoinFile(path: l.path, kind: (if l.kind == fkP1: jkP1 else: jkSps))
         selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
@@ -390,7 +394,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       else: inc a
     var drop = -1
     for a in 0 ..< ui.added.len:
-      igPushID_Int(cint(10_000 + a))
+      igPushID_Str(ui.added[a].path.cstring)
       if igSmallButton(IconRemove.cstring): drop = a
       marks.marked("join.leave " & ui.added[a].path.extractFilename)
       tip("Leave it out")
@@ -441,6 +445,11 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       if wanted.len > 0: ui.previewJob = st.requestSurveyPreview(wanted)
     if shownRow >= 0:
       let row = rows[shownRow]
+      # Draw the highlight after all selectors have handled clicks and the fallback is known.
+      let (a, b) = selectors[shownRow]
+      ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
+        igGetStyle().FrameRounding, thickness = 1, flags = 0)
+      marks.markRect("join.selected " & row.path.extractFilename, a, b)
       let bands = row.kind != jkP1
       if row.kind == jkCsv:
         dim("A CSV table has no fixed columns to preview.", t)
