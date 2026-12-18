@@ -54,6 +54,8 @@ const
     StatePart(name: "vibratorQcOptions",
       about: "The going or last Vibrator QC run and availability of the agent command, " &
         "only when named."),
+    StatePart(name: "shotLogOptions",
+      about: "The Shot log window's controls and the values the application holds, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1198,6 +1200,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["vibratorOptions"] = optionsJson(state.vibratorDocs)
   if parts != nil and "vibratorQcOptions" in wanted:
     r["vibratorQcOptions"] = optionsJson(state.vibratorQcDocs)
+  if parts != nil and "shotLogOptions" in wanted:
+    r["shotLogOptions"] = optionsJson(state.shotLogDocs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1375,10 +1379,10 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
-  ## Vibrator analysis and Vibrator QC give their controls only when the corresponding part
+  ## Vibrator analysis, Vibrator QC and Shot log give their controls when the corresponding part
   ## is named: `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions`,
   ## `spectrogramOptions`, `envelopeOptions`, `phaseOptions`, `correlationOptions`, `fkOptions`,
-  ## `vibratorOptions` or `vibratorQcOptions`.
+  ## `vibratorOptions`, `vibratorQcOptions` or `shotLogOptions`.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

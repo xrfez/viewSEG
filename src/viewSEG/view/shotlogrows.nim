@@ -8,13 +8,7 @@
 import std/algorithm
 
 const
-  OnlySelected* = "Only selected"
-  OnlySelectedTip* = "Show only the selected rows."
   NoRowsSelected* = "No rows are selected."
-  FollowPointer* = "Follow the pointer"
-  FollowPointerTip* = "Scroll the grid to the selected rows when the selection changes, and, " &
-    "with no row selected, to the rows of the shot under the pointer on the map (the trace " &
-    "under the pointer in the plot is Follow the plot's). Off: the grid never scrolls by itself."
 
 type
   RowsBy* = enum

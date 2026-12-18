@@ -27,10 +27,12 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[monotimes, options, os, strutils, times]
+## Reporting the export as available for a table with no shot point fails the named read.
+import std/[assertions, json, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, shotlog, shotlogsps, state]
 import viewSEG/ui/imgui/app
+from viewSEG/remote/tools import stateReport
 import utils/[faultyfs, fixtures, waiting]
 
 func centre(r: Rect): Vec2 =
@@ -242,6 +244,20 @@ proc main*() =
         f.core.shotTableListed and f.core.shotTableView.view.rows.len == 2 and
           f.hasMark("shotlog.exportsps.dim") and
           f.markNames("shotlog.sps.why No shot of the shot table").len > 0, 2000)
+
+    var disabledWhy = ""
+    step("the disabled Export SPS tooltip matches the named read", proc (f: FrameInfo) =
+      let answer = f.core.stateReport(f.frontend, """{"parts":["shotLogOptions"]}""")
+      let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+      for row in reply["shotLogOptions"]["options"]:
+        if row["id"].getStr == "shot-log.export-sps":
+          doAssert not row["available"].getBool, "Export SPS is available without shot points"
+          disabledWhy = row["whyNot"].getStr
+      doAssert disabledWhy.len > 0, "the disabled Export SPS has no reason"
+      f.moveMouse(f.markOf("shotlog.exportsps").centre),
+      proc (f: FrameInfo): bool =
+        const prefix = "shot-log.export-sps.tip:"
+        prefix & disabledWhy in f.markNames(prefix))
 
     var at = 0
     var started = false

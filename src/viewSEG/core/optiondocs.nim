@@ -8,7 +8,7 @@
 ## and `layerDocs` give the same sentences, with the state, to the agent.
 ## `noiseDocs` describes the global noise exclusion controls in the map state, and
 ## `headersDocs` the Headers window's saved options in the headers state, and
-## `shotLogDocs` the Shot log window's in the shot log state, and
+## `shotLogDocs` the Shot log window's controls, and
 ## `componentColourDocs` the component colours in their state part.
 
 import std/[math, strutils]
@@ -222,12 +222,194 @@ func headersDocs*(view: HeadersView): array[7, OptionDoc] =
     doc("table-scope", "Trace table rows", $view.tableScope,
       "A row per trace of the record shown, or of the whole file.")]
 
+type
+  ShotLogOption* = enum ## Controls of the Shot log window in draw order.
+    slUndo = "undo"
+    slRedo = "redo"
+    slFilter = "filter"
+    slProblemsOnly = "problems-only"
+    slOnlySelected = "only-selected"
+    slAllowEditing = "allow-editing"
+    slFollowPlot = "follow-plot"
+    slFollowPointer = "follow-pointer"
+    slExportSps = "export-sps"
+    slSpsRevision = "sps.revision"
+    slSpsLine = "sps.line"
+    slSpsIndex = "sps.index"
+    slSpsCode = "sps.code"
+    slSpsTime = "sps.time"
+    slSpsChoose = "sps.choose"
+    slSpsRun = "sps.run"
+    slSpsClose = "sps.close"
+    slGrid = "grid"
+    slSort = "sort"
+    slHideColumn = "hide-column"
+    slClearSort = "clear-sort"
+    slResetColumns = "reset-columns"
+    slShowColumns = "show-columns"
+    slSelectRow = "select-row"
+    slEditCell = "edit-cell"
+    slProblems = "problems"
+    slProblemRow = "problem-row"
+    slLeftOut = "left-out"
+
+func shotLogWord(option: ShotLogOption; label, explain: string): OptionDoc =
+  OptionDoc(id: "shot-log." & $option, label: label, explain: explain)
+
+const
+  ShotLogTable = [
+    slUndo: shotLogWord(slUndo, "Undo",
+      "Undo the last cell edit"),
+    slRedo: shotLogWord(slRedo, "Redo",
+      "Redo the cell edit undone last"),
+    slFilter: shotLogWord(slFilter, "Filter",
+      "Show rows whose time or cells hold this text"),
+    slProblemsOnly: shotLogWord(slProblemsOnly, "Problems only",
+      "Show only the rows with problems."),
+    slOnlySelected: shotLogWord(slOnlySelected, "Only selected",
+      "Show only the selected rows."),
+    slAllowEditing: shotLogWord(slAllowEditing, "Allow editing",
+      "Change cells here. A log corrected outside the program is better " &
+    "imported again."),
+    slFollowPlot: shotLogWord(slFollowPlot, "Follow the plot",
+      "Show the row of the trace under the pointer, of a selected vibrator " &
+    "signature, or of the selected file, matched by time."),
+    slFollowPointer: shotLogWord(slFollowPointer, "Follow the pointer",
+      "Scroll the grid to the selected rows when the selection changes, and, " &
+    "with no row selected, to the rows of the shot under the pointer on the map (the trace " &
+    "under the pointer in the plot is Follow the plot's). Off: the grid never scrolls by itself."),
+    slExportSps: shotLogWord(slExportSps, "Export SPS...",
+      "Write the shots of the project's shot table, with the edits made here, as " &
+    "an SPS file of source points."),
+    slSpsRevision: shotLogWord(slSpsRevision, "Revision",
+      "SPS revision used to write the source records."),
+    slSpsLine: shotLogWord(slSpsLine, "Line where a row has none",
+      "Source line used for rows with no line. Leave empty for none: such " &
+    "rows are left out and listed."),
+    slSpsIndex: shotLogWord(slSpsIndex, "Point index where a row has none",
+      "Point index used for rows with no index, from 0 to 9."),
+    slSpsCode: shotLogWord(slSpsCode, "Point code",
+      "At most two printable ASCII characters. Empty writes none."),
+    slSpsTime: shotLogWord(slSpsTime, "Write the time",
+      "Day of year and time of day in UTC, from each row's time. SPS has no " &
+    "year, and the fraction of a second is dropped."),
+    slSpsChoose: shotLogWord(slSpsChoose, "Choose file...",
+      "Choose the destination file for the SPS export."),
+    slSpsRun: shotLogWord(slSpsRun, "Export",
+      "Write the file; the Jobs window shows the job and Messages the result."),
+    slSpsClose: shotLogWord(slSpsClose, "Close",
+      "Close the SPS export options."),
+    slGrid: shotLogWord(slGrid, "Grid",
+      "Show the shot table."),
+    slSort: shotLogWord(slSort, "Column header",
+      "Click a header to sort by it, again to reverse; Shift-click adds a further " &
+    "key. Drag a header to move the column; right-click for more."),
+    slHideColumn: shotLogWord(slHideColumn, "Hide this column",
+      "Hide the column under this menu."),
+    slClearSort: shotLogWord(slClearSort, "Clear sort",
+      "Show the rows in the file's order again."),
+    slResetColumns: shotLogWord(slResetColumns, "Reset columns",
+      "Show every column, in the file's order, at its first width."),
+    slShowColumns: shotLogWord(slShowColumns, "Columns",
+      "Choose the columns shown in the grid."),
+    slSelectRow: shotLogWord(slSelectRow, "Row",
+      "Select a row and show its shot on the map."),
+    slEditCell: shotLogWord(slEditCell, "Cell",
+      "Double-click a cell to edit it when Allow editing is ticked. " &
+      "Right-click to copy the cell, or use Ctrl+C to copy the row."),
+    slProblems: shotLogWord(slProblems, "Problems",
+      "Show the problems from the last import."),
+    slProblemRow: shotLogWord(slProblemRow, "row",
+      "Show this row in the grid"),
+    slLeftOut: shotLogWord(slLeftOut, "file row",
+      "This row of the file is not in the shot table")]
+  ShotLogUserChoice = "The user's choice in the Shot log window."
+  NoUndoShot = "No cell edit to undo."
+  NoRedoShot = "No cell edit to redo."
+  NoShotSort = "No column sort is set."
+  NoSpsRows = "No shot of the shot table has a shot point, so there is nothing to write as SPS."
+  SpsReading = "The log is still being read."
+  SpsRunning = "An SPS export is already running."
+  ShotLayoutChange = "command \"" & $ckShotLayout & "\": slogLayout (columns, sort)."
+
+func shotLogWords*(option: ShotLogOption): OptionDoc {.inline.} =
+  ## The label and explanation the window uses for this control.
+  ShotLogTable[option]
+
 func shotLogDocs*(view: ShotLogView): array[1, OptionDoc] =
-  ## The Shot log window's saved option and the command that keeps it.
-  [OptionDoc(id: "shot-log.follow-plot", label: "Follow the plot",
-    value: (if view.followPlot: "on" else: "off"), available: true, change: ShotLogChange,
-    explain: "The grid shows the row of the trace under the pointer, of a selected" &
-      " signature, or of the selected file.")]
+  ## The saved Follow the plot row also returned by the shot table read.
+  var follow = shotLogWords(slFollowPlot)
+  follow.value = if view.followPlot: "on" else: "off"
+  follow.available = true
+  follow.change = ShotLogChange
+  [follow]
+
+func clearShotSortWhy*(sortCount: int): string =
+  ## Why Clear sort is disabled for this number of sort keys.
+  if sortCount == 0: NoShotSort else: ""
+
+func shotLogWhy*(st: AppState; option: ShotLogOption): string =
+  ## The reason held by the application for an unavailable Shot log action.
+  let history = st.shotTableState
+  case option
+  of slUndo: (if history.undoCount == 0: NoUndoShot else: "")
+  of slRedo: (if history.redoCount == 0: NoRedoShot else: "")
+  of slExportSps, slSpsRun:
+    let table = st.shotTableView
+    if option == slSpsRun and st.spsRunning: SpsRunning
+    elif option == slExportSps and st.shotLogReading: SpsReading
+    elif table == nil or table.view.rows.len == 0: EmptyShotTable
+    elif not table[].hasShotPoint: NoSpsRows
+    else: ""
+  of slClearSort: clearShotSortWhy(st.shotLayout.sort.len)
+  of slLeftOut: shotLogWords(slLeftOut).explain
+  else: ""
+
+func shotLogDocs*(st: AppState): seq[OptionDoc] =
+  ## Describes saved options, edit history and layout independently of the frontend.
+  ## Unsubmitted SPS options and the other window choices belong to the user.
+  let history = st.shotTableState
+  let layout = st.shotLayout
+  var sort, columns: seq[string]
+  for key in layout.sort:
+    sort.add key.name & (if key.descending: " descending" else: " ascending")
+  for col in layout.columns:
+    columns.add col.name & (if col.hidden: " hidden" else: " shown") &
+      (if col.width > 0: " (" & $col.width & " em)" else: "")
+  for option in ShotLogOption:
+    var row = shotLogWords(option)
+    row.whyNot = st.shotLogWhy(option)
+    case option
+    of slFollowPlot:
+      row = st.settings.shotLog.shotLogDocs[0]
+    of slFollowPointer:
+      row.value = if st.settings.headers.followPointer: "on" else: "off"
+      row.change = "command \"" & $ckHeadersOptions & "\": headersOptions (followPointer)." &
+        " Requires keep."
+    of slUndo, slRedo:
+      let kind = if option == slUndo: ckUndoShotEdit else: ckRedoShotEdit
+      row.value = $(if option == slUndo: history.undoCount else: history.redoCount)
+      row.change = "command \"" & $kind & "\". Requires keep."
+    of slSort, slClearSort, slHideColumn, slResetColumns, slShowColumns:
+      row.value = if option in {slSort, slClearSort}: sort.join(", ") else: columns.join(", ")
+      row.change = ShotLayoutChange
+      if not st.inProject and st.shotTableView == nil: row.whyNot = NoShotTable
+    of slSelectRow:
+      row.change = "command \"" & $ckSelectShotRows & "\": shotRows, shotTraces."
+    of slEditCell:
+      row.change = "command \"" & $ckEditShotCell & "\": logTime or logRow, logCol, logCell." &
+        " Requires keep."
+      if not st.shotTableListed: row.whyNot = ShotEditNeedsTable
+      elif history.session: row.whyNot = SessionNotEdited
+    of slSpsRun:
+      row.change = "command \"" & $ckExportShotSps & "\": spsOptions, spsDest."
+    of slLeftOut:
+      row.refused = row.whyNot
+    else:
+      row.refused = ShotLogUserChoice
+      if row.whyNot.len == 0: row.whyNot = row.refused
+    row.available = row.whyNot.len == 0
+    result.add row
 
 const ComponentColourNoun* = "colour of that component's traces and its button"
   ## What a component colour row says it sets, without its article or full stop: the row's

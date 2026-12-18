@@ -83,6 +83,18 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   doAssert false, "no row " & id
 
 proc main*() =
+  block shotLogOptionWords:
+    var st = initAppState()
+    defer: st.shutdown()
+    let docs = st.shotLogDocs
+    for option in ShotLogOption:
+      let drawn = shotLogWords(option)
+      let row = docs[ord(option)]
+      doAssert row.id == drawn.id and row.label == drawn.label and row.explain == drawn.explain,
+        "Shot log display words differ for " & $option
+      doAssert (row.change.len > 0) != (row.refused.len > 0), "Shot log command for " & $option
+    doAssert docs[ord(slFollowPlot)] == st.settings.shotLog.shotLogDocs[0]
+
   block mapRowsInDrawOrder:
     var st = initAppState()
     defer: st.shutdown()

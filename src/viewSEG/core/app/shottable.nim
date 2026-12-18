@@ -38,6 +38,7 @@ type
     ## `ids[i]`, ascending by time; its `texts` hold one cell per catalogued column
     ## (`columns`, `columnIds`), "" where the shot has none. A typed field no file
     ## supplied is NaN, none or "".
+    hasPoint: bool
     revision*: int64
     ids*: seq[int64]
     columns*: seq[ShotColumn]
@@ -160,9 +161,14 @@ proc toShotTableView*(table: sink StoredShotTable): ShotTableView =
   for i in 0 ..< table.rows.len:
     result.sorts[i] = move table.rows[i].sorts
     result.view.rows[i] = toShot(move table.rows[i])
+    result.hasPoint = result.hasPoint or not result.view.rows[i].shotPoint.isNaN
   new result.index
   result.index[] = buildShotIndex(result.view)
   result.layer = tableLayer(result.view)
+
+func hasShotPoint*(table: ShotTableView): bool {.inline.} =
+  ## Whether any row has a shot point, as determined when the view was built.
+  table.hasPoint
 
 func session*(t: ShotTable): bool {.inline.} =
   ## Whether the view in force is an import's for this run only, which no database holds.

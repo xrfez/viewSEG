@@ -50,11 +50,13 @@
 ##
 ## The table lists its own columns before the mapped ones: the test lays SEQ, FFID,
 ## SourceLine and SourcePoint out first (as a user drags them) to edit them in sight.
-import std/[algorithm, math, monotimes, options, os, strutils, times]
+## A different Filter tooltip fails the comparison with the named Shot log options.
+import std/[algorithm, assertions, json, math, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, recordtime, shotlayout, shotlog, state]
 import utils/records
 import viewSEG/ui/imgui/app
+from viewSEG/remote/tools import stateReport
 from viewSEG/view/shotlogwords import NoLog
 import utils/[fixtures, waiting]
 
@@ -278,6 +280,41 @@ proc main*() =
           f.windowPlace("shotlog").inSight and not f.windowPlace("shotlog").docked and
             f.markOf("shotlog.exportsps").size.x > 0 and pointCol >= 0 and
             ("shotlog.cell 0 " & $pointCol & " 101") in f.markNames("shotlog.cell 0 "))
+
+      proc hoverOption(id, mark: string; field = "explain") =
+        var expected = ""
+        let prefix = "shot-log." & id & ".tip:"
+        step("the Shot log " & id & " tooltip matches the named read", proc (f: FrameInfo) =
+          let answer = f.core.stateReport(f.frontend, """{"parts":["shotLogOptions"]}""")
+          let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+          for row in reply["shotLogOptions"]["options"]:
+            if row["id"].getStr == "shot-log." & id: expected = row[field].getStr
+          doAssert expected.len > 0, id & " has no " & field
+          let box = f.markOf("shotlog." & mark)
+          doAssert box.size.x > 0, id & " is not drawn"
+          f.moveMouse(vec2(box.pos.x + 8, box.centre.y)),
+          proc (f: FrameInfo): bool = prefix & expected in f.markNames(prefix))
+
+      hoverOption("filter", "filter")
+      hoverOption("problems-only", "problemsbox")
+      hoverOption("only-selected", "onlybox")
+      hoverOption("allow-editing", "allowbox")
+      hoverOption("follow-plot", "followbox")
+      hoverOption("follow-pointer", "pointerbox")
+      hoverOption("export-sps", "exportsps")
+      step("show the SPS options", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.exportsps").centre),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.sps.run").size.x > 0)
+      hoverOption("sps.revision", "sps.revision")
+      hoverOption("sps.line", "sps.line")
+      hoverOption("sps.index", "sps.index")
+      hoverOption("sps.code", "sps.code")
+      hoverOption("sps.time", "sps.time")
+      hoverOption("sps.choose", "sps.choose")
+      hoverOption("sps.close", "sps.close")
+      step("close the SPS options", proc (f: FrameInfo) =
+        f.click(f.markOf("shotlog.sps.close").centre),
+        proc (f: FrameInfo): bool = f.markOf("shotlog.sps.run").size.x == 0)
 
       var pointAt = vec2(0, 0)
       var fileCol = -1
@@ -521,6 +558,22 @@ proc main*() =
         not f.core.shotTableListed and f.markOf("shotlog").size.x > 0 and
           f.summaryLine.startsWith(NoLog) and
           f.summaryLine.endsWith("default"))
+
+      var openOptions = ""
+      const shotOptions = """{"parts":["shotLogOptions"]}"""
+      step("the same options read with the Shot log closed", proc (f: FrameInfo) =
+        openOptions = f.core.stateReport(f.frontend, shotOptions)
+        var layout = f.layoutText
+        for line in layout.splitLines():
+          if line.startsWith("Hidden="):
+            layout = layout.replace(line, line & ",shotlog")
+            break
+        f.arrangeWindows(layout),
+        proc (f: FrameInfo): bool =
+          if f.markOf("shotlog").size.x > 0: return false
+          doAssert f.core.stateReport(f.frontend, shotOptions) == openOptions,
+            "closing the Shot log changed the read"
+          true)
 
       var at = 0
       var started = false

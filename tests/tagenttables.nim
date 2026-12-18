@@ -25,6 +25,7 @@
 ## summary names, the offset unit of a join that replaced the offsets, a job that has the
 ## file to itself (a sentence, no keys read), paging's `next`, and `only` without a part.
 ##
+## Without the named Shot log options read, it is refused on a bare frontend.
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
@@ -186,6 +187,7 @@ import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
+from viewSEG/core/shotlogsps import initShotSpsOptions
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
@@ -535,13 +537,68 @@ proc shotLogTable() =
       let answer = st.stateReport(Frontend(), arguments)
       doAssert not answer.isError, answer
       answer.body
+    const optionsPart = """{"parts":["shotLogOptions"]}"""
+    proc options(): JsonNode =
+      let reply = st.stateReport(Frontend(), optionsPart)
+      doAssert not reply.isError, "Shot log options must be readable without a frontend"
+      reply.body["shotLogOptions"]["options"]
+    proc rowOf(rows: JsonNode; id: string): JsonNode =
+      for row in rows:
+        if row["id"].getStr == "shot-log." & id: return row
+      doAssert false, "Missing Shot log option " & id
+    let closed = options()
+    doAssert closed.len > 8, "the Shot log controls are missing"
+    doAssert not ask("{}").hasKey("shotLogOptions"), "Shot log options leaked into the overview"
+    doAssert not ask("""{"parts":["shotLog"]}""").hasKey("shotLogOptions"),
+      "Shot log options appeared under a different named part"
+    doAssert closed.rowOf("sort"){"whyNot"}.getStr == NoShotTable, "A layout needs a project or log"
+    doAssert closed.rowOf("edit-cell"){"whyNot"}.getStr == ShotEditNeedsTable,
+      "Cell edits need a loaded table"
+    doAssert closed.rowOf("sps.run")["whyNot"].getStr == "the shot table holds no shots: " &
+      "import a shot log first", "Export lacked the empty-table reason"
+    for id in ["filter", "problems-only", "only-selected", "allow-editing", "sps.revision",
+        "sps.line", "sps.index", "sps.code", "sps.time", "sps.choose"]:
+      let row = closed.rowOf(id)
+      doAssert row["value"].getStr == "" and row{"refused"}.getStr.startsWith("The user's"),
+        "The read exposed a window-only choice for " & id
+    st.agentLevel = alKeep
+    var changed = false
+    for command in ["""{"kind":"shot log options","shotLogOptions":{"followPlot":true}}""",
+        """{"kind":"headers options","headersOptions":{"followPointer":true}}"""]:
+      let answer = st.runCommand(Frontend(), command, changed)
+      doAssert changed and not answer.isError, answer
+    let updated = options()
+    for id in ["follow-plot", "follow-pointer"]:
+      doAssert updated.rowOf(id)["value"].getStr == "on", "The read used a stale " & id
     let none = ask("""{"parts":["shotLog"]}""")["shotLog"]["table"]
     doAssert none["total"] == %0 and none["rows"].len == 0 and "no shots" in $none["notes"],
       "the table before any import: " & $none
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
     doAssert st.settle(st.inProject), "the project was not made"
     st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+    doAssert options().rowOf("export-sps"){"whyNot"}.getStr == "The log is still being read.",
+      "The named options missed the running import"
     doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "the log was not stored"
+    let loaded = options()
+    doAssert loaded.rowOf("sps.run")["available"].getBool, "Export cannot see the shot points"
+    st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
+      spsDest: fx.dir / "points.sps")
+    doAssert options().rowOf("sps.run"){"whyNot"}.getStr == "An SPS export is already running.",
+      "The named options missed the running export"
+    doAssert st.settle(not st.spsRunning), "the SPS export did not end"
+    doAssert loaded.rowOf("undo")["value"].getStr == "0" and
+      loaded.rowOf("undo"){"whyNot"}.getStr == "No cell edit to undo.", "Undo has no history yet"
+    doAssert loaded.rowOf("clear-sort"){"whyNot"}.getStr == "No column sort is set.",
+      "Clear sort should say why it is disabled"
+    let layout = """{"kind":"shot log layout","slogLayout":{"columns":[
+      {"name":"SourceLine","hidden":true,"width":8}],"sort":[
+      {"name":"SourcePoint","descending":true}]}}"""
+    let layoutAnswer = st.runCommand(Frontend(), layout, changed)
+    doAssert changed and not layoutAnswer.isError, layoutAnswer
+    let arranged = options()
+    doAssert arranged.rowOf("sort")["value"].getStr == "SourcePoint descending"
+    doAssert arranged.rowOf("clear-sort")["available"].getBool
+    doAssert "SourceLine hidden" in arranged.rowOf("show-columns")["value"].getStr
     let whole = ask("""{"parts":["shotLog"]}""")["shotLog"]
     doAssert whole.hasKey("followPlot") and whole.hasKey("options"), "the present fields went"
     let t = whole["table"]
@@ -573,6 +630,25 @@ proc shotLogTable() =
     let back = ask("""{"parts":["shotLog"],"offset":1,"rows":1}""")["shotLog"]["table"]
     doAssert back["rows"][0]["cells"][at].getStr in ["2999", "2999.0"],
       "the edited cell reads back as " & $back["rows"][0]["cells"][at]
+    doAssert options().rowOf("undo")["value"].getStr == "1", "The undo count stayed stale"
+    let undo = st.runCommand(Frontend(), """{"kind":"undo shot log edit"}""", applied)
+    doAssert applied and not undo.isError, undo
+    doAssert st.settle(not st.shotTableState.editing), "the undo did not end"
+    doAssert options().rowOf("redo")["value"].getStr == "1", "The redo count stayed stale"
+    let redo = st.runCommand(Frontend(), """{"kind":"redo shot log edit"}""", applied)
+    doAssert applied and not redo.isError, redo
+    doAssert st.settle(not st.shotTableState.editing), "the redo did not end"
+    doAssert options().rowOf("redo"){"whyNot"}.getStr == "No cell edit to redo.",
+      "Redo should say why the history is empty"
+
+    var withoutProject = initAppState()
+    defer: withoutProject.shutdown()
+    withoutProject.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+    doAssert withoutProject.settle(withoutProject.shotTableListed and
+      withoutProject.shotTableState.session), "the log was not read for this run"
+    let temporary = withoutProject.stateReport(Frontend(), optionsPart).body["shotLogOptions"]
+    doAssert temporary["options"].rowOf("edit-cell"){"whyNot"}.getStr == SessionNotEdited,
+      "The named options missed the read-only table"
 
 proc flaggedShotRow() =
   ## A row the Shot log window flags carries that status text; a clean row is empty.

@@ -13,7 +13,7 @@ from ../../core/numbertext import toFloatGuarded
 from ../../core/records/jobqueries import ShotDuplicate
 import imguin/cimgui
 import parseSEG/survey/sps
-import ../../core/[destwatch, geometry, shotlayout, shotlog, shotlogsps, shotsort, state]
+import ../../core/[destwatch, geometry, optiondocs, shotlayout, shotlog, shotlogsps, shotsort, state]
 from ../../core/records/jobqueries import ShotColumn
 import ../../view/[shotlogrows, shotlogwords, theme]
 import chrome, focus, icons, marks, style
@@ -80,9 +80,6 @@ type
     spsSeen: string ## the outcome last looked at
     spsAsk: bool ## the Choose file button was pressed: ask for a file
     spsAskAt: string
-    spsRows: int ## shots with a shot point, of the shot table's revision below
-    spsKey: int64
-    spsHaveRows: bool
     layout: ShotLayout ## how the grid is laid out, as the user has it
     layoutSet: bool ## `placed` and `sortCols` are worked out
     layoutCols: int ## ... and its column count
@@ -135,13 +132,22 @@ proc setText(buf: var openArray[char]; text: string) =
 proc bufText(buf: openArray[char]): string =
   $cast[cstring](addr buf[0])
 
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetFontSize() * 32)
-    igTextUnformatted(text.cstring, nil)
-    igPopTextWrapPos()
-    igEndTooltip()
+proc beginTip(): bool =
+  igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+    ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip()
+
+proc drawTip(text: string) =
+  igPushTextWrapPos(igGetFontSize() * 32)
+  igTextUnformatted(text.cstring, nil)
+  igPopTextWrapPos()
+  igEndTooltip()
+
+proc optionTip(option: ShotLogOption; marks: var Marks; why = "") =
+  if beginTip():
+    let words = shotLogWords(option)
+    let text = if why.len > 0: why else: words.explain
+    drawTip(text)
+    marks.mark(words.id & ".tip:" & text)
 
 proc dim(text: string; t: Theme) =
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -181,24 +187,13 @@ func tableView(st: AppState): ref ShotTableView =
   let v = st.shotTableView
   if v != nil and v.view.rows.len > 0: v else: nil
 
-proc countSpsRows(ui: var ShotLogUi; st: AppState) =
-  ## The shots of the shot table that have a shot point, worked out again only when the
-  ## table changed. The file chosen stays chosen; its existence is asked of the disk, on
-  ## a job, again when an export ended.
+proc watchSpsDest(ui: var ShotLogUi; st: AppState) =
+  ## Check the chosen file again when an export has ended.
   if st.spsOutcome != ui.spsSeen:
     ui.spsSeen = st.spsOutcome
   let watched = ui.spsTaken.follow(st.jobs, ui.spsDest,
     if ui.spsDest.len > 0: ui.spsDest & '\0' & ui.spsSeen else: "")
   st.holdRef(watched.job, watched.pin)
-  let table = tableView(st)
-  let key = if table == nil: -1'i64 else: table.revision
-  if not ui.spsHaveRows or ui.spsKey != key:
-    ui.spsRows = 0
-    if table != nil:
-      for row in table.view.rows:
-        if not row.shotPoint.isNaN: inc ui.spsRows
-    ui.spsKey = key
-    ui.spsHaveRows = true
 
 proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[Command] =
   ## The Export SPS panel: the options, the file, and the button that posts the command.
@@ -206,7 +201,7 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
   ## last, or in the project's folder.
   igSeparator()
   igSetNextItemWidth(igGetFontSize() * 6)
-  if igBeginCombo((SpsRevisionLabel & "##sps").cstring,
+  if igBeginCombo((shotLogWords(slSpsRevision).label & "##sps").cstring,
       spsRevisionWords(ui.spsRevision).cstring, 0):
     for r in [sps21, sps10]:
       if igSelectable_Bool(spsRevisionWords(r).cstring, r == ui.spsRevision, 0,
@@ -215,29 +210,33 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
       marks.mark("shotlog.sps.revision " & spsRevisionWords(r))
     igEndCombo()
   marks.mark("shotlog.sps.revision")
+  optionTip(slSpsRevision, marks)
   igSetNextItemWidth(igGetFontSize() * 8)
-  discard igInputText((SpsDefaultLine & "##sps").cstring, cast[cstring](addr ui.spsLine[0]),
+  discard igInputText((shotLogWords(slSpsLine).label & "##sps").cstring, cast[cstring](
+      addr ui.spsLine[0]),
     csize_t(ui.spsLine.len), 0, nil, nil)
   marks.mark("shotlog.sps.line")
   marks.mark("shotlog.sps.linetext " & bufText(ui.spsLine))
-  tip(SpsDefaultLineTip)
+  optionTip(slSpsLine, marks)
   igSetNextItemWidth(igGetFontSize() * 8)
   var index = ui.spsIndex
-  if igInputInt((SpsDefaultIndex & "##sps").cstring, addr index, 1, 1, 0):
+  if igInputInt((shotLogWords(slSpsIndex).label & "##sps").cstring, addr index, 1, 1, 0):
     ui.spsIndex = clamp(index, 0, 9)
   marks.mark("shotlog.sps.index")
+  optionTip(slSpsIndex, marks)
   marks.mark("shotlog.sps.indextext " & $ui.spsIndex)
   igSetNextItemWidth(igGetFontSize() * 4)
-  discard igInputText((SpsPointCode & "##sps").cstring, cast[cstring](addr ui.spsCode[0]),
+  discard igInputText((shotLogWords(slSpsCode).label & "##sps").cstring, cast[cstring](
+      addr ui.spsCode[0]),
     csize_t(3), 0, nil, nil)
   marks.mark("shotlog.sps.code")
   marks.mark("shotlog.sps.codetext " & bufText(ui.spsCode))
-  tip(SpsPointCodeTip)
+  optionTip(slSpsCode, marks)
   var time = ui.spsTime
-  if igCheckbox((SpsWithTime & "##sps").cstring, addr time) and ui.focus.acts:
+  if igCheckbox((shotLogWords(slSpsTime).label & "##sps").cstring, addr time) and ui.focus.acts:
     ui.spsTime = time
   marks.mark("shotlog.sps.time")
-  tip(SpsWithTimeTip)
+  optionTip(slSpsTime, marks)
   let (optsOk, opts) = ui.spsOptions()
   if not optsOk:
     wrapped(SpsBadLine, t.roles[rlWarning])
@@ -246,15 +245,16 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
   igTextUnformatted(("File: " & chosen).cstring, nil)
   marks.mark("shotlog.sps.file " & ui.spsDest)
   igSameLine(0, -1)
-  if igButton((SpsChooseFile & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+  if igButton((shotLogWords(slSpsChoose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
     ui.spsAsk = true
     let read = st.shotTableState.readFiles
     ui.spsAskAt = if ui.spsDest.len > 0: ui.spsDest
       elif read.len > 0: read[^1].parentDir / (read[^1].splitFile.name & ".sps")
       else: st.project.dir / "shots.sps"
   marks.mark("shotlog.sps.choose")
-  let why = if st.spsRunning: SpsRunning
-            elif ui.spsRows == 0: NoSpsRows
+  optionTip(slSpsChoose, marks)
+  let tableWhy = st.shotLogWhy(slSpsRun)
+  let why = if tableWhy.len > 0: tableWhy
             elif ui.spsDest.len == 0: SpsNeedFile
             elif ui.spsTaken.pending: SpsChecking
             elif ui.spsTaken.exists: SpsExistsTip
@@ -262,16 +262,17 @@ proc drawSps(ui: var ShotLogUi; st: AppState; t: Theme; marks: var Marks): seq[C
             else: ""
   if why.len > 0: marks.mark("shotlog.sps.why " & why)
   igBeginDisabled(why.len > 0)
-  if igButton((SpsRun & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
-      why.len == 0:
+  let run = igButton((shotLogWords(slSpsRun).label & "##sps").cstring, ImVec2_c(x: 0, y: 0))
+  if run and ui.focus.acts and why.len == 0:
     result.add Command(kind: ckExportShotSps, spsOptions: opts, spsDest: ui.spsDest)
   igEndDisabled()
   marks.mark("shotlog.sps.run")
-  tip(if why.len > 0: why else: SpsRunTip)
+  optionTip(slSpsRun, marks, why)
   igSameLine(0, -1)
-  if igButton((SpsClose & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
+  if igButton((shotLogWords(slSpsClose).label & "##sps").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
     ui.spsOpen = false
   marks.mark("shotlog.sps.close")
+  optionTip(slSpsClose, marks)
   if st.spsRunning:
     dim(SpsRunningNote, t)
     marks.mark("shotlog.sps.running")
@@ -506,13 +507,6 @@ proc gridCell(st: AppState; row, col: int): string =
     if us.isNone: return ""
     return utcMicrosText(us.get)
   v[].shownCell(row, role, v.columns[col].name)
-
-proc gridUndo(st: AppState): int =
-  ## Cell edits of the shot table that can be undone.
-  if tableView(st) != nil: st.shotTableState.undoCount else: 0
-
-proc gridRedo(st: AppState): int =
-  if tableView(st) != nil: st.shotTableState.redoCount else: 0
 
 proc shownColumns(st: AppState; width: int): seq[int] =
   ## The columns the grid shows: all but those mapped to Ignore.
@@ -837,7 +831,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
     if place > 0:
       marks.mark("shotlog.headersort " & name & " " & $place &
         (if ui.sortCols[place - 1].descending: " down" else: " up"))
-    if k == 2: tip(SortTip)
+    if k == 2: optionTip(slSort, marks)
     if k >= 2:
       let io = igGetIO_Nil()
       if hit and io.MouseDragMaxDistanceSqr[0] < 25:
@@ -862,24 +856,28 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
           if p.col == col: p.width = float32(now)
         changed = true
     if igBeginPopupContextItem("##headmenu", ImGui_PopupFlags_MouseButtonRight.cint):
-      if k >= 2 and igMenuItem_Bool(HideColumn.cstring, nil, false, true):
+      if k >= 2 and igMenuItem_Bool(shotLogWords(slHideColumn).label.cstring, nil, false, true):
         for p in ui.placed.mitems:
           if p.col == col: p.hidden = true
         changed = true
         regen = true
-      igBeginDisabled(ui.sortCols.len == 0)
-      if igMenuItem_Bool(ClearSort.cstring, nil, false, true):
+      if k >= 2: optionTip(slHideColumn, marks)
+      let sortWhy = clearShotSortWhy(ui.sortCols.len)
+      igBeginDisabled(sortWhy.len > 0)
+      if igMenuItem_Bool(shotLogWords(slClearSort).label.cstring, nil, false, true):
         ui.sortCols.setLen 0
         changed = true
       igEndDisabled()
       marks.mark("shotlog.menu.clearsort")
-      if igMenuItem_Bool(ResetColumns.cstring, nil, false, true):
+      optionTip(slClearSort, marks, sortWhy)
+      if igMenuItem_Bool(shotLogWords(slResetColumns).label.cstring, nil, false, true):
         ui.placed = ShotLayout().places(ui.keys, ui.eligible(st))
         changed = true
         regen = true
       marks.mark("shotlog.menu.reset")
+      optionTip(slResetColumns, marks)
       igSeparator()
-      igTextDisabled(ShowColumnsHead.cstring)
+      igTextDisabled(shotLogWords(slShowColumns).label.cstring)
       for pi, p in ui.placed.mpairs:
         var on = not p.hidden
         if igMenuItem_Bool((ui.keys[p.col] & "##show" & $pi).cstring, nil, on, true):
@@ -887,6 +885,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
           changed = true
           regen = true
         marks.mark("shotlog.menu.col " & ui.keys[p.col] & (if on: " shown" else: " hidden"))
+        optionTip(slShowColumns, marks)
       igEndPopup()
     igPopID()
   igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
@@ -945,6 +944,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
       discard igTableNextColumn()
       igPushID_Int(-1)
       let timeHit = cellBox(time, ui.focus.acts)
+      optionTip(slSelectRow, marks)
       igPopID()
       if timeHit.clicked:
         ui.selected = row
@@ -963,7 +963,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
         result.add chooseRow(row)
       if fault.len > 0:
         marks.mark("shotlog.fault " & $row)
-        tip(fault)
+        if beginTip(): drawTip(fault)
       for slot, c in shown:
         if igTableSetColumnIndex(cint(2 + slot)):
           igPushID_Int(cint(c))
@@ -980,6 +980,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
             let dbl = ui.allowEditing and igIsItemHovered(0) and
               igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint) and ui.focus.acts
             if dbl: ui.editOrRefuse(st, row, c, result)
+            optionTip(slEditCell, marks)
           igPopID()
           if row == 0: marks.mark("shotlog.cell 0 " & $c & " " & text)
       if row == ui.selected: marks.mark("shotlog.at " & $row)
@@ -1011,7 +1012,7 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
 
 proc problemRow(ui: var ShotLogUi; row: int; text: string; marks: var Marks) =
   ## One line of the Problems tab. Its button shows row `row` of the shot table in the grid.
-  let line = if row >= 0: "row " & $(row + 1) else: "log"
+  let line = if row >= 0: shotLogWords(slProblemRow).label & " " & $(row + 1) else: "log"
   if igButton(line.cstring, ImVec2_c(x: 0, y: 0)) and row >= 0:
     ui.selected = row
     ui.scrollTo = row
@@ -1020,19 +1021,19 @@ proc problemRow(ui: var ShotLogUi; row: int; text: string; marks: var Marks) =
   if row >= 0:
     marks.mark("shotlog.problem " & $row)
     marks.mark("shotlog.problemat " & $row & " " & $row)
-  tip("Show this row in the grid")
+  optionTip(slProblemRow, marks)
   igSameLine(0, -1)
   igTextUnformatted(text.cstring, nil)
 
 proc leftOutRow(d: ShotDuplicate; marks: var Marks) =
   ## One line of the Problems tab for a row of the file the last import left out: it is
   ## not in the table, so there is no row to show.
-  let line = "file row " & $d.row
+  let line = shotLogWords(slLeftOut).label & " " & $d.row
   igBeginDisabled(true)
   discard igButton(line.cstring, ImVec2_c(x: 0, y: 0))
   igEndDisabled()
   marks.mark("shotlog.leftout " & $d.row & " " & $d.firstRow)
-  tip(NotInTableTip)
+  optionTip(slLeftOut, marks)
   igSameLine(0, -1)
   igTextUnformatted(d.leftOutText.cstring, nil)
 
@@ -1087,21 +1088,23 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
         marks.mark("shotlog.session")
       igAlignTextToFramePadding()
       if ui.allowEditing:
-        igBeginDisabled(gridUndo(st) == 0)
+        let undoWhy = st.shotLogWhy(slUndo)
+        igBeginDisabled(undoWhy.len > 0)
         if igButton((IconUndo & "##undoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
           result.add Command(kind: ckUndoShotEdit)
         igEndDisabled()
         marks.mark("shotlog.undo")
-        tip(UndoCellTip)
+        optionTip(slUndo, marks, undoWhy)
         igSameLine(0, -1)
-        igBeginDisabled(gridRedo(st) == 0)
+        let redoWhy = st.shotLogWhy(slRedo)
+        igBeginDisabled(redoWhy.len > 0)
         if igButton((IconRedo & "##redoshot").cstring, ImVec2_c(x: 0, y: 0)) and
             ui.focus.acts:
           result.add Command(kind: ckRedoShotEdit)
         igEndDisabled()
         marks.mark("shotlog.redo")
-        tip(RedoCellTip)
+        optionTip(slRedo, marks, redoWhy)
         igSameLine(0, -1)
       igTextUnformatted(line.cstring, nil)
       marks.mark("shotlog.summary")
@@ -1114,59 +1117,58 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       discard igInputText("##filter", cast[cstring](addr ui.filter[0]),
         csize_t(ui.filter.len), 0, nil, nil)
       marks.mark("shotlog.filter")
-      tip("Show rows whose time or cells hold this text")
+      optionTip(slFilter, marks)
       let typed = bufText(ui.filter).strip
       if typed != ui.filterText:
         ui.filterText = typed
         ui.needle = typed.toLowerAscii
         ui.resetScan()
-      sameLineIfFits(checkWidth(ProblemsOnly))
+      sameLineIfFits(checkWidth(shotLogWords(slProblemsOnly).label))
       var only = ui.problemsOnly
-      if igCheckbox(ProblemsOnly.cstring, addr only) and ui.focus.acts:
+      if igCheckbox(shotLogWords(slProblemsOnly).label.cstring, addr only) and ui.focus.acts:
         ui.problemsOnly = only
         ui.resetScan()
       marks.mark("shotlog.problemsbox")
-      sameLineIfFits(checkWidth(OnlySelected))
+      optionTip(slProblemsOnly, marks)
+      sameLineIfFits(checkWidth(shotLogWords(slOnlySelected).label))
       var onlyChosen = ui.onlySelected
-      if igCheckbox(OnlySelected.cstring, addr onlyChosen) and ui.focus.acts:
+      if igCheckbox(shotLogWords(slOnlySelected).label.cstring, addr onlyChosen) and ui.focus.acts:
         ui.onlySelected = onlyChosen
       marks.mark("shotlog.onlybox")
       if ui.onlySelected: marks.mark("shotlog.onlyon")
-      tip(OnlySelectedTip)
-      sameLineIfFits(checkWidth(AllowEditing))
+      optionTip(slOnlySelected, marks)
+      sameLineIfFits(checkWidth(shotLogWords(slAllowEditing).label))
       var allow = ui.allowEditing
-      if igCheckbox(AllowEditing.cstring, addr allow) and ui.focus.acts:
+      if igCheckbox(shotLogWords(slAllowEditing).label.cstring, addr allow) and ui.focus.acts:
         ui.allowEditing = allow
         if not allow: ui.stopEdit()
       marks.mark("shotlog.allowbox")
       if ui.allowEditing: marks.mark("shotlog.allowon")
-      tip(AllowEditingTip)
-      sameLineIfFits(checkWidth(FollowPlot))
+      optionTip(slAllowEditing, marks)
+      sameLineIfFits(checkWidth(shotLogWords(slFollowPlot).label))
       var follow = st.settings.shotLog.followPlot
-      if igCheckbox(FollowPlot.cstring, addr follow) and ui.focus.acts:
+      if igCheckbox(shotLogWords(slFollowPlot).label.cstring, addr follow) and ui.focus.acts:
         var s = st.settings
         s.shotLog.followPlot = follow
         result.add Command(kind: ckSettings, settings: s)
       marks.mark("shotlog.followbox")
       if st.settings.shotLog.followPlot: marks.mark("shotlog.followon")
-      tip(FollowPlotTip)
-      sameLineIfFits(checkWidth(FollowPointer))
+      optionTip(slFollowPlot, marks)
+      sameLineIfFits(checkWidth(shotLogWords(slFollowPointer).label))
       var pointer = st.settings.headers.followPointer
-      if igCheckbox(FollowPointer.cstring, addr pointer) and ui.focus.acts:
+      if igCheckbox(shotLogWords(slFollowPointer).label.cstring, addr pointer) and ui.focus.acts:
         var s = st.settings
         s.headers.followPointer = pointer
         result.add Command(kind: ckSettings, settings: s)
       marks.mark("shotlog.pointerbox")
       if st.settings.headers.followPointer: marks.mark("shotlog.pointeron")
-      tip(FollowPointerTip)
-      sameLineIfFits(buttonWidth(ExportSpsButton))
-      ui.countSpsRows(st)
-      let spsWhy = if reading: SpsReading
-                   elif ui.spsRows == 0: NoSpsRows
-                   else: ""
+      optionTip(slFollowPointer, marks)
+      sameLineIfFits(buttonWidth(shotLogWords(slExportSps).label))
+      ui.watchSpsDest(st)
+      let spsWhy = st.shotLogWhy(slExportSps)
       igBeginDisabled(spsWhy.len > 0)
-      if igButton(ExportSpsButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
-          spsWhy.len == 0:
+      let exportSps = igButton(shotLogWords(slExportSps).label.cstring, ImVec2_c(x: 0, y: 0))
+      if exportSps and ui.focus.acts and spsWhy.len == 0:
         if not ui.spsReady:
           let o = initShotSpsOptions()
           ui.spsRevision = o.revision
@@ -1176,7 +1178,7 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       igEndDisabled()
       marks.mark("shotlog.exportsps")
       if spsWhy.len > 0: marks.mark("shotlog.exportsps.dim")
-      tip(if spsWhy.len > 0: spsWhy else: ExportSpsTip)
+      optionTip(slExportSps, marks, spsWhy)
       if followLine.len > 0:
         igSameLine(0, -1)
         igAlignTextToFramePadding()
@@ -1186,15 +1188,17 @@ proc drawShotLog*(ui: var ShotLogUi; title: string; st: var AppState; t: Theme;
       if ui.spsOpen: result.add ui.drawSps(st, t, marks)
       if igBeginTabBar("shotlog.tabs", 0):
         let gridFlags = if ui.forceGrid: ImGui_TabItemFlags_SetSelected.cint else: 0
-        let gridOn = igBeginTabItem(GridTab.cstring, nil, gridFlags)
+        let gridOn = igBeginTabItem(shotLogWords(slGrid).label.cstring, nil, gridFlags)
         marks.mark("shotlog.tab Grid")
+        optionTip(slGrid, marks)
         if gridOn:
           ui.forceGrid = false
           ui.tab = 0
           result.add ui.drawGrid(st, width, n, t, marks)
           igEndTabItem()
-        let problemsOn = igBeginTabItem(ProblemsTab.cstring, nil, 0)
+        let problemsOn = igBeginTabItem(shotLogWords(slProblems).label.cstring, nil, 0)
         marks.mark("shotlog.tab Problems")
+        optionTip(slProblems, marks)
         if problemsOn:
           ui.tab = 1
           ui.drawProblems(st, t, marks)

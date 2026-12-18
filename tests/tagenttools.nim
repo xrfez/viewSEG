@@ -719,6 +719,8 @@ proc main*() =
           doAssert part in t["description"].getStr, "State does not describe " & part
         let description = t["description"].getStr
         doAssert "fkOptions, only when named" in description, "State does not describe F-K options"
+        doAssert "shotLogOptions, only when named" in description,
+          "State does not describe Shot log options"
         # Seen to fail: with vibratorQcOptions left out of the State tool text,
         # "State does not describe Vibrator QC options".
         doAssert "vibratorQcOptions, only when named" in description,
@@ -1980,7 +1982,8 @@ proc main*() =
       for part in StateParts:
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
-            "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions"]), part
+            "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
+            "shotLogOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

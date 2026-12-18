@@ -61,13 +61,6 @@ const
   NameTip* = "The name of a user defined column. It cannot be one of the system's names " &
     "(whatever the capitals, spaces or punctuation), Ignore, or another column's name. " &
     "Empty: the header's name."
-  ProblemsOnly* = "Problems only"
-  AllowEditing* = "Allow editing"
-  AllowEditingTip* = "Change cells here. A log corrected outside the program is better " &
-    "imported again."
-  FollowPlot* = "Follow the plot"
-  FollowPlotTip* = "Show the row of the trace under the pointer, of a selected vibrator " &
-    "signature, or of the selected file, matched by time."
   PointerRow = "Trace under the pointer: row "
   SignatureRow = "Selected signature: row "
   FileRow = "Selected file: row "
@@ -78,18 +71,7 @@ const
   RowsAtTime = " rows at this time"
   NoRowAtTime = "No row at this time"
   HiddenByFilter = ", hidden by the filter"
-  FilterHint* = "Filter"
-  GridTab* = "Grid"
-  ProblemsTab* = "Problems"
-  ClearSort* = "Clear sort"
-  ClearSortTip* = "Show the rows in the file's order again."
-  ResetColumns* = "Reset columns"
-  ResetColumnsTip* = "Show every column, in the file's order, at its first width."
-  HideColumn* = "Hide this column"
-  ShowColumnsHead* = "Columns"
   SortingNote* = "Sorting..."
-  SortTip* = "Click a header to sort by it, again to reverse; Shift-click adds a further " &
-    "key. Drag a header to move the column; right-click for more."
   TimeHeader* = "Time (UTC)"
   StatusHeader* = " "
   EmptyProblems* = "No problems."
@@ -97,31 +79,11 @@ const
   DuplicateTail* = " is chosen more than once"
   UndoCellTip* = "Undo the last cell edit"
   RedoCellTip* = "Redo the cell edit undone last"
-  ExportSpsButton* = "Export SPS..."
-  ExportSpsTip* = "Write the shots of the project's shot table, with the edits made here, as " &
-    "an SPS file of source points."
-  NoSpsRows* = "No shot of the shot table has a shot point, so there is nothing to write as SPS."
-  SpsReading* = "The log is still being read."
-  SpsRunning* = "An SPS export is already running."
-  SpsRevisionLabel* = "Revision"
-  SpsDefaultLine* = "Line where a row has none"
-  SpsDefaultLineTip* = "Source line used for rows with no line. Leave empty for none: such " &
-    "rows are left out and listed."
-  SpsDefaultIndex* = "Point index where a row has none"
-  SpsPointCode* = "Point code"
-  SpsPointCodeTip* = "At most two printable ASCII characters. Empty writes none."
-  SpsWithTime* = "Write the time"
-  SpsWithTimeTip* = "Day of year and time of day in UTC, from each row's time. SPS has no " &
-    "year, and the fraction of a second is dropped."
-  SpsChooseFile* = "Choose file..."
   SpsNoFile* = "not chosen"
   SpsNeedFile* = "Choose the file to write first."
   SpsBadLine* = "The default line is not a number."
   SpsChecking* = "Checking the destination..."
   SpsExistsTip* = "That file exists: the export never replaces a file. Choose a new name."
-  SpsRun* = "Export"
-  SpsRunTip* = "Write the file; the Jobs window shows the job and Messages the result."
-  SpsClose* = "Close"
   SpsRunningNote* = "Writing the SPS file: the Jobs window shows the job."
 
 func clearShotLogQuestion*(session: bool): string =
@@ -171,7 +133,6 @@ func followStatus*(a: ShotFollowAnswer; hidden: bool): string =
   result = who & $(a.match.row + 1) & how
   if hidden: result.add HiddenByFilter
 
-const NotInTableTip* = "This row of the file is not in the shot table"
 
 func shotLogSummary*(file: string; rows, columns, problems: int; where: string): string =
   ## The window's top line.
