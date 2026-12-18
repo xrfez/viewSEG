@@ -73,7 +73,6 @@ import processSEG/pipeline
 import processSEG/filter/[design, iir]
 import processSEG/qc/[exclusion, firstbreak, shotfit, snr]
 import processSEG/stack/stack
-import processSEG/qc/breakrule
 import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
   threads
 
@@ -725,7 +724,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     for i in 0 ..< n:
       let m = final.fit.modelMs[i]
       seenNear[i] = isComparable(fitted[i].timeMs, fitted[i].confidence, m, firstW)
-      supported[i] = breakrule.isSupported(picks[i].timeMs, picks[i].confidence, m,
+      supported[i] = isSupported(picks[i].timeMs, picks[i].confidence, m,
         final.tr.kept[i], final.tr.sigmaMs)
     result.geometry.rangeMax = expectedRange(offs, eligible, seenNear, supported)
     result.geometry.offsetAbs = offs

@@ -2602,10 +2602,10 @@ What you see, top down:
    recorder wrote with its own masses; **GF from M and B** is the same sum formed here with
    the masses you typed. Whatever you pick is *the* ground force of the window: every plot,
    the verdict and the limits table use it, and the plots call it "GF" (the verdict line
-   and this box say which one it is; with Details on the two are told apart). When the two
-   do not agree (when judging the recorded ground force, the phase difference is the circular
-   mean over points judged in both tracks in a shared window and exceeds 10 degrees in a window,
-   or a level ratio varies by more than 3 dB along the sweep) a line under the verdict says "the recorded
+   and this box say which one it is; with Details on the two are told apart).
+   When judging the recorded GF and the two do not agree (the circular mean phase difference
+   over points judged in both tracks exceeds 10 degrees in a shared window, or the level ratio
+   varies by more than 3 dB along the sweep), a line under the verdict says "the recorded
    GF does not match M and B with the typed masses": check the masses, or judge GF from M
    and B. The choice is remembered with the roles for that file layout. Each of the two has
    its own "100 % force =" value (counts for GF as recorded, kg x counts for GF from M

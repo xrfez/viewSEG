@@ -435,8 +435,8 @@ share one value (same unit, same curve).
   The 100 % force taken from the hold-down uses that judge too: an unavailable hold-down gives
   no 100 % force, and the note says unavailable. Folder QC uses the job weight in the job box's
   unit for both unavailable-weight and mismatch findings, so one run uses one unit system.
-  Properties and agent reads preserve the precision of usable weights. The
-  file table, its clipboard and File headers > Vendor show the raw values.
+  Properties and agent reads quote the header weight in lb as recorded, preserving the precision
+  of usable weights. The file table, its clipboard and File headers > Vendor show the raw values.
 - **The force note.** The ground-force analysis describes the header weights used to compute
   the ground force. The note uses the same weight limit, and the made-force analysis uses
   only usable weights. If the baseplate or reaction-mass weight is non-finite, zero,
