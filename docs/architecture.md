@@ -215,6 +215,10 @@ reopens files), the match of a file opened in a project to the project's survey
 at the survey originals and at the project's folders (`lookAtOriginals`, `lookAgain`,
 `sayOriginals`) and the draining of the queue when the survey will not be matched
 (`drainProjectMoves`).
+It also keeps the join the trace quality scans use (`qualityJoin`, made once for each
+`qualityJoinKey` and kept by `keepJoin`), pins the project's survey for a job (`holdSurvey`) and
+holds and names what a shot-table write's worker reads (`holdShotCalls`, `shotCallSource`).
+`keepJoin`, `qualityJoin` and `holdSurvey` are still called through `core/state`.
 The join: `startJoin` (and the join command, `applyCmdJoin`) starts an import for an open
 file, or for the map alone when none is open, and refuses a survey file known to give
 latitude and longitude and to name no datum; `takeJoinPlan` takes its plan and, when a trace's keys or a station move change the

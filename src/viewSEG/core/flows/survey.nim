@@ -16,23 +16,25 @@
 import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 from ../agentlevels import knKeep
-import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, jobsurvey, log, mapstate,
-  panels, project, projectjobs, reader, records, session, settings, spread, stationmoves,
+import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, joinedsurvey, jobsurvey,
+  log, mapstate, panels, project, projectjobs, reader, records, session, settings, spread,
+  stationmoves,
   survey, surveycrs, surveyjobs, viewport, windowbook]
 import ../records/[jobqueries, storeprotocol, storethread, travelnames]
-import ../app/[crsstate, joinreports, surveycount, surveygrids, surveyrequest, surveystate,
-  surveywork]
+import ../app/[crsstate, joinreports, shotcalls, surveycount, surveygrids, surveyrequest,
+  surveystate, surveywork]
 import ../appstate
 from ../filekinds import fkP1, fkSps
 from ../projectjobs/surveyimport import importSurveyWork
 from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
-from ../reads/panels import joinedOf, joinedRelations, surveyLoading
+from ../reads/panels import joinedOf, joinedRelations, keptJoin, surveyLoading
 from ../reads/project import contentsListed, surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
-from ../reads/survey import fileNames, gridFolders, importing, mapCrs, moveBasesOf,
-  orphanText, placedAs, stationMoves, surveyXSource, wanted
+from ../reads/survey import fileNames, gridFolders, importing, joinOptions, mapCrs,
+  moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
+  stationMoves, surveyXSource, wanted
 import base
 
 privateAccess(AppState)
@@ -1446,3 +1448,41 @@ proc followProject*(state: var AppState) =
       # (auxiliary traces are never matched, and a gather is no file)
       state.startAutoJoin(i)
       return
+
+proc holdShotCalls*(state: AppState; job: JobId; calls: ShotCallSource) =
+  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
+  ## is back. The write drops its own copy when the job is listed ended, which an
+  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
+  state.holdGeometry(job, calls.x)
+  state.holdGeometry(job, calls.o)
+  state.holdRef(job, calls.join)
+
+proc keepJoin*(state: AppState; joined: RootRef) =
+  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
+  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
+  state.survey.keepJoin(joined)
+
+proc holdSurvey*(state: AppState; job: JobId) =
+  ## Keeps the project's survey (the one `projectSurvey` gave when `job` was
+  ## submitted, in the same frame) alive until `job` has ended, whatever the
+  ## project does meanwhile: a close, a clear, an update or a new import
+  ## frees the state's own copy. Released when the job is seen finished or
+  ## cancelled, and, for one abandoned, when its work is back.
+  state.holdGeometry(job, state.project.geometry)
+
+proc qualityJoin*(state: AppState): JoinedSurvey =
+  ## The survey a job joins (`joinedsurvey`), taken on the UI thread as the recorded fold
+  ## takes it: the survey files loaded on the map, the join options (the project's, else the
+  ## session's) and the station moves; made once for each `qualityJoinKey`. The app keeps it
+  ## until the survey changes (`keepJoin`); the caller holds it until its job's work is back.
+  result = joinedSurveyFor(state.keptJoin, state.qualityJoinKey, state.survey.layers,
+    state.joinOptions, state.stationMoves)
+  if state.keptJoin != RootRef(result): state.keepJoin(result)
+
+proc shotCallSource*(state: AppState): ShotCallSource =
+  ## Where a shot-table write's worker finds a moved shot's calls and places them: the
+  ## relation records a check reads (`qcRelations`) and the survey join a job-count Add
+  ## places its traces with (`qualityJoin`), all held by the write until its work is back. The
+  ## worker reads nothing else of the survey.
+  ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
+    join: state.qualityJoin)

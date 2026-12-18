@@ -326,6 +326,7 @@ export base.report, base.holdGeometry, base.holdRef
 # No name of it is passed on: each was private to this module, so no window, agent or view
 # code named one.
 import flows/survey as flowSurvey
+export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # The project open cycle, by an alias: `core/project` and `reads/project` have its name.
 # Passed on are askBeforeLeaving, keepDefaultProjectIn and openStartupProject: a window,
 # remote or view already named them. No other name of this flow is passed on.
@@ -1343,27 +1344,6 @@ const
     "receiver gather again when it is done"
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"
-
-proc holdShotCalls(state: AppState; job: JobId; calls: ShotCallSource) =
-  ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
-  ## is back. The write drops its own copy when the job is listed ended, which an
-  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
-  state.holdGeometry(job, calls.x)
-  state.holdGeometry(job, calls.o)
-  state.holdRef(job, calls.join)
-
-proc keepJoin*(state: AppState; joined: RootRef) =
-  ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
-  ## the next scan, which is given it again (`keptJoin`); let go of when the survey changes.
-  state.survey.keepJoin(joined)
-
-proc holdSurvey*(state: AppState; job: JobId) =
-  ## Keeps the project's survey (the one `projectSurvey` gave when `job` was
-  ## submitted, in the same frame) alive until `job` has ended, whatever the
-  ## project does meanwhile: a close, a clear, an update or a new import
-  ## frees the state's own copy. Released when the job is seen finished or
-  ## cancelled, and, for one abandoned, when its work is back.
-  state.holdGeometry(job, state.project.geometry)
 
 proc shownId(state: AppState): int =
   ## The id of the file the main panel shows, or 0 when it shows none.
@@ -4261,7 +4241,6 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
   state.project.doc.lastShotMap = some(LastShotMap(map: map,
     headers: headerNamesOf(log, map), mapLater: kept.mapLater, later: kept.later))
   state.projectChanged()
-proc shotCallSource(state: AppState): ShotCallSource
 
 proc holdShotWrites(state: AppState) =
   ## The edit and any staged import just asked: their workers read the calls source by
@@ -5670,23 +5649,6 @@ proc takeShots(state: var AppState; m: sink Msg) =
           " no source line and point and " & (if n == 1: "is" else: "are") &
           " not on the map.")
       x.unplacedSaid = n
-
-proc qualityJoin*(state: AppState): JoinedSurvey =
-  ## The survey a job joins (`joinedsurvey`), taken on the UI thread as the recorded fold
-  ## takes it: the survey files loaded on the map, the join options (the project's, else the
-  ## session's) and the station moves; made once for each `qualityJoinKey`. The app keeps it
-  ## until the survey changes (`keepJoin`); the caller holds it until its job's work is back.
-  result = joinedSurveyFor(state.keptJoin, state.qualityJoinKey, state.survey.layers,
-    state.joinOptions, state.stationMoves)
-  if state.keptJoin != RootRef(result): state.keepJoin(result)
-
-proc shotCallSource(state: AppState): ShotCallSource =
-  ## Where a shot-table write's worker finds a moved shot's calls and places them: the
-  ## relation records a check reads (`qcRelations`) and the survey join a job-count Add
-  ## places its traces with (`qualityJoin`), all held by the write until its work is back. The
-  ## worker reads nothing else of the survey.
-  ShotCallSource(x: state.qcRelations(rdSource)[0], o: state.qcRelations(rdReceiver)[0],
-    join: state.qualityJoin)
 
 proc breakKeyFor(state: AppState; i, gather: int): BreakKey {.inline.} =
   mapqc.breakKeyFor(state, i, gather)
