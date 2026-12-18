@@ -1886,7 +1886,22 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
   taken), with where it was seen (`sighting`: the path, the name and the modification time to
   the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
-  revision) and its treat parts (`treat`, a column and a time each). The same file
+  revision) and its treat parts (`treat`, a column and a time each).
+  The project store keeps first-break judgements and overrides in `pick_mark`
+  (`core/records/pickstore`), keyed by content, zero-based trace ordinal in the file
+  and source (user or agent). A NULL pick time means a verdict alone. The row keeps
+  the verdict (none, good, bad or cannot judge), reason, signal-to-noise ratio,
+  pick minus model, first-motion sign, picker input hash and time of judgement.
+  The automatic pick and model time are evidence for that mark only. Automatic picks
+  are recomputed. Times on a trace are in ms before any edit shift.
+  `rqPicksWrite` replaces the supplied keys together and `rqPicksRead` reads one
+  content. If the project database could not open, these requests use memory until
+  the store closes and report `picksSessionOnly` with the reason.
+  A changed file leaves its marks with the old content. A marked content counts
+  as having data for compaction. Removing it deletes its marks. Joining identical
+  contents keeps both sets of marks, taking the newer judgement for the same trace
+  and source (the surviving content wins a tie).
+  The same file
   also holds the job tables (`job_source`, the project's one shot table, one row per shot
   keyed by its time in UTC microseconds; `shot_column`, the columns a shot-log file brought,
    a system one by role and a user defined one by name; `job_source_text`, a shot's cells by

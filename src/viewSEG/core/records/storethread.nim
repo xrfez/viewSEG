@@ -13,7 +13,7 @@
 ## never closed with a statement alive (the file is then off `isStoreFile`'s list).
 ##
 ## **Two classes.** Interactive requests (open, close, lookup, contents by id,
-## write, a job-table write, fence) are taken before bulk ones (bulk write, page,
+## write, pick read or write, a job-table write, fence) precede bulk ones (bulk write, page,
 ## plan). A job-table write is one transaction of its own, never a bulk chunk, and
 ## names the store it was made for: it is refused, not applied to another database,
 ## when that store is no longer open, the slot is read-only, or it is the user's
@@ -50,8 +50,9 @@
 ##
 ## **Answers.** Each request has an id (`send`, `ask`); its answer carries it, with
 ## the store's id, so a receiver drops one it no longer waits for. A database
-## that could not be opened is `ssUnavailable` with the reason, and every request
-## for it is answered `akUnavailable` at once, never queued behind it. Open runs on
+## that could not be opened is `ssUnavailable` with the reason. Its project pick
+## requests use memory until close and report `picksSessionOnly`. Other requests
+## for it are answered `akUnavailable` at once, never queued behind it. Open runs on
 ## this thread (it may wait up to 30 s on a busy file). A writable database from
 ## an older schema, the user's or a project's, is renamed aside before that open,
 ## and a new empty one starts; a newer one is left for `db.open` to refuse. One of
@@ -110,7 +111,7 @@ import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, stationmoves, threads, timedwait, tracerules]
 import ../filesystem
 import ../store/db
-import ./[foldread, jobcountread, jobcountwrite, jobqueries, liststore, queries, schema,
+import ./[foldread, jobcountread, jobcountwrite, jobqueries, liststore, pickstore, queries, schema,
   storeprotocol, surveyparts, travelnames, travelstore]
 
 const
@@ -194,11 +195,12 @@ type
     state: StoreState
     why: string
     db: Database
-    lastSeq: int64     ## the highest change number this thread knows of
-    lastVersion: int64 ## `data_version` as last read
-    closeHeld: bool    ## a close is waiting for the writes handed in before it
-    closeQ: Queued     ## the close, while `closeHeld`
-    truncateWal: bool  ## this close checkpoints TRUNCATE as the connection goes
+    picks: SessionPicks # Only when the project database could not be opened.
+    lastSeq: int64      ## the highest change number this thread knows of
+    lastVersion: int64  ## `data_version` as last read
+    closeHeld: bool     ## a close is waiting for the writes handed in before it
+    closeQ: Queued      ## the close, while `closeHeld`
+    truncateWal: bool   ## this close checkpoints TRUNCATE as the connection goes
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -317,10 +319,10 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage, rqJobCountRead, rqStationAttr, rqFoldTiles, rqShots,
-      rqCounts, rqListsRead, rqSurveyPartPage, rqHeldSurveyFiles, rqSurveyPointPage:
+      rqCounts, rqListsRead, rqPicksRead, rqSurveyPartPage, rqHeldSurveyFiles, rqSurveyPointPage:
     Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite,
+  of rqFence, rqOpen, rqClose, rqBackup, rqInspect, rqCompact, rqListsWrite, rqPicksWrite,
       rqBeginSurveyFile, rqStageSurveyPart, rqDropSurveyDraft:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
@@ -582,7 +584,8 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
     return true
   withLock w.d.lock:
     for q in w.d.inter:
-      if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite, rqListsWrite}:
+      if q.req.store == id and
+          q.req.kind in {rqWrite, rqJob, rqBulkWrite, rqListsWrite, rqPicksWrite}:
         return true
     for q in w.d.bulk:
       if q.req.store == id and q.req.kind in {rqBulkWrite, rqBeginSurveyFile, rqStageSurveyPart,
@@ -632,6 +635,33 @@ proc readFor(w: Worker; q: var Queued) =
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
+
+proc picksTurn(w: var Worker; q: var Queued) =
+  let i = w.find(q.req.store)
+  let writing = q.req.kind == rqPicksWrite
+  let why = w.whyNot(q.req.store, i, writing)
+  if i < 0 or w.slots[i].kind != skProject:
+    w.d.reply(q, q.answerFor(akUnavailable, "pick marks need an open project"))
+    return
+  var ans = q.answerFor()
+  let id = q.req.pickContent
+  try:
+    if w.slots[i].state == ssUnavailable:
+      ans.picksSessionOnly = true
+      ans.why = why
+      if writing:
+        w.slots[i].picks.writePicks(id, q.req.picks)
+      else:
+        ans.picks = w.slots[i].picks.readPicks(id)
+    elif why.len > 0:
+      ans = q.answerFor(akUnavailable, why)
+    elif writing:
+      w.slots[i].db.writePicks(id, q.req.picks)
+    else:
+      ans.picks = w.slots[i].db.readPicks(id)
+  except CatchableError as e:
+    ans = q.answerFor(akFailed, e.msg)
+  w.d.reply(q, ans)
 
 proc listsReadTurn(w: Worker; q: var Queued) =
   ## The lists of a file at `path`, or of the open project store. A missing file
@@ -1073,6 +1103,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqJobCountRead, rqStationAttr, rqFoldTiles:
       w.countReadTurn(batch[i])
+      inc i
+    of rqPicksRead, rqPicksWrite:
+      w.picksTurn(batch[i])
       inc i
     of rqListsRead:
       w.listsReadTurn(batch[i])

@@ -1,7 +1,7 @@
 ## The schema of the records database (`records/records.vsdb`): what viewSEG
 ## remembers about files, by their content rather than by where they sit, and the
 ## job tables: the project's one shot table keyed by shot time, the receiver
-## stations, the survey and the stored job counts. One schema serves
+## stations, the survey, stored job counts and first-break marks. One schema serves
 ## a project's database and the program's own (no project); the `meta` table says
 ## which kind a file is.
 ##
@@ -435,6 +435,23 @@ CREATE TABLE preplot_source(
 
 CREATE INDEX preplot_receiver_file ON preplot_receiver(file, n);
 CREATE INDEX preplot_source_file ON preplot_source(file, n);
+
+CREATE TABLE pick_mark(
+  content_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
+  trace INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  pick_ms REAL,
+  verdict TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  snr REAL,
+  residual_ms REAL,
+  polarity INTEGER NOT NULL,
+  algorithm_ms REAL,
+  model_ms REAL,
+  basis INTEGER NOT NULL,
+  made_at INTEGER NOT NULL,
+  PRIMARY KEY(content_id, trace, source)
+) STRICT, WITHOUT ROWID;
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -489,7 +506,9 @@ CREATE INDEX preplot_source_file ON preplot_source(file, n);
   ##
   ## Step 5 adds survey file provenance, headers and packed parts. The preplot
   ## tables become held points keyed by canonical line and point, index and code.
-  ## Each row refers to the survey file that supplied it. A database from before
+  ## Each row refers to the survey file that supplied it. Step 5 also adds
+  ## `pick_mark`, one judgement or override per content, zero-based trace and
+  ## source (user or agent), removed with the content. A database from before
   ## the current step or missing a required table, column, index or trigger is
   ## set aside whole on its first writable open (`storethread`).
 

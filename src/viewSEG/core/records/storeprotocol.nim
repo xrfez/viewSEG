@@ -1,6 +1,6 @@
 ## What is said to the store thread (`storethread`) and what it says back: plain
 ## values only. A request holds strings, integers and sequences of the value types
-## of `queries` and `jobqueries`; an answer holds the same. Nothing here is a `ref`,
+## of `queries`, `jobqueries` and `pickstore`. No message holds a `ref`,
 ## a `Database` or a `Statement`, so a request is moved to the thread and an answer
 ## is moved to the inbox (or to the job thread that asked) with nothing shared.
 ## A job-table operation is `rqJob`: the operation and its rows, for the store named
@@ -17,7 +17,7 @@
 import std/options
 import ../store/db
 import ../[edits, stationmoves, tracerules, treatas]
-import ./[foldread, jobcountread, jobcountwrite, jobqueries, queries, surveyparts]
+import ./[foldread, jobcountread, jobcountwrite, jobqueries, pickstore, queries, surveyparts]
 
 from surveypoints import SurveyPointKind, HeldSurveyPoint
 
@@ -189,6 +189,8 @@ type
     rqPage ## `listContents` (bulk); the answer is `rows`
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
     rqShots ## `readShotTable` (interactive); the answer is `shotTable`
+    rqPicksRead ## First-break marks for one content of a project.
+    rqPicksWrite ## Replace the supplied trace and source pairs for one content.
     rqListsRead
       ## `readLists` of the open project store, or of `path` when that is set
       ## (interactive). The answer has `listsRead` and the two lists
@@ -231,6 +233,8 @@ type
     projectId*: string
       ## `rqBackup`, `rqInspect`: the project the copy must belong to.
       ## `rqListsRead`: the project the lists are for, copied onto the answer
+    pickContent*: ContentId ## The source file's content for either pick request.
+    picks*: seq[PickMark] ## The marks to store for `rqPicksWrite`.
     stationMoves*: StationMoves ## `rqListsWrite`
     traceRules*: TraceRules ## `rqListsWrite`
     truncateWal*: bool ## `rqClose`: checkpoint TRUNCATE before the connection goes
@@ -294,6 +298,8 @@ type
     shotEdited*: ShotEdited ## `rqJob` of `joEditShot`
     counts*: Counts ## `rqCounts`
     compacted*: Compacted ## `rqCompact`
+    picks*: seq[PickMark] ## Marks returned by `rqPicksRead`.
+    picksSessionOnly*: bool ## Either pick request used memory only. `why` says why.
     listsRead*: bool ## `rqListsRead`: the lists below were asked for
     stationMoves*: StationMoves ## `rqListsRead`
     traceRules*: TraceRules ## `rqListsRead`
@@ -635,9 +641,9 @@ func whyInvalid*(req: Request): string =
     if req.store == NoStore:
       return "a lists write names no store"
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
-      rqPage, rqPlan, rqShots, rqCounts, rqCompact, rqListsRead, rqBeginSurveyFile,
-      rqStageSurveyPart, rqSurveyPartPage, rqHeldSurveyFiles, rqSurveyPointPage,
-      rqDropSurveyDraft:
+      rqPage, rqPlan, rqShots, rqCounts, rqCompact, rqListsRead, rqPicksRead, rqPicksWrite,
+      rqBeginSurveyFile, rqStageSurveyPart, rqSurveyPartPage, rqHeldSurveyFiles,
+      rqSurveyPointPage, rqDropSurveyDraft:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
@@ -673,3 +679,13 @@ func listsWriteRequest*(store: StoreId; moves: StationMoves; rules: TraceRules):
   ## is no longer open, is read-only, or is the user's own database.
   doAssert store != NoStore, "a lists write names no store"
   Request(store: store, kind: rqListsWrite, stationMoves: moves, traceRules: rules)
+
+func picksReadRequest*(store: StoreId; id: ContentId): Request {.inline.} =
+  ## All marks on content `id` in this project. A failed open uses session marks.
+  Request(store: store, kind: rqPicksRead, pickContent: id)
+
+func picksWriteRequest*(store: StoreId; id: ContentId;
+    marks: sink seq[PickMark]): Request {.inline.} =
+  ## Keeps `marks` together in this project, in memory only if its open failed.
+  ## A closed store, the user's database and a read-only store refuse writes.
+  Request(store: store, kind: rqPicksWrite, pickContent: id, picks: marks)

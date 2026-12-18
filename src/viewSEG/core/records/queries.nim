@@ -392,16 +392,19 @@ proc counts*(db: Database): Counts =
   result.bytes = db.fileBytes
   result.freeBytes = db.pragmaInt("freelist_count") * db.pragmaInt("page_size")
 
+const NoPickMarks = "NOT EXISTS(SELECT 1 FROM pick_mark WHERE content_id = c.id)"
+
 proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =
   ## The contents last seen before `seenBefore` (Unix ns), and every bare content (no
-  ## edits, no treat) whenever it was seen, except those in `keep`, the oldest first:
-  ## what removing old records would take. Nothing is removed here.
+  ## edits, treat or pick marks) whenever seen, except those in `keep` or held by a job:
+  ## what removing old records would take, oldest first. Nothing is removed here.
   var spared = initHashSet[int64]()
   for id in keep:
     spared.incl int64(id)
   let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
-    "WHERE (c.last_seen < ?1 OR (e.revision IS NULL AND (t.content_id IS NULL OR " &
+    "WHERE (c.last_seen < ?1 OR (e.revision IS NULL AND " & NoPickMarks &
+    " AND (t.content_id IS NULL OR " &
     "(t.kind IS NULL AND t.grouping IS NULL AND t.sub IS NULL)))) AND NOT EXISTS(" &
     "SELECT 1 FROM job_owner_file WHERE content_id = c.id) " &
     "ORDER BY c.last_seen, c.id")
@@ -599,7 +602,7 @@ proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
 
 proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId) =
   ## Removes the edits row of a content. The content stays, even when it is left
-  ## with no edits and no treat (`removeBare` and `compactionPlan` take those).
+  ## with no edits, treat or pick marks (`removeBare` and `compactionPlan` take those).
   need(db, ch)
   let st = db.prepare("DELETE FROM edits WHERE content_id = ?1")
   st.bindInt(1, int64(id))
@@ -716,15 +719,15 @@ proc dropContents(db: Database; ids: openArray[ContentId]): int64 =
     result += db.changes
 
 proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
-  ## Removes the contents, with their sightings, edits, treat and owner-file links;
-  ## how many existed.
+  ## Removes the contents, with their sightings, edits, treat, pick marks and owner-file links,
+  ## and returns the number removed.
   need(db, ch)
   db.dropContents(ids)
 
 proc compact*(db: Database; ch: ChangeSeq; planned: openArray[ContentId]; seenBefore: int64;
     keep: openArray[ContentId]): int64 =
   ## Removes the contents of `planned` (a plan the user was shown) that
-  ## `compactionPlan(seenBefore, keep)` still holds: one given edits, a choice or a job's
+  ## `compactionPlan(seenBefore, keep)` still holds: one given edits, marks, a choice or a job's
   ## file since, or in `keep`, stays. How many went.
   need(db, ch)
   var still = initHashSet[int64]()
@@ -736,8 +739,8 @@ proc compact*(db: Database; ch: ChangeSeq; planned: openArray[ContentId]; seenBe
   db.dropContents(going)
 
 proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64 =
-  ## Removes every content with no edits and no treat (with its sightings), whenever
-  ## it was last seen, except those in `keep`; how many.
+  ## Removes contents with no edits, treat or pick marks (with their sightings), whenever
+  ## last seen, except those in `keep` or held by a job. Returns the number removed.
   need(db, ch)
   var spared = initHashSet[int64]()
   for id in keep:
@@ -746,7 +749,8 @@ proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64
   let st = db.prepare("SELECT c.id FROM content c WHERE NOT EXISTS(SELECT 1 FROM " &
     "edits WHERE content_id = c.id) AND NOT EXISTS(SELECT 1 FROM treat " &
     "WHERE content_id = c.id AND (kind IS NOT NULL OR grouping IS NOT NULL OR " &
-    "sub IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM job_owner_file WHERE " &
+    "sub IS NOT NULL)) AND " & NoPickMarks &
+    " AND NOT EXISTS(SELECT 1 FROM job_owner_file WHERE " &
     "content_id = c.id)")
   while st.step():
     if st.columnInt(0) notin spared:
@@ -822,7 +826,8 @@ proc joinContents*(db: Database; ch: ChangeSeq; dup, keep: ContentId; now: int64
     problems: var seq[string]): JoinOutcome =
   ## Makes `dup` part of `keep` (two rows found to be one content: the same full hash): their
   ## edits merged (`merged` from none: each one's edits kept), each treat part the newer of
-  ## the two, `dup`'s sightings moved to `keep`, and `dup` removed. Lists that cannot be read
+  ## the two, `dup`'s sightings and pick marks moved to `keep`, and `dup` removed.
+  ## The later mark wins per trace and source, with ties going to `keep`. Unreadable lists
   ## leave both rows as they are (`problems` says why).
   need(db, ch)
   if not (db.exists(dup) and db.exists(keep)):
@@ -873,6 +878,13 @@ proc joinContents*(db: Database; ch: ChangeSeq; dup, keep: ContentId; now: int64
     moved.bindInt(1, int64(dup))
     moved.bindInt(2, int64(keep))
     discard moved.step()
+  let marks = db.prepare("""UPDATE OR REPLACE pick_mark AS d SET content_id=?2
+    WHERE d.content_id=?1 AND NOT EXISTS (
+      SELECT 1 FROM pick_mark k WHERE k.content_id=?2 AND k.trace=d.trace
+        AND k.source=d.source AND k.made_at>=d.made_at)""")
+  marks.bindInt(1, int64(dup))
+  marks.bindInt(2, int64(keep))
+  discard marks.step()
   discard db.removeContents(ch, [dup])
   result.done = true
   result.edits = db.editsOf(keep)
@@ -908,7 +920,7 @@ func treatOf*(row: ContentRow): TreatAs =
 
 func keepsSomething*(row: ContentRow): bool =
   ## Whether a content keeps edits or a choice of what it is treated as: what File memory
-  ## lists (the others keep nothing).
+  ## lists. First-break marks live separately.
   (row.edits.isSome and row.edits.get.lists.len > 0) or row.treatOf.isSet
 
 # ------------------------------------------------------------- times ---
