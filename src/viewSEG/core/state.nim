@@ -5964,8 +5964,8 @@ proc applyCmdDisplay(state: var AppState; cmd: Command) =
       # Turned: the same traces and times, the plot's pixels along each
       # the other way round until the window says what they are now.
       swap(p.view.columns, p.view.rows)
-    # what this command changed in the display; a new mode leaves the
-    # gain as the user had it, whatever an agent made it meanwhile
+    # Keep the changed display defaults. A new mode leaves the user's gain alone.
+    # Seismic's first-break model is handled separately below.
     var kept = remembered(d)
     if not aux and p.look != {}:
       # what a signature file's first look set and this command left alone is not the

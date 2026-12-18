@@ -1,4 +1,3 @@
-## Keeping the model in the display settings failed "model in settings".
 ## What an agent changes without a window: commands go through the `command`
 ## tool (`runCommand`), as agent control gives them. Most changes last for the
 ## session; the values in `KeepReached` are saved at the keep level.
@@ -27,6 +26,8 @@
 ## - `carried`: field by field in a new plot's display, a list whole, a
 ##   value that is not a number equal to itself.
 ##
+## Seen to fail: removing the break-model reset in `remembered` lets a combined
+## display edit fail with "model in settings".
 ## Seen to fail: with `keeps` true for agents, "the agent's \"open\" reached
 ## recentFiles, which is saved"; with `keeps` false for windows, "what the
 ## user did by hand was not saved"; with the command tool not marking its
@@ -406,6 +407,7 @@ proc main*() =
 
     block projectModel:
       var st = appIn(fx.dir / "model-config")
+      defer: st.shutdown()
       st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "the agent's job")
       doAssert st.settle(st.inProject and busy(st, fe).len == 0)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: theirs)
@@ -414,16 +416,53 @@ proc main*() =
       for level in [alChange, alKeep, alWrite]:
         st.agentLevel = level
         model.v1 += 10
-        st.agent(%*{"kind": "display", "display": {"breakModel": toJson(model)}})
+        let mode = if st.settings.plot.display.mode == dmDensity: dmWiggle else: dmDensity
+        st.agent(%*{"kind": "display",
+          "display": {"mode": toJson(mode), "breakModel": toJson(model)}})
         doAssert st.panel(MainPanel).layers[0].display.breakModel == model, $level
         doAssert st.project.doc.breakModel == BreakModel(), "model saved at " & $level
+        doAssert st.settings.plot.display.mode == mode, "agent mode missing from settings"
         doAssert st.settings.plot.display.breakModel == BreakModel(), "model in settings"
       st.agentLevel = alLook
       var changed = false
       let fitted = %*{"kind": "display", "display": {"breakModel": {"source": "fitted"}}}
       discard st.runCommand(fe, $fitted, changed)
       doAssert not changed and st.panel(MainPanel).layers[0].display.breakModel == model
-      st.shutdown()
+
+      var d = st.panel(MainPanel).layers[0].display
+      d.mode = if d.mode == dmDensity: dmWiggle else: dmDensity
+      d.breakModel = Everything.breakModel
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      doAssert st.panel(MainPanel).layers[0].display.breakModel == d.breakModel
+      doAssert st.project.doc.breakModel == d.breakModel, "window model missing from project"
+      doAssert st.settings.plot.display.mode == d.mode, "window mode missing from settings"
+      doAssert st.keptSettings.plot.display.mode == d.mode, "window mode was not kept"
+      doAssert st.settings.plot.display.breakModel == BreakModel(), "window model in settings"
+      doAssert st.keptSettings.plot.display.breakModel == BreakModel(), "window model kept"
+
+      st.agentLevel = alChange
+      st.apply Command(kind: ckAuxWindow, onScreen: true)
+      let auxPanel = st.panels[st.auxIndex].id
+      for origin in [coAgent, coWindow]:
+        var aux = st.panel(auxPanel).layers[0].display
+        aux.overlap += 0.5
+        aux.breakModel = model
+        if origin == coAgent:
+          st.agent(%*{"kind": "display", "panel": int(auxPanel),
+            "display": {"overlap": aux.overlap, "breakModel": toJson(model)}})
+        else:
+          st.apply Command(kind: ckDisplay, panel: auxPanel, display: aux)
+          doAssert st.keptSettings.aux.display.overlap == aux.overlap, "Aux overlap was not kept"
+        doAssert st.panel(auxPanel).layers[0].display.breakModel == model, "Aux model did not apply"
+        doAssert st.project.doc.breakModel == d.breakModel, "Aux changed the project model"
+        doAssert st.settings.aux.display.overlap == aux.overlap, "Aux overlap missing from settings"
+        doAssert st.settings.aux.display.breakModel == BreakModel(), "Aux model in settings"
+        doAssert st.keptSettings.aux.display.breakModel == BreakModel(), "Aux model kept"
+        st.apply Command(kind: ckAuxWindow, onScreen: false)
+        st.apply Command(kind: ckAuxWindow, onScreen: true)
+        let fresh = st.panel(auxPanel).layers[0].display
+        doAssert fresh.overlap == aux.overlap, "new Aux plot lost the overlap"
+        doAssert fresh.breakModel == BreakModel(), "new Aux plot inherited the model"
 
     block theUsersOwn:
       # the settings the user left: a file opened by hand, in the user's folder

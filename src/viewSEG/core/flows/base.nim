@@ -161,6 +161,7 @@ proc refusedExport*(state: var AppState; cmd: Command): bool =
 proc takeSettings*(state: var AppState; s: sink Settings) =
   ## Makes `s` the settings in effect, noting a change when it is one (as
   ## saved: a value that is not a number equals itself).
+  ## Callers clear the first-break model from display defaults before installation.
   if settingsDocument(s) != settingsDocument(state.settings):
     state.settings = s
     state.jobs.setItemThreads(state.settings.itemThreads)

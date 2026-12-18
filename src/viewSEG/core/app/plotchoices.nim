@@ -75,9 +75,8 @@ proc editProcessing*(choices: var PlotChoices; stored: var Processing; before, a
     stored = saved
   choices.filters = if next == stored: none(Processing) else: some(next)
 
-
 func effectiveBreakModel*(choices: PlotChoices; stored: BreakModel): BreakModel {.inline.} =
-  ## Returns the temporary first-break model when it differs from the project.
+  ## Returns the model in effect: the temporary one, else `stored`.
   choices.model.get(stored)
 
 proc editBreakModel*(choices: var PlotChoices; stored: var BreakModel; model: BreakModel;
