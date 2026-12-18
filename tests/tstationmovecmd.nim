@@ -9,12 +9,20 @@
 ## after the join was the survey's 500050 and not the file's 500000.
 ## With `queueOpenMoves` forgetting a move while its job had not yet posted what it replaced,
 ## the keys stayed moved (about 2 runs in 10, then the wait for the restore ran out).
+##
+## A project with no survey uses the header position even when its database is missing
+## or locked. Omitting the drain in `dropOldJoins` left receiver X at 500000 instead of
+## 500400 after a locked database made the survey restore fail.
 
-import std/[math, options, os, sequtils, strutils]
+import std/[assertions, math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[project, projectnif, state, stationmoves]
+from viewSEG/core/openchoice import OpenChoice
+from viewSEG/core/flows/files import surveyBusy
 import viewSEG/core/records/liststore
-import utils/[farsurvey, fixtures, waiting]
+from viewSEG/core/records/storeprotocol import StoreState
+from viewSEG/core/records/storethread import storeBusyMs
+import utils/[farsurvey, fixtures, listprojects, steps, waiting]
 
 func near(a, b: float64): bool =
   abs(a - b) <= 0.01
@@ -27,6 +35,16 @@ proc moveCmd(point, x, y: float64; was = (x: NaN, y: NaN); fromTime = none(float
   Command(kind: ckStationMove, moveLine: 100, movePoint: point, moveIndex: 1, moveX: x,
     moveY: y, moveWasX: was.x, moveWasY: was.y, moveHasWas: was.x == was.x,
     moveHasFrom: fromTime.isSome, moveFrom: fromTime.get(0.0), moveNote: "moved in the field")
+
+proc showRecord(st: var AppState; path: string) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
+    "the record did not open"
+
+proc checkReceiver(st: var AppState; x: float64) =
+  doAssert st.settle(st.jobs.active.len == 0), "the move did not finish"
+  let actual = st.sessions[0].file.index.keys[2].rcvX
+  doAssert near(actual, x), "expected receiver X " & $x & ", got " & $actual
 
 proc main*() =
   block commandOnTheList:
@@ -76,6 +94,70 @@ proc main*() =
       doAssert "stationMoves" notin readFile(documentOf(job)), "the move was written into the project file"
       let kept = readListsAt(db)
       doAssert kept.moves.len == 1 and near(kept.moves[0].x, 7000), "the move was not kept in the records database"
+
+      let record = fx.twoSetSegd()
+      block neverImported:
+        var st = initAppState()
+        st.rememberFilesIn(fx.dir / "config")
+        defer: st.shutdown()
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady)
+        st.showRecord(record)
+        st.checkReceiver(7000)
+        st.apply moveCmd(101, 500100, 6000000)
+        st.checkReceiver(500100)
+        doAssert st.undoKeptEdit()
+        st.checkReceiver(7000)
+        st.useLiveAgentLevel(alChange)
+        var edit = moveCmd(101, 500200, 6000000)
+        edit.origin = coAgent
+        st.apply edit
+        st.checkReceiver(500200)
+        let id = st.sessions[0].id
+        st.apply Command(kind: ckReopen, reopenPath: record,
+          openChoice: OpenChoice(verifyAll: true))
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id)
+        st.checkReceiver(500200)
+        st.useLiveAgentLevel(alLook)
+        st.checkReceiver(7000)
+
+      block missingDatabase:
+        var st = initAppState()
+        st.rememberFilesIn(fx.dir / "other config")
+        defer: st.shutdown()
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady)
+        doAssert st.recordsFile != db and not st.project.surveyHeld
+        st.apply moveCmd(101, 500300, 6000000)
+        st.showRecord(record)
+        st.checkReceiver(500300)
+        doAssert not st.surveyBusy
+
+      block lockedDatabase:
+        let wait = storeBusyMs
+        storeBusyMs = 100
+        defer: storeBusyMs = wait
+        var other = lockWrites(db)
+        defer: unlockWrites(other)
+        const phase = "making the survey kept in the project"
+        installSteps()
+        defer: setJobHook(nil)
+        var st = initAppState()
+        st.rememberFilesIn(fx.dir / "config")
+        defer: st.shutdown()
+        holdStep(phase)
+        defer: releaseStep(phase)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.recordsStatus.state == ssUnavailable and
+          st.project.survey == srLoading and inStep(phase).len > 0), "no restore after the lock"
+        st.showRecord(record)
+        st.apply moveCmd(101, 500400, 6000000)
+        releaseStep(phase)
+        doAssert st.settle(st.project.survey == srFailed and not st.surveyBusy),
+          "the failed restore did not end"
+        st.checkReceiver(500400)
+        doAssert st.undoKeptEdit()
+        st.checkReceiver(500000)
 
   block keysFollowAndOwnPosition:
     withFixtures fx:
