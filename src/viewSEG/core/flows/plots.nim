@@ -1247,9 +1247,13 @@ func waitsToAsk(w: AnalysisWindow): bool =
   # The next answers belong to the replacement file, and none has been requested yet.
   w.waiting and w.asked < w.since
 
-proc setFrozen(w: var AnalysisWindow; frozen: bool) =
-  w.frozen = frozen
-  if frozen and w.waitsToAsk: w.waiting = false
+proc setFrozen(state: var AppState; w: int; frozen: bool) =
+  template pw: untyped = state.plots[w]
+  pw.frozen = frozen
+  if pw.asked < pw.since:
+    # A deferred ask resumes on unfreeze if the replacement trace is still open.
+    let trace = if pw.traces.len > 0: pw.traces[0] else: -1
+    pw.waiting = not frozen and state.findTrace(trace) >= 0
 
 proc askReopenedPlot*(state: var AppState; w: int) =
   ## Marks an unfrozen window to be asked in `followPlots`. Its old answer stays
@@ -1865,9 +1869,9 @@ proc reseedHundreds(state: var AppState; but: int) =
               " is not open any more, or busy: it shows what it had.")
 
 proc showPlot*(state: var AppState; cmd: Command) =
-  ## `ckPlotDisplay`: an analysis window's settings, and whether it is
-  ## frozen; asked again when a setting changed (from the samples, once
-  ## read: nothing else follows a frozen window).
+  ## `ckPlotDisplay`: sets an analysis window's options and frozen state.
+  ## Changed options request new numbers. If a reopened window is waiting to
+  ## read the replacement file, its deferred request takes the new options.
   let w = state.findPlot(cmd.plot)
   if w < 0:
     state.ignore(cmd, "there is no plot window " & $cmd.plot)
@@ -2041,9 +2045,9 @@ proc showPlot*(state: var AppState; cmd: Command) =
       state.settings.plotOptions.applied(pw.view, remembered) != remembered:
     state.change(cmd.origin, x):
       x.plotOptions.remember(pw.view, remembered)
-  pw.setFrozen(cmd.plotFrozen) # unfrozen, `followPlots` asks again if the plot changed
+  state.setFrozen(w, cmd.plotFrozen)
   inc pw.revision
-  if changed and not state.askPlot(w):
+  if changed and not pw.waitsToAsk and not state.askPlot(w):
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
       "more, or busy: it shows what it had.")
   if not sameHundred(hundredWas, state.oneHundred):

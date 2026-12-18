@@ -41,6 +41,13 @@
 ## Without cancelling the deferred ask at freeze, "a frozen correlation was still
 ## waiting for the close". With the carry-over using the provisional trace order,
 ## "the following correlation was not asked exactly once".
+## Without restoring the deferred ask on unfreeze, "the following correlation was
+## not asked exactly once". Without deferring the options change,
+## "changing deferred correlation options warned that the file was busy".
+## Without checking if the ask was deferred, "unfreezing an answered correlation
+## marked it as waiting". Without checking the replacement trace, "unfreezing after
+## closing the replacement file marked the correlation as waiting".
+## Without handling an empty trace list, unfreezing an empty correlation indexed it.
 ## With the literal "the pilot is gone" in `core/reads/files.nim` and that folder
 ## not walked, the scan stays quiet;
 ## walking `core/reads/` names the file. The same with the literal in
@@ -507,6 +514,8 @@ proc main*() =
       let freeGen = st.plots[free].result.gen
       let freezingAsks = st.plots[freezing].asks
       let followingAsks = st.plots[following].asks
+      let maxLag = if st.plots[free].params.maxLagMs == 40: 60.0 else: 40.0
+      var warned = false
       # A reader's hold keeps the old close queued through adoption and carry-over.
       doAssert st.jobs.hold(path), "could not hold the open file"
       try:
@@ -521,6 +530,14 @@ proc main*() =
           plotParams: st.plots[freezing].params, plotFrozen: true)
         doAssert not st.plots[freezing].waiting,
           "a frozen correlation was still waiting for the close"
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[following].id,
+          plotParams: st.plots[following].params, plotFrozen: true)
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[following].id,
+          plotParams: st.plots[following].params, plotFrozen: false)
+        var params = st.plots[free].params
+        params.maxLagMs = maxLag
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[free].id, plotParams: params)
+        warned = st.log.anyIt("is not open any more, or busy: it shows what it had." in it.text)
       finally:
         doAssert st.jobs.release(path), "the test lost its reader's hold"
       doAssert st.settle(st.closing.len == 0 and not st.plots[free].waiting and
@@ -531,9 +548,13 @@ proc main*() =
         "reopen did not ask the unfrozen correlation again"
       doAssert st.plots[free].result.gen > freeGen and st.plots[free].result.plots.len > 0,
         "the unfrozen correlation did not draw the reopened file"
+      doAssert st.plots[free].result.plots[0].xs[^1] == maxLag,
+        "the deferred request did not use the new lag limit"
       doAssert st.plots[free].traces == @[st.sessions[0].base + 2]
       doAssert st.plots[following].asks == followingAsks + 1,
         "the following correlation was not asked exactly once"
+      doAssert not warned,
+        "changing deferred correlation options warned that the file was busy"
       doAssert st.plots[freezing].asks == freezingAsks, "a frozen correlation was asked again"
       doAssert st.plots[held].frozen
       doAssert st.plots[held].asks == heldAsks, "a frozen correlation was asked again"
@@ -542,6 +563,25 @@ proc main*() =
         "a frozen correlation changed its curve"
       doAssert st.plots[held].traces[0] == st.sessions[0].base + 1,
         "the frozen window kept the old ids: " & $st.plots[held].traces
+      st.plots[held].panel = NoPanel
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[held].id,
+        plotParams: st.plots[held].params, plotFrozen: false)
+      doAssert not st.plots[held].waiting, "unfreezing an answered correlation marked it as waiting"
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[freezing].id,
+        plotParams: st.plots[freezing].params, plotFrozen: false)
+      doAssert not st.plots[freezing].waiting,
+        "unfreezing after closing the replacement file marked the correlation as waiting"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation)
+      let empty = st.plots.high
+      doAssert st.plots[empty].result.awaiting, "the correlation should open without traces"
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id,
+        plotParams: st.plots[empty].params, plotFrozen: true)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id,
+        plotParams: st.plots[empty].params, plotFrozen: false)
+      doAssert not st.plots[empty].waiting, "an empty correlation was marked as waiting"
       discard st.shutdown()
 
   block length_and_interval_name_the_reference_they_mean:
