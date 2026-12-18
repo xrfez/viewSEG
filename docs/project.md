@@ -255,16 +255,28 @@ and do not count as originals. You can also bring the survey with **Database > I
 
 **The preview.** In Project > Import survey, the window shows the first lines of the file
 you select with its `>` button, or the first ticked file when the window opens. Each file
-has a selector and the active selector is outlined. Selecting a row again rereads its file. While the selected file is being read, the window says so.
-A read failure or cancellation appears in the preview and stays there if you clear finished jobs.
+has a selector and the active selector is outlined. Selecting a row again rereads its file.
+While the selected file is being read, the window says so. A read failure or cancellation
+appears in the preview and stays there if you clear finished jobs.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
-Each field of a point or relation line has a band behind it, one colour per field, from the
-columns the reader uses.
-The detected header prefix is dimmed, and the preview reports how many non-header records
-it contains. An unread line is marked `!`, with its failing field underlined. The preview
-counts unread lines and data lines with warnings separately. A tab occupies one marked column.
-A file identified as SEG P1 by its contents shows its lines without bands. CSV tables have
-no preview. For a held original, the window labels its saved header count, forced kind or
+A tab occupies one marked column.
+The heading says what the file's first lines are: SPS S, R or X, SEG P1, or that the kind is
+not told from them. The kind is read from the file's contents with the lines, whatever the
+file is called. A SEG P1 file shows its lines as they are, with no bands and no marks.
+Any other file shows its lines as the SPS reader takes them, with the choices Import reads
+it with: each field of a point or relation line has a band behind it, one colour per
+field, from the columns the reader uses. A line the reader passes over (an H record, a
+comment, a blank line) is dimmed. A data line with a field warning is marked `?`, a line
+that does not read is marked `!`, and the failing fields of both are underlined. Under the
+lines the preview gives the reader's counts: data lines, those with warnings, and unread
+lines.
+Above the lines the window says the header rows the lines were read with and the header
+rows the reader proposes (the lines above the first data line). The proposal is not
+applied: a new file is read with no header rows, so a title above the data is shown as
+Import reads it. When some of the proposed rows are not H records the window says how
+many ("2 lines above the data are not header records").
+A file added as a CSV table stays a table, whatever it contains: CSV tables have no
+preview. For a held original, the window labels its saved header count, forced kind or
 revision when those choices apply. These settings are read-only and the preview leaves the
 file untouched.
 

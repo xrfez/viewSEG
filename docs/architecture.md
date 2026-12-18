@@ -412,7 +412,9 @@ Vibrator analysis lives in these modules.
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
 up to 256 KiB and previews the first 200 lines by default, then posts a preview or a
-column problem. An edit submits the preview job again: choosing a file row, changing
+column problem, with the file's kind as that head tells it (`surveyKind`). A SEG P1's
+lines are posted as they are; any other file's are the SPS reader's, each with its
+verdict, which `ui/imgui/surveypreviewdraw.nim` draws as returned. An edit submits the preview job again: choosing a file row, changing
 the columns, or changing Read as reads the head again. Invalid columns are that
 preview's problem, not a failed job. A preview cut short by either limit reports that
 more remains, so the caller can request a longer preview. The request uses explicit

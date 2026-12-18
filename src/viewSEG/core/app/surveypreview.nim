@@ -1,25 +1,46 @@
-## The latest SPS file preview. Every request submits a peeks job, which reads the
-## head again. Its outcome stays available until another request.
+## The latest survey file preview. Every request submits a peeks job, which reads the
+## head again, tells the file's kind from it (`surveyKind`) and gives a SEG P1's lines as
+## they are, any other file's as the SPS reader takes them. Its outcome stays available
+## until another request.
 
 import std/[options, os, streams, strutils]
 from parseSEG/survey/cards import skipBom
-from parseSEG/survey/sps import SpsOptions, SpsPreview, previewSps, openLayout,
-  CardWidth, tlLines, tlFixed80, tlEbcdic80
+from parseSEG/survey/sps import SpsOptions, SpsPreview, SpsPreviewLine, slOther, previewSps,
+  openLayout, textRecords, TextLayout, CardWidth, tlLines, tlFixed80, tlEbcdic80
 
-import ../[filesystem, inbox, jobs]
+import ../[filekinds, filesystem, inbox, jobs]
 
 const PreviewHeadBytes* = 256 * 1024 ## Default byte limit for the head of an SPS file.
 
 type
   SurveyPreviewState* = object ## The selected request's job and preview, owned by the main thread.
     job: JobId = NoJob
+    kind: FileKind
     preview: Option[SpsPreview]
     problem: string
     failure: string
     options: SpsOptions
 
-proc readPreview(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
-    problem: var string): Option[SpsPreview] =
+  HeadRead = object # what a preview job takes from a file's head
+    kind: FileKind
+    preview: Option[SpsPreview]
+    problem: string
+
+func hasSpsReading*(kind: FileKind): bool {.inline.} =
+  ## Whether a preview of a file of `kind` holds the SPS reader's lines (fields,
+  ## verdicts, counts): every kind but SEG P1, whose lines are given as they are.
+  kind != fkP1
+
+proc rawLines(text: Stream; layout: TextLayout; maxLines: Positive): SpsPreview =
+  # The first lines as they are in the file, with no SPS reading: no fields, no verdict.
+  result = SpsPreview(layout: layout)
+  for record in textRecords(text, layout):
+    if result.lines.len == maxLines:
+      result.truncated = true
+      break
+    result.lines.add SpsPreviewLine(number: record.index + 1, text: record.text, kind: slOther)
+
+proc readHead(path: string; opts: SpsOptions; maxLines, maxBytes: Positive): HeadRead =
   let info = fs.getFileInfo(path)
   if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
     raise newException(IOError, path & " is not a regular file")
@@ -34,42 +55,48 @@ proc readPreview(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
     close(file)
 
   let more = head.len == maxBytes and info.size > maxBytes.int64
+  result = HeadRead(kind: surveyKind(head, path.extractFilename, whole = not more))
   let text = newStringStream(head)
-  var options = opts
+  text.skipBom()
+  let start = text.getPosition()
+  let layout = text.openLayout()
   if more:
-    text.skipBom()
-    let start = text.getPosition()
-    options.layout = text.openLayout()
-    options.forceLayout = true
     # A partial last record is outside this preview, even when its fields would read.
-    let last = case options.layout
+    let last = case layout
       of tlLines: max(text.data.rfind('\n'), text.data.rfind('\r')) + 1
       of tlFixed80, tlEbcdic80: text.data.len - (text.data.len - start) mod CardWidth
     text.data.setLen(max(start, last))
-    text.setPosition(0)
-  try:
-    var preview = previewSps(text, options, maxLines)
+  if not result.kind.hasSpsReading:
+    var preview = rawLines(text, layout, maxLines)
     preview.truncated = preview.truncated or more
-    problem = ""
-    result = some(preview)
-  except ValueError as e:
-    problem = e.msg
-    result = none(SpsPreview)
+    result.preview = some(preview)
+  else:
+    var options = opts
+    if more:
+      options.layout = layout
+      options.forceLayout = true
+    text.setPosition(0)
+    try:
+      var preview = previewSps(text, options, maxLines)
+      preview.truncated = preview.truncated or more
+      result.preview = some(preview)
+    except ValueError as e:
+      result.problem = e.msg
 
 proc previewWork(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
     to: Poster): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var problem = ""
-    let preview = readPreview(path, opts, maxLines, maxBytes, problem)
+    let read = readHead(path, opts, maxLines, maxBytes)
     ctx.checkCancelled()
-    to.post Msg(kind: mkSurveyPreview, job: ctx.id, spsPreview: preview,
-      spsProblem: problem)
+    to.post Msg(kind: mkSurveyPreview, job: ctx.id, previewKind: read.kind,
+      spsPreview: read.preview, spsProblem: read.problem)
 
 proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: string;
     opts: SpsOptions; maxLines, maxBytes: Positive): JobId =
   ## Replace the current request with a peeks job that reads the head again.
-  ## Clears the previous read failure and column problem.
+  ## Clears the previous kind, read failure and column problem.
   discard jobs.cancel(state.job)
+  state.kind = fkUnknown
   state.preview = none(SpsPreview)
   state.problem = ""
   state.failure = ""
@@ -82,6 +109,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
 proc store*(state: var SurveyPreviewState; m: var Msg) =
   ## Apply a read only if the window still wants that job.
   if m.job == state.job:
+    state.kind = m.previewKind
     state.preview = move m.spsPreview
     state.problem = move m.spsProblem
 
@@ -97,8 +125,15 @@ func failure*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's file read error or cancellation, or an empty string.
   result = state.failure
 
+func kind*(state: SurveyPreviewState): FileKind {.inline.} =
+  ## What the head read for the current request says the file is (`surveyKind`):
+  ## `fkUnknown` before its result, and for a head that is no survey file.
+  state.kind
+
 func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
-  ## Parsed lines from the current request, when available.
+  ## The lines of the current request, when available: a SEG P1's (`kind`) as they are
+  ## in the file, of kind `slOther` with no fields and no verdict; any other file's as
+  ## the SPS reader takes them.
   result = state.preview
 
 func problem*(state: SurveyPreviewState): lent string {.inline.} =

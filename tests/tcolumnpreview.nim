@@ -9,9 +9,15 @@
 ## rewrite whose modification time was put back (`edited != first`).
 ## Looking in Jobs history loses a failed preview after its job is removed.
 ## Ignoring a cancelled ending leaves the current preview waiting for mail.
+## The kind (`verdictsAndKind`), each broken alone: with the SPS reading given to a P1,
+## "a P1 line was given the SPS reading"; with the kind not stored with the lines, "the
+## receiver file's kind is not told"; with the kind kept at a new request, "a new request
+## kept the previous kind"; with the P1 lines not counted against the limit, "the line
+## limit does not hold for a P1"; with the cut last line kept, "a P1 line cut by the byte
+## limit is shown".
 import std/[assertions, importutils, options, os, strutils, tempfiles, times]
 import parseSEG/survey/sps
-import viewSEG/core/[jobs, join, project, state]
+import viewSEG/core/[filekinds, jobs, join, project, state]
 import viewSEG/core/app/surveyrequest
 import viewSEG/view/columnbands
 import utils/[faultyfs, waiting]
@@ -105,6 +111,42 @@ proc main*() =
     doAssert east.columns == Columns(first: 47, last: 55) and east.value == 400000.5,
       "the preview shows the specification easting and its value"
     doAssert findField(columnBands(preview.lines[1], 8), 47) == ord(pfEasting)
+
+  block verdictsAndKind:
+    # The job tells the kind from the head it reads and posts it with the lines; a
+    # SEG P1's lines come as they are, whatever the file is called.
+    let job = state.requestSurveyPreview(original)
+    doAssert state.waitFor(job).state == jsDone
+    doAssert state.latestSurveyPreviewKind == fkSpsReceiver, "the receiver file's kind is not told"
+    var verdicts: seq[SpsLineVerdict]
+    for line in state.latestSurveyPreview.get.lines: verdicts.add line.verdict
+    doAssert verdicts == @[lvNone, lvData, lvWarned, lvData, lvUnread],
+      "the lines do not carry the reader's verdicts"
+    let p1Text = readFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1")
+    let p1 = dir / "land.dat"
+    writeFile(p1, p1Text)
+    let p1Job = state.requestSurveyPreview(p1)
+    doAssert state.latestSurveyPreviewKind == fkUnknown, "a new request kept the previous kind"
+    doAssert state.waitFor(p1Job).state == jsDone
+    doAssert state.latestSurveyPreviewKind == fkP1, "a P1 named .dat is not told as P1"
+    let raw = state.latestSurveyPreview.get
+    let rows = p1Text.splitLines
+    doAssert raw.lines.len > 2 and not raw.truncated
+    for i, line in raw.lines:
+      doAssert line.number == i + 1 and line.text == rows[i], "a P1 line is not as in the file"
+      doAssert line.kind == slOther and line.verdict == lvNone and line.fields.len == 0 and
+        line.problem.len == 0, "a P1 line was given the SPS reading"
+    doAssert raw.dataLines == 0 and raw.unreadLines == 0 and raw.headerLines == 0,
+      "a P1 preview carries SPS counts"
+    let second = p1Text.find('\n', p1Text.find('\n') + 1)
+    let cut = state.requestSurveyPreview(p1, maxBytes = p1Text.find('\n', second + 1) + 6)
+    doAssert state.waitFor(cut).state == jsDone and state.latestSurveyPreviewKind == fkP1
+    doAssert state.latestSurveyPreview.get.truncated and
+      state.latestSurveyPreview.get.lines.len == 3, "a P1 line cut by the byte limit is shown"
+    let few = state.requestSurveyPreview(p1, maxLines = 2)
+    doAssert state.waitFor(few).state == jsDone
+    doAssert state.latestSurveyPreview.get.truncated and
+      state.latestSurveyPreview.get.lines.len == 2, "the line limit does not hold for a P1"
 
   block columnChoices:
     var cols = specPointColumns(sps21)

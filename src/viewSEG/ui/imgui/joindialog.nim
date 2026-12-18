@@ -408,6 +408,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       igTextUnformatted((ui.added[a].path.extractFilename & "  (" & $row.kind &
         ")").cstring, nil)
       marks.mark("join.added " & ui.added[a].path.extractFilename)
+      marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & $row.kind)
       tip(ui.added[a].path)
       if ui.added[a].kind == jkCsv:
         igSameLine(0, -1)
@@ -450,17 +451,16 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
       marks.markRect("join.selected " & row.path.extractFilename, a, b)
-      let bands = row.kind != jkP1
       if row.kind == jkCsv:
         dim("A CSV table has no fixed columns to preview.", t)
         marks.mark("join.preview.csv")
       elif ui.previewJob == st.latestSurveyPreviewJob:
-        drawSurveyPreview(row.path.extractFilename, st.latestSurveyPreview,
-          st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
-          st.latestSurveyPreviewOptions, bands, fonts, t, marks)
+        drawSurveyPreview(row.path.extractFilename, st.latestSurveyPreviewKind,
+          st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
+          st.latestSurveyPreviewOptions, fonts, t, marks)
       else:
-        drawSurveyPreview(row.path.extractFilename, none(SpsPreview), "", "", SpsOptions(),
-          bands, fonts, t, marks)
+        drawSurveyPreview(row.path.extractFilename, fkUnknown, none(SpsPreview), "", "",
+          SpsOptions(), fonts, t, marks)
     igAlignTextToFramePadding()
     igTextUnformatted("Their coordinates are in", nil)
     igSameLine(0, -1)

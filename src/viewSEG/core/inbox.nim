@@ -407,7 +407,9 @@ type
     of mkSurveyHead:
       surveyHead*: SurveyHead
     of mkSurveyPreview:
-      spsPreview*: Option[SpsPreview] ## Parsed lines when the choices are valid.
+      previewKind*: FileKind ## What the head the job read says the file is (`surveyKind`).
+      spsPreview*: Option[SpsPreview]
+        ## The lines when the choices are valid; a SEG P1's are as in the file, not read.
       spsProblem*: string ## Why the columns could not be used, or empty.
     of mkWantsCrs:
       wantsCrs*: seq[string] ## their paths, in the join's order: they wait for one system

@@ -162,6 +162,11 @@ proc unitsOnce() =
       result = f.joinWindow.units == both and f.markOf("join.survey yours").size.x == 0
       if result:
         doAssert f.core.unitChoices.surveys.len == 0, $f.core.unitChoices)
+    step("the file box is in view", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+      # the preview is above it: scroll the window down until it shows
+      let (w, o) = (f.markOf("join"), f.markOf("join.file"))
+      result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
+      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
     step("the record chosen", proc (f: FrameInfo) =
       f.click(f.markOf("join.file").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("join.file " & record.extractFilename)
