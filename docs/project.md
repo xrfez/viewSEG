@@ -253,11 +253,10 @@ lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.
 
-**The preview.** Under the file rows (Project > Import survey, and the Project window's Import
-again) the window shows the first lines of one survey file: the row you select with its `>`
-button, or the first ticked file when the window opens. A job reads the head of the file;
-until it answers the window says it is reading, and a file that cannot be read (gone, no
-access, not a regular file) shows why in the preview's place. The lines are in the monospaced
+**The preview.** In Project > Import survey, the window shows the first lines of the file
+you select with its `>` button, or the first ticked file when the window opens. Selecting
+a row again rereads its file. While the selected file is being read, the window says so.
+A read failure or cancellation appears in the preview and stays there if you clear finished jobs. The lines are in the monospaced
 face under a column ruler, and scroll sideways past column 80. Each field of a point or
 relation line has a band behind it, one colour per field, from the columns the reader uses.
 Header rows are dimmed. A line the reader cannot read is marked `!` and its failing field is

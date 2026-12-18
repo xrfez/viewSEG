@@ -111,6 +111,7 @@
 ## Removing its window check gives "closed Compare has an explanation: signal".
 ## With Generate's pane text omitted, "missing or incorrect Generate explanation".
 ## Without checking for a frontend hook, the Generate case without a frontend faults.
+## With Import survey's preview in the command set, the preview command is offered.
 ## With the empty preview check removed, "Generate describes a spectrum before it is shown".
 ## Without the reference pane text, "missing or incorrect Reference explanation: signal".
 ## Removing the reference preview check gives "a reference still reading has an explanation".
@@ -1019,6 +1020,15 @@ proc main*() =
         st.apply Command(kind: ckClearSurvey)
         doAssert st.settle(not st.surveyInEffect)
         checkGrids(newJArray())
+
+  block surveyPreviewIsLocal:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.useLiveAgentLevel(alLook)
+    var applied = false
+    let reply = st.runCommand(Frontend(), $(%*{"kind": "preview survey file"}), applied)
+    doAssert not applied and reply.isError and "no command" in reply,
+      "the Import survey preview is offered as a command"
 
   block resetSettingsPermanentlyRefused:
     var st = initAppState()

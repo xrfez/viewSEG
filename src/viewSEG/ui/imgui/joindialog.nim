@@ -30,8 +30,8 @@
 ## dropdown takes one back.
 ##
 ## **The preview:** a file row's `>` button selects it (the first ticked file when the window
-## opens), and its first lines are drawn under the rows (`surveypreviewdraw`; `ckSurveyPreview`
-## asks for them on a job): the ruler, a band per field, header rows dimmed, unread lines marked.
+## opens). Selecting a row reads the file's first lines again on a background job.
+## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
 ##
 ## A floating window like any other: Tab moves between its controls, and
 ## the click that brings it forward does only that (Import and Select act only
@@ -67,7 +67,8 @@ type
     fileUnits: SurveyUnit       ## what its headers say (`headerUnitOf`)
     reported: int               ## the join report shown last (its serial)
     selected: string            ## the file row selected: the preview is of it
-    previewed: string           ## the file whose preview was asked for last
+    previewed: string           # the file whose preview was asked for last
+    previewJob: JobId = NoJob   # the request whose result belongs to the selected row
 
   JoinOutput* = object
     commands*: seq[Command]
@@ -98,6 +99,7 @@ proc open*(ui: var JoinUi) =
   ui.overwrite = false
   ui.selected = ""
   ui.previewed = ""
+  ui.previewJob = NoJob
   ui.shown = true
   ui.bringUp = true
 
@@ -269,10 +271,10 @@ proc drawOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Mar
     "against the O records at its receiver station; never by a record number. Auto finds " &
     "a record's traces by their receiver stations, else their channel numbers")
 
-proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
+proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
-  ## are drawn under the rows (`drawSurveyPreview`), in the monospaced face of `fonts`.
+  ## are drawn in the monospaced face of `fonts`. Selection may submit its preview job.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -336,6 +338,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
       if igSelectable_Bool(if ui.selected == path: ">" else: " ", ui.selected == path, 0,
           ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
         ui.selected = path
+        ui.previewed = ""
       marks.marked("join.select " & name)
       tip("Show this file's first lines below")
       igSameLine(0, -1)
@@ -431,15 +434,18 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     let wanted = if shownRow >= 0 and rows[shownRow].kind != jkCsv: rows[shownRow].path else: ""
     if wanted != ui.previewed:
       ui.previewed = wanted
-      if wanted.len > 0: result.commands.add Command(kind: ckSurveyPreview, previewOf: wanted)
+      if wanted.len > 0: ui.previewJob = st.requestSurveyPreview(wanted)
     if shownRow >= 0:
       let row = rows[shownRow]
       if row.kind == jkCsv:
         dim("A CSV table has no fixed columns to preview.", t)
         marks.mark("join.preview.csv")
-      else:
+      elif ui.previewJob == st.latestSurveyPreviewJob:
         drawSurveyPreview(row.path.extractFilename, st.latestSurveyPreview,
           st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure, row.kind != jkP1,
+          fonts, t, marks)
+      else:
+        drawSurveyPreview(row.path.extractFilename, none(SpsPreview), "", "", row.kind != jkP1,
           fonts, t, marks)
     igAlignTextToFramePadding()
     igTextUnformatted("Their coordinates are in", nil)

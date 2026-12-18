@@ -1,5 +1,5 @@
 ## The latest SPS file preview. Every request submits a peeks job, which reads the
-## head again and posts a preview or a column problem.
+## head again. Its outcome stays available until another request.
 
 import std/[options, os, streams, strutils]
 from parseSEG/survey/cards import skipBom
@@ -15,6 +15,7 @@ type
     job: JobId = NoJob
     preview: Option[SpsPreview]
     problem: string
+    failure: string
 
 proc readPreview(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
     problem: var string): Option[SpsPreview] =
@@ -66,10 +67,11 @@ proc previewWork(path: string; opts: SpsOptions; maxLines, maxBytes: Positive;
 proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: string;
     opts: SpsOptions; maxLines, maxBytes: Positive): JobId =
   ## Replace the current request with a peeks job that reads the head again.
-  ## Jobs reports file read errors. `problem` reports invalid column choices.
+  ## Clears the previous read failure and column problem.
   discard jobs.cancel(state.job)
   state.preview = none(SpsPreview)
   state.problem = ""
+  state.failure = ""
   state.job = jobs.submit(JobSpec(title: "Preview " & path.extractFilename,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, opts, maxLines, maxBytes, inbox.poster))
@@ -80,6 +82,18 @@ proc store*(state: var SurveyPreviewState; m: var Msg) =
   if m.job == state.job:
     state.preview = move m.spsPreview
     state.problem = move m.spsProblem
+
+proc finish*(state: var SurveyPreviewState; job: JobInfo) =
+  ## Remember the current read's ending independently of the Jobs window.
+  if job.id == state.job:
+    case job.state
+    of jsFailed: state.failure = job.error
+    of jsCancelled: state.failure = "Reading the first lines was cancelled."
+    else: discard
+
+func failure*(state: SurveyPreviewState): lent string {.inline.} =
+  ## The current request's file read error or cancellation, or an empty string.
+  result = state.failure
 
 func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
   ## Parsed lines from the current request, when available.

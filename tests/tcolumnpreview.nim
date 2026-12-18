@@ -7,6 +7,8 @@
 ## the missing original lookup.
 ## An edit that reused a kept head returned the previous job after a same-size
 ## rewrite whose modification time was put back (`edited != first`).
+## Looking in Jobs history loses a failed preview after its job is removed.
+## Ignoring a cancelled ending leaves the current preview waiting for mail.
 import std/[assertions, importutils, options, os, strutils, tempfiles, times]
 import parseSEG/survey/sps
 import viewSEG/core/[jobs, join, project, state]
@@ -263,10 +265,22 @@ proc main*() =
     let older = state.requestSurveyPreview(original)
     doAssert waitUntil(state.jobs.info(older).get.state == jsDone), "old preview is in the inbox"
     let current = state.requestSurveyPreview(dir)
-    let info = state.waitFor(current)
+    doAssert waitUntil(state.jobs.info(current).get.state == jsFailed)
+    let info = state.jobs.info(current).get
+    doAssert state.jobs.remove(current) == jrRemoved
+    discard state.drainInbox()
     doAssert state.latestSurveyPreview.isNone, "the old result cannot replace the new request"
     doAssert info.state == jsFailed and "regular file" in info.error,
       "a directory is refused before opening"
+    doAssert "regular file" in state.latestSurveyPreviewFailure,
+      "clearing finished jobs erased the preview failure"
+
+    let stale = state.requestSurveyPreview(dir)
+    doAssert state.latestSurveyPreviewFailure == "", "a fresh request kept the old failure"
+    doAssert waitUntil(state.jobs.info(stale).get.state == jsFailed)
+    let fresh = state.requestSurveyPreview(original)
+    doAssert state.waitFor(fresh).state == jsDone and state.latestSurveyPreview.isSome
+    doAssert state.latestSurveyPreviewFailure == "", "a superseded job published its failure"
 
     var invalid = specPointColumns(sps21)
     invalid[pfEasting] = Columns()
@@ -303,6 +317,8 @@ proc main*() =
     faultyfs.release(original)
     doAssert state.waitFor(job).state == jsCancelled and state.latestSurveyPreview.isNone,
       "a cancelled read does not publish a preview"
+    doAssert "cancelled" in state.latestSurveyPreviewFailure,
+      "the cancelled preview still says it is reading"
     fault(original, fkHang, {foRead})
     let superseded = state.requestSurveyPreview(original)
     doAssert waitUntil(hung() == 1 or state.jobs.info(superseded).get.state == jsFailed) and

@@ -95,7 +95,6 @@ const NeedOf*: array[CommandKind, Need] = [
     ckJoin: nChange,
     ckSelectUnmatched: nChange,
     ckSurveyUnits: nLook,
-    ckSurveyPreview: nLook,
     ckChooseUnit: nChange,
     ckChooseCrs: nChange,
     ckRetry: nChange,

@@ -931,7 +931,7 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
   -1
 
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
-  ## The latest parsed SPS preview. Jobs reports file read errors.
+  ## The latest parsed SPS preview. See `latestSurveyPreviewFailure` for a failed read.
   ## See `latestSurveyPreviewProblem` for invalid columns.
   result = preview(state.surveyPreview)
 
@@ -939,9 +939,10 @@ func latestSurveyPreviewProblem*(state: AppState): lent string {.inline.} =
   ## The latest SPS preview's column validation error, or an empty string.
   result = problem(state.surveyPreview)
 
-func latestSurveyPreviewFailure*(state: AppState): string =
-  ## Why the latest preview's file could not be read (gone, no access, not a
-  ## regular file), or an empty string while the job runs or after it read.
-  let info = state.jobs.info(state.surveyPreview.job)
-  result = ""
-  if info.isSome and info.get.state == jsFailed: result = info.get.error
+func latestSurveyPreviewFailure*(state: AppState): lent string {.inline.} =
+  ## Why the latest preview read failed or was cancelled, or an empty string.
+  result = failure(state.surveyPreview)
+
+func latestSurveyPreviewJob*(state: AppState): JobId {.inline.} =
+  ## Identifies the request whose result the preview accessors give.
+  result = job(state.surveyPreview)

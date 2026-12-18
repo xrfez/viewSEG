@@ -63,6 +63,8 @@
 ## bands drawn for P1, the detected-rows line appeared; without the request on a new selection,
 ## "the first file is previewed ... did not happen"; without the CSV branch, "a CSV table has no
 ## preview did not happen"; with the failed job's error ignored, "a file that is gone says why".
+## Drawing the previous preview on a request frame shows the previous file's lines.
+## Omitting refresh of the selected row leaves its previous failure after restoring the file.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -70,7 +72,7 @@
 ## (`join-land-1.png`: the record beside its map, a trace hovered;
 ## `join-land-2.png`: the window with what the join did).
 
-import std/[assertions, math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state]
 from viewSEG/core/app/surveyrequest import initSpsChoices
@@ -86,6 +88,7 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
+    minFrames = 3
 
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
@@ -125,7 +128,7 @@ proc drive(steps: seq[Step]; paths: seq[string]; dir: string; size = (1400, 1000
       since = getMonoTime()
     else:
       inc wait
-      if wait >= 3 and steps[at].done(f):
+      if wait >= steps[at].minFrames and steps[at].done(f):
         inc at
         started = false
       elif overdue(wait, 600, since):
@@ -671,6 +674,7 @@ proc previewDrawn() =
   ## The selected file's preview under the file rows: bands for a point line, a header
   ## row dimmed, an unread line marked and its field underlined, no bands for a P1 file,
   ## and why a file that cannot be read has none.
+  privateAccess(FrameInfo)
   withFixtures fx:
     let samples = currentSourcePath().parentDir.parentDir / "samples" / "land"
     let good = fx.dir / "good.s"
@@ -689,6 +693,10 @@ proc previewDrawn() =
       if kind == dkJoinFiles: @[good, bad, p1, gone, table] else: @[]
     var steps: seq[Step]
     proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
+    proc previewJob(f: FrameInfo; name: string): JobId =
+      result = NoJob
+      for job in f.core.jobs.list:
+        if job.spec.title == "Preview " & name: result = job.id
     steps.add openImport()
     steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
@@ -706,8 +714,13 @@ proc previewDrawn() =
         let r = f.markOf("join.preview.band 7 easting")
         doAssert r.size.x > 0 and f.markOf("join.preview.band 7 line").pos.x < r.pos.x
         f.shot("preview-sps21.png"))
-    steps.add Step(name: "a file with a bad line", act: proc (f: FrameInfo) =
+    var requestedBad = false
+    steps.add Step(name: "a file with a bad line", minFrames: 1, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
+      if not requestedBad and f.previewJob("bad.s") != NoJob:
+        doAssert f.has("join.preview.reading") and not f.has("join.preview.line 7"),
+          "the request frame shows the previous file's lines"
+        requestedBad = true
       result = f.has("join.preview.unread 8")
       if result:
         doAssert f.has("join.preview.under 8 easting"), "the failing field is not underlined"
@@ -723,12 +736,39 @@ proc previewDrawn() =
     steps.add Step(name: "a CSV table has no preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select stations.csv").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.csv")
-      if result: doAssert not f.has("join.preview.head") and not f.has("join.preview.line 1"))
+      if result:
+        doAssert not f.has("join.preview.head") and not f.has("join.preview.line 1")
+        doAssert f.previewJob("stations.csv") == NoJob, "a CSV table submitted a preview job")
     steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
       removeFile(gone)
       f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.failed")
       if result: doAssert not f.has("join.preview.line 1"))
+    var failedJob = NoJob
+    steps.add Step(name: "reselecting a restored file submits a fresh preview",
+      act: proc (f: FrameInfo) =
+      failedJob = f.previewJob("gone.s")
+      writeFile(gone, readFile(good))
+      f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.previewJob("gone.s") != failedJob, "reselecting did not reread the file"
+      if not f.has("join.preview.reading"):
+        doAssert not f.has("join.preview.failed"), "the restored file still shows its error"
+        result = f.has("join.preview.line 7"))
+    var otherJob = NoJob
+    steps.add Step(name: "leave the selected row's result alone", act: proc (f: FrameInfo) =
+      otherJob = f.ui.core.requestSurveyPreview(bad), done: proc (f: FrameInfo): bool =
+      result = f.core.jobs.info(otherJob).get.state == jsDone and
+        f.core.latestSurveyPreview.isSome
+      if result:
+        doAssert f.has("join.preview.reading") and not f.has("join.preview.line 7"),
+          "the selected row shows another request's result")
+    steps.add Step(name: "close the preview", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      not f.joinWindow.shown)
+    steps.add openImport()
+    steps.add Step(name: "opening again previews the first file", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool =
+      f.has("join.preview.line 7") and not f.has("join.preview.unread 8"))
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: preview drawn, ", steps.len, " steps"
 
