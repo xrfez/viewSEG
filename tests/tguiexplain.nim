@@ -24,6 +24,7 @@
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
+## Replacing the drawn Output All tooltip with "Tick" fails "Output selection.all tooltip cut".
 ## Replacing the drawn Output Filter tooltip with "Wrong" fails with "Output filter tooltip cut".
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
 ## With the y bound 4 px whatever the text's lines, "Vibrator roles tooltip matches the named
@@ -373,6 +374,43 @@ proc main*() =
         ("results.export", "output.exportLog.dim", "explain")]:
       reportTip("Output", "output", id, mark, field)
     reportTip("Output", "output", "correlated", "output.correlate.disabled", "whyNot")
+    # every control draws the explain of its row (the path first, for a folder's text)
+    reportTip("Output", "output", "selection.file", "output.file shots.sgd off")
+    reportTip("Output", "output", "source", "output.source", leading = land.parentDir & "\n")
+    for (id, mark) in [("source.change", "output.changeSource"), ("selection.all", "output.all"),
+        ("selection.none", "output.none"), ("destination", "output.dest"),
+        ("destination.change", "output.changeDest"), ("names", "output.names"),
+        ("names.edit", "output.names.edit"), ("format", "output.formatLabel"),
+        ("format.segy", "output.format SEG-Y"), ("format.segd", "output.format SEG-D"),
+        ("reversals", "output.reversals"), ("drop-killed", "output.dropKilled"),
+        ("own-filters", "output.ownFilters"), ("shifts", "output.shifts")]:
+      reportTip("Output", "output", id, mark)
+    click("output.names.edit")
+    step("the pattern editor is drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.pattern.label").size.x > 0 and f.markOf("output.pattern.add").size.x > 0)
+    click("output.pattern.label")
+    step("the pattern name box has the keyboard", noop, proc (f: FrameInfo): bool = f.typing)
+    step("a pattern name is typed", proc (f: FrameInfo) = f.typeText("Names"),
+      proc (f: FrameInfo): bool = f.markNames("output.pattern.save.dim").len == 0)
+    reportTip("Output", "output", "pattern.save", "output.pattern.save")
+    click("output.pattern.add")
+    step("a second part is drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.part 1.up").size.x > 0)
+    for (id, mark, field) in [("pattern.name", "output.pattern.label", "explain"),
+        ("pattern.separator", "output.pattern.separator", "explain"),
+        ("pattern.separator.dot", "output.pattern.sep .", "explain"),
+        ("pattern.separator.underscore", "output.pattern.sep _", "explain"),
+        ("pattern.separator.hyphen", "output.pattern.sep -", "explain"),
+        ("pattern.part", "output.part 0.kind", "explain"),
+        ("pattern.up", "output.part 1.up", "explain"),
+        ("pattern.down", "output.part 0.down", "explain"),
+        ("pattern.remove", "output.part 1.remove", "explain"),
+        ("pattern.add", "output.pattern.add", "explain"),
+        ("pattern.delete", "output.pattern.delete", "explain")]:
+      reportTip("Output", "output", id, mark, field)
+    click("output.names.edit")
+    step("the pattern editor closes", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.pattern.label").size.x == 0)
     click("output.format SEG-D")
     step("SEG-D revision control is drawn", noop, proc (f: FrameInfo): bool =
       f.markOf("output.format SEG-D.on").size.x > 0)

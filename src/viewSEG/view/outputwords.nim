@@ -1,7 +1,8 @@
 ## Words for the Output window and File > Output.... Drawing lives in the
 ## frontend; this module holds the sentences.
 
-from ../core/outputdocs import ColFile, ColOutcome, ColWritten, ColDropped, ColNotes, CorrelatedNeedRef
+from ../core/outputdocs import
+  ColFile, ColOutcome, ColWritten, ColDropped, ColNotes, CorrelatedNeedRef
 export ColFile, ColOutcome, ColWritten, ColDropped, ColNotes, CorrelatedNeedRef
 
 const
@@ -28,7 +29,6 @@ const
     "Choose that name with .txt to replace it."
   ExportFailed* = ExportTitle & " failed"
   GainTip* = "Display-only gain is not written."
-  ShownTip* = "Tick the file the Seismic window shows, and no other."
 
 func summaryLine*(written, failed, skipped: int; correlatedWith = ""): string =
   ## One sentence for the totals under the results. A correlated run adds

@@ -18,10 +18,10 @@ from explainmenu import TipWidth
 from parseSEG import skSegd
 import processSEG/continuous/slice
 import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
-  outputbinary, outputtext, panels, recordingkind, state, treatas, windowbook]
+  outputbinary, outputdocs, outputtext, panels, recordingkind, state, treatas, windowbook]
 import ../../view/[cutfolderwords, cutwords, recordingwords, theme]
 from ../../view/shotlogwords import ShotTableName
-import chosensweep, marks, style
+import marks, style
 
 const NameRoom = SliceNameBytes + 1 ## the name's room and its ending NUL
 

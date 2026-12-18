@@ -70,7 +70,8 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, foldjobs, headersdocs, mapdocs, mapkinds, optiondocs, outputdocs,
+import viewSEG/core/[agentlevel, command, filesdocs, foldjobs, headersdocs, mapdocs, mapkinds,
+  optiondocs, outputdocs,
   outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
   spectrumdocs, state,
@@ -119,12 +120,17 @@ proc main*() =
       doAssert row.label == option.outputLabel and row.explain.len > 0, $row
       if row.change.len > 0:
         doAssert row.change.offeredKind and row.refused.len == 0, $row
+    doAssert rows.rowOf("output.selection.shown").explain ==
+      "Tick the file the Seismic window shows, and no other.", "Only the shown file says another tip"
+    doAssert rows.rowOf("output.revision").refused.startsWith(writeRefused(ckSettings)),
+      "the Revision refusal is not the settings refusal"
     doAssert rows.rowOf("output.filter").label == "Filter by file name"
-    doAssert rows.rowOf("output.revision").refused.contains("user's setting")
+    doAssert rows.rowOf("output.revision").refused.contains("output.segyRevision/segdRevision")
     doAssert rows.rowOf("output.names").value == "As the source file"
 
   block outputTextWindowOptions:
-    ## Seen to fail: giving the Save as new row the Save words made the label check fail.
+    ## Seen to fail: giving the Only the shown file row BinShownTip fails "says another tip".
+  ## Seen to fail: giving the Save as new row the Save words made the label check fail.
     var st = initAppState()
     defer: st.shutdown()
     let rows = st.textDocs

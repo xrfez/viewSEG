@@ -2,9 +2,8 @@
 ## `outputOptions` state read. The read describes choices held by the application.
 
 import std/[options, os, strutils]
-import command, optiondocs, outputbinary, outputjobs, outputnames, outputrevision, outputtext,
-    references,
-  state, windowbook
+import agentlevel, command, optiondocs, outputbinary, outputjobs, outputnames, outputrevision,
+  outputtext, references, state, windowbook
 from panels import SortKey, keyName
 
 type
@@ -64,7 +63,8 @@ type
     ooExportLog = "results.export"
     ooOpen = "results.open"
 
-  ChosenSweep* = object       ## The held reference for writing correlated data, or why it cannot be used.
+  ChosenSweep* = object
+    ## The held reference for writing correlated data, or why it cannot be used.
     name*: string             ## The reference's name.
     path*: string             ## The stored sweep's path, when there is one.
     why*: string              ## The reason no reference can be used, or an empty string.
@@ -131,7 +131,7 @@ const
     ooNone: OptionDoc(label: "None",
       explain: "Untick every listed file, including files hidden by the filter."),
     ooShown: OptionDoc(label: "Only the shown file",
-      explain: BinShownTip),
+      explain: "Tick the file the Seismic window shows, and no other."),
     ooFilter: OptionDoc(label: "Filter by file name",
       explain: "Show only the files whose names hold this text. A folder stays when a " &
     "file under it matches. All and None still cover every listed file."),
@@ -255,6 +255,10 @@ func outputLabel*(option: OutputOption): string {.inline.} =
 func separatorLabel*(sep: NameSeparator): string {.inline.} =
   ## The pattern editor's label for the separator character.
   SeparatorOptions[sep].outputLabel
+
+func separatorTip*(sep: NameSeparator): string {.inline.} =
+  ## The pattern editor's help for the separator character.
+  Words[SeparatorOptions[sep]].explain
 
 func outputTip*(option: OutputOption): string {.inline.} =
   ## The control's ordinary help. A disabled control may show its reason instead.
@@ -380,8 +384,8 @@ func outputDocs*(st: AppState): seq[OptionDoc] =
                   else: st.settings.output.segdRevision
       row.value = saved.revisionLabel
       row.explain = revisionTip(format)
-      row.refused = "The saved revision is the user's setting. The window offers revisions " &
-        "for its own file selection."
+      row.refused = writeRefused(ckSettings) &
+        " The field is output.segyRevision/segdRevision."
     of ooText, ooTextEdit:
       row.whyNot = st.textWhy
       if option == ooText:
