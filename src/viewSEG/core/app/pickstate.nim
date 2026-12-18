@@ -14,7 +14,8 @@
 ##   their answers are dropped.
 
 import std/[math, options, os, strutils]
-import ../[breakmodel, command, firstbreaks, log, panels, session, viewport]
+from parseSEG import index
+import ../[breakmodel, command, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
 
 type
@@ -40,7 +41,6 @@ type
     overlay: bool ## the panel's first-break overlay is on
     made: bool ## the record's first breaks are made, being made or failed
     breaks: FirstBreaks ## the panel's picks as its overlay shows them
-    layout: PanelLayout ## what the panel's traces span
 
   HandedMark = object
     ## A write handed to the records database and not answered.
@@ -56,12 +56,11 @@ const BasisVersion = 1'u64 ## changes when the basis is made from other inputs
 
 func markTarget*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
     panel: PanelId; panelFound: bool; file: Session; standing: FileStanding;
-    content: ContentId; overlay, made: bool; breaks: sink FirstBreaks;
-    layout: PanelLayout): MarkTarget =
+    content: ContentId; overlay, made: bool; breaks: sink FirstBreaks): MarkTarget =
   ## What a verdict is about: the records database and the record panel `panel` shows.
   MarkTarget(project: project, store: store, storeState: storeState, storeWhy: storeWhy,
     panel: panel, panelFound: panelFound, file: file, standing: standing, content: content,
-    overlay: overlay, made: made, breaks: breaks, layout: layout)
+    overlay: overlay, made: made, breaks: breaks)
 
 func mix(h: var uint64; x: uint64) =
   ## FNV-1a over the eight bytes of `x`, the low byte first: the same in every build.
@@ -122,9 +121,10 @@ func breaksWords(t: MarkTarget): string =
   else: ""
 
 func spanOf(t: MarkTarget; trace: int): Slice[float64] =
-  ## The times of trace `trace`'s samples in file time, as long as the record's longest.
-  let start = t.layout.t0Ms - t.breaks.shiftOf(trace)
-  start .. start + float64(max(t.layout.samples - 1, 0)) * t.layout.dtMs
+  # The background read indexed each trace, including traces the picker skipped.
+  let key = t.file.file.index.keys[trace]
+  let samples = int(t.file.file.index.entries[trace].numSamples)
+  result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
 
 func pickWords(t: MarkTarget; cmd: Command; trace: int): string =
   ## Why the verdict's own fields are refused for file trace `trace`; "" when they are not.
@@ -184,7 +184,8 @@ proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
     madeAt: int64): string =
   ## Hands `cmd`'s verdict (`ckPickVerdict`) on its trace of the record `t` is about to the
   ## records database, made at `madeAt` (Unix nanoseconds). "" when it was handed; otherwise
-  ## why it is refused, and nothing is sent.
+  ## why it is refused, and nothing is sent. An override must fall between the first
+  ## and last samples of that trace in file time.
   result = t.refusal(cmd)
   if result.len > 0: return
   let trace = cmd.trace - t.file.base

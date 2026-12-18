@@ -1917,7 +1917,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   spelling. The content's other marks are still read.
   An agent keeps a mark with the `pick verdict` command (`core/app/pickstate`, at keep):
   one trace of the record a panel shows, of a file whose content the project's records
-  database holds. `state` finds the panel, its file and how that file stands and hands
+  database holds. Rechecking a file on reopen suspends verdicts even when the size
+  and modification time still match. An override must lie within that trace's sample
+  times, read from the in-memory index built when the file opened.
+  `state` finds the panel, its file and how that file stands and hands
   them over; pickstate refuses with the reason, or fills the program's own numbers from
   the panel's live picks (the pick judged, the model's time, the residual against the
   model, a basis hashed from what the picks were made with: what they were picked on,

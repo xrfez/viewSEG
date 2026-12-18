@@ -13,12 +13,15 @@
 ## twice"); `restart` keeping the writes failed `oldStoreDropped`. Without the take line in
 ## `core/flows/records` the write is never answered (the settle after the command); without
 ## `handed` in the tool's answer, a KeyError; without the `wait` line, `busy` named nothing.
+## A record-wide span, a default trace, or ignoring reidentification each let the tool
+## hand a verdict to the database that should have been refused.
 
-import std/[json, math, options, os, sequtils, strutils, times]
+import std/[assertions, json, math, options, os, sequtils, strutils, times]
 import parseSEG
+from processSEG/synth import addNoise, addRicker
+from viewSEG/core/flows/files import identify
 from std/importutils import privateAccess
-import viewSEG/core/[edits, firstbreaks, inbox, log, panels, project, projectnif, state,
-  viewport]
+import viewSEG/core/[edits, firstbreaks, inbox, log, panels, project, projectnif, state]
 import viewSEG/core/session {.all.}
 import viewSEG/core/app/pickstate
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
@@ -43,7 +46,7 @@ proc aim(storeState = ssReady; storeWhy = ""; project = true; panelFound = true;
     content = ContentId(1); store = StoreId(1); overlay = true; made = true;
     breaks = handMade()): MarkTarget =
   markTarget(project, store, storeState, storeWhy, Panel, panelFound, file, standing, content,
-    overlay, made, breaks, PanelLayout(traces: 4, samples: 100, dtMs: 2, t0Ms: 0))
+    overlay, made, breaks)
 
 proc ask(trace = Base; verdict = pvGood; reason = "a clear break, 2 ms early";
     pickMs = none(float64); origin = coAgent): Command =
@@ -55,7 +58,7 @@ proc refused(p: var PickState; th: StoreThread; t: MarkTarget; cmd: Command; wor
   doAssert words in why, "wanted \"" & words & "\", got \"" & why & "\""
   doAssert p.writesOut.len == 0, "a refused verdict was sent: " & why
 
-proc refusals(th: StoreThread) =
+proc refusals(th: StoreThread; shot: Session) =
   var p = PickState()
 
   p.refused(th, aim(), ask(origin = coWindow), "the windows do not give one")
@@ -88,8 +91,8 @@ proc refusals(th: StoreThread) =
     "has no pick of the program's")
   p.refused(th, aim(), ask(pickMs = some(Inf)), "not a finite time")
   p.refused(th, aim(), ask(pickMs = some(NaN)), "not a finite time")
-  p.refused(th, aim(), ask(pickMs = some(198.5)), "outside the samples of trace 1000 (0.0 to 198.0")
-  p.refused(th, aim(), ask(pickMs = some(-0.5)), "outside the samples")
+  p.refused(th, aim(file = shot), ask(pickMs = some(198.5)), "outside the samples of trace 1000 (0.0 to 198.0")
+  p.refused(th, aim(file = shot), ask(pickMs = some(-0.5)), "outside the samples")
 
 proc doneAnswers(th: StoreThread; box: Inbox; store: StoreId): seq[Answer] =
   ## The answers in the inbox once every request sent before is done.
@@ -121,7 +124,7 @@ proc basis() =
   doAssert basisOf(b) != basisOf(other), "the high cut is not in the basis"
   doAssert basisOf(b) == 15846028161209005218'u64, "the basis changed between builds: " & $basisOf(b)
 
-proc kept(dir: string) =
+proc kept(dir: string; shot: Session) =
   let box = initInbox()
   let th = newStoreThread(box.poster())
   defer: th.stop()
@@ -149,7 +152,7 @@ proc kept(dir: string) =
   block overrideReplaces:
     let cmd = ask(trace = Base + 3, verdict = pvCannotJudge, pickMs = some(41.5),
       reason = "weak; within 5 ms of the neighbours")
-    doAssert p.verdict(th, cmd, aim(store = store, content = content), 78) == ""
+    doAssert p.verdict(th, cmd, aim(file = shot, store = store, content = content), 78) == ""
     doAssert p.take(th.doneAnswers(box, store), log) == 1 and log.len == 0
     let marks = th.ask(picksReadRequest(store, content), WaitMs).picks
     doAssert marks.len == 2 and marks[1].trace == 3 and marks[1].pickMs == some(41.5) and
@@ -189,6 +192,25 @@ proc projectDb(config, job: string): string =
   doAssert isProjectId(doc.id), $doc.id & " " & $problems
   localDir(config, projectKey(doc.id, canonicalFolder(job))) / WorkingName
 
+proc unevenShot(fx: Fixtures): string =
+  # Trace 6 runs from 50 to 249 ms. The others run from 0 to 1998 ms.
+  result = fx.dir / "shot.sgy"
+  var writer = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1))
+  for i in 0..<Traces:
+    var k = initTraceKeys()
+    k.record = 1
+    k.channel = float64(i + 1)
+    k.status = tsLive
+    k.offset = offsetOf(i)
+    k.intervalUs = if i == 6: 1000 else: 2000
+    k.t0Ms = if i == 6: 50 else: 0
+    var buf = newSeq[float32](if i == 6: 200 else: 1000)
+    buf.addRicker(k.intervalUs / 1000, arrivalMs(k.offset) + 25, 30, 1.0, t0Ms = k.t0Ms)
+    buf.addNoise(0.03, int64(i + 1))
+    writer.writeTrace(k, buf)
+  let problems = writer.close()
+  doAssert problems.len == 0, $problems
+
 proc throughTheTool() =
   withFixtures fx:
     let config = fx.dir / "config"
@@ -208,8 +230,7 @@ proc throughTheTool() =
     let job = fx.dir / "project"
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject), "the project was not made"
-    let path = fx.customShot("shot.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
-      arrivalMs(offsetOf(i)))
+    let path = fx.unevenShot()
     setLastModificationTime(path, initTime(getTime().toUnix - 3600, 0))
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
@@ -233,6 +254,23 @@ proc throughTheTool() =
     answer = command(verdictJson(base + 5))
     doAssert answer["isError"].getBool and "needs keep" in $answer, $answer
     st.useLiveAgentLevel(alKeep)
+    proc expectRefusal(request: JsonNode; words: string) =
+      let reply = command($request)
+      doAssert reply["isError"].getBool and words in $reply, words & " expected, got " & $reply
+      doAssert st.pickWritesOut.len == 0, "a refused verdict was handed"
+
+    block shortTrace:
+      for ms in [900.0, 49.9, 249.1]:
+        expectRefusal(%*{"kind": "pick verdict", "panel": 1, "trace": base + 6,
+          "pickMs": ms, "reason": "within 5 ms of neighbours"}, "50.0 to 249.0")
+    block missingTrace:
+      expectRefusal(%*{"kind": "pick verdict", "panel": 1, "verdict": "cannot judge",
+        "reason": "noise"}, "trace is required")
+    block verifying:
+      st.identify(st.sessions[0])
+      doAssert st.editsChecking(path) and st.recordState(path) == rsConfirmed
+      expectRefusal(parseJson(verdictJson(base + 5)), "still being identified")
+      doAssert st.settle(not st.editsChecking(path))
     let before = st.log.len
     st.apply Command(kind: ckPickVerdict, origin: coWindow, panel: MainPanel, trace: base + 5,
       verdict: pvGood, reason: "a clear break")
@@ -250,6 +288,11 @@ proc throughTheTool() =
       let q = db.prepare("SELECT trace, verdict, algorithm_ms FROM pick_mark")
       while q.step(): rows.add (q.columnInt(0), q.columnText(1), q.columnFloat(2)))
     doAssert rows == @[(5'i64, "good", b.pickOf(5))], $rows
+    for ms in [50.0, 249.0]:
+      let edge = command($(%*{"kind": "pick verdict", "panel": 1, "trace": base + 6,
+        "pickMs": ms, "reason": "within 5 ms of neighbours"}))
+      doAssert not edge["isError"].getBool, $edge
+      doAssert st.settle(st.pickWritesOut.len == 0)
 
 proc main*() =
   basis()
@@ -257,8 +300,11 @@ proc main*() =
     let box = initInbox()
     let th = newStoreThread(box.poster())
     defer: th.stop()
-    th.refusals()
-    kept(fx.dir)
+    let path = fx.tracesSegy("shot.sgy", newSeqWith(4, newSeq[float32](100)), dtMs = 2)
+    let shot = Session(path: path, base: Base, file: openSeismic(path, keys = true))
+    defer: discard shot.close()
+    th.refusals(shot)
+    kept(fx.dir, shot)
   throughTheTool()
 
 when isMainModule:

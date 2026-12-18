@@ -95,6 +95,8 @@ as CSV or NIF.
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
 each picked break against a refraction model. It uses processSEG's rule to flag traces off
 the model or off their neighbours, on shot records and receiver gathers.
+With [agent control](docs/agent-control.md), you can keep a verdict or override for a
+specific trace in the project's records database once the file is identified.
 
 **Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
 or SEG-D with your edits and trace rules applied, and

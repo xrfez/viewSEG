@@ -4671,6 +4671,7 @@ proc pickVerdict(state: var AppState; cmd: Command) =
   let r = if i < 0: -1 else: state.rememberedAt(state.sessions[i].path)
   let standing =
     if r < 0: fsSession
+    elif state.remembered[r].verifying: fsIdentifying
     else:
       case state.remembered[r].state
       of rsConfirmed: fsConfirmed
@@ -4681,8 +4682,7 @@ proc pickVerdict(state: var AppState; cmd: Command) =
     state.recordsWhy, cmd.panel, k >= 0, (if i < 0: nil else: state.sessions[i]), standing,
     (if r < 0: NoContent else: state.remembered[r].content), i >= 0 and
     state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,
-    (if i < 0: FirstBreaks() else: state.shownBreaks(k)),
-    (if i < 0: PanelLayout() else: state.panels[k].layout))
+    (if i < 0: FirstBreaks() else: state.shownBreaks(k)))
   let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
   if why.len > 0: state.ignore(cmd, why)
 

@@ -423,6 +423,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   var kind: CommandKind
   why = kindOf(n, kind)
   if why.len > 0: return refused([why])
+  if kind == ckPickVerdict and not n.hasKey("trace"):
+    return refused(["trace is required for pick verdict"])
   if kind == ckReportOptions and not n.hasKey("reportWindow"):
     return refused(["reportWindow is required for report options"])
   if kind == ckFollowLatest and not n.hasKey("followLatest"):
