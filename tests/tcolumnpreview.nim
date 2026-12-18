@@ -20,7 +20,7 @@ when defined(posix):
       tv_sec: int64
       tv_nsec: int64
   proc utimensat(dirfd: cint; path: cstring; times: ptr Timespec; flags: cint): cint {.
-    importc, header: "<fcntl.h>".}
+    importc, header: "<sys/stat.h>".}
   const AT_FDCWD = cint(-100)
 
 proc restoreMtime(path: string; t: Time) =
