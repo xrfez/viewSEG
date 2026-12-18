@@ -1,5 +1,8 @@
 ## Agent control without a window and without a socket:
 ##
+## Seen to fail: with the Columns part omitted from the `state` tool description,
+## "State does not describe the Columns options".
+##
 ## - the protocol's framing and parsing, bounded: lines cut and limited,
 ##   JSON nested too deep refused before it is parsed (a comment, which
 ##   could hide brackets from the count, refused too), garbage, batches,

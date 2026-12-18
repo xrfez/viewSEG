@@ -1385,10 +1385,11 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
-  ## Vibrator analysis, Vibrator QC, Shot log and its Columns give their controls when the corresponding part
-  ## is named: `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions`,
-  ## `spectrogramOptions`, `envelopeOptions`, `phaseOptions`, `correlationOptions`, `fkOptions`,
-  ## `vibratorOptions`, `vibratorQcOptions`, `shotLogOptions` or `shotColumnsOptions`.
+  ## Vibrator analysis, Vibrator QC, Shot log and its Columns give their controls when the
+  ## corresponding part is named: `reopenOptions`, `seismicOptions`, `mapOptions`,
+  ## `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
+  ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
+  ## `shotLogOptions` or `shotColumnsOptions`.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

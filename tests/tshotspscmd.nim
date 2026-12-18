@@ -9,6 +9,8 @@
 ##
 ## Seen to fail: with the failure sentence left without its final stop, the name-in-use
 ## outcome was "... already exists" without the stop.
+## Seen to fail: with a stop appended unconditionally, "The SPS export failed: The
+## destination cannot be written.." doubled the stop of the write failure.
 ## Seen to fail: with the failure text numbering rows from 0, "row 0" is in it.
 ## Seen to fail: with the command doing nothing, "the export wrote no file". With
 ## the edit refused in silence, "the edit of the run's table was not refused".
@@ -169,6 +171,17 @@ proc main*() =
       setIoHook(nil)
       doAssert dirExists(folder) and readFile(folder / "inside") == "kept",
         "an existing folder was replaced"
+      block punctuated_failure:
+        setFsHook(proc (op: FsOp; path: string) =
+          if op == foWrite and path.extractFilename == "punctuated.sps":
+            raise newException(OSError, "The destination cannot be written."))
+        defer: setFsHook(nil)
+        let rejected = dir / "punctuated.sps"
+        st.apply Command(kind: ckExportShotSps, spsOptions: opts, spsDest: rejected)
+        doAssert st.settle(not st.spsRunning and st.spsOutcome.len > 0)
+        doAssert st.spsOutcome == "The SPS export failed: The destination cannot be written.",
+          st.spsOutcome
+        doAssert not fileExists(rejected) and st.spsWritten.len == 0 and st.said(st.spsOutcome)
       for kind, path in walkDir(dir):
         doAssert not path.endsWith(".tmp"), "a temporary file was left: " & path
       discard st.shutdown()

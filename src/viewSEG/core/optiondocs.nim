@@ -481,25 +481,30 @@ const
     coGuess: columnsWord(coGuess, "Guess again",
       "Fill the map from the header names and the first rows")]
   NoColumnsImport = "No shot log is being imported."
-  ColumnsUserDialog = "The user's choice in the Columns window: Apply and Cancel answer the " &
-    "dialog there. An agent's import has no dialog."
-  ColumnsPresetsRefused = "A shortcut for Time pattern: set dateTimePattern."
+  ColumnsCommand = "command \"" & $ckImportShotLog & "\": "
+  ColumnsDraft = " Unapplied edits are the user's in the Columns window."
+  ColumnsPresetsRefused = "Presets fills the user's Time pattern in the window. Set " &
+    "dateTimePattern to supply a pattern with the command."
+  ColumnsGuessRefused = "Guess again fills the user's unapplied map in the Columns window."
 
 func columnsChange(field: string): string =
-  ## The command that gives a new import this field of its map.
-  "command \"" & $ckImportShotLog & "\": logPath, logMapped (true) and logMap (" & field & ")."
+  ColumnsCommand & "logPath, logMapped (true) and logMap (" & field & "). " &
+    "logMap replaces the map. Supply its roles, including GPSTB or Time (UTC). " &
+    "Requires keep. The value shown is from the staged map." & ColumnsDraft
 
 func columnsWords*(option: ColumnsOption): OptionDoc {.inline.} =
   ## The label and explanation the Columns window uses for this control.
   ColumnsTable[option]
 
 func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
-  ## Describes the Columns window of a shot-log import from the staged import `offer`: the map the import was staged with and why Apply is held. What the
-  ## user has typed in the window since lives only there and is not read. The same with the
-  ## window open, closed or never opened; with no import staged no row has a value.
+  ## Describes the staged map and its Apply validation, then the command to show Columns.
+  ## Unapplied edits belong to the user in the window. A missing offer leaves the controls
+  ## without values. Show Columns takes a file path and can start a new import.
   let map = offer.map
   var roles, names: seq[string]
+  var review = "logReview (matching the staged import)"
   if offer.open:
+    review = "logReview (" & $offer.review & ")"
     for c in 0 ..< offer.log.width:
       let role = if c < map.roles.len: map.roles[c] else: crText
       roles.add "Column " & $(c + 1) & ": " & label(role)
@@ -536,9 +541,18 @@ func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
       row.value = names.join("; ")
       row.change = columnsChange("names")
     of coPresets: row.refused = ColumnsPresetsRefused
-    of coApply, coCancel, coGuess: row.refused = ColumnsUserDialog
+    of coApply:
+      row.change = ColumnsCommand & "logAcceptMap (true), " & review &
+        " and logMap (the map to apply). Requires keep. Availability is for the staged map." &
+        ColumnsDraft
+    of coCancel:
+      row.change = ColumnsCommand & "logDropMap (true) and " & review & ". Requires keep."
+    of coGuess: row.refused = ColumnsGuessRefused
     row.available = row.whyNot.len == 0
     result.add row
+  result.add OptionDoc(id: "shot-columns.show", label: "Show Columns",
+    explain: "Stage a shot-log file and show its Columns window for review.", available: true,
+    change: ColumnsCommand & "logPath and logShowMap (true). Requires keep.")
 
 func shotColumnsDocs*(st: AppState): seq[OptionDoc] {.inline.} =
   ## `columnsDocs` of the import the application holds staged.

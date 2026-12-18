@@ -6,6 +6,7 @@
 ##
 ## Seen to fail: with Apply's reason left empty, "Apply's reason"; with the no-import reason
 ## left out, "a row of no import is held" (the Columns rows).
+## Without the Columns command descriptions, "Apply does not say how to accept the staged map".
 ##
 ## - the row builders on a hand-made result: every value is the program's own (`pickOf`,
 ##   `modelOf`, `differenceMs`, the rule's flags), a number the program lacks is `null`, never
@@ -711,6 +712,7 @@ proc shotColumnsRows() =
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
     const part = """{"parts":["shotColumnsOptions"]}"""
+    st.agentLevel = alKeep
     proc rows(): JsonNode =
       let reply = st.stateReport(Frontend(), part)
       doAssert not reply.isError, "the Columns options must be readable without a frontend"
@@ -719,10 +721,14 @@ proc shotColumnsRows() =
       for row in all:
         if row["id"].getStr == columnsWords(option).id: return row
       doAssert false, "no Columns row " & $option
+    proc importLog(arguments: JsonNode) =
+      arguments["kind"] = %"import shot log"
+      var applied = false
+      let answer = st.runCommand(Frontend(), $arguments, applied)
+      doAssert applied and not answer.isError, answer
     doAssert not st.stateReport(Frontend(), "{}").body.hasKey("shotColumnsOptions"),
       "the Columns options leaked into the overview"
     var none = rows()
-    doAssert none.len == ord(high(ColumnsOption)) + 1
     for option in ColumnsOption:
       let row = none.rowOf(option)
       doAssert row["label"].getStr == columnsWords(option).label and
@@ -732,8 +738,8 @@ proc shotColumnsRows() =
       doAssert row{"value"}.getStr == "", "a value with no import for " & $option
       doAssert (row{"change"}.getStr.len > 0) != (row{"refused"}.getStr.len > 0), $option
     let held = fx.dir / "held.csv"
-    writeFile(held, "ticks,note\n1300000001000000,a\n")
-    st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
+    writeFile(held, "ticks;note\n1300000001000000;a\n")
+    importLog(%*{"logPath": held, "logShowMap": true})
     doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
       "the map was not held"
     let staged = rows()
@@ -749,10 +755,32 @@ proc shotColumnsRows() =
         coName, coApply]:
       doAssert staged.rowOf(option)["available"].getBool == (option != coApply or
         mapFault(map).len == 0), $option
+    let review = st.shotImportMapping.review
+    let reviewArg = "logReview (" & $review & ")"
+    let applyChange = staged.rowOf(coApply){"change"}.getStr
+    doAssert "logAcceptMap (true)" in applyChange and reviewArg in applyChange and
+      "logMap" in applyChange, "Apply does not say how to accept the staged map"
+    let cancelChange = staged.rowOf(coCancel){"change"}.getStr
+    doAssert "logDropMap (true)" in cancelChange and reviewArg in cancelChange,
+      "Cancel does not say how to discard the staged map"
+    for option in [coApply, coCancel]:
+      doAssert staged.rowOf(option){"refused"}.getStr == "", $option
+    doAssert none.len == ord(high(ColumnsOption)) + 2
+    let show = none[none.len - 1]
+    let showChange = show{"change"}.getStr
+    doAssert show["id"].getStr == "shot-columns.show" and show["available"].getBool and
+      "logShowMap (true)" in showChange and "logPath" in showChange,
+      "No command to show Columns"
     for option in [coDelimiter, coSkip, coHeader, coClock, coPattern, coSentinels, coRole,
-        coName]:
-      doAssert "logMap" in staged.rowOf(option)["change"].getStr, $option
-    for option in [coPresets, coApply, coCancel, coGuess]:
+        coName, coApply]:
+      let change = staged.rowOf(option)["change"].getStr
+      doAssert "logMap" in change and "Unapplied edits are the user's" in change,
+        "The staged value needs a scope for " & $option
+    let delimiterChange = staged.rowOf(coDelimiter)["change"].getStr
+    doAssert "replaces the map" in delimiterChange and "roles" in delimiterChange and
+      "GPSTB" in delimiterChange and "Time (UTC)" in delimiterChange,
+      "Delimiter does not say which map to supply"
+    for option in [coPresets, coGuess]:
       doAssert staged.rowOf(option){"refused"}.getStr.len > 0 and
         staged.rowOf(option){"change"}.getStr == "", $option
     # a map with GPSTB on two columns cannot be applied: Apply says why, as the window does
@@ -763,12 +791,27 @@ proc shotColumnsRows() =
     let held2 = offer.columnsDocs[ord(coApply)]
     doAssert not held2.available and held2.whyNot == fault, "Apply's reason: " & held2.whyNot
     doAssert offer.columnsDocs[ord(coDelimiter)].available
-    st.apply Command(kind: ckImportShotLog, logDropMap: true,
-      logReview: st.shotImportMapping.review)
+    importLog(%*{"logDropMap": true, "logReview": review})
     doAssert st.settle(not st.shotImportMapping.open), "the dialog was not answered"
     none = rows()
     doAssert not none.rowOf(coApply)["available"].getBool and
       none.rowOf(coDelimiter){"value"}.getStr == "", "a dropped import kept its value"
+    doAssert not st.shotTableListed, "Cancel installed the staged log"
+
+    let supplied = %*{"delimiter": "semicolon", "hasHeader": true,
+      "roles": ["Time (UTC)", "User defined"], "names": ["", "Crew"],
+      "dateTimePattern": "epoch microseconds"}
+    importLog(%*{"logPath": held, "logMapped": true, "logMap": supplied, "logShowMap": true})
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "the mapped import was not held"
+    importLog(%*{"logAcceptMap": true, "logReview": st.shotImportMapping.review,
+      "logMap": supplied})
+    doAssert st.settle(st.shotTableListed and not st.shotImportMapping.open and
+      st.jobs.active.len == 0), "Apply did not install the mapped import"
+    let table = st.shotTableView
+    doAssert table.view.rows.len == 1 and
+      table.view.rows[0].timeUtcUs == some(1_300_000_001_000_000'i64),
+      "the full semicolon map did not read the expected time"
 
 proc flaggedShotRow() =
   ## A row the Shot log window flags carries that status text; a clean row is empty.

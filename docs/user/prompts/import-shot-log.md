@@ -12,8 +12,8 @@ import never changes the user's log file. Clear the table only when the user ask
    {"name":"state","arguments":{"parts":["project","shotLog","agent"],"rows":5}}
    ```
 
-2. Import the file from its absolute path in `logPath`. The agent's import has no dialog: it
-   takes the column map given, else the last one when it fits, else a guess, and is refused
+2. Import the file from its absolute path in `logPath`. With `logShowMap` omitted, it takes
+   the column map given, the last one when it fits, or a guess in that order. It is refused
    at once when that map has no GPSTB and no Time (UTC). Put the answer to the question about
    shots in `logAnswer`: the table holds shots the file lacks, and `remove` deletes them with
    their results, `keep` leaves them. Ask the user which. Never pick `remove` yourself, and

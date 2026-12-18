@@ -342,14 +342,19 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   minimized.
 - `shotColumnsOptions` gives the Columns window of a shot-log import in draw order: Delimiter,
   lines to skip, header row, Clock, Time pattern, Presets, Missing values, each column's Meaning
-  and Name, Apply, Cancel and Guess again. Request it with `{"parts":["shotColumnsOptions"]}`.
-  The values are the map the import was staged with, which the application holds; what the
-  user has typed in the window since lives only there and is not read, and Apply, Cancel and
-  Guess again are the user's. Each setting's `change` names the `import shot log` command
-  that gives a new import that field of its map; Presets only fills Time pattern. Apply's
-  `whyNot` is the reason the window gives when the map cannot be applied. With no import
-  staged every row says "No shot log is being imported." and has no value. The same read works
-  with the window open, closed or never opened.
+  and Name, Apply, Cancel and Guess again, followed by Show Columns. Request it with
+  `{"parts":["shotColumnsOptions"]}`. Values come from the staged map the application holds.
+  Unapplied edits are the user's in the Columns window. They can affect the window's Apply
+  button while the read still describes the staged map. Apply's `whyNot` gives the validation
+  reason for that staged map. Each setting's `change` uses `import shot log` with `logPath`,
+  `logMapped: true` and a replacement `logMap`. Supply the roles, including a GPSTB or Time
+  (UTC) column, even when changing only the delimiter. Presets fills the user's Time pattern
+  and Guess again fills the user's draft map.
+  At `keep`, set `logAcceptMap: true` with the staged `logReview` and the `logMap` to apply,
+  or set `logDropMap: true` with that `logReview` to cancel. Show Columns takes `logShowMap: true`
+  and `logPath` to stage a file for review. With no import staged, the window's controls have
+  no value and say "No shot log is being imported." Show Columns can start a new import.
+  The same read works with the window open, closed or never opened.
 - `shotLog`: The Shot log window's saved option (`shotLog`: `followPlot`, and `options` with what it does and the command that sets it) and the shot table as the window holds it (`table`). `table.columns` lists every column but an ignored one, in catalogue order (the window may hide or move some), each with its `col` (what `edit shot log cell` takes as `logCol`) and `name`. `table.rows` is a page of the shots in time order, paged like the other tables (`rows`, `offset`, `total`, `next`; rows only when `shotLog` is named in `parts`). Each row has `row` (the number `select shot log rows` and `edit shot log cell` take), `time` (as the window's Time (UTC) column), `timeUs`, `cells` (one text per column in the order of `columns`) and `problems` (the Shot log window's status tooltip for that row: the texts it flags, joined with "; ", empty when the row has no warning). `table.revision` changes when the table does. With no shot table read, `rows` is empty and `notes` says so. Nothing is read from disk to answer.
 - `componentColours`: The component colours (`componentColours`: `hydrophone`, `vertical`, `inline` and `crossline`, each `#rrggbb`, and `options` with what each does and the command that sets it).
 - `headers`: The Headers window (`headers`: the tab shown, its toggles, the saved `columns`, `tableFields` and `tableScope`, `options`, each saved option with what it does and the command that sets it, what it has on screen, the traces its Trace tab is about with what its reader read of each (and the groups of its keys a geometry join gave), and the facts its Summary gives of the file the plot shows: the summary, the coordinate units and reference, the file headers, the join). The vendor fields each trace read for the Headers window has (`headers`'s `trace.read` entries: `vendor`, the blocks the maps decode of its header extensions, each with its `map`, `block` and `fields`).
@@ -1249,9 +1254,9 @@ Turn agent control on for agents you would let do what you can do in the windows
   `logAnswer`, when the file lacks shots the table holds, the import waits for your Remove,
   Keep or Cancel in the program; Messages says how many shots it asks about and, once
   answered, the same counts (`wait` does not wait for the answer).
-  The column map of a menu import is yours as well. The agent's `import shot log` has no
-  dialog and does not wait for one: it uses the map given, else the last map when it fits,
-  else a guess, and is refused at once when that map has no GPSTB and no Time (UTC).
+  With `logShowMap` omitted, `import shot log` proceeds using the map given, the last map
+  when it fits, or a guess in that order. A map without GPSTB or Time (UTC) is refused.
+  `shotColumnsOptions` describes how to show Columns and apply or cancel a staged map.
   An `edit shot log cell` of a GPSTB or Time (UTC) column is ignored, as in the grid: the
   time is the shot's key, corrected in the log file and imported again.
    The shot log lives in the project's database only. Clear shot log empties the

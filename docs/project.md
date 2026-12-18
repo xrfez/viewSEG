@@ -344,8 +344,9 @@ same file added again counts; their plans stay.
 Project > Import shot log stages the file and shows its column map before any plan or write
 (`core/app/shotimport.nim`). Apply accepts the map and the plan is asked; Cancel discards
 the staged file and writes nothing. A remembered map that matches the file and already has
-GPSTB or Time (UTC) skips the dialog. The agent's `import shot log` has no dialog: the map
-given, else the project's last map when it fits, else a guess. A map with neither GPSTB nor
+GPSTB or Time (UTC) skips the dialog. The agent's `import shot log` normally proceeds with the
+map given, the project's last map when it fits, or a guess in that order. It can also stage the
+file for review with `logShowMap`. A map with neither GPSTB nor
 Time (UTC) is refused with one sentence and nothing is written, for the agent at once and
 for the menu only after the map is accepted. Its plan is then asked on a
 job. When the table holds times the file lacks, the window asks "N shots of the shot table

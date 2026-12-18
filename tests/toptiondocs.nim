@@ -90,7 +90,7 @@ proc main*() =
     var st = initAppState()
     defer: st.shutdown()
     let docs = st.shotColumnsDocs
-    doAssert docs.len == ord(high(ColumnsOption)) + 1
+    doAssert docs.len == ord(high(ColumnsOption)) + 2
     for option in ColumnsOption:
       let drawn = columnsWords(option)
       let row = docs[ord(option)]
