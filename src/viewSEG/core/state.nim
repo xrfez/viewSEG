@@ -5684,7 +5684,7 @@ proc importDatabase(state: var AppState; cmd: Command) =
   elif not state.inProject:
     state.ignore(cmd, "no project is open")
   elif not isProjectId(state.project.doc.id):
-    state.ignore(cmd, "the project has no id")
+    state.ignore(cmd, "the project's id cannot be read")
   elif state.backupRunning:
     state.ignore(cmd, "a backup is already running")
   elif state.importRunning:

@@ -33,6 +33,9 @@
 ## With an unreadable id treated as missing, "a malformed id was changed".
 ## With the checked save bypassed, "an oversized id save opened the project".
 ## With an id assigned at every open, "the id changed at a reopen".
+## With Import database refusing with "the project has no id", "Import database did not refuse
+## with the unreadable-id words"; with the notice not said (NoIdKept off), "a malformed id was not
+## said at open".
 ## With the old id refusal, "Import again did not report that there was no missing survey".
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
@@ -43,6 +46,7 @@ from viewSEG/core/records/jobqueries import SurveyPreplot
 import std/[assertions, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/dbfind import asking
+from viewSEG/core/app/listsync import NoIdKept
 from viewSEG/core/nif import MaxNifBytes
 import viewSEG/core/[project, projectnif]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
@@ -332,6 +336,10 @@ proc main*() =
         st.openProject(dir)
         doAssert readFile(doc) == text, "a malformed id was changed"
         doAssert st.project.doc.id.len == 0, "a malformed id was replaced in memory"
+        doAssert st.log.anyIt(NoIdKept in it.text), "a malformed id was not said at open"
+        st.apply Command(kind: ckImportDatabase, confirmed: true)
+        doAssert st.log.anyIt("the project's id cannot be read" in it.text),
+          "Import database did not refuse with the unreadable-id words"
         st.apply Command(kind: ckImportAgain)
         doAssert st.log.anyIt("the project has no missing survey to import" in it.text),
           "Import again did not report that there was no missing survey"

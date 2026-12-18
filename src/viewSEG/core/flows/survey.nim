@@ -655,7 +655,7 @@ proc submitSurveyFill*(state: var AppState; geo: ref SurveyGeometry;
 
 proc submitSurveyClear*(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
-  ## project database is not the one open, or when the project has no id.
+  ## project database is not the one open, or when the project's id cannot be read.
   if not state.inProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
