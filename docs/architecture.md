@@ -1090,9 +1090,10 @@ takes the file out of every view at once, cancels the jobs that use it, and queu
 close job that needs the file exclusively; when that job ends (after every job that read
 the file, and every hold on it), the UI thread hands the file to the closer's thread
 (`core/closer`, Network drives below), which posts `mkClosed` once it has let the file go:
-only then does Messages say "Closed" and the file stop counting as closing. A second open of a
-path that is still closing is refused: "Closed" is the sign the file is free to replace, and it
-is said only when no session still maps the path, including when quit lets the file go. The
+only then does Messages say "Closed" and the file stop counting as closing. "Closed" is the
+sign the file is free to replace, so it is said only when no session maps the path and no open
+of it is in flight, including when quit lets the file go; nothing is refused meanwhile: a file
+opened again before its release stops counting as closing, and that close says nothing. The
 close job cannot be cancelled or removed: until it has run, a job may still be reading the file.
 Paths are made absolute and normalized when a file is opened, so every job names a file the same
 way and one file is never opened twice.

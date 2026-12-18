@@ -1680,18 +1680,21 @@ proc noteScales(state: var AppState) =
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
 
 func mapsPath(state: AppState; path: string): bool =
-  ## Whether a session still maps `path`, so "Closed" would be said too soon.
+  ## Whether a session still maps `path`, or an open of it is in flight, so the file
+  ## is not free and "Closed" would be said too soon.
   for s in state.sessions:
     if s.path == path: return true
+  for o in state.opening:
+    if o.path == path: return true
   if not state.prepared.session.isNil and state.prepared.session.path == path: return true
   for p in state.closing:
     if p.path == path and not p.session.isNil: return true
 
 proc takeClosed(state: var AppState; path: string) =
-  ## The closer thread let go of one mapping of `path`. "Closed" is said, and the
-  ## file stops counting as closing, only when no session still maps it.
-  if state.mapsPath(path): return
-  var said = false
+  ## The closer thread let go of one mapping of `path`: its released entries are
+  ## dropped, and "Closed" is said for an explicit close only when no session maps the
+  ## file and no open of it is in flight. Opened again, the file is not free: nothing is said.
+  var said = state.mapsPath(path) # (open again: not free, nothing to say)
   var i = 0
   while i < state.closing.len:
     if state.closing[i].released and state.closing[i].path == path:
@@ -3336,8 +3339,6 @@ proc applyCmdOpen(state: var AppState; cmd: Command) =
       state.log.add(sevInfo, name, name & " is already open.")
     elif state.opening.anyIt(it.path == path and not it.unwanted):
       state.log.add(sevInfo, name, name & " is already being opened.")
-    elif flowFiles.stillClosing(state, path):
-      discard
     else:
       let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
         reads: @[path]), openFileWork(path, state.inbox.poster,
@@ -3378,7 +3379,6 @@ proc applyCmdShowTrace(state: var AppState; cmd: Command) =
     if i >= 0:
       state.jump = ("", -1, -1)
       state.showTrace(k, i, cmd.traceIndex, cmd.recordIndex)
-    elif flowFiles.stillClosing(state, path): discard
     else: # opened first, then shown
       state.jump = (path, cmd.traceIndex, cmd.recordIndex)
       state.showPath(k, path, by = cmd.origin)
@@ -3393,7 +3393,6 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
     if r >= 0: state.checkAgain(r) # (a check that stopped goes on: the file shown again)
     if state.listedSurvey(path):
       if not state.refuseSurveyWork(): state.loadSurvey(path)
-    elif flowFiles.stillClosing(state, path): discard
     else:
       state.jump = ("", -1, -1) # another choice than a message's trace
       if cmd.panel == MainPanel: state.showFound = NoPanel # the user chose

@@ -20,17 +20,27 @@
 ## mkClosed is already posted and not drained. Seen to fail: the written log had no Closed line
 ## for quit.sgy (the closer still held it) and for posted.sgy (the release was already posted).
 ##
-## A second open of a path the closer still holds is refused in one sentence (a mapped file
-## cannot be replaced while it is open). Seen to fail: Show File and Open each laid out another
-## session ("a second open started", "Open started a second session"). If a second session is
-## already mapped, "Closed" waits until that session is closed too. Seen to fail: "Closed was
-## said while a session still maps the file".
+## A path the closer still holds opens again at once, nothing is refused; its released entry is
+## then dropped without a word (the file is not free), so no Closed is said for that close and
+## the file reads as closing no longer. Seen to fail: with the refusal that stood before, "the
+## reopen did not open" ("is still closing and is not free to replace" logged); with `takeClosed`
+## returning on a mapped path instead of dropping the entry, "the released entry was left"; with
+## no mapped check at all, "Closed was said for a file open again".
+## An open still in flight counts as a mapping: with `mapsPath` not reading `opening`, "Closed
+## was said while an open of the file was in flight". If a second session is already mapped,
+## "Closed" waits until that session is closed too. Seen to fail: "Closed was said while a
+## session still maps the file".
+##
+## At a quit whose disk thread does not end in time (the session log's own write is slow), the
+## release already posted is still in the session log, from the drain before the log is handed
+## over. Seen to fail, with that drain removed: "the session log has no Closed line when the
+## disk thread did not end".
 ##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
 import std/[importutils, os, strutils, times]
 import viewSEG/core/[appstate, filejobs, state, surveyjobs]
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 proc main*() =
 
@@ -156,10 +166,6 @@ proc main*() =
       for e in st.log:
         if e.text == line: inc result
 
-    proc refused(st: AppState; name: string): bool =
-      for e in st.log:
-        if e.text == name & " is still closing and is not free to replace.": return true
-
     proc closingFile(st: var AppState; path: string) =
       var s = st.settings
       s.files.prepareNext = false
@@ -171,36 +177,37 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
       doAssert st.isClosing(path) and mapped(path)
 
-    block showWhileClosing:
-      # Show File of a path the closer still holds must not start a second open.
+    proc reopenWhileHeld(kind: CommandKind) =
+      # Opened again (Show File, Open or Show Trace) while the closer holds the file: it opens,
+      # and the release that follows says no Closed and leaves no closing entry.
       withFixtures fx:
         let path = fx.dir / "again.sgy"
         copyFile(fx.surveySegy, path)
         var st = initAppState()
         st.closingFile(path)
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        case kind
+        of ckOpen: st.apply Command(kind: ckOpen, paths: @[path])
+        of ckShowTrace:
+          st.apply Command(kind: ckShowTrace, panel: MainPanel, path: path, traceIndex: 0,
+            recordIndex: -1)
+        else: st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
         doAssert st.settle(st.jobs.active.len == 0)
-        doAssert st.sessions.len == 0, "a second open started while the file was closing"
-        doAssert st.refused("again.sgy"), "the refusal was not said"
+        doAssert st.sessions.len == 1 and st.sessions[0].path == path,
+          "the reopen did not open (" & $kind & ")"
         doAssert st.isClosing(path) and mapped(path)
         st.holdCloser(false)
+        doAssert waitUntil(st.mailWaiting), "the closer did not post the release"
+        discard st.drainInbox()
+        doAssert st.closedCount("again.sgy") == 0, "Closed was said for a file open again"
+        doAssert not st.isClosing(path), "the released entry was left (" & $kind & ")"
+        doAssert st.sessions.len == 1 and mapped(path)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.closedCount("again.sgy") == 1 and not mapped(path) and
-          not st.isClosing(path)), "Closed was not said once the file was free"
+          not st.isClosing(path)), "Closed was not said for the second close"
         discard st.shutdown()
 
-    block openWhileClosing:
-      withFixtures fx:
-        let path = fx.dir / "opened.sgy"
-        copyFile(fx.surveySegy, path)
-        var st = initAppState()
-        st.closingFile(path)
-        st.apply Command(kind: ckOpen, paths: @[path])
-        doAssert st.settle(st.jobs.active.len == 0)
-        doAssert st.sessions.len == 0, "Open started a second session while the file was closing"
-        doAssert st.refused("opened.sgy"), "Open did not say the refusal"
-        st.holdCloser(false)
-        doAssert st.settle(st.closedCount("opened.sgy") == 1 and not mapped(path))
-        discard st.shutdown()
+    block reopenHeld:
+      for kind in [ckShowFile, ckOpen, ckShowTrace]: reopenWhileHeld(kind)
 
     block secondMap:
       # A second session already mapped (the open was not the public command) must keep
@@ -225,11 +232,62 @@ proc main*() =
         discard st.drainInbox()
         doAssert st.closedCount("second.sgy") == 0,
           "Closed was said while a session still maps the file"
-        doAssert st.isClosing(path) and st.sessions.len == 1 and mapped(path)
+        doAssert not st.isClosing(path) and st.sessions.len == 1 and mapped(path)
         st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.closedCount("second.sgy") == 1 and not mapped(path) and
           not st.isClosing(path)), "Closed was not said once no session mapped the file"
         discard st.shutdown()
+
+    install()
+
+    block reopenInFlight:
+      # The release comes while an open of the path is still in flight (held in the file
+      # system): no Closed, the entry dropped; the open then lays the file out.
+      withFixtures fx:
+        let path = fx.dir / "flight.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        st.closingFile(path)
+        fault(path, fkHang)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert waitUntil(hung() >= 1), "the open was not held"
+        st.holdCloser(false)
+        doAssert waitUntil(st.mailWaiting), "the closer did not post the release"
+        discard st.drainInbox()
+        doAssert st.closedCount("flight.sgy") == 0,
+          "Closed was said while an open of the file was in flight"
+        doAssert not st.isClosing(path), "the released entry was left"
+        fault(path, fkNone)
+        release(path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
+          "the open in flight was not laid out"
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.closedCount("flight.sgy") == 1 and not mapped(path))
+        discard st.shutdown()
+
+    block quitDiskSlow:
+      # The disk thread does not end within the quit's limit (the session log's own write is
+      # slow), so nothing is added to the log after it: a release already posted must be taken
+      # before the log is handed over. The slow write still ends, with what it was handed.
+      withFixtures fx:
+        let path = fx.dir / "held.sgy"
+        copyFile(fx.surveySegy, path)
+        let logs = fx.dir / "logs"
+        createDir(logs)
+        var st = initAppState()
+        st.closingFile(path)
+        # (the log is opened first at the quit, and that open is slow)
+        fault(logs, fkDelay, {foOpen}, delay = initDuration(milliseconds = 1500))
+        st.logTo(logs)
+        st.holdCloser(false)
+        doAssert waitUntil(not mapped(path) and st.mailWaiting),
+          "the closer did not post the release"
+        let ended = st.shutdown(diskLimit = initDuration(milliseconds = 300))
+        doAssert not ended, "the disk thread ended within the quit's limit"
+        doAssert waitUntil(closedIn(st.logFile), initDuration(seconds = 5)),
+          "the session log has no Closed line when the disk thread did not end"
+        fault(logs, fkNone)
+    setFsHook(nil)
 
 when isMainModule:
   main()

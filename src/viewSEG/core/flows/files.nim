@@ -746,15 +746,6 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   state.correlate = hold
   state.correlateNote = ""
 
-proc stillClosing*(state: var AppState; path: string): bool =
-  ## A close of `path` has not been let go. A mapped file cannot be replaced
-  ## while it is open, and "Closed" is the sign it is free, so a second open
-  ## is refused rather than started.
-  if not state.closing.anyIt(it.path == path): return false
-  let name = path.extractFilename
-  state.log.add(sevWarning, name, name & " is still closing and is not free to replace.")
-  true
-
 proc openHeld(state: var AppState; path: string) =
   ## Opens `path` again without showing it, then correlates it. The derived view stays
   ## until the new one is ready. An origin already open is correlated at once.
