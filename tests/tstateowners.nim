@@ -211,7 +211,7 @@ const
     ("shutdown", 103),
     ("followInspect", 184), ("selectShotRows", 64),
     ("endMemoryWork", 67), ("takeImported", 61),
-    ("onFinished", 186),
+    ("onFinished", 187),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
