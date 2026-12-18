@@ -11,9 +11,8 @@
 ## files; and gives a new plot what the user last chose, also in the next run.
 ## Leaving idleDraw on failed the check for a field still at its default.
 ##
-## Seen to fail: with `referenceId` left at "" in `everyFieldSet`, `everyField`
-## found "field referenceId is at its default"; with the `(fills ...)` writer
-## dropped, `everyField` found the fills at their default; with `loadSettings`
+## Seen to fail: with the `(fills ...)` writer dropped, `everyField` found
+## the fills at their default. With `loadSettings`
 ## reading a damaged file as
 ## defaults without moving it, `damaged` found no backup; with `persist`
 ## saving at once, `debounce` found the file before the delay; with `show`
@@ -46,6 +45,8 @@
 ## unwanted warnings and a rewrite. Writing the old keys left them in a settings export.
 ## Reading presets into settings kept an old preset on the next write.
 ## Treating the old key as unknown reported a problem.
+## Writing the old reference and roles kept them on the next save. Removing their
+## reader case caused a warning and a rewrite.
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
 
 import std/[assertions, math, monotimes, os, random, sequtils, strutils, times]
@@ -116,7 +117,7 @@ proc everyFieldSet(): Settings =
       fk: FkOptions(floorDb: -90, colourMap: cmGrey, raw: true)),
     componentColours: [Rgba(r: 1, g: 2, b: 3, a: 255), Rgba(r: 4, g: 5, b: 6, a: 255),
       Rgba(r: 7, g: 8, b: 9, a: 255), Rgba(r: 10, g: 11, b: 12, a: 255)],
-    referenceId: "r-pilot", vibRoles: @["4/21.19.18.20 0.3.1.2"], units: usImperial,
+    units: usImperial,
     forceScale: ForceScale(datCountsPerLbf: 8, vibAccMvPerCount: 12.5),
     agent: AgentSettings(level: alWrite))
   result.aux = AuxDefaults(
@@ -482,6 +483,7 @@ proc main*() =
       let exported = dir / "export.nif"
       const old = """
         (settings (version 1) (theme "site")
+          (referenceId "r-pilot") (vibRoles "4/21.19.18.20 0.3.1.2")
           (displayPresets (preset "LegacyLook" (mode density)))
           (plot (processing (band lowCut) (f1 2.0) (f2 6.0))
             (breakModel (source given) (v1 2400)) (breakSize large))
@@ -508,6 +510,13 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       doAssert st.livePresets.len == 0 and st.liveProcessing == Processing()
+      doAssert st.chosenReference == "" and st.vibRoleChoices.len == 0
+      st.flushFiles()
+      let saved = readFile(user)
+      doAssert "(referenceId" notin saved and "(vibRoles" notin saved,
+        "next save kept a reference or roles"
+      let afterSave = loadSettings(user, site)
+      doAssert afterSave.notes.len == 0 and afterSave.settings.theme == "user"
       var d = st.panel(MainPanel).layers[0].display
       doAssert d.breakModel == BreakModel(), "New inherited Given"
       d.breakModel = BreakModel(source: bmGiven, v1: 2100)
@@ -531,10 +540,15 @@ proc main*() =
       st.flushFiles()
       doAssert backups(dir).len == 1
       for path in [exported, backups(dir)[0], user]:
+        let reloaded = loadSettings(path, site)
+        doAssert reloaded.notes.len == 0 and not reloaded.rewrite, path
+        doAssert reloaded.settings.theme == (if path == user: "site" else: "imported")
         let text = readFile(path)
         let roots = parseNif(text, path).filterIt(it.isTree("settings"))
         doAssert roots.len == 1
         for section in roots[0].kids:
+          doAssert not (section.isTree("referenceId") or section.isTree("vibRoles")),
+            path & " kept a reference or roles"
           doAssert not section.isTree("displayPresets"), path & " kept display presets"
           if section.isTree("plot") or section.isTree("aux"):
             doAssert not section.kids.anyIt(it.isTree("breakModel") or it.isTree("processing")),
@@ -552,6 +566,9 @@ proc main*() =
       doAssert layer.processing == Processing() and layer.display.breakModel == BreakModel(),
         "missing project entries inherited plot choices"
       st.shutdown()
+      let restarted = loadSettings(user, site)
+      doAssert restarted.notes.len == 0 and not restarted.rewrite
+      doAssert restarted.settings.theme == "site" and readFile(site) == old
 
   block rememberedDisplay:
     var raw = Settings()

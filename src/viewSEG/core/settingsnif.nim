@@ -74,8 +74,8 @@
 ## ```
 ##
 ## Missing settings keep their defaults. The reader silently skips old display
-## presets, plot processing and both displays' break models. The project document
-## uses the codecs below for those choices. Other unknown settings and unusable
+## presets, plot processing, both displays' break models, the selected reference
+## and vibrator roles. The project document holds these choices. Unknown settings and unusable
 ## values are reported with their line numbers and leave the corresponding
 ## defaults in effect. A document that is not NIF at
 ## all raises `NifError` (`core/nif`) instead: the caller decides what then.
@@ -391,7 +391,8 @@ proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
   w.close()
 
 proc settingsDocument*(s: Settings): string =
-  ## Writes `s` without project presets, plot filters or first-break models.
+  ## Writes `s` without project presets, plot filters, first-break models,
+  ## the selected reference or vibrator roles.
   ## Files, Map and the remaining display choices are written
   ## even at their defaults, so they override site defaults on the next start.
   ## A Fixed amplitude of `0.0` means unset. The vibrator's `setupOpen` is written
@@ -431,11 +432,6 @@ proc settingsDocument*(s: Settings): string =
     w.close()
   w.value("lastProject", s.lastProject)
   w.value("reopenProject", s.reopenProject)
-  w.value("referenceId", s.referenceId)
-  if s.vibRoles.len > 0:
-    w.open("vibRoles")
-    for c in s.vibRoles: w.add c
-    w.close()
   w.open("plot")
   w.display(s.plot.display)
   w.value("seismic", s.plot.seismic)
@@ -1167,7 +1163,7 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Silently skips old display presets,
-  ## plot filters and the first-break models of both displays.
+  ## plot filters, both displays' first-break models, the selected reference and vibrator roles.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
   ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
   ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`
@@ -1201,8 +1197,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
       of "shotLayouts": discard # an older file's per-header grid layouts: not read
       of "lastProject": r.text(c, result.lastProject, allowEmpty = true)
       of "reopenProject": r.flag(c, result.reopenProject)
-      of "referenceId": r.text(c, result.referenceId, allowEmpty = true)
-      of "vibRoles": r.strings(c, result.vibRoles)
+      of "referenceId", "vibRoles": discard
       of "forceScale":
         for k in c.kids:
           if k.isTree("datCountsPerLbf"):

@@ -5,7 +5,9 @@
 ## log says "for this run only". At keep, the same move given through the door is
 ## in the document and the project needs a save.
 ## Subfolders at change are listed and not written. Deleting a reference requires keep.
-## Closing the project or dropping below change drops the temporary choices.
+## A temporary reference or role choice expires when the project closes or the level
+## drops below change. Use in References replaces the temporary selection and saves
+## the new one in the project.
 ##
 ## A name pattern, a text or binary header, a project's auxiliary mark and a
 ## sensor follow that: at change the door refuses them, and applied as an agent

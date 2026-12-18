@@ -59,11 +59,9 @@ with tables you can sort and CSV files for the daily report. Their counts can be
 project and used to colour the stations on the map.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
-sweep the project planned. The [project](docs/project.md) remembers each file layout's
-vibrator roles and the [selected reference](docs/user/references.md) until you change or
-delete it. A wrong band, a late start or reversed polarity fails, and the verdict says
-which. A signal that stops while the sweep still runs is a warning: the file passes on
-the part recorded, or is not judged when under half.
+sweep the project planned. A wrong band, a late start or reversed polarity fails,
+and the verdict says which. A signal that stops while the sweep still runs is a warning.
+The file passes on the part recorded, or is not judged when under half.
 See the [plot controls](docs/plot-window.md#new-plot),
 [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the

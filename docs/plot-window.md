@@ -1235,8 +1235,10 @@ right of that line's first row. A change works it out again.
     (the baseplate moves against the mass: one reversed alone would make their force a
     difference); automatic needs both and both masses. Ref is the phase origin.
     The project remembers your polarity choice with the roles for that file layout.
-    Later files of that layout open with it, even after a restart. An agent's choices
-    last until the level drops below change or the project closes.
+    Later files of that layout open with it, even after a restart. If an agent swapped
+    the roles, changing polarity here saves the roles you see along with the polarity.
+    Temporary choices on other layouts last until the level drops below change or the
+    project closes.
     The other boxes (masses, harmonics, the six limits, the window, **100 % force =**, the
     target, **Details**) are plot options kept in the user
     settings; the top frequency is kept with its reference in the project as well, so it
@@ -1281,8 +1283,9 @@ right of that line's first row. A change works it out again.
     baseplate**: the masses typed, the converter's weights, a `.dat`'s plain sum, a `.vib`'s
     header weights; docs/user/signature-files.md) is offered for every file with a ground
     force, M and B, and says which the window uses (plots, verdict and table); the verdict line names it.
-    The project remembers it with the roles and polarity for that layout. An agent's
-    change is temporary. The agent state reports it too (`judged`,
+    The project remembers your choice with the roles and polarity for that layout.
+    Importing or resetting settings leaves it in place. An agent's change is temporary.
+    The agent state reports it too (`judged`,
     `bothSignals`, `canMake`, `madeNote`, `judgeWarning`, `roles.judge`). The recorded GF is the weighted sum the
     recorder wrote with its own masses; the other is the same sum formed here. When the
     recorded one does not match (the level ratio between the two varies by more than 3 dB

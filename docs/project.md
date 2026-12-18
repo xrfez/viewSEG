@@ -767,6 +767,8 @@ second.
 | The plot's filters | yes | named filter presets |
 | Display presets | yes | |
 | First-break model | yes | |
+| Selected reference | yes | |
+| Vibrator roles and polarity per file layout | yes | |
 | Output name patterns | yes | |
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
@@ -938,8 +940,9 @@ An agent's model lasts only for the session.
 A plot filter edit saves only the changed group. Raw affects the current layer.
 The spectrum's Aux button and agent filter commands last for the session.
 
-**Older settings files.** viewSEG silently skips display presets, plot filters and
-the Seismic and Aux first-break models in site and user `settings.nif` files.
+**Older settings files.** In site and user `settings.nif` files, viewSEG silently skips
+display presets, plot filters, the Seismic and Aux first-break models, the selected
+reference (`referenceId`) and vibrator roles (`vibRoles`).
 It drops those entries the next time it saves the file. Nothing is copied into a
 project. Import settings, Export settings, Reset and the backup made by Reset
 leave these choices with the project.

@@ -1,5 +1,5 @@
 ## The user's preferences across projects. Each project keeps its own display
-## presets, plot filters and first-break model.
+## presets, plot filters, first-break model, selected reference and vibrator roles.
 ## The theme, where the main window was, the recent files, folders and
 ## projects (and the project open at the quit, opened again at start), what
 ## a new plot window starts with (display, order, display header, which traces), how
@@ -265,7 +265,7 @@ type
       ## a `.vib`: the accelerometer constant (the header's sensitivity turns it into a
       ## force factor, `scaleOf`); NaN: pound-counts
 
-  Settings* = object
+  Settings* = object                              ## User preferences shared across projects.
     theme*: string                                ## the theme file's name; "" follows the system
     units*: UnitSystem
       ## how a plot shows a physical value (a mass, a force, a velocity);
@@ -284,12 +284,7 @@ type
       ## where each file or folder picker was last used, by the picker's stable name
     lastProject*: string ## the project open at the quit; "" for none
     reopenProject*: bool = true ## start with the project open at the quit
-    referenceId*: string
-      ## the reference the plots use when no project is open; "" is the recorded reference, or the aux reference
     forceScale*: ForceScale ## a signature file's force scale (Vibrator window)
-    vibRoles*: seq[string]
-      ## the vibrator signature's roles chosen by hand, per file layout, when no project is
-      ## open (`choiceText`)
     plot*: PlotDefaults
     aux*: AuxDefaults ## the Aux window's display and header
     scale*: ScaleUnits ## per inch or cm; time as ms per length or speed

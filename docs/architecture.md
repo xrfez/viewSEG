@@ -1748,8 +1748,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the log says which, with the line, the first 20 problems one by one and a count of the
   rest. A reset keeps a backup of its own (no two resets share a name, even before the
   first is written). The reader skips legacy `displayPresets`, `plot.processing`,
-  `plot.breakModel` and `aux.breakModel` entries without reporting a problem or
-  scheduling a rewrite. Only the project document saves those plot choices.
+  `plot.breakModel`, `aux.breakModel`, `referenceId` and `vibRoles` entries without
+  reporting a problem or scheduling a rewrite. Only the project document saves
+  those choices.
   A release that is not portable may carry site defaults in its
   `config/settings.nif`. The exports (`ckExportSettings`, `ckExportLayout`, `ckExportLog`)
   never write over a seismic file the program has open, is opening or closing, or lists.
@@ -2030,8 +2031,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The project document holds the selected reference and vibrator roles per layout.
   `core/app/vibchoices` holds only temporary differences. `chosenReference` and
   `vibRoleChoices` read the choices in effect, including an empty selection or list.
-  A window selection replaces the saved reference. Each window role edit is replayed
-  on the document for that layout. Undo and redo restore both lists. Dropping below
+  A window selection replaces the saved reference. A window role or polarity edit
+  writes the complete choice for that layout, even if only the temporary list
+  contained it. Undo and redo restore both lists. Dropping below
   change discards both temporary choices.
   `saveArrangement` writes the arrangement and the windows' job settings to the
   project's `layout.nif`. An in-process close (`leaveProject`) keeps the arrangement and resets both
