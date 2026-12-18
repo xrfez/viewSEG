@@ -6,7 +6,7 @@
 ## not one number of 0 or more is said once and "all" stands; a patch of one drop-down leaves
 ## the other, the filter and the order alone, also when an agent gives it in part; an agent
 ## below level keep changes the live book and writes nothing, at keep it is written; a project
-## keeps its own choice and the user's comes back on close.
+## keeps its own choice, and none of it stays after a close.
 ##
 ## Window (headless; the layout is the default project's, open at the start): a saved vibrator
 ## choice narrows the listing of a signature folder after a
@@ -37,7 +37,7 @@ import viewSEG/core/[filelist, geometry, layouts, project, sigtypes, state, wind
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/filetable
-import utils/[defaultproj, fixtures, sigfiles, waiting]
+import utils/[defaultproj, fixtures, projectsession, sigfiles, waiting]
 import parseSSDAT
 import parseSSVIB
 
@@ -111,8 +111,8 @@ proc coreBlocks(tmp: string) =
       "the prefill is not the book's own value"
 
   block levels:
-    let cfg = tmp / "levels"
-    var st = start(cfg)
+    var st = startInProject(tmp / "levels")
+    let file = st.layoutFile
     let rev = st.windowsRevision
     st.choose(WindowPatch(controller: some(-1'i64), vibrator: some(-1)))
     doAssert st.windowsRevision == rev, "an unchanged choice bumped the revision"
@@ -123,16 +123,16 @@ proc coreBlocks(tmp: string) =
     st.choose(WindowPatch(controller: some(4321'i64)))
     doAssert st.keptWindows.files.controller == some(4321'i64), "the window's choice was not kept"
     st.flushFiles()
-    let saved = squeezed(readFile(cfg / LayoutFileName))
+    let saved = squeezed(readFile(file))
     doAssert "(controller4321)" in saved and "(vibrator" notin saved, saved
     st.agentLevel = alKeep
     st.choose(WindowPatch(vibrator: some(13)), coAgent)
     st.flushFiles()
-    doAssert "(vibrator13)" in squeezed(readFile(cfg / LayoutFileName)),
+    doAssert "(vibrator13)" in squeezed(readFile(file)),
       "keep did not write the choice"
     st.shutdown()
     # the saved choice comes back on the next start
-    let loaded = loadLayoutFile(cfg / LayoutFileName)
+    let loaded = loadLayoutFile(file)
     doAssert loaded.found and loaded.notes.len == 0, $loaded.notes
     var again = initAppState()
     again.takeWindows(loaded.layout.windows)
@@ -176,8 +176,7 @@ proc coreBlocks(tmp: string) =
     doAssert "(controller99)" in squeezed(readFile(job / ProjectLayoutName))
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows.files.vibrator == some(11) and st.windows.files.controller.isNone,
-      "the user's choice did not come back"
+    doAssert st.windows == WindowBook(), "the project's choice stayed after it closed"
     st.shutdown()
     var again = start(cfg)
     again.apply Command(kind: ckOpenProject, projectPath: job)

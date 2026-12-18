@@ -160,10 +160,6 @@ proc main*() =
     doAssert st.windows.slice.format == sfkSegy and not st.windows.slice.useText,
       "the session did not show the choices"
     doAssert st.keptWindows.slice == SliceDialog(), "no project: the book would keep them"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "slice" notin squeezed(readFile(cfg / LayoutFileName)),
-      "a session with no project wrote the Slice choices"
     st.shutdown()
 
   block agentLevels:
@@ -267,10 +263,6 @@ proc main*() =
       st.windows.slice.order == sokComponent, "A's choices did not come back, or B's came"
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "slice" notin squeezed(readFile(cfg / LayoutFileName)),
-      "closing a project wrote its choices into the user's layout"
     st.shutdown()
   removeDir(tmp)
 

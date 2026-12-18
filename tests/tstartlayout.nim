@@ -3,8 +3,9 @@
 ## - A settings folder holds a per-user `layout.nif` naming a window `Stale`, and the default
 ##   project has no layout of its own: the first frame shown and every one after it is default
 ##   docking, never the stale arrangement, and the project's own file, written at exit, does not
-##   carry it either. The panels in sight are docked, inside the main window and larger than a
-##   tab, and the first frame shown already has the places the later frames have.
+##   carry it either; the per-user file is left as it was. The panels in sight are docked,
+##   inside the main window and larger than a tab, and the first frame shown already has the
+##   places the later frames have.
 ## - That settled arrangement, written into the project: the first frame shown has those places,
 ##   not an empty dock that fills in a frame later.
 ## - `--reset-windows` over a project whose layout floats one panel: default docking on the first
@@ -20,6 +21,7 @@
 
 import std/[assertions, options, os, strutils]
 import viewSEG/core/[geometry, layouts, screens, state]
+from viewSEG/core/project import ProjectLayoutName
 import viewSEG/ui/imgui/app
 import utils/[defaultproj, fixtures]
 
@@ -66,7 +68,8 @@ proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
     discard makeDefaultProject(config)
-    writeFile(config / LayoutFileName, layoutDocument(Layout(imgui: Stale)))
+    let old = config / "layout.nif" # an older version's per-user file
+    writeFile(old, layoutDocument(Layout(imgui: Stale)))
     let assets = currentSourcePath().parentDir.parentDir / "assets"
     proc options(hook: FrameHook; reset = false): RunOptions =
       RunOptions(theme: forceDark, persist: true, configDir: some(config),
@@ -96,8 +99,10 @@ proc main*() =
         $first[i] & " then " & $later[i]
     doAssert "[Docking]" in plain, "no default docking: " & plain
     var problems: seq[string] = @[]
-    let kept = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
+    let kept = readLayout(readFile(defaultLayoutIn(config)), ProjectLayoutName, problems).imgui
     doAssert "Stale" notin kept, "the project kept the per-user arrangement: " & kept
+    doAssert readFile(old) == layoutDocument(Layout(imgui: Stale)),
+      "the older per-user file was written over"
 
     # The arrangement the first run settled on, as the project would have saved it.
     writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: plain)))

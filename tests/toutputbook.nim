@@ -5,7 +5,7 @@
 ## a patch for one window never changes another's fields and a setting given in part
 ## changes only the field given; an agent's change below level keep lasts the session and
 ## is not written, keep is; a project keeps its own choices and carries none to another
-## project or to the user's layout; with no project open nothing is written; the Processing
+## project; with no project open nothing is kept; the Processing
 ## tick is not in the book (it is off at the start of every session); an unknown name, a
 ## value that is not on or off and a second copy are refused in words.
 ##
@@ -143,10 +143,6 @@ proc main*() =
     doAssert st.windows.output.format == okSegd and not st.windows.output.shifts,
       "the session did not show the choices"
     doAssert st.keptWindows.output == OutputWindow(), "no project: the book would keep them"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "output" notin squeezed(readFile(cfg / LayoutFileName)),
-      "a session with no project wrote the Output choices"
     st.shutdown()
 
   block agentLevels:
@@ -221,10 +217,6 @@ proc main*() =
       "A's choices did not come back, or B's were carried into A"
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "output" notin squeezed(readFile(cfg / LayoutFileName)),
-      "closing a project wrote its choices into the user's layout"
     st.shutdown()
   removeDir(tmp)
 

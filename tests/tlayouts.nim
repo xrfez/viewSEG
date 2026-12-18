@@ -5,18 +5,20 @@
 ## aside with a message, and one with thousands of unused nodes says the
 ## first and counts the rest; every shipped preset reads. `AppState` saves
 ## the arrangement a moment after it changes and at shutdown, saves it under
-## a name, loads, exports and imports layouts, and says what failed.
+## a name, loads, exports and imports layouts, and says what failed. The arrangement
+## is the open project's: `lastExit` runs in a project.
 ##
 ## Seen to fail: with `layoutDocument` not writing `(name ...)`, `roundTrip`
 ## lost the name; with `added` keeping the entries of the new one's name,
 ## `listing` still listed the preset of that name; with `ckLayout` not
-## noting the change, `lastExit` found no `layout.nif`; with every problem
+## noting the change, `lastExit` found no `layout.nif` in the project; with every problem
 ## of a layout or an imported settings file said, `thousandsOfProblems` got
 ## 5 000 notes at start, and 5 001 lines logged by a load.
 
 import std/[os, strutils]
 import viewSEG/core/state
-import utils/waiting
+from viewSEG/core/project import ProjectLayoutName
+import utils/[projectsession, waiting]
 
 func has(log: MessageLog; part: string; severity = sevInfo): bool =
   for e in log:
@@ -89,18 +91,18 @@ proc main*() =
   block damagedLastLayout:
     let dir = tmp / "damaged"
     createDir(dir)
-    writeFile(dir / LayoutFileName, "(layout (imgui \"[Window")
-    let got = loadLayoutFile(dir / LayoutFileName)
-    doAssert not got.found and not fileExists(dir / LayoutFileName)
+    writeFile(dir / ProjectLayoutName, "(layout (imgui \"[Window")
+    let got = loadLayoutFile(dir / ProjectLayoutName)
+    doAssert not got.found and not fileExists(dir / ProjectLayoutName)
     doAssert got.notes.len == 1 and "moved to" in got.notes[0].text, $got.notes
     doAssert not loadLayoutFile(dir / "none.nif").found
 
   block lastExit:
-    let dir = tmp / "app1"
-    var st = appIn(dir)
+    var st = startInProject(tmp / "app1")
+    let file = st.layoutFile
     st.apply Command(kind: ckLayout, arrangement: ini)
     st.shutdown()
-    let got = loadLayoutFile(dir / LayoutFileName)
+    let got = loadLayoutFile(file)
     doAssert got.found and got.layout.imgui == ini
 
   block saveAs:
@@ -152,14 +154,14 @@ proc main*() =
     let dir = tmp / "noisy"
     createDir(dir)
     let text = "(layout (imgui \"[Window][x]\n\")" & repeat(" (gadget 1)", 5000) & ")"
-    writeFile(dir / LayoutFileName, text)
-    let got = loadLayoutFile(dir / LayoutFileName)
+    writeFile(dir / ProjectLayoutName, text)
+    let got = loadLayoutFile(dir / ProjectLayoutName)
     doAssert got.found
     doAssert got.notes.len == MaxProblemLines + 1, $got.notes.len & " notes"
     doAssert "4980 more problems" in got.notes[^1].text, got.notes[^1].text
     var st = appIn(tmp / "noisyApp")
     let before = st.log.len
-    st.apply Command(kind: ckLoadLayout, docPath: dir / LayoutFileName)
+    st.apply Command(kind: ckLoadLayout, docPath: dir / ProjectLayoutName)
     doAssert st.settle(st.log.has("loaded."))
     doAssert st.log.len - before <= MaxProblemLines + 2, $(st.log.len - before) & " lines logged"
     writeFile(dir / "noisy settings.nif", "(settings (version 1)" & repeat(" (gadget 1)", 5000) &

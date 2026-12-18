@@ -1997,9 +1997,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
 - **Layouts** (`core/layouts`): the toolkit's own layout text (Dear ImGui's `.ini` form,
   which `core` never reads) in a NIF document. The frontend reports the arrangement when
   Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
-  itself) and at exit; `persist` saves it as the open project's `layout.nif` a second after a change
-  (`<config>/layout.nif` only when no project is open), and the start does not read that config file:
-  it arranges the windows as the layout of the project it opens says (default docking when it has none),
+  itself) and at exit; `persist` saves it as the open project's `layout.nif` a second after a change,
+  its only holder: with no project open nothing is saved (a project close leaves the window book at
+  the defaults), and a `<config>/layout.nif` an older version left is neither read nor written. The
+  start arranges the windows as the layout of the project it opens says (default docking when it has none),
   in one hidden draw, before it shows the main window, so the first picture shown is that arrangement.
   Whether the file written is already on disk is remembered
   from the read (`noteLayoutFile`) and from a write handed to the disk thread, so a book

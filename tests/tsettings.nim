@@ -887,7 +887,7 @@ proc main*() =
 
   block unreadableIsLeftAlone:
     # A settings file that could be neither read nor moved aside is never
-    # written over, also once the layouts are kept in the same folder.
+    # written over, also once the named layouts are kept in the same folder.
     let dir = tmp / "app7"
     createDir(dir)
     let file = dir / SettingsFileName
@@ -901,10 +901,11 @@ proc main*() =
     st.apply Command(kind: ckSettings, settings: s)
     st.apply Command(kind: ckResetSettings)
     st.apply Command(kind: ckLayout, arrangement: "[Window][x]\n")
+    st.apply Command(kind: ckSaveLayout, layoutName: "kept")
     st.flushFiles()
     doAssert readFile(file) == "the user's settings, which this run could not read"
     doAssert backups(dir).len == 0
-    doAssert fileExists(dir / LayoutFileName), "the layout is still kept"
+    doAssert fileExists(layoutPath(dir, "kept")), "the named layout is still kept"
     st.shutdown()
     doAssert readFile(file) == "the user's settings, which this run could not read"
     doAssert st.settingsFile == ""

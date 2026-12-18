@@ -2948,8 +2948,9 @@ that does not name Units loads as Metric.
 
 **Layouts.** The windows open as the open project's `layout.nif` says (the default
 project's, when that is what is open), the hidden ones hidden. With no layout there,
-they dock as at a first start. On Windows and X11, a panel dragged out of the main
-window gets a system frame in addition to its viewSEG title bar. See
+they dock as at a first start. The arrangement is the project's alone: each project keeps
+its own, and nothing of it is kept per user (only the main window's place). On Windows and
+X11, a panel dragged out of the main window gets a system frame in addition to its viewSEG title bar. See
 [window frames](../windows.md). Use the **Window** menu to arrange panels.
 
 | Window menu | What it does |

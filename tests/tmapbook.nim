@@ -191,10 +191,6 @@ proc main*() =
     doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].scaleOf == 2,
       "the session did not show the choice"
     doAssert st.keptWindows.mapLayers.len == 0, "no project: the book would keep them"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "(map" notin squeezed(readFile(cfg / LayoutFileName)),
-      "a session with no project wrote the map choices"
     st.setMap(@[layer("/tmp/outside.rps", mbrSource, mbkSurvey, 2)])
     doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].file == Src,
       "a layer outside the project was written"
@@ -332,12 +328,8 @@ proc main*() =
       "a group tick reached the window book"
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "(map" notin squeezed(readFile(cfg / LayoutFileName)),
-      "closing a project wrote its choices into the user's layout"
-    doAssert st.windows.mapLayers.len == 1 and st.keptWindows.mapLayers.len == 0,
-      "the session's choice did not come back, or it was kept"
+    doAssert st.windows.mapLayers.len == 0 and st.keptWindows.mapLayers.len == 0,
+      "the project's choices stayed after it closed"
     st.shutdown()
 
   block liveFollowsBook:

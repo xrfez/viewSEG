@@ -125,10 +125,6 @@ type
     docRev, savedRev: int
     refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
-    userArrangement: string         ## the user's own window arrangement, back when the project closes
-    userWindows: WindowBook         ## the user's live window book, back when the project closes
-    userKeptWindows: WindowBook     ## the book a save writes, back when the project closes
-    userLayoutOnDisk: bool          ## the user's layout file was known to exist when it opened
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes

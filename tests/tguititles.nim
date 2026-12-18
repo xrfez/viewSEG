@@ -22,10 +22,12 @@
 
 import std/[monotimes, options, os, strutils, tables]
 import viewSEG/core/state
+from viewSEG/core/project import ProjectLayoutName
 import viewSEG/ui/imgui/[app, icons]
 import utils/[defaultproj, fixtures, waiting]
 
 const saved = currentSourcePath().parentDir / "data" / "saved-0.1.0"
+const OldLayoutName = "layout.nif" # the window layout 0.1.0 kept in its settings folder
 
 func dockIds(ini: string): Table[string, string] =
   ## Each window's DockId in Dear ImGui's layout text ("none" for a window
@@ -61,9 +63,9 @@ proc main*() =
     discard makeDefaultProject(config) # the layout is the default project's
     writeFile(config / SettingsFileName, readFile(saved / SettingsFileName).replace(
       "/workspaces/viewSEG/exampleFiles", fx.dir))
-    writeFile(defaultLayoutIn(config), readFile(saved / LayoutFileName))
+    writeFile(defaultLayoutIn(config), readFile(saved / OldLayoutName))
     var problems: seq[string]
-    let old = readLayout(readFile(saved / LayoutFileName), LayoutFileName, problems).imgui
+    let old = readLayout(readFile(saved / OldLayoutName), OldLayoutName, problems).imgui
     doAssert problems.len == 0 and dockIds(old)["plot"] == "0x00000007", $problems
     var stage = 0
     var wait = 0 # frames since the stage began, at `since`
@@ -123,7 +125,7 @@ proc main*() =
     doAssert "Wide plot" in checked and "Side by side" in checked and "Plot and map" in checked,
       $checked
     # what this build saves at exit names the window as before
-    let now = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
+    let now = readLayout(readFile(defaultLayoutIn(config)), ProjectLayoutName, problems).imgui
     doAssert "[Window][plot]" in now and "Seismic" notin now, now
     echo "tguititles: in place: ", checked.join(", ")
 

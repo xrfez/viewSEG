@@ -6,12 +6,13 @@
 ## field given; an agent's change below level keep lasts the session and is not
 ## written, keep is, and a flush reaches `layout.nif`; opening a project does not
 ## carry the user's sort over. Switching from one open project to another carries
-## no sort across: each project shows its own, or none. No window is drawn here.
+## no sort across: each project shows its own, or none; none stays after a close. No window
+## is drawn here.
 ##
 ## Seen to fail: with the writer leaving out the `(rules ...)` node, a saved
 ## layout had no `(windows (rules (order`; with the reader skipping it, the
 ## round trip lost the order; with an agent's look writing `keptWindows`, the
-## user's file changed. Seen: with the writer leaving it out, "a saved layout had no
+## project's file changed. Seen: with the writer leaving it out, "a saved layout had no
 ## (windows (rules (order"; with the reader not knowing `(rules`, "(rules ...) in (windows)
 ## is not known".
 ## With ticks applied to the old row positions, reversing the sort changed the selected keys.
@@ -23,7 +24,7 @@ import viewSEG/core/[layouts, project, state]
 from viewSEG/core/tracerules import TraceRule, TraceRules, put, rkKilled, ruleKey
 import viewSEG/remote/tools
 import viewSEG/view/ruleslist
-import utils/waiting
+import utils/[projectsession, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -143,8 +144,7 @@ proc main*() =
   createDir(tmp)
 
   block agentLevels:
-    let cfg = tmp / "agent"
-    var st = start(cfg)
+    var st = startInProject(tmp / "agent")
     st.agentLevel = alLook
     let rev = st.windowsRevision
     setOrder(st, rucRule, true, coAgent)
@@ -156,14 +156,13 @@ proc main*() =
     doAssert st.windows.rules.order.get.column == rucComponent
     doAssert st.keptWindows == WindowBook(), "change wrote what a save keeps"
     st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "rules" notin squeezed(readFile(cfg / LayoutFileName)),
+    doAssert not fileExists(st.layoutFile) or "rules" notin squeezed(readFile(st.layoutFile)),
       "an agent below keep reached layout.nif"
     st.agentLevel = alKeep
     setOrder(st, rucRule, true, coAgent)
     doAssert st.keptWindows == rulesBook(rucRule, true), "keep did not write the order"
     st.flushFiles()
-    doAssert "(rules(orderruledown))" in squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(rules(orderruledown))" in squeezed(readFile(st.layoutFile))
     st.shutdown()
 
   block agentPartial:
@@ -202,8 +201,7 @@ proc main*() =
     doAssert "(rules(orderapplies))" in squeezed(readFile(job / ProjectLayoutName))
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows.rules.order == some(RulesOrder(column: rucRule, descending: true)),
-      "the project's sort was carried over / the user's did not come back"
+    doAssert st.windows.rules.order.isNone, "the project's sort stayed after it closed"
     st.shutdown()
 
   block projectSwitch:

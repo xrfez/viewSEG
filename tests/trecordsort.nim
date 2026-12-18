@@ -6,17 +6,18 @@
 ## field given; an agent's change below level keep lasts the session and is not
 ## written, keep is, and a flush reaches `layout.nif`; opening a project does not
 ## carry the user's sort over. Switching from one open project to another carries
-## no sort across: each project shows its own, or none. No window is drawn here.
+## no sort across: each project shows its own, or none; none stays after a close. No window
+## is drawn here.
 ##
 ## Seen to fail: with the writer leaving out the `(records ...)` node, a saved
 ## layout had no `(windows (records (order`; with the reader skipping it, the
 ## round trip lost the order; with an agent's look writing `keptWindows`, the
-## user's file changed.
+## project's file changed.
 
 import std/[json, options, os, strutils]
 import viewSEG/core/[layouts, project, state]
 import viewSEG/remote/tools
-import utils/waiting
+import utils/[projectsession, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -99,8 +100,7 @@ proc main*() =
   createDir(tmp)
 
   block agentLevels:
-    let cfg = tmp / "agent"
-    var st = start(cfg)
+    var st = startInProject(tmp / "agent")
     st.agentLevel = alLook
     let rev = st.windowsRevision
     setOrder(st, rscSeismic, true, coAgent)
@@ -112,14 +112,13 @@ proc main*() =
     doAssert st.windows.records.order.get.column == rscRecord
     doAssert st.keptWindows == WindowBook(), "change wrote what a save keeps"
     st.flushFiles()
-    doAssert not fileExists(cfg / LayoutFileName) or
-      "records" notin squeezed(readFile(cfg / LayoutFileName)),
-      "an agent below keep reached layout.nif"
+    doAssert not fileExists(st.layoutFile) or
+      "records" notin squeezed(readFile(st.layoutFile)), "an agent below keep reached layout.nif"
     st.agentLevel = alKeep
     setOrder(st, rscSeismic, true, coAgent)
     doAssert st.keptWindows == recordsBook(rscSeismic, true), "keep did not write the order"
     st.flushFiles()
-    doAssert "(records(orderseismicdown))" in squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(records(orderseismicdown))" in squeezed(readFile(st.layoutFile))
     st.shutdown()
 
   block agentPartial:
@@ -158,8 +157,7 @@ proc main*() =
     doAssert "(records(orderaux))" in squeezed(readFile(job / ProjectLayoutName))
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows.records.order == some(RecordsOrder(column: rscDead, descending: true)),
-      "the project's sort was carried over / the user's did not come back"
+    doAssert st.windows.records.order.isNone, "the project's sort stayed after it closed"
     st.shutdown()
 
   block projectSwitch:

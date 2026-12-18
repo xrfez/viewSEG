@@ -974,15 +974,20 @@ proc main*() =
       s.recentFolders.setLen 0
       st.apply Command(kind: ckSettings, settings: s)
       doAssert st.keptSettings.recentFiles.len == 0 and st.keptSettings.recentFolders.len == 0
-      # the windows' arrangement: an agent's is not saved, the user's is
-      # (a Files sort kept earlier may already have written the layout file)
+      # the windows' arrangement, the project's: an agent's is not saved, the user's is
+      let field = fx.dir / "layout field"
+      createDir(field)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "layout job",
+        dataFolders: @[field])
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
+      let file = st.project.dir / ProjectLayoutName
       st.apply Command(origin: coAgent, kind: ckLayout, arrangement: "[Window][Agent]")
       st.flushFiles()
-      if fileExists(dir / LayoutFileName):
-        doAssert "Agent" notin readFile(dir / LayoutFileName), "an agent's arrangement was saved"
+      if fileExists(file):
+        doAssert "Agent" notin readFile(file), "an agent's arrangement was saved"
       st.apply Command(kind: ckLayout, arrangement: "[Window][Mine]")
       st.flushFiles()
-      let layout = readFile(dir / LayoutFileName)
+      let layout = readFile(file)
       doAssert "Mine" in layout and "Agent" notin layout, layout
       st.shutdown()
       let again = appIn(dir)

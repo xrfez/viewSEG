@@ -384,12 +384,11 @@ proc main*() =
 
   block slowDiskAtTheQuit:
     # A slow configuration folder (every file opened there takes 100 ms, as
-    # a slow disk or a loaded machine gives) and ten documents left to write
+    # a slow disk or a loaded machine gives) and nine documents left to write
     # at the quit (eight named layouts saved just before it, then the
-    # settings and the window layout changed): a second of writing, more than
-    # the 0.8 s any one thread is waited for. The quit writes the settings
-    # and the layout first and waits for the disk while it goes on: every
-    # document is written when `shutdown` returns.
+    # settings changed): 0.9 s of writing, more than the 0.8 s any one thread
+    # is waited for. The quit writes the settings first and waits for the disk
+    # while it goes on: every document is written when `shutdown` returns.
     let config = tmp / "slow"
     createDir(config)
     var st = initAppState()
@@ -402,22 +401,18 @@ proc main*() =
     var s = st.settings
     s.theme = "slow disk"
     st.apply Command(kind: ckSettings, settings: s)
-    st.apply Command(kind: ckLayout, arrangement: "[Window][after]\n")
     let began = getMonoTime()
     let ended = st.shutdown()
     let took = getMonoTime() - began
     fault(config, fkNone)
     doAssert "slow disk" in readFile(config / SettingsFileName), "the settings were not written"
-    var problems: seq[string]
-    doAssert readLayout(readFile(config / LayoutFileName), LayoutFileName, problems).imgui ==
-      "[Window][after]\n", "the layout was not written"
     var named = 0
     for kind, f in walkDir(config / LayoutsDirName):
       if f.endsWith(".nif"): inc named
     doAssert named == 8, $named & " of the 8 named layouts written"
     doAssert ended, "the disk thread was left"
     doAssert took < DiskQuitLimit, "the quit took " & $took
-    echo "tdiskio: a quit on a slow disk wrote its 10 documents in ", took.inMilliseconds, " ms"
+    echo "tdiskio: a quit on a slow disk wrote its 9 documents in ", took.inMilliseconds, " ms"
 
   block oneSlowWriteAtTheQuit:
     # One write that answers, but slowly: the settings' file opens in 1.5 s

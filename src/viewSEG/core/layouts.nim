@@ -18,9 +18,10 @@
 ## window's sort order, filter, controller and vibrator (`core/windowbook`).
 ## Three places hold layouts:
 ##
-## - `<config>/layout.nif`: written only when no project is open; the start does
-##   not read it (the project's own `layout.nif` is what a start reads, by `loadLayoutFile`,
-##   which moves a damaged file aside as `loadSettings` does);
+## - `<project>/layout.nif`: the arrangement and the book of the open project, its only
+##   holder; read at an open by `loadLayoutFile`, which moves a damaged file aside as
+##   `loadSettings` does (with no project open, nothing is saved; a `<config>/layout.nif`
+##   from an older version is neither read nor written);
 ## - `<config>/layouts/<name>.nif`: the layouts the user saved by name;
 ## - `<assets>/layouts/*.nif`: presets that ship with the program.
 
@@ -30,11 +31,10 @@ import filesystem, log, nif, persist, windowbook
 export nif
 
 const
-  LayoutVersion* = 1             ## the version `layoutDocument` writes
-  LayoutFileName* = "layout.nif" ## written in the config folder when no project is open
-  LayoutsDirName* = "layouts"    ## named layouts, in the config folder; presets, in an assets folder
+  LayoutVersion* = 1          ## the version `layoutDocument` writes
+  LayoutsDirName* = "layouts" ## named layouts, in the config folder; presets, in an assets folder
   LayoutExt* = ".nif"
-  MaxLayoutName* = 64            ## the longest name a layout is given
+  MaxLayoutName* = 64         ## the longest name a layout is given
 
 type
   Layout* = object

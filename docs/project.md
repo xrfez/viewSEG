@@ -886,7 +886,10 @@ draw less often when idle, the main window's
 place, the plot's defaults (but the filters, which are the project's while it is open),
 scales and calibrations, the status bar, the sort presets, the Headers and spectrum
 windows' toggles, the map's own options, the tray, the import's options as set last. So do
-the recent files and folders, the named layouts, and the program's own store. New in the
+the recent files and folders, the named layouts, and the program's own store. The windows'
+arrangement is not among them: it is the open project's alone (below), with no copy per user;
+with no project open it is not saved, and a `layout.nif` an older version left in the settings
+folder is neither read, written nor deleted. New in the
 settings: `recentProjects` (newest first), `lastProject` (the project open at the quit)
 and `reopenProject` (on: the program starts with that project). A settings file from
 before has none of these and takes their defaults, without a message.

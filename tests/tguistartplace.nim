@@ -33,6 +33,7 @@
 
 import std/[assertions, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, screens, settings, settingsnif, state]
+from viewSEG/core/project import ProjectLayoutName
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import utils/[defaultproj, fixtures, waiting]
@@ -144,7 +145,7 @@ proc main*() =
     doAssert run(options(reset = true).withHook(reset)) == 0
     doAssert checked, "the run ended before the windows were checked"
     var problems: seq[string]
-    let saved = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
+    let saved = readLayout(readFile(defaultLayoutIn(config)), ProjectLayoutName, problems).imgui
     doAssert "Hidden=aux,missing,quality,vibfolder,output,shotlog,rules\n" in saved and
       "Pos=" & $int(screen.size.x - 150) notin saved,
       "the scrambled layout is still saved: " & saved

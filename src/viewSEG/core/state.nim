@@ -589,9 +589,9 @@ proc saveNamed(state: var AppState; name, imgui: string) =
   state.savedLayouts.add SavedLayout(name: name, path: path)
 
 proc keepLayoutsIn*(state: var AppState; dir: string; presetDirs: openArray[string]) =
-  ## From now on, saves the arrangement in `dir`'s `LayoutFileName` (a
-  ## moment after it changes, and at `shutdown`) and named layouts in its
-  ## `layouts/`; lists those and the presets in `presetDirs`' `layouts/`.
+  ## From now on, saves named layouts in `dir`'s `layouts/` and lists those and the
+  ## presets in `presetDirs`' `layouts/`. The arrangement itself is saved only into the
+  ## open project (`<project>/layout.nif`); nothing of it is kept in `dir`.
   assertUiThread()
   if state.configDir.len == 0: state.configDir = dir
   state.diskIo.listLayouts(dir, @presetDirs) # off this thread: the folders may be slow
@@ -709,26 +709,21 @@ proc saveSettings(state: var AppState; first = false) =
 
 proc saveArrangement(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
-  ## there. While a project is open, it is the project's (in its folder).
-  ## A book that is not the default is written even when the arrangement is
+  ## there. It is the open project's (in its folder); with no project open,
+  ## nothing is saved. A book that is not the default is written even when the arrangement is
   ## still empty, so a window setting is not lost. A file already known to exist
   ## is rewritten even when the book is back at the defaults, so a layer returned
   ## to untouched does not stay in the file. That is remembered from the load and
   ## from a write handed here, never looked up on this thread.
   let book = state.keptWindows
-  if state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk:
+  if state.project.dir.len > 0 and
+      (state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk):
     let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
-    if state.project.dir.len > 0:
-      state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
-        "the project's window layout", first = first, report = sdLayout,
-        revision = state.layoutRev,
-        serial = state.handing(sdLayout, "the project's window layout"))
-      state.layoutOnDisk = true
-    elif state.configDir.len > 0:
-      state.disk.replace(state.configDir / LayoutFileName, doc, "the window layout",
-        first = first, report = sdLayout, revision = state.layoutRev,
-        serial = state.handing(sdLayout, "the window layout"))
-      state.layoutOnDisk = true
+    state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
+      "the project's window layout", first = first, report = sdLayout,
+      revision = state.layoutRev,
+      serial = state.handing(sdLayout, "the project's window layout"))
+    state.layoutOnDisk = true
   state.layoutSaved = state.layoutRev
 
 proc saveProject(state: var AppState; first = false; again = false) =
@@ -4552,9 +4547,11 @@ proc answerDbFind*(state: var AppState; yes: bool) =
   if state.dbFind.answer(yes, state.jobs, state.inbox.poster, state.log, state.recordsHome):
     state.takeChosenRecords()
 
-proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
+proc leaveProject(state: var AppState; switchRecords = true) =
   ## Saves and closes the project, dropping any pending profile change note.
-  ## At a switch, the next project adopts its store and layout.
+  ## At a switch, the next project adopts its store and layout. The windows stay as
+  ## they are and the book goes back to the defaults; with no project open, neither is
+  ## saved.
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
@@ -4583,20 +4580,13 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   if p.doc.hasProcessing: s.plot.processing = p.userProcessing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.userBreakModel
   state.takeSettings(s)
-  if restoreUser and p.userArrangement.len > 0:
-    state.loaded = Layout(imgui: p.userArrangement, windows: p.userWindows)
-    inc state.loads
-    state.arrangement = p.userArrangement
-    state.layoutSaved = state.layoutRev # the user's own, as saved
-  if restoreUser:
-    if state.windows != p.userWindows or state.keptWindows != p.userKeptWindows:
-      state.windows = p.userWindows
-      state.keptWindows = p.userKeptWindows
-      inc state.windowsRev
-    state.layoutSaved = state.layoutRev
-    state.layoutOnDisk = p.userLayoutOnDisk
-  # the project's sizes do not linger after it closes; the book just restored is adopted
-  # once a survey is loaded again. Not a layout save.
+  if state.windows != WindowBook() or state.keptWindows != WindowBook():
+    state.windows = WindowBook()
+    state.keptWindows = WindowBook()
+    inc state.windowsRev
+  state.layoutSaved = state.layoutRev
+  state.layoutOnDisk = false
+  # the project's sizes do not linger after it closes. Not a layout save.
   state.clearMapLayerChoices()
   state.adoptLoadedMap()
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
@@ -4750,27 +4740,16 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   for j, s in state.sessions:
     if not s.derived:
       wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
-  let userArrangement = if wasIn: p.userArrangement else: state.arrangement
-  let userWindows = if wasIn: p.userWindows else: state.windows
-  let userKeptWindows = if wasIn: p.userKeptWindows else: state.keptWindows
   let userPresets = if wasIn and p.doc.hasPresets: p.userPresets else: state.settings.displayPresets
   let userProcessing = if wasIn and p.doc.hasProcessing: p.userProcessing
                        else: state.settings.plot.processing
   let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
                        else: state.settings.plot.display.breakModel
-  # captured before a project save, which is another file; a save of the user's own
-  # below may learn that its file will exist
-  var userLayoutOnDisk = if wasIn: p.userLayoutOnDisk else: state.layoutOnDisk
-  if wasIn: state.leaveProject(restoreUser = false, switchRecords = false)
+  if wasIn: state.leaveProject(switchRecords = false)
   elif not news.created:
     state.saveProject()
-    if state.layoutSaved != state.layoutRev: state.saveArrangement() # the user's own
-    userLayoutOnDisk = state.layoutOnDisk
     state.clearSession()
     state.forgetFileMemory()
-  elif state.layoutSaved != state.layoutRev:
-    state.saveArrangement()
-    userLayoutOnDisk = state.layoutOnDisk
   if news.created and wasIn: discard
   elif news.created:
     # handed to the user's database, then forgotten: not shown, and not copied in
@@ -4783,10 +4762,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
-    folders: move news.folders, by: by,
-    userArrangement: userArrangement, userWindows: userWindows,
-    userKeptWindows: userKeptWindows, userLayoutOnDisk: userLayoutOnDisk,
-    userPresets: userPresets,
+    folders: move news.folders, by: by, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   p.doc.store = StoreInfo()
@@ -9354,7 +9330,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
         state.change(cmd.origin, s): s.lastProject = ""
     else:
       let name = state.project.doc.name
-      state.leaveProject(restoreUser = true)
+      state.leaveProject()
       state.change(cmd.origin, s): s.lastProject = ""
       state.log.add(sevInfo, "project", "Closed the project " & name & ".")
       state.vendor.choice = VendorChoice()

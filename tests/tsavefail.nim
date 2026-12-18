@@ -103,24 +103,30 @@ proc main*() =
       discard st.shutdown()
 
     block layoutRetry:
-      let cfg = fx.dir / "cfgB"
-      createDir(cfg)
+      # the window layout is the project's: its folder fails the write
+      let field = fx.dir / "layoutField"
+      createDir(field)
+      let job = fx.dir / "LayoutJob"
       template st: untyped = stB
-      fault(cfg, fkFail, {foWrite})
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert st.settle(st.inProject)
+      st.flushFiles()
+      fault(job, fkFail, {foWrite})
       st.apply Command(kind: ckLayout, arrangement: "[Window][A]\nPos=1,1\n")
       let base = getMonoTime()
       st.pump(sdLayout, base + initDuration(seconds = 2))
-      doAssert st.said("Could not save the window layout") == 1
+      doAssert st.said("Could not save the project's window layout") == 1
       doAssert st.needsSave(sdLayout)
       for k in 3 .. 13:
         st.pump(sdLayout, base + initDuration(seconds = k))
-      doAssert st.said("Could not save the window layout") == 1, "the warning was repeated"
+      doAssert st.said("Could not save the project's window layout") == 1,
+        "the warning was repeated"
       releaseAll()
       for k in 14 .. 25:
         st.pump(sdLayout, base + initDuration(seconds = k))
       doAssert not st.needsSave(sdLayout)
-      doAssert st.said("Saved the window layout after an earlier failure") == 1
-      doAssert fileExists(cfg / LayoutFileName)
+      doAssert st.said("Saved the project's window layout after an earlier failure") == 1
+      doAssert "Pos=1,1" in readFile(job / ProjectLayoutName), "the layout was not written"
       discard st.shutdown()
 
     block projectRetry:

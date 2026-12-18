@@ -4,9 +4,10 @@
 ## said and left out of the rewrite. A `(windows)` node over 64 KiB is
 ## skipped and the arrangement still loads. An unknown order word leaves the
 ## default. An agent's look or change does not write what a save keeps; keep
-## does, and a flush reaches `layout.nif`. Opening a project takes the default book,
-## not the user's sort; closing brings the user's back and does not rewrite
-## the user's file. The start path is `loadLayoutFile` then `takeWindows`.
+## does, and a flush reaches the project's `layout.nif`. Another project starts with its
+## own book, not the last one's sort. A close leaves the book at the defaults and saves
+## nothing more: no `layout.nif` in the settings folder, the closed project's file not
+## rewritten. The start path is `loadLayoutFile` then `takeWindows`.
 ##
 ## Nothing chosen is its own state (`order` is `none`): Name upwards chosen is kept and written,
 ## and differs from nothing chosen. Seen to fail: with the writer leaving out an order equal to the default,
@@ -16,17 +17,18 @@
 ##
 ## Seen to fail: with `layoutDocument` not writing `(windows ...)`, a saved
 ## layout had no window book; with the cap not applied, a 70 KiB node was
-## kept; with an agent's look writing `keptWindows`, the user's file changed;
-## with a project close copying the live book into the kept one, "the kept
-## book became a copy of the live one" and the user's file held
-## `(ordermodified)`; with an agent's partial order decoded onto the default order, "a partial order reset the column"; with a patch of the filter writing the whole Files window,
-## "a filter patch changed the order"; with the cut at 128 bytes dropped, "a long
+## kept; with an agent's look writing `keptWindows`, the project's file changed;
+## with a project close copying the live book into the kept one, "the agent's sort was
+## saved at the close"; with the no-project save into the settings folder put back, "a
+## layout was saved in the settings folder"; with an agent's partial order decoded onto the
+## default order, "a partial order reset the column"; with a patch of the filter writing the
+## whole Files window, "a filter patch changed the order"; with the cut at 128 bytes dropped, "a long
 ## filter was not cut"; with the filter not written, "the filter did not round-trip".
 
 import std/[json, options, os, sequtils, strutils]
 import viewSEG/core/[layouts, project, state]
 import viewSEG/remote/tools
-import utils/waiting
+import utils/[projectsession, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -195,8 +197,7 @@ proc main*() =
   createDir(tmp)
 
   block agentLevels:
-    let cfg = tmp / "agent"
-    var st = start(cfg)
+    var st = startInProject(tmp / "agent")
     st.agentLevel = alLook
     let rev = st.windowsRevision
     setOrder(st, fscName, origin = coAgent)
@@ -215,13 +216,12 @@ proc main*() =
     setOrder(st, fscSize, true, coAgent)
     doAssert st.keptWindows == book(fscSize, true), "keep did not write what a save keeps"
     st.flushFiles()
-    let text = readFile(cfg / LayoutFileName)
+    let text = readFile(st.layoutFile)
     doAssert "(ordersizedown)" in squeezed(text), text
     st.shutdown()
 
   block filterLevels:
-    let cfg = tmp / "filter"
-    var st = start(cfg)
+    var st = startInProject(tmp / "filter")
     let rev = st.windowsRevision
     setFilter(st, "")
     doAssert st.windowsRevision == rev, "an unchanged filter bumped the revision"
@@ -235,38 +235,34 @@ proc main*() =
     st.agentLevel = alChange
     setFilter(st, "agent again", coAgent)
     st.flushFiles()
-    let saved = squeezed(readFile(cfg / LayoutFileName))
+    let saved = squeezed(readFile(st.layoutFile))
     doAssert "(filter\"user\")" in saved and "agent" notin saved, saved
     st.agentLevel = alKeep
     setFilter(st, "kept", coAgent)
     st.flushFiles()
-    doAssert "(filter\"kept\")" in squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(filter\"kept\")" in squeezed(readFile(st.layoutFile))
     st.shutdown()
 
   block filterProject:
-    let cfg = tmp / "fuser"
+    # a project's filter stays in it: the next project starts with its own book
     let field = tmp / "ffield"
     let job = tmp / "FJob"
     createDir(field)
-    var st = start(cfg)
+    var st = startInProject(tmp / "fuser")
+    let first = st.project.dir
     setFilter(st, "mine")
     st.flushFiles()
     st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-    doAssert settle(st, st.inProject), "the project did not open"
-    doAssert st.windows.files.filter == "", "the user's filter was shown in the project"
+    doAssert settle(st, st.inProject and st.project.dir != first), "the project did not open"
+    doAssert st.windows.files.filter == "", "the last project's filter was shown in this one"
     setFilter(st, "theirs")
     st.flushFiles()
     doAssert "(filter\"theirs\")" in squeezed(readFile(job / ProjectLayoutName))
-    st.apply Command(kind: ckCloseProject)
-    doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows.files.filter == "mine", "the user's filter did not come back"
-    doAssert "(filter\"mine\")" in squeezed(readFile(cfg / LayoutFileName))
     st.shutdown()
 
   block agentPartialPatch:
     # an object given in part changes only the fields given
-    let cfg = tmp / "partial"
-    var st = start(cfg)
+    var st = startInProject(tmp / "partial")
     st.agentLevel = alKeep
     let fe = Frontend()
     proc agent(st: var AppState; patch: JsonNode) =
@@ -290,31 +286,26 @@ proc main*() =
     doAssert st.windows.files.order == some(FilesOrder(column: fscType)) and
       st.windows.files.filter == "abc"
     st.flushFiles()
-    let saved = squeezed(readFile(cfg / LayoutFileName))
+    let saved = squeezed(readFile(st.layoutFile))
     doAssert "(ordertype)(filter\"abc\")" in saved, saved
     st.shutdown()
 
   block projectOpenClose:
+    # the arrangement is the project's only: with none open, nothing is saved anywhere
     let cfg = tmp / "user"
-    let field = tmp / "field"
-    let job = tmp / "Job"
-    createDir(field)
-    var st = start(cfg)
-    setOrder(st, fscSize, true)
-    st.flushFiles()
-    let userFile = readFile(cfg / LayoutFileName)
-    doAssert "(ordersizedown)" in squeezed(userFile), userFile
-    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-    doAssert settle(st, st.inProject), "the project did not open"
-    doAssert st.windows == WindowBook(), "the user's sort was shown in the project"
+    var st = startInProject(cfg)
+    let job = st.project.dir
     setOrder(st, fscModified)
-    doAssert st.windows.files.order.get.column == fscModified
     st.flushFiles()
     doAssert "(ordermodified)" in squeezed(readFile(job / ProjectLayoutName))
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows == book(fscSize, true), "the user's sort did not come back"
-    doAssert readFile(cfg / LayoutFileName) == userFile, "closing rewrote the user's layout"
+    doAssert st.windows == WindowBook(), "the project's sort stayed after it closed"
+    st.apply Command(kind: ckLayout, arrangement: "[Window][x]\n")
+    st.flushFiles()
+    doAssert not fileExists(cfg / "layout.nif"), "a layout was saved in the settings folder"
+    doAssert "[Window][x]" notin readFile(job / ProjectLayoutName),
+      "the closed project's layout was rewritten"
     st.shutdown()
     var again = start(cfg)
     again.apply Command(kind: ckOpenProject, projectPath: job)
@@ -323,38 +314,28 @@ proc main*() =
     again.shutdown()
 
   block agentSortSurvivesClose:
-    let cfg = tmp / "keptcfg"
-    let field = tmp / "field3"
-    let job = tmp / "keptjob"
-    createDir(field)
-    var st = start(cfg)
+    var st = startInProject(tmp / "keptcfg")
+    let job = st.project.dir
     setOrder(st, fscSize, true)
-    st.flushFiles()
-    let userFile = readFile(cfg / LayoutFileName)
-    doAssert "(ordersizedown)" in squeezed(userFile), userFile
     st.agentLevel = alChange
     setOrder(st, fscModified, origin = coAgent)
     doAssert st.windows == book(fscModified)
     doAssert st.keptWindows == book(fscSize, true), "change wrote what a save keeps"
-    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-    doAssert settle(st, st.inProject), "the project did not open"
+    st.apply Command(kind: ckLayout, arrangement: "[Window][moved]\n")
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"
-    doAssert st.windows == book(fscModified), "the live book was not restored as itself"
-    doAssert st.keptWindows == book(fscSize, true), "the kept book became a copy of the live one"
-    st.apply Command(kind: ckLayout, arrangement: "[Window][moved]\n")
-    st.flushFiles()
-    let after = squeezed(readFile(cfg / LayoutFileName))
+    st.flushFiles() # the close's save written
+    let after = squeezed(readFile(job / ProjectLayoutName))
     doAssert "(ordersizedown)" in after, after
-    doAssert "ordermodified" notin after, after
+    doAssert "ordermodified" notin after, "the agent's sort was saved at the close: " & after
     st.shutdown()
 
   block startup:
-    let cfg = tmp / "start"
-    createDir(cfg)
+    let dir = tmp / "start"
+    createDir(dir)
     let l = Layout(imgui: "[Window][x]\n", windows: book(fscType))
-    writeFile(cfg / LayoutFileName, layoutDocument(l))
-    let loaded = loadLayoutFile(cfg / LayoutFileName)
+    writeFile(dir / ProjectLayoutName, layoutDocument(l))
+    let loaded = loadLayoutFile(dir / ProjectLayoutName)
     doAssert loaded.found and loaded.notes.len == 0, $loaded.notes
     var st = initAppState()
     st.takeWindows(loaded.layout.windows)
