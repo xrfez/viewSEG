@@ -4,6 +4,8 @@
 ## offered for SEG-D. With availability forced on, the held Correlated tick assertion fails.
 ## Omitting the Text header catalog checks fails "Delete was offered with an empty catalog"
 ## and "Save as new was offered at the template limit", respectively.
+## Seen to fail: with projectSettingsJson reading the document's catalogs, "Held was not
+## in project.textHeaders" (chosen "" and items empty at change).
 ## Removing either half of their part-selection check exposes the rows in the overview or in
 ## an unrelated named read. Skipping the project reason check gives Delete the empty reason.
 ## The agent's tables of first-break picks and of geometry (`remote/tables`), without a window:
@@ -584,6 +586,66 @@ proc projectSettings() =
       p["textHeaders"]["items"][0]["lines"][0] == %"C01 ONE", $p["textHeaders"]
     doAssert p.hasKey("crsCode") and p.hasKey("binaryHeaders") and p.hasKey("namePatterns"),
       "the settings' names: " & $p
+
+proc heldCatalogs() =
+  ## An agent at change holds catalogs the project file does not store.
+  ## Seen to fail: with projectSettingsJson reading the document, "Held was not
+  ## in project.textHeaders" (chosen "" and items empty).
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "held")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    st.agentLevel = alChange
+    st.apply Command(kind: ckOutputText, origin: coAgent, textAction: otaSave,
+      textTemplate: OutputText(name: "Held", encoding: teAscii, lines: @["C01 HELD"]))
+    st.apply Command(kind: ckOutputText, origin: coAgent, textAction: otaChoose,
+      textTemplate: OutputText(name: "Held"))
+    st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+      namePattern: OutputPattern(name: "Held", separator: nsDot,
+        parts: @[NamePart(kind: npStem)]))
+    st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaChoose,
+      namePattern: OutputPattern(name: "Held"))
+    st.apply Command(kind: ckOutputBinary, origin: coAgent, binaryAction: obaSave,
+      binarySet: OutputBinary(name: "Held",
+        entries: @[BinaryEntry(field: "jobId", value: "3")]))
+    st.apply Command(kind: ckOutputBinary, origin: coAgent, binaryAction: obaChoose,
+      binarySet: OutputBinary(name: "Held"))
+    doAssert st.settle(st.outputTextInEffect == "Held" and
+      st.outputPatternInEffect == "Held" and st.outputBinaryInEffect == "Held"),
+      "Held was not in effect"
+    doAssert st.project.doc.outputTexts.len == 0 and st.project.doc.outputPatterns.len == 0 and
+      st.project.doc.outputBinaries.len == 0, "the document stored a held catalog"
+    proc project(): JsonNode =
+      let answer = st.stateReport(Frontend(), """{"parts":["project"]}""")
+      doAssert not answer.isError, answer
+      answer.body["project"]
+    let p = project()
+    proc held(part: JsonNode; name: string) =
+      doAssert part["stored"] == %false and part["chosen"] == %"Held" and
+        part["items"].len == 1 and part["items"][0]["name"] == %"Held",
+        "Held was not in project." & name & ": " & $part
+    held(p["textHeaders"], "textHeaders")
+    held(p["namePatterns"], "namePatterns")
+    held(p["binaryHeaders"], "binaryHeaders")
+    doAssert "catalog in effect" in AgentControlDoc,
+      "agent-control does not say the catalogs are in effect"
+    st.agentLevel = alKeep
+    proc resend(kind, actionKey, action, field: string; item: JsonNode) =
+      var applied = false
+      var command = %*{"kind": kind, actionKey: action}
+      command[field] = item
+      let answer = st.runCommand(Frontend(), $command, applied)
+      doAssert applied and not answer.isError, field & " read back was refused: " & answer
+    resend("output text", "textAction", "save", "textTemplate", p["textHeaders"]["items"][0])
+    resend("name pattern", "patternAction", "save", "namePattern",
+      p["namePatterns"]["items"][0])
+    resend("output binary", "binaryAction", "save", "binarySet",
+      p["binaryHeaders"]["items"][0])
+    doAssert st.project.doc.outputTexts.len == 0, "resending Held stored the template"
 
 proc shotLogTable() =
   ## The `shotLog` part's `table`: the columns and a page of rows the Shot log window holds,
@@ -3386,6 +3448,7 @@ proc main*() =
   flaggedShotRow()
   shotColumnsRows()
   projectSettings()
+  heldCatalogs()
   jobCountTables()
   echo "tagenttables: ok"
 

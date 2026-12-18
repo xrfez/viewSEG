@@ -935,7 +935,8 @@ proc projectSettingsJson(state: AppState): JsonNode =
   ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each:
   ## `sensorComponent`, `sensorValue`, `sensorUnit`, the fields that command reads) and
   ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
-  ## text`, `output binary`: the items, the one chosen, and whether the project stores them).
+  ## text`, `output binary`: `chosen` and `items` from the catalog in effect, `stored` from
+  ## the document).
   let d = state.project.doc
   let crs = state.mapCrs
   var sensors = newJArray()
@@ -953,12 +954,12 @@ proc projectSettingsJson(state: AppState): JsonNode =
       "qcMinSnrDb": toJson(snrLimitOf(state.inProject, d.qcLimits))},
     "vibProfile": (if d.hasVibProfile: toJson(d.vibProfile) else: newJNull()),
     "vibWeights": toJson(d.vibJobWeights), "sensors": sensors,
-    "namePatterns": {"stored": d.hasOutputPatterns, "chosen": d.outputPattern,
-      "items": toJson(d.outputPatterns)},
-    "textHeaders": {"stored": d.hasOutputTexts, "chosen": d.outputText,
-      "items": toJson(d.outputTexts)},
-    "binaryHeaders": {"stored": d.hasOutputBinaries, "chosen": d.outputBinary,
-      "items": toJson(d.outputBinaries)}}
+    "namePatterns": {"stored": d.hasOutputPatterns, "chosen": state.outputPatternInEffect,
+      "items": toJson(state.outputPatternsInEffect)},
+    "textHeaders": {"stored": d.hasOutputTexts, "chosen": state.outputTextInEffect,
+      "items": toJson(state.outputTextsInEffect)},
+    "binaryHeaders": {"stored": d.hasOutputBinaries, "chosen": state.outputBinaryInEffect,
+      "items": toJson(state.outputBinariesInEffect)}}
 
 proc projectJson(state: AppState; limit: int): JsonNode =
   ## The `project` part: the project open (`open` false for none), its data
