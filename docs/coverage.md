@@ -41,11 +41,11 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.25.1: capabilities | names | processSEG 0.17.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (31 in part) | 258 | 62 (33 in part) | 345 |
+| `built` | 73 (31 in part) | 258 | 63 (34 in part) | 351 |
 | `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 210 | 33 | 311 |
+| `planned` | 31 | 210 | 32 | 306 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 22 | 338 | 7 | 78 |
+| `not applicable` | 22 | 338 | 7 | 77 |
 | all | 153 | 891 | 113 | 833 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
@@ -385,7 +385,7 @@ name, so these are building blocks for code that works on raw headers.
 | First-break verdicts and model checks | `applyRule`, `BreakRule`, `LeanKind`, `LimitFloorMs`, `LimitSigmas`, `StationSigmas`, `NeighbourCount`, `NeighbourReach`, `MinNeighbours`, `DriftMinTraces`, `FarOffMaxMs`, `MismatchSigmas`, `StatementFloorMs`, `StatementSigmas`, `LeanMinSpanDeg`, `LeanMinTraces`, `MinLeanEigen` | First-break overlay, map filters and agent control: per-trace flags, record limits, supplied-model mismatch and residual lean | built |
 | Refraction fit per shot (swapped receivers, misplaced source) | `fitShot`, `ShotFitParams`, `ShotFit` (`suspect`, `asymmetryMs`, `v1`, `v2`), `RefractionModel` | Analysis → First-break overlay: a bar across each trace at the time the model fitted to the confident picks expects the first break (`ShotFit.modelMs`, at the offsets the survey or the file gives), a line to the pick where they differ, and both times in the status bar; the same flags as the map's filters "first break off the model" and "first break off its neighbours" (Map > Layers > Filters, from the overlay's one result); the suspect traces and the survey QC issue list are planned | built (`fitShot`, `ShotFitParams`, `ShotFit`: the model's times); planned (the issue list, `RefractionModel`) |
 | Robust start and trimmed model of first-break picks | `ConfidentPick`, `MadToSigma`, `TrimSigmas`, `TrimFloorMs`, `TrimRounds`, `MinTrimmedPicks`, `StartLines`, `MinSecondPicks`, `SecondGain`, `SecondGainMs`, `RestartSigmaShare`, `RestartSigmaFloorMs`, `ModelFn`, `Trimmed`, `median`, `robustSigma`, `lineFit`, `medianIfCloser`, `medianLineStart`, `trimmedModel`, `keepSecond` | Analysis → First-break overlay: which confident picks the model is fitted to, a second segment kept only when it is the better fit | built |
-| Windowed SNR per trace | `windowSnrInto`, `WindowSnrParams`, `windowPowersInto`, `WindowPowers`, `unitSnrDb`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `SnrEstimator`, `DefaultSnrFloorDb` | SNR attribute: table column, map colour, flag threshold | planned |
+| Windowed SNR per trace | `windowSnrInto`, `WindowSnrParams`, `windowPowersInto`, `WindowPowers`, `unitSnrDb`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `SnrEstimator`, `DefaultSnrFloorDb` | First-break overlay: each trace's SNR about the record's model time and the record's median, in the status bar's first-break words, the key's tooltip and the agent's `picks` table (`windowPowersInto`, `WindowPowers`, `unitSnrDb`: an unrotated node's components summed; `WindowSnrParams`, `SnrEstimator`). Later: the QC limit, the map's filter and colour | built; planned (`windowSnrInto`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `DefaultSnrFloorDb`: the limit, the map) |
 | Coherence SNR of a flattened gather | `coherenceSnrInto`, `coherenceSnrWorkspace` | SNR-against-time plot for an NMO or LMO flattened gather | planned |
 | Amplitude flags per trace (dead, clipped, spiky, DC, weak, noisy) | `traceAmplitudeInto` (also on the pool), `AmplitudeParams`, `AmplitudeFlag`, `TraceAmplitude`, `traceAmplitude`, `traceAmplitudeWorkspace` | The map's filters on the record shown (each flag a filter, default thresholds, a job per record shown); trace flags with thresholds on a histogram | built (the map's filters); planned (thresholds, the survey) |
 | Record-level amplitude outliers | `recordAmplitude`, `RecordAmplitude` (`robustZ`), `recordAmplitudeWorkspace` | The map's filters weak and noisy on the record shown come from `noiseQc` (the row below), which judges the record as `recordAmplitude` does with the traces near the source left out; trace flags (weak, noisy) survey-wide | planned (the survey); not applicable (`recordAmplitude`, `RecordAmplitude`, `recordAmplitudeWorkspace`: `noiseQc` replaces them for a record) |

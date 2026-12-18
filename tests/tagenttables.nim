@@ -48,6 +48,8 @@
 ## Removing the running or empty-table export refusals loses those reasons from the read.
 ## Removing the no-shot-point refusal from shotSpsWhy loses NoSpsRows from the sps.run row and the
 ## command (seen: "sps.run for a table with no shot point").
+## Seen to fail: with `snrDb` left out of `PickColumns`, the `picks` rows' `why` check (the
+## columns shift); with `why` not saying "no SNR: " and the reason, the no-room row's check.
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
@@ -261,6 +263,9 @@ proc handMade(): FirstBreaks =
   (result.rule.nComparable, result.rule.nNoBreak, result.rule.nOffModel) = (4, 1, 1)
   (result.rule.nOffNeighbours, result.rule.nFlagged) = (1, 2)
   result.flagged = @[false, false, false, false, true, true]
+  result.snrDb = @[12.5, 3.0, NaN, NaN, 8.0, 0.4]
+  result.snrWhy = @[snMeasured, snMeasured, snNoRoom, snNoModel, snMeasured, snMeasured]
+  (result.snr, result.snrGapMs) = (snrSummary(result.snrDb), 20.0)
 
 proc keysOf(n: int): seq[TraceKeys] =
   for i in 0 ..< n:
@@ -2526,6 +2531,12 @@ proc main*() =
     doAssert rows[3][cWhy].getStr.contains("no model time") and
       rows[3][cWhy].getStr.contains("no offset") and rows[3][cOff].kind == JNull
     doAssert rows[0][cWhy].kind == JNull, "a complete row has no reason"
+    let cSnr = t.col("snrDb")
+    doAssert cSnr >= 0 and rows[0][cSnr].getFloat == 12.5 and rows[5][cSnr].getFloat == 0.4,
+      "the trace's signal-to-noise ratio: " & $rows[0]
+    doAssert rows[2][cSnr].kind == JNull and
+      rows[2][cWhy].getStr.contains("no SNR: no room before the first break"), $rows[2][cWhy]
+    doAssert rows[3][cWhy].getStr.contains("no SNR: no first-break model time"), $rows[3][cWhy]
     doAssert rows[5][cFlags].elems == @[%"offModel"], $rows[5][cFlags]
     doAssert rows[4][cFlags].elems == @[%"offNeighbours"]
     doAssert %"noBreak" in rows[2][cFlags].elems and %"faint" notin rows[2][cFlags].elems,
@@ -2543,6 +2554,9 @@ proc main*() =
     # residuals -0.5, 0, 2, 20 (the traces with both): median 1; deviations 1, 1, 1.5, 19
     doAssert s["residualRows"].getInt == 4 and s["residualMedianAllMs"].getFloat == 1.0
     doAssert abs(s["residualSpreadAllMs"].getFloat - 1.4826 * 1.25) < 1e-12
+    doAssert s["snrMedianDb"].getFloat == 5.5 and s["snrMeasuredTraces"].getInt == 4 and
+      s["snrGapMs"].getFloat == 20.0 and "noise alone" in s["snrMeaning"].getStr,
+      "the record's median signal-to-noise ratio: " & $s
     doAssert not s.hasKey("residualMedianMs") and not s.hasKey("offModel")
     doAssert s["limitMs"].getFloat == 12.0 and s["sigmaMs"].kind == JNull
 

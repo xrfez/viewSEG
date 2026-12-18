@@ -260,8 +260,9 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## failed or has no model, its own words follow in dim text (`keyNote`). One item `height`
   ## high. Hovering the key says what the model is (`modelWords`: velocity, intercept, median,
   ## counts, where the offsets came from; `unit` is the offsets' and `fromSurvey` says the
-  ## survey gave it); a click on the rest (or on the wheel at its end) opens the popover: where the model comes from (fitted, or the
-  ## one the user gives), the bars' colours and size. The result says whether `d` changed.
+  ## survey gave it), and the record's median signal-to-noise ratio (`summaryWords`); a click
+  ## on the rest (or on the wheel at its end) opens the popover: where the model comes from
+  ## (fitted, or the one the user gives), the bars' colours and size. The result says whether `d` changed.
   result = (false, d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
@@ -287,6 +288,8 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   var what = b.modelWords(unit, fromSurvey)
   if what.len == 0: what = b.statusWords
   elif b.statusWords.len > 0 and not b.isGiven: what.add "\n" & b.statusWords
+  let snr = b.snr.summaryWords # the record's median signal-to-noise ratio
+  if snr.len > 0 and b.state == bkDone: what.add (if what.len > 0: "\n" else: "") & snr
   let shown = [d.breakShowModel, d.breakShowPicks]
   var nd = d
   var x = top.x

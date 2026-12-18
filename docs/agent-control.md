@@ -739,7 +739,8 @@ without `parts`, and when `picks` or `geometry` is named and the choice is not o
   the panel, null when the trace filter hides it: every trace of the record has a row, in file
   order), the source and receiver stations, `offset` (the offset the model used), `pickMs`,
   `modelMs`, `residualMs` (pick less model), `alignMs`, `editShiftMs`, `drawnPickMs`,
-  `drawnModelMs`, `confidence`, `flags`, `why` and `marks`.
+  `drawnModelMs`, `confidence`, `snrDb` (the trace's signal-to-noise ratio, below), `flags`,
+  `why` and `marks`.
 - `geometry`: `trace`, `position`, `status` (`live`, `dead`, `auxiliary`), the source and the
   receiver (line, point, index, position as the program holds it: the survey's when the file is
   joined to one, else the headers'; `positionsFrom` says which), `offset` as the headers give it,
@@ -803,6 +804,18 @@ time (1.4826 times the median absolute deviation), not only the comparable ones.
 `picksGuided` and `guideNote` say, as `panels` does, when the picks shown were guided by another
 model than the one shown (while this one's are made, or when they could not be): then the
 residuals are those of another guide's picks.
+
+**Signal-to-noise** (`picks`): `snrDb` is each trace's ratio in dB, as the overlay's readout gives
+it ([plot window](plot-window.md#first-break-overlay)): (signal + noise) / noise, the mean power of
+the 500 ms after the record's first-break model time over that of up to 500 ms before it, the
+gap between them the model's guide window (`snrGapMs` in the summary), each window's mean removed;
+noise alone reads about 0 dB. An unrotated node's components share one value. A trace with none
+has `null`, and `why` says "no SNR: " and the reason: killed, dead in the headers, no first-break
+model time, no room before (or after) the first break, constant samples before it, samples that are
+not numbers, another component of its node not measured, or an unrotated geophone whose station is
+not known. The summary's `snrMedianDb` is the median of the traces that have a value
+(`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies:
+nothing is flagged for it.
 
 The summary of `geometry` has the counts by status, of positions and offsets,
 `positionsJudged` (the program's count of traces whose header position was compared),

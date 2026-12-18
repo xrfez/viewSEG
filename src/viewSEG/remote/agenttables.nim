@@ -23,6 +23,8 @@
 ##   receiver gather, is a file of its own with its own ids (the answer's `file` says which).
 ##   A receiver gather's rows also name the file and trace each was read from (`sourceFile`,
 ##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
+## - `snrDb` is each trace's signal-to-noise ratio (`core/snrwindows`), null with the reason in
+##   `why`; the summary has the record's median (`snrMedianDb`) and what the number is.
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
 ##
@@ -51,7 +53,7 @@ const
   PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
     "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
     "editShiftMs", "drawnPickMs", "drawnModelMs",
-    "confidence", "flags", "why", "marks"]
+    "confidence", "snrDb", "flags", "why", "marks"]
   GeometryColumns* = ["trace", "position", "status", "srcLine", "srcPoint", "srcIndex", "srcX",
     "srcY",
     "rcvLine", "rcvPoint", "rcvIndex", "rcvX", "rcvY", "sourceFile", "sourceTrace", "shotTime",
@@ -398,6 +400,10 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
   if model.isNaN: why.add "no model time"
   if pick.isNaN or model.isNaN: why.add "no residual"
   if not off.finite: why.add "no offset"
+  let snr = b.snrOf(t)
+  if snr.isNaN:
+    let reason = b.snrWhyOf(t)
+    why.add(if reason == snMeasured: "no SNR" else: "no SNR: " & $reason)
   let place = if i < c.positions.len and c.positions[i] >= 0: %c.positions[i] else: newJNull()
   let src = c.file.sourceCells(t, k)
   result = %*[c.file.firstTrace + t, place, num(k.srcLine), num(k.srcPoint), num(k.rcvLine),
@@ -405,7 +411,7 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
         t)), num(align),
     num(edit), (if pick.isNaN: newJNull() else: num(pick + align + edit)),
     (if model.isNaN: newJNull() else: num(model + align)),
-    (if pick.isNaN: newJNull() else: num(b.confidenceOf(t))), flagsOf(b, skip, i),
+    (if pick.isNaN: newJNull() else: num(b.confidenceOf(t))), num(snr), flagsOf(b, skip, i),
     (if why.len > 0: %why.join("; ") else: newJNull()), marksOf(marks, t, basis, pick)]
 
 proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
@@ -415,7 +421,7 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
   var h: Hash = 0
   h = h !& hash(c.file.id) !& hash(c.file.record) !& hash(b.first) !& hash(b.revision) !&
     hash(ord(b.guided)) !& hash(b.pickMs) !& hash(b.modelMs) !& hash(b.flagged) !&
-    hash(b.key.killed) !& hash(c.ruleKilled) !& hash(c.positions)
+    hash(b.key.killed) !& hash(c.ruleKilled) !& hash(c.positions) !& hash(b.snrDb)
   for r in b.skipped: h = h !& hash(ord(r))
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
@@ -466,6 +472,10 @@ func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
     "residualAllCovers": "every trace that has both a pick and a model time; the spread is " &
       "1.4826 times the median absolute deviation of pick less model",
     "offModelRows": b.rule.nOffModel + b.rule.nFarOff,
+    "snrMedianDb": num(b.snr.medianDb), "snrMeasuredTraces": b.snr.measured,
+    "snrGapMs": num(b.snrGapMs), "snrMeaning": SnrMeaning,
+    "snrCovers": "snrMedianDb is the median of snrDb over the traces that have one " &
+      "(snrMeasuredTraces of traces); an unrotated node's components share one value",
     "countingNote": "`only` offModel gives offModelTraces and farOffModelTraces together " &
       "(offModelRows); flaggedTraces counts a trace once whichever way it is flagged, " &
       "so do not add the others to it; picked + unpicked + skippedTotal is traces"}
@@ -483,9 +493,10 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   ## are file time; `alignMs` (the header alignment) and `editShiftMs` (the trace's time shift
   ## edit) are what the plot adds to a time: `drawnPickMs` and `drawnModelMs` are plot time. The
   ## flags are `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange` and
-  ## `faint` (a pick not compared with the model); when a number is `null`, `why` says why.
-  ## `marks` lists the stored judgments and overrides for each trace, with a stale reason
-  ## when the settings or judged pick changed.
+  ## `faint` (a pick not compared with the model); `snrDb` is the trace's signal-to-noise ratio
+  ## (`core/snrwindows`) and the summary has the record's median (`snrMedianDb`); when a
+  ## number is `null`, `why` says why. `marks` lists the stored judgments and overrides for
+  ## each trace, with a stale reason when the settings or judged pick changed.
   ## Only the rows `only` keeps (`PickRows`) are given, `page` of them. Without a result that is
   ## done, or with no model for a filter that needs one, a sentence says so instead.
   case b.state
@@ -542,7 +553,9 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
       "modelMs": "no model time: the trace has no offset, or the record's model could not " &
       "be fitted", "residualMs": "needs both a pick and a model time",
       "offset": "the trace has no offset the model could use", "confidence": "no pick",
-      "position": "the panel's trace filter hides the trace"}}
+      "position": "the panel's trace filter hides the trace",
+      "snrDb": "not measured: `why` says why (killed, dead, no model time, no room before " &
+      "the break, ...)"}}
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 func positionsOf(shown: openArray[int]; first, count: int): seq[int] =

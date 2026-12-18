@@ -1,0 +1,240 @@
+## The signal-to-noise ratio of each trace about the record's first-break model time
+## (`core/snrwindows`, measured at the end of `breaksOfRecord`): a known ratio read within 1 dB,
+## noise alone read as 0 dB, a trace with no room before its break, killed and dead traces with
+## no number and the reason, one value for an unrotated node's components, the record's median,
+## and the same values whichever of the overlay, the record's check or the folder scan picks.
+##
+## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
+## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
+## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
+## without a pick has a value); without the no-room reason, "trace 1: constant samples before the
+## first break"; without the killed reason, "killed trace 5 measured: nan no first-break model
+## time"; without the dead reason, "dead trace 7: no first-break model time"; without the check
+## for samples that are not numbers, "trace 10: no room after the first break"; with every row its
+## own unit, "node 0: 11.2 15.7 14.9"; without the whole-node check, "trace 1:  nan" (no reason);
+## without the incomplete-node check, "node 2 with a dead component: 17.1"; without the
+## no-station reason, "a geophone of no known station: 19.4"; with the measurement skipped when
+## a pool is shared, "the scan's value of trace 0 differs: nan against 11.2"; with the readout's
+## words left out, "SNR not measured: no room before the first break" not in the readout.
+
+import std/[math, os, strutils]
+import parseSEG
+import processSEG/core/pool
+import processSEG/synth
+import processSEG/qc/snr
+import viewSEG/core/[firstbreakjobs, firstbreaks, mapkinds, snrwindows]
+import viewSEG/core/state
+import utils/[fixtures, noisefiles, waiting]
+
+const
+  Count = 48
+  Samples = 1000
+  Dt = 2.0
+  Sigma = 0.1    ## the noise's standard deviation
+  SignalHz = 25.0
+  Strong = 100.0 ## signal over noise of the strong traces (20 dB)
+  Weak = 1.0     ## of the weak traces (0 dB): (signal + noise) / noise reads 3.0 dB
+  LateT0 = 1     ## its samples start at `LateStartMs`: no room before its break
+  LateStartMs = 60.0
+  Dead = 7       ## dead in the headers
+  NanTrace = 10  ## with `nan`, one sample after its break is not a number
+
+type Kind = enum kStrong, kWeak, kNoise
+
+func kindOf(i: int): Kind = Kind(i mod 3)
+
+func offsetOf(i: int): float64 = 100.0 + 50.0 * float64(i)
+
+func arrivalMs(x: float64): float64 = 20.0 + 0.4 * x
+
+proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true; nan = false): string =
+  ## `Count` traces of white noise (`Sigma`), with a sine of `SignalHz` from the first break on:
+  ## every third trace strong, the next weak, the next noise alone. With `nodes`, every three
+  ## traces are an unrotated node's vertical, crossline and inline components at one station,
+  ## whose coordinates are in the headers when `stations`.
+  result = fx.dir / name
+  var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1,
+    text: @["C01 signal-to-noise test"]))
+  var buf = newSeq[float32](Samples)
+  for i in 0 ..< Count:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), Dt * 1000, tsLive)
+    k.t0Ms = if i == LateT0: LateStartMs else: 0.0
+    k.offset = offsetOf(i)
+    if nodes:
+      k.traceCode = int16(12 + i mod 3)
+      k.offset = offsetOf(i - i mod 3)
+      if stations:
+        (k.srcX, k.srcY, k.rcvX, k.rcvY) = (1000.0, 500.0, 1000.0 + k.offset, 500.0)
+    if i == Dead: k.status = tsDead
+    let ratio = case kindOf(i)
+      of kStrong: Strong
+      of kWeak: Weak
+      of kNoise: 0.0
+    let amp = Sigma * sqrt(2 * ratio)
+    let at = arrivalMs(k.offset)
+    for j in 0 ..< Samples:
+      let t = k.t0Ms + float64(j) * Dt
+      buf[j] = if t >= at: float32(amp * sin(2 * PI * SignalHz * (t - at) / 1000)) else: 0
+    buf.addNoise(Sigma, int64(i + 1))
+    if nan and i == NanTrace: buf[300] = NaN
+    w.writeTrace(k, buf)
+  let log = w.close()
+  doAssert log.len == 0, $log
+
+proc breaksOf(path: string; killed: openArray[int] = []): FirstBreaks =
+  var f = openSeismic(path, keys = true)
+  result = breaksOfRecord(addr f, path, 0 ..< f.len, killed)
+  f.close()
+
+func medianOf(b: FirstBreaks; kind: Kind): float64 =
+  var xs: seq[float64] = @[]
+  for i in 0 ..< Count:
+    if kindOf(i) == kind and not b.snrDb[i].isNaN: xs.add b.snrDb[i]
+  snrSummary(xs).medianDb
+
+func same(a, b: float64): bool = (a.isNaN and b.isNaN) or a == b
+
+proc setFilters(st: var AppState; filters: set[MapFilter]) =
+  var s = st.settings
+  s.map.filters = filters
+  st.apply Command(kind: ckSettings, settings: s)
+
+proc shownBreaks(path: string; overlay: bool): FirstBreaks =
+  ## The first breaks the state keeps for `path`: picked by the overlay's job, or by the
+  ## record's check (the map's noise filters) with the overlay off.
+  var st = initAppState()
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+    st.jobs.active.len == 0)
+  if overlay:
+    var d = st.panel(MainPanel).layers[0].display
+    d.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  else:
+    st.setFilters({mfNoisy, mfWeak, mfLouder, mfNotJudged})
+  doAssert st.settle(st.firstBreaks.len == 1 and st.firstBreaks[0].state == bkDone and
+    st.jobs.active.len == 0), "no first breaks were kept"
+  result = st.firstBreaks[0]
+  st.shutdown()
+
+proc main*() =
+  block aKnownRatioAndNoiseAlone:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("known.sgy"))
+      doAssert b.hasModel and b.snrGapMs in 20.0 .. 100.0, "gap " & $b.snrGapMs
+      let strong = 10 * log10(1 + Strong)
+      let weak = 10 * log10(1 + Weak)
+      let (ms, mw, mn) = (b.medianOf(kStrong), b.medianOf(kWeak), b.medianOf(kNoise))
+      doAssert abs(mn) <= 1, "noise alone: median " & $mn & " dB, expected 0 (not +3)"
+      doAssert abs(ms - strong) <= 1, "strong traces: median " & $ms & " dB, expected " & $strong
+      doAssert abs(mw - weak) <= 1, "weak traces: median " & $mw & " dB, expected " & $weak
+      for i in 0 ..< Count:
+        if i notin [LateT0, Dead]:
+          doAssert not b.snrDb[i].isNaN, "trace " & $i & ": " & $b.snrWhy[i]
+          doAssert b.snrWhy[i] == snMeasured
+      doAssert b.snr.measured == Count - 2 and b.snr.traces == Count, $b.snr
+      doAssert b.snr.medianDb == snrSummary(b.snrDb).medianDb
+      let say = b.readoutText(0)
+      doAssert "SNR " in say and ("record median SNR" & ' ') in say and
+        ($(Count - 2) & " of " & $Count & " measured") in say, say
+
+  block noRoomBeforeTheBreak:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("late.sgy"))
+      doAssert b.snrDb[LateT0].isNaN and b.snrWhy[LateT0] == snNoRoom,
+        "trace " & $LateT0 & ": " & $b.snrWhy[LateT0] & " " & $b.snrDb[LateT0]
+      doAssert "SNR not measured: no room before the first break" in b.readoutText(LateT0),
+        b.readoutText(LateT0)
+
+  block killedAndDeadHaveNoNumber:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("killed.sgy"), [5])
+      doAssert b.snrDb[5].isNaN and b.snrWhy[5] == snKilled,
+        "killed trace 5 measured: " & $b.snrDb[5] & " " & $b.snrWhy[5]
+      doAssert b.snrDb[Dead].isNaN and b.snrWhy[Dead] == snDead,
+        "dead trace " & $Dead & ": " & $b.snrWhy[Dead]
+      doAssert b.snr.measured == Count - 3, $b.snr
+      doAssert snrText(b.snrDb[5], b.snrWhy[5]) == "SNR not measured: killed"
+      doAssert "missing" notin snrText(NaN, snDead)
+
+  block samplesThatAreNotNumbers:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("nan.sgy", nan = true))
+      doAssert b.snrDb[NanTrace].isNaN and b.snrWhy[NanTrace] == snNotFinite,
+        "trace " & $NanTrace & ": " & $b.snrWhy[NanTrace]
+      doAssert b.snrWhy[NanTrace + 1] == snMeasured, "only the trace with the NaN"
+
+  block anUnrotatedNodeHasOneValue:
+    withFixtures fx:
+      let path = fx.noisyShot("nodes.sgy", comps = 3)
+      let b = breaksOf(path)
+      doAssert b.hasModel
+      var nodes = 0
+      for node in 0 ..< NoisyTraces div 3:
+        let (a, c, d) = (b.snrDb[3 * node], b.snrDb[3 * node + 1], b.snrDb[3 * node + 2])
+        if not a.isNaN:
+          inc nodes
+          doAssert a == c and a == d, "node " & $node & ": " & $a & " " & $c & " " & $d
+      doAssert nodes >= NoisyTraces div 6, "nodes measured: " & $nodes
+      # a component killed: the node has no value
+      let k = breaksOf(path, [7])
+      doAssert k.snrWhy[7] == snKilled
+      for r in [6, 8]:
+        doAssert k.snrDb[r].isNaN and k.snrWhy[r] == snNodePart,
+          "node 2 with a killed component: " & $k.snrDb[r] & " " & $k.snrWhy[r]
+      # a component dead in the headers: still one of its node's, which has no value
+      let d = breaksOf(fx.snrShot("deadnode.sgy", nodes = true))
+      doAssert d.hasModel and d.fittedFrom == "the vertical traces", d.fittedFrom
+      doAssert d.snrWhy[Dead] == snDead
+      for r in [6, 8]:
+        doAssert d.snrDb[r].isNaN and d.snrWhy[r] == snNodePart,
+          "node 2 with a dead component: " & $d.snrDb[r] & " " & $d.snrWhy[r]
+      doAssert not d.snrDb[9].isNaN and d.snrDb[9] == d.snrDb[10] and d.snrDb[9] == d.snrDb[11],
+        "node 3: " & $d.snrDb[9] & " " & $d.snrDb[10] & " " & $d.snrDb[11]
+      # no station to tell the nodes apart: no geophone is measured alone
+      let u = breaksOf(fx.snrShot("nostation.sgy", nodes = true, stations = false))
+      doAssert u.hasModel
+      for r in [9, 10, 11]:
+        doAssert u.snrDb[r].isNaN and u.snrWhy[r] == snNoStation,
+          "a geophone of no known station: " & $u.snrDb[r] & " " & $u.snrWhy[r]
+
+  block everyCallerGetsTheSameValue:
+    withFixtures fx:
+      let path = fx.noisyShot("callers.sgy")
+      let overlay = shownBreaks(path, overlay = true)
+      let check = shownBreaks(path, overlay = false)
+      # the folder scan's call: its own pool shared by the records it judges
+      var f = openSeismic(path, keys = true)
+      var workers = newProcessPool(2)
+      let scan = breaksOfRecord(addr f, path, 0 ..< f.len, [],
+        proc (done, total: int): bool = true, shared = addr workers)
+
+      f.close()
+      doAssert overlay.snr.measured > NoisyTraces div 2, $overlay.snr
+      for i in 0 ..< NoisyTraces:
+        doAssert same(check.snrDb[i], overlay.snrDb[i]) and check.snrWhy[i] == overlay.snrWhy[i],
+          "the check's value of trace " & $i & " differs: " & $check.snrDb[i] & " against " &
+          $overlay.snrDb[i]
+        doAssert same(scan.snrDb[i], overlay.snrDb[i]) and scan.snrWhy[i] == overlay.snrWhy[i],
+          "the scan's value of trace " & $i & " differs: " & $scan.snrDb[i] & " against " &
+          $overlay.snrDb[i]
+
+  block theWindowsAndTheirWords:
+    let p = snrParams(40)
+    doAssert p.signalStartMs == 0 and p.signalEndMs == SnrSignalMs and
+      p.noiseStartMs == -540 and p.noiseEndMs == -40 and p.estimator == seRatio
+    doAssert readSpan(1000, 0, 2, 40, 1000) == 229 .. 751
+    doAssert readSpan(NaN, 0, 2, 40, 1000).len == 0
+    doAssert readSpan(5000, 0, 2, 40, 1000).len == 0, "a model past the trace's end"
+    doAssert reasonOf(WindowPowers(signal: 1, noise: NaN)) == snNoRoom
+    doAssert reasonOf(WindowPowers(signal: NaN, noise: 1)) == snNoRoomAfter
+    doAssert reasonOf(WindowPowers(signal: 1, noise: 0)) == snFlat
+    doAssert reasonOf(WindowPowers(signal: 1, noise: 1)) == snMeasured
+    let s = snrSummary([1.0, NaN, 3.0, 10.0, 2.0])
+    doAssert s.medianDb == 2.5 and s.measured == 4 and s.traces == 5, $s
+    doAssert s.summaryWords == "record median SNR 2.5 dB, 4 of 5 measured", s.summaryWords
+    doAssert snrSummary([NaN]).summaryWords == "no trace of the record measured for SNR"
+
+when isMainModule:
+  main()

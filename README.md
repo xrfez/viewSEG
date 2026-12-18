@@ -182,7 +182,8 @@ viewSEG is released often. Later:
 
 - Brute stack, CMP gathers and binning.
 - A velocity model window.
-- Signal-to-noise measurement and rotation of node components.
+- Signal-to-noise limits, flags and map colours (each trace's ratio is in the
+  [first-break overlay](docs/plot-window.md#first-break-overlay)), and rotation of node components.
 - Printable PDF reports.
 - Reading and writing tape.
 

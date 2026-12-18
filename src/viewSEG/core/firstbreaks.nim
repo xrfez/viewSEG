@@ -20,13 +20,17 @@
 ## - What the model is, in words (`modelWords`, for the key's tooltip) and as
 ##   numbers (`velocityUnit`, `segments`): a refraction fit to the record's own
 ##   picks, its velocity or velocities in the offsets' unit per second.
+## - Each trace's signal-to-noise ratio about the fit's time (`snrDb`, `snrOf`), or why it has
+##   none (`snrWhy`), and the record's median (`snr`): `core/snrwindows`. The readout ends with
+##   them.
 
 import std/[math, strutils]
 import parseSEG
 import processSEG/qc/[firstbreak, shotfit]
-import breakmodel, breakrule, components, edits, jobs, join, mapkinds, processing, session
+import breakmodel, breakrule, components, edits, jobs, join, mapkinds, processing, session,
+  snrwindows
 
-export breakrule
+export breakrule, snrwindows
 
 const
   FirstPassWindowMs* = 20.0 ## the first pass's window: the picker's default
@@ -141,6 +145,12 @@ type
     receiverGather*: bool
       ## the record is a receiver gather: each trace is from another shot (`GatherShotNote`),
       ## and the traces beside a trace are those nearest in offset
+    snrDb*: seq[float64]
+      ## per trace of the record: its signal-to-noise ratio in dB (`core/snrwindows`) around the
+      ## time of the record's own fit (a given model, `withModel`, does not move it); NaN for none
+    snrWhy*: seq[SnrReason] ## per trace: why it has no `snrDb` (`snMeasured` when it has one)
+    snrGapMs*: float64 ## the gap between the two windows: the guide window of the record's fit
+    snr*: SnrSummary ## the median of `snrDb` and how many traces have a value
     revision*: int ## bumped when the lists change
 
 func sameRecord*(a, b: BreakKey): bool =
@@ -289,6 +299,17 @@ func faintOf*(b: FirstBreaks; trace: int): bool =
     (i < b.rule.noBreak.len and b.rule.noBreak[i]) or
       (i < b.rule.beyond.len and b.rule.beyond[i])
 
+func snrOf*(b: FirstBreaks; trace: int): float64 =
+  ## The signal-to-noise ratio of file trace `trace`, in dB; NaN for none (`snrWhyOf`).
+  let i = b.place(trace)
+  if i >= 0 and i < b.snrDb.len: b.snrDb[i] else: NaN
+
+func snrWhyOf*(b: FirstBreaks; trace: int): SnrReason =
+  ## Why file trace `trace` has no signal-to-noise ratio; `snMeasured` when it has one, or
+  ## when the record has no result for it.
+  let i = b.place(trace)
+  if i >= 0 and i < b.snrWhy.len: b.snrWhy[i] else: snMeasured
+
 func setRule*(b: var FirstBreaks) =
   ## Applies the rule (`applyRule`) to the picks and the model times of `b`, and sets
   ## `flagged`, `thresholdMs`, `compared`, `offModel` and `medianDiffMs` from it, so the
@@ -435,6 +456,10 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
     if b.rule.farOff[i]: result.add ", far off the model"
     if b.rule.noBreak[i]: result.add ", no break found"
     if b.rule.beyond[i]: result.add ", beyond the offsets where breaks are seen"
+  if i >= 0 and i < b.snrDb.len:
+    result.add ", " & snrText(b.snrDb[i], b.snrWhy[i])
+    let record = b.snr.summaryWords
+    if record.len > 0: result.add " (" & record & ")"
 
 func velocityUnit*(u: SurveyUnit): string =
   ## The unit the fitted velocity is read in, as the f-k's velocity label follows the

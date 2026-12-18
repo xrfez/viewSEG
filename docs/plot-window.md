@@ -818,6 +818,20 @@ restored, and a result that arrives after the record, the keys or the edits it w
 changed is dropped. The status bar adds, for the trace under the pointer, the model's time, the
 pick's and their difference.
 
+**Signal-to-noise.** The same job measures each trace's signal-to-noise ratio, in dB, about the
+record's own fitted model (a given model does not move it): the mean power of the 500 ms after
+the model's time over that of up to 500 ms before it, with a gap as wide as the model's guide
+window (20 to 100 ms) between them, each window's mean removed, on the samples as loaded (a raw
+sweep record: its correlated view, as the picks are). It reads (signal + noise) / noise: noise
+alone is about 0 dB. An unrotated node's three geophones get one value, from the sums of their
+powers; a hydrophone its own. The record's figure is the median of its measured traces, with
+"n of m measured". The status bar's first-break words end with the trace's value, "SNR 12.3 dB",
+or why it has none ("SNR not measured: killed", "dead in the headers", "no first-break model
+time", "no room before the first break", "another component of its node is not measured", "an
+unrotated geophone whose node's station is not known", ...), and the record's median ("record
+median SNR 10.4 dB, 40 of 48 measured"); the key's tooltip gives the median too. The numbers are
+fixed; no limit flags a trace yet. The extra read takes only the samples the windows span.
+
 The setting is the window's, off in a new one until turned on, and kept with the plot's
 display (`firstBreaks` in `settings.nif`) so a new plot starts as the last was left; a display
 preset does not carry it.

@@ -26,6 +26,13 @@
 ##    times are `ShotFit.modelMs` (or the one line's), and `FirstBreaks.setRule` decides
 ##    which traces are off with processSEG's rule (`qc/breakrule`).
 ##
+## 5. **Signal-to-noise**: with the record's fit trusted, the record is read once more a chunk at a
+##    time, only the columns the windows about each trace's fit time span (a view's listen traces
+##    whole), and each trace's ratio is measured on the samples as loaded with processSEG's
+##    `windowPowersInto` and `unitSnrDb` (`core/snrwindows`: the windows, one value for an
+##    unrotated node, the reasons for none). Every caller (the overlay, the record's check, the
+##    folder scan) gets it from here.
+##
 ## When the first pass gives no model to trust, its picks stand, and `passNote` says so.
 ## The record is taken as one spread for the line (`fitShot`'s own `suspect` flags, which
 ## are meaningless for a 3D record, are not used); the stations are compared along their
@@ -58,12 +65,12 @@
 ## The job is posted as `mkFirstBreaks`; the state drops an answer whose job
 ## it no longer waits for.
 
-import std/[algorithm, cpuinfo, math, os, sequtils, tables]
+import std/[algorithm, cpuinfo, math, options, os, sequtils, tables]
 import parseSEG
 import processSEG/core/[pool, rows, types, workspace]
 import processSEG/pipeline
 import processSEG/filter/[design, iir]
-import processSEG/qc/[firstbreak, shotfit]
+import processSEG/qc/[exclusion, firstbreak, shotfit, snr]
 import processSEG/stack/stack
 import processSEG/qc/breakrule
 import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
@@ -128,6 +135,122 @@ proc smoothedCopy*(samples: Tensor[float32]; meta: ChunkMeta; plan: IirPlan[floa
   result = samples.clone()
   plan.applyFilter(result, meta, ws)
 
+func snrStart(why: openArray[SkipReason]; keys: openArray[TraceKeys]): seq[SnrReason] =
+  ## Each trace's reason for no signal-to-noise ratio before it is measured: why the picker
+  ## left it out, dead in the headers, else no model time (`measureSnr` measures those that have
+  ## one).
+  result = newSeq[SnrReason](keys.len)
+  for i in 0 ..< keys.len:
+    result[i] = case why[i]
+      of srKilled: snKilled
+      of srInterval: snInterval
+      of srUnreadable: snUnreadable
+      of srUnit: snUnit
+      of srNone: (if keys[i].status == tsDead: snDead else: snNoModel)
+
+proc rotatedOf(f: SeismicFile; traces: Slice[int]; keys: openArray[TraceKeys]): seq[bool] =
+  ## Whether each trace's orientation header says rotation was applied (`traceRolesInto`).
+  result = newSeq[bool](keys.len)
+  for i in 0 ..< keys.len:
+    if keys[i].isSeismic:
+      try:
+        let o = f.traceOrientation(traces.a + i)
+        result[i] = o.isSome and o.get.rotationApplied != 0
+      except ValueError, SegTruncatedError:
+        result[i] = false # no orientation to read: taken as not rotated
+
+proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
+    keys: openArray[TraceKeys]; view: CorrelateView;
+    viewWs: var CorrelateWorkspace; cols: int; rotated: openArray[bool];
+    progress: BreakProgress; total: int; b: var FirstBreaks): string =
+  ## Measures the signal-to-noise ratio (`core/snrwindows`) of each trace of `b` that has a model
+  ## time and no reason set yet (`snrStart`), the record read once more a chunk at a time, only
+  ## the columns the chunk's windows span (a view's listen traces whole), on the samples as
+  ## loaded. An unrotated node's components (`rotated`) get one value; one killed or not
+  ## measured, or one the node lacks (`incompleteOf`), leaves the node without a value.
+  ## Returns the file's words when it is found cut short ("" otherwise); raises
+  ## `JobCancelledError` when `progress` says stop.
+  template f: untyped = file[]
+  let n = traces.len
+  let params = snrParams(b.snrGapMs)
+  var powers = newSeq[WindowPowers](n)
+  var wanted = newSeq[bool](n)
+  for i in 0 ..< n:
+    powers[i] = WindowPowers(signal: NaN, noise: NaN)
+    if b.snrWhy[i] == snNoModel and not b.modelMs[i].isNaN:
+      (wanted[i], b.snrWhy[i]) = (true, snMeasured)
+  var first = traces.a
+  while first <= traces.b:
+    let part = first .. min(traces.b, first + BreakChunk - 1)
+    var span = 1 .. 0
+    if view == nil:
+      for t in part:
+        let i = t - traces.a
+        if wanted[i]:
+          let s = readSpan(b.modelMs[i], keys[i].t0Ms, b.dtMs, b.snrGapMs, cols)
+          if s.len > 0: span = (if span.len == 0: s else: min(span.a, s.a) .. max(span.b, s.b))
+    else:
+      span = 0 .. cols - 1
+    var any = false
+    for t in part: any = any or wanted[t - traces.a]
+    if any and span.len > 0:
+      var samples: Tensor[float32]
+      var failed: seq[int] = @[] # rows of this chunk (0-based in it) that could not be read
+      if view == nil:
+        if not f.inMemory: fs.mappedRead(path)
+        var log: DiagLog
+        samples = f.readTraces(part, span, log)
+        for d in log:
+          if d.loc.trace in part: failed.add d.loc.trace - part.a
+      else:
+        samples = readListenChunk(view, file, part, viewWs)
+        failed = viewWs.failed
+      let cut = cutWhy(f)
+      if cut.len > 0: return extractFilename(path) & ": " & cut
+      let own = if view == nil: f.rowsOf(part) else: default(typeof(f.rowsOf(part)))
+      var chunkKeys: seq[TraceKeys] = @[]
+      var counts, skip: seq[int] = @[]
+      var refMs = newSeq[float64](part.len)
+      for r in 0 ..< part.len:
+        let i = part.a - traces.a + r
+        chunkKeys.add keys[i]
+        counts.add (if view == nil: own.numSamples(r) else: cols)
+        refMs[r] = b.modelMs[i]
+        if wanted[i] and r in failed:
+          (wanted[i], b.snrWhy[i]) = (false, snUnreadable)
+        elif wanted[i] and samples.hasNonFinite(r, clamp(counts[r] - span.a, 0,
+            samples.shape[1])):
+          (wanted[i], b.snrWhy[i]) = (false, snNotFinite)
+        if not wanted[i]: skip.add r
+      let chunkMeta = initChunkMeta(rowsOf(chunkKeys, counts), b.dtMs, span.a, skip)
+      var got = newSeq[WindowPowers](part.len)
+      windowPowersInto(samples, chunkMeta, params, refMs, got)
+      for r in 0 ..< part.len:
+        if wanted[part.a - traces.a + r]: powers[part.a - traces.a + r] = got[r]
+    first = part.b + 1
+    if progress != nil and not progress(total, total):
+      raise newException(JobCancelledError, "cancelled")
+  let all = initChunkMeta(rowsOf(keys, newSeq[int](n)), b.dtMs) # a killed trace is in its node
+  var roles = newSeq[TraceRole](n)
+  all.traceRolesInto(gatherDomainOf(all), rotated, roles)
+  let units = unitsOf(roles)
+  let incomplete = incompleteOf(units, roles)
+  for u, unit in units:
+    var whole = not incomplete[u]
+    if roles[unit[0]].withoutNode and b.snrWhy[unit[0]] == snMeasured:
+      (whole, b.snrWhy[unit[0]]) = (false, snNoStation)
+    for r in unit:
+      if b.snrWhy[r] != snMeasured or reasonOf(powers[r]) != snMeasured: whole = false
+    if whole:
+      let db = unitSnrDb(powers, unit, params.estimator)
+      for r in unit: b.snrDb[r] = db
+    else:
+      for r in unit:
+        if b.snrWhy[r] == snMeasured:
+          let own = reasonOf(powers[r])
+          b.snrWhy[r] = if own == snMeasured: snNodePart else: own
+  ""
+
 proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     killed: openArray[int]; progress: BreakProgress = nil;
     off: openArray[uint8] = []; guide: BreakModel = BreakModel();
@@ -171,10 +294,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   let n = traces.len
   result = FirstBreaks(state: bkDone, first: traces.a, pickMs: newSeq[float64](n),
     modelMs: newSeq[float64](n), confidence: newSeq[float64](n), shiftMs: newSeq[float64](n),
-    flagged: newSeq[bool](n), dtMs: NaN, thresholdMs: NaN, receiverGather: gather)
+    flagged: newSeq[bool](n), dtMs: NaN, thresholdMs: NaN, receiverGather: gather,
+    snrDb: newSeq[float64](n), snrWhy: newSeq[SnrReason](n), snrGapMs: NaN)
   for i in 0 ..< n:
     result.pickMs[i] = NaN
     result.modelMs[i] = NaN
+    result.snrDb[i] = NaN
   if n == 0: return
   var keys = newSeq[TraceKeys](n)
   var dt = NaN
@@ -384,7 +509,9 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   result.picks = picks
   result.skipped = why
   result.source = if not any: bsNone elif surveyed: bsSurvey else: bsFile
-  if not any: return
+  if not any:
+    (result.snrWhy, result.snr) = (snrStart(why, keys), snrSummary(result.snrDb))
+    return
   # one kind of sensor is fitted (a node record's components are not comparable);
   # the others are given the model's time
   let (mask, what) = fitMask(keys, off)
@@ -596,6 +723,15 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.geometry.ownComparable = own.nComparable
     result.geometry.guideWindowMs = shownW
     result.setRule()
+    result.snrGapMs = guideWindowMs(final.tr.sigmaMs)
+  # the signal-to-noise ratio of each trace about the record's own fit (no model: none)
+  result.snrWhy = snrStart(why, keys)
+  if final.tr.trusted:
+    let rotated = if result.fittedFrom.len > 0: rotatedOf(f, traces, keys) else: @[]
+    cutStop = measureSnr(file, path, traces, keys, view, viewWs, cols, rotated, progress,
+      total, result)
+    stopIfCut()
+  result.snr = snrSummary(result.snrDb)
 
 proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
     traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[]): JobWork {.jobMaker.} =

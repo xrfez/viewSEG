@@ -24,7 +24,8 @@
 ## with the range ending at the first bin where few breaks are seen, "the range ends at 1102.5"
 ## on the 80 ms drift;
 ## with the pick choice left out of the key, "0 jobs in 200 frames" for the choice (the picks
-## were not made again on the samples as recorded).
+## were not made again on the samples as recorded); with the readout's signal-to-noise words left
+## out, the planted trace's "SNR" check.
 
 import std/[math, os, strutils]
 import parseSEG
@@ -81,6 +82,10 @@ proc main*() =
       doAssert abs(b.modelOf(PlantedTrace) - truth) <= 8, "the model followed the planted trace"
       let say = b.readoutText(PlantedTrace)
       doAssert "model" in say and "pick" in say and "+" in say, say
+      # its signal-to-noise ratio and the record's median follow
+      doAssert not b.snrOf(PlantedTrace).isNaN and
+        ("SNR " & formatFloat(b.snrOf(PlantedTrace), ffDecimal, 1) & " dB") in say and
+        b.snr.summaryWords in say and b.snr.measured > Traces div 2, say
       doAssert b.readoutText(Traces + 5) == "", "a trace outside the record has no words"
 
   block offsetsFromTheFilesOwnCoordinates:
