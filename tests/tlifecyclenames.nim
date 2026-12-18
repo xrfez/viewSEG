@@ -16,6 +16,9 @@
 ## with `closeProject` passed on, "a project-flow helper is named". With
 ## `export inbox` passing everything on, `declared(drainForShutdown)` was true
 ## ("the shutdown drain is named").
+## With the shutdown drain still exported by `inbox` but excluded by `state`,
+## both qualified calls compiled ("shutdown drain visible through inbox true,
+## through state.inbox true").
 
 import std/assertions
 import utils/[defaultnames, leaveasknames, projectflownames, relaunchnames, statelifenames,
@@ -36,6 +39,7 @@ proc main*() =
   doAssert stateLifecycleKept(), "a name an importer had is gone"
   doAssert stateDecisionsHidden(), "a lifecycle decision is named"
   doAssert stateShutdownDrainHidden(), "the shutdown drain is named"
+  checkQualifiedDrains()
   doAssert projectFlowHidden(), "the project flow is named"
   doAssert projectFlowHelpersHidden(), "a project-flow helper is named"
   doAssert projectFlowNamesKept(), "a project-flow name an importer had is gone"

@@ -12,6 +12,8 @@
 ## asked about" and "the drop was not asked about"; with `answer` not setting
 ## `stopsWork`, "going on did not leave"; with `userWrite` off the keep job,
 ## "the import is not named". Waiting for a copy missed the database write.
+## Returning early for an agent's Close of the default project failed with
+## "the default project's Close from agent control did not log a message".
 ##
 ## A shot-log import's merge is that writing work, named as the import of the
 ## log, so Quit (the list Close, Open and New ask from) asks while it runs; the
@@ -100,8 +102,12 @@ proc main*() =
       discard st.batch(fx.dir / "out")
       doAssert st.writingWork.len == 1, $st.writingWork
       for origin in [coWindow, coAgent]:
+        let serial = st.log.nextSerial
         st.apply Command(kind: ckCloseProject, origin: origin)
-        let said = st.log[st.log.len - 1].text
+        doAssert st.log.nextSerial > serial,
+          "the default project's Close from " & $origin & " did not log a message"
+        var said = ""
+        for entry in st.log.since(serial): said = entry.text
         doAssert not st.leaveAsking and said.startsWith("The default project stays open"),
           "the default project's Close from " & $origin & " was asked about: " & said
       discard st.shutdown()

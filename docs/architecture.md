@@ -261,8 +261,10 @@ thread (`saveSettings`, `saveArrangement`, `saveProject`) and take the outcome o
 `leaveProject` cancels shot-log writes, queues the saves, clears the session, hands over
 pending edits and queues the lock release. It then restores the user state and adopts the
 user records store when requested; it reloads the reference archive itself (`loadReferences`).
-`core/state`'s shutdown releases project locks in unread open replies. It also sets the inbox
-to release locks from replies posted by workers that outlive shutdown.
+`core/state`'s shutdown uses `core/inboxshutdown` to drain unread open replies and arm
+lock release for replies posted by workers that outlive shutdown. Shutdown reposts the
+unread replies to release their locks. The inbox exposed through `core/state` offers the
+ordinary frame drain.
 `core/state` supplies the join cleanup (`dropOldJoins`) for the leave and the open. On a
 completed open, `takeOpened` captures correlation marks before leaving the old project. It binds
 the new records store before requesting survey restore, starts the data-folder listing, checks

@@ -1,5 +1,6 @@
 ## Names an importer of the program state can declare of the project lifecycle.
 
+import std/assertions
 import viewSEG/core/state
 
 proc stateLifecycleHidden*(): bool =
@@ -20,3 +21,16 @@ proc stateShutdownDrainHidden*(): bool =
   ## The drain that arms shutdown's release of project locks is core's own; the
   ## frame's drain is still named.
   not declared(drainForShutdown) and declared(drainInto)
+
+proc checkQualifiedDrains*() =
+  ## Checks the drains through both module qualifiers exposed by `core/state`.
+  var box: Inbox
+  var messages: seq[Msg] = @[]
+  const
+    inboxCanArm = compiles(inbox.drainForShutdown(box, messages))
+    stateInboxCanArm = compiles(state.inbox.drainForShutdown(box, messages))
+  doAssert not (inboxCanArm or stateInboxCanArm),
+    "shutdown drain visible through inbox " & $inboxCanArm &
+    ", through state.inbox " & $stateInboxCanArm
+  doAssert compiles(inbox.drainInto(box, messages)), "inbox's frame drain is gone"
+  doAssert compiles(state.inbox.drainInto(box, messages)), "state.inbox's frame drain is gone"

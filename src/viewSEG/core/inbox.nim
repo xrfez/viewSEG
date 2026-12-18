@@ -524,7 +524,7 @@ proc poster*(b: Inbox): Poster =
 
 proc post*(p: Poster; msg: sink Msg) {.raises: [].} =
   ## Hands `msg` to the UI thread. Any thread.
-  ## Once shutdown has armed it (`drainForShutdown`), releases a project-open reply's
+  ## Once shutdown has armed it, releases a project-open reply's
   ## lock before queueing it, for the rest of the inbox's life.
   assert p.p != nil, "a Poster made with poster(inbox)"
   withLock p.p.lock:
@@ -554,10 +554,3 @@ proc drain(b: Inbox; dest: var seq[Msg]; releaseProjectLocks: bool) =
 proc drainInto*(b: Inbox; dest: var seq[Msg]) {.inline.} =
   ## Replaces `dest` with every message posted since the last call, oldest first.
   b.drain(dest, releaseProjectLocks = false)
-
-proc drainForShutdown*(b: Inbox; dest: var seq[Msg]) {.inline.} =
-  ## Like `drainInto`, for shutdown's last drain only: also arms the release, so
-  ## every project-open reply posted from now on releases its lock before it is
-  ## queued (`post`). Repost the drained open replies to release their locks too.
-  ## Core only: `core/state` does not pass it on.
-  b.drain(dest, releaseProjectLocks = true)

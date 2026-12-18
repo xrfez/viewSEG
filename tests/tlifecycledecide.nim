@@ -13,6 +13,7 @@ from viewSEG/core/jobs import JobState, jsFailed, jsDone
 import viewSEG/core/app/lifecycle
 
 proc main*() =
+  ## Checks the command, Close and Open decision tables and failure outcomes.
   block command_rows:
     for (kind, origin, inProject, opening, want) in [
         (ckBrowse, coWindow, true, true, cmApply),

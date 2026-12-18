@@ -133,6 +133,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
   vendormaps, vibprofile, viewport, watch, windowbook, zoom
 import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
+from inboxshutdown import drainForShutdown
 from writeest import sizeWords
 import command
 import app/agentoptions
@@ -208,7 +209,7 @@ from panels import MainPanel
 import panels, settings, spectra, survey, project
 export MainPanel
 
-export inbox except drainForShutdown # shutdown's own: core only
+export inbox
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity,
     jobs, join, joinedsurvey, listsync,
     shotfollowtarget, shotselect,
@@ -811,7 +812,7 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## including unread replies returned to the inbox.
   var late = move state.heldMail
   var more: seq[Msg] = @[]
-  state.inbox.drainForShutdown(more)
+  drainForShutdown(state.inbox, more)
   for m in more.mitems: late.add move m
   var told: seq[LogEntry] = @[]
   for m in late.mitems:
