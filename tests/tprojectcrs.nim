@@ -8,7 +8,7 @@
 ##   header said;
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
-## - a document with no system written as it always was;
+## - a document with no system written without a CRS node, including the empty preset list;
 ## - the files' systems as one node, each entry with its original's paths and identity: an
 ##   entry with a different path or identity is reported
 ##   and left out; the node kept as it was by a program that does not know it;
@@ -107,7 +107,8 @@ const Before = """
   (join (trailingDigits false) (multiComponent false) (coordinates fill) (traceMatch auto) (lineNames))
   (units (survey usFeet) (file feet) (surveyFromHeaders false) (fileFromHeaders false))
   (notes "H20 grid units: US survey feet"))
- (referenceId ""))
+ (referenceId "")
+ (displayPresets))
 """
 
 proc sample(): ProjectDoc =

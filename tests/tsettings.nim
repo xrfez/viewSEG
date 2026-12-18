@@ -42,6 +42,8 @@
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
 ## Dropping the lower bounds accepted negative bins, one sector or too small a tolerance.
 ##
+## Reading presets into settings kept an old preset on the next write.
+## Treating the old key as unknown reported a problem.
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
 
 import std/[assertions, math, monotimes, os, random, sequtils, strutils, times]
@@ -100,10 +102,6 @@ proc everyFieldSet(): Settings =
       phasePicture: ppSigned),
       live: SpectrumDisplay(scale: ssLinear, logFrequency: true, time: stWhole, raw: false,
       processed: false, response: false, phase: true, phasePicture: ppDelayRemoved)),
-    displayPresets: @[DisplayPreset(name: "Section", display: DisplaySettings(mode: dmDensity,
-      colourMap: cmViridis, gain: dgFixed, fixedClip: 0.5, clipPercentile: 97)),
-      DisplayPreset(name: "Wiggles", display: DisplaySettings(fills: {}, overlap: 3,
-      fixedClip: 2))],
     tray: TrayOptions(icon: false, minimize: true),
     plotOptions: PlotOptions(
       spectrogram: SpectrogramOptions(windowMs: 64, overlap: 50, floorDb: -80,
@@ -193,8 +191,7 @@ proc main*() =
     doAssert s.plot.display.untilMs == 2000, "the Exponential gain's cutoff takes its default"
     doAssert not s.hideKilled and s.spectrum == SpectrumOptions(),
       "the spectrum windows' settings take their defaults"
-    doAssert s.plot.display.colourMap == cmGrey and s.displayPresets.len == 0,
-      "density's colour map and the display presets take their defaults"
+    doAssert s.plot.display.colourMap == cmGrey, "density's colour map takes its default"
     doAssert s.plot.seismic and not s.plot.auxiliary,
       "the Seismic / Aux choice takes its default"
     doAssert cleaned(s)[1] == 0
@@ -473,6 +470,13 @@ proc main*() =
     let bad = readSettings("(settings (version 1) (output (segyRevision segy99)))",
       "settings.nif", Settings(), problems)
     doAssert bad.output.segyRevision == orSame and problems.len == 1, $problems
+
+  block oldDisplayPresets:
+    var problems: seq[string] = @[]
+    let old = readSettings("""(settings (version 1) (displayPresets (preset "LegacyLook")))""",
+      "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "old preset key reported a problem"
+    doAssert "LegacyLook" notin settingsDocument(old), "settings kept an old display preset"
 
   block everyField:
     let s = everyFieldSet()

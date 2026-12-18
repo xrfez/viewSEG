@@ -131,17 +131,17 @@ type
 
   ProjectDoc* = object
     ## What the project document holds.
-    version*: int = ProjectVersion ## as read: a later version's is not opened
+    version*: int = ProjectVersion      ## as read: a later version's is not opened
     id*: string ## 32 lower-case hexadecimal characters, made with the project; "" when the document has none
     name*: string
     created*: Time
-    data*: seq[ProjectPath]        ## the data folders, the first listed when the project opens
-    survey*: seq[SurveyEntry]      ## the files confirmed by the records database
-    unheld*: seq[SurveyEntry]      ## document entries the local database has yet to confirm
-    importing*: seq[ImportFile]    ## entries of an interrupted import, checked on reopen
-    options*: JoinOptions          ## the import's options
-    units*: JoinUnits              ## its units, as the user confirmed them or the headers said
-    notes*: seq[string]            ## what the survey files' headers say of the datum and the units
+    data*: seq[ProjectPath]             ## the data folders, the first listed when the project opens
+    survey*: seq[SurveyEntry]           ## the files confirmed by the records database
+    unheld*: seq[SurveyEntry]           ## document entries the local database has yet to confirm
+    importing*: seq[ImportFile]         ## entries of an interrupted import, checked on reopen
+    options*: JoinOptions               ## the import's options
+    units*: JoinUnits                   ## its units, as the user confirmed them or the headers said
+    notes*: seq[string]                 ## what the survey files' headers say of the datum and the units
     fileMoves*, fileRules*: int
       ## the moves and rules an older file's `(stationMoves)` and `(traceRules)` hold: read,
       ## counted and not kept (the records database holds the lists); never written
@@ -152,10 +152,9 @@ type
     underlaysLater*: seq[NifNode] ## children of `(underlays)` this version does not know
     imported*: Time ## when the survey was imported
     store*: StoreInfo
-    displayPresets*: seq[DisplayPreset]
+    displayPresets*: seq[DisplayPreset] ## named displays in the order saved
     processing*: Processing ## the plot's filters in the project
     hasProcessing*: bool ## `processing` was set in the project (else the user's stand)
-    hasPresets*: bool ## `displayPresets` were set in the project (else the user's)
     outputPatterns*: seq[OutputPattern]
       ## how a file written from this project is named
     hasOutputPatterns*: bool

@@ -33,7 +33,7 @@
 ## adding "survey" back to the folders New makes (projectjobs.nim makeProject).
 ## Without seeding the layout in makeProject, the new folder had no layout.nif.
 ## Leaving the new layout off the rollback list left it after the vendor note failed.
-## Seen to fail: with New project taking `kept.displayPresets`, "New project did not take the
+## Seen to fail: with New project taking only stored presets, "New project did not take the
 ## presets in effect"; with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey".
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
@@ -1044,16 +1044,24 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Changed look")
-      doAssert st.livePresets.anyIt(it.name == "Changed look"), "the preset was not made"
+      st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+        presetAction: paSave, presetName: "Temporary")
+      doAssert st.livePresets.len == 2 and st.project.doc.displayPresets.len == 1
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 2", dataFolders: @[field],
         takePresets: true)
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
         st.project.dir == canonical(fx.dir / "Look 2")), "the second project was not made"
+      doAssert st.livePresets.len == 2, "New project did not take the presets in effect"
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 3", dataFolders: @[field])
+      doAssert st.settle(st.project.dir == canonical(fx.dir / "Look 3") and
+        st.projectOpening.len == 0)
+      doAssert st.livePresets.len == 0 and st.project.doc.displayPresets.len == 0,
+        "unticked New copied presets"
       st.flushFiles()
       st.shutdown()
       var problems: seq[string]
       let back = readProject(readFile(fx.dir / "Look 2" / "project.nif"), "project.nif", problems)
-      doAssert back.hasPresets and back.displayPresets.anyIt(it.name == "Changed look"),
+      doAssert back.displayPresets.mapIt(it.name) == @["Changed look", "Temporary"],
         "New project did not take the presets in effect: " & $back.displayPresets.mapIt(it.name)
   echo "tprojectflow: done"
 

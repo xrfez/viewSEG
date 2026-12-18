@@ -42,10 +42,9 @@ export surveyrestore.restoreWork, surveyrestore.planWork
 type NewProject* = object
   ## What Project > New project makes.
   name*: string
-  data*: seq[string]   ## the data folders, absolute
-  arrangement*: string ## The window arrangement to save, or empty to skip the layout file.
-  presets*: seq[DisplayPreset]
-  takePresets*: bool
+  data*: seq[string]           ## the data folders, absolute
+  arrangement*: string         ## The window arrangement to save, or empty to skip the layout file.
+  presets*: seq[DisplayPreset] ## presets selected for the new project, empty to start without any
   processing*: Processing
   takeProcessing*: bool
 
@@ -146,10 +145,10 @@ proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): Projec
   checkFolderFree(dir) # again under the lock: the folder may have been filled meanwhile
   for part in [VendorFolderName]:
     makeProjectDir(dir.partOf(part), made)
-  result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
+  result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime(),
+    displayPresets: np.presets)
   for d in np.data:
     if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
-  if np.takePresets: (result.displayPresets, result.hasPresets) = (np.presets, true)
   if np.takeProcessing: (result.processing, result.hasProcessing) = (np.processing, true)
   let doc = documentOf(dir)
   writeWhole(doc, projectDocument(result))

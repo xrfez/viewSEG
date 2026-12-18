@@ -683,7 +683,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
   of vmNamed: w.value("vendorMap", d.vendorChoice.name)
   of vmNone: w.value("vendorMap", "") # (a named map is never empty)
   if d.hasProcessing: w.writeProcessing(d.processing)
-  if d.hasPresets: w.writeDisplayPresets(d.displayPresets)
+  w.writeDisplayPresets(d.displayPresets)
   if d.hasOutputPatterns: w.writeOutputPatterns(d)
   if d.outputPattern.len > 0: w.value("outputPattern", d.outputPattern)
   if d.hasOutputTexts: w.writeOutputTexts(d)
@@ -2059,7 +2059,6 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         result.hasProcessing = true
       of "displayPresets":
         result.displayPresets = readDisplayPresets(c, name, r.problems)
-        result.hasPresets = true
       of "outputPatterns": r.outputPatterns(c, result)
       of "outputPattern":
         # The string is the choice. An extra child does not clear it, and is

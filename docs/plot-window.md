@@ -608,7 +608,10 @@ the Plot checkboxes:
   characters; at most 32 presets are kept. What cannot be done (no such preset, a name
   taken) is said in the Messages window.
 
-The project keeps its presets in `project.nif`. **Save as**, **Rename** and **Delete**
+The project keeps its presets in `project.nif`. Presets from an old `settings.nif` are
+ignored and disappear from that file the next time settings are saved.
+
+**Save as**, **Rename** and **Delete**
 change only the named preset. Applying one leaves the list alone. An agent can use the
 same actions with `display preset`. Its edits last for this run, even at keep or write.
 

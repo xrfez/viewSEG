@@ -81,11 +81,9 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   if relaunch and make: state.relaunch.makeFor(p.job, state.log)
 
 func defaultProjectOptions*(state: AppState): NewProject =
-  ## The options a default project is made with: `DefaultProjectName` and the
-  ## processing in effect, which is taken. The presets in effect are passed but not
-  ## taken (`takePresets` stays false), so the default project starts with none of its own.
-  ## The default project is created without a window arrangement.
-  NewProject(name: DefaultProjectName, presets: state.livePresets,
+  ## The default project takes the processing in effect and starts without
+  ## display presets or a window arrangement.
+  NewProject(name: DefaultProjectName,
     processing: state.settings.plot.processing, takeProcessing: true)
 
 proc openDefault*(state: var AppState; by: CommandOrigin) =
@@ -97,7 +95,8 @@ proc openDefault*(state: var AppState; by: CommandOrigin) =
 
 proc newProject*(state: var AppState; cmd: Command) =
   ## Makes a project with the window arrangement in effect and the first entry for each
-  ## data folder. Opens it or requests a restart after creation.
+  ## data folder. Takes the presets in effect only when requested. Opens the
+  ## project or requests a restart after creation.
   if cmd.projectPath.len == 0:
     state.ignore(cmd, "no folder was named for the project")
     return
@@ -119,7 +118,7 @@ proc newProject*(state: var AppState; cmd: Command) =
         d & ": data folders are never written to. Choose another place.")
       return
   let np = NewProject(name: name, data: data, arrangement: state.arrangement,
-    presets: state.livePresets, takePresets: cmd.takePresets,
+    presets: (if cmd.takePresets: state.livePresets else: @[]),
     processing: state.settings.plot.processing, takeProcessing: true)
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))

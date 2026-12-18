@@ -66,14 +66,12 @@
 ## Without folder protection an export could replace a legacy survey copy.
 ## With the id left out of the writer, the document held no `(id`.
 ## With the preset writer omitting breakShowPicks, "expected the preset to write breakShowPicks
-## as true".
+## as true". Omitting the empty list left the project without its preset node.
 
 import std/[assertions, options, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[displaypresets, geometry, join, nif, outputnames, outputtext, panels,
-  processing,
-  project, projectjobs,
-  projectnif, shotlog]
+  processing, project, projectjobs, projectnif, shotlog]
 
 func h(path: string): string =
   ## A POSIX-style absolute path as the host writes it: on Windows on drive C.
@@ -112,7 +110,8 @@ proc main*() =
     doAssert back.units == d.units and back.notes == d.notes
     doAssert "(store " notin text and back.store == StoreInfo(), "legacy store written back"
     doAssert back.hasProcessing and back.processing.band == pbBandPass and back.processing.f3 == 50
-    doAssert not back.hasPresets
+    doAssert back.displayPresets.len == 0 and "(displayPresets" in text,
+      "empty preset list missing from project"
     # A later version's part is kept and written back; a newer version is said.
     let later = text.replace("(version 1)", "(version 1)\n (picks (file \"x\"))")
     let l = readProject(later, "project.nif", problems)
@@ -126,16 +125,16 @@ proc main*() =
     doAssert problems.len == 1 and "line" in problems[0], $problems
 
   block tooManyInTheFile:
-    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    var doc = ProjectDoc(name: "Land")
     for i in 0 .. MaxDisplayPresets:
       doc.displayPresets.add DisplayPreset(name: "p" & $i, display: asPreset(Look))
     var problems: seq[string] = @[]
     let back = readProject(projectDocument(doc), "project.nif", problems)
-    doAssert back.hasPresets and back.displayPresets.len == MaxDisplayPresets
+    doAssert back.displayPresets.len == MaxDisplayPresets
     doAssert problems.len == 1 and "at most 32 display presets" in problems[0], $problems
 
   block presetsInTheDocument:
-    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    var doc = ProjectDoc(name: "Land")
     var fixed = Look
     fixed.gain = dgFixed
     fixed.fixedClip = 0.25
@@ -145,7 +144,7 @@ proc main*() =
     let text = projectDocument(doc)
     let back = readProject(text, "project.nif", problems)
     doAssert problems.len == 0, $problems
-    doAssert back.hasPresets and samePresets(back.displayPresets, doc.displayPresets),
+    doAssert samePresets(back.displayPresets, doc.displayPresets),
       "the project presets did not round-trip: " & $back.displayPresets
     let damaged = text.replace("(preset \"Section\"", "(preset 12")
     problems.setLen 0
@@ -154,13 +153,17 @@ proc main*() =
     doAssert problems.len == 1 and "displayPresets" in problems[0], $problems
 
   block overlayNotWritten:
-    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    var doc = ProjectDoc(name: "Land")
     var raw = Look
+    raw.breakShowPicks = false
+    raw.breakShowModel = false
+    raw.breakShowWeak = true
+    raw.breakSize = bzLarge
     raw.breakModel.v1 = 2500
     raw.breakPickColour = Rgba(r: 1, g: 2, b: 3, a: 255)
     raw.breakModelColour = Rgba(r: 4, g: 5, b: 6, a: 255)
     raw.breakPickOn = pbAsRecorded
-    doc.displayPresets = @[DisplayPreset(name: "Raw", display: raw)]
+    doc.displayPresets = @[DisplayPreset(name: "Raw", display: asPreset(raw))]
     let root = parseNif(projectDocument(doc), "project.nif").filterIt(it.isTree("project"))
     doAssert root.len == 1, "expected one project section"
     let presets = root[0].kids.filterIt(it.isTree("displayPresets"))

@@ -67,10 +67,6 @@ proc main*() =
     doAssert full.len == MaxDisplayPresets
     doAssert saved(full, "one more", Look, why).len == MaxDisplayPresets and why.len > 0
     doAssert saved(full, "p3", other, why)[3].display.mode == dmWiggle and why == ""
-    # cleaned: unusable names and doubles dropped, the first kept
-    let c = cleaned(@[DisplayPreset(name: "a", display: Look), DisplayPreset(name: ""),
-      DisplayPreset(name: "A", display: other), DisplayPreset(name: " b ", display: other)])
-    doAssert c.len == 2 and c[0].display.mode == dmDensity and c[1].name == "b"
 
   block unicodeNames:
     # case compared in Unicode; the limit counted in characters, as said

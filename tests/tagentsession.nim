@@ -165,7 +165,6 @@ const Reached = {
   "spectrum.live.phase": "spectrum display", "spectrum.live.scale": "spectrum display",
   "spectrum.live.logFrequency": "spectrum display", "spectrum.live.time": "spectrum display",
   "spectrum.live.raw": "spectrum display", "spectrum.live.processed": "spectrum display",
-  "displayPresets": "",
   "referenceId": "select reference", "vibRoles": "plot display",
   # a signature file's force scale: set in the Vibrator window's Setup, no agent command
   "forceScale.datCountsPerLbf": "", "forceScale.vibAccMvPerCount": ""}.toTable

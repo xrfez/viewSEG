@@ -905,7 +905,9 @@ vibrator choices, the Records and Trace rules windows' sort orders, the Output w
 **Project > New project...** opens its window: a name, the place the project's folder is made
 in (`~/viewSEG projects`, on Windows `Documents\viewSEG projects`, by default; Choose...),
 the data folders (the folder Files lists, by default; Add a data folder...), and *Take my
-display presets* (the presets in effect at that moment, copied into the project). The plot's filters are copied into the project
+display presets*. With the box ticked, the new project keeps the presets in effect
+when it is created, including temporary changes. With the box clear, the new project
+starts without display presets. The plot's filters are copied into the project
 too. A project is open at every moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
@@ -1061,7 +1063,7 @@ each opened file queued to be matched (`followProject`).
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
   units; sources, receivers, relations (X records) and receiverRelations (O records), as the
   records database holds them, stations placed on the map or not; `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
-  and whether it holds its own presets and filters.
+  the number of display presets it stores, and whether it holds its own filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
   `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the
   restart with either value), `bringMemory` (accepted, and brings nothing, true or false: a

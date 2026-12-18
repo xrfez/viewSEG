@@ -325,7 +325,6 @@ type
     spectrum*: SpectrumOptions ## the spectrum windows' display
     plotOptions*: PlotOptions
       ## the New plot windows' options, per kind: a new window opens with them
-    displayPresets*: seq[DisplayPreset] ## named displays, in the order made
     tray*: TrayOptions ## the tray icon and minimizing to it
     componentColours*: array[4, Rgba] = DefaultComponentColours
       ## hydrophone, vertical, inline, crossline: the Seismic window's
@@ -387,9 +386,8 @@ func `==`*(a, b: ForceScale): bool =
 
 func same[T](a, b: T): bool =
   ## `a == b`, a value that is not a number equal to itself (as the settings
-  ## file has it), also inside a list of objects (the display presets).
+  ## file has it).
   when T is SomeFloat: a == b or (a.isNaN and b.isNaN)
-  elif T is seq[DisplayPreset]: samePresets(a, b)
   elif T is ForceScale: sameScale(a, b)
   else: a == b
 
@@ -447,8 +445,7 @@ func current(presets: seq[SortPreset]): seq[SortPreset] =
 func cleaned*(s: Settings): (Settings, int) =
   ## `s` without what cannot be used (a calibration that is not positive
   ## and finite, a monitor calibrated twice: the last one counts, a field
-  ## listed twice, a sort preset without a name or keys, or named twice, a
-## display preset that cannot be named so, or named twice),
+  ## listed twice, a sort preset without a name or keys, or named twice),
   ## and how many entries were dropped. A position tolerance out of its range is brought into
   ## it (`boundedTolerance`), uncounted. A recent file listed twice, or a
   ## sort key given twice in one order, is kept once without counting.
@@ -485,6 +482,5 @@ func cleaned*(s: Settings): (Settings, int) =
   r.noise = bounded(s.noise)
   r.itemThreads = clamp(s.itemThreads, 0, MaxItemThreads)
   r.recordsAgeDays = clamp(s.recordsAgeDays, 0, MaxRecordsAgeDays)
-  r.displayPresets = cleaned(s.displayPresets)
   (r, s.calibrations.len - r.calibrations.len + s.readout.len - r.readout.len +
-    dropped + s.displayPresets.len - r.displayPresets.len)
+    dropped)

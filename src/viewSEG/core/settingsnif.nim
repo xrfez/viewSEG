@@ -69,8 +69,7 @@
 ##   (envelope (phaseAgainst reference) (phaseShow absolute))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
 ##   (fk (floorDb -60.0) (colourMap viridis) (raw false)))
-##  (displayPresets
-##   (preset "Section" (mode density) (colourMap viridis) (gain none) ...))
+##  (displayPresets)
 ##  (tray (icon true) (minimize false))
 ##  (componentColours (hydrophone "#2e6bb0") (vertical "#1e8a45") (inline "#b0860b")
 ##   (crossline "#0e8a86"))
@@ -385,7 +384,7 @@ proc writeJoinOptions*(w: var NifWriter; j: JoinOptions) =
   w.close()
 
 proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
-  ## Writes the shared `(displayPresets ...)` tree for settings and projects.
+  ## Writes the project's `(displayPresets ...)` tree. Settings write an empty list.
   ## A preset writes no orientation, first-break model, overlay colours or
   ## pick basis. For a display stored with `asPreset`, the first-break
   ## visibility flags and marker size are written at their defaults.
@@ -587,7 +586,7 @@ proc settingsDocument*(s: Settings): string =
   w.spectrumDisplay("live", s.spectrum.live)
   w.close()
   w.writePlotOptions(s.plotOptions)
-  w.writeDisplayPresets(s.displayPresets)
+  w.writeDisplayPresets([]) # only the project keeps named displays
   w.open("tray")
   w.value("icon", s.tray.icon)
   w.value("minimize", s.tray.minimize)
@@ -1172,9 +1171,9 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
-  ## Applies `doc` from `parseNif` over `base`. Missing settings keep their
-  ## values. Explicit clears such as empty fold offsets or a zero Fixed amplitude
-  ## replace them. Unusable settings are added to `problems`, one line each
+  ## Applies `doc` from `parseNif` over `base`. Ignores old display presets.
+  ## Missing settings keep their values. Explicit clears such as empty fold offsets
+  ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one line each
   ## (past the first `WordedProblems`, an empty line each). Raises `NifError`
   ## when `doc` is not a settings document at all.
   var r = Reading(name: name)
@@ -1387,7 +1386,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           elif k.isTree("live"): r.spectrumDisplay(k, result.spectrum.live)
           else: r.unknown(k, "spectrum")
       of "plotOptions": r.plotOptions(c, result.plotOptions)
-      of "displayPresets": r.displayPresets(c, result.displayPresets)
+      of "displayPresets": discard # presets belong to the project
       of "tray":
         for k in c.kids:
           if k.isTree("icon"): r.flag(k, result.tray.icon)

@@ -95,7 +95,6 @@ proc fillRest(d: var ProjectDoc) =
     discard d.sensors.put SensorRow(component: uint8(i), value: 80.0, unit: suVPerMPerS)
   for i in 0 ..< MaxDisplayPresets:
     d.displayPresets.add DisplayPreset(name: "preset " & $i)
-  d.hasPresets = true
   for i in 0 ..< 256:
     d.vibRoles.add "role " & $i & " reference reference reference"
     d.vibTops.add "220.0 reference-" & $i

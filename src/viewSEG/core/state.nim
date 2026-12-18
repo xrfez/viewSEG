@@ -6958,7 +6958,6 @@ proc displayPreset(state: var AppState; cmd: Command) =
                     else: DisplaySettings()
       if state.project.choices.editPreset(state.project.doc.displayPresets, presets,
           cmd, display, keeps(cmd.origin), why):
-        state.project.doc.hasPresets = true
         state.projectChanged()
       if why.len > 0: state.log.add(sevWarning, "commands", "Display preset: " & why)
 

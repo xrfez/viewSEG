@@ -971,7 +971,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "relationsSplit": p.doc.store.splitKnown,
       "storeBytes": p.doc.store.bytes,
       "restoreMs": p.restoreMs, "missingGrids": state.missingGridsJson},
-    "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
+    "displayPresets": p.doc.displayPresets.len,
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
     "recordsQuestion": state.dbFind.question, "recordsTaking": state.dbFind.taking,
     "earlierOutputs": earlier, "gridFolders": state.gridFolders}
@@ -1367,6 +1367,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
+  ## The project counts stored display presets. The displayPresets part lists
+  ## the presets in effect, including temporary changes.
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K and
   ## Vibrator analysis give their controls only when `reopenOptions`, `seismicOptions`,
   ## `mapOptions`, `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,

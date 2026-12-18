@@ -7,7 +7,10 @@
 ## text copied over the state's, "empty text replaced the arrangement". With a nil hook
 ## called, the run dies instead of "a nil hook left the state's arrangement".
 
-import std/[json, options, os, strutils]
+## Without the tick check, an unticked New copied the previous presets.
+## With the project count falling back to -1, an empty project reported -1.
+
+import std/[assertions, json, options, os, strutils]
 import viewSEG/core/[agentask, layouts, project, state]
 import viewSEG/remote/[control, tools]
 import utils/[fixtures, waiting]
@@ -27,6 +30,11 @@ proc layoutOf(dir: string): string =
   var problems: seq[string] = @[]
   readLayout(readFile(dir / ProjectLayoutName), ProjectLayoutName, problems).imgui
 
+proc storedCount(st: AppState; fe: Frontend): int =
+  let answer = st.stateReport(fe, $(%*{"parts": ["project"]}))
+  let report = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+  result = report["project"]["displayPresets"].getInt
+
 proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
@@ -43,17 +51,25 @@ proc main*() =
     var fe = Frontend(arrangement: proc (): string = live)
     var control: AgentControl
 
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+    doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
     let onceDir = fx.dir / "Once"
     var applied = false
     let asked = st.runCommand(fe, $(%*{"kind": "new project", "projectPath": onceDir,
-      "projectName": "Once"}), applied)
+      "projectName": "Once", "takePresets": true}), applied)
     doAssert not applied and "asked" in asked, "Allow once was not asked: " & asked
     doAssert st.openAsks.len == 1, "no ask was parked"
+    st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+      presetAction: paSave, presetName: "While waiting")
+    doAssert st.livePresets.len == 1
+    doAssert st.storedCount(fe) == 0, "empty project count was " & $st.storedCount(fe)
     doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
     control.serve(st, fe)
     doAssert st.settled(dirExists(onceDir) and fileExists(onceDir / ProjectLayoutName) and
       st.project.dir.endsWith("/Once") and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), "Allow once did not make the project"
+    doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "While waiting",
+      "Allow once missed the preset made before approval"
     let onceText = layoutOf(onceDir)
     doAssert OnceLive in onceText, "Allow once saved the lagging arrangement: " & onceText
     doAssert Lagging notin onceText, "Allow once kept the lag: " & onceText
@@ -70,12 +86,16 @@ proc main*() =
     doAssert not dirExists(grantDir), "a name with '/' was made"
     live = GrantLive & "[Window][Applied]\n"
     applied = false
+    st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+      presetAction: paRename, presetName: "While waiting", presetNewName: "At grant")
     let granted = st.runCommand(fe, $(%*{"kind": "new project", "projectPath": grantDir,
-      "projectName": "Grant"}), applied)
+      "projectName": "Grant", "takePresets": true}), applied)
     doAssert applied, "the grant did not apply: " & granted
     doAssert st.settled(fileExists(grantDir / ProjectLayoutName) and
       st.project.dir.endsWith("/Grant") and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), "the grant did not make the project: " & granted
+    doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "At grant",
+      "the grant missed the live preset"
     let grantText = layoutOf(grantDir)
     doAssert "Applied" in grantText, "the grant saved the lagging arrangement: " & grantText
     doAssert Lagging notin grantText and OnceLive notin grantText, grantText
@@ -97,8 +117,26 @@ proc main*() =
     doAssert st.settled(fileExists(emptyDir / ProjectLayoutName) and
       st.project.dir.endsWith("/Empty") and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), emptied
+    doAssert st.storedCount(fe) == 0 and st.livePresets.len == 0,
+      "the grant copied presets without a tick"
     let emptyText = layoutOf(emptyDir)
     doAssert KeptText in emptyText, "empty text replaced the arrangement: " & emptyText
+
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+    doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
+    st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
+      presetAction: paSave, presetName: "Skip")
+    doAssert st.livePresets.len == 1
+    let skipDir = fx.dir / "Skip"
+    applied = false
+    let skip = st.runCommand(fe, $(%*{"kind": "new project", "projectPath": skipDir,
+      "takePresets": false}), applied)
+    doAssert not applied and "asked" in skip, skip
+    doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
+    control.serve(st, fe)
+    doAssert st.settled(st.project.dir.endsWith("/Skip") and st.jobs.active.len == 0)
+    doAssert st.storedCount(fe) == 0 and st.livePresets.len == 0,
+      "Allow once copied presets without a tick"
 
     let nilDir = fx.dir / "NilKept"
     applied = false

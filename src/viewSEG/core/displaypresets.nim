@@ -155,12 +155,3 @@ func deleted*(presets: seq[DisplayPreset]; name: string; why: var string): seq[D
   else:
     why = ""
     result.delete(i)
-
-func cleaned*(presets: openArray[DisplayPreset]): seq[DisplayPreset] =
-  ## `presets` without those that cannot be used (a name that is not one, a
-  ## name given twice: the first counts), at most `MaxDisplayPresets`, each
-  ## display as a preset keeps it.
-  for p in presets:
-    if nameProblem(p.name).len == 0 and result.find(p.name) < 0 and
-        result.len < MaxDisplayPresets:
-      result.add DisplayPreset(name: cleanName(p.name), display: asPreset(p.display))
