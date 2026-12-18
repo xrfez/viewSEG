@@ -27,6 +27,10 @@
 ## With BinShownTip omitted, "the shown binary value draws its tooltip did not happen".
 ## Shortening the Results header, Undo import or enabled Delete tooltip fails the
 ## named-read comparison for that control.
+## With Headers open beside Output, the 53 px Outcome column clipped its label, and
+## "Output results.outcome tooltip matches the named read did not happen" followed. The test
+## closes Headers and waits until the five labels fit. Removing that close fails "Headers is
+## closed for the results did not happen".
 ## Removing the editor's template limit fails the Save as new tooltip comparison.
 ## Replacing the drawn Output All tooltip with "Tick" fails "Output selection.all tooltip cut".
 ## Replacing the drawn Output Filter tooltip with "Wrong" fails with "Output filter tooltip cut".
@@ -58,7 +62,8 @@ import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
-from viewSEG/core/outputdocs import BinShownTip
+from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
+  ColWritten
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/project import MaxOutputTexts
@@ -1108,8 +1113,29 @@ proc main*() =
       if summary.len == 0: return false
       doAssert summary == @["output.summary 1 0 0"], $summary & ": " & $f.markNames("output.row ")
       result = true)
+    # Headers beside Output narrows the results' Outcome column to 53 px (the failing layout).
+    # The menu item toggles, so Headers is closed first, then opened from the menu.
+    step("Headers is closed before the results", proc (f: FrameInfo) = askClose(awHeaders),
+      proc (f: FrameInfo): bool = f.markOf("headers").size.x == 0)
+    click("menu.View")
+    click("menu.window.headers")
+    step("Headers is drawn beside the results", noop, proc (f: FrameInfo): bool =
+      f.markOf("headers").size.x > 0)
+    step("Headers is closed for the results", proc (f: FrameInfo) = askClose(awHeaders),
+      proc (f: FrameInfo): bool = f.markOf("headers").size.x == 0)
     step("the results headers are visible", noop, proc (f: FrameInfo): bool =
       revealOutput("output.results.file", f))
+    # A column whose label does not fit inside its cell padding clips the label, and ImGui then
+    # draws the label as a tooltip of its own beside the help: the 53 px Outcome column held a
+    # 48 px label that the 8 px of padding left 45 px for.
+    step("the five results labels are drawn whole", noop, proc (f: FrameInfo): bool =
+      result = true
+      let pad = igGetStyle().CellPadding.x * 2
+      for (column, label) in [("file", ColFile), ("outcome", ColOutcome),
+          ("written", ColWritten), ("dropped", ColDropped), ("notes", ColNotes)]:
+        let rect = f.markOf("output.results." & column)
+        if rect.size.x <= 0 or rect.size.x - pad < igCalcTextSize(label.cstring, nil, false, -1).x:
+          return false)
     for column in ["file", "outcome", "written", "dropped", "notes"]:
       let id = "results." & column
       reportTip("Output", "output", id, "output." & id)
