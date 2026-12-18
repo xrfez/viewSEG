@@ -38,7 +38,8 @@ from files import askCorrelateAgain, planReferenceOf, RefPlan, startListing, sur
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
 from plots import resample
 from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory, writeLists
-from survey as flowSurvey import adoptMapFile, askHeldSurvey, lookAgain, projectChanged, resetDerived
+from survey as flowSurvey import adoptMapFile, askHeldSurvey, lookAgain, projectChanged,
+  resetDerived
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -50,7 +51,6 @@ privateAccess(Overlay)
 privateAccess(RefPlan)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
-proc loadReferences*(state: var AppState; folder: string)
 
 proc openFailed*(state: var AppState; sentence: string; tryDefault: bool; refused = false) =
   ## Logs `sentence` as why a project was not opened. While none is open and a
@@ -165,7 +165,8 @@ proc openStartupProject*(state: var AppState; project: Option[string]; by: Comma
   assertUiThread()
   var request = StartRequest(project: project, by: by, reopenLast: state.settings.reopenProject,
     lastProject: state.settings.lastProject, defaultProject: state.projectGap.dir)
-  if project.isSome and project.get.len > 0: request.project = some(projectDirOf(canonical(project.get)))
+  if project.isSome and project.get.len > 0:
+    request.project = some(projectDirOf(canonical(project.get)))
   if request.lastProject.len > 0: request.lastProject = canonical(request.lastProject)
   if state.settings.recentFolders.len > 0: request.recentFolder = state.settings.recentFolders[0]
   var named: seq[string] = @[]
@@ -405,7 +406,8 @@ proc clearSession*(state: var AppState) =
   ## Closes every open file, takes the survey files off the map and cancels an import under
   ## way: a project begins, or ends, with nothing of before.
   state.dropShotLogs()
-  if state.survey.joining.job != NoJob: discard state.jobs.cancel(state.survey.joining.job, force = true)
+  if state.survey.joining.job != NoJob:
+    discard state.jobs.cancel(state.survey.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)
   if state.leapJob != NoJob: discard state.jobs.cancel(state.leapJob)
   if state.cutJob != NoJob: discard state.jobs.cancel(state.cutJob)
@@ -432,7 +434,8 @@ proc clearSession*(state: var AppState) =
   state.dropUnderlays()
   var ids: seq[SurveyLayerId] = @[]
   for i in 0 ..< state.survey.layers.layers.len:
-    if state.survey.layers.layers[i].origin == loSurveyFile: ids.add state.survey.layers.layers[i].id
+    if state.survey.layers.layers[i].origin == loSurveyFile:
+      ids.add state.survey.layers.layers[i].id
   for id in ids: discard state.survey.layers.remove(id)
   state.followMap()
   state.survey.surveyCount.forget()
@@ -469,6 +472,12 @@ proc dropHeld*(state: var AppState; follow = true) =
     for j in 0 ..< state.panels.len:
       if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
   if moves: state.queueOpenMoves()
+
+proc loadReferences*(state: var AppState; folder: string) =
+  ## Reads the archive in `folder`, off this thread.
+  if folder.len == 0: return
+  discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
+    listWork(folder, state.inbox.poster))
 
 proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecords = true) =
   ## Saves the open project, clears its session and hands over pending edits before
@@ -524,19 +533,14 @@ proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecord
   state.localAt = ""
   if switchRecords: state.adoptRecords(dropOldJoins)
 
-proc loadReferences*(state: var AppState; folder: string) =
-  ## Reads the archive in `folder`, off this thread.
-  if folder.len == 0: return
-  discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
-    listWork(folder, state.inbox.poster))
-
 proc reloadVendorMaps*(state: var AppState; loud = false; prepare = "") =
   ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
   ## Repeated results are quiet unless requested (`loud`).
   state.vendor.loud = loud
   inc state.vendor.asked
   state.vendor.job = state.jobs.submit(JobSpec(title: "Read the vendor header maps",
-    lane: jlPeeks), vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
+    lane: jlPeeks),
+    vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
 
 proc projectFolder*(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
@@ -583,17 +587,17 @@ proc projectFolder*(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
-proc relaunchOnProjectChange*(state: var AppState; on: bool) =
+proc relaunchOnProjectChange*(state: var AppState; on: bool) {.inline.} =
   ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
   ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
   ## here. Open checks the folder on a job before asking. Off, the project changes here.
   state.relaunch.turn(on)
 
-proc replyBeforeOpen*(state: var AppState; job: JobId) =
+proc replyBeforeOpen*(state: var AppState; job: JobId) {.inline.} =
   ## Makes this Open inspection await its socket reply before requesting a restart.
   state.relaunch.replyBeforeOpen(job)
 
-proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) =
+proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) {.inline.} =
   ## Completes the checked Open after the server accepts or drops its reply.
   state.relaunch.finishOpenReply(job, answered, state.log)
 

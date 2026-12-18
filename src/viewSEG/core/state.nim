@@ -332,8 +332,7 @@ export base.report, base.holdGeometry, base.holdRef
 import flows/survey as flowSurvey
 export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # The project open cycle, by an alias: `core/project` and `reads/project` have its name.
-# Passed on are askBeforeLeaving, keepDefaultProjectIn and openStartupProject: a window,
-# remote or view already named them. No other name of this flow is passed on.
+# Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, clearSession,
   dropHeld, dropShotLogs, forgetSaves, leaveProject, loadReferences, projectFolder,
@@ -806,6 +805,7 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## (the thread's own last write is done), and to the original stderr if available,
   ## a line each. What else was posted goes back to the inbox. What
   ## the quit's hand-over of records held back (`heldMail`) comes first, in its order.
+  ## Releases any project lock held by an unread open reply before returning it.
   var late = move state.heldMail
   var more: seq[Msg] = @[]
   state.inbox.drainInto(more)
@@ -816,6 +816,8 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
       state.log.add(m.entry)
       told.add m.entry
     else:
+      if m.kind == mkProject and m.news.kind == pnOpened:
+        fs.unlock(m.news.lock)
       state.inbox.poster.post(move m)
   if told.len == 0: return
   state.logged = state.log.nextSerial # these are written here, not by the thread
@@ -846,6 +848,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## Returns whether all ended. Survey work runs to completion. For other workers
   ## and each write the limit is `wait`, for all writes `diskLimit`, and for the file
   ## closer `CloseWait`.
+  ## Releases project locks, including those in unread open replies.
   ## Stragglers keep what they can read. Unwritten saves are logged and sent
   ## to stderr if available. `tick` draws while waiting. Destroying the state does this too.
   assertUiThread()

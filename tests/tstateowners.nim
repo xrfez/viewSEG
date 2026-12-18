@@ -208,7 +208,7 @@ const
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
-    ("shutdown", 102),
+    ("shutdown", 103),
     ("followInspect", 184), ("selectShotRows", 64),
     ("endMemoryWork", 67), ("takeImported", 61),
     ("onFinished", 186),

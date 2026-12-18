@@ -1,3 +1,6 @@
+## Without releasing the unread project reply at shutdown, "the default project could not
+## reopen after shutdown" fails.
+##
 ## Without Import again in the survey check it gave no reason to wait.
 ## During the database check, Load survey, Open, Browse and a drop give its reason.
 ## Seen to fail when admission used a busy flag or checked again after identification
@@ -815,6 +818,34 @@ proc main*() =
 
   withFixtures surveyFixture:
     checkSurveyRefusal(surveyFixture)
+
+  withFixtures pendingOpen:
+    block quitWithUnreadDefault:
+      let config = pendingOpen.dir / "config"
+      var st = start(config)
+      st.keepDefaultProjectIn(config)
+      let defaultDir = st.defaultProjectDir
+      let projectDir = canonical(pendingOpen.dir / "project")
+      st.apply Command(kind: ckNewProject, projectPath: projectDir)
+      doAssert st.settle(st.project.dir == projectDir and not st.jobBusy),
+        "the project did not open before Close"
+
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.projectOpening == defaultDir, "Close did not ask for the default project"
+      doAssert waitUntil(st.jobs.active.len == 0), "the default project's job did not finish"
+      doAssert st.mailWaiting and not st.inProject, "the default project's reply was already read"
+      let lock = fs.probeLockFile(defaultDir / LockName)
+      doAssert not lock.available and lock.failure.len == 0,
+        "the unread reply did not hold the default project's lock"
+      discard st.shutdown()
+
+      var again = start(config)
+      defer: discard again.shutdown()
+      again.keepDefaultProjectIn(config)
+      again.openDefaultProject()
+      doAssert again.settle(again.projectOpening.len == 0), "the default open did not finish"
+      doAssert again.project.dir == defaultDir,
+        "the default project could not reopen after shutdown"
 
   withFixtures fx:
     checkConcurrentNew(canonical(fx.dir))
