@@ -42,6 +42,9 @@
 ## Checking only the destination at open asked over an aside Yes refused (rows, another file,
 ## an unreadable database). Clearing the aside before a plain rename refused a take with no
 ## destination.
+## The refusals said "this project folder's records directory" of the aside, and the No message
+## promised the offer while the project's database holds no records; the check type was
+## private and the move had no raises list (takeChecked did not compile).
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -109,6 +112,11 @@ proc answer(st: var AppState; yes: bool) =
 
 proc noRecords(path: string; logged: bool): bool {.nimcall.} = false
 
+proc takeChecked(dir, dest: string): bool {.raises: [IOError, OSError].} =
+  # Names the exported check type and holds the move to its raises list.
+  let check: RecordsCheck = noRecords
+  fs.moveDbFolder(dir, dest, WorkingName, check)
+
 proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
@@ -155,6 +163,8 @@ proc main*() =
       doAssert not st.project.surveyHeld, "no took the old database"
       doAssert fileExists(oldDb), "no moved the old database"
       doAssert st.said("This project uses a new empty records database")
+      doAssert st.said("is offered again while this project's records folder holds only " &
+        "its empty database."), "the No message promised the offer while records are absent"
       doAssert st.projectPart["recordsQuestion"].getStr == ""
       st.shutdown()
 
@@ -183,7 +193,7 @@ proc main*() =
       doAssert st.dbFind.asking
       copyFile(oldDb, archive)
       st.answer(yes = true)
-      doAssert st.said("records directory also contains " & archive.lastPathPart),
+      doAssert st.said(own.parentDir & " also contains " & archive.lastPathPart),
         "the archive did not refuse the take"
       doAssert readFile(archive) == saved and fileExists(oldDb) and not st.project.surveyHeld
       st.shutdown()
@@ -285,6 +295,9 @@ proc main*() =
       createDir(aside)
       copyFile(oldDb, main)
       doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an aside with rows"
+      let rows = moveProjectDb(config, offered, keyOf(renamed)).why
+      doAssert rows == "cannot clear an earlier move's folder: the records database in " &
+        aside & " holds records now", rows
       st = start(config)
       st.openProject(renamed)
       doAssert not st.dbFind.asking, "asked though Yes cannot clear the aside"
@@ -294,6 +307,9 @@ proc main*() =
       copyFile(own, main)
       writeFile(aside / "notes.txt", "kept")
       doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an aside with a file"
+      let other = moveProjectDb(config, offered, keyOf(renamed)).why
+      doAssert other == "cannot clear an earlier move's folder: " & aside &
+        " also contains notes.txt", other
       removeFile(aside / "notes.txt")
       writeFile(main, "not a database")
       doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an unreadable aside"
@@ -426,7 +442,7 @@ proc main*() =
       createDir(own.parentDir)
       copyFile(oldDb, own)
       let moved = moveProjectDb(config, offered, into)
-      doAssert moved.why == "this project folder's records database holds records now",
+      doAssert moved.why == "the records database in " & own.parentDir & " holds records now",
         moved.why
       doAssert fileExists(own) and fileExists(oldDb)
       removeDir(own.parentDir)
@@ -444,7 +460,7 @@ proc main*() =
       doAssert st.recordsFile == own and st.project.surveyHeld and fileExists(oldDb),
         "the project did not open its own populated database after refusal"
       let refusal = "The records database kept for " & job & " could not be taken: " &
-        "this project folder's records database holds records now."
+        "the records database in " & own.parentDir & " holds records now."
       var message = ""
       for entry in st.log:
         if entry.text.startsWith(refusal): message = entry.text
@@ -554,7 +570,7 @@ proc main*() =
       st.openProject(third) # its database holds no records: asked again
       st.answer(yes = false) # its database is open now: the store holds it
       doAssertRaises(IOError):
-        discard fs.moveDbFolder(st.recordsFile.parentDir, fx.dir / "out", WorkingName, noRecords)
+        discard takeChecked(st.recordsFile.parentDir, fx.dir / "out")
       doAssert fileExists(st.recordsFile)
       st.shutdown()
 

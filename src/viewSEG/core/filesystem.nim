@@ -1443,7 +1443,9 @@ proc renameDbDir(dir, dest: string): bool {.raises: [IOError, OSError].} =
       result = true
 
 type
-  RecordsCheck = proc (path: string; logged: bool): bool {.nimcall, gcsafe.}
+  RecordsCheck* = proc (path: string; logged: bool): bool {.nimcall, gcsafe, raises: [].}
+    ## Tells whether the database at `path` holds records, read with its WAL when `logged`.
+    ## Returns true for a missing or unreadable database, so that it is never replaced.
 
 proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] =
   # A missing folder needs no replacement. An existing one must have a readable main file.
@@ -1457,21 +1459,23 @@ proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] 
   for _, path in fs.walkDirChecked(dir):
     let file = path.lastPathPart
     if file notin allowed:
-      raise newException(IOError, "this project folder's records directory also contains " & file)
+      raise newException(IOError, dir & " also contains " & file)
     requireClosed(path, false)
     logged = logged or file == wal
   if holdsRecords(dir / name, logged):
-    raise newException(IOError, "this project folder's records database holds records now")
+    raise newException(IOError, "the records database in " & dir & " holds records now")
   # A read of the WAL can create the SHM. Removal of an absent side file is harmless.
   result = @allowed
 
 proc asideOf(dest: string): string {.inline.} = dest & ".before-take"
 
+const AsideRefusal = "cannot clear an earlier move's folder: "
+
 proc checkedAside(aside, name: string; holdsRecords: RecordsCheck): seq[string] =
   try:
     result = checkedDbFiles(aside, name, holdsRecords)
   except OSError, IOError:
-    raise newException(IOError, "cannot clear " & aside & ": " & getCurrentExceptionMsg())
+    raise newException(IOError, AsideRefusal & getCurrentExceptionMsg())
 
 proc checkDbDestination*(_: FileSystem; dest, workingName: string;
     holdsRecords: RecordsCheck) =
@@ -1488,12 +1492,12 @@ proc clearStaleAside(aside, name: string; holdsRecords: RecordsCheck) =
     for file in files:
       fs.removeClosedDb(aside / file)
     if files.len > 0 and not fs.tryRemoveEmptyDir(aside):
-      raise newException(IOError, "cannot remove the empty folder")
+      raise newException(IOError, "cannot remove " & aside)
   except OSError, IOError:
-    raise newException(IOError, "cannot clear " & aside & ": " & getCurrentExceptionMsg())
+    raise newException(IOError, AsideRefusal & getCurrentExceptionMsg())
 
 proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
-    holdsRecords: RecordsCheck): bool =
+    holdsRecords: RecordsCheck): bool {.raises: [IOError, OSError].} =
   ## Renames a closed database's folder and syncs its parent. Every source entry must be
   ## a plain file, and every database file must be closed. Raises when a check or rename
   ## fails. Returns false if the destination exists at the rename.
@@ -1523,8 +1527,11 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
     try:
       enter(foWrite, dest)
       result = renameDbDir(dir, dest)
-    except IOError, OSError:
-      takeError = getCurrentExceptionMsg()
+    except IOError as e:
+      takeError = e.msg
+      raise
+    except OSError as e:
+      takeError = e.msg
       raise
     finally:
       try:

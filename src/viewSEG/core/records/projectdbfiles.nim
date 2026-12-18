@@ -283,14 +283,18 @@ proc removeProjectDb*(config, key: string): DbRemoval =
 
 # ------------------------------------------------- a folder renamed or moved ---
 
-proc holdsRecords(path: string; logged: bool): bool =
+proc holdsRecords(path: string; logged: bool): bool {.raises: [].} =
   # Whether the database at `path` holds a row in a table other than `meta` and
   # `job_meta` (one row the schema makes), read as `readMeta` reads; one that cannot be read
   # holds some.
   result = true
   try:
-    var c = db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
-      immutable = not logged)
+    # `open` lists no raises: it calls SQLite's file methods and a test hook through
+    # pointers that carry none, and none of them raises anything else.
+    var c = block:
+      {.cast(raises: [CatchableError]).}:
+        db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = MetaBusyMs,
+          immutable = not logged)
     try:
       var tables: seq[string] = @[]
       let names = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

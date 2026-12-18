@@ -94,7 +94,7 @@ proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var Mess
   else:
     log.add(sevInfo, LogSource, "This project uses a new empty records database. The one " &
       "kept for " & f.found.offered.folder & " stays on this computer, and is offered again " &
-      "at the next open while this project's database holds no records.")
+      "while this project's records folder holds only its empty database.")
     f.dir = ""
     result = true
 
