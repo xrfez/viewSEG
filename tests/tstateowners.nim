@@ -179,8 +179,9 @@ const
     # a file's positions again when its keys moved.
     ("core/flows/geometry", "core/flows/base"),
     ("core/flows/geometry", "core/flows/survey"),
-    # The files flow admits a survey load, shows a listed shot and replaces the main panel's
-    # file when showing a shot record or a receiver gather.
+    # The files flow admits a survey load, shows a listed shot, replaces the main panel's
+    # file when showing a shot record or a receiver gather, words the gather, mirrors its edits,
+    # notes its source files and keeps the index cache.
     ("core/flows/geometry", "core/flows/files"),
   ]
   AllowedIncludes: array[0, (string, string)] = []

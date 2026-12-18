@@ -94,6 +94,8 @@
 
 ## Waiting for a loose file missed the ordered restore. Dropping the held listing
 ## on a damaged part lost the gather's warning.
+## With the GatherRunning refusal removed from startReceiverGather, "the second ask was not
+## refused" (a second gather job started).
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
@@ -470,6 +472,23 @@ proc main*() =
       doAssert st.settle(st.jobs.info(job).get.state == jsCancelled)
       doAssert st.sessions.len == 1 and not st.sessions[0].gathered, "a cancel left a session"
       doAssert "was cancelled" in st.lastSaid, st.lastSaid
+
+    block secondWhileRunning:
+      # a second ask while one gather runs is refused with one saying and starts no job
+      gate.close()
+      reached.store(false)
+      setFsHook(holdOpen)
+      st.ask()
+      doAssert waitUntil(reached.load), "the job did not reach its file"
+      let job = st.jobs.active[0].id
+      let said = st.sayings(GatherRunning)
+      st.ask()
+      doAssert st.sayings(GatherRunning) == said + 1, "the second ask was not refused"
+      doAssert st.jobs.active.len == 1 and st.jobs.active[0].id == job, "a second job started"
+      st.apply Command(kind: ckCancelJob, job: job)
+      gate.open
+      doAssert st.settle(st.jobs.active.len == 0)
+      setFsHook(nil)
 
     block stepAway:
       # stepping the main panel to another listed file while the job is held closes the file

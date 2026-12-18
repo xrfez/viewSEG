@@ -45,16 +45,16 @@ privateAccess(AppState)
 privateAccess(ProjectState)
 
 const
-  GatherRunning* = "a receiver gather is already being collected" ## A gather job is active.
+  GatherRunning* = "a receiver gather is already being collected" ## A gather job is running.
   GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
     "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
     "component (-1)" ## A numbered component requires a sensor family or kind.
   GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
-    "when it is on the map"                                       ## Survey loading is in progress.
+    "when it is on the map" ## The survey is still loading, so no station is placed yet.
   GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
-    "receiver gather again when it is done"                       ## Import of a loaded survey.
+    "receiver gather again when it is done"                       ## The survey is being imported into the project.
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
-    "gather from"                                                 ## No eligible source is listed.
+    "gather from" ## The Files window lists no seismic file to gather from.
 
 proc pauseMoveReaders(state: var AppState; path: string) =
   ## Has the readers of the panels that show `path` let go of it, for the
@@ -656,7 +656,8 @@ proc showPoints*(state: var AppState; cmd: Command) =
 
 proc takeGathered*(state: var AppState; m: sink Msg) =
   ## Takes the current gather job's answer and logs its message. It registers the gather
-  ## with its source files and shows it in the main panel if present. Drops stale answers.
+  ## with its source files and, when there is a main panel, shows it there in place of what
+  ## that panel showed. Drops stale answers.
   var s = move m.gathered
   if m.job != state.gatherJob:
     state.release(s)
@@ -685,6 +686,8 @@ proc takeGathered*(state: var AppState; m: sink Msg) =
 proc startReceiverGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
   ## an in-memory session. The job reads the listed seismic files and skips signature files.
+  ## Refused while a gather runs, for a component with no sensor named, while the survey loads
+  ## or updates, and when no seismic file is listed (and for a component out of range).
   if state.gatherJob != NoJob:
     state.ignore(cmd, GatherRunning)
     return
@@ -701,7 +704,8 @@ proc startReceiverGather*(state: var AppState; cmd: Command) =
     state.ignore(cmd, GatherSurveyUpdating)
     return
   if (state.importing and not state.survey.joining.auto) or
-      state.project.survey in {srLoading, srKeeping} or state.survey.loading.anyIt(it.session == NoSession):
+      state.project.survey in {srLoading, srKeeping} or
+      state.survey.loading.anyIt(it.session == NoSession):
     state.ignore(cmd, GatherSurveyLoading)
     return
   # the survey that places the recorded fold's traces: the survey files loaded on the map

@@ -302,12 +302,13 @@ project's system set or taken away (`projectCrs`), a survey file's system chosen
 and a looked-up system taken in (`takeCrs`), the files waiting for a system and the one choice
 for all of them (`waitingForCrs`, `chooseWaitingCrs`), the system list asked for
 (`needCrsCatalog`), and the units the data name, their order, and the log line when they
-disagree (`unitSources`, `unitsDisagree`, `followUnits`). It uses `base` for refusals and the
-map's follow-up, `files` to refuse survey work, and `survey` to mark the project document
+disagree (`unitSources`, `unitsDisagree`, `followUnits`). It uses `base` for refusals, the
+map's follow-up and releasing, showing and watching sessions, `files` to refuse survey work, and `survey` to mark the project document
 changed and to load or keep a file's system. The flow also refreshes plot and map selection
 links (`relink`), shows the shot record for a map point (`showPoints`), and collects and shows
-receiver gathers (`startReceiverGather`, `takeGathered`). It uses `files` to show records and
-replace the main panel's file. `core/state` passes on the unit and CRS names and the five
+receiver gathers (`startReceiverGather`, `takeGathered`). It uses `files` to show records,
+replace the main panel's file, word the gather, mirror its edits, note its source files and
+keep the index cache. `core/state` passes on the unit and CRS names and the five
 receiver-gather refusal messages.
 The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
 processSEG's exclusion rules into the viewer's words.

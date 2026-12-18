@@ -3067,9 +3067,6 @@ proc takeMemoryList(state: var AppState; m: sink Msg) =
   state.memoryLooks.setLen 0
   state.lookAt(folders)
 
-func surveyLengthUnit(state: AppState): SurveyUnit =
-  readPanels.surveyLengthUnit(state)
-
 func layerUnit(l: SurveyLayer): SurveyUnit =
   readPanels.layerUnit(l)
 
