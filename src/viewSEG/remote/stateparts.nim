@@ -52,7 +52,8 @@ const
     StatePart(name: "vibratorOptions",
       about: "Each Vibrator analysis window's controls and their current values, only when named."),
     StatePart(name: "vibratorQcOptions",
-      about: "The going or last Vibrator QC run and availability of the agent command, only when named."),
+      about: "The going or last Vibrator QC run and availability of the agent command, " &
+        "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",

@@ -1,7 +1,5 @@
 ## The source, test and tool files stay as nimpretty writes them (the check
-## CI runs: `--indent:2 --maxLineLen:100`), except the one-space comments in
-## vibqcdocs.nim: nimpretty aligns those comments, contrary to the requested
-## short spacing. Every `.nim` file under `src/`,
+## CI runs: `--indent:2 --maxLineLen:100`): every `.nim` file under `src/`,
 ## `tests/` and `tools/`. (The `NotYet` list of files exempt from it was
 ## emptied once all of them were formatted, so the list is now empty.) Skipped
 ## without nimpretty.
@@ -93,19 +91,7 @@ proc main*() =
       for i, f in files:
         let pretty = tmp / $i & ".nim"
         doAssert fileExists(pretty), "nimpretty wrote nothing for " & f
-        var formatted = readFile(pretty)
-        if f == "src/viewSEG/core/vibqcdocs.nim":
-          for name in ["NoTicked", "NoFiles", "NoRunGoing"]:
-            var lineStart = formatted.find("  " & name & "* =")
-            doAssert lineStart >= 0, name & " comment is missing from nimpretty output"
-            let lineEnd = formatted.find('\n', lineStart)
-            let commentAt = formatted.find("##", lineStart)
-            doAssert commentAt >= 0 and commentAt < lineEnd, name & " comment is missing"
-            let declaration = formatted[lineStart ..< commentAt].strip(
-              leading = false, trailing = true)
-            formatted = formatted[0 ..< lineStart] & declaration & " " &
-              formatted[commentAt ..< lineEnd] & formatted[lineEnd .. ^1]
-        let same = formatted == readFile(root / f)
+        let same = readFile(pretty) == readFile(root / f)
         if f in NotYet and same:
           problems.add "formatted now: take it off NotYet: " & f
         elif f notin NotYet and not same:

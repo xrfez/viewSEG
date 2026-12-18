@@ -38,16 +38,21 @@ type
 
 const
   NothingChosen* = "Choose a folder or files." ## Run greyed: nothing is chosen in the window.
-  NoTicked* = "Tick at least one file." ## Run greyed: every listed file is unticked.
+  NoTicked* = "Tick at least one file."
+    ## Run greyed: every listed file is unticked.
   NoRows* = "No results yet. Choose a folder or files, tick them and choose Run."
     ## Copy and Export CSV...: no run has given a results table.
-  NoFiles* = "No signature files in this folder." ## The chosen folder lists no signature file.
-  NoRunGoing* = "No run is going." ## Cancel: no run is listing or judging.
+  NoFiles* = "No signature files in this folder."
+    ## The chosen folder lists no signature file.
+  NoRunGoing* = "No run is going."
+    ## Cancel: no run is listing or judging.
   CancelListingWhy* = "The window shows no Cancel while the files are listed; \"" &
     $ckCancelJob & "\" with `vibratorQc.listJob` stops the listing." ## Cancel during listing.
   UserChoiceWhy* = "The user's choice, in the window: it is not read here and an agent cannot" &
     " make it." ## The rows of the window's unrun choices: files, ticks, filter and sort.
   NoCommand = "No command is offered to an agent: "
+  ListedOnly = NoCommand & "a run judges every listed signature file; recursively, the limit" &
+    " is " & insertSep($MaxTreeFiles, ',') & " files."
   RunChange = "command \"" & $ckRunVibratorQc & "\": vibFolder (the folder whose listed" &
     " signature files are all judged), vibSubfolders (also the folders inside it; a listing" &
     " with subfolders stops at " & insertSep($MaxTreeFiles, ',') & " files). Requires change."
@@ -95,11 +100,11 @@ const
     vqCopy: NoCommand & "the clipboard is the window's; the rows are in `vibratorQc`.",
     vqExport: NoCommand & "the window asks where to write; the rows are in `vibratorQc`.",
     vqTabFiles: NoCommand & "a tab is the window's own view.",
-    vqFolder: "", vqFiles: NoCommand & "a run judges every listed signature file; recursively, the limit is 20,000 files.",
+    vqFolder: "", vqFiles: ListedOnly,
     vqSubfolders: "",
-    vqAll: NoCommand & "a run judges every listed signature file; recursively, the limit is 20,000 files.",
-    vqNone: NoCommand & "a run judges every listed signature file; recursively, the limit is 20,000 files.",
-    vqSelection: NoCommand & "a run judges every listed signature file; recursively, the limit is 20,000 files.",
+    vqAll: ListedOnly,
+    vqNone: ListedOnly,
+    vqSelection: ListedOnly,
     vqTabResults: NoCommand & "a tab is the window's own view.",
     vqFilter: NoCommand & "the rows of a run are in `vibratorQc`, whole.",
     vqSort: NoCommand & "the rows of a run are in `vibratorQc`, in the table's order."]

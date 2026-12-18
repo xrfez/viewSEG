@@ -7,9 +7,9 @@
 ## options` sets it), with its subfolders and untold choices, on the job counts' shared preview
 ## (`requestJobCountPreview`, its Folder tab's reader). Vibrator QC judges files against the
 ## project's vibrator QC configuration: the window's ticked files (`judgeFiles`), or, for an
-## agent, every signature file of a folder, listed first (`ckRunVibratorQc`). A run is refused
-## while the report's previous run is going, with the sentence the window's greyed button
-## gives. Running writes no file.
+## agent, every listed signature file of a folder, listed first (`ckRunVibratorQc`); a listing
+## with subfolders stops at `MaxTreeFiles`. A run is refused while the report's previous run is
+## going, with the sentence the window's greyed button gives. Running writes no file.
 
 {.used.}
 
