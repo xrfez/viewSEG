@@ -373,8 +373,8 @@ proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLi
 proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
   ## Lists edits that may belong to `remembered[i]`'s file once its identity is decided.
   ## These come from earlier outputs seen at its path, edit sets set apart there, or contents
-  ## of its size and ends that no hash tells (`unconfirmed`). Each lookup refreshes the records
-  ## in `earlierOf`, with one warning per output. The user decides whether to apply the edits.
+  ## of its size and ends that no hash tells (`unconfirmed`). Each lookup replaces the path's
+  ## list in `earlierOf`, with one warning per output. The user decides whether to apply the edits.
   template r: untyped = state.remembered[i]
   var list: seq[FileRecord] = @[]
   for o in r.offers:
@@ -398,6 +398,7 @@ proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
           unconfirmed: true,
           identity: FileIdentity(size: c.size, quick: c.quick))
   r.offers.setLen 0
+  state.earlier.del(r.path)
   for c in list:
     if c.unconfirmed: state.sayUnconfirmed(i, c)
     else: state.sayEarlierNew(r.path, c, state.editsAt(r.path).kept)

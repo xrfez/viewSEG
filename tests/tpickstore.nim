@@ -26,6 +26,8 @@
 ## after a second connection has added another, for both earlier-output variants.
 ## Without the count in the unconfirmed warning, the fixture with matching size and quick
 ## hash, a changed time and no full hash reports only its edits.
+## Without clearing the path's cached offers before rebuilding, reopening after another
+## connection removes a content leaves that output in the Project and agent lists.
 
 import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles, times]
 from std/importutils import privateAccess
@@ -175,9 +177,10 @@ proc earlierOutput(config: string; unconfirmed: bool) =
 
     d = open(recordsFileIn(config), RecordsAppId, Migrations)
     d.writePicks(id, @[Judgment])
+    var other: ContentId
     if unconfirmed:
       d.writing(ch):
-        let other = d.upsertContent(ch, stamp.size + 4096, stamp.quick, none(uint64),
+        other = d.upsertContent(ch, stamp.size + 4096, stamp.quick, none(uint64),
           Traces, Seen)
         doAssert d.upsertSighting(ch, other, shown, "line7.sgy", Seen, Seen)
         doAssert d.writeEdits(ch, other, 0, lists.toEditsRow(Seen)).outcome == ewWritten
@@ -209,6 +212,27 @@ proc earlierOutput(config: string; unconfirmed: bool) =
     doAssert earlier.len == 1 and earlier[0]["marks"].getInt == 2 and
       earlier[0]["kept"].getStr == "2 killed, 2 pick marks",
       "the agent's list omitted the marks"
+
+    st.apply Command(kind: ckClose, file: st.sessions[0].id)
+    doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+    d = open(recordsFileIn(config), RecordsAppId, Migrations)
+    d.writing(ch):
+      if unconfirmed: doAssert d.compact(ch, [other], Seen + 1, []) == 1
+      else: doAssert d.removeContents(ch, [id]) == 1
+    d.close()
+    let reopened = modified + initDuration(seconds = 10)
+    setLastModificationTime(shown, reopened)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
+    doAssert st.settle(st.sessions.len == 1 and st.sessions[0].modified == reopened and
+      st.recordState(shown) == rsNew and st.jobs.active.len == 0), "the reopen was not looked up"
+    let keys = if unconfirmed: @[first.doc] else: @[]
+    doAssert st.earlierOf(shown).mapIt(it.doc) == keys, "reopen kept a removed earlier output"
+    let report = parseJson(st.stateReport(Frontend(), """{"parts":["project"]}"""))
+    let rows = parseJson(report["content"][0]["text"].getStr)["project"]["earlierOutputs"].getElems
+    doAssert rows.mapIt(it["key"].getStr) == keys, "the agent's list kept a removed earlier output"
+    doAssert st.log.countIt(warning in it.text) == 1, "the earlier output was warned about twice"
+    if not unconfirmed: return
+
     st.apply Command(kind: ckForgetFiles, forget: @[first.doc])
     doAssert st.settle(st.allWritten and st.earlierOf(shown).allIt(it.doc != first.doc))
     doAssert st.log.anyIt("(2 killed, 2 pick marks" in it.text), "Forget omitted marks"

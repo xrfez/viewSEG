@@ -804,8 +804,9 @@ second.
   the saved edits cannot be confirmed as its own, the Project window lists the earlier
   output under the shown file and Messages warns once per output. The row, the warning
   and the agent's `earlierOutputs` give the pick mark count beside the edits. For unconfirmed
-  edits, the Project row lists them separately ("2 killed. 2 pick marks kept."). Reopening
-  refreshes the counts in the Project window and `earlierOutputs`. **Apply them to this file**
+  edits, the Project row lists them separately ("2 killed. 2 pick marks kept."). A fresh lookup
+  on reopen refreshes the list and counts in the Project window and `earlierOutputs`. Outputs
+  removed from the records database drop from both lists. **Apply them to this file**
   copies only the edits in one step that Edit > Undo takes back. Its tooltip says that any
   pick marks stay with the old content. Apply requires the same number of traces in both files.
   When Apply is unavailable, its tooltip explains why. **Forget them** removes the
