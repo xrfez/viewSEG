@@ -63,6 +63,17 @@ proc openFailed*(state: var AppState; sentence: string; tryDefault: bool; refuse
     inc state.openRefusals
   if starting and tryDefault: state.openDefault(coWindow)
 
+proc reportProjectOpenProblems*(state: var AppState; problems: openArray[string]): bool =
+  ## Logs open problems and shows the warning for retired CSV survey entries.
+  ## Returns true when entries were retired and the document needs a save.
+  state.logProblems("project", problems)
+  let retiredCsv = move(state.project.doc.retiredCsv)
+  result = retiredCsv.len > 0
+  if result:
+    state.log.add(sevWarning, "project", retiredCsv)
+    state.openRefusal = retiredCsv
+    inc state.openRefusals
+
 proc askBeforeLeaving*(state: var AppState; on: bool) =
   ## With `on`, a window's Close, Open or New asked while `writingWork` names
   ## something is held (`leaveAsking`) until `answerLeave`.
@@ -716,7 +727,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   else:
     state.takeWindows(WindowBook())
   state.layoutOnDisk = news.layoutFound
-  state.logProblems("project", news.problems)
+  if state.reportProjectOpenProblems(news.problems): state.projectChanged()
   if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
     state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
   state.vendor.choice = p.doc.vendorChoice

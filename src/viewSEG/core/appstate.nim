@@ -672,7 +672,7 @@ type
     profileNoteBase: VibQcProfile ## the stored profile as the Messages window last heard of it
     profileNoteAt: MonoTime ## when the stored profile last changed, once not yet said
     profileNoteFile: string ## the file of the window that changed it
-    openRefusal: string ## the status line when a project was not opened; "" otherwise
+    openRefusal: string ## a project-open warning or refusal for the status line
     openRefusals: int ## how often `openRefusal` was said, a repeat of the same words too
     correlateSaid: string ## the sentence logged last, so the same one is not said again
     picksSaid: bool ## the picks sentence was said this run

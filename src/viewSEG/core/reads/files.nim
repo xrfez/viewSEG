@@ -78,7 +78,7 @@ func profileNoted*(state: AppState): bool {.inline.} =
   state.profileNoted
 
 func openRefusal*(state: AppState): lent string {.inline.} =
-  ## The status line's sentence when a project was not opened; "" otherwise.
+  ## The status line's warning or refusal from opening a project, or "" when there is none.
   state.openRefusal
 
 func openRefusals*(state: AppState): int {.inline.} =

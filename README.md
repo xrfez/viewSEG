@@ -117,7 +117,8 @@ can accept it. You confirm the move, and Messages explains any failure.
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for opening older projects, locating moved data folders across Linux and Windows, merging or
 replacing surveys, checking file kinds in the survey preview, updating changed originals,
-importing a missing survey again (including older SEG P1 files), and maintaining the database.
+importing a missing survey again (including older SEG P1 files and surveys formerly listed as CSV),
+and maintaining the database.
 On startup, named files wait for the project's database and survey checks, including any
 question about reusing its database.
 

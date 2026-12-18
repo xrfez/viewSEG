@@ -29,6 +29,7 @@
 ## Without that field, all records in the copy are accepted.
 ## An SPS file in `survey` or `importing` can also give its revision, readAs,
 ## headerLines and complete points and relations maps. Defaults are omitted.
+## Legacy CSV entries from either list are left out of the project.
 ##
 ## The project's coordinate reference system is `(crs (code "EPSG:2278") (name "NAD83 /
 ## Texas South Central (ftUS)") (unit usFeet) (epsg "v13.102") (wkt "PROJCRS[...]"))`, beside
@@ -156,7 +157,7 @@
 ## the part it was read in. Absent means none, so a project made earlier is
 ## written back without the node.
 
-import std/[algorithm, math, options, sequtils, strutils, tables, times, unicode]
+import std/[algorithm, math, options, sequtils, sets, strutils, tables, times, unicode]
 import parseSEG
 import app/surveyrequest
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
@@ -326,15 +327,15 @@ proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
   for n in d.underlaysLater: w.add n
   w.close
 
-proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
+proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc; files: seq[SurveyEntry]) =
   ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its original's identity.
   var any = d.surveyCrsLater.len > 0
-  for f in d.listedFiles:
+  for f in files:
     if f.crs.isSome and f.crs.get.def.hasCrs: any = true
   if any:
     w.open "surveycrs"
     var occurrences = initCountTable[ProjectPath]()
-    for f in d.listedFiles:
+    for f in files:
       occurrences.inc f.original
       if f.crs.isSome and f.crs.get.def.hasCrs:
         w.open "of"
@@ -623,12 +624,13 @@ proc writeProject(d: ProjectDoc): NifWriter =
     w.place f
     w.close
   w.close
-  if d.survey.len + d.unheld.len > 0 or d.hasImport:
+  let files = toSeq(d.listedFiles).filterIt(it.kind != jkCsv)
+  let importing = d.importing.filterIt(it.kind != jkCsv)
+  if files.len > 0 or importing.len > 0:
     w.open "survey"
-    for f in d.listedFiles:
+    for f in files:
       w.open "file"
       w.choice("kind", KindNames[f.kind])
-      if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
       w.writeChoices(f.kind.choicesFor(f.choices))
       var kinds = ""
       for kind in f.onlyKinds: kinds.add $kind
@@ -654,14 +656,13 @@ proc writeProject(d: ProjectDoc): NifWriter =
     if d.imported != Time(): w.value("imported", timeText(d.imported))
     w.close
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
-  w.writeSurveyCrs d
+  w.writeSurveyCrs(d, files)
   if d.underlays.len > 0 or d.underlaysLater.len > 0: w.writeUnderlays d
-  if d.hasImport:
+  if importing.len > 0:
     w.open "importing"
-    for f in d.importing:
+    for f in importing:
       w.open "file"
       w.choice("kind", KindNames[f.kind])
-      if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
       w.writeChoices(f.kind.choicesFor(f.choices))
       w.place f.original
       if f.known:
@@ -700,8 +701,8 @@ proc writeProject(d: ProjectDoc): NifWriter =
   w
 
 proc projectDocument*(d: ProjectDoc): string =
-  ## Writes all listed files, including unheld entries, and the plot choices even at
-  ## their defaults. Counts come from the database.
+  ## Writes the SPS and SEG P1 entries, including unheld ones, and the plot choices
+  ## even at their defaults. Counts come from the database.
   writeProject(d).finish
 
 proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =
@@ -1996,9 +1997,16 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
           r.readPositionTolerance(c, d.qcLimits)
       else: d.qcLimits.later.add c
 
+proc keepSurveyFile[T: SurveyEntry | ImportFile](file: T; retired: var OrderedSet[string]): bool =
+  result = file.kind != jkCsv
+  if not result:
+    let original = file.original
+    retired.incl (if original.path.len > 0: original.path else: original.absolute)
+
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
-  ## Survey entries are listed in `unheld` until the records database confirms them.
+  ## SPS and SEG P1 entries are listed in `unheld` until the records database confirms them.
+  ## Legacy CSV entries in both file lists are omitted and named in `retiredCsv`.
   ## Missing plot choices mean no presets, no filters and a fitted first-break model.
   ## Raises `NifError` when it is not a project document.
   var r = Reading(name: name)
@@ -2126,6 +2134,15 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "shotTable": r.shotTable(c, result)
       else: result.later.add c
   for c in r.crsNodes: r.surveyCrs(c, result)
+  # Keep legacy CRS keys and occurrence numbers aligned until all systems have been read.
+  var retired = initOrderedSet[string]()
+  result.unheld.keepItIf(keepSurveyFile(it, retired))
+  result.importing.keepItIf(keepSurveyFile(it, retired))
+  if retired.len > 0:
+    let names = toSeq(retired).mapIt('"' &
+      it.multiReplace(("\n", "\\n"), ("\r", "\\r"), ("\0", "\\0"), ("\"", "\\\"")) & '"')
+    result.retiredCsv = "Dropped CSV survey files from the project (" &
+      names.join(", ") & "). Import the survey as SPS or SEG P1."
   r.settleChoice(result, choiceNode, sawChoice)
   r.settleTextChoice(result, textChoiceNode, sawTextChoice)
   r.settleBinaryChoice(result, binaryChoiceNode, sawBinaryChoice)

@@ -235,6 +235,13 @@ this computer”. Those entries contribute no layers or counts. The old loose su
 generated O files and binary survey stay on disk. Opening the project reads survey records from
 the database alone.
 
+An older `project.nif` may list CSV station tables under the survey or an interrupted
+import. On open, Messages and the status line name the entries removed from both lists
+in one warning. The next save omits them. The original files stay on disk, and the
+project keeps its SPS and SEG P1 entries and its records database. CSV stations were
+held only for the import session. Import the survey as SPS or SEG P1 to load those
+stations again.
+
 Older projects stored SEG P1 shots in packed file records. On writable open, the
 database removes those obsolete parts in one transaction. Files that still supply
 source rows or other survey records keep them. For originals held only as obsolete
@@ -429,7 +436,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   and the Output log also protect the entire legacy `survey/files/` folder. The project's
   records database holds the parsed survey, headers, reading choices and hashes of
   the originals. It also holds the O records generated from X.
-  Survey files the document names that the records database lacks (an older version's, or
+  SPS and SEG P1 files the document names that the records database lacks (an older version's, or
   ones imported on another computer) stay in the document after the held ones.
   They are listed as “not imported on this computer”. Opening the project leaves
   these originals unread, and the next save keeps their original paths and import identity. These entries do not count as a survey, lock the project's coordinate system
@@ -567,8 +574,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   ```
 
   If the choices in an entry are invalid, the project reports the problem once,
-  keeps the entry and falls back to the specification for that file. SEG P1 and CSV
-  files use their own readers and keep no SPS choices.
+  keeps the entry and falls back to the specification for that file. SEG P1 files
+  use their own reader and keep no SPS choices.
 
   Import survey and `join geometry` use the SPS choices held for each original
   when the request supplies no choices. The latest reading supplies each original's saved choices.

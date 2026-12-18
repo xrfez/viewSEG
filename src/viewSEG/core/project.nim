@@ -139,6 +139,7 @@ type
     survey*: seq[SurveyEntry]           ## the files confirmed by the records database
     unheld*: seq[SurveyEntry]           ## document entries the local database has yet to confirm
     importing*: seq[ImportFile]         ## entries of an interrupted import, checked on reopen
+    retiredCsv*: string                 ## open warning for omitted CSV survey entries, never saved
     options*: JoinOptions               ## the import's options
     units*: JoinUnits                   ## its units, as the user confirmed them or the headers said
     notes*: seq[string]                 ## Datum and unit notes from the survey files' headers.

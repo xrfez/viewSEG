@@ -714,9 +714,9 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## of `fields` at `at` (blank where a value is not known),
   ## or, with the pointer over the map, its coordinates (`mapCursor`); why
   ## the hover lights nothing up in the other view (`linkNote`); a sentence
-  ## when the vibrator QC profile was stored (`profileNote`); why a project
-  ## was not opened (`refusal`), ending with a button that asks to close
-  ## that line; the theme and the scale on the right, always in view: the
+  ## when the vibrator QC profile was stored (`profileNote`); a project-open
+  ## warning or refusal (`refusal`) with a button that closes that line; the
+  ## theme and the scale on the right, always in view: the
   ## sentences before them are cut with an ellipsis to the room left (the
   ## whole one on hover), and what else is too long is clipped there. A right
   ## click on it opens the menu that chooses the fields.

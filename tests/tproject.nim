@@ -70,6 +70,9 @@
 ## With the preset writer omitting breakShowPicks, "expected the preset to write breakShowPicks
 ## as true". Omitting the empty list left the project without its preset node.
 
+## With retirement disabled for either list, its CSV entries survived the read.
+## With writer filtering disabled for either list, its CSV entries appeared in the save.
+
 import std/[assertions, options, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[displaypresets, geometry, join, nif, outputnames, outputtext, panels,
@@ -84,14 +87,52 @@ const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone
 
 proc main*() =
 
+  block retiredCsv:
+    const legacy = """
+(project (version 1)
+  (survey
+    (file (kind csv) (role receivers) (path "old/receivers.csv"))
+    (file (kind sps) (path "land.r"))
+    (file (kind p1) (path "marine.p1")))
+  (importing
+    (file (kind sps) (path "land.s"))
+    (file (kind csv) (role sources) (path "old/pending.txt"))
+    (file (kind csv) (path "old/receivers.csv"))
+    (file (kind p1) (path "pending.p1"))))
+"""
+    var problems: seq[string] = @[]
+    let back = readProject(legacy, "project.nif", problems)
+    doAssert back.unheld.mapIt(it.original.path) == @["land.r", "marine.p1"],
+      "the survey list retained a CSV entry"
+    doAssert back.importing.mapIt(it.original.path) == @["land.s", "pending.p1"],
+      "the importing list retained a CSV entry"
+    let saved = projectDocument(back)
+    doAssert "old/" notin saved and "(role " notin saved, "the save retained a retired entry"
+    let again = readProject(saved, "project.nif", problems)
+    doAssert again.unheld == back.unheld and again.importing == back.importing,
+      "the remaining survey files changed across a save"
+
+  block writerOmitsCsv:
+    let path = ProjectPath(path: "legacy.csv")
+    let d = ProjectDoc(survey: @[SurveyEntry(kind: jkCsv, original: path)],
+      importing: @[ImportFile(kind: jkCsv, original: path)])
+    let saved = projectDocument(d)
+    doAssert "(file (kind csv)" notin saved, "the writer saved a CSV survey or importing entry"
+    doAssert "legacy.csv" notin saved, "the writer saved a retired original"
+    doAssert "(survey" notin saved and "(importing" notin saved,
+      "the writer kept an empty section for retired entries"
+    var problems: seq[string] = @[]
+    doAssert readProject(saved, "project.nif", problems).retiredCsv.len == 0,
+      "a saved project still warned about CSV entries"
+
   block document:
     var d = ProjectDoc(name: "Land 2026", created: initTime(1_763_240_400, 0))
     d.data = @[ProjectPath(path: "../field/day1", absolute: "/mnt/field/day1")]
     d.survey = @[SurveyEntry(kind: jkSps, original: ProjectPath(path: "../survey/a.sps",
         absolute: "/mnt/survey/a.sps"),
       size: 4812733, modified: initTime(1_763_200_961, 120_000_000), quick: 0x9a0c51f3e2d4b6a7'u64),
-      SurveyEntry(kind: jkCsv, role: crReceivers, original: ProjectPath(
-          absolute: "D:\\survey\\b.csv"), size: 10, quick: 1)]
+      SurveyEntry(kind: jkP1, original: ProjectPath(
+          absolute: "D:\\survey\\b.p1"), size: 10, quick: 1)]
     d.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
       line: 4960)])
     d.units = JoinUnits(survey: suUsFeet, file: suFeet, fileFromHeaders: true)

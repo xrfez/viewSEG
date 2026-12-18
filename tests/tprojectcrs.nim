@@ -68,7 +68,11 @@
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
 ## said; with the identity not compared, "another size" kept the system.
 
-import std/[importutils, options, os, strutils, times, unicode]
+## When retirement was disabled, the project still listed a CSV original. Without the
+## open warning, the log or status line did not name both originals. Without marking
+## the project changed, its next save still listed the retired files.
+
+import std/[importutils, options, os, sequtils, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[coords, crsdef, crsrows, join, nif, project, projectnif]
 import viewSEG/core/state {.all.}
@@ -104,7 +108,7 @@ const WithoutCrs = """
   (folder (path "../field/day1") (absolute "/mnt/field/day1")))
  (survey
   (file (kind sps) (path "../survey/a.sps") (size 10) (modified 0 0) (quick "0000000000000001"))
-  (file (kind csv) (role receivers) (path "../survey/b.csv") (size 20) (modified 0 0) (quick "0000000000000002"))
+  (file (kind sps) (path "../survey/b.rps") (size 20) (modified 0 0) (quick "0000000000000002"))
   (join (trailingDigits false) (multiComponent false) (coordinates fill) (traceMatch auto) (lineNames))
   (units (survey usFeet) (file feet) (surveyFromHeaders false) (fileFromHeaders false))
   (notes "H20 grid units: US survey feet"))
@@ -133,7 +137,7 @@ proc sample(): ProjectDoc =
   result.data = @[ProjectPath(path: "../field/day1", absolute: "/mnt/field/day1")]
   result.survey = @[SurveyEntry(kind: jkSps, original: ProjectPath(path: "../survey/a.sps"),
       size: 10, quick: 1),
-    SurveyEntry(kind: jkCsv, role: crReceivers, original: ProjectPath(path: "../survey/b.csv"),
+    SurveyEntry(kind: jkSps, original: ProjectPath(path: "../survey/b.rps"),
       size: 20, quick: 2)]
   result.units = JoinUnits(survey: suUsFeet, file: suFeet)
   result.notes = @["H20 grid units: US survey feet"]
@@ -157,6 +161,71 @@ proc main*() =
     let back = load(text, problems)
     doAssert problems.len == 0, $problems
     doAssert back.crs.isNone and back.unheld[0].crs.isNone
+
+  block retiredSurveyOnOpen:
+    withFixtures fx:
+      let job = fx.dir / "Old project"
+      let config = fx.dir / "config"
+      let files = fx.surveySps()
+      let csv = job / "receivers.csv"
+      let pending = job / "stations-é.txt"
+      let contents = "line,point,x,y\n1,2,100,200\n"
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project was not made"
+      st.apply Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: @[JoinFile(path: files.s, kind: jkSps)])
+      doAssert st.settle(st.project.doc.survey.len == 1 and not st.importing and
+        st.jobs.active.len == 0), "SPS survey was not held"
+      let receivers = st.project.doc.store.receivers
+      let sources = st.project.doc.store.sources
+      doAssert sources > 0, "the test survey had no source rows"
+      let held = st.project.doc.survey[0]
+      discard st.shutdown()
+      writeFile(csv, contents)
+      writeFile(pending, contents)
+      let path = documentOf(job)
+      let original = readFile(path)
+      let survey = "(survey\n"
+      doAssert survey in original
+      let legacy = original.replace(survey, survey &
+        "  (file (kind csv) (path \"receivers.csv\"))\n" &
+        "  (file (kind p1) (path \"marine.p1\"))\n")
+      writeFile(path, legacy[0..<legacy.rfind(')')] &
+        "(importing (file (kind csv) (absolute \"stations-é.txt\")) " &
+        "(file (kind csv) (path \"receivers.csv\"))))\n")
+
+      st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
+        st.jobs.active.len == 0), "the held SPS survey did not return"
+      doAssert st.project.doc.unheld.mapIt(it.original.path) == @["marine.p1"] and
+        st.project.doc.importing.len == 0, "the project still listed a CSV original"
+      doAssert st.project.doc.survey[0].original == held.original and
+        st.project.doc.store.receivers == receivers and st.project.doc.store.sources == sources,
+        "opening the legacy document changed the held survey"
+      let sentence = st.openRefusal
+      doAssert st.openRefusals == 1 and sentence.count("receivers.csv") == 1 and
+        sentence.count("stations-é.txt") == 1 and "Import the survey as SPS or SEG P1" in sentence,
+        "the status line missed the CSV warning"
+      doAssert "marine.p1" notin sentence and held.original.displayName notin sentence,
+        "the warning named a retained survey file"
+      doAssert st.log.toSeq.countIt(it.text == sentence and it.severity == sevWarning) == 1,
+        "the log missed the single CSV warning"
+      discard st.shutdown()
+      let saved = readFile(path)
+      doAssert "receivers.csv" notin saved and "stations-é.txt" notin saved and "marine.p1" in
+          saved,
+        "the next save still listed the retired files"
+      doAssert readFile(csv) == contents and readFile(pending) == contents,
+        "opening the project touched a retired original"
+      st = start(config)
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
+        st.jobs.active.len == 0), "the saved project did not reopen"
+      doAssert st.openRefusals == 0 and not st.said("Dropped CSV survey files"),
+        "the saved project opened with a retired CSV warning"
 
   block project_forms:
     var d = sample()
