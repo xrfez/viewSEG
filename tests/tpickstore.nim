@@ -22,10 +22,12 @@
 ## Without the mark count in OffersAtPathSql (or its copy into the offer) an earlier output
 ## with two edits and two pick marks is listed, said and reported by the agent as edits
 ## only, while Forget removes the marks.
+## Keeping the first cached offer makes a rewritten, reopened file report one pick mark
+## after a second connection has added another, for both earlier-output variants.
 
-import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles]
+import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles, times]
 from std/importutils import privateAccess
-import viewSEG/core/[edits, inbox, jobs, state]
+import viewSEG/core/[edits, identity, inbox, jobs, state]
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, travelnames, travelstore]
 from viewSEG/core/stationmoves import MaxMoveNote
 import viewSEG/core/records/storethread {.all.}
@@ -131,44 +133,77 @@ proc fileMemory(dir: string) =
   doAssert st.log.anyIt("Forgot old.sgy (3 pick marks" in it.text), "Forget omitted marks"
   doAssert d.readAll(id).len == 0, "Forget left marks"
 
-proc earlierOutput(dir: string) =
-  ## An earlier output of a file's name (another size) with edits and two pick marks is
-  ## listed with both counts, in the log and in the agent's list; Forget removes both.
+proc earlierOutput(config: string; unconfirmed: bool) =
   withFixtures fx:
+    const Traces = 1000
+    const Seen = 1_700_000_000'i64 * 1_000_000_000
     let shown = fx.dir / "field" / "line7.sgy"
     createDir(shown.parentDir)
-    copyFile(fx.manyTracesSegy(40, 40), shown)
-    let config = dir / "earlier"
+    copyFile(fx.manyTracesSegy(Traces, 40), shown)
+    setLastModificationTime(shown, initTime(1_700_000_100, 0))
+    var modified: Time
+    let stamp = quickIdentity(shown, modified)
+    let oldSize = if unconfirmed: stamp.size else: stamp.size + 4096
+    let warning = if unconfirmed: "are not confirmed" else: "are not applied"
     createDir(config / RecordsFolder)
     var d = open(recordsFileIn(config), RecordsAppId, Migrations)
     var id: ContentId
-    let seen = int64(1_700_000_000) * 1_000_000_000
     var lists = EditLists()
     lists.lists[teKilled] = @[3, 4]
     d.writing(ch):
-      id = d.upsertContent(ch, getFileSize(shown) + 4096, 9, none(uint64), 40, seen)
-      doAssert d.upsertSighting(ch, id, shown, "line7.sgy", seen, seen)
-      doAssert d.writeEdits(ch, id, 0, lists.toEditsRow(seen)).outcome == ewWritten
-    d.writePicks(id, @[Manual, Judgment])
-    let item = LookupItem(path: shown,
-      stamp: Stamp(size: getFileSize(shown), quick: 1, modified: 5))
-    doAssert d.lookup([item])[0].offers[0].marks == 2, "the offer lost its marks"
-    doAssert d.lookup([item], noMarks = true)[0].offers[0].marks == 0
+      id = d.upsertContent(ch, oldSize, stamp.quick, none(uint64), Traces, Seen)
+      doAssert d.upsertSighting(ch, id, shown, "line7.sgy", Seen, Seen)
+      doAssert d.writeEdits(ch, id, 0, lists.toEditsRow(Seen)).outcome == ewWritten
+    d.writePicks(id, @[Manual])
     d.close()
     var st = initAppState()
     defer: st.shutdown()
     st.rememberFilesIn(config)
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
     doAssert st.settle(st.earlierOf(shown).len == 1), "the earlier output is not listed"
-    doAssert st.earlierOf(shown)[0].marks == 2
-    doAssert st.log.anyIt("2 killed, 2 pick marks" in it.text and "not applied" in it.text),
+    let first = st.earlierOf(shown)[0]
+    doAssert first.unconfirmed == unconfirmed and first.marks == 1
+    doAssert st.log.anyIt("2 killed, 1 pick mark" in it.text and warning in it.text),
       "the log omitted the marks"
+
+    d = open(recordsFileIn(config), RecordsAppId, Migrations)
+    d.writePicks(id, @[Judgment])
+    if unconfirmed:
+      d.writing(ch):
+        let other = d.upsertContent(ch, stamp.size + 4096, stamp.quick, none(uint64),
+          Traces, Seen)
+        doAssert d.upsertSighting(ch, other, shown, "line7.sgy", Seen, Seen)
+        doAssert d.writeEdits(ch, other, 0, lists.toEditsRow(Seen)).outcome == ewWritten
+    else:
+      let item = LookupItem(path: shown, stamp: Stamp(size: stamp.size, quick: stamp.quick))
+      doAssert d.lookup([item])[0].offers[0].marks == 2, "the offer lost its marks"
+      doAssert d.lookup([item], noMarks = true)[0].offers[0].marks == 0
+    d.close()
+    st.apply Command(kind: ckClose, file: st.sessions[0].id)
+    doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+    var contents = readFile(shown)
+    let middle = 3600 + (Traces div 2) * (240 + 40 * 4) + 240
+    contents[middle] = char(ord(contents[middle]) xor 0x40)
+    writeFile(shown, contents)
+    setLastModificationTime(shown, modified + initDuration(seconds = 10))
+    doAssert quickIdentity(shown, modified).quick == stamp.quick
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
+    doAssert st.settle(st.sessions.len == 1 and st.sessions[0].modified == modified and
+      st.recordState(shown) == rsNew and st.jobs.active.len == 0), "the rewrite was not looked up"
+    let offers = st.earlierOf(shown)
+    doAssert offers.len == (if unconfirmed: 2 else: 1), "an earlier output was lost or duplicated"
+    let refreshed = offers.filterIt(it.doc == first.doc)
+    doAssert refreshed.len == 1 and refreshed[0].unconfirmed == unconfirmed
+    doAssert refreshed[0].marks == 2, "the reopened output kept a stale mark count"
+    doAssert st.log.countIt(warning in it.text) == 1, "the earlier output was warned about twice"
     let answer = parseJson(st.stateReport(Frontend(), """{"parts":["project"]}"""))
     let earlier = parseJson(answer["content"][0]["text"].getStr)["project"]["earlierOutputs"]
-    doAssert earlier[0]["marks"].getInt == 2 and "2 pick marks" in earlier[0]["kept"].getStr,
+      .getElems.filterIt(it["key"].getStr == first.doc)
+    doAssert earlier.len == 1 and earlier[0]["marks"].getInt == 2 and
+      earlier[0]["kept"].getStr == "2 killed, 2 pick marks",
       "the agent's list omitted the marks"
-    st.apply Command(kind: ckForgetFiles, forget: @[st.earlierOf(shown)[0].doc])
-    doAssert st.settle(st.allWritten and st.earlierOf(shown).len == 0)
+    st.apply Command(kind: ckForgetFiles, forget: @[first.doc])
+    doAssert st.settle(st.allWritten and st.earlierOf(shown).allIt(it.doc != first.doc))
     doAssert st.log.anyIt("(2 killed, 2 pick marks" in it.text), "Forget omitted marks"
     var after = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadOnly)
     doAssert after.readAll(id).len == 0, "Forget left marks"
@@ -216,7 +251,8 @@ proc main*() =
   let dir = createTempDir("tpickstore-", "")
   defer: removeDir(dir)
   fileMemory(dir)
-  earlierOutput(dir)
+  earlierOutput(dir / "earlier", unconfirmed = false)
+  earlierOutput(dir / "unconfirmed", unconfirmed = true)
   changeNotice(dir / "notice.vsdb")
   block fresh:
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)

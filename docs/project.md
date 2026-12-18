@@ -808,8 +808,9 @@ second.
   takes it back; offered only when the two have the same number of traces, and the
   button says why when they do not) and **Forget them**, which removes the earlier
   output's pick marks too: the row, the message and the agent's `earlierOutputs` give their
-  count beside the edits ("2 killed, 2 pick marks"). Nothing is moved onto the new
-  file by itself. Once applied, the earlier output is neither said nor listed again: its edits are the file's own.
+  count beside the edits ("2 killed, 2 pick marks"). Reopening refreshes the counts in
+  the Project window and `earlierOutputs`. Nothing is moved onto the new file by itself.
+  Once applied, the earlier output is neither said nor listed again: its edits are the file's own.
 - **Survey originals too.** An original is "changed" only when its content is: its
   size or the hash of its first and last 64 KiB differ, or, when those agree but its
   time moved, the hash of every byte differs from the hash held at import. A file touched

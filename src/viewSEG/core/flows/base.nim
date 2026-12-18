@@ -3,8 +3,8 @@
 ## command, the settings in effect and those kept, an edit made on what is in effect and on
 ## what a save writes, a path of the file list that could not be shown, and the pins that
 ## keep what a job was given alive; and the edits a remembered file may have that nothing
-## proves are its own, said in the log and listed once (`offer`). And a record shown: a
-## panel pointed at a gather of an open file (`show`), its reader told what to read now
+## proves are its own, said once in the log and refreshed in the list (`offer`). And a record
+## shown: a panel pointed at a gather of an open file (`show`), its reader told what to read now
 ## (`newSource`; the reader, a thread, started when first needed by `reader`), the Aux
 ## window's panel following the Seismic window's record (`followAux`), and whether a panel
 ## waits for the template check before it is read (`templatePending`). And three writers the
@@ -326,17 +326,18 @@ proc busyJobCounts*(state: var AppState; cmd: Command): bool =
   state.ignore(cmd, "job counts are being committed")
   true
 
+proc rememberEarlier(offers: var seq[FileRecord]; c: FileRecord) =
+  for offer in offers.mitems:
+    if offer.doc == c.doc:
+      offer = c
+      return
+  offers.add c
+
 proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
   ## An earlier output of `path`'s name, whose edits are not this file's:
   ## listed with the file, and said once.
   let name = path.extractFilename
-  var list = state.earlier.getOrDefault(path)
-  var known = false
-  for x in list:
-    if x.doc == c.doc: known = true
-  if not known:
-    list.add c
-    state.earlier[path] = list
+  state.earlier.mgetOrPut(path, @[]).rememberEarlier(c)
   if c.doc notin state.earlierSaid and not c.edits.isEmpty:
     state.earlierSaid.incl c.doc
     state.log.add(sevWarning, name, name & " is not the file your edits were made on " &
@@ -354,15 +355,12 @@ proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
   template r: untyped = state.remembered[i]
   let name = r.path.extractFilename
   if c.edits == state.editsAt(r.path).kept: return
-  var list = state.earlier.getOrDefault(r.path)
-  for x in list:
-    if x.doc == c.doc: return
-  list.add c
-  state.earlier[r.path] = list
-  state.log.add(sevWarning, name, name & ": the edits made on " &
-    (if c.opened != Time(): c.opened.local.format("yyyy-MM-dd HH:mm") else: "an earlier day") &
-    " (" & keptWords(c.edits, c.marks) & ") are not confirmed as made on this file's content: " &
-    "they are kept apart (Project window: Apply or Forget).")
+  state.earlier.mgetOrPut(r.path, @[]).rememberEarlier(c)
+  if not state.earlierSaid.containsOrIncl(c.doc):
+    state.log.add(sevWarning, name, name & ": the edits made on " &
+      (if c.opened != Time(): c.opened.local.format("yyyy-MM-dd HH:mm") else: "an earlier day") &
+      " (" & keptWords(c.edits, c.marks) & ") are not confirmed as made on this file's content: " &
+      "they are kept apart (Project window: Apply or Forget).")
 
 proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLists) =
   ## `sayEarlier`, unless the edits of `c` are on the file already (`own`:
@@ -371,11 +369,10 @@ proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLi
   if c.edits.isEmpty or not c.edits.minus(own).isEmpty: state.sayEarlier(path, c)
 
 proc offer*(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
-  ## Says and lists, once what is remembered of `remembered[i]`'s file is decided, the edits
-  ## that may be its own but that nothing proves are: other contents with edits seen at its
-  ## path (earlier outputs of its name), edit sets set apart there, and the contents of its
-  ## size and ends that no hash tells (`unconfirmed`). None is applied but by the user
-  ## (Project window: Apply or Forget, `earlierOf`).
+  ## Lists edits that may belong to `remembered[i]`'s file once its identity is decided.
+  ## These come from earlier outputs seen at its path, edit sets set apart there, or contents
+  ## of its size and ends that no hash tells (`unconfirmed`). Each lookup refreshes the records
+  ## in `earlierOf`, with one warning per output. The user decides whether to apply the edits.
   template r: untyped = state.remembered[i]
   var list: seq[FileRecord] = @[]
   for o in r.offers:
