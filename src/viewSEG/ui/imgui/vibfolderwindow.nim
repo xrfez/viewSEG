@@ -540,12 +540,15 @@ proc setAll(ui: var VibFolderUi; on: bool) =
   else:
     for item in ui.listed: ui.unticked[item.path] = true
 
-proc chosenText(c: FolderChoice): string =
-  ## What the user picked, in words.
+func filesChoiceText(c: FolderChoice): string =
+  case c.files.len
+  of 0: ""
+  of 1: c.files[0]
+  else: $c.files.len & " files, from " & c.files[0].parentDir
+
+func chosenText(c: FolderChoice): string =
   if c.folder.len > 0: ChosenFolder & c.folder
-  elif c.files.len == 1: ChosenFiles & c.files[0]
-  elif c.files.len > 1: ChosenFiles & $c.files.len & " files, from " &
-    c.files[0].parentDir
+  elif c.files.len > 0: ChosenFiles & c.filesChoiceText
   else: NothingChosen
 
 proc drawChoice(ui: var VibFolderUi; marks: var Marks) =
@@ -571,11 +574,18 @@ proc drawChoice(ui: var VibFolderUi; marks: var Marks) =
   igPopTextWrapPos()
   marks.mark("vibfolder.chosen " & text)
 
+func tickedCount(ui: VibFolderUi): int {.inline.} =
+  # The list has unique paths. Only paths from this list are recorded as unticked.
+  ui.listed.len - ui.unticked.len
+
+func emptyListWhy(ui: VibFolderUi): string =
+  if ui.listing: Listing
+  elif ui.choice.hasChoice: NoFiles
+  else: NothingChosen
+
 proc drawFiles(ui: var VibFolderUi; marks: var Marks) =
   ui.drawChoice(marks)
-  var on = 0
-  for item in ui.listed:
-    if item.path notin ui.unticked: inc on
+  let on = ui.tickedCount
   if ui.listed.len > 0:
     if igButton(AllButton.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(true)
     marks.mark("vibfolder.all")
@@ -701,6 +711,19 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
 proc runWhy(ui: VibFolderUi; config: VibQcConfig; n: int): string =
   runWhyFor(config, ui.choice.hasChoice, ui.listing, ui.haveList, n)
 
+proc vibratorQcOptions*(ui: VibFolderUi; st: AppState): seq[OptionDoc] =
+  ## The current choices and reasons used by the Vibrator QC window.
+  let total = ui.listed.len
+  let on = ui.tickedCount
+  let runWhy = if ui.running: RunGoingWhy else: ui.runWhy(vibQcConfig(st), on)
+  let sort = if ui.have:
+      columnLabel(ui.sortCol) & (if ui.sortDown: " descending" else: " ascending")
+    else: ""
+  st.vibratorQcDocs(VibQcValues(folder: ui.choice.folder, files: ui.choice.filesChoiceText,
+    subfolders: ui.choice.subfolders, selection: tickedCount(on, total),
+    filter: bufText(ui.filterBuf), sort: sort, runWhy: runWhy,
+    selectionWhy: (if total > 0: "" else: ui.emptyListWhy)))
+
 proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var Marks) =
   ## The configuration as read-only text: the one the shown results were made with
   ## (and a line when the settings differ now: `changed`), else the one in force; or the one
@@ -751,7 +774,7 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
       marks.mark("vibfolder.capped")
     if ui.haveList and not ui.listing and not ui.running:
       marks.mark("vibfolder.ready")
-    let n = ui.ticked.len
+    let n = ui.tickedCount
     if ui.running or ui.listing: ui.drawProgress(marks)
     if ui.running:
       if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.qcJob != NoJob:
@@ -759,15 +782,14 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
       marks.mark("vibfolder.cancel")
       optionTip(vqCancel, marks)
     else:
-      let canRun = ui.haveList and not ui.listing and config.configured and config.blocked.len ==
-          0 and
-        n > 0
+      let why = ui.runWhy(config, n)
+      let canRun = why.len == 0
       igBeginDisabled(not canRun)
       if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.submitQc(st)
       igEndDisabled()
       marks.mark("vibfolder.run")
       if not canRun: marks.mark("vibfolder.run.disabled")
-      optionTip(vqRun, marks, ui.runWhy(config, n), allowDisabled = true)
+      optionTip(vqRun, marks, why, allowDisabled = true)
       if ui.have:
         igSameLine(0, 8)
         if igButton(CopyButton.cstring, ImVec2_c(x: 0, y: 0)):

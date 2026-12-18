@@ -34,6 +34,9 @@
 ## excepted while greyed: a disabled Run says why). With the Filter tooltip a literal, "the filter
 ## tooltip is the named read's did not happen".
 ##
+## With the run record used for options again, "run should say Choose a folder or files."
+## fails after configuring the window and before choosing any files.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[json, math, monotimes, options, os, strutils]
@@ -42,6 +45,7 @@ import viewSEG/core/app/reportruns
 import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, sigdat,
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
+from viewSEG/core/reportrun import RunGoingWhy
 import viewSEG/ui/imgui/app
 import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
@@ -154,6 +158,8 @@ proc main*() =
   withFixtures fx:
     let folder = fx.dir / "line"
     createDir(folder)
+    let empty = fx.dir / "empty"
+    createDir(empty)
     let good = signedFile(folder, "good.dat", 1, 7001)
     let reversed = signedFile(folder, "reversed.dat", -1, 7002)
     let corrupt = signedFile(folder, "corrupt.dat", 1, 7003)
@@ -396,29 +402,54 @@ proc main*() =
       wait > 8
     step("nothing is listed until a choice is made", noop, stillNothing)
 
-    proc explainOf(f: FrameInfo; id: string): string =
-      ## The `explain` the named read gives the control `id`.
+    proc optionOf(f: FrameInfo; id: string): JsonNode =
       let reply = parseJson(parseJson(f.core.stateReport(f.frontend,
         """{"parts":["vibratorQcOptions"]}"""))["content"][0]["text"].getStr)
       for row in reply["vibratorQcOptions"]["options"]:
-        if row["id"].getStr == "vibratorQc." & id: result = row["explain"].getStr
-      doAssert result.len > 0, "the read has no row " & id
+        if row["id"].getStr == "vibratorQc." & id: return row
+      doAssert false, "the read has no row " & id
+    proc explainOf(f: FrameInfo; id: string): string =
+      f.optionOf(id)["explain"].getStr
+    proc need(f: FrameInfo; id, why: string) =
+      let row = f.optionOf(id)
+      doAssert not row["available"].getBool and row{"whyNot"}.getStr == why,
+        id & " should say " & why & ": " & $row
+    proc available(f: FrameInfo; id: string) =
+      let row = f.optionOf(id)
+      doAssert row["available"].getBool and not row.hasKey("whyNot"), id & ": " & $row
+    proc valueIs(f: FrameInfo; id, value: string) =
+      let row = f.optionOf(id)
+      doAssert row["value"].getStr == value, id & " should read " & value & ": " & $row
     proc shownTip(f: FrameInfo; id: string): string =
       ## The words of the tooltip open on the control `id`; "" when none is.
       let prefix = "vibfolder." & id & ".tip:"
       for n in f.markNames(prefix): return n[prefix.len .. ^1]
-    proc hoverTip(id, mark: string; words = "") =
-      ## The tooltip on `mark` shows the read's `explain` of `id`, or `words` where the window
-      ## holds a reason instead of the explanation.
+    proc hoverTip(id, mark: string; disabled = false) =
+      # The tooltip shows the named row's explanation or its disabled reason.
       var expected = ""
       step("the " & id & " tooltip is the named read's", proc (f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
-        expected = if words.len > 0: words else: f.explainOf(id)
+        let key = if disabled: "whyNot" else: "explain"
+        expected = f.optionOf(id){key}.getStr
+        doAssert expected.len > 0, id & " has no " & key
         f.moveMouse(rect.centre),
         proc (f: FrameInfo): bool = f.shownTip(id) == expected)
 
-    hoverTip("run", "vibfolder.run", NothingChosen)
+    step("the unchosen Run row explains the disabled button", noop, proc (f: FrameInfo): bool =
+      f.need("run", NothingChosen)
+      f.need("selection", NothingChosen)
+      true)
+    hoverTip("run", "vibfolder.run", disabled = true)
+    step("a listed empty folder offers no ticks", proc (f: FrameInfo) =
+      answer = @[empty]
+      f.click(f.markOf("vibfolder.folder").centre),
+      proc (f: FrameInfo): bool =
+        if f.markOf("vibfolder.chosen Folder: " & empty).size.x == 0 or
+            f.markOf("vibfolder.ready").size.x == 0: return false
+        f.need("selection", NoFiles)
+        f.need("run", NoTicked)
+        true)
     proc chooseFolder(f: FrameInfo) =
       asked.setLen 0
       answer = @[folder]
@@ -444,9 +475,14 @@ proc main*() =
       f.click(vec2(round(box.pos.x + box.size.y / 2), round(box.pos.y + box.size.y / 2)))
     proc tickSubfolders(f: FrameInfo) = f.clickBox("vibfolder.subfolders off")
     proc subfoldersListed(f: FrameInfo): bool =
-      f.markOf("vibfolder.subfolders on").size.x > 0 and
+      result = f.markOf("vibfolder.subfolders on").size.x > 0 and
         f.markOf("vibfolder.file deep.dat").size.x > 0 and
         f.markOf("vibfolder.ticked 4 of 4").size.x > 0
+      if result:
+        f.valueIs("folder", folder)
+        f.valueIs("subfolders", "on")
+        f.valueIs("selection", "4 of 4")
+        f.available("run")
     step("Include subfolders lists the folders under it", tickSubfolders, subfoldersListed)
 
     proc untickSubfolders(f: FrameInfo) = f.clickBox("vibfolder.subfolders on")
@@ -473,6 +509,9 @@ proc main*() =
       doAssert f.markOf("vibfolder.file good.dat").size.x > 0 and
         f.markOf("vibfolder.file deep.dat").size.x > 0
       doAssert f.markOf("vibfolder.file reversed.dat").size.x == 0, "a file not chosen was listed"
+      f.valueIs("folder", "")
+      f.valueIs("files", "2 files, from " & folder)
+      f.valueIs("selection", "2 of 2")
       true
     step("Files... lists those files", chooseFiles, filesChosen)
 
@@ -602,8 +641,9 @@ proc main*() =
       if wait == 5: f.pressMouse(filterAt, false)
       if wait == 7: f.typeText("reversed")
       if wait < 14: return false
-      f.markOf("vibfolder.row reversed.dat fail").size.x > 0 and
+      result = f.markOf("vibfolder.row reversed.dat fail").size.x > 0 and
         f.markOf("vibfolder.row good.dat pass").size.x == 0
+      if result: f.valueIs("filter", "reversed")
     step("the filter shows the reversed file", startFilter, filtered)
 
     var exportClicked = false
@@ -680,12 +720,21 @@ proc main*() =
       of 2:
         if f.markOf("vibfolder.ticked 0 of 3").size.x == 0: return false
         doAssert f.markOf("vibfolder.run.disabled").size.x > 0, "None left Run enabled"
+        f.need("run", NoTicked)
+        f.valueIs("selection", "0 of 3")
+        f.moveMouse(f.markOf("vibfolder.run").centre)
+        inc tickPhase
+      of 3:
+        if f.shownTip("run") != f.optionOf("run")["whyNot"].getStr: return false
         f.click(f.markOf("vibfolder.all").centre)
         inc tickPhase
       else:
         result = f.markOf("vibfolder.ticked 3 of 3").size.x > 0 and
           f.markOf("vibfolder.tick good.dat").size.x > 0 and
           f.markOf("vibfolder.run.disabled").size.x == 0
+        if result:
+          f.available("run")
+          f.valueIs("selection", "3 of 3")
     step("All and None tick the list", openFiles, ticks)
 
     var phase = 0
@@ -729,10 +778,15 @@ proc main*() =
       of 1:
         if stage == rsRunning and f.markOf("vibfolder.cancel").size.x > 0 and
             f.markOf("vibfolder.tick good.dat").size.x > 0:
+          for id in ["all", "none", "selection"]:
+            f.available(id)
+            doAssert "next Run" in f.explainOf(id), id & " does not say when the edit applies"
+          f.need("run", RunGoingWhy)
           f.clickBox("vibfolder.file good.dat")
           inc followPhase
       of 2:
         if f.markOf("vibfolder.untick good.dat").size.x > 0:
+          f.valueIs("selection", "2 of 3")
           secondGate.open()
           inc followPhase
       of 3:
@@ -808,6 +862,9 @@ proc main*() =
           "Run after a command's run lost the list: " & $f.markNames("vibfolder.ticked ")
         result = true
     step("Run after a command's run keeps the list and its ticks", runOwn, listKept)
+    step("the named read follows a new choice after a run", chooseFiles, proc (f: FrameInfo): bool =
+      result = filesChosen(f)
+      if result: doAssert f.core.folderRun(frVibrator).folder == folder)
 
     var budgetAt = -1
     var builtAt = 0

@@ -401,15 +401,15 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   with `{"parts":["vibratorQcOptions"]}`. The rows cover Run, Cancel, Copy, Export CSV..., the
   Files tab, Folder..., Files..., Include subfolders, All, None, the file selection, the
   Results tab, Filter the rows and the column headers; each has its tooltip as `explain` and
-  an ID such as `vibratorQc.subfolders`. `value` is the latest run's folder and subfolder
-  choice (what the user chose in the window and has not run is the window's own), and a
-  control that cannot be used says why in `whyNot`: the Run row gives the sentence a
-  `run vibrator qc` is refused with and the greyed button says (no configuration, a run
-  going), the selection rows say a folder is being listed or holds no signature file. `run
-  vibrator qc` (`vibFolder`, `vibSubfolders`) sets Folder... and Include subfolders and
-  starts the run; `cancel job` stops it. Files..., the ticks, All, None, the filter, the sort,
-  Copy, Export CSV... and the tabs have no command and say so in `refused`. The overview
-  omits this part.
+  an ID such as `vibratorQc.subfolders`. `value` reads the window's current folder, chosen
+  files, subfolder tick, ticked count, filter and sort, including edits before the first Run or
+  since the last one. The separate `vibratorQc` part describes the run. A disabled Run gives
+  the same `whyNot` as the button's tooltip. `run vibrator qc` has its own command refusals.
+  All, None and the file ticks are usable whenever the list has files. Changes made while
+  judging apply to the next Run. `run vibrator qc` (`vibFolder`, `vibSubfolders`) chooses a
+  folder and whether to include subfolders, then starts a run. `cancel job` asks it to stop.
+  Files..., the ticks, All, None, the filter, the sort, Copy, Export CSV... and the tabs have
+  no command and say so in `refused`. The overview omits this part.
 - `vibratorOptions` gives the controls of each open Vibrator analysis window in draw order.
   Request it with `{"parts":["vibratorOptions"]}`. The rows cover Roles... (the polarity line's
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,

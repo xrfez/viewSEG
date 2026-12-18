@@ -5,11 +5,10 @@
 ##
 ## An agent starts a run with `run vibrator qc` (a folder and whether its subfolders are run
 ## too) and reads the run in the `vibratorQc` part. It cannot pick files, tick or untick
-## them, or filter and sort the rows: those rows say so in `refused`. A row's `value` is
-## the latest run's, as the window follows an agent's run; what the user has chosen in the
-## window and not run is the window's own.
+## them, or filter and sort the rows: those rows say so in `refused`. The frontend supplies
+## the current choices and the window's reasons, including edits made between runs.
 
-import optiondocs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc
+import optiondocs, reportrun, state, vibfolderconf, vibfolderqc
 
 export optiondocs.OptionDoc
 
@@ -30,6 +29,16 @@ type
     vqTabResults = "tab.results"
     vqFilter = "filter"
     vqSort = "sort"
+
+  VibQcValues* = object   ## The current choices and reasons from the Vibrator QC window.
+    folder*: string       ## The chosen folder, empty when there is none.
+    files*: string        ## The window's summary of the files chosen individually.
+    subfolders*: bool     ## Whether Include subfolders is ticked.
+    selection*: string    ## The count of ticked and listed files shown in the window.
+    filter*: string       ## The text typed into the results filter.
+    sort*: string         ## The results column and sort direction.
+    runWhy*: string       ## The reason Run is unavailable, empty when it can run.
+    selectionWhy*: string ## Why the list offers no ticks to edit, empty when it has files.
 
 const
   NothingChosen* = "Choose a folder or files."
@@ -63,11 +72,12 @@ const
     vqSubfolders: OptionDoc(id: "subfolders", label: "Include subfolders",
       explain: "Also run the files in the folders under the chosen folder. Off: only the files" &
         " in the folder itself."),
-    vqAll: OptionDoc(id: "all", label: "All", explain: "Ticks every file listed."),
-    vqNone: OptionDoc(id: "none", label: "None", explain: "Unticks every file listed."),
+    vqAll: OptionDoc(id: "all", label: "All",
+      explain: "Ticks every file listed for the next Run."),
+    vqNone: OptionDoc(id: "none", label: "None",
+      explain: "Unticks every file listed for the next Run."),
     vqSelection: OptionDoc(id: "selection", label: "File selection",
-      explain: "Tick the files to run: only ticked files are judged. A new list has every file" &
-        " ticked."),
+      explain: "The next Run judges the ticked files. A new list has every file ticked."),
     vqTabResults: OptionDoc(id: "tab.results", label: "Results",
       explain: "What the last run found: a row per file, with the totals above the tabs."),
     vqFilter: OptionDoc(id: "filter", label: "Filter the rows",
@@ -107,45 +117,36 @@ func runWhyFor*(config: VibQcConfig; chosen, listing, listed: bool; ticked: int)
 func running(run: FolderRun): bool {.inline.} =
   run.stage in {rsListing, rsRunning}
 
-func listedCount(run: FolderRun): int =
-  let listed = FolderListSink(run.listSink)
-  if listed.isNil: 0 else: listed.files.len
-
-func whyNot(option: VibQcOption; st: AppState; config: VibQcConfig): string =
-  ## Why the control cannot be used now, by the latest run; "" when it can.
-  let run = st.folderRun(frVibrator)
+func whyNot(option: VibQcOption; run: FolderRun; values: VibQcValues): string =
   case option
-  of vqRun: result = st.vibratorRunWhy(config)
+  of vqRun: result = values.runWhy
   of vqCancel:
     if not run.running: result = NoRunGoing
   of vqCopy, vqExport:
     if run.stage != rsDone: result = NoRows
   of vqFolder, vqFiles, vqSubfolders:
     if run.running: result = RunGoingWhy
-  of vqAll, vqNone, vqSelection:
-    if run.serial == 0: result = NothingChosen
-    elif run.stage == rsListing: result = ListingPhase
-    elif run.why == NoSignatureFiles: result = NoFiles
-    elif run.running: result = RunGoingWhy
+  of vqAll, vqNone, vqSelection: result = values.selectionWhy
   of vqTabFiles, vqTabResults, vqFilter, vqSort: discard
 
-func valueOf(option: VibQcOption; run: FolderRun): string =
-  ## The latest run's folder and subfolder choice; "" for the rest.
+func valueOf(option: VibQcOption; values: VibQcValues): string =
   case option
-  of vqFolder: (if run.serial == 0: "" elif run.folder.len > 0: run.folder else: "none")
-  of vqSubfolders: (if run.serial == 0: "" elif run.subfolders: "on" else: "off")
+  of vqFolder: values.folder
+  of vqFiles: values.files
+  of vqSubfolders: (if values.subfolders: "on" else: "off")
+  of vqSelection: values.selection
+  of vqFilter: values.filter
+  of vqSort: values.sort
   else: ""
 
-func vibratorQcDocs*(st: AppState): seq[OptionDoc] =
-  ## The window's controls in draw order, with the latest run's folder and the reason a
-  ## control cannot be used now.
+func vibratorQcDocs*(st: AppState; values: VibQcValues): seq[OptionDoc] =
+  ## The window's controls in draw order, using its live choices and disabled reasons.
   let run = st.folderRun(frVibrator)
-  let config = vibQcConfig(st)
   for option in VibQcOption:
     var row = vibQcWords(option)
     row.id = "vibratorQc." & row.id
-    row.value = option.valueOf(run)
-    row.whyNot = option.whyNot(st, config)
+    row.value = option.valueOf(values)
+    row.whyNot = option.whyNot(run, values)
     row.available = row.whyNot.len == 0
     case option
     of vqRun, vqFolder, vqSubfolders: row.change = RunChange
@@ -154,3 +155,8 @@ func vibratorQcDocs*(st: AppState): seq[OptionDoc] =
         "` answered; it stops the listing and the judging)."
     else: row.refused = Refusals[option]
     result.add row
+
+func vibratorQcDocs*(st: AppState): seq[OptionDoc] =
+  ## The controls with the starting choices, for a read without a frontend.
+  st.vibratorQcDocs(VibQcValues(
+    runWhy: runWhyFor(vibQcConfig(st), false, false, false, 0), selectionWhy: NothingChosen))

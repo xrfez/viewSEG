@@ -177,9 +177,8 @@ from viewSEG/core/leapfile import installLeap, pathLine
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
-from viewSEG/core/vibfolderqc import ListingPhase
 from viewSEG/core/vibprofile import VibQcProfile
-from viewSEG/core/vibqcdocs import NoFiles, NoRows, NoRunGoing, NothingChosen
+from viewSEG/core/vibqcdocs import NoRows, NoRunGoing, NothingChosen
 from viewSEG/core/reportrun import RunGoingWhy
 from viewSEG/core/app/reportruns import frVibrator, rsDone, rsFailed, rsListing
 import viewSEG/core/filesystem
@@ -1093,12 +1092,8 @@ proc main*() =
       ids.count(prefix & "units") == 1, kind & " kg | lb row should follow " & after
 
   block vibratorQcOptionsNamed:
-    ## Seen to fail: with the Run row's reason read from the window's own checks only
-    ## (`vibratorRunWhy` replaced by "") the unconfigured Run row had no `whyNot`; with the
-    ## selection rows ignoring a run that found no signature file, "a folder with no signature
-    ## file says so" failed; with the listing stage left out of their reason, "a folder being
-    ## read says so" failed; with Include subfolders' value read as always off, "the
-    ## subfolder choice of the run" failed.
+    # Without the frontend, choices start empty. The run's choices still belong to the
+    # paged run part.
     withFixtures fx:
       var st = initAppState()
       defer: st.shutdown()
@@ -1112,7 +1107,7 @@ proc main*() =
         for r in rowsOf():
           if r["id"].getStr == "vibratorQc." & id: return r
         doAssert false, "no row " & id
-      var rows = rowsOf()
+      let rows = rowsOf()
       doAssert rows.len == ids.len
       for i in 0 ..< rows.len:
         let r = rows[i]
@@ -1124,7 +1119,7 @@ proc main*() =
       doAssert row("copy")["whyNot"].getStr == NoRows and
         row("cancel")["whyNot"].getStr == NoRunGoing, $rows
       doAssert row("selection")["whyNot"].getStr == NothingChosen
-      doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == ""
+      doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off"
       for id in ["run", "folder", "subfolders"]:
         doAssert "run vibrator qc" in row(id)["change"].getStr, id
       doAssert "cancel job" in row("cancel")["change"].getStr
@@ -1135,30 +1130,20 @@ proc main*() =
       doAssert not st.stateReport(fe, "{}").body.hasKey("vibratorQcOptions"),
         "the overview includes Vibrator QC options"
 
-      # configured: a folder with no signature file, a folder being read, the run's choice
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "qcproject")
       doAssert st.settle(st.inProject), "the project was not opened"
       st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(harmonics: 7))
       doAssert st.hasVibProfileInEffect
-      doAssert row("run")["available"].getBool, $row("run")
+      doAssert row("run")["whyNot"].getStr == NothingChosen, $row("run")
       let empty = fx.dir / "novib"
       createDir(empty)
-      st.apply Command(kind: ckRunVibratorQc, vibFolder: empty)
-      doAssert st.folderRun(frVibrator).stage == rsListing
-      doAssert row("run")["whyNot"].getStr == RunGoingWhy, "a folder being read says so"
-      doAssert row("selection")["whyNot"].getStr == ListingPhase, "a folder being read says so"
-      doAssert row("cancel")["available"].getBool and not row("folder")["available"].getBool
-      doAssert row("folder")["value"].getStr == empty
-      doAssert st.settle(st.folderRun(frVibrator).stage == rsFailed)
-      doAssert row("selection")["whyNot"].getStr == NoFiles,
-        "a folder with no signature file says so"
-      doAssert row("run")["available"].getBool and row("folder")["value"].getStr == empty
-      doAssert row("subfolders")["value"].getStr == "off"
-      discard vibFile(fx.dir / "novib", "a.vib")
       st.apply Command(kind: ckRunVibratorQc, vibFolder: empty, vibSubfolders: true)
-      doAssert st.settle(st.folderRun(frVibrator).stage in {rsDone, rsFailed})
-      doAssert row("subfolders")["value"].getStr == "on", "the subfolder choice of the run"
-      doAssert row("copy")["available"].getBool == (st.folderRun(frVibrator).stage == rsDone)
+      doAssert st.folderRun(frVibrator).stage == rsListing
+      doAssert st.settle(st.folderRun(frVibrator).stage == rsFailed)
+      let run = st.stateReport(fe, """{"parts":["vibratorQc"]}""").body["vibratorQc"]
+      doAssert run["folder"].getStr == empty and run["subfolders"].getBool, $run
+      doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off",
+        "the window's choices were filled in from the run"
 
   block vibratorOptionsNamed:
     withFixtures fx:

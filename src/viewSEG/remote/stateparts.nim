@@ -1196,7 +1196,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if parts != nil and "vibratorOptions" in wanted:
     r["vibratorOptions"] = optionsJson(state.vibratorDocs)
   if parts != nil and "vibratorQcOptions" in wanted:
-    r["vibratorQcOptions"] = optionsJson(state.vibratorQcDocs)
+    let docs = if fe.vibratorQcOptions != nil: fe.vibratorQcOptions() else: state.vibratorQcDocs
+    r["vibratorQcOptions"] = optionsJson(docs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
