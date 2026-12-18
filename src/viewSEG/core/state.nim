@@ -857,6 +857,43 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   for e in told:
     writeDiagnostic(e.text)
 
+proc takeClosed(state: var AppState; path: string)
+
+proc takePostedClosed(state: var AppState) =
+  ## Says "Closed" for a release already posted, so the session log can write it.
+  ## Other mail is put back. This drain does not arm project-lock release.
+  var mail: seq[Msg] = @[]
+  state.inbox.drainInto(mail)
+  var back: seq[Msg] = @[]
+  for m in mail.mitems:
+    if m.kind == mkClosed: state.takeClosed(m.closedPath)
+    else: back.add move m
+  for m in back.mitems: state.inbox.poster.post(move m)
+  var held: seq[Msg] = @[]
+  for m in state.heldMail.mitems:
+    if m.kind == mkClosed: state.takeClosed(m.closedPath)
+    else: held.add move m
+  state.heldMail = move held
+
+proc appendLogged(state: var AppState) =
+  ## Writes log lines added after the disk thread stopped, into the session log.
+  if state.logFile.len == 0 or state.logged == state.log.nextSerial: return
+  var told: seq[LogEntry] = @[]
+  for e in state.log.since(state.logged): told.add e
+  if told.len == 0: return
+  state.logged = state.log.nextSerial
+  var f: File
+  try:
+    fs.createDir(state.logFile.parentDir)
+    if fs.open(f, state.logFile, fmAppend):
+      try:
+        for e in told: f.write fileLine(e)
+        fs.flushChecked(f, state.logFile)
+      finally:
+        fs.closeChecked(f, state.logFile)
+  except IOError, OSError:
+    discard
+
 var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
   ## Drops the ask book of this number on quit. Set by `core/agentask`.
 
@@ -871,7 +908,9 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## closer `CloseWait`.
   ## Releases project locks in unread open replies, including replies posted after it returns.
   ## Stragglers keep what they can read. Unwritten saves are logged and sent
-  ## to stderr if available. `tick` draws while waiting. Destroying the state does this too.
+  ## to stderr if available. A file the closer still holds, or whose release was
+  ## already posted, is logged Closed. `tick` draws while waiting. Destroying
+  ## the state does this too.
   assertUiThread()
   if not releaseAsks.isNil and state.askBook != 0:
     releaseAsks(state.askBook)
@@ -904,6 +943,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     state.log.add(sevWarning, name, "The choice for " & name & " is kept for this session " &
       "only: viewSEG quit before its look-up ended.")
   state.treatJobs.clear()
+  state.takePostedClosed()
   state.writeLog()
   state.messageFile.handOver(state.project.dir, state.log, state.disk, force = true)
   state.disk.askStop()
@@ -962,10 +1002,12 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   else:
     var open = move state.sessions
     for s in open.mitems: state.release(move s)
-    var closing = move state.closing
-    for p in closing.mitems: state.release(move p.session)
+    # left in place: closer.stop posts mkClosed, and takeClosed still has to find the entry
+    for p in state.closing.mitems: state.release(move p.session)
   state.release(move state.prepared.session)
   if not state.closer.stop(getMonoTime() + CloseWait): result = false
+  state.takePostedClosed()
+  if diskEnded: state.appendLogged()
 
 proc requestJobCounts*(state: var AppState; consumer: JobCountConsumer;
     request: sink JobCountRequest): JobId =

@@ -16,6 +16,10 @@
 ## Seen to fail: with the line logged where the close job ends (before the hand-over), "Closed"
 ## was said while the file was still mapped and held.
 ##
+## At quit, the session log still gets "Closed <file>" when the closer holds the file, and when
+## mkClosed is already posted and not drained. Seen to fail: the written log had no Closed line
+## for quit.sgy (the closer still held it) and for posted.sgy (the release was already posted).
+##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
 import std/[os, strutils, times]
@@ -94,6 +98,53 @@ proc main*() =
         doAssert st.settle(st.said), "Closed was never said"
         doAssert not mapped(path) and not st.isClosing(path), "Closed was said with the file held"
         discard st.shutdown()
+
+    proc closedIn(path: string): bool =
+      if not fileExists(path): return false
+      "Closed " in readFile(path)
+
+    block quitHeld:
+      # The closer still holds the file when quit writes the session log. The line is missing
+      # until a release that ends only at closer.stop is written after the disk thread stops.
+      withFixtures fx:
+        let path = fx.dir / "quit.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        var s = st.settings
+        s.files.prepareNext = false
+        st.apply Command(kind: ckSettings, settings: s)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and mapped(path))
+        st.holdCloser(true)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+        doAssert st.isClosing(path) and mapped(path)
+        st.logTo(fx.dir)
+        discard st.shutdown()
+        doAssert not mapped(path), "the quit left quit.sgy mapped"
+        doAssert closedIn(st.logFile), "the session log has no Closed line for a file the closer held"
+
+    block quitPosted:
+      # mkClosed is already posted, and not drained, when quit writes the log.
+      withFixtures fx:
+        let path = fx.dir / "posted.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        var s = st.settings
+        s.files.prepareNext = false
+        st.apply Command(kind: ckSettings, settings: s)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and mapped(path))
+        st.holdCloser(true)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+        st.logTo(fx.dir)
+        st.holdCloser(false)
+        doAssert waitUntil(not mapped(path) and st.mailWaiting),
+          "the closer did not post the release"
+        discard st.shutdown()
+        doAssert closedIn(st.logFile), "the session log has no Closed line for a release already posted"
+
 
 when isMainModule:
   main()
