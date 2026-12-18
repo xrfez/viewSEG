@@ -2868,8 +2868,8 @@ checked"; hover it for the full words), and its tooltip in the Files list. Its s
 the map are read with the same options. The file is only read, never changed.
 
 If viewSEG is still closing the previous copy, the Seismic window waits quietly and
-shows the new copy when the close finishes. An unfrozen correlation keeps its old
-curve while it waits, then reads the new copy. If an output or slice job needs the file to
+shows the new copy when the close finishes. An unfrozen plot window keeps what it
+showed while it waits, then reads the new copy. If an output or slice job needs the file to
 itself, Messages says the file is busy. Show it again after the job finishes.
 
 **Help > About viewSEG** gives viewSEG's version and those of parseSEG, processSEG, Dear
