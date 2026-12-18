@@ -742,7 +742,9 @@ proc fileReads(state: AppState; files: var openArray[JoinFile];
   var specs: seq[SurveyFileSpec] = @[]
   for k, f in files.mpairs:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
-    let kind = if f.kind == jkP1: fkP1 else: fkSps
+    let kind = case f.kind
+      of jkSps: fkSps
+      of jkP1: fkP1
     let choices = importChoices(f.choices, state.keptChoices(f.path))
     f.choices = some(choices)
     specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
