@@ -50,8 +50,8 @@ type
   HandedMark = object
     ## A write handed to the records database and not answered.
     id: RequestId
-    trace: int ## the survey-wide trace id the verdict named
-    file: string ## the file's name
+    trace: int     ## the survey-wide trace id the verdict named
+    file: string   ## the file's name
     content: ContentId
     fileTrace: int ## the zero-based trace in that content
 
@@ -61,13 +61,13 @@ type
 
   PendingFile = object
     request: RequestId ## the make that must bind the file before any mark is written
-    key: string ## the file group in a make shared by several groups
+    key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
 
   PickStanding* = enum ## Whether stored marks are available for the shown content.
-    pmReading ## a read is due or in flight
-    pmReady ## `rows` holds the last completed read, including during a refresh
-    pmWhyNot ## the marks cannot be shown: `whyNot` says why
+    pmReading          ## a read is due or in flight
+    pmReady            ## `rows` holds the last completed read, including during a refresh
+    pmWhyNot           ## the marks cannot be shown: `whyNot` says why
 
   PickMarks* = object ## The stored marks of a content, as far as a read has got.
     standing: PickStanding
@@ -85,7 +85,7 @@ type
     retried: bool ## a failed read was already asked again
     snapshot: PickMarks
 
-  PickState* = object ## Pending verdicts, write answers and reads for the shown contents.
+  PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
     pending: OrderedTable[string, PendingFile]
     handed: seq[HandedMark] ## oldest first
     readStore: StoreId
