@@ -21,6 +21,9 @@
 ##
 ## Seen to fail: with the New project window not reporting the arrangement before Make, "Lagging"
 ## was in the new project's layout.nif.
+## With the frontend's own arrangement report forced every frame and the lag injected a step
+## before the click, "the core's arrangement is out of date did not happen" (the report replaced
+## the lag); the lag is now put in the frame that clicks Make.
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
 ## when the project offers an update, "the Project window offers the update"
@@ -224,12 +227,17 @@ proc main*() =
         return true
       result = false)
     # The core's copy of the arrangement lags the real one by up to a second: Make takes the
-    # real one.
+    # real one. The frontend's own report can replace a lag injected earlier, so the lag is
+    # put in again in the frame that clicks Make, and nothing waits for it to stay.
     proc lag(f: FrameInfo) =
       f.apply Command(kind: ckLayout, arrangement: "[Window][Lagging]\nPos=1,2\n\n")
-    step("the core's arrangement is out of date", lag,
-      proc (f: FrameInfo): bool = "Lagging" in f.core.arrangement)
-    press("newproject.make", @[], proc (f: FrameInfo): bool =
+    step("click newproject.make with the core's arrangement out of date", noop,
+      proc (f: FrameInfo): bool =
+      let r = f.markOf("newproject.make")
+      if r.size.x > 0 and wait mod 6 == 3:
+        lag(f)
+        doAssert "Lagging" in f.core.arrangement, "the lag was not put in"
+        f.click(r.centre)
       f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
     proc nothing(f: FrameInfo) = discard
     proc layoutIsNow(f: FrameInfo): bool =
