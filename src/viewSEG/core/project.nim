@@ -141,7 +141,7 @@ type
     importing*: seq[ImportFile]         ## entries of an interrupted import, checked on reopen
     options*: JoinOptions               ## the import's options
     units*: JoinUnits                   ## its units, as the user confirmed them or the headers said
-    notes*: seq[string]                 ## what the survey files' headers say of the datum and the units
+    notes*: seq[string]                 ## Datum and unit notes from the survey files' headers.
     fileMoves*, fileRules*: int
       ## the moves and rules an older file's `(stationMoves)` and `(traceRules)` hold: read,
       ## counted and not kept (the records database holds the lists); never written

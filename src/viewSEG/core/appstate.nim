@@ -105,13 +105,13 @@ type
     owner*: Owner                 ## who holds its lock, when this program does not
     folders*: seq[PlaceLook]      ## where each data folder was found
     originals*: seq[OriginalLook] ## each original against its import
-    offer*: bool                  ## originals changed since import: "Update from the original" is offered
+    offer*: bool                  ## Offers "Update from the original" for changed sources.
     survey*: SurveyRestore
     surveyNote*: string           ## why the survey failed
-    restoreMs*: float64           ## how long its survey took to be made from the records database last
+    restoreMs*: float64           ## Last survey restore from the records database, in ms.
     revision*: int                ## bumped on every change
     lock: FileLock
-    job: JobId = NoJob            ## the open (or the making) of a project under way; `NoJob` for none
+    job: JobId = NoJob            # The open or create job. `NoJob` when neither is in progress.
     jobDir: string
     jobBy: CommandOrigin
     useSurvey: bool               ## the project being made takes the session's survey once open
@@ -126,9 +126,9 @@ type
     refusedRev: int               ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     choices: PlotChoices
-    userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
-    userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
-    by: CommandOrigin               ## who opened it
+    userProcessing: Processing    # Restored on close: the filters in effect before open.
+    userBreakModel: BreakModel    # Restored on close: the first-break model in effect before open.
+    by: CommandOrigin             ## who opened it
 
   Asked* = object
     ## What the Headers window's reader was asked for last.

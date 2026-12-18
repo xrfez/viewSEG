@@ -612,13 +612,13 @@ the Plot checkboxes:
 The project keeps its presets in `project.nif`. Presets from an old `settings.nif` are
 ignored and disappear from that file the next time settings are saved.
 
-**Save as**, **Rename** and **Delete**
+**Save**, **Rename** and **Delete**
 change only the named preset. Applying one leaves the list alone. An agent can use the
 same actions with `display preset`. Its edits last for this run, even at keep or write.
 
 If an agent changes a stored preset, renaming it in the window renames the stored
 version with its original display. Renaming a temporary preset changes only the name
-you see this run. To keep its display, apply it and use **Save as**. If a name is
+you see this run. To keep its display, apply it and use **Save**. If a name is
 already taken in the project or the stored list is full, Messages explains why an
 edit could only take effect for this run.
 

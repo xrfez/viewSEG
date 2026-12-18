@@ -1173,8 +1173,8 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Ignores old display presets.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
-  ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one line each
-  ## (past the first `WordedProblems`, an empty line each). Raises `NifError`
+  ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
+  ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`
   ## when `doc` is not a settings document at all.
   var r = Reading(name: name)
   result = base

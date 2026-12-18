@@ -25,6 +25,7 @@
 ## Replaying a rejected rename or a remote edit changed the document. Comparing
 ## lists without accounting for NaN marked an identical Save as a change.
 ## Dropping the temporary list hid a preset as soon as it was made.
+## Looking up a rename in the stored list alone accepts a temporary name already in use.
 ## Saving the default display lost density. Skipping the warnings left one of
 ## three and hid the reason a temporary rename could not be kept. Logging a refused
 ## edit as a plain warning, not through `ignore`, said a refused rename unlike other
@@ -32,6 +33,7 @@
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
+import viewSEG/core/app/plotchoices
 import viewSEG/core/[displaypresets, geometry, state]
 import viewSEG/remote/tools
 import utils/[fixtures, waiting]
@@ -40,6 +42,19 @@ const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone
   gainDb: 6, clipPercentile: 97.5, colours: pcTheme, overlap: 2, fills: {wfNegative})
 
 proc main*() =
+
+  block temporaryNameBlocksRename:
+    var choices: PlotChoices
+    var stored = @[DisplayPreset(name: "Section", display: Look)]
+    var why = ""
+    let save = Command(kind: ckDisplayPreset, presetAction: paSave, presetName: "Temporary")
+    doAssert choices.editPreset(stored, save, Look, false, why) == peInEffect
+    let rename = Command(kind: ckDisplayPreset, presetAction: paRename, presetName: "Section",
+      presetNewName: "temporary")
+    doAssert choices.editPreset(stored, rename, DisplaySettings(), true, why) == peRefused,
+      "rename to an in-use temporary name was accepted"
+    doAssert why == "a display preset is named \"Temporary\" already"
+    doAssert stored.len == 1 and stored[0].name == "Section"
 
   block pureLists:
     var why = ""

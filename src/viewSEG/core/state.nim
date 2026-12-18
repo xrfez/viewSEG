@@ -6937,7 +6937,6 @@ proc outputBinary(state: var AppState; cmd: Command) =
     state.noteCatalog(cmd.origin, "binary header set", outcome)
 
 proc displayPreset(state: var AppState; cmd: Command) =
-  # Apply only changes the panel. List edits are checked against the presets in effect.
   let k = state.findPanel(cmd.panel)
   if cmd.presetAction in {paApply, paSave} and k < 0:
     state.ignore(cmd, $cmd.panel & " does not exist")
@@ -6945,10 +6944,11 @@ proc displayPreset(state: var AppState; cmd: Command) =
     state.ignore(cmd, $cmd.panel & " shows nothing")
   else:
     case cmd.presetAction
-    of paApply:
+    of paApply: # Apply leaves the preset list alone.
       let presets {.cursor.} = state.livePresets
       let i = presets.find(cmd.presetName)
-      if i < 0: state.ignore(cmd, "no display preset is named \"" & cleanName(cmd.presetName) & "\"")
+      if i < 0:
+        state.ignore(cmd, "no display preset is named \"" & cleanName(cmd.presetName) & "\"")
       else:
         state.applyCommand Command(origin: cmd.origin, kind: ckDisplay, panel: cmd.panel,
           display: withPreset(state.panels[k].layers[0].display, presets[i].display))
