@@ -1832,12 +1832,11 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   frontend calls with the settings' folder: tests that do not call it remember nothing). A
   writable project with an id uses its own,
   `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty when it is not
-  there. A project with no id is given one when it opens
-  (`core/projectjobs`). Nothing is
-  written to or read from the project folder when a project opens or closes, when the program
-  quits, or after a job. A project's records start empty. Records made with the project open
-  in an earlier version are in the program's own database and are not shown in the project;
-  they are shown with no project open. Edits made with no project are not brought into a new
+  there. At open, the project lock protects reading `project.nif` and saving a new id if its
+  field is absent (`core/projectjobs`). The working database stays outside the project folder.
+  A project's records start empty. Records made with the project open in an earlier version
+  are in the program's own database and are shown only with no project open.
+  Edits made with no project are not brought into a new
   project. A records database written by an older version, the user's or a project's, is
   renamed aside beside itself and a new empty one starts; it is not converted in place. So
   is one whose version is current but that lacks a table, column, index or trigger of it

@@ -232,6 +232,10 @@ proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner)
   let reason = projectOpenProblem(lock.locked, lock.failure, version, owner)
   if reason.len > 0: result = projectRefusal(name, dir, reason)
 
+func firstLine(message: string): string =
+  for line in splitLines(message):
+    return line
+
 proc folderWriteProblem(dir: string; made: var ProjectCreation): string =
   # An old lock file can be writable while the directory denies new files.
   # Use the same exclusive temporary creation as a project layout save.
@@ -245,7 +249,7 @@ proc folderWriteProblem(dir: string; made: var ProjectCreation): string =
       fs.removeFile(probe)
       discard made.files.pop()
   except IOError, OSError:
-    result = getCurrentExceptionMsg().splitLines()[0]
+    result = firstLine(getCurrentExceptionMsg())
 
 proc projectDocumentExists(path: string): bool =
   ## A missing document is distinct from a document that cannot be inspected.
@@ -258,11 +262,10 @@ proc projectDocumentExists(path: string): bool =
     else:
       let missing = e.errorCode in [ENOENT, ENOTDIR]
     if not missing:
-      raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
+      raise newException(IOError, ProjectFileName & " cannot be read (" & firstLine(e.msg) & ")")
 
 proc giveId(path: string; d: var ProjectDoc) =
-  ## Gives `d`, read from `path` with no id (made by 0.5.1 and earlier), a new one and saves
-  ## it there whole: its records database is found by the id. A failed save raises `IOError`.
+  # Save a new id before looking up the project's records database.
   d.id = newProjectId()
   try:
     let (text, problem) = projectDocumentChecked(d)
@@ -270,7 +273,7 @@ proc giveId(path: string; d: var ProjectDoc) =
     writeWhole(path, text)
   except CatchableError:
     raise newException(IOError, "the project could not be given an id (" &
-      getCurrentExceptionMsg().splitLines()[0] & ")")
+      firstLine(getCurrentExceptionMsg()) & ")")
 
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject; probe = false; records = ""): ProjectNews =
@@ -359,7 +362,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       if result.lock.locked: fs.unlock(result.lock)
       raise
     except CatchableError as e:
-      result.failure = e.msg.splitLines()[0]
+      result.failure = firstLine(e.msg)
       if result.created:
         let left = made.takeBack(lockPath, result.lock)
         if left.len > 0: result.failure.add "; could not remove " & left.join(", ")

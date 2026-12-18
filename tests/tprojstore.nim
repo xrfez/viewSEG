@@ -33,6 +33,7 @@
 ## With an unreadable id treated as missing, "a malformed id was changed".
 ## With the checked save bypassed, "an oversized id save opened the project".
 ## With an id assigned at every open, "the id changed at a reopen".
+## With the old id refusal, "Import again did not report that there was no missing survey".
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
 
@@ -331,6 +332,9 @@ proc main*() =
         st.openProject(dir)
         doAssert readFile(doc) == text, "a malformed id was changed"
         doAssert st.project.doc.id.len == 0, "a malformed id was replaced in memory"
+        st.apply Command(kind: ckImportAgain)
+        doAssert st.log.anyIt("the project has no missing survey to import" in it.text),
+          "Import again did not report that there was no missing survey"
 
     block oversizedId:
       let dir = fx.dir / "Large"

@@ -596,6 +596,7 @@ proc main*() =
       doAssert st.settle(st.recordsReady)
       doAssert isProjectId(idOf(plain)), "Plain did not get an id"
       doAssert st.recordsFile == dbOf(config, plain), st.recordsFile
+      doAssert st.surveyNotice.len == 0, "Plain has no originals to offer"
       st.answerDbFind(yes = true)
       doAssert st.jobs.active.len == 0, "an answer with nothing asked started a take"
       st.shutdown()

@@ -1424,13 +1424,13 @@ from a time on.
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
-A move is kept in the project's records database, not in the project file, and so are the
-trace rules (a project made by 0.5.1 or earlier, with no id, is given one when it opens). An older project file's station moves and trace rules are not carried over:
-Messages says how many when the project opens. Changing or removing
-one does not replace the other moves the database keeps. Just after a project opens, until its
-moves and rules are read, a move or a rule is refused: Messages says "the project is still
-opening". When the database cannot take a change (a full disk, a locked or unavailable
-database), Messages says "The station moves were not kept: " and why (or the trace rules, or both), and
+Station moves and trace rules are kept in the project's records database. A project whose
+document lacks an id field gets its own database when it opens. Messages counts the station
+moves and trace rules that the database did not take from an older project file.
+Changing or removing one does not replace the other moves the database keeps. Just after a
+project opens, a move or a rule is refused until its moves and rules are read. Messages says
+"the project is still opening". When the database cannot take a change (a full disk, a locked or
+unavailable database), Messages says "The station moves were not kept: " and why (or the trace rules, or both), and
 the window of that list says so, also when the list is empty: the change holds for this
 run, and the next change tries again. With no project open, it holds for this
 run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is

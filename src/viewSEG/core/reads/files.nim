@@ -481,9 +481,10 @@ func pendingShotEdit*(state: AppState): tuple[job: JobId; calls: ShotCallSource]
   state.shotTable.pendingEdit
 
 func recordsWanted*(state: AppState): string =
-  ## The records database of now. A project with an id has its own, under the
+  ## The records database of now. A project with an id, including one assigned at open,
+  ## has its own database under the
   ## configuration folder (`<config>/records/projects/<id>-<folder hash>/records.vsdb`),
-  ## created empty when it is not there. No project, and a project with no id, keep the user's.
+  ## created empty when needed. With no project or a malformed id, use the user's database.
   if state.recordsHome.len > 0 and state.project.dir.len > 0 and
       isProjectId(state.project.doc.id):
     let key = projectKey(state.project.doc.id, canonicalFolder(state.project.dir))

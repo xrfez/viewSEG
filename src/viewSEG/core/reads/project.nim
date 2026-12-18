@@ -68,10 +68,9 @@ proc readRow*(row: EditsRow; problems: var seq[string]): EditLists =
 
 proc surveyNotice*(state: AppState): string =
   ## After the database check, offer Import again for a missing survey or for
-  ## missing SEG P1 originals alongside a held survey.
-  ## An older document may have no import date. None while the question of a database kept
-  ## for the project's folder that is gone waits: no database is open to check. None for a
-  ## project without an id: it has no records database to hold a survey.
+  ## missing SEG P1 originals alongside a held survey, when the project lists originals.
+  ## An older document may have no import date. The notice waits for the survey check and
+  ## any pending database move. A malformed project id also leaves the notice empty.
   result = ""
   if isProjectId(state.project.doc.id) and
       not state.survey.askingHeld and state.project.survey != srLoading and

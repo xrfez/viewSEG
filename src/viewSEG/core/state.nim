@@ -650,10 +650,10 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
   ## From now on, remembers the trace edits of the files opened (the user's
   ## own: `keeps`) and what the user forces them to be treated as, in a records database
   ## under `dir`/`records` (`core/records`), by each file's content, and brings them
-  ## back when a file of that content is opened again, under any name. With no project, or an
-  ## id-less one, that is `dir`/`records/records.vsdb`. A project with
-  ## an id uses its own database under `dir`/`records/projects`, opened when the project is
-  ## (`adoptRecords`). One written by an older version, the user's or a project's, is
+  ## back when a file of that content is opened again, under any name. This opens the user's
+  ## database at `dir`/`records/records.vsdb`. When a project opens with a valid id, including
+  ## an id assigned at open, `adoptRecords` opens its database under `dir`/`records/projects`.
+  ## A database written by an older version, the user's or a project's, is
   ## renamed aside beside itself and a new empty one starts. The database is opened on the store thread, started here; what that
   ## comes to arrives as `mkRecordsState`. Without it nothing is remembered.
   assertUiThread()

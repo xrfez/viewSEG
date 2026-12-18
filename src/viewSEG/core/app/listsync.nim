@@ -12,8 +12,9 @@
 ##   readable (`unkept`, and per list) until a later write is kept. An older write's kept
 ##   answer leaves a newer write's lists owed. The edit stays in effect for the run.
 ## - At the open, what an older project file held and the database did not take, and what
-##   was made before the project, is said (`sayCarried`). A project with no id is
-##   told its lists are kept for this session only.
+##   was made before the project, is said (`sayCarried`). A project with no id field
+##   gets an id and its own database at open. With a malformed id, its lists are kept
+##   for this session only.
 
 import ../log
 import ../records/[storeprotocol, storethread, travelnames]
@@ -39,7 +40,7 @@ const BothLists* = {lpMoves, lpRules} ## what a carry into a new project writes
 
 const NoIdKept* = "this project has no id: its station moves and trace rules are kept " &
   "for this session only"
-  ## Said at open, and in both list windows, when a writable project has no id.
+  ## Said at open, and in both list windows, when a writable project's id is unreadable.
 
 const StillOpeningWords* = "the project is still opening: its station moves and trace " &
   "rules are being read"
@@ -54,7 +55,7 @@ func partWords(parts: set[ListPart]): string =
   else: $lpMoves & " and " & $lpRules
 
 func noIdNotice*(id: string; writable: bool): string =
-  ## The session-only notice for a writable project with no id; "" otherwise.
+  ## The session-only notice when a writable project has no usable id.
   if writable and not isProjectId(id): NoIdKept else: ""
 
 func opening*(s: ListSync): bool {.inline.} =
@@ -131,7 +132,7 @@ proc sayCarried*(log: var MessageLog; carriedMoves, carriedRules, droppedMoves,
   ## At an open: the lists made before the project and kept in it (`carried...`), those made
   ## with no project open and dropped (`dropped...`), and those an older project file holds
   ## that its records database does not take (`file...`).
-  ## `sessionOnly`: a project with no id, whose lists are kept for this run only.
+  ## `sessionOnly` is set when the project's id is unusable and its lists stay in this run.
   if carriedMoves > 0:
     log.add(sevInfo, "project", plural(carriedMoves, "station move") & " made before the " &
       "project " & (if carriedMoves == 1: "is" else: "are") & " kept in it.")

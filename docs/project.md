@@ -240,15 +240,16 @@ parts, choose **Import again** to read them into source rows. If cleanup fails, 
 database opens with the rest of the survey available, Messages gives the reason, and
 the originals are still offered for import. A read-only open leaves the database as it is.
 
-When the database holds no survey or lacks listed SEG P1 files, the Project window
-opens once with a notice showing the missing file count and the import date in UTC
-when known. **Import again** merges the missing originals with their saved SPS reading choices, coordinate
-systems, options and units, each original for the kinds of record it still gave (a combined
-file whose relations a later file replaced gives its points alone). A project given an id
-at open (made by 0.5.1 and earlier) starts with an empty database of its own: it shows the
-notice, and Import again brings its survey in. Import again requires a writable records database. It tries
-each recorded project-relative path first, then the
-last absolute path. If any cannot be opened, the window lists them and nothing is imported.
+When the database holds no survey but the project lists originals, or when listed SEG P1
+files are missing from the database, the Project window opens once with a notice showing the
+missing file count and the import date in UTC when known. **Import again** merges the missing
+originals with their saved SPS reading choices, coordinate systems, options and units. Each
+original supplies the kinds of record it still gave. For example, a combined file whose
+relations a later file replaced supplies its points alone. A project given an id at open
+starts with an empty database of its own. If its document lists no originals, use
+**Import survey**. Import again requires a writable records database. It tries each recorded
+project-relative path first, then the last absolute path. If any cannot be opened, the window
+lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.
 
@@ -779,7 +780,7 @@ second.
 | Text header templates | yes | |
 | The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
-| Trace rules and station moves (the records database; a project with no id is given one when it opens); sensors, the vibrator profile (the document) | yes | |
+| Trace rules and station moves (the records database); sensors, the vibrator profile (the document) | yes | |
 | The shot table, in the project's database, and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |
