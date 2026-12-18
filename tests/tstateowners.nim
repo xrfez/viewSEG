@@ -179,7 +179,8 @@ const
     # a file's positions again when its keys moved.
     ("core/flows/geometry", "core/flows/base"),
     ("core/flows/geometry", "core/flows/survey"),
-    # A system chosen for survey files loads them, which the files flow may refuse.
+    # The files flow admits a survey load, shows a listed shot and replaces the main panel's
+    # file when showing a shot record or a receiver gather.
     ("core/flows/geometry", "core/flows/files"),
   ]
   AllowedIncludes: array[0, (string, string)] = []

@@ -4,32 +4,57 @@
 ## resumed, and the read of a trace's own header position (`askOwnPosition`).
 ## It also holds the underlays of the map: the list changed by a command (`underlayCommand`),
 ## each picture opened on a job (`takeUnderlay`), the project's list loaded and dropped, and the
-## stall notes and job ends of those opens.
+## stall notes and job ends of those opens. It coordinates survey units and coordinate
+## systems, plot and map selection links, showing a point's shot record, and receiver
+## gather jobs and results.
 
-import std/[importutils, options, os, sequtils, strutils, times]
+import std/[importutils, intsets, options, os, sequtils, strutils, times]
 import parseSEG
 from ../agentlevels import knKeep
+from ../components import ckOther
+from ../filekinds import SeismicKinds, SignatureFileKinds
 from ../join import headerUnitOf
-from ../survey import layers, loSurveyFile
+from ../panels import MainPanel
+from ../selection import forgetGoneLayers, setHoverAt, setHoverPoints
+from ../spatial import x, y
+from ../survey import PointRef, PointRole, find, known, layers, len, loSurveyFile, loTraces,
+  stationCount, tracesAt
 from ../surveyunit import SurveyUnit, suNotGiven, unitOfWord
-import ../[command, crsdef, filejobs, filesystem, inbox, jobs, log, project, reader, session,
-  stationmoves, surveyjobs, underlays, underlaystate, underlaywork, viewport]
+import ../[command, crsdef, filejobs, filesystem, inbox, jobs, log, project, reader,
+  receivergather, session, stationmoves, surveyjobs, underlays, underlaystate,
+  underlaywork, viewport]
 import ../appstate
-import ../app/[crsstate, surveystate]
+import ../app/[crsstate, gatheredits, gathersources, surveystate]
 from ../reads/helpers import plural
-from ../reads/files import surveyLoaded
-from ../reads/panels import joinedOf, layerUnit, surveyLoading, surveyMatchable
+from ../reads/files import gatherOf, recordsAccess, shownTraces, surveyLoaded
+from ../reads/linking import noPointNote, pointsOfTrace
+from ../reads/panels import fileList, joinedOf, layerUnit, surveyLengthUnit, surveyLoading,
+  surveyMatchable
 from ../reads/settings import keeps, stores
 from ../reads/survey import copyKept, crsLocked, differingUnits, fileCrsLockedWords, gridFolders,
   importing, keptPatched, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
-from base import enqueueMoves, followMap, ignore, newSource, putMoveBases, refuseBelowKeep
-from files import refuseSurveyWork
+from base import enqueueMoves, followMap, ignore, newSource, putMoveBases, refuseBelowKeep,
+  release, show, watchOpen
+from files import gatherWords, indexCache, mirrorGather, noteSessionFiles, refuseSurveyWork,
+  showListedShot, showReplacing
 from survey import dropChosenOnSurvey, keepChosenOnSurvey, loadSurvey, projectChanged,
   readPositions
 
 privateAccess(AppState)
 privateAccess(ProjectState)
+
+const
+  GatherRunning* = "a receiver gather is already being collected" ## A gather job is active.
+  GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
+    "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
+    "component (-1)" ## A numbered component requires a sensor family or kind.
+  GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
+    "when it is on the map"                                       ## Survey loading is in progress.
+  GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
+    "receiver gather again when it is done"                       ## Import of a loaded survey.
+  GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
+    "gather from"                                                 ## No eligible source is listed.
 
 proc pauseMoveReaders(state: var AppState; path: string) =
   ## Has the readers of the panels that show `path` let go of it, for the
@@ -534,3 +559,180 @@ proc needCrsCatalog*(state: var AppState) =
   ## that was cancelled or failed, a later call starts it again; not in a build
   ## with no coordinate library, which says so for good.
   state.crs.needCrsCatalog(state.jobs, state.inbox)
+
+func noTraceNote(state: AppState): string =
+  ## Why no trace lights up in the plot for the points under the map's
+  ## pointer: none of the open files' traces was recorded there, or those
+  ## that were are in other records; "" when the plot shows one, or no point
+  ## is hovered.
+  template sel: untyped = state.selection
+  if sel.hoverPoints.len == 0: return ""
+  let role = $sel.hoverPoints[0].role
+  if sel.hoverTraces.len > 0:
+    let (i, traces) = state.shownTraces(state.findPanel(MainPanel))
+    if i < 0: return ""
+    let base = state.sessions[i].base
+    for t in sel.hoverTraces:
+      if t - base in traces: return ""
+    var records: seq[string]
+    var seen: IntSet
+    var looked = 0
+    for t in sel.hoverTraces:
+      if looked < 200 and records.len < 4:
+        inc looked
+        let j = state.findTrace(t)
+        if j >= 0:
+          let s = state.sessions[j]
+          let g = s.gatherOf(t - s.base)
+          if g >= 0 and j * 1_000_000_000 + g notin seen:
+            seen.incl j * 1_000_000_000 + g
+            let f = s.records[g].record
+            records.add (if abs(f) < 1e15: "FFID " & $int64(f) else: "record " & $(g + 1))
+    let named = if records.len > 3: records[0 .. 2].join(", ") & ", ..." else: records.join(", ")
+    return plural(sel.hoverTraces.len, "trace") & " recorded at this " & role &
+      ", none in the record shown" & (if named.len > 0: " (" & named & ")" else: "") & "."
+  if state.sessions.len == 0: return "No trace here: no seismic file is open."
+  if state.survey.loading.anyIt(it.session != NoSession):
+    return "No trace here yet: the open files' positions are being read."
+  var stations = false
+  for j in 0 ..< state.survey.layers.layers.len:
+    template l: untyped = state.survey.layers.layers[j]
+    if l.origin == loTraces and l.stationCount(sel.hoverPoints[0].role) > 0: stations = true
+  if stations: "No trace of the open files was recorded at this " & role & "."
+  else: "No trace is matched to this " & role & ": the open files' headers give no " & role &
+    " stations."
+
+proc relink*(state: var AppState) =
+  ## Refreshes plot and map hover links and drops selected points on removed layers
+  ## when the survey changes. Updates the hover note when its inputs change.
+  template sel: untyped = state.selection
+  let now: Linked = (state.survey.layers.revision, sel.revision, state.survey.loading.len,
+      sel.activeGather)
+  if now == state.linked: return
+  if state.survey.layers.revision != state.linked.survey:
+    sel.forgetGoneLayers(state.survey.layers)
+    sel.setHoverAt(state.pointsOfTrace(sel.hover))
+    var points: seq[PointRef]
+    var traces: IntSet
+    for p in sel.hoverPoints:
+      if state.survey.layers.find(p.layer) >= 0:
+        points.add p
+        for t in state.survey.layers.tracesAt(p): traces.incl t
+    sel.setHoverPoints(points, traces)
+  state.hoverNote = if sel.hover >= 0: state.noPointNote() else: state.noTraceNote()
+  state.linked = (state.survey.layers.revision, sel.revision, state.survey.loading.len,
+      sel.activeGather)
+
+proc showPoints*(state: var AppState; cmd: Command) =
+  ## `ckShowPoints`: the main panel shows the record of the traces recorded
+  ## at `cmd.points` (a source's shot record), in the file it shows when it
+  ## has some, else in the file that has the first; nothing changes when it
+  ## shows one of them already. With `shotPath`, that listed file's record of
+  ## the shot (the point's menu chose it).
+  let k = state.findPanel(MainPanel)
+  if cmd.shotPath.len > 0 and state.showListedShot(cmd): return
+  var traces: seq[int]
+  for p in cmd.points: traces.add state.survey.layers.tracesAt(p)
+  if traces.len == 0:
+    if not state.showListedShot(cmd):
+      state.ignore(cmd, "no trace of the open files was recorded there")
+    return
+  let (shown, gather) = state.shownTraces(k)
+  var pick = -1
+  for t in traces:
+    if shown >= 0 and t in state.sessions[shown]:
+      if t - state.sessions[shown].base in gather: return # on show already
+      if pick < 0 or t < pick: pick = t
+  if pick < 0:
+    pick = traces[0]
+    for t in traces: pick = min(pick, t)
+  let i = state.findTrace(pick)
+  if i < 0: return
+  let s = state.sessions[i]
+  let g = s.gatherOf(pick - s.base)
+  if g < 0: return
+  if state.shownFile(k) != i: state.showReplacing(k, s.id, g)
+  else: state.show(MainPanel, s.id, g)
+
+proc takeGathered*(state: var AppState; m: sink Msg) =
+  ## Takes the current gather job's answer and logs its message. It registers the gather
+  ## with its source files and shows it in the main panel if present. Drops stale answers.
+  var s = move m.gathered
+  if m.job != state.gatherJob:
+    state.release(s)
+    return
+  if s.isNil:
+    state.log.add(sevWarning, "receiver gather", m.gatherSaid)
+    return
+  let id = SessionId(state.nextFile)
+  inc state.nextFile
+  s.register(id, state.nextBase)
+  state.nextBase += s.len
+  state.sessions.add s # (no identity, recent file or map position: it is no file)
+  let i = state.sessions.high
+  var looks = move m.gatherLooks
+  state.noteSessionFiles(looks)
+  state.gatherEdits.seen(looks, state.edits, state.parked) # (a source rewritten leaves the old)
+  state.gatherSources.bindGather(state.sessions[i].path, move looks)
+  state.mirrorGather(i) # (its edits are its files')
+  state.putMoveBases(id, state.sessions[i].gatherMoved)
+  state.enqueueMoves(id) # (a move may have changed while it was gathered)
+  state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))
+  state.watchOpen()
+  let k = state.findPanel(MainPanel)
+  if k >= 0: state.showReplacing(k, id, 0)
+
+proc startReceiverGather*(state: var AppState; cmd: Command) =
+  ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
+  ## an in-memory session. The job reads the listed seismic files and skips signature files.
+  if state.gatherJob != NoJob:
+    state.ignore(cmd, GatherRunning)
+    return
+  if cmd.gatherComponent notin AnyComponent .. 255:
+    state.ignore(cmd, "a component is a number from 0 to 255, or -1 for any")
+    return
+  if cmd.gatherComponent != AnyComponent and cmd.gatherFamily == sfNotGiven and
+      cmd.gatherKind == ckOther:
+    state.ignore(cmd, GatherNoSensor)
+    return
+  if state.project.survey == srKeeping and not state.project.geometry.isNil:
+    # a first import, a new project made with the map's survey, or "Update survey" on one
+    # already loaded while an import is in progress
+    state.ignore(cmd, GatherSurveyUpdating)
+    return
+  if (state.importing and not state.survey.joining.auto) or
+      state.project.survey in {srLoading, srKeeping} or state.survey.loading.anyIt(it.session == NoSession):
+    state.ignore(cmd, GatherSurveyLoading)
+    return
+  # the survey that places the recorded fold's traces: the survey files loaded on the map
+  var relations: ref SurveyGeometry = nil
+  var stations: array[PointRole, GatherStations]
+  for i in 0 ..< state.survey.layers.layers.len:
+    template l: untyped = state.survey.layers.layers[i]
+    if l.origin == loSurveyFile:
+      if relations.isNil and l.xRuns > 0: relations = l.relations
+      for r in PointRole:
+        template p: untyped = l.points[r]
+        for k in 0 ..< p.len:
+          if p.station[k].known:
+            stations[r].stations.add p.station[k]
+            stations[r].xs.add p.index.x(k)
+            stations[r].ys.add p.index.y(k)
+  var ask = GatherAsk(line: cmd.gatherLine, point: cmd.gatherPoint,
+    component: cmd.gatherComponent, sensor: TraceSensor(family: cmd.gatherFamily,
+      kind: cmd.gatherKind, component: cmd.gatherComponent),
+    relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
+    options: (if state.inProject: state.project.doc.options else: state.settings.join),
+    moves: state.stationMoves, cacheDir: state.indexCache, access: state.recordsAccess,
+    surveyNotLoaded: state.inProject and state.project.surveyHeld and
+      state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
+  for i in 0 ..< state.fileList.entries.len:
+    if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
+      ask.files.add GatherFile(path: state.fileList.entries[i].path,
+        size: state.fileList.entries[i].size)
+  if ask.files.len == 0:
+    state.ignore(cmd, GatherNoFiles)
+    return
+  state.gatherJob = state.jobs.submit(gatherSpec(ask), gatherWork(ask, state.inbox.poster))
+  if not relations.isNil: # (the work reads them through a pointer)
+    state.survey.batchSurvey.held.add (state.gatherJob, relations)
