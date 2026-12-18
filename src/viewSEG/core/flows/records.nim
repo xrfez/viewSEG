@@ -32,8 +32,7 @@ from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConfl
   toEditLists, treatOf
 import ../app/[dbfind, gatheredits, listsync, rulechanges]
 from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsOn,
-    rememberedAt, shownTraces,
-  shownTreat, storeFor
+  rememberedAt, shownTraces, shownTreat, storeFor
 from ../reads/settings import keeps, stores
 from ../reads/helpers import utcWords
 from ../reads/panels import moveDistanceWords
@@ -314,7 +313,7 @@ proc writeEdits(state: var AppState; c: ContentId; e: FileEdits; path: string) =
 proc storeEdits*(state: var AppState) =
   ## Queues changed kept edits for open files and for content parked when a file was
   ## rewritten. Creates content first for new files and sends at most one write per
-  ## content at a time. Called once a frame, so a crash loses at most a frame's edits.
+  ## content at a time. Called once a frame.
   ## Nothing is written while no records store is open (the edits are kept for the session
   ## only) or while an import holds the store.
   if state.importHold or not state.recordsOn: return
@@ -601,8 +600,9 @@ proc takeHashed*(state: var AppState; m: sink Msg) =
 proc forgetFiles*(state: var AppState; cmd: Command) =
   ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
   ## (`recordKey`, `apartKey`: File memory's and the offers' `doc`) are removed from the records
-  ## database, each said in the log; a file open now that was one of them is shown as it is on
-  ## disk, its content made again at its next kept edit.
+  ## database, each said in the log. Forgetting an open file clears its trace edits and
+  ## history while its active treat-as choice stays. Its content is made again at its next
+  ## kept edit.
   if not keeps(cmd.origin):
     state.ignore(cmd, "what is remembered about files is the user's: an agent cannot remove it")
     return
