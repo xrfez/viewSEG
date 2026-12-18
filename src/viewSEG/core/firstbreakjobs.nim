@@ -251,10 +251,11 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
     for r in unit:
       if b.snrWhy[r] != snMeasured or reasonOf(powers[r]) != snMeasured: whole = false
     if whole:
-      let db = unitSnrDb(powers, unit, params.estimator)
+      let db = unitSnrDb(powers, unit, params.estimator, floorDb = -Inf)
       for r in unit:
-        b.snrDb[r] = db
         if db.isNaN: b.snrWhy[r] = snFlat
+        elif db == -Inf: b.snrWhy[r] = snFlatAfter
+        else: b.snrDb[r] = db
     else:
       for r in unit:
         if b.snrWhy[r] == snMeasured:
@@ -288,7 +289,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   the cut under `PickMinCutHz` or the longest trace is no longer than twice the filter's
   ##   margin. The filter runs on whole traces (each to its live length) of a copy of each chunk.
   ## - SNR always uses the default fit and its gap. With As recorded picks this takes a
-  ##   separate smoothed guided pass when smoothing is available.
+  ##   separate smoothed guided pass when smoothing is available. Measured values have no
+  ##   dB floor. Zero total power in either window leaves the unit out of the median.
   ## - With `view`, the samples are that view's listen time, each trace read whole through
   ##   `readListenTraces` (so the picks are those of the correlated file), and `path` is not
   ##   mapped; the traces keep the keys of the raw file, each its own `t0Ms`.

@@ -28,8 +28,10 @@
 ## no-station reason, "a geophone of no known station: 19.4"; with the measurement skipped when
 ## a pool is shared, "the scan's value of trace 0 differs: nan against 11.2"; with the readout's
 ## words left out, "SNR not measured: no room before the first break" not in the readout.
+## With the default dB floor, the quiet and silent traces both read -40 dB and both counted
+## in the median. Without the zero-signal check the silent trace read -inf dB.
 
-import std/[assertions, math, os, strutils]
+import std/[assertions, json, math, os, strutils]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG/core/pool
@@ -37,6 +39,8 @@ import processSEG/synth
 import processSEG/qc/snr
 import viewSEG/core/[firstbreakjobs, firstbreaks, mapkinds, snrwindows]
 import viewSEG/core/state
+from viewSEG/core/edits import FileEdits
+from viewSEG/remote/agenttables import Page, PickColumns, PickContext, picksTable
 from viewSEG/core/cutfile import cutWords
 from viewSEG/core/filesystem import FsOp, foMapped, setFsHook
 import utils/[fixtures, noisefiles, waiting]
@@ -53,10 +57,12 @@ const
   LateStartMs = 60.0
   Dead = 7       ## dead in the headers
   NanTrace = 10  ## row for a non-finite sample at column `nanAt`
+  Quiet = 38
+  Silent = 41
 
 type
   Kind = enum kStrong, kWeak, kNoise
-  Fault = enum fNone, fDeadAxis, fRepeatAxis, fExtraAxis, fFlatAxis, fFlatNode
+  Fault = enum fNone, fDeadAxis, fRepeatAxis, fExtraAxis, fFlatAxis, fFlatNode, fQuietAfter
 
 func kindOf(i: int): Kind = Kind(i mod 3)
 
@@ -99,6 +105,12 @@ proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true;
       let t = k.t0Ms + float64(j) * Dt
       buf[j] = if t >= at: float32(amp * sin(2 * PI * SignalHz * (t - at) / 1000)) else: 0
     buf.addNoise(Sigma, int64(i + 1))
+    if fault == fQuietAfter and i in [Quiet, Silent]:
+      # Change amplitude inside the gap so a small error in the fit misses both windows.
+      let after = if i == Quiet: 1e-4'f32 else: 0'f32
+      for j in 0..<Samples:
+        let magnitude = if j < int((at - 10) / Dt): 1'f32 else: after
+        buf[j] = if j mod 2 == 0: magnitude else: -magnitude
     if nanAt >= 0 and i == NanTrace: buf[nanAt] = NaN
     if (fault == fFlatAxis and i == 10) or (fault == fFlatNode and i in 9..11):
       for j in 0 ..< int(at / Dt): buf[j] = 0
@@ -168,6 +180,28 @@ proc main*() =
       let say = b.readoutText(0)
       doAssert "SNR " in say and ("record median SNR" & ' ') in say and
         ($(Count - 2) & " of " & $Count & " measured") in say, say
+
+  block quietAndSilentAfterTheBreak:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("quiet.sgy", fault = fQuietAfter))
+      var measured: seq[float64] = @[]
+      for i, db in b.snrDb:
+        if i notin [LateT0, Dead, Silent]: measured.add db
+      let median = snrSummary(measured).medianDb
+      const Reason = "constant samples after the first break"
+      doAssert abs(b.snrDb[Quiet] + 80) <= 1 and b.snrWhy[Quiet] == snMeasured and
+        b.snrDb[Silent].isNaN and $b.snrWhy[Silent] == Reason and
+        b.snr.measured == measured.len and b.snr.medianDb == median,
+        "quiet " & $b.snrDb[Quiet] & ", silent " & snrText(b.snrDb[Silent], b.snrWhy[Silent]) &
+        ", " & $b.snr & ", expected median " & $median
+      doAssert ("SNR not measured: " & Reason) in b.readoutText(Silent)
+      let table = picksTable(b, [], FileEdits(), PickContext(dtMs: Dt), "all", Page(limit: Count))
+      let rows = table["rows"]
+      let column = PickColumns.find("snrDb")
+      doAssert rows[Quiet][column].getFloat == b.snrDb[Quiet]
+      doAssert rows[Silent][column].kind == JNull and
+        ("no SNR: " & Reason) in rows[Silent][PickColumns.find("why")].getStr
+      doAssert Reason in table["nulls"]["snrDb"].getStr
 
   block noRoomBeforeTheBreak:
     withFixtures fx:

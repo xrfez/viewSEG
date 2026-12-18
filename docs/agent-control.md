@@ -810,13 +810,14 @@ it ([plot window](plot-window.md#first-break-overlay)): (signal + noise) / noise
 the 500 ms after the record's default first-break model time over that of up to 500 ms before it.
 The gap between the windows is the model's guide window (`snrGapMs` in the summary). The
 default fit uses smoothed picks when available, whatever pick display is selected. Each window's
-mean is removed. Noise alone reads about 0 dB. An unrotated node needs one live geophone on each of its three
-axes. They share one value when the total noise power is positive. A trace with none
-has `null`, and `why` says "no SNR: " and the reason: killed, dead in the headers, no first-break
-model time, no room before (or after) the first break, constant samples before it, samples that are
-not numbers, another component of its node not measured, its node not three components one on each
-axis, or an unrotated geophone whose station is
-not known. The summary's `snrMedianDb` is the median of the traces that have a value
+mean is removed. Noise alone reads about 0 dB. Measured values have no dB floor. An unrotated
+node needs one live geophone on each of its three axes. They share one value when the total
+power is positive in both windows. A trace without a value has `null`. Its `why` gives
+"no SNR: " followed by the reason, such as killed, dead in the headers, no first-break model
+time, no room before (or after) the first break, constant samples before the first break,
+constant samples after the first break, samples that are not numbers, another component of its
+node not measured, its node not three components one on each axis, or an unrotated geophone
+whose station is not known. The summary's `snrMedianDb` is the median of the traces that have a value
 (`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies:
 nothing is flagged for it.
 

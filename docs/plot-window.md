@@ -824,14 +824,15 @@ picks are As recorded. A given model does not move the windows. The ratio compar
 power of the 500 ms after the model's time with that of up to 500 ms before it. The gap
 between them is as wide as the model's guide window (20 to 100 ms). Each window's mean is
 removed from the samples as loaded, using the listen traces on a correlated view. The ratio
-is (signal + noise) / noise. Noise alone reads about 0 dB. An unrotated node needs one live
-geophone on each axis (vertical, inline and crossline). They share one value from the sums
-of their powers. One flat noise window is fine if the total noise power is positive.
-A hydrophone has its own value. Only samples in the trace's two
-windows count. The record's figure is the median of its measured traces, with
+is (signal + noise) / noise. Noise alone reads about 0 dB. Measured values have no dB floor.
+An unrotated node needs one live geophone on each axis (vertical, inline and crossline).
+They share one value from the sums of their powers. A component can be flat if the total
+power is positive in both windows. A hydrophone has its own value. Only samples in the
+trace's two windows count. The record's figure is the median of its measured traces, with
 "n of m measured". The status bar's first-break words end with the trace's value, "SNR 12.3 dB",
 or why it has none ("SNR not measured: killed", "dead in the headers", "no first-break model
-time", "no room before the first break", "another component of its node is not measured", "its
+time", "no room before the first break", "constant samples before the first break",
+"constant samples after the first break", "another component of its node is not measured", "its
 node is not three components, one on each axis", "an
 unrotated geophone whose node's station is not known", ...), and the record's median ("record
 median SNR 10.4 dB, 40 of 48 measured"); the key's tooltip gives the median too. The numbers are

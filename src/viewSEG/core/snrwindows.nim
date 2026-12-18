@@ -7,8 +7,8 @@
 ##   window's mean removed): the mean power of the `SnrSignalMs` after the model time over that
 ##   of up to `SnrNoiseMs` before it, the two `gapMs` apart, the model's own guide window
 ##   (`guideWindowMs` of its scatter, 20 to 100 ms). It is (signal + noise) / noise in dB: noise
-##   alone reads about 0 dB. The samples are as loaded (a raw sweep record: its correlated view,
-##   as the picks are), never filtered.
+##   alone reads about 0 dB. There is no dB floor. The samples are as loaded (a raw sweep
+##   record: its correlated view, as the picks are), never filtered.
 ## - **One value per node**: an unrotated node's motion components (processSEG's `TraceRole`:
 ##   motion, not rotated, one node) are one unit whose value comes from the sums of their powers
 ##   (`unitsOf`); every other trace, a hydrophone included, is a unit of its own. A node with a
@@ -17,8 +17,8 @@
 ##   known station (`withoutNode`): one component alone is never compared.
 ## - **No value** (`SnrReason`): a trace killed or dead, one the picker left out, one with no
 ##   model time, no room for the noise window before the break or the signal window after it,
-##   zero total noise power or non-finite samples in either window. One flat noise window
-##   can contribute to a node whose other components carry noise.
+##   zero total power or non-finite samples in either window. A flat component can contribute
+##   to a node whose total power is positive in both windows.
 ## - **The record** (`snrSummary`): the median of the measured traces, with how many of the
 ##   record's traces are measured.
 
@@ -38,17 +38,18 @@ const
 type
   SnrReason* = enum
     ## Why a trace has no signal-to-noise value.
-    snMeasured = ""                                    ## it has one
-    snKilled = "killed"                                ## the trace is killed
-    snDead = "dead in the headers"                     ## the file marks it dead
-    snInterval = "other sample interval"               ## not the record's interval
-    snUnreadable = "unreadable"                        ## its samples could not be read
-    snUnit = "offset in another unit"                  ## a gather's trace left out for its offset
-    snNoModel = "no first-break model time"            ## the model gives the trace no time
-    snNoRoom = "no room before the first break"        ## too few samples for the noise window
-    snNoRoomAfter = "no room after the first break"    ## too few samples for the signal window
-    snFlat = "constant samples before the first break" ## no noise to measure against
-    snNotFinite = "samples that are not numbers"       ## a NaN or infinite sample
+    snMeasured = ""                                        ## it has one
+    snKilled = "killed"                                    ## the trace is killed
+    snDead = "dead in the headers"                         ## the file marks it dead
+    snInterval = "other sample interval"                   ## not the record's interval
+    snUnreadable = "unreadable"                            ## its samples could not be read
+    snUnit = "offset in another unit"                      ## a gather's trace left out for its offset
+    snNoModel = "no first-break model time"                ## the model gives the trace no time
+    snNoRoom = "no room before the first break"            ## too few samples for the noise window
+    snNoRoomAfter = "no room after the first break"        ## too few samples for the signal window
+    snFlat = "constant samples before the first break"     ## no noise to measure against
+    snFlatAfter = "constant samples after the first break" ## zero total signal power
+    snNotFinite = "samples that are not numbers"           ## a NaN or infinite sample
     snNodePart = "another component of its node is not measured"
       ## an unrotated node's value needs all its components
     snNodeAxes = "its node is not three components, one on each axis"

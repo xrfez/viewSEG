@@ -555,7 +555,8 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
       "offset": "the trace has no offset the model could use", "confidence": "no pick",
       "position": "the panel's trace filter hides the trace",
       "snrDb": "not measured: `why` says why (killed, dead, no model time, no room before " &
-      "the break, ...)"}}
+      "the break, constant samples before the first break, constant samples after the first " &
+      "break, ...)"}}
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 func positionsOf(shown: openArray[int]; first, count: int): seq[int] =
