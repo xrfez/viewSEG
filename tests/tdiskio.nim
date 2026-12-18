@@ -30,8 +30,9 @@
 ## the first reset lost). On a slow disk at the quit (`slowDiskAtTheQuit`):
 ## with the disk thread waited for no longer than the other threads (0.8 s),
 ## "4 of the 8 named layouts written"; and with the settings and the layout
-## not handed first either, settings.nif was not there. With every write
-## given 0.8 s whether its folder answers or not (as it was),
+## not handed first either, settings.nif was not there. With the project
+## layout write skipped in `shutdown`, "the last project layout was not written".
+## With every write given 0.8 s whether its folder answers or not (as it was),
 ## `oneSlowWriteAtTheQuit` found "the settings were not written: the quit
 ## gave up after 800 ms". With no helper for the tasks left first while the
 ## thread is held (`rescue`), `heldBeforeTheQuit` found "the settings were
@@ -55,7 +56,7 @@
 
 import std/[assertions, monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[diskio, inbox, layouts, log, nif, persist, state]
-import utils/[faultyfs, waiting]
+import utils/[faultyfs, projectsession, waiting]
 when not defined(windows):
   from std/posix import nil
 
@@ -383,36 +384,38 @@ proc main*() =
     st.shutdown()
 
   block slowDiskAtTheQuit:
-    # A slow configuration folder (every file opened there takes 100 ms, as
-    # a slow disk or a loaded machine gives) and nine documents left to write
-    # at the quit (eight named layouts saved just before it, then the
-    # settings changed): 0.9 s of writing, more than the 0.8 s any one thread
-    # is waited for. The quit writes the settings first and waits for the disk
-    # while it goes on: every document is written when `shutdown` returns.
-    let config = tmp / "slow"
-    createDir(config)
-    var st = initAppState()
+    # A slow disk (each open takes 100 ms) with eight named layouts, the
+    # settings and the project's arrangement to write at quit. The disk
+    # thread needs longer than the 0.8 s limit for a single write.
+    let slow = tmp / "slow"
+    let config = slow / "config"
+    var st = startInProject(config)
     st.keepSettingsIn(config, LoadedSettings(saveable: true))
-    st.keepLayoutsIn(config, [])
+    let layout = st.layoutFile
     st.apply Command(kind: ckLayout, arrangement: "[Window][before]\n")
     st.flushFiles()
-    fault(config, fkDelay, {foOpen}, delay = initDuration(milliseconds = 100))
+    fault(slow, fkDelay, {foOpen}, delay = initDuration(milliseconds = 100))
     for k in 1 .. 8: st.apply Command(kind: ckSaveLayout, layoutName: "named " & $k)
+    const last = "[Window][after]\n"
+    st.apply Command(kind: ckLayout, arrangement: last)
     var s = st.settings
     s.theme = "slow disk"
     st.apply Command(kind: ckSettings, settings: s)
     let began = getMonoTime()
     let ended = st.shutdown()
     let took = getMonoTime() - began
-    fault(config, fkNone)
+    fault(slow, fkNone)
     doAssert "slow disk" in readFile(config / SettingsFileName), "the settings were not written"
+    var problems: seq[string]
+    let saved = readLayout(readFile(layout), layout, problems)
+    doAssert saved.imgui == last, "the last project layout was not written"
     var named = 0
     for kind, f in walkDir(config / LayoutsDirName):
       if f.endsWith(".nif"): inc named
     doAssert named == 8, $named & " of the 8 named layouts written"
     doAssert ended, "the disk thread was left"
     doAssert took < DiskQuitLimit, "the quit took " & $took
-    echo "tdiskio: a quit on a slow disk wrote its 9 documents in ", took.inMilliseconds, " ms"
+    echo "tdiskio: a quit on a slow disk wrote its 10 documents in ", took.inMilliseconds, " ms"
 
   block oneSlowWriteAtTheQuit:
     # One write that answers, but slowly: the settings' file opens in 1.5 s

@@ -954,7 +954,8 @@ for, let the user go on, and quit.
   phase a job names; `tests/utils/steps`), and `tstragglers` runs the quit with such a
   thread left, under AddressSanitizer. Outside it, by design: the program's own
   assets (themes, fonts), `platform/paths`' probe of its folders at start, and the
-  settings and the window layout, read once before the main thread becomes the UI thread.
+  settings, read once before the main thread becomes the UI thread. The project open job
+  reads the project's window layout.
 - **The UI thread never touches a drive.** Free space of a write is asked on the job, through `platform/diskspace` (the number is passed in; `core` does not call `platform`). Paths are made canonical without the disk;
   the folder listed last is listed again at start by the listing (a folder gone is said
   quietly); the layouts are listed on the disk thread; a settings reset's backup gets its
@@ -1970,10 +1971,11 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   stay untouched. `AppState` keeps the project open, tracks its jobs and survey
   geometry, and queues opened files to be matched to that geometry by `planWork`
   (`followProject`, after each command and drained inbox). While a project is
-  open the display presets and the plot's filters a window changes go to the project,
-   not the settings, and `saveArrangement` writes the project's `layout.nif` (the
-   arrangement and the windows' job settings); closing it
-  (`leaveProject`) brings back the user's own. In the program a project change, with a
+  open, the project keeps its display presets and plot filters. `saveArrangement` writes
+  the arrangement and the windows' job settings to the project's `layout.nif`. An in-process
+  close (`leaveProject`) restores the user settings for the display presets, plot filters
+  and break model that the project overrode. It keeps the arrangement and resets both
+  the live and saved window books to their defaults. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
   command records the project the new start opens (`core/app/lifecycle`, passed on by
   `core/app/relaunch`). An Open job
@@ -2002,9 +2004,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the defaults), and a `<config>/layout.nif` an older version left is neither read nor written. The
   start arranges the windows as the layout of the project it opens says (default docking when it has none),
   in one hidden draw, before it shows the main window, so the first picture shown is that arrangement.
-  Whether the file written is already on disk is remembered
-  from the read (`noteLayoutFile`) and from a write handed to the disk thread, so a book
-  returned to the defaults is still written over it and the window's thread does not look.
+  `takeOpened` sets `layoutOnDisk` from the project open job's result. When a save goes to
+  the disk thread, `saveArrangement` sets it too. This lets a book returned to the defaults
+  overwrite the existing file without a disk lookup on the UI thread.
   Named layouts save the arrangement only. `ckSaveLayout` writes
   `<config>/layouts/<name>.nif`; `ckLoadLayout` and `ckImportLayout` read a file on the disk
   thread. The frontend arranges its windows when `AppState.layoutLoads` goes up

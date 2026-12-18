@@ -675,12 +675,6 @@ proc takeWindows*(state: var AppState; book: WindowBook) =
   state.clearMapLayerChoices()
   state.adoptLoadedMap()
 
-proc noteLayoutFile*(state: var AppState) =
-  ## The layout file of the current target was read. A later save rewrites it even when
-  ## the book is back at the defaults, without looking at the disk on this thread.
-  assertUiThread()
-  state.layoutOnDisk = true
-
 proc handing(state: var AppState; doc: SavedDoc; name: string): int =
   ## Notes that a save of `doc` goes to the disk thread, whose outcome comes (`takeSaved`);
   ## the number of this handing, which the outcome carries back.

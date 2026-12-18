@@ -855,10 +855,9 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
 
 type
   StartShow = object
-    ## How a start comes to its first picture: the start project is asked for once
-    ## (`awaiting`, put off while files are dropped on the window: `dropping`), the window
-    ## stays hidden while it opens (`opening`), and one draw while it is still hidden applies
-    ## its arrangement (`warm`), so docking is in place on the first frame shown.
+    # The start project is requested once (`awaiting`), after any file drop (`dropping`).
+    # The window stays hidden while the project opens (`opening`). A hidden draw applies its
+    # arrangement (`warm`), so docking is in place on the first frame shown.
     awaiting, dropping, opening, warm: bool
 
 func initStartShow(opts: RunOptions): StartShow =
@@ -866,14 +865,14 @@ func initStartShow(opts: RunOptions): StartShow =
     opening: opts.persist)
 
 proc askProject(show: var StartShow; core: var AppState; opts: RunOptions; paths: seq[string]) =
-  ## Asks for the start project, once no file is being dropped.
+  # Asks for the start project when no file drop is in progress.
   if show.awaiting and not show.dropping:
     core.openStartupProject(opts.project, opts.projectBy, paths)
     show.awaiting = false
 
 proc opened(show: var StartShow; ui: var Ui): bool =
-  ## Once the start project's open has ended: true when it failed (no project is open);
-  ## else its arrangement is arranged for the hidden draw.
+  # Returns true when the start project's open failed. A successful open provides the
+  # arrangement for the hidden draw.
   result = false
   if show.opening and not show.awaiting and ui.core.projectOpening.len == 0 and not show.warm:
     if ui.core.inProject:
@@ -882,7 +881,7 @@ proc opened(show: var StartShow; ui: var Ui): bool =
     else: result = true
 
 proc reveal(show: var StartShow; window: ptr SDL_Window) =
-  ## After the hidden draw: the window is shown, and the start is over.
+  # Shows the window after the hidden draw and ends the start.
   discard SDL_ShowWindow(window)
   show.opening = false
   show.warm = false
@@ -951,7 +950,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   let io = igGetIO_Nil()
   io.ConfigFlags = io.ConfigFlags or ImGui_ConfigFlags_NavEnableKeyboard.cint or
     ImGui_ConfigFlags_DockingEnable.cint or ImGui_ConfigFlags_ViewportsEnable.cint
-  io.IniFilename = nil # the layout goes into the settings folder as NIF (`core/layouts`)
+  io.IniFilename = nil # viewSEG saves the layout in the project folder as NIF
   io.IniSavingRate = 1 # seconds after a change before Dear ImGui says it changed
   when RoutedChecks:
     io.ConfigErrorRecoveryEnableTooltip = false # failed checks go to the log instead
