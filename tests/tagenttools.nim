@@ -2,6 +2,8 @@
 ##
 ## Seen to fail: with the Columns part omitted from the `state` tool description,
 ## "State does not describe the Columns options".
+## Removing the folder Stop check for an active run leaves Stop available after cancellation.
+## Removing the missing-page or held-read-error check fails the Trace quality Database read.
 ##
 ## - the protocol's framing and parsing, bounded: lines cut and limited,
 ##   JSON nested too deep refused before it is parsed (a comment, which
@@ -211,7 +213,7 @@ import parseSEG
 import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, geometry,
   noisearea, outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 from viewSEG/core/shotlog import ShotView
-import viewSEG/core/app/[jobcountcommit, jobcountpoll]
+import viewSEG/core/app/[jobcountcommit, jobcountpoll, jobcounttabs]
 import viewSEG/core/units
 import viewSEG/core/[stationindex, stationmoves, tracerules]
 import viewSEG/core/app/joinreports
@@ -1700,6 +1702,10 @@ proc main*() =
       doAssert not st.runCommand(fe, $quality, applied).isError
       let change = """{"kind":"report options","reportWindow":"quality","reportOptions":{"subfolders":false}}"""
       doAssert not st.runCommand(fe, change, applied).isError
+      let named = st.stateReport(fe, """{"parts":["qualityOptions"]}""").body["qualityOptions"]
+      doAssert named["options"] ==
+        st.stateReport(fe, """{"parts":["quality"]}""").body["quality"]["options"],
+        "the named read did not follow report options"
       let current = options("quality")
       doAssert current["quality.folder"]["value"] == %qualityFolder, "report folder path"
       doAssert current["quality.subfolders"]["value"] == %"off"
@@ -1734,6 +1740,55 @@ proc main*() =
       doAssert not st.runCommand(fe, $partial, applied).isError
       doAssert st.settings.quality.folder == relativeFolder, "omitted report folder"
       doAssert st.settings.quality.untold == ukNotChecked
+
+  block traceQualityRunOptions:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.useLiveAgentLevel(alKeep)
+      discard fx.mapShotSegy(0, 2)
+      let fe = Frontend()
+      var applied = false
+      proc row(id: string): JsonNode =
+        let answer = st.stateReport(fe, """{"parts":["qualityOptions"]}""").body
+        for opt in answer["qualityOptions"]["options"]:
+          if opt["id"].getStr == "quality." & id: return opt
+        doAssert false, "missing Trace quality option " & id
+      const run = """{"kind":"run trace quality"}"""
+      let empty = st.runCommand(fe, run, applied)
+      doAssert empty.isError and row("run")["whyNot"].getStr in empty,
+        "Run with no folder disagrees with the option row"
+      let setFolder = %*{"kind": "report options", "reportWindow": "quality",
+        "reportOptions": {"folder": fx.dir}}
+      doAssert not st.runCommand(fe, $setFolder, applied).isError
+      doAssert row("run")["available"].getBool
+      let started = st.runCommand(fe, run, applied)
+      doAssert not started.isError, started
+      let job = started.body["job"].getInt
+      let stop = row("folder.stop")
+      doAssert job != int(NoJob) and stop["value"].getStr == $job,
+        "Stop did not name the running folder job " & $job & ": " & $stop
+      let busy = st.runCommand(fe, run, applied)
+      let busyReason = row("run")["whyNot"].getStr
+      doAssert busy.isError and busy.body["messages"].elems.anyIt(busyReason in it["text"].getStr),
+        "Run while running disagrees with the option row"
+      doAssert row("folder.stop")["available"].getBool and
+        "cancel job" in row("folder.stop")["change"].getStr
+      let cancel = %*{"kind": "cancel job", "job": job}
+      doAssert not st.runCommand(fe, $cancel, applied).isError
+      doAssert st.settle(st.jobs.active.len == 0), "the Trace quality scan did not end"
+      doAssert not row("folder.stop")["available"].getBool
+
+      st.rememberFilesIn(fx.dir / "config")
+      doAssert row("database.export"){"whyNot"}.getStr == "No Database page is ready.",
+        "Database export should give the no-page reason"
+      const readError = "The job counts could not be read."
+      block:
+        privateAccess(AppState)
+        privateAccess(CountView)
+        st.jobCounts.tabs[ctQuality].why = readError
+      doAssert row("database.export"){"whyNot"}.getStr == readError,
+        "Database export should give the held read error"
 
   block noiseOptionsInState:
     var st = initAppState()
@@ -1998,7 +2053,7 @@ proc main*() =
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
             "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
-            "shotLogOptions", "shotColumnsOptions"]), part
+            "shotLogOptions", "shotColumnsOptions", "qualityOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

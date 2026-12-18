@@ -24,6 +24,7 @@
 ## and its error, pages them, starts again at the first page on a new revision and exports
 ## the component shown. Seen to fail: with a stale page not restarted (`jobcounttabs.take`),
 ## "a new revision starts again from the first page" did not happen.
+## Removing the empty database, first-page or last-page reason fails the Database option checks.
 ##
 ## Export CSV onto the records database (Folder tab) and onto the file a shot log was read
 ## from (Database tab) is refused as for a data file, and the file is unchanged. Seen to fail:
@@ -34,11 +35,12 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
+import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/[qualitywords, theme]
 import utils/[fixtures, noisefiles, waiting, jobseed]
@@ -175,11 +177,23 @@ proc main*() =
       for t in f.jobTitles:
         if t.startsWith("Trace quality"): result.add t
 
+    proc qualityRows(f: FrameInfo): JsonNode =
+      let answer = f.core.stateReport(f.frontend, """{"parts":["qualityOptions"]}""")
+      result = parseJson(parseJson(answer)["content"][0]["text"].getStr)["qualityOptions"]["options"]
+
+    proc row(f: FrameInfo; id: string): JsonNode =
+      for option in f.qualityRows:
+        if option["id"].getStr == "quality." & id: return option
+      doAssert false, "missing Trace quality row " & id
+
+    var unopenedRows: JsonNode
     step("closed at the start", noop, proc (f: FrameInfo): bool =
       result = wait > 4
       if result:
         doAssert awQuality in f.hiddenWindows, $f.hiddenWindows
-        doAssert not f.windowPlace("quality").inSight)
+        doAssert not f.windowPlace("quality").inSight
+        unopenedRows = f.qualityRows
+        doAssert f.row("tab.file")["whyNot"].getStr == NeedFile)
 
     proc listFolder(f: FrameInfo) =
       f.apply Command(kind: ckBrowse, paths: @[folder], showFirst: false)
@@ -200,6 +214,7 @@ proc main*() =
           opened = true
       result = f.has("quality.tab File") and f.has("quality.message " & NeedFile)
       if result:
+        doAssert f.qualityRows == unopenedRows, "opening Trace quality changed its options"
         let (m, p) = (f.windowPlace("quality"), f.windowPlace("plot"))
         doAssert m.inSight and m.docked and not m.apart, "not in the centre dock: " & $m
         doAssert abs(m.rect.pos.x - p.rect.pos.x) <= 2 and abs(m.rect.pos.y - p.rect.pos.y) <= 2,
@@ -259,6 +274,8 @@ proc main*() =
       result = f.has("quality.folderpath " & folder)
       if result:
         doAssert asked == @[dkQualityFolder], $asked
+        doAssert f.row("folder")["value"].getStr == folder
+        doAssert f.row("subfolders")["value"].getStr == "off"
         doAssert f.core.settings.quality.folder == folder
         doAssert not f.core.settings.quality.subfolders, "subfolders is on by default"
         doAssert not f.has("quality.subfolderson")
@@ -389,6 +406,9 @@ proc main*() =
         f.click(at)
         closed = true
       result = closed and awQuality in f.hiddenWindows and not f.windowPlace("quality").inSight
+      if result:
+        doAssert f.row("subfolders")["value"].getStr == "on"
+        doAssert f.row("filter")["value"].getStr == "", "the user's filter leaked into state"
     step("the window's close button hides it", closeIt, closedDone)
 
     var jobsBefore = 0
@@ -628,7 +648,10 @@ proc main*() =
       proc (f: FrameInfo): bool =
       if not f.dbHas("receivers") and wait mod 8 == 4:
         f.click(f.markOf("quality.tab Database").centre)
-      f.dbHas("message No job counts yet."))
+      result = f.dbHas("message No job counts yet.")
+      if result:
+        doAssert f.row("database.export"){"whyNot"}.getStr == "No job counts yet.",
+          "Database export should give the empty database reason")
     step("stored counts appear",
       proc (f: FrameInfo) =
       clearShots(f.core.recordsFile)
@@ -643,6 +666,11 @@ proc main*() =
       result = f.dbRows.len == 4 and f.dbRows[0].startsWith("quality.db.row|10|1|4|0|")
       if result:
         doAssert f.dbRows[0].endsWith("|8.0|4|2.0000|0.250"), f.dbRows[0]
+        doAssert f.row("database.component")["value"].getStr == ""
+        doAssert f.row("database.previous"){"whyNot"}.getStr == "The first page is shown.",
+          "Previous should give the first-page reason"
+        doAssert f.row("database.next"){"whyNot"}.getStr == "There is no next page.",
+          "Next should give the last-page reason"
         doAssert f.savePng(shots / "quality-database.png"))
     step("Export CSV... writes the Database tab's component",
       proc (f: FrameInfo) =
@@ -678,7 +706,9 @@ proc main*() =
       proc (f: FrameInfo) = seedManyReceivers(f.core.recordsFile, 250),
       proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))
     step("Next gives the rest", press("quality.db.next"),
-      proc (f: FrameInfo): bool = f.dbHas("page Rows 201-254"))
+      proc (f: FrameInfo): bool =
+      result = f.dbHas("page Rows 201-254")
+      if result: doAssert f.row("database.previous")["available"].getBool)
     step("Previous goes back", press("quality.db.previous"),
       proc (f: FrameInfo): bool = f.dbHas("page Rows 1-200"))
     step("on the second page again", press("quality.db.next"),

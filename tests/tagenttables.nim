@@ -4,6 +4,9 @@
 ## shutdown in shotLogTable or projectSettings, the nested query kept the
 ## state alive and removing records.vsdb failed with a sharing violation.
 ##
+## With the named Trace quality read omitted, "Trace quality options must be readable".
+## Removing its named-only check, the no-scan reason, or the no-database reason fails
+## the Trace quality options checks.
 ## Seen to fail: with Apply's reason left empty, "Apply's reason"; with the no-import reason
 ## left out, "a row of no import is held" (the Columns rows).
 ## Without the Columns command descriptions, "Apply does not say how to accept the staged map".
@@ -920,6 +923,42 @@ proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
     raise newException(OSError, "the folder went away")
 
 proc main*() =
+  block traceQualityOptions:
+    var st = initAppState()
+    defer: st.shutdown()
+    const part = """{"parts":["qualityOptions"]}"""
+    let reply = st.stateReport(Frontend(), part)
+    doAssert not reply.isError, "Trace quality options must be readable"
+    let rows = reply.body["qualityOptions"]["options"]
+    let ids = ["tab.file", "file.add", "add.confirm", "add.cancel", "file.stop", "tab.folder",
+      "folder", "subfolders", "run", "untold", "folder.add", "folder.stop", "side", "export",
+      "statistics", "unread", "filter", "sort.line", "sort.point", "sort.lacking",
+      "sort.lackfiles", "sort.traces", "sort.killed", "sort.bad", "sort.dead", "sort.zero",
+      "sort.constant", "sort.clipped", "sort.spiky", "sort.offset", "sort.nonfinite",
+      "sort.noisytested", "sort.noisy", "sort.weaktested", "sort.weak", "tab.database",
+      "database.side", "database.component", "database.sort", "database.export",
+      "database.previous", "database.next"]
+    doAssert rows.len == ids.len, "the Trace quality read should cover all controls"
+    for i, id in ids:
+      let row = rows[i]
+      doAssert row["id"].getStr == "quality." & id, $row
+      doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+      doAssert row.hasKey("change") != row.hasKey("refused"), $row
+    doAssert rows[0]["whyNot"].getStr == "Open a file first."
+    doAssert rows[1]["whyNot"].getStr == "no project is open"
+    doAssert rows[4]{"whyNot"}.getStr == "No scan is running for this tab.",
+      "File Stop should give the no-scan reason"
+    doAssert rows[8]["whyNot"].getStr == "Choose a folder first."
+    doAssert rows[37]["value"].getStr == "" and "user's choice" in rows[37]["refused"].getStr
+    doAssert rows[39]{"whyNot"}.getStr ==
+      "Nothing is remembered in this run, so there are no job counts.",
+      "Database export should give the no-database reason"
+    doAssert not st.stateReport(Frontend(), "{}").body.hasKey("qualityOptions"),
+      "the named Trace quality part appeared in the overview"
+    doAssert "qualityOptions" in toolList(), "the Trace quality read is missing from the tool list"
+    doAssert st.stateReport(Frontend(), """{"parts":["quality"]}""").body["quality"]["options"] ==
+      rows, "the named report and options give different Trace quality controls"
+
   block seismicOptionsNamed:
     var st = initAppState()
     defer: st.shutdown()

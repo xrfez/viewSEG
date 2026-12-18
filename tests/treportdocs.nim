@@ -28,7 +28,7 @@ proc main*() =
   block everyOptionHasADoc:
     let st = initAppState()
     for w in ReportWindow:
-      let docs = if w == rwQuality: st.qualityDocs else: st.missingDocs
+      let docs = if w == rwQuality: st.qualityDocs(overview = true) else: st.missingDocs
       let wanted = if w == rwQuality: ord(high(ReportOption)) + 1 else: ord(high(ReportOption))
       doAssert docs.len == wanted, $w & ": an option is missing from the docs"
       var ids: HashSet[string]

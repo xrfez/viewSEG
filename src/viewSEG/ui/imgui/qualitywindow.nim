@@ -16,10 +16,12 @@
 import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, reportrun,
+import ../../core/[edits, exporttaken, filesystem, jobs, qualityjobs, qualityreport, reportdocs,
+  reportrun,
   settings, state]
 import ../../core/app/jobcountexport
-import ../../view/[jobcountwords, qualitywords]
+import ../../view/qualitywords
+from explainmenu import TipWidth
 import focus, icons, jobcountbutton, jobcountpages, marks, overflow, windows
 
 type
@@ -133,31 +135,10 @@ func placeOf[C](spec: SortSpec[C]; col: C): int =
   for i, s in spec:
     if s.column == col: return i + 1
 
-func columnName(c: StationSortColumn): string =
-  case c
-  of ssLine: ColLine
-  of ssPoint: ColPoint
-  of ssLacking: ColLacking
-  of ssLackFiles: ColLackFiles
-  of ssSeen: ColSeen
-  of ssKilled: ColKilled
-  of ssBad: ColBad
-  of ssHeaderDead: ColHeaderDead
-  of ssAllZero: ColAllZero
-  of ssConstant: ColConstant
-  of ssClipped: ColClipped
-  of ssSpiky: ColSpiky
-  of ssDcOffset: ColDcOffset
-  of ssNonFinite: ColNonFinite
-  of ssNoisyTested: ColNoisyTested
-  of ssNoisy: ColNoisy
-  of ssWeakTested: ColWeakTested
-  of ssWeak: ColWeak
-
 func sortText(spec: SortSpec[StationSortColumn]): string =
   var parts: seq[string] = @[]
   for s in spec:
-    parts.add columnName(s.column) & (if s.descending: "-" else: "")
+    parts.add QualityColumnNames[s.column] & (if s.descending: "-" else: "")
   parts.join(",")
 
 func stationMark(r: StationRow): string =
@@ -407,20 +388,12 @@ proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: strin
     igTextDisabled(empty.cstring)
     marks.mark("quality.norows")
     return
-  var names = @[ColLine, ColPoint]
-  var keys = @[ssLine, ssPoint]
-  if report.totals.components > 1:
-    names.add ColLacking
-    keys.add ssLacking
-    names.add ColLackFiles
-    keys.add ssLackFiles
-  for (name, column) in [(ColSeen, ssSeen), (ColKilled, ssKilled), (ColBad, ssBad),
-      (ColHeaderDead, ssHeaderDead), (ColAllZero, ssAllZero), (ColConstant, ssConstant),
-      (ColClipped, ssClipped), (ColSpiky, ssSpiky), (ColDcOffset, ssDcOffset),
-      (ColNonFinite, ssNonFinite), (ColNoisyTested, ssNoisyTested), (ColNoisy, ssNoisy),
-      (ColWeakTested, ssWeakTested), (ColWeak, ssWeak)]:
-    names.add name
-    keys.add column
+  var names: seq[string]
+  var keys: seq[StationSortColumn]
+  for key, name in QualityColumnNames:
+    if key notin {ssLacking, ssLackFiles} or report.totals.components > 1:
+      names.add name
+      keys.add key
   if not igBeginTable("##stations", names.len.cint, tableFlags, ImVec2_c(x: 0, y: 0), 0):
     return
   setupColumns(names)
@@ -469,7 +442,7 @@ proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: strin
   ImGuiListClipper_destroy(clipper)
   igEndTable()
 
-proc drawProgress(s: Scan; commands: var seq[Command]; marks: var Marks) =
+proc drawProgress(s: Scan; option: QualityOption; commands: var seq[Command]; marks: var Marks) =
   igTextUnformatted(s.status.cstring, nil)
   let fraction = if s.total > 0: clamp(float32(s.done) / float32(s.total), 0, 1) else: 0'f32
   let overlay = scanProgressWords(s.done, s.total)
@@ -477,9 +450,10 @@ proc drawProgress(s: Scan; commands: var seq[Command]; marks: var Marks) =
   marks.mark("quality.progress")
   if overlay.len > 0: marks.mark("quality.progress " & overlay)
   igSameLine(0, -1)
-  if igButton(StopButton.cstring, ImVec2_c(x: 0, y: 0)) and s.job != NoJob:
+  if igButton(option.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)) and s.job != NoJob:
     commands.add Command(kind: ckCancelJob, job: s.job)
   marks.mark("quality.stop")
+  tip(option.qualityTip)
 
 proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks;
     out0: var QualityOutput) =
@@ -502,7 +476,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     return
   if s.running:
     marks.mark("quality.scanning")
-    drawProgress(s, out0.commands, marks)
+    drawProgress(s, (if folderTab: qoFolderStop else: qoFileStop), out0.commands, marks)
     return
   if not s.have:
     igPushTextWrapPos(0)
@@ -561,7 +535,8 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     igTextUnformatted(line.cstring, nil)
     marks.mark("quality.stat " & line)
     tip(FiguresTip)
-  igBeginDisabled(report.totals.traces == 0)
+  let exportWhy = if report.totals.traces == 0: QualityNoTraces else: ""
+  igBeginDisabled(exportWhy.len > 0)
   if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):
     let text = filterText(ui.filter[int(folderTab)])
     var rows: seq[StationRow] = @[]
@@ -573,7 +548,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     out0.exportPath = (if folderTab and st.settings.quality.folder.len > 0:
       st.settings.quality.folder else: st.shownPath.parentDir) / SuggestedName
   igEndDisabled()
-  tip(QualityExportTip)
+  tip(if exportWhy.len > 0: exportWhy else: QualityExportTip)
   marks.mark("quality.export")
   igSameLine(0, -1)
   discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
@@ -582,9 +557,10 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
   var unreadLines: seq[string] = @[]
   for row in r.unread: unreadLines.add row.path & " — " & row.why
   igSameLine(0, -1)
-  if igButton(countLabel(UnreadFiles, r.unread.len).cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(countLabel(qoUnread.qualityLabel, r.unread.len).cstring, ImVec2_c(x: 0, y: 0)):
     igOpenPopup_Str("##unread", 0)
   marks.mark("quality.unread")
+  tip(qoUnread.qualityTip)
   if r.unread.len > 0:
     let note = unreadNote(r.unread)
     igPushTextWrapPos(0)
@@ -620,10 +596,13 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
   if sub: marks.mark("quality.subfolderson")
   tip(SubfoldersTip)
   igSameLine(0, -1)
-  igBeginDisabled(chosen.len == 0 or ui.folder.running)
+  let runWhy = if chosen.len == 0: NeedFolderWhy
+    elif ui.folder.running: RunGoingWhy
+    else: ""
+  igBeginDisabled(runWhy.len > 0)
   if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.runAsked = true
   igEndDisabled()
-  tip(QualityRunTip)
+  tip(if runWhy.len > 0: runWhy else: QualityRunTip)
   marks.mark("quality.run")
   igTextUnformatted(UntoldLabel.cstring, nil)
   for choice in UntoldKind:
@@ -634,7 +613,7 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
       s.quality.untold = choice
       out0.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("quality.untold " & UntoldNames[choice])
-  tip(UntoldTip)
+    tip(rwQuality.optionTip(roUntold))
 
 proc closed*(ui: var QualityUi; st: var AppState) =
   ## The window is not open: it lets go of the previews whose scan is over. The tab still
@@ -675,8 +654,8 @@ proc drawQuality*(ui: var QualityUi; title: string; st: var AppState;
         ui.drawFolderControls(st, marks, result)
         ui.drawScan(st, true, marks, result)
         igEndTabItem()
-      let databaseOn = igBeginTabItem(DatabaseTabName.cstring, nil, 0)
-      tip(DatabaseTabTip)
+      let databaseOn = igBeginTabItem(qoDatabase.qualityLabel.cstring, nil, 0)
+      tip(qoDatabase.qualityTip)
       marks.mark("quality.tab Database")
       if databaseOn:
         let asked = ui.database.drawDatabase(st, ctQuality, marks, "quality.db", ExportButton)

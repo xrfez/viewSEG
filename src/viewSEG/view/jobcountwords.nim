@@ -3,29 +3,28 @@
 
 import std/[math, options, strutils, times]
 import ../core/records/jobcountread
+import ../core/reportdocs
 
 const
-  DatabaseTabName* = "Database"
-  DatabaseTabTip* = "The whole job, from the counts stored in the project's database. It does " &
-    "not depend on the file shown or on a folder."
-  NoJobCounts* = "No job counts yet."
+  DatabaseTabName* = qoDatabase.qualityLabel
+  DatabaseTabTip* = qoDatabase.qualityTip
+  NoJobCounts* = QualityNoJobCounts
   ReadingCounts* = "Reading the job counts..."
-  NoRecordsDb* = "Nothing is remembered in this run, so there are no job counts."
+  NoRecordsDb* = QualityNoDatabase
   NoCountRows* = "No rows."
   NoMissingRows* = "No stations with traces missing."
-  ReceiverSide* = "Receivers"
-  ShotSide* = "Shots"
+  ReceiverSide* = QualityReceivers
+  ShotSide* = QualityShots
   AllRowsBox* = "All rows"
   AllRowsTip* = "Off: only the rows with something missing. The figures above are always of " &
     "all rows."
-  SortLabel* = "Order:"
-  SortNames*: array[CountSort, string] = ["Station", "Most missing", "Most faults",
-    "Most unusable"]
-  ComponentLabel* = "Component:"
-  ComponentNames* = ["All", "Hydrophone", "Vertical", "Inline", "Crossline"]
-  PreviousPage* = "Previous"
-  NextPage* = "Next"
-  CountsExportTip* = "Writes every row of this list, not only the page shown, to a CSV file."
+  SortLabel* = qoDbSort.qualityLabel
+  SortNames* = QualityDbSorts
+  ComponentLabel* = qoDbComponent.qualityLabel
+  ComponentNames* = QualityComponents
+  PreviousPage* = qoDbPrevious.qualityLabel
+  NextPage* = qoDbNext.qualityLabel
+  CountsExportTip* = qoDbExport.qualityTip
   CountColumnTip* = "A dash is not measured. A figure after \xC2\xB1 is its stored error."
   FaultNames*: array[CountFault, string] = ["Header dead", "All zero", "Constant", "Clipped",
     "Spiky", "DC offset", "Non-finite"]

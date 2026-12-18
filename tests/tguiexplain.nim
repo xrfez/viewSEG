@@ -21,6 +21,7 @@
 ## Removing the Map plot check gives "a closed Map has an explanation".
 ## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
+## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
 ## With the y bound 4 px whatever the text's lines, "Vibrator roles tooltip matches the named
@@ -633,6 +634,56 @@ proc main*() =
       doAssert map["layers"].len > 0 and not map.hasKey("explain"),
         "a closed Map has an explanation"
       true)
+
+    proc qualityTip(id, mark: string; field = "explain") =
+      const part = """{"parts":["qualityOptions"]}"""
+      var expected = ""
+      var cutFrames = 0
+      proc start(f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        for row in f.report(part)["qualityOptions"]["options"]:
+          if row["id"].getStr == "quality." & id:
+            expected = row{field}.getStr
+            if field == "whyNot" and expected.len == 0:
+              expected = row["explain"].getStr
+        doAssert expected.len > 0, "no Trace quality " & field & " for " & id
+        f.moveMouse(rect.centre)
+      step("Trace quality " & id & " tooltip matches the named read", start,
+        proc (f: FrameInfo): bool = drawsTooltip(expected, "Trace quality " & id, cutFrames))
+
+    step("show the shot file for Trace quality", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: land, listFolder: false)),
+      proc (f: FrameInfo): bool =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      shown >= 0 and f.core.sessions[shown].diskPath == land)
+    click("menu.Reports")
+    click("menu.Trace quality")
+    step("Trace quality is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("quality.tab File").size.x > 0)
+    qualityTip("tab.file", "quality.tab File")
+    step("Trace quality File is ready", noop,
+      proc (f: FrameInfo): bool = f.markOf("quality.export").size.x > 0)
+    qualityTip("file.add", "quality.addjob", "whyNot")
+    qualityTip("export", "quality.export")
+    qualityTip("statistics", "quality.statsbox")
+    qualityTip("unread", "quality.unread")
+    qualityTip("filter", "quality.filter")
+    qualityTip("sort.line", "quality.header Line")
+    click("quality.tab Folder")
+    step("Trace quality Folder is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("quality.run").size.x > 0)
+    qualityTip("folder", "quality.folderbutton")
+    qualityTip("run", "quality.run", "whyNot")
+    qualityTip("folder.add", "quality.addjob", "whyNot")
+    qualityTip("untold", "quality.untold shot gathers")
+    click("quality.tab Database")
+    step("Trace quality Database is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("quality.db.receivers").size.x > 0)
+    qualityTip("tab.database", "quality.tab Database")
+    qualityTip("database.side", "quality.db.receivers")
+    qualityTip("database.component", "quality.db.component All")
+    qualityTip("database.sort", "quality.db.sort Station")
 
     block signatureOptions:
       let dir = fx.dir / "signature"

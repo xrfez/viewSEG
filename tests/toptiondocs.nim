@@ -67,7 +67,8 @@
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
-  plotdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
+  plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state,
+  traceorder,
   underlaystate, underlays, vibdocs, vibqcdocs, windowbook]
 from viewSEG/core/vibjudge import ProjectReferencePrefix
 from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
@@ -89,6 +90,17 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   doAssert false, "no row " & id
 
 proc main*() =
+  block qualityWindowOptions:
+    let st = initAppState()
+    let rows = st.qualityDocs
+    doAssert rows.len == 42 and st.qualityDocs(overview = true).len == 10
+    for row in rows:
+      if row.id.startsWith("quality.sort."):
+        doAssert row.explain == headerTip(row.label) and row.value == "" and
+          "user's choice" in row.whyNot, $row
+    doAssert st.missingDocs.len == 9, "Trace quality controls appeared in Missing traces"
+
+
   block shotColumnsOptionWords:
     var st = initAppState()
     defer: st.shutdown()

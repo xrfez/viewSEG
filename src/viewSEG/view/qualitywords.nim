@@ -8,6 +8,8 @@ from missingwords import stationNoun
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
   reportdocs.UntoldTip, reportdocs.UntoldNames, stationNoun, unreadNote, notCheckedNote
 
+export reportdocs.headerTip
+
 const
   QualityTip* = "Traces that are dead, all zero, constant, clipped, spiky, offset or not " &
     "finite, and stations that lack a component: the open file, or the files of a folder " &
@@ -19,7 +21,7 @@ const
   Stopped* = "The scan was stopped."
   ScanFailed* = "The scan failed."
   CappedNote* = "The list stopped at the file limit; later files were not scanned."
-  StopButton* = "Stop"
+  StopButton* = QualityStopLabel
   ExportButton* = rwQuality.optionLabel(roExport)
   RunButton* = rwQuality.optionLabel(roRun)
   FolderButton* = rwQuality.optionLabel(roFolder)
@@ -34,7 +36,7 @@ const
   QualitySideTip* = rwQuality.optionTip(roSide)
   QualityExportTip* = rwQuality.optionTip(roExport)
   NoFolderChosen* = "No folder chosen."
-  UnreadFiles* = "Unread"
+  UnreadFiles* = qoUnread.qualityLabel
   WithStats* = rwQuality.optionLabel(roStats)
   StatsTip* = rwQuality.optionTip(roStats)
   SuggestedName* = "trace-quality.csv"
@@ -46,54 +48,42 @@ const
   SignatureNote* = QualitySignatureWhy
   NoStations* = "No trace of the file has a station."
   NoneUnread* = "No file was unread."
-  ColLine* = "Line"
-  ColPoint* = "Point"
-  ColLacking* = "Lacks component"
-  ColLackFiles* = "Files lacking"
-  ColSeen* = "Traces"
-  ColKilled* = "Killed"
-  ColBad* = "Bad"
-  ColHeaderDead* = "Dead"
-  ColAllZero* = "All zero"
-  ColConstant* = "Constant"
-  ColClipped* = "Clipped"
-  ColSpiky* = "Spiky"
-  ColDcOffset* = "DC offset"
-  ColNonFinite* = "Not finite"
-  ColNoisyTested* = "Tested (noisy)"
-  ColNoisy* = "Noisy"
-  ColWeakTested* = "Tested (weak)"
-  ColWeak* = "Weak"
-  LineTip* = "The line of the station: the receiver of a shot gather's traces, the source " &
-    "of a receiver gather's."
-  PointTip* = "The point of the station."
-  LackingTip* = "The components a file has at other stations that this station has no " &
-    "trace of there, while it has a trace of another component; those of any file. Empty " &
-    "when it lacked none."
-  LackFilesTip* = "In how many files the station lacked a component: the file has it at " &
-    "other stations, this station has none of it there."
-  SeenTip* = "Traces read, killed ones included, of all the components of the station."
-  DeadTip* = "Traces the header marks dead. A dead trace is not also counted as all zero."
-  ZeroTip* = "Traces whose every finite sample is zero."
-  ConstantTip* = "Traces whose samples are all the same value."
-  ClippedTip* = "Traces with runs of samples stuck at their maximum."
-  SpikyTip* = "Traces with samples far above their neighbours."
-  DcTip* = "Traces whose mean is large against their spread, so they sit away from zero."
-  NonFiniteTip* = "Traces with a sample that is not a finite number."
-  ScanJudgesTip = "The scan judges the samples as recorded, with your kills and noise " &
-    "settings, but without the per-trace filters, reversals, shifts or template-only " &
-    "restriction the map applies to the record shown."
-  NoisyTestedTip* = "Traces the noisy test judged: those outside the area around the " &
-    "source, in a record that could be judged. Killed, dead and auxiliary traces are not."
-  NoisyTip* = "Of the traces tested for noisy, those much louder than the others of their " &
-    "record. Not counted as bad. Empty when no trace was tested for noisy. " & ScanJudgesTip
-  WeakTestedTip* = "Traces the weak test judged: as for noisy, and those inside the area " &
-    "around the source too."
-  WeakTip* = "Of the traces tested for weak, those much quieter than the others of their " &
-    "record. Not counted as bad. Empty when no trace was tested for weak. " & ScanJudgesTip
-  KilledTip* = "Traces an edit killed. They are counted as killed, not as bad, and are not " &
-    "measured."
-  BadTip* = "Traces with a finding. A killed trace is not among them."
+  ColLine* = QualityColLine
+  ColPoint* = QualityColPoint
+  ColLacking* = QualityColLacking
+  ColLackFiles* = QualityColLackFiles
+  ColSeen* = QualityColSeen
+  ColKilled* = QualityColKilled
+  ColBad* = QualityColBad
+  ColHeaderDead* = QualityColHeaderDead
+  ColAllZero* = QualityColAllZero
+  ColConstant* = QualityColConstant
+  ColClipped* = QualityColClipped
+  ColSpiky* = QualityColSpiky
+  ColDcOffset* = QualityColDcOffset
+  ColNonFinite* = QualityColNonFinite
+  ColNoisyTested* = QualityColNoisyTested
+  ColNoisy* = QualityColNoisy
+  ColWeakTested* = QualityColWeakTested
+  ColWeak* = QualityColWeak
+  LineTip* = QualityLineTip
+  PointTip* = QualityPointTip
+  LackingTip* = QualityLackingTip
+  LackFilesTip* = QualityLackFilesTip
+  SeenTip* = QualitySeenTip
+  DeadTip* = QualityDeadTip
+  ZeroTip* = QualityZeroTip
+  ConstantTip* = QualityConstantTip
+  ClippedTip* = QualityClippedTip
+  SpikyTip* = QualitySpikyTip
+  DcTip* = QualityDcTip
+  NonFiniteTip* = QualityNonFiniteTip
+  NoisyTestedTip* = QualityNoisyTestedTip
+  NoisyTip* = QualityNoisyTip
+  WeakTestedTip* = QualityWeakTestedTip
+  WeakTip* = QualityWeakTip
+  KilledTip* = QualityKilledTip
+  BadTip* = QualityBadTip
   FiguresTip* = "Each station (line and point) counts once, over all its components and " &
     "files. A trace with several findings is one bad trace."
   FilterStations* = rwQuality.optionLabel(roFilter)
@@ -182,29 +172,6 @@ func statisticLines*(t: Totals; side: StationSide; folder: bool): seq[string] =
       (if t.lacking == 1: "station lacks" else: "stations lack") & " a component" &
       (if folder: " in at least one file" else: "") & " (of " &
       $t.components & " components)"
-
-func headerTip*(name: string): string =
-  ## The tooltip of column title `name`, or "" when the title says enough.
-  case name
-  of ColLine: LineTip
-  of ColPoint: PointTip
-  of ColLacking: LackingTip
-  of ColLackFiles: LackFilesTip
-  of ColSeen: SeenTip
-  of ColClipped: ClippedTip
-  of ColSpiky: SpikyTip
-  of ColKilled: KilledTip
-  of ColBad: BadTip
-  of ColHeaderDead: DeadTip
-  of ColAllZero: ZeroTip
-  of ColConstant: ConstantTip
-  of ColDcOffset: DcTip
-  of ColNonFinite: NonFiniteTip
-  of ColNoisyTested: NoisyTestedTip
-  of ColNoisy: NoisyTip
-  of ColWeakTested: WeakTestedTip
-  of ColWeak: WeakTip
-  else: ""
 
 func countLabel*(what: string; n: int): string =
   ## A button label with its count.

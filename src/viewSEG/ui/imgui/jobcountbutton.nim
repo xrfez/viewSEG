@@ -4,8 +4,8 @@
 
 import std/tables
 import imguin/cimgui
+import ../../core/[reportdocs, state]
 from explainmenu import TipWidth
-import ../../core/state
 import marks, placement
 
 var openAsk: Table[string, bool]
@@ -27,14 +27,17 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
   let consumer = if folderTab: folderConsumer else: fileConsumer
   let ready = st.jobCounts.previewStatus(consumer) == psReady
   let why = addJobCountsWhy(st.inProject, st.jobCounts.writing, ready)
+  let quality = consumer in {jcQuality, jcQualityFolder}
+  let option = if folderTab: qoFolderAdd else: qoFileAdd
   let id = "Add the job counts?###" & prefix & ".addjob.ask"
   igBeginDisabled(why.len > 0)
-  if igButton("Add job counts".cstring, ImVec2_c(x: 0, y: 0)) and why.len == 0:
+  if igButton(QualityAddLabel.cstring, ImVec2_c(x: 0, y: 0)) and why.len == 0:
     openAsk[prefix] = true
   igEndDisabled()
   marks.mark(prefix & ".addjob")
   if why.len > 0: marks.mark(prefix & ".addjob.off")
-  tip(why)
+  if quality: tip(if why.len > 0: why else: option.qualityTip)
+  else: tip(why)
   if openAsk.getOrDefault(prefix):
     igOpenPopup_Str(id.cstring, 0)
     openAsk[prefix] = false
@@ -45,15 +48,17 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
       igTextUnformatted(side.cstring, nil)
     marks.mark(prefix & ".addjob.switches")
     igSeparator()
-    if igButton("Yes".cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton(qoAddConfirm.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)):
       commands.add Command(kind: ckAddJobCounts, jobConfirmed: true,
         jobConsumer: ord(consumer) + 1)
       igCloseCurrentPopup()
     marks.mark(prefix & ".addjob.confirm")
+    if quality: tip(qoAddConfirm.qualityTip)
     igSameLine(0, -1)
-    if igButton("Cancel".cstring, ImVec2_c(x: 0, y: 0)) or
+    if igButton(qoAddCancel.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)) or
         igIsKeyPressed_Bool(ImGui_Key_Escape, false):
       igCloseCurrentPopup()
     igSetItemDefaultFocus()
     marks.mark(prefix & ".addjob.cancel")
+    if quality: tip(qoAddCancel.qualityTip)
     igEndPopup()

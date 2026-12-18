@@ -60,6 +60,9 @@ const
     StatePart(name: "shotColumnsOptions",
       about: "The shot-log import's Columns window controls and the map the import was " &
         "staged with, only when named."),
+    StatePart(name: "qualityOptions",
+      about: "The Trace quality window's controls and the values the application holds, " &
+        "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1333,8 +1336,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "traceRules" in wanted: r["traceRules"] = state.traceRulesPart(table.page)
   if "stationMoves" in wanted: r["stationMoves"] = state.stationMovesPart(table.page)
   if "shotLog" in wanted: r["shotLog"]["table"] = state.shotTablePart(table.page)
+  if parts != nil and "qualityOptions" in wanted:
+    r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
-    r["quality"] = optionsJson(state.qualityDocs)
+    r["quality"] = optionsJson(state.qualityDocs(overview = parts == nil))
     r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page)
   if "missing" in wanted:
     r["missing"] = optionsJson(state.missingDocs)
@@ -1398,6 +1403,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
+  ## `qualityOptions` gives the Trace quality controls when named, independently of the frontend.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

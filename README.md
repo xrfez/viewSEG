@@ -58,7 +58,8 @@ files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 **Judge a whole folder.** Reports list [missing traces](docs/user/QUICKSTART.md#missing-traces)
 and [trace quality](docs/user/QUICKSTART.md#trace-quality) (dead, clipped, spiky, noisy, weak),
 with tables you can sort and CSV files for the daily report. Their counts can be stored in the
-project and used to colour the stations on the map.
+project and used to colour the stations on the map. [Agent control](docs/agent-control.md#what-the-parts-hold)
+reads the Trace quality controls and their tooltips.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
 sweep the project planned. A wrong band, a late start or reversed polarity fails,
