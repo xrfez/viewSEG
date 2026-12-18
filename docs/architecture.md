@@ -207,6 +207,14 @@ run through `startHeldImport`. The records database supplies the held files and 
 together (`adoptHeld`) and the map and match geometry on reopen (`restoreSurvey`).
 The module also ends imports (`finishImport`), handles the unload and units commands
 and marks the project document for saving (`projectChanged`).
+The module also holds the project's restore and follow: the survey restored from the records
+database (`takeRestored`, which installs the geometry before the open files are queued to be
+matched and gets the clearing of old joins from `core/state` as a parameter, since that
+reopens files), the match of a file opened in a project to the project's survey
+(`startAutoJoin`, reading the project's own geometry, started by `followProject`), the look
+at the survey originals and at the project's folders (`lookAtOriginals`, `lookAgain`,
+`sayOriginals`) and the draining of the queue when the survey will not be matched
+(`drainProjectMoves`).
 The join: `startJoin` (and the join command, `applyCmdJoin`) starts an import for an open
 file, or for the map alone when none is open, and refuses a survey file known to give
 latitude and longitude and to name no datum; `takeJoinPlan` takes its plan and, when a trace's keys or a station move change the
@@ -220,9 +228,7 @@ passes on as before.
 none of its names: each was private to `core/state`, so no window, agent or view code named
 one. Of the survey, `core/state` still holds `clearSurvey` with `dropKeys` (a cleared survey
 reopens the open files without their keys, so both go with the code that opens files); the
-match of a file opened in a project to the project's survey (`startAutoJoin`, which reads
-the project's own geometry and is started when the project is followed); the match made
-again when a file is opened again (`carryOver`, which calls `startJoin`); and the call of
+match made again when a file is opened again (`carryOver`, which calls `startJoin`); and the call of
 `endJoin` when a join's job ends (`onFinished`). The station-move job, with the readers it
 pauses and resumes, is not the join's and stays there as well.
 `core/flows/project.nim` holds the project open cycle, above `base`, which it imports.

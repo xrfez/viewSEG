@@ -21,6 +21,7 @@ import std/[assertions, importutils, json, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/ofile
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/survey import lookAtOriginals
 from viewSEG/core/records/schema import Migrations, RecordsAppId
 import viewSEG/core/store/db
 from viewSEG/remote/stateparts import stateReport

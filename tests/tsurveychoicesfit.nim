@@ -14,6 +14,7 @@ import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/app/surveyrequest
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/survey import lookAtOriginals
 import viewSEG/core/store/db
 from viewSEG/core/surveyjobs import SurveyChunk
 from viewSEG/remote/tools import Frontend, runCommand

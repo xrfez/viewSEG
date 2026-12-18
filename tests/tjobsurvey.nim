@@ -15,7 +15,7 @@ import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveypoints]
 from viewSEG/core/records/storethread import ask
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
-from viewSEG/core/flows/survey import submitSurveyFill
+from viewSEG/core/flows/survey import lookAtOriginals, submitSurveyFill
 from viewSEG/core/relationcheck import jobReceiverSources
 from viewSEG/remote/tools import Frontend, runCommand
 import utils/[records, steps, waiting]

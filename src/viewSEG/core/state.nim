@@ -4010,12 +4010,6 @@ proc resumeMoveReaders(state: var AppState) =
 proc dropUnderlays(state: var AppState)
 proc loadProjectUnderlays(state: var AppState)
 
-proc drainProjectMoves(state: var AppState) =
-  ## The project's survey will not be matched. Every file waiting for that
-  ## join takes the station moves on its own.
-  for id in state.project.queue: state.enqueueMoves(id)
-  state.project.queue.setLen 0
-
 proc dropOldJoins(state: var AppState) =
   # Clear joins before reopening files. They rejoin with fresh keys or take moves alone.
   let joined = state.survey.joins.mapIt(it.session)
@@ -4642,41 +4636,6 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.localAt = ""
   if switchRecords: state.adoptRecords()
 
-proc lookAtOriginals(state: var AppState) =
-  ## Looks at the survey originals on a job of the hashes' lane, with
-  ## progress and a cancel (`originalsWork`): no open waits for them.
-  template p: untyped = state.project
-  if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
-  template held: untyped = p.doc.survey
-  if held.len == 0:
-    p.originals.setLen 0
-    return
-  p.originals = held.mapIt(OriginalLook(state: osLooking))
-  p.originalsJob = state.jobs.submit(JobSpec(title: "Look at the survey's original files",
-    lane: jlOriginals), originalsWork(p.dir, held, state.inbox.poster))
-  inc p.revision
-
-proc lookAgain(state: var AppState) =
-  template p: untyped = state.project
-  if p.lookJob != NoJob: discard state.jobs.cancel(p.lookJob)
-  p.lookJob = state.jobs.submit(JobSpec(title: "Look at the project's folders",
-    lane: jlInteractive), lookWork(p.dir, p.doc, state.inbox.poster))
-
-proc sayOriginals(state: var AppState) =
-  ## Says which survey originals changed since import, and
-  ## offers "Update from the original" (never done unasked).
-  template p: untyped = state.project
-  var changed: seq[string] = @[]
-  for i, o in p.originals:
-    if o.state == osChanged and i < p.doc.survey.len: changed.add o.path.extractFilename
-  p.offer = changed.len > 0
-  if changed.len > 0:
-    state.log.add(sevWarning, "project", (if changed.len == 1: changed[0] & " has" else:
-      changed.join(", ") & " have") & " changed since " & (if changed.len == 1: "it was" else:
-      "they were") & " imported into the project " & p.doc.name & "; the project uses " &
-      "what is held in the records database until you choose Update from the original " &
-      "(the Project window).")
-
 proc reloadVendorMaps(state: var AppState; loud = false; prepare = "") =
   ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
   ## Repeated results are quiet unless requested (`loud`).
@@ -4943,59 +4902,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       state.askCorrelateAgain(path)
   state.loadProjectUnderlays()
 
-proc startAutoJoin(state: var AppState; i: int; sentence = "")
-
-proc takeRestored(state: var AppState; m: sink Msg) =
-  ## Publishes held layers and geometry after import or project reopen.
-  template p: untyped = state.project
-  template news: untyped = m.news
-  if news.dir != p.dir or m.job != p.surveyJob: return
-  p.surveyJob = NoJob
-  inc p.revision
-  let imported = p.survey == srKeeping
-  if news.surveyFailure.len > 0:
-    p.survey = if not p.geometry.isNil: srLoaded else: srFailed
-    p.surveyNote = news.surveyFailure
-    let words = if news.importSentence.len > 0: news.importSentence
-                elif imported: "The survey import failed: " & news.surveyFailure
-                else: "The project's survey could not be read: " & news.surveyFailure
-    state.log.add(sevError, "survey", words)
-    if imported:
-      state.crs.wantCrs(news.missingDatum)
-      for path in state.crs.dropNotGeographic(news.surveyFailure, news.refusedCrsPaths):
-        state.dropChosenOnSurvey(path)
-      state.survey.joinReports.publish(JoinReport(outcome: joFailed, words: @[words]),
-        replacesImport = true)
-      if news.committed: state.adoptHeld(news, imported = true)
-      state.drainProjectMoves()
-    else:
-      state.replaceHeldLayers(news.heldLayers)
-      state.adoptHeld(news, imported = false)
-      state.dropOldJoins()
-    return
-  state.replaceHeldLayers(news.heldLayers)
-  p.geometry = if news.heldFiles.len > 0: move news.geometry else: nil
-  p.joinSurvey = move news.survey
-  let i = state.findSession(news.importSession)
-  state.reportHeldCoordinates(mapOnly = i < 0)
-  p.surveyGrids = news.surveyGrids.get(p.surveyGrids)
-  p.survey = if p.geometry.isNil: srNone else: srLoaded
-  p.surveyNote = ""
-  p.restoreMs = news.restoreMs
-  state.adoptHeld(news, imported)
-  state.followMap()
-  for s in state.sessions:
-    if s.id != news.importSession and not p.geometry.isNil and not s.gathered and
-        (imported or state.joinedOf(s.id) < 0) and s.id notin p.queue:
-      p.queue.add s.id
-  if imported:
-    state.log.add(if news.importWarning: sevWarning else: sevInfo, "survey", news.importSentence)
-    if i >= 0: state.startAutoJoin(i, news.importSentence)
-    else: state.publishHeldMapImport(news.importSentence)
-  else:
-    state.dropOldJoins()
-    state.lookAtOriginals()
-
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
   of pnInspected:
@@ -5022,7 +4928,7 @@ proc takeProject(state: var AppState; m: sink Msg) =
         state.projectGap.answered()
         return
     state.takeOpened(move m)
-  of pnSurvey: state.takeRestored(move m)
+  of pnSurvey: state.takeRestored(move m, dropOldJoins)
   of pnLooked:
     template p: untyped = state.project
     if m.job == p.lookJob and m.news.dir == p.dir:
@@ -5083,25 +4989,6 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
       state.log.add(sevWarning, "project", "The survey's original files could not be looked " &
         "at: " & job.error & ".")
   else: result = false
-
-proc startAutoJoin(state: var AppState; i: int; sentence: string) =
-  ## Matches open file `sessions[i]` to the project's survey, as the import
-  ## does, from the geometry made already (`planWork`): no window, no survey
-  ## file read.
-  template p: untyped = state.project
-  let s = state.sessions[i]
-  var files: seq[JoinFile] = @[]
-  for c in p.doc.survey:
-    files.add JoinFile(path: c.original.absolute, kind: c.kind, choices: some(c.choices))
-  let job = state.jobs.submit(JobSpec(title: "Match " & s.name & " to the project's survey",
-    lane: jlInteractive, reads: @[s.path]), planWork(s.filePtr, s.id, addr p.geometry[],
-    p.joinSurvey.files, p.doc.notes, p.doc.options, state.inbox.poster))
-  state.survey.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
-    name: s.name, files: files, options: p.doc.options, units: p.doc.units, geometry: p.geometry,
-    survey: p.joinSurvey, auto: true, by: coWindow)
-  if sentence.len > 0:
-    state.survey.joining.completesHeldImport()
-    state.survey.joining.words.add sentence
 
 proc queueOpenMoves(state: var AppState) =
   ## Has every open file and gather take the station moves: a file the survey can
@@ -5230,22 +5117,6 @@ proc followMoves(state: var AppState) =
       lane: jlInteractive, exclusive: @[s.path]), movesApplyWork(s.filePtr, s.path, s.id, moves,
       bases, state.jobs.holdRelease, state.inbox.poster, s.gatherOffsetScale))
     return
-
-proc followProject(state: var AppState) =
-  ## After every command and drained inbox: the next file opened in the
-  ## project is matched to its survey, once no import runs and no station-move
-  ## job holds a file.
-  template p: untyped = state.project
-  if p.dir.len == 0 or p.geometry.isNil or state.importing or state.movesJob != NoJob or
-      state.leapJob != NoJob: return
-  while p.queue.len > 0:
-    let id = p.queue[0]
-    p.queue.delete(0)
-    let i = state.findSession(id)
-    if i >= 0 and not state.sessions[i].noSeismic and not state.sessions[i].gathered:
-      # (auxiliary traces are never matched, and a gather is no file)
-      state.startAutoJoin(i)
-      return
 
 proc projectFolder(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
