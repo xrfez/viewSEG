@@ -146,6 +146,8 @@
 ## With the settings row omitting the wheel's findings, "the settings row omitted the finding".
 ## With the Ref row adding the tips of the combo's entries, "the Ref row said more than its
 ## name cell".
+## With the settings row's findings added whether or not the window has a verdict, "an
+## unjudged .vib's settings row kept findings".
 ## With Roles... offered on a SEG-Y window, "Roles... was offered on a SEG-Y window".
 ## With the kg and lb row omitted, "the units row was not the Units setting".
 ## With Advanced offered on a SEG-Y window, "Advanced was offered on a SEG-Y window".
@@ -157,8 +159,10 @@
 ## With a limit change missing the closing brace, "a limit change dropped the brace".
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
-  strutils]
+  strutils, times]
 import parseSEG
+import parseSSDAT
+import parseSSVIB
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
   pickstrip, session, state,
@@ -1391,6 +1395,65 @@ proc main*() =
         doAssert link["available"].getBool == linkShown and link["label"].getStr == "Roles..." and
           link["explain"].getStr == RolesLinkTip and not link.hasKey("change"),
           "Roles... availability did not match the window: " & $link
+    block unjudgedVibKeepsNoFindings:
+      ## A .vib of a folder whose header weights differ: the settings row adds no finding
+      ## while the window has no verdict, and that finding once it has one, as the window
+      ## tells it under the verdict.
+      withFixtures fx:
+        let dir = fx.dir / "fleet"
+        var other = SynthVib()
+        other.header.holdDownLb = 25000
+        other.header.baseplateLb = 5000
+        var k = 0
+        var first = ""
+        for (vibrator, header) in [(11, SynthVib().header), (11, SynthVib().header),
+            (12, SynthVib().header), (12, SynthVib().header), (13, other.header),
+            (13, other.header)]:
+          inc k
+          let secs = 10 * k
+          var dat = SynthDat(samples: 600, vibrator: vibrator, serial: 4321)
+          dat.trigger = DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5 + secs div 60,
+            second: secs mod 60, nanosecond: 500_000_000)
+          discard datFile(dir, "d" & $k & ".dat", dat)
+          var v = SynthVib()
+          v.header = header
+          v.start = VibTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5 + secs div 60,
+            second: secs mod 60)
+          let path = vibFile(dir, intToStr(k, 4) & ".VIB", v)
+          if first.len == 0: first = path
+        var st = initAppState(indexCache = fx.dir / "cache",
+          watchEvery = initDuration(hours = 1))
+        defer: st.shutdown()
+        # the project's reference is of a 2 ms record: at the .vib's interval it is refused,
+        # so the window has no analysis while it is measured against that reference
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        let coarse = st.sessions[0].base
+        discard st.chooseStored(fx.dir / "refs", coarse, "coarse")
+        st.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.entries.len == 12)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: first)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].base != coarse and
+          st.panel(MainPanel).laidOut), "the .vib was not shown"
+        let base = st.sessions[0].base
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[base, base + 1, base + 2, base + 3])
+        doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting), "no answer"
+        doAssert st.plots[0].result.problem.len > 0 and not st.plots[0].result.vibJudged,
+          "the window has an analysis"
+        let unjudged = st.row("settings")["explain"].getStr
+        doAssert st.vibWeightFindings().flagged and
+          unjudged == st.vibTip(st.plots[0], voSettings) and
+          "Findings kept here" notin unjudged,
+          "an unjudged .vib's settings row kept findings: " & unjudged
+        var recorded = st.plots[0].params
+        recorded.projectReference = false
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: recorded)
+        doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.vibJudged),
+          "the .vib was not judged against its recorded reference"
+        let judged = st.row("settings")["explain"].getStr
+        doAssert "Findings kept here" in judged and "Weights from the header differ" in judged,
+          "a judged .vib's settings row omitted the weights finding: " & judged
     block jobWeightsNeedAProject:
       withFixtures fx:
         var st = initAppState()

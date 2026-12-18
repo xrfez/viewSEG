@@ -120,11 +120,17 @@ func broken*(text: string; cols = 70): string =
     result.add word
     width += word.len
 
+func vibJudged*(r: AnalysisResult): bool =
+  ## Whether a Vibrator window's answer `r` holds a verdict: no problem, and QC rows or a
+  ## reference whose delay fails. The window draws its verdict, its polarity line and its
+  ## findings only then, and the rows that tell of them follow the same condition.
+  r.problem.len == 0 and (r.qc.rows.len > 0 or r.qc.plan.delayFails)
+
 func vibHow(st: AppState; w: AnalysisWindow): string =
   ## What window `w`'s numbers are measured against and what they are, in words: the end of the
   ## Roles tooltip. "" while the window has no verdict to say it for.
   let r = w.result
-  if r.problem.len == 0 and (r.qc.rows.len > 0 or r.qc.plan.delayFails):
+  if r.vibJudged:
     result = (if r.against.len > 0: r.against & ". " else: "") &
       (if r.note.len > 0: shownNote(r.note, w.params.reactionMassKg, w.params.baseplateMassKg,
         st.settings.units) else: "")
@@ -178,9 +184,7 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
   case option
   of voRolesLink:
     let pol = w.result.polarity
-    let judged = w.result.problem.len == 0 and
-      (w.result.qc.rows.len > 0 or w.result.qc.plan.delayFails)
-    let link = st.vibSignature(planeAt) != sgNone and judged and pol.line.len > 0 and
+    let link = st.vibSignature(planeAt) != sgNone and w.result.vibJudged and pol.line.len > 0 and
       (pol.kind == pkOpposite or roles.groundForcePolarity == poReversed)
     result.available = link
     result.refused = RolesLinkRefused
@@ -422,7 +426,9 @@ func weightsFindingLine*(found: FleetWeights): string =
 
 proc vibFindingLines*(st: AppState; w: AnalysisWindow; planeAt: int;
     weights: FleetWeights): seq[string] =
-  ## What the settings wheel's groups hold that is a finding, one line each.
+  ## What the settings wheel's groups hold that is a finding, one line each. None while the
+  ## window has no verdict (`vibJudged`): the window tells its findings under the verdict.
+  if not w.result.vibJudged: return
   let kind = st.vibSignature(planeAt)
   if kind == sgVib:
     let line = weightsFindingLine(weights)

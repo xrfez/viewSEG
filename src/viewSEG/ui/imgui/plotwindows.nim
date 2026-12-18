@@ -624,8 +624,13 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   ## A window's contents: its settings, its words, its plots and reading.
   let name = w.markName
   marks.markWindow(name)
-  if w.view == avVibrator and w.result.problem.len == 0 and
-      (w.result.qc.rows.len > 0 or w.result.qc.plan.delayFails):
+  # what the settings wheel holds that is a finding, noted every frame: none while the window
+  # has no verdict (`vibFindingLines`), so the wheel keeps none of an earlier one
+  var found: seq[string] = @[]
+  if w.view == avVibrator:
+    found = ui.vib.vibFindings(st, w, st.findPlot(w.id))
+    ui.vib.noteFindings(w.id, found)
+  if w.view == avVibrator and w.result.vibJudged:
     drawIdentity(w, name, t, marks)
     drawVerdict(name, w.result.qc, t, marks)
     ui.drawPolarity(w, name, st.vibSignature(st.findPlot(w.id)) != sgNone, t, marks)
@@ -634,9 +639,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       fittedText(w.result.judgeWarning, igGetContentRegionAvail().x)
       igPopStyleColor(1)
       marks.mark(name & ".judge warning")
-    # what the settings wheel holds that is a finding, in words (muted, wrapped)
-    let found = ui.vib.vibFindings(st, w, st.findPlot(w.id))
-    ui.vib.noteFindings(w.id, found)
+    # those findings in words (muted, wrapped)
     if found.len > 0:
       for line in found: wrapped(line, t, em = igGetContentRegionAvail().x / igGetFontSize())
       marks.mark(name & ".findings")
