@@ -8,14 +8,10 @@ import std/[strutils, times, unicode]
 import parseSEG
 import ../core/[edits, outputnames, outputnamevalues, outputtext, sigtypes, vendormaps]
 
+from ../core/outputdocs import TextDefaultName
+export TextDefaultName
+
 const
-  TextRowLabel* = "Text header"
-  TextDefaultName* = "viewSEG default" ## The generated provenance header.
-  TextEditButton* = "Edit..."
-  TextRowTip* = "The SEG-Y text header of each file written: a template of the project, " &
-    "filled in for that file. The default names the source, edits, reference and version."
-    ## Help for the Output window's text header choice.
-  TextEditTip* = "Make or change a text header template of the project."
   TextWindowTitle* = "Text header template###output.text"
   TextNameHint* = "Name of this template"
   TextNameTip* = "The name the project keeps this template by."
@@ -43,11 +39,10 @@ const
   SaveNewTip* = "Keep this template as a new one and use it. The name must be new."
   DeleteTip* = "Remove the template of this name from the project."
   CancelTip* = "Close without changing the project. Esc does the same."
-  TextNeedProject* = "Open or make a writable project to keep text header templates."
   NameTaken* = "A template of this name is kept already; Save replaces it."
   NothingToDelete* = "No template of this name is kept."
-  PreviewLimit* = 200_000              ## traces of a shown file read to fill the preview in
-  TextCapacity* = 12288                ## characters the lines box holds
+  PreviewLimit* = 200_000 ## traces of a shown file read to fill the preview in
+  TextCapacity* = 12288   ## characters the lines box holds
 
 type
   TextEdit* = object

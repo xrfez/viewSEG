@@ -34,14 +34,21 @@ proc cancelJob*(st: AppState; id: var JobId) =
     discard st.jobs.cancel(id)
     id = NoJob
 
-proc tip*(text: string) =
-  ## Shows `text` as a tooltip while the last item is hovered, even when disabled.
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+proc itemTip(text: string; flags: cint) =
+  if igIsItemHovered(flags) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
     igEndTooltip()
+
+proc tip*(text: string) =
+  ## Shows `text` as a tooltip while the last item is hovered, even when disabled.
+  itemTip(text, ImGui_HoveredFlags_ForTooltip.cint or ImGui_HoveredFlags_AllowWhenDisabled.cint)
+
+proc hoverFull*(text: string) =
+  ## Shows the full contents of a results cell while it is hovered.
+  if text.len == 0: return
+  itemTip(text, ImGui_HoveredFlags_ForTooltip.cint)
 
 proc wrappedIn*(text: string; colour: Rgba) =
   ## Draws `text` in `colour`, wrapped at the window's edge.

@@ -5,7 +5,8 @@
 
 import std/[os, sequtils, strutils, times]
 import ../core/[outputbatch, outputjobs, outputrevision]
-import filetable, outputbinaryedit, outputtextedit, outputwords
+import ../core/outputdocs
+import filetable, outputwords
 
 type
   RunRecord* = object
@@ -55,27 +56,27 @@ func logText*(rec: RunRecord; r: BatchResult; sizes: openArray[int64]): string =
   var lines: seq[string] = @[]
   lines.add "viewSEG output log"
   lines.add "Run: " & rec.startedAt
-  lines.add "Source: " & oneLine(rec.source)
-  lines.add "Destination: " & oneLine(rec.dest)
-  lines.add "Format: " & $rec.format
-  lines.add "Revision: " & rec.revision.revisionLabel
-  lines.add OptReversals & ": " & onOff(rec.reversals)
-  lines.add OptKilled & ": " & onOff(rec.dropKilled)
-  lines.add OptFilters & ": " & onOff(rec.ownFilters)
-  lines.add OptProcessing & ": " & onOff(rec.processing) &
+  lines.add ooSource.outputLabel & ": " & oneLine(rec.source)
+  lines.add ooDestination.outputLabel & ": " & oneLine(rec.dest)
+  lines.add ooFormat.outputLabel & ": " & $rec.format
+  lines.add ooRevision.outputLabel & ": " & rec.revision.revisionLabel
+  lines.add ooReversals.outputLabel & ": " & onOff(rec.reversals)
+  lines.add ooDropKilled.outputLabel & ": " & onOff(rec.dropKilled)
+  lines.add ooOwnFilters.outputLabel & ": " & onOff(rec.ownFilters)
+  lines.add ooProcessing.outputLabel & ": " & onOff(rec.processing) &
     (if rec.processing and rec.processingSentence.len > 0: " (" & rec.processingSentence & ")"
       else: "")
-  lines.add OptShifts & ": " & onOff(rec.shifts)
-  lines.add OptSort & ": " & (if rec.sortOn and rec.sort.len > 0: rec.sort
+  lines.add ooShifts.outputLabel & ": " & onOff(rec.shifts)
+  lines.add ooSort.outputLabel & ": " & (if rec.sortOn and rec.sort.len > 0: rec.sort
     else: onOff(rec.sortOn))
-  lines.add KeepOwnPositions & ": " & onOff(rec.keepOwnPositions)
-  lines.add OptCorrelated & ": " & (if rec.correlated: rec.reference else: "off")
-  lines.add KeepFolders & ": " & onOff(rec.mirror)
-  lines.add FileNamesLabel & ": " & (if rec.pattern.len > 0: rec.pattern else: AsSourceFile)
+  lines.add ooKeepOwn.outputLabel & ": " & onOff(rec.keepOwnPositions)
+  lines.add ooCorrelated.outputLabel & ": " & (if rec.correlated: rec.reference else: "off")
+  lines.add ooMirror.outputLabel & ": " & onOff(rec.mirror)
+  lines.add ooNames.outputLabel & ": " & (if rec.pattern.len > 0: rec.pattern else: AsSourceFile)
   if rec.format == ofSegy:
-    lines.add TextRowLabel & ": " & (if rec.textName.len > 0: rec.textName
+    lines.add ooText.outputLabel & ": " & (if rec.textName.len > 0: rec.textName
       else: TextDefaultName)
-    lines.add BinaryRowLabel & ": " & (if rec.binaryName.len > 0: rec.binaryName
+    lines.add ooBinary.outputLabel & ": " & (if rec.binaryName.len > 0: rec.binaryName
       else: BinaryAsSource)
   lines.add summaryLine(r.written, r.failed, r.skipped, r.correlatedWith)
   if r.cancelled: lines.add "The run was stopped before every file was written."

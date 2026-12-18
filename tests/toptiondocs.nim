@@ -68,7 +68,7 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[filesdocs, foldjobs, headersdocs, mapdocs, mapkinds, optiondocs,
+import viewSEG/core/[filesdocs, foldjobs, headersdocs, mapdocs, mapkinds, optiondocs, outputdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
@@ -106,6 +106,19 @@ proc main*() =
     for row in st.missingDocs:
       doAssert row.id.startsWith("missing.") and row.id != "missing.side", $row
 
+
+  block outputWindowOptions:
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.outputDocs
+    for option in OutputOption:
+      let row = rows.rowOf("output." & $option)
+      doAssert row.label == option.outputLabel and row.explain.len > 0, $row
+      if row.change.len > 0:
+        doAssert row.change.offeredKind and row.refused.len == 0, $row
+    doAssert rows.rowOf("output.filter").label == "Filter by file name"
+    doAssert rows.rowOf("output.revision").refused.contains("user's setting")
+    doAssert rows.rowOf("output.names").value == "As the source file"
 
   block headersWindowOptions:
     var st = initAppState()

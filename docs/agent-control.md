@@ -218,6 +218,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `qualityOptions` | no | The Trace quality window's controls and the values the application holds, only when named. |  |
 | `missingOptions` | no | The Missing traces window's controls and the values the application holds, only when named. |  |
 | `headersOptions` | no | Headers controls and their values, plus saved and default column arrays, only when named. |  |
+| `outputOptions` | no | The Output window's controls and the write choices the application holds, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -516,6 +517,17 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   Next is unavailable on the last. The window holds the current page.
   Both reads work with the window open, closed or never opened. The overview gives
   seven saved `headers.options` rows, and the named `headers` part gives the full set.
+- Request `{"parts":["outputOptions"]}` for the Output window's controls and tooltips.
+  The read gives the held window settings, saved revision for the chosen format and
+  project choices with the window open, closed or never opened. The revision offered on screen
+  depends on the user's file selection. The Correlated row gives the held tick and
+  `whyNot` when the reference cannot be used. Change held write choices with
+  `window settings`, `window: "output"` and the field under `windowPatch.output`.
+  The source and destination, file ticks, Processing tick, inline name-pattern draft,
+  run and results belong to the window. To choose a saved pattern, template or set,
+  read the `items` in `project.namePatterns`, `project.textHeaders` or
+  `project.binaryHeaders`. The items are also the complete values for the catalog
+  commands' `save` actions.
 - The overview gives ten `quality.*` rows and nine `missing.*` rows. Both include the
   File and Folder tabs, folder, subfolders, Run, untold choice, Export CSV, statistics
   checkbox and filter. Only Trace quality includes the station-side choice.

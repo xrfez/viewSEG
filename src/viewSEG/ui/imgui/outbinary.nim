@@ -4,7 +4,7 @@
 import std/[options, os]
 from parseSEG import SeismicFile
 import imguin/cimgui
-import ../../core/[jobs, outputbinary, state]
+import ../../core/[jobs, outputbinary, outputdocs, state]
 import ../../view/[outputbinaryedit, outputtextedit, theme]
 import fittext, marks, outputparts, style
 
@@ -33,15 +33,6 @@ type
     binValues: seq[string]
     binWhy: string         ## why the column is empty
 
-func binaryWhy(st: AppState): string =
-  ## Why binary header sets cannot be kept now; "" when they can.
-  if not st.inProject: BinaryNeedProject
-  else: ""
-
-proc chosenBinaryOf(st: AppState): Option[OutputBinary] =
-  if st.inProject: chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)
-  else: none(OutputBinary)
-
 proc loadBinary(ui: var BinaryEditorUi; e: BinaryEdit) =
   ui.binEdit = e
   setBuf(ui.binNameBuf, e.name)
@@ -60,11 +51,11 @@ proc drawBinaryRow*(ui: var BinaryEditorUi; st: AppState; marks: var Marks;
   let why = binaryWhy(st)
   let chosen = chosenBinaryOf(st)
   let shown = if chosen.isSome: chosen.get.name else: BinaryAsSource
-  igTextUnformatted(BinaryRowLabel.cstring, nil)
+  igTextUnformatted(ooBinary.outputLabel.cstring, nil)
   igSameLine(0, -1)
   igBeginDisabled(why.len > 0)
   let style = igGetStyle()
-  let room = igGetContentRegionAvail().x - textWidth(BinaryEditButton) -
+  let room = igGetContentRegionAvail().x - textWidth(ooBinaryEdit.outputLabel) -
     style.FramePadding.x * 2 - style.ItemSpacing.x
   igSetNextItemWidth(max(igGetFontSize() * 8, min(room, textWidth(BinaryAsSource) +
     style.FramePadding.x * 2 + igGetFrameHeight())))
@@ -88,16 +79,16 @@ proc drawBinaryRow*(ui: var BinaryEditorUi; st: AppState; marks: var Marks;
     marks.mark("output.binary.item " & BinaryAsSource)
     igEndCombo()
   igEndDisabled()
-  tip(if why.len > 0: why else: BinaryRowTip)
+  tip(if why.len > 0: why else: ooBinary.outputTip)
   igSameLine(0, -1)
   igBeginDisabled(why.len > 0)
-  if igButton((BinaryEditButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton((ooBinaryEdit.outputLabel & "##binary").cstring, ImVec2_c(x: 0, y: 0)):
     if ui.binOpen: ui.binOpen = false
     elif chosen.isSome: ui.loadBinary(initBinaryEdit(chosen.get))
     else: ui.loadBinary(initBinaryEdit())
   igEndDisabled()
   marks.mark("output.binary.edit")
-  tip(if why.len > 0: why else: BinaryEditTip)
+  tip(if why.len > 0: why else: ooBinaryEdit.outputTip)
   if why.len > 0: marks.mark("output.binary.dim " & why)
 
 proc shownWork(fp: ptr SeismicFile; note: ptr ShownNoteObj; gen: int): JobWork {.jobMaker.} =

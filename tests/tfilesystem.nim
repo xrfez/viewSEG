@@ -162,7 +162,8 @@ const
     ]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
-  UiThread = ["core/state.nim", "core/appstate.nim", "core/app/", "core/reads/",
+  UiThread = ["core/state.nim", "core/appstate.nim", "core/outputdocs.nim", "core/app/",
+    "core/reads/",
     "core/flows/", "remote/", "view/", "ui/"]
     ## modules (or folders) whose code runs on the UI thread; `core/reads/` and
     ## `core/flows/` are folders, so a module added there is scanned

@@ -8,14 +8,10 @@
 import std/[strutils, unicode]
 import ../core/outputbinary
 
+from ../core/outputdocs import BinaryAsSource, BinShownTip
+export BinaryAsSource, BinShownTip
+
 const
-  BinaryRowLabel* = "Binary header"
-  BinaryAsSource* = "From the source or library default"
-  BinaryEditButton* = "Edit..."
-  BinaryRowTip* = "Values for fields of the SEG-Y binary file header of each file written: " &
-    "a set of the project. None: a copy of a SEG-Y file keeps its own binary header and a " &
-    "new file gets the library's own."
-  BinaryEditTip* = "Make or change a binary header set of the project."
   BinaryWindowTitle* = "Binary header set###output.binary"
   BinaryNameHint* = "Name of this set"
   BinaryNameTip* = "The name the project keeps this set by."
@@ -30,7 +26,6 @@ const
   BinColValue* = "Value"
   BinColShown* = "In the shown file"
   BinColNote* = "Note"
-  BinShownTip* = "The value in the binary header of the file the Seismic window shows."
   BinShownReading* = "The shown file's values are being read."
   BinShownNone* = "No SEG-Y file is shown."
   BinSaveTip* = "Keep this set in the project under this name, replacing the one of that " &
@@ -38,7 +33,6 @@ const
   BinSaveNewTip* = "Keep this set as a new one and use it. The name must be new."
   BinDeleteTip* = "Remove the set of this name from the project."
   BinCancelTip* = "Close without changing the project. Esc does the same."
-  BinaryNeedProject* = "Open or make a writable project to keep binary header sets."
   BinNameTaken* = "A set of this name is kept already; Save replaces it."
   BinNothingToDelete* = "No set of this name is kept."
   BinNoFieldsShown* = "No field matches."

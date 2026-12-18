@@ -38,12 +38,14 @@
 ## in the open project's archive and checks the same output. Seen to fail:
 ## with the pilot treated as a missing file, "the tick is not enabled".
 
-import std/[math, monotimes, options, os, strutils]
+import std/[json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[edits, geometry, jobs, outputnamevalues, outputrevision, references, settings,
   sigtypes, state]
 import parseSEG/model/traceindex
+import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/windows import askClose
 import utils/[fixtures, waiting]
 
 type
@@ -65,6 +67,13 @@ proc phaseHook(id: JobId; phase: string; back: bool) {.gcsafe, raises: [].} =
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc outputOptions(f: FrameInfo): JsonNode =
+  const request = """{"parts":["outputOptions"]}"""
+  let response = parseJson(f.core.stateReport(f.frontend, request))
+  doAssert not response["isError"].getBool, "the Output read was refused"
+  let body = parseJson(response["content"][0]["text"].getStr)
+  result = body["outputOptions"]["options"]
 
 proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
@@ -196,7 +205,9 @@ proc main*() =
 
       step("the window is up", noop, proc (f: FrameInfo): bool =
         result = wait > 4
-        if result: doAssert awOutput in f.hiddenWindows, $f.hiddenWindows)
+        if result:
+          doAssert awOutput in f.hiddenWindows, $f.hiddenWindows
+          doAssert f.outputOptions.len > 0, "no Output choices before the window was opened")
       proc inactive(f: FrameInfo): bool = clickWhen(f, "menu.File")
       proc inactiveDone(f: FrameInfo): bool =
         f.markOf("menu.Output...").size.x > 0 and f.markOf("menu.Output.disabled").size.x > 0
@@ -421,9 +432,13 @@ proc main*() =
       var asked = false
       var released = false
       var writingWait = 0
-      proc startStop(f: FrameInfo): bool = clickWhen(f, "output.run")
+      var beforeWrite: JsonNode = nil
+      proc startStop(f: FrameInfo): bool =
+        beforeWrite = f.outputOptions
+        result = clickWhen(f, "output.run")
       proc stoppedRun(f: FrameInfo): bool =
         if not stopping and sawFile2.isOpen and f.markOf("output.stop").size.x > 0:
+          doAssert f.outputOptions == beforeWrite, "the Output read took a running window's draft"
           if hasPrefix(f, "output.state Writing file 2") and clickWhen(f, "output.stop"):
             stopping = true
           else:
@@ -444,6 +459,11 @@ proc main*() =
           not fileExists(stopped / "sub" / "c.sgy") and
           f.markOf("output.state Stopped.").size.x > 0
       step("Stop skips the files not started", startStop, stoppedRun)
+      step("closing Output keeps the read", proc (f: FrameInfo): bool =
+        askClose(awOutput)
+        true, proc (f: FrameInfo): bool =
+        result = awOutput in f.hiddenWindows
+        if result: doAssert f.outputOptions == beforeWrite, "the Output read needed an open window")
 
       var at = 0
       var started = false

@@ -15,13 +15,12 @@ from std/unicode import cmpRunesIgnoreCase
 from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
 import sdl3_nim
 import imguin/cimgui
-from explainmenu import TipWidth
 import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
-  namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing,
+  namepreviewjobs, outputbinary, outputdocs, outputjobs, outputtext, panels, processing,
   settings, state, vendormaps, windowbook]
-import ../../view/[filetable, outputbinaryedit, outputlog, outputtextedit, outputtextimport,
+import ../../view/[filetable, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
-import chosensweep, fittext, focus, fonts, icons, marks, outbinary, outputparts, overflow, style
+import fittext, focus, fonts, icons, marks, outbinary, outputparts, overflow, style
 export outputparts.OutputOutput
 from windows import awOutput, beginClosable
 
@@ -529,7 +528,7 @@ proc poll(ui: var OutputUi; st: AppState) =
       ui.runJob = NoJob
 
 func format(ui: OutputUi): OutputFormat =
-  if ui.book.format == okSegy: ofSegy else: ofSegd
+  ui.book.format.outputFormat
 
 proc post(outp: var OutputOutput; patch: OutputPatch) =
   ## A write choice of the user's goes to the window book; until it lands the window
@@ -572,14 +571,6 @@ proc consider(ui: var OutputUi; st: AppState) =
 proc canRun(ui: OutputUi): bool =
   ui.source.len > 0 and ui.dest.len > 0 and ui.refusal.len == 0 and not ui.checking and
     not ui.listing and ui.haveList and ui.tickedCount > 0 and not ui.running
-
-proc sortWords(keys: seq[SortKey]): string =
-  var parts: seq[string] = @[]
-  for k in keys:
-    var one = k.keyName
-    if k.descending: one.add " descending"
-    parts.add one
-  parts.join(", ")
 
 proc liveFiles(st: AppState; items: seq[BatchItem]): seq[OpenFile] =
   for i in 0 ..< st.sessions.len:
@@ -764,14 +755,6 @@ proc rightText(text: string) =
   if avail > w: igSetCursorPosX(igGetCursorPosX() + avail - w)
   igTextUnformatted(text.cstring, nil)
 
-proc hoverFull(text: string) =
-  if text.len == 0: return
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted(text.cstring, nil)
-    igPopTextWrapPos()
-    igEndTooltip()
-
 proc drawFileCell(rel: string; marks: var Marks) =
   let shown = shortenPath(rel, max(0'f32, igGetContentRegionAvail().x))
   igTextUnformatted(shown.cstring, nil)
@@ -780,12 +763,12 @@ proc drawFileCell(rel: string; marks: var Marks) =
 
 proc drawExportButton(ui: var OutputUi; marks: var Marks; outp: var OutputOutput) =
   igBeginDisabled(not ui.haveResult)
-  if igButton(ExportLogButton.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooExportLog.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     ui.askLog = true
     outp.askAt = (if ui.dest.len > 0: ui.dest / logName(now()) else: logName(now()))
   igEndDisabled()
   marks.mark(if ui.haveResult: "output.exportLog" else: "output.exportLog.dim")
-  tip(ExportLogTip)
+  tip(ooExportLog.outputTip)
 
 proc drawResults(ui: var OutputUi; marks: var Marks; outp: var OutputOutput) =
   if not ui.haveResult:
@@ -847,19 +830,19 @@ proc drawResults(ui: var OutputUi; marks: var Marks; outp: var OutputOutput) =
         igTextUnformatted(notesShown.cstring, nil)
         hoverFull(notes)
       igEndTable()
-  if igButton(CopyButton.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooCopy.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     igSetClipboardText(ui.copyText.cstring)
   marks.mark("output.copy")
-  tip(CopyTip)
+  tip(ooCopy.outputTip)
   igSameLine(0, -1)
   ui.drawExportButton(marks, outp)
   igSameLine(0, -1)
   igBeginDisabled(ui.dest.len == 0)
-  if igButton(OpenButton.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooOpen.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     discard SDL_OpenURL(fileUrl(ui.dest).cstring)
   igEndDisabled()
   marks.mark("output.open")
-  tip(OpenTip)
+  tip(ooOpen.outputTip)
 
 proc buttonWidth(label: string): float32 =
   textWidth(label) + igGetStyle().FramePadding.x * 2 + 8
@@ -896,28 +879,28 @@ proc pathLine(label, path, button, textMark, extra, buttonMark: string;
   marks.mark(buttonMark)
 
 proc drawLeft(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =
-  if pathLine(SourceLabel, ui.source, ChangeSource, "output.source", "",
+  if pathLine(ooSource.outputLabel, ui.source, ooChangeSource.outputLabel, "output.source", "",
       "output.changeSource", marks):
     ui.askSource = true
     outp.askAt = ui.source
   let right = lineRight()
-  if igButton(AllButton.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(true)
+  if igButton(ooAll.outputLabel.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(true)
   marks.mark("output.all")
-  sameLineIfFits(right, buttonWidth(NoneButton))
-  if igButton(NoneButton.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(false)
+  sameLineIfFits(right, buttonWidth(ooNone.outputLabel))
+  if igButton(ooNone.outputLabel.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(false)
   marks.mark("output.none")
-  sameLineIfFits(right, buttonWidth(ShownButton))
-  if igButton(ShownButton.cstring, ImVec2_c(x: 0, y: 0)): ui.retickShown(st)
+  sameLineIfFits(right, buttonWidth(ooShown.outputLabel))
+  if igButton(ooShown.outputLabel.cstring, ImVec2_c(x: 0, y: 0)): ui.retickShown(st)
   marks.mark("output.shown")
-  tip(BinShownTip)
+  tip(ooShown.outputTip)
   igSetNextItemWidth(-1)
-  if igInputTextWithHint("##filter", (IconFilter & "  " & FilterHint).cstring,
+  if igInputTextWithHint("##filter", (IconFilter & "  " & ooFilter.outputLabel).cstring,
       cast[cstring](addr ui.filterBuf[0]), csize_t(ui.filterBuf.len), 0, nil, nil):
     # the user's edit, and only that, goes to the book; the tree follows the buffer
     let typed = ui.filterOf
     if typed != ui.book.filter: post(outp, OutputPatch(filter: some(typed)))
   marks.mark("output.filter")
-  tip(FilterTip)
+  tip(ooFilter.outputTip)
   let lineH = igGetTextLineHeightWithSpacing()
   var foot = lineH
   if ui.capped: foot += lineH
@@ -941,10 +924,7 @@ proc optBox(label: cstring; on: var bool; help: string): bool =
 
 proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks;
     outp: var OutputOutput) =
-  var keys = ""
   let pk = st.findPanel(MainPanel)
-  if pk >= 0 and st.panels[pk].layers.len > 0:
-    keys = sortWords(st.panels[pk].layers[0].order)
   let flags = ImGui_TableFlags_SizingStretchSame.cint
   if not igBeginTable("##apply", 2, flags, ImVec2_c(x: 0, y: 0), 0): return
   igTableSetupColumn("##l", ImGui_TableColumnFlags_WidthStretch.cint, 1, ImGuiID(0))
@@ -953,28 +933,29 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks;
     var on = ui.book.field
     if optBox(label.cstring, on, help): post(outp, OutputPatch(field: some(on)))
   igTableNextRow(0, 0)
-  tickBox(OptReversals, reversals, "")
-  tickBox(OptKilled, dropKilled, "")
+  tickBox(ooReversals.outputLabel, reversals, "")
+  tickBox(ooDropKilled.outputLabel, dropKilled, "")
   igTableNextRow(0, 0)
-  tickBox(OptFilters, ownFilters, "")
-  discard optBox(OptProcessing.cstring, ui.processingOn, ProcessingTip)
+  tickBox(ooOwnFilters.outputLabel, ownFilters, "")
+  discard optBox(ooProcessing.outputLabel.cstring, ui.processingOn, ooProcessing.outputTip)
   marks.markRect("output.processing.tick", igGetItemRectMin(), igGetItemRectMax())
   marks.mark("output.processing " & (if ui.processingOn: "on" else: "off"))
   igTableNextRow(0, 0)
-  tickBox(OptShifts, shifts, "")
-  tickBox(OptSort, sortOn, sortTip(keys))
+  tickBox(ooShifts.outputLabel, shifts, "")
+  tickBox(ooSort.outputLabel, sortOn, sortTip(st.outputSortKeys))
+  marks.mark("output.sort")
   igTableNextRow(0, 0)
-  tickBox(KeepOwnPositions, keepOwn, KeepOwnTip)
+  tickBox(ooKeepOwn.outputLabel, keepOwn, ooKeepOwn.outputTip)
+  marks.mark("output.keepOwn")
   let sweep = chosenSweep(st)
   discard igTableNextColumn()
   igBeginDisabled(sweep.why.len > 0)
   var corr = ui.book.correlate and sweep.why.len == 0
-  if igCheckbox(OptCorrelated.cstring, addr corr):
+  if igCheckbox(ooCorrelated.outputLabel.cstring, addr corr):
     post(outp, OutputPatch(correlate: some(corr)))
   igEndDisabled()
   tip(if sweep.why.len > 0: sweep.why
-      elif sweep.pilot.isSome: CorrelatedPilotTip
-      else: CorrelatedTip)
+      else: correlatedTip(sweep))
   marks.mark(if sweep.why.len > 0: "output.correlate.disabled" else: "output.correlate")
   if corr: flagMark(marks, "output.correlate.on")
   igEndTable()
@@ -1014,13 +995,13 @@ proc drawRun(ui: var OutputUi; st: AppState; phase: string; marks: var Marks;
     outp: var OutputOutput) =
   let right = lineRight()
   if ui.running:
-    if igButton(StopButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.runJob != NoJob:
+    if igButton(ooStop.outputLabel.cstring, ImVec2_c(x: 0, y: 0)) and ui.runJob != NoJob:
       outp.commands.add Command(kind: ckCancelJob, job: ui.runJob)
       marks.mark("output.cancelAsked")
     marks.mark("output.stop")
   else:
     igBeginDisabled(not ui.canRun)
-    if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.submitRun(st)
+    if igButton(ooRun.outputLabel.cstring, ImVec2_c(x: 0, y: 0)): ui.submitRun(st)
     igEndDisabled()
     if ui.canRun: marks.mark("output.run")
     else: marks.mark("output.run.disabled")
@@ -1029,7 +1010,7 @@ proc drawRun(ui: var OutputUi; st: AppState; phase: string; marks: var Marks;
       tip(why)
       marks.mark("output.run.why " & why)
     else:
-      tip(RunTip)
+      tip(ooRun.outputTip)
   let line = ui.activityLine(phase)
   if line.len > 0:
     sameLineIfFits(right, textWidth(line) + 4)
@@ -1188,13 +1169,14 @@ proc beginParts(marks: var Marks): bool =
     ImGui_TableFlags_PadOuterX.cint
   if not igBeginTable("##parts", 5, flags, ImVec2_c(x: 0, y: 0), 0): return false
   igTableSetupColumn("##kind", ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(0))
-  igTableSetupColumn(LeastDigits.cstring, ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(0))
+  igTableSetupColumn(ooPatternWidth.outputLabel.cstring, ImGui_TableColumnFlags_WidthFixed.cint, 0,
+      ImGuiID(0))
   igTableSetupColumn("##up", ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(0))
   igTableSetupColumn("##down", ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(0))
   igTableSetupColumn("##remove", ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(0))
   igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
   if igTableSetColumnIndex(1):
-    igTableHeader(LeastDigits.cstring)
+    igTableHeader(ooPatternWidth.outputLabel.cstring)
     marks.mark("output.pattern.leastdigits")
   true
 
@@ -1233,27 +1215,27 @@ proc drawPartRow(ui: var OutputUi; i: int; marks: var Marks): int =
       csize_t(ui.widthBuf[i].len), 0, nil, nil)
     marks.mark("output.part " & $i & ".width")
     marks.mark("output.part " & $i & ".width " & bufText(ui.widthBuf[i]))
-    tip(WidthTip)
+    tip(ooPatternWidth.outputTip)
     ui.draft.parts[i].pad = padOf(ui.widthBuf[i])
   elif kind in {npText, npVendor}:
     igSetNextItemWidth(igGetFontSize() * 8)
     discard igInputText("##text", cast[cstring](addr ui.textBuf[i][0]),
       csize_t(ui.textBuf[i].len), 0, nil, nil)
     marks.mark("output.part " & $i & (if kind == npVendor: ".vendor" else: ".text"))
-    if kind == npVendor: tip(VendorPartTip)
+    if kind == npVendor: tip(ooPatternVendor.outputTip)
     ui.draft.parts[i].text = bufText(ui.textBuf[i])
   discard igTableNextColumn()
   igBeginDisabled(i == 0)
-  if partButton(UpPart.cstring): result = 1
+  if partButton(ooPatternUp.outputLabel.cstring): result = 1
   igEndDisabled()
   marks.mark("output.part " & $i & ".up")
   discard igTableNextColumn()
   igBeginDisabled(i == ui.draft.parts.high)
-  if partButton(DownPart.cstring): result = 2
+  if partButton(ooPatternDown.outputLabel.cstring): result = 2
   igEndDisabled()
   marks.mark("output.part " & $i & ".down")
   discard igTableNextColumn()
-  if partButton(RemovePart.cstring): result = 3
+  if partButton(ooPatternRemove.outputLabel.cstring): result = 3
   marks.mark("output.part " & $i & ".remove")
   igPopID()
 
@@ -1283,21 +1265,21 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
 
 proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =
   igSeparator()
-  igTextUnformatted("File name pattern", nil)
+  igTextUnformatted(PatternHeading.cstring, nil)
   marks.mark("output.editor")
-  let hintW = textWidth(PatternNameHint) + igGetStyle().FramePadding.x * 2 + 8
+  let hintW = textWidth(ooPatternName.outputLabel) + igGetStyle().FramePadding.x * 2 + 8
   igSetNextItemWidth(min(max(igGetFontSize() * 12, hintW), igGetContentRegionAvail().x))
-  discard igInputTextWithHint("##label", PatternNameHint.cstring,
+  discard igInputTextWithHint("##label", ooPatternName.outputLabel.cstring,
     cast[cstring](addr ui.labelBuf[0]), csize_t(ui.labelBuf.len), 0, nil, nil)
   ui.draft.name = bufText(ui.labelBuf)
   marks.mark("output.pattern.label")
   marks.mark("output.pattern.hint")
   if ui.draft.name.len > 0: marks.mark("output.pattern.label " & ui.draft.name)
-  igTextUnformatted(SeparatorLabel.cstring, nil)
+  igTextUnformatted(ooPatternSeparator.outputLabel.cstring, nil)
   marks.mark("output.pattern.separator")
   for sep in NameSeparator:
     igSameLine(0, -1)
-    let choice = separatorChoice($sep)
+    let choice = sep.separatorLabel
     let on = ui.draft.separator == sep
     if igRadioButton_Bool(choice.cstring, on): ui.draft.separator = sep
     let mark = "output.pattern.sep " & $sep
@@ -1335,7 +1317,7 @@ proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outp
     igTextUnformatted(shown.name.cstring, nil)
     marks.mark("output.pattern.preview " & shown.name)
   igBeginDisabled(ui.draft.parts.len >= MaxPatternParts)
-  if igButton(AddPart.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooPatternAdd.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     ui.draft.parts.add NamePart(kind: npStem)
     let i = ui.draft.parts.high
     setBuf(ui.widthBuf[i], "0")
@@ -1344,7 +1326,7 @@ proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outp
   marks.mark("output.pattern.add")
   let why = ui.editorWhy(st)
   igBeginDisabled(why.len > 0)
-  if igButton(SavePattern.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooPatternSave.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     outp.commands.add Command(kind: ckNamePattern, patternAction: npaSave,
       namePattern: ui.draft)
   igEndDisabled()
@@ -1353,7 +1335,7 @@ proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outp
     tip(why)
     marks.mark("output.pattern.save.dim " & why)
   igSameLine(0, -1)
-  if igButton(DeletePattern.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooPatternDelete.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     outp.commands.add Command(kind: ckNamePattern, patternAction: npaDelete,
       namePattern: OutputPattern(name: ui.draft.name))
   marks.mark("output.pattern.delete")
@@ -1365,8 +1347,8 @@ proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outp
 
 proc drawNames(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =
   igSeparator()
-  igTextUnformatted(FileNamesLabel.cstring, nil)
-  let chosen = if st.inProject: st.outputPatternInEffect else: ""
+  igTextUnformatted(ooNames.outputLabel.cstring, nil)
+  let chosen = st.outputPatternName
   let shown = if chosen.len == 0: AsSourceFile else: chosen
   igSetNextItemWidth(-1)
   let open = igBeginCombo("##output.names", shown.cstring, 0)
@@ -1388,7 +1370,7 @@ proc drawNames(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outpu
         namePattern: OutputPattern())
     marks.mark("output.names.item " & AsSourceFile)
     igEndCombo()
-  if igButton(EditNames.cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton(ooNamesEdit.outputLabel.cstring, ImVec2_c(x: 0, y: 0)):
     if not ui.editing: ui.loadEditor()
     ui.editing = not ui.editing
     if not ui.editing: ui.closeKind()
@@ -1405,7 +1387,7 @@ proc drawRevision(ui: var OutputUi; st: AppState; marks: var Marks;
   let kinds = ui.sourceKinds
   let choices = revisionChoices(ui.format, kinds)
   let shown = ui.revisionFor(choices)
-  igTextUnformatted(RevisionLabel.cstring, nil)
+  igTextUnformatted(ooRevision.outputLabel.cstring, nil)
   igSameLine(0, -1)
   igSetNextItemWidth(igGetFontSize() * 12)
   var picked = shown
@@ -1417,7 +1399,7 @@ proc drawRevision(ui: var OutputUi; st: AppState; marks: var Marks;
     igEndCombo()
   marks.mark("output.revision")
   marks.mark("output.revision " & shown.revisionLabel)
-  tip(if ui.format == ofSegy: RevisionSegyTip else: RevisionSegdTip)
+  tip(revisionTip(ui.format))
   if picked != shown:
     # only a pick is remembered, for the format it was made in
     var s = st.settings
@@ -1433,15 +1415,6 @@ proc drawRevision(ui: var OutputUi; st: AppState; marks: var Marks;
     igTextUnformatted(RevisionMixedNote.cstring, nil)
     igPopTextWrapPos()
     marks.mark("output.revision.mixed")
-
-func textWhy(st: AppState): string =
-  ## Why templates cannot be kept now; "" when they can.
-  if not st.inProject: TextNeedProject
-  else: ""
-
-proc chosenTextOf(st: AppState): Option[OutputText] =
-  if st.inProject: chosenText(st.outputTextsInEffect, st.outputTextInEffect)
-  else: none(OutputText)
 
 proc closeText(ui: var OutputUi) =
   ## The editor is closed: an import still running no longer has anywhere to land.
@@ -1468,11 +1441,11 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
   let why = textWhy(st)
   let chosen = chosenTextOf(st)
   let shown = if chosen.isSome: chosen.get.name else: TextDefaultName
-  igTextUnformatted(TextRowLabel.cstring, nil)
+  igTextUnformatted(ooText.outputLabel.cstring, nil)
   igSameLine(0, -1)
   igBeginDisabled(why.len > 0)
   let style = igGetStyle()
-  let room = igGetContentRegionAvail().x - textWidth(TextEditButton) -
+  let room = igGetContentRegionAvail().x - textWidth(ooTextEdit.outputLabel) -
     style.FramePadding.x * 2 - style.ItemSpacing.x
   igSetNextItemWidth(max(igGetFontSize() * 8, min(room, textWidth(TextDefaultName) +
     style.FramePadding.x * 2 + igGetFrameHeight())))
@@ -1496,16 +1469,16 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
     marks.mark("output.text.item " & TextDefaultName)
     igEndCombo()
   igEndDisabled()
-  tip(if why.len > 0: why else: TextRowTip)
+  tip(if why.len > 0: why else: ooText.outputTip)
   igSameLine(0, -1)
   igBeginDisabled(why.len > 0)
-  if igButton((TextEditButton & "##text").cstring, ImVec2_c(x: 0, y: 0)):
+  if igButton((ooTextEdit.outputLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)):
     if ui.textOpen: ui.closeText()
     elif chosen.isSome: ui.loadText(initTextEdit(chosen.get))
     else: ui.loadText(initTextEdit())
   igEndDisabled()
   marks.mark("output.text.edit")
-  tip(if why.len > 0: why else: TextEditTip)
+  tip(if why.len > 0: why else: ooTextEdit.outputTip)
   if why.len > 0: marks.mark("output.text.dim " & why)
 
 proc valuesWork(fp: ptr SeismicFile; path: string; facts: SignatureFacts; edits: FileEdits;
@@ -1721,8 +1694,8 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
 proc drawRight(ui: var OutputUi; st: AppState; t: Theme; phase: string; marks: var Marks;
     outp: var OutputOutput) =
   let extra = if ui.dest.len > 0: "output.destination " & ui.dest else: ""
-  if pathLine(DestLabel, ui.dest, ChangeDest, "output.dest", extra, "output.changeDest",
-      marks):
+  if pathLine(ooDestination.outputLabel, ui.dest, ooChangeDestination.outputLabel, "output.dest",
+      extra, "output.changeDest", marks):
     ui.askDest = true
     outp.askAt = if ui.dest.len > 0: ui.dest else: ui.source
   if ui.refusal.len > 0:
@@ -1732,14 +1705,14 @@ proc drawRight(ui: var OutputUi; st: AppState; t: Theme; phase: string; marks: v
     marks.mark("output.refusal " & ui.refusal)
   ui.drawNames(st, marks, outp)
   let right = lineRight()
-  igTextUnformatted(FormatLabel.cstring, nil)
-  sameLineIfFits(right, buttonWidth($ofSegy))
-  if igRadioButton_Bool(($ofSegy).cstring, ui.format == ofSegy):
+  igTextUnformatted(ooFormat.outputLabel.cstring, nil)
+  sameLineIfFits(right, buttonWidth(ooSegy.outputLabel))
+  if igRadioButton_Bool((ooSegy.outputLabel).cstring, ui.format == ofSegy):
     post(outp, OutputPatch(format: some(okSegy)))
   marks.mark("output.format " & $ofSegy)
   if ui.format == ofSegy: marks.mark("output.format " & $ofSegy & ".on")
-  sameLineIfFits(right, buttonWidth($ofSegd))
-  if igRadioButton_Bool(($ofSegd).cstring, ui.format == ofSegd):
+  sameLineIfFits(right, buttonWidth(ooSegd.outputLabel))
+  if igRadioButton_Bool((ooSegd.outputLabel).cstring, ui.format == ofSegd):
     post(outp, OutputPatch(format: some(okSegd)))
   marks.mark("output.format " & $ofSegd)
   if ui.format == ofSegd: marks.mark("output.format " & $ofSegd & ".on")
@@ -1749,10 +1722,10 @@ proc drawRight(ui: var OutputUi; st: AppState; t: Theme; phase: string; marks: v
     ui.bin.drawBinaryRow(st, marks, outp)
   ui.drawOptions(st, t, marks, outp)
   var mirror = ui.book.mirror
-  if igCheckbox(KeepFolders.cstring, addr mirror):
+  if igCheckbox(ooMirror.outputLabel.cstring, addr mirror):
     post(outp, OutputPatch(mirror: some(mirror)))
   marks.mark("output.mirror")
-  tip(MirrorTip)
+  tip(ooMirror.outputTip)
   ui.drawRun(st, phase, marks, outp)
   ui.drawResults(marks, outp)
 

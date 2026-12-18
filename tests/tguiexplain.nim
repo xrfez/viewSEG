@@ -23,6 +23,7 @@
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
+## Replacing the drawn Output Filter tooltip with "Wrong" fails with "Output filter tooltip cut".
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
 ## With the y bound 4 px whatever the text's lines, "Vibrator roles tooltip matches the named
 ## read did not happen": that tooltip is drawn a line at a time, each the item spacing lower.
@@ -55,7 +56,7 @@ import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
-from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing
+from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/maplayers
 import utils/[fixtures, jobseed, sigfiles, waiting]
 
@@ -330,6 +331,54 @@ proc main*() =
     # --- the Seismic plot, and the map beside it
     step("the record and the survey", noop, proc (f: FrameInfo): bool =
       f.answered and f.markOf("map.data").size.x > 0 and f.markOf("plot.explain").size.x > 0)
+    proc reportTip(window, prefix, id, mark: string; field = "explain"; leading = "") =
+      let part = prefix & "Options"
+      let request = $(%*{"parts": [part]})
+      var expected = ""
+      var cutFrames = 0
+      proc start(f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        for row in f.report(request)[part]["options"]:
+          if row["id"].getStr == prefix & "." & id:
+            expected = row{field}.getStr
+            if field == "whyNot" and expected.len == 0:
+              expected = row["explain"].getStr
+        doAssert expected.len > 0, "no " & window & " " & field & " for " & id
+        f.moveMouse(rect.centre)
+      step(window & " " & id & " tooltip matches the named read", start,
+        proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
+
+    step("the Output source folder", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[land.parentDir], showFirst: false)),
+      proc (f: FrameInfo): bool = f.core.fileList.folder == land.parentDir)
+    click("menu.File")
+    click("menu.Output...")
+    step("the Output controls are drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.ready").size.x > 0 and f.markOf("output.filter").size.x > 0)
+    for (id, mark, field) in [
+        ("selection.shown", "output.shown", "explain"),
+        ("filter", "output.filter", "explain"),
+        ("revision", "output.revision", "explain"),
+        ("text", "output.text", "whyNot"),
+        ("text.edit", "output.text.edit", "whyNot"),
+        ("binary", "output.binary", "whyNot"),
+        ("binary.edit", "output.binary.edit", "whyNot"),
+        ("processing", "output.processing.tick", "explain"),
+        ("sort", "output.sort", "explain"),
+        ("keep-own", "output.keepOwn", "explain"),
+        ("keep-folders", "output.mirror", "explain"),
+        ("results.export", "output.exportLog.dim", "explain")]:
+      reportTip("Output", "output", id, mark, field)
+    reportTip("Output", "output", "correlated", "output.correlate.disabled", "whyNot")
+    click("output.format SEG-D")
+    step("SEG-D revision control is drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.format SEG-D.on").size.x > 0)
+    reportTip("Output", "output", "revision", "output.revision")
+    step("the Output window closes", proc (f: FrameInfo) = askClose(awOutput),
+      proc (f: FrameInfo): bool =
+      f.markOf("output").size.x == 0 and f.markOf("plot.data").size.x > 0)
+
     const viewParts = """{"parts":["panels","map"]}"""
     step("the Seismic plot and map in state", noop, proc (f: FrameInfo): bool =
       let state = f.report(viewParts)
@@ -600,24 +649,6 @@ proc main*() =
     step("the reference's window closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseRefView, refWindow: f.core.refViews[0].id)),
       proc (f: FrameInfo): bool = f.core.refViews.len == 0)
-
-    proc reportTip(window, prefix, id, mark: string; field = "explain"; leading = "") =
-      let part = prefix & "Options"
-      let request = $(%*{"parts": [part]})
-      var expected = ""
-      var cutFrames = 0
-      proc start(f: FrameInfo) =
-        let rect = f.markOf(mark)
-        doAssert rect.size.x > 0, mark & " is not shown"
-        for row in f.report(request)[part]["options"]:
-          if row["id"].getStr == prefix & "." & id:
-            expected = row{field}.getStr
-            if field == "whyNot" and expected.len == 0:
-              expected = row["explain"].getStr
-        doAssert expected.len > 0, "no " & window & " " & field & " for " & id
-        f.moveMouse(rect.centre)
-      step(window & " " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
 
     # --- the Generate dialog (a sweep), and the Headers window's graph
     click("menu.Analysis")

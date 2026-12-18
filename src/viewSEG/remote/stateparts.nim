@@ -4,7 +4,8 @@
 import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, plotdocs, properties, reopendocs,
+  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputdocs, plotdocs, properties,
+  reopendocs,
   reportdocs,
   seismicdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
@@ -69,6 +70,9 @@ const
         "only when named."),
     StatePart(name: "headersOptions",
       about: "Headers controls and their values, plus saved and default column arrays, " &
+        "only when named."),
+    StatePart(name: "outputOptions",
+      about: "The Output window's controls and the write choices the application holds, " &
         "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
@@ -1350,6 +1354,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     part["tableFields"] = toJson(opts.tableFields)
     part["defaultTableFields"] = toJson(@DefaultTableFields)
     r["headersOptions"] = part
+  if parts != nil and "outputOptions" in wanted:
+    r["outputOptions"] = optionsJson(state.outputDocs)
   if parts != nil and "qualityOptions" in wanted:
     r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
@@ -1419,7 +1425,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
-  ## `qualityOptions`, `missingOptions` and `headersOptions` give the corresponding window's
+  ## `qualityOptions`, `missingOptions`, `headersOptions` and `outputOptions` give each window's
   ## controls when named, independently of the frontend. `headersOptions` includes
   ## the saved columns and trace-table fields and the default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.

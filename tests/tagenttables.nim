@@ -1,3 +1,7 @@
+## Output: on the base, tagenttables fails "the named Output read was refused".
+## Removing either part-selection check exposes Output in the wrong read. Without the project
+## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
+## offered for SEG-D. With availability forced on, the held Correlated tick assertion fails.
 ## The agent's tables of first-break picks and of geometry (`remote/tables`), without a window:
 ##
 ## On Windows the reserved name aux.sgy prevented fixture creation. Without
@@ -216,6 +220,8 @@ from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime, crGpsMicros, mapFault
 from viewSEG/core/shotlogsps import initShotSpsOptions
 from viewSEG/core/outputtext import OutputText
+from viewSEG/core/outputbinary import BinaryEntry, OutputBinary
+from viewSEG/core/outputnames import NamePart, OutputPattern, npStem, nsDot
 from viewSEG/core/project import VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
@@ -1177,6 +1183,103 @@ proc main*() =
     doAssert overview["headers"]["options"].len == 7, "the overview lost the original rows"
     doAssert "headersOptions" in toolList(), "the Headers read is missing from the tool list"
     doAssert st.stateReport(fe, headers).body["headers"]["options"] == rows
+
+  block outputOptionsNamed:
+    var st = initAppState()
+    defer: st.shutdown()
+    const named = """{"parts":["outputOptions"]}"""
+    let fe = Frontend()
+    proc readOptions(): JsonNode =
+      let answer = st.stateReport(fe, named)
+      doAssert not answer.isError, "the named Output read was refused"
+      result = answer.body["outputOptions"]["options"]
+
+    proc row(rows: JsonNode; id: string): JsonNode =
+      for item in rows:
+        if item["id"].getStr == "output." & id: return item
+      doAssert false, "missing Output row " & id
+
+    let rows = readOptions()
+    let order = rows.elems.mapIt(it["id"].getStr)
+    let controls = @["source", "source.change", "selection.all", "selection.none",
+      "selection.shown", "filter", "selection.folder", "selection.file", "destination",
+      "destination.change", "names", "names.edit", "pattern.name", "pattern.separator",
+      "pattern.separator.dot", "pattern.separator.underscore", "pattern.separator.hyphen",
+      "pattern.part", "pattern.width", "pattern.text", "pattern.vendor", "pattern.up",
+      "pattern.down", "pattern.remove", "pattern.add", "pattern.save", "pattern.delete",
+      "format", "format.segy", "format.segd", "revision", "text", "text.edit", "binary",
+      "binary.edit", "reversals", "drop-killed", "own-filters", "processing", "shifts",
+      "sort", "keep-own", "correlated", "keep-folders", "run", "stop",
+      "results.file", "results.outcome", "results.written", "results.dropped", "results.notes",
+      "results.copy", "results.export", "results.open"]
+    doAssert order == controls.mapIt("output." & it), "Output controls out of draw order"
+    for item in rows:
+      doAssert item["label"].getStr.len > 0 and item["explain"].getStr.len > 0, $item
+      doAssert item.hasKey("change") != item.hasKey("refused"), $item
+    for id in ["source", "destination", "selection.file", "selection.folder", "pattern.name",
+        "pattern.save", "processing", "run", "stop", "results.copy", "results.export"]:
+      let item = rows.row(id)
+      doAssert item["value"].getStr == "" and "user's choice" in item["refused"].getStr, $item
+    doAssert not st.stateReport(fe, "{}").body.hasKey("outputOptions"),
+      "the named Output read appeared in the overview"
+    doAssert not st.stateReport(fe, """{"parts":["program"]}""").body.hasKey("outputOptions"),
+      "the Output read appeared in an unrelated named read"
+    doAssert "outputOptions" in toolList(), "the Output read is missing from the tool list"
+    doAssert rows.row("correlated")["whyNot"] ==
+      %"Choose a reference sweep in the project to write correlated data."
+    doAssert rows.row("text")["whyNot"] ==
+      %"Open or make a writable project to keep text header templates."
+    doAssert rows.row("binary")["whyNot"] ==
+      %"Open or make a writable project to keep binary header sets."
+    doAssert rows.row("names"){"whyNot"}.getStr == "Open or make a project to keep name patterns.",
+      "the Output pattern choice lost its missing-project reason"
+
+    st.agentLevel = alKeep
+    let patch = %*{"format": "segd", "filter": "line", "reversals": false, "dropKilled": false,
+      "ownFilters": false, "shifts": false, "sortOn": false, "keepOwn": true,
+      "correlate": true, "mirror": false}
+    let change = %*{"kind": "window settings", "window": "output", "windowPatch": {"output": patch}}
+    proc send(c: JsonNode) =
+      var applied = false
+      let answer = st.runCommand(fe, $c, applied)
+      doAssert applied and not answer.isError, answer
+    send(change)
+    let changed = readOptions()
+    doAssert changed.row("format")["value"] == %"SEG-D" and
+      changed.row("format.segd")["value"] == %"on" and changed.row("format.segy")["value"] == %"off"
+    doAssert changed.row("filter")["value"] == %"line"
+    for id in ["reversals", "drop-killed", "own-filters", "shifts", "sort", "keep-folders"]:
+      doAssert changed.row(id)["value"] == %"off", id
+    doAssert changed.row("keep-own")["value"] == %"on"
+    doAssert changed.row("correlated")["value"] == %"on" and
+      not changed.row("correlated")["available"].getBool, "the held Correlated tick was lost"
+    for id in ["text", "text.edit", "binary", "binary.edit"]:
+      doAssert changed.row(id){"whyNot"}.getStr == "This control is shown for SEG-Y output.",
+        "a SEG-Y-only control was offered for SEG-D: " & id
+    doAssert "Rev 3.0" in changed.row("revision")["explain"].getStr
+
+    withFixtures fx:
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "output project")
+      doAssert st.settle(st.inProject), "no Output project"
+      send(%*{"kind": "window settings", "window": "output",
+        "windowPatch": {"output": {"format": "segy"}}})
+      send(%*{"kind": "name pattern", "patternAction": "save",
+        "namePattern": toJson(OutputPattern(name: "Source stem", separator: nsDot,
+          parts: @[NamePart(kind: npStem)]))})
+      send(%*{"kind": "name pattern", "patternAction": "choose",
+        "namePattern": {"name": "Source stem"}})
+      send(%*{"kind": "output text", "textAction": "save",
+        "textTemplate": toJson(OutputText(name: "Field", encoding: teAscii, lines: @[
+            "C01 FIELD"]))})
+      send(%*{"kind": "output text", "textAction": "choose", "textTemplate": {"name": "Field"}})
+      send(%*{"kind": "output binary", "binaryAction": "save",
+        "binarySet": toJson(OutputBinary(name: "Set",
+          entries: @[BinaryEntry(field: "jobId", value: "3")]))})
+      send(%*{"kind": "output binary", "binaryAction": "choose", "binarySet": {"name": "Set"}})
+      let selected = readOptions()
+      for (id, value) in [("names", "Source stem"), ("text", "Field"), ("binary", "Set")]:
+        let item = selected.row(id)
+        doAssert item["available"].getBool and item["value"] == %value, $item
 
   block seismicOptionsNamed:
     var st = initAppState()
