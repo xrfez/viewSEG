@@ -65,7 +65,7 @@ import processSEG/pipeline
 import processSEG/filter/[design, iir]
 import processSEG/qc/[firstbreak, shotfit]
 import processSEG/stack/stack
-from processSEG/qc/breakrule import isSupported
+import processSEG/qc/breakrule
 import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
   threads
 

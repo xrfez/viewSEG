@@ -9,7 +9,6 @@ import viewSEG/core/breakrule
 
 const
   Fixture = currentSourcePath().parentDir / "data" / "breakparity.json"
-  Seed = 7821 # Original seed of the own-model picks.
 
 type Record = object
   pickMs, confidence, modelMs: seq[float64]
@@ -44,7 +43,7 @@ func rangeCase(offsets: seq[float64]; eligible, seen, supported: seq[bool]): Jso
 proc cases(): JsonNode =
   # A float constant would lose the payload before it reached the rule.
   let missing = cast[float64](0x7ff8000000000042'u64)
-  result = %*{"seed": Seed}
+  result = %*{}
   block thresholds:
     result["picks"] = %*[
       probe(224), probe(175.5), probe(231.5), probe(232), probe(168),

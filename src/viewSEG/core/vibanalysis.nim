@@ -130,13 +130,13 @@ func weightedUnit(u: AmplitudeUnit): string =
   if u == auForce: "N" elif u == auRecorded: "kg × as recorded" else: "kg × " & $u
 
 when defined(testPlanCount):
-  var planBuilds* {.threadvar.}: int ## Hilbert plans `measureSweep` built on this thread (tests only).
+  var planBuilds* {.threadvar.}: int ## Hilbert plans built on this thread (tests only).
 
 proc measureSweep(x: openArray[float32]; track: SweepTrack; dtMs: float64;
     hp: var HilbertPlan[float32]; ws: var Workspace): SweepShape =
-  ## The shape of the sweep `track` read from `x`. `hp` and `ws` are reused between calls and
-  ## are built only when the track has a readable sweep (a start and an end): a silent
-  ## reference leaves them untouched.
+  # The shape of the sweep `track` read from `x`. `hp` and `ws` are reused between calls and
+  # are built only when the track has a readable sweep (a start and an end): a silent
+  # reference leaves them untouched.
   # Reuse the plan for a second reference of the same length. A different length needs
   # its own FFT padding so the measured frequencies keep the same bits.
   let samples = max(1, x.len)
