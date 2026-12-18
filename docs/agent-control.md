@@ -815,11 +815,12 @@ node needs one live geophone on each of its three axes. They share one value whe
 power is positive in both windows. A trace without a value has `null`. Its `why` gives
 "no SNR: " followed by the reason, such as killed, dead in the headers, no first-break model
 time, no room before (or after) the first break, constant samples before the first break,
-constant samples after the first break, samples that are not numbers, another component of its
-node not measured, its node not three components one on each axis, or an unrotated geophone
-whose station is not known. The summary's `snrMedianDb` is the median of the traces that have a value
-(`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies:
-nothing is flagged for it.
+constant samples after the first break, or samples that are not numbers. Node reasons include
+"another component of its node is not measured", "its node is not three components, one on each
+axis", "its node's components name no axis" and "an unrotated geophone whose node's station is
+not known". The summary's `snrMedianDb` is the median of the traces that have a value
+(`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies.
+Nothing is flagged for it.
 
 The summary of `geometry` has the counts by status, of positions and offsets,
 `positionsJudged` (the program's count of traces whose header position was compared),

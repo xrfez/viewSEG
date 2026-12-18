@@ -833,8 +833,8 @@ trace's two windows count. The record's figure is the median of its measured tra
 or why it has none ("SNR not measured: killed", "dead in the headers", "no first-break model
 time", "no room before the first break", "constant samples before the first break",
 "constant samples after the first break", "another component of its node is not measured", "its
-node is not three components, one on each axis", "an
-unrotated geophone whose node's station is not known", ...), and the record's median ("record
+node is not three components, one on each axis", "its node's components name no axis",
+"an unrotated geophone whose node's station is not known", ...), and the record's median ("record
 median SNR 10.4 dB, 40 of 48 measured"); the key's tooltip gives the median too. The numbers are
 fixed. No limit flags a trace yet. For each chunk of ordinary traces, the extra read spans
 both windows of every trace to be measured, with one sample of padding on either side where

@@ -13,8 +13,9 @@
 ##   motion, not rotated, one node) are one unit whose value comes from the sums of their powers
 ##   (`unitsOf`); every other trace, a hydrophone included, is a unit of its own. A node with a
 ##   component not measured (`snNodePart`) or without exactly one of each of the three axes
-##   (`incompleteOf`, `snNodeAxes`) has no value. Neither does an unrotated geophone with no
-##   known station (`withoutNode`): one component alone is never compared.
+##   (`incompleteOf`, `snNodeAxes`) has no value. Three components that name no axis have
+##   their own reason (`snNodeUnnamed`). An unrotated geophone with no known station
+##   (`withoutNode`) also has no value. One component alone is never compared.
 ## - **No value** (`SnrReason`): a trace killed or dead, one the picker left out, one with no
 ##   model time, no room for the noise window before the break or the signal window after it,
 ##   zero total power or non-finite samples in either window. A flat component can contribute
@@ -55,6 +56,7 @@ type
     snNodeAxes = "its node is not three components, one on each axis"
       ## an unrotated node's value needs exactly a vertical, an inline and a crossline
       ## (`incompleteOf`); a component dead in the headers has no axis
+    snNodeUnnamed = "its node's components name no axis" ## three components name no axis
     snNoStation = "an unrotated geophone whose node's station is not known"
       ## its components cannot be summed, and one alone is not compared
 
@@ -111,17 +113,22 @@ func unitsOf*(roles: openArray[TraceRole]): seq[seq[int]] =
       result.add @[r]
 
 func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
-    keys: openArray[TraceKeys]): seq[bool] =
+    keys: openArray[TraceKeys]): seq[SnrReason] =
+  ## Each unit's reason for missing axes, or `snMeasured` if its axes allow measurement.
   ## An unrotated node needs one live vertical, one inline and one crossline trace.
+  ## Three unnamed components give `snNodeUnnamed`. Other incomplete nodes give `snNodeAxes`.
   ## A dead SEG-Y trace loses its component code, even when the same axis is dead everywhere.
-  result = newSeq[bool](units.len)
+  result = newSeq[SnrReason](units.len)
   for i, u in units:
     if roles[u[0]].inNode:
       var axes: set[ComponentKind]
       for r in u:
         let k = keys[r]
         axes.incl kindOf(if k.sensorType != 0: k.sensorType else: componentOf(k))
-      result[i] = u.len != 3 or axes != {ckVertical, ckInline, ckCrossline}
+      if u.len == 3 and axes == {ckOther}:
+        result[i] = snNodeUnnamed
+      elif u.len != 3 or axes != {ckVertical, ckInline, ckCrossline}:
+        result[i] = snNodeAxes
 
 func snrSummary*(snrDb: openArray[float64]): SnrSummary =
   ## The median of the values in `snrDb` that are not NaN, and how many there are of how many.

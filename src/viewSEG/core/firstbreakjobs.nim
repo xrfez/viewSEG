@@ -245,7 +245,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   let units = unitsOf(roles)
   let incomplete = incompleteOf(units, roles, keys)
   for u, unit in units:
-    var whole = not incomplete[u]
+    var whole = incomplete[u] == snMeasured
     if roles[unit[0]].withoutNode and b.snrWhy[unit[0]] == snMeasured:
       (whole, b.snrWhy[unit[0]]) = (false, snNoStation)
     for r in unit:
@@ -261,7 +261,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
         if b.snrWhy[r] == snMeasured:
           let own = reasonOf(powers[r])
           b.snrWhy[r] = if own != snMeasured: own
-            elif incomplete[u]: snNodeAxes
+            elif incomplete[u] != snMeasured: incomplete[u]
             else: snNodePart
   ""
 
