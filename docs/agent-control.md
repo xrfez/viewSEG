@@ -491,8 +491,13 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   in the window. The read works with the window open, closed or never opened and gives the
   reasons held by the application when a control is unavailable.
 - The named `quality` part includes the same `options` plus its paged folder `run` result.
-  The overview includes the original Trace quality option rows. `missing` includes the Missing
-  traces options and its paged folder `run` result. See
+  The overview gives the eight report rows with the same ids as `missing`, with side,
+  statistics, filter and export marked as the user's choices (`available` false, `whyNot`
+  says so; D659). `missing` includes the Missing traces options and its paged folder `run`
+  result. Each of its `options` has an `id`, `label`, `explain`, `value` (the folder,
+  `subfolders` and `untold` the settings keep; "" for what the window itself keeps),
+  `available` with `whyNot`, and `change`, the command that sets it (for Run, its run
+  command), or `refused`, why no command is offered. See
   [Running the folder reports](#running-the-folder-reports).
 - `vibratorQc`: The Vibrator QC window's run, as `run` above is for the other two.
 - `vendorMaps`: The vendor header maps (`vendorMaps`: the project's rule, `choice` (`automatic`, `none` or a map's name); the `folders` they are loaded from in order of preference, each with its `path`, where it is `from`, whether it `exists` and how many `maps` it gave; the `maps` loaded, each with its `name`, `file`, `folder`, where it is `from` and what it `appliesTo`; the `problems` of maps that did not load or loaded with a note; the maps `shadowed` by one of the same name in an earlier folder; and `loads`, how many loads were taken in; docs/user/vendor-maps.md).

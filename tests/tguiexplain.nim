@@ -34,7 +34,8 @@
 ## Adding " extra" to the forcescale read's words (vibdocs forceScaleTip use in the read) or
 ## to the judge read's words fails with "tooltip cut: ... glyph vertices drawn of ... expected".
 ## Removing the wrap from plotoutput's tip() clips a long tooltip in the 1600 px window.
-## The failure names the window and row ID.
+## The failure names the window and row ID. Giving the Database Previous button a tooltip
+## other than its row's reason fails "Trace quality database.previous tooltip cut".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -49,7 +50,7 @@ from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
 import viewSEG/view/maplayers
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, jobseed, sigfiles, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -684,6 +685,20 @@ proc main*() =
     qualityTip("database.side", "quality.db.receivers")
     qualityTip("database.component", "quality.db.component All")
     qualityTip("database.sort", "quality.db.sort Station")
+    # the page buttons are drawn once the project's records database holds counts
+    createDir(fx.dir / "counts data")
+    step("a project holds job counts", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "counts job",
+        dataFolders: @[fx.dir / "counts data"])),
+      proc (f: FrameInfo): bool =
+        result = f.core.project.dir == fx.dir / "counts job" and
+          f.core.recordsFile.len > 0 and fileExists(f.core.recordsFile)
+        if result: seedJobCounts(f.core.recordsFile))
+    step("the Database page buttons are drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("quality.db.export").size.x > 0)
+    qualityTip("database.export", "quality.db.export")
+    qualityTip("database.previous", "quality.db.previous", "whyNot")
+    qualityTip("database.next", "quality.db.next", "whyNot")
 
     block signatureOptions:
       let dir = fx.dir / "signature"

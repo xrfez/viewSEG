@@ -1,6 +1,12 @@
 ## Labels, tooltips and current option descriptions for Trace quality and Missing traces.
 ## The Trace quality read describes the saved settings and the report work the application
 ## holds. Choices kept by the window have no reported value.
+##
+## The two windows share their controls' rows (`ReportOption`) but for the one that picks
+## the stations' side, and word them for what each does. Run is offered to an agent as a
+## command of its own (`RunCommand`), refused for the reason the window's button is greyed
+## (`runWhy`). The Missing traces rows are the same as before this module held Trace
+## quality's other controls.
 
 import std/options
 import optiondocs, qualityreport, state
@@ -25,20 +31,20 @@ type
 
   QualityOption* = enum
     ## Controls specific to Trace quality, in addition to ReportOption.
-    qoFileAdd = "file.add"
-    qoFolderAdd = "folder.add"
-    qoAddConfirm = "add.confirm"
-    qoAddCancel = "add.cancel"
-    qoFileStop = "file.stop"
-    qoFolderStop = "folder.stop"
-    qoUnread = "unread"
-    qoDatabase = "tab.database"
-    qoDbSide = "database.side"
-    qoDbComponent = "database.component"
-    qoDbSort = "database.sort"
-    qoDbExport = "database.export"
-    qoDbPrevious = "database.previous"
-    qoDbNext = "database.next"
+    qoFileAdd = "file.add"               ## Add job counts on the File tab.
+    qoFolderAdd = "folder.add"           ## Add job counts on the Folder tab.
+    qoAddConfirm = "add.confirm"         ## Yes in the Add job counts question.
+    qoAddCancel = "add.cancel"           ## Cancel in the Add job counts question.
+    qoFileStop = "file.stop"             ## Stop on the File tab while its scan runs.
+    qoFolderStop = "folder.stop"         ## Stop on the Folder tab while its scan runs.
+    qoUnread = "unread"                  ## The unread-files choice.
+    qoDatabase = "tab.database"          ## The Database tab.
+    qoDbSide = "database.side"           ## The Database side (receivers or shots).
+    qoDbComponent = "database.component" ## The Database component choice.
+    qoDbSort = "database.sort"           ## The Database order.
+    qoDbExport = "database.export"       ## Export CSV... on the Database tab.
+    qoDbPrevious = "database.previous"   ## Previous page on the Database tab.
+    qoDbNext = "database.next"           ## Next page on the Database tab.
 
 const
   SettingBacked* = {roFolder, roSubfolders, roUntold}
@@ -139,13 +145,15 @@ const
   QualityComponents* = ["All", "Hydrophone", "Vertical", "Inline", "Crossline"]
     ## Database component choices in button order.
   QualityDbSorts*: array[CountSort, string] = ["Station", "Most missing", "Most faults",
-    "Most unusable"]                                          ## Database order labels, indexed by sort.
+    "Most unusable"]
+    ## Database order labels, indexed by sort.
   QualityNoTraces* = "No traces were measured for this side." ## Why scan export is dimmed.
-  QualityFirstPage* = "The first page is shown."              ## Why Previous is dimmed.
-  QualityLastPage* = "There is no next page."                 ## Why Next is dimmed.
+  QualityFirstPage = "The first page is shown."               ## Why Previous is dimmed.
+  QualityLastPage = "There is no next page."                  ## Why Next is dimmed.
   QualityNoDatabase* = "Nothing is remembered in this run, so there are no job counts."
     ## Why the Database tab has no data source.
-  QualityNoJobCounts* = "No job counts yet."                  ## The records database has no job counts.
+  QualityNoJobCounts* = "No job counts yet."
+    ## The records database has no job counts.
   QualityNoPage = "No Database page is ready."
   UserChoice = "This is the user's choice in the window."
   UserAction = "The user does this in the window."
@@ -186,53 +194,89 @@ func qualityTip*(o: QualityOption): string =
 
 const
   QualityColLine* = "Line"
+    ## Header of a station table column.
   QualityColPoint* = "Point"
+    ## Header of a station table column.
   QualityColLacking* = "Lacks component"
+    ## Header of a station table column.
   QualityColLackFiles* = "Files lacking"
+    ## Header of a station table column.
   QualityColSeen* = "Traces"
+    ## Header of a station table column.
   QualityColKilled* = "Killed"
+    ## Header of a station table column.
   QualityColBad* = "Bad"
+    ## Header of a station table column.
   QualityColHeaderDead* = "Dead"
+    ## Header of a station table column.
   QualityColAllZero* = "All zero"
+    ## Header of a station table column.
   QualityColConstant* = "Constant"
+    ## Header of a station table column.
   QualityColClipped* = "Clipped"
+    ## Header of a station table column.
   QualityColSpiky* = "Spiky"
+    ## Header of a station table column.
   QualityColDcOffset* = "DC offset"
+    ## Header of a station table column.
   QualityColNonFinite* = "Not finite"
+    ## Header of a station table column.
   QualityColNoisyTested* = "Tested (noisy)"
+    ## Header of a station table column.
   QualityColNoisy* = "Noisy"
+    ## Header of a station table column.
   QualityColWeakTested* = "Tested (weak)"
+    ## Header of a station table column.
   QualityColWeak* = "Weak"
+    ## Header of a station table column.
   QualityLineTip* = "The line of the station: the receiver of a shot gather's traces, the source " &
     "of a receiver gather's."
+    ## Tooltip of a station table column header.
   QualityPointTip* = "The point of the station."
+    ## Tooltip of a station table column header.
   QualityLackingTip* = "The components a file has at other stations that this station has no " &
     "trace of there, while it has a trace of another component; those of any file. Empty " &
     "when it lacked none."
+    ## Tooltip of a station table column header.
   QualityLackFilesTip* = "In how many files the station lacked a component: the file has it at " &
     "other stations, this station has none of it there."
+    ## Tooltip of a station table column header.
   QualitySeenTip* = "Traces read, killed ones included, of all the components of the station."
+    ## Tooltip of a station table column header.
   QualityDeadTip* = "Traces the header marks dead. A dead trace is not also counted as all zero."
+    ## Tooltip of a station table column header.
   QualityZeroTip* = "Traces whose every finite sample is zero."
+    ## Tooltip of a station table column header.
   QualityConstantTip* = "Traces whose samples are all the same value."
+    ## Tooltip of a station table column header.
   QualityClippedTip* = "Traces with runs of samples stuck at their maximum."
+    ## Tooltip of a station table column header.
   QualitySpikyTip* = "Traces with samples far above their neighbours."
+    ## Tooltip of a station table column header.
   QualityDcTip* = "Traces whose mean is large against their spread, so they sit away from zero."
+    ## Tooltip of a station table column header.
   QualityNonFiniteTip* = "Traces with a sample that is not a finite number."
+    ## Tooltip of a station table column header.
   ScanJudgesTip = "The scan judges the samples as recorded, with your kills and noise " &
     "settings, but without the per-trace filters, reversals, shifts or template-only " &
     "restriction the map applies to the record shown."
   QualityNoisyTestedTip* = "Traces the noisy test judged: those outside the area around the " &
     "source, in a record that could be judged. Killed, dead and auxiliary traces are not."
+    ## Tooltip of a station table column header.
   QualityNoisyTip* = "Of the traces tested for noisy, those much louder than the others of their " &
     "record. Not counted as bad. Empty when no trace was tested for noisy. " & ScanJudgesTip
+    ## Tooltip of a station table column header.
   QualityWeakTestedTip* = "Traces the weak test judged: as for noisy, and those inside the area " &
     "around the source too."
+    ## Tooltip of a station table column header.
   QualityWeakTip* = "Of the traces tested for weak, those much quieter than the others of their " &
     "record. Not counted as bad. Empty when no trace was tested for weak. " & ScanJudgesTip
-  QualityKilledTip* = "Traces an edit killed. They are counted as killed, not as bad, and are not " &
-    "measured."
+    ## Tooltip of a station table column header.
+  QualityKilledTip* = "Traces an edit killed. They are counted as killed, not as bad, and " &
+    "are not measured."
+    ## Tooltip of a station table column header.
   QualityBadTip* = "Traces with a finding. A killed trace is not among them."
+    ## Tooltip of a station table column header.
 
 func headerTip*(name: string): string =
   ## The tooltip of column title `name`, or "" when the title says enough.
@@ -339,7 +383,8 @@ func reportDoc(w: ReportWindow; o: ReportOption; st: AppState): OptionDoc =
 
 func qualityAddWhy*(st: AppState; consumer: JobCountConsumer): string =
   ## The reason the selection's Add job counts button is greyed, or "" when it can ask.
-  addJobCountsWhy(st.inProject, st.jobCounts.writing, st.jobCounts.previewStatus(consumer) == psReady)
+  addJobCountsWhy(st.inProject, st.jobCounts.writing,
+    st.jobCounts.previewStatus(consumer) == psReady)
 
 func qualityPageWhy*(o: QualityOption; view: CountView): string =
   ## Why the named page button is greyed on an answered Database tab, or "".

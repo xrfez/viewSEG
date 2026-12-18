@@ -25,8 +25,7 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
   ## Disabled when no project is open, an add or a clear is
   ## running, or this tab's preview is not ready. Yes is the only press that adds.
   let consumer = if folderTab: folderConsumer else: fileConsumer
-  let ready = st.jobCounts.previewStatus(consumer) == psReady
-  let why = addJobCountsWhy(st.inProject, st.jobCounts.writing, ready)
+  let why = st.qualityAddWhy(consumer)
   let quality = consumer in {jcQuality, jcQualityFolder}
   let option = if folderTab: qoFolderAdd else: qoFileAdd
   let id = "Add the job counts?###" & prefix & ".addjob.ask"

@@ -179,7 +179,8 @@ proc main*() =
 
     proc qualityRows(f: FrameInfo): JsonNode =
       let answer = f.core.stateReport(f.frontend, """{"parts":["qualityOptions"]}""")
-      result = parseJson(parseJson(answer)["content"][0]["text"].getStr)["qualityOptions"]["options"]
+      let text = parseJson(answer)["content"][0]["text"].getStr
+      result = parseJson(text)["qualityOptions"]["options"]
 
     proc row(f: FrameInfo; id: string): JsonNode =
       for option in f.qualityRows:
