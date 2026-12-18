@@ -50,9 +50,9 @@
 ##
 ## **Answers.** Each request has an id (`send`, `ask`); its answer carries it, with
 ## the store's id, so a receiver drops one it no longer waits for. A database
-## that could not be opened is `ssUnavailable` with the reason. Its project pick
-## requests use memory until close and report `picksSessionOnly`. Other requests
-## for it are answered `akUnavailable` at once, never queued behind it. Open runs on
+## that could not be opened is `ssUnavailable` with the reason, and every request
+## for it is answered `akUnavailable` at once, never queued behind it. A pick write
+## to it is refused with the same answer as one to a read-only store. Open runs on
 ## this thread (it may wait up to 30 s on a busy file). A writable database from
 ## an older schema, the user's or a project's, is renamed aside before that open,
 ## and a new empty one starts; a newer one is left for `db.open` to refuse. One of
@@ -144,6 +144,8 @@ var pauseRelease*: Atomic[int]
 
 const
   ClosingWrite = "the database is closing, so this write is not kept"
+  NoPickWrites = "the project's records database is read-only or could not be opened, " &
+    "so first-break marks are not kept"
   UserJobWrite = "the user's own database does not hold job rows"
   UserSurveyParts = "the user's own database does not hold a survey"
   UserCountRead = "the user's own database holds no job counts: they belong to a project"
@@ -195,12 +197,12 @@ type
     state: StoreState
     why: string
     db: Database
-    picks: SessionPicks # Only when the project database could not be opened.
-    lastSeq: int64      ## the highest change number this thread knows of
-    lastVersion: int64  ## `data_version` as last read
-    closeHeld: bool     ## a close is waiting for the writes handed in before it
-    closeQ: Queued      ## the close, while `closeHeld`
-    truncateWal: bool   ## this close checkpoints TRUNCATE as the connection goes
+    noMarks: bool      ## read-only and without `pick_mark`: a pick read finds no marks
+    lastSeq: int64     ## the highest change number this thread knows of
+    lastVersion: int64 ## `data_version` as last read
+    closeHeld: bool    ## a close is waiting for the writes handed in before it
+    closeQ: Queued     ## the close, while `closeHeld`
+    truncateWal: bool  ## this close checkpoints TRUNCATE as the connection goes
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -423,21 +425,40 @@ proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
     code = 0
     s.why = e.msg
 
-proc lacking(s: var Slot): string =
+proc lacking(s: var Slot; mode: DatabaseMode): string =
   ## The first table, column, index or trigger of the current schema the opened
   ## database lacks, "" when it holds them all. A database an earlier build of
-  ## the same step made has the current version and not all of it.
+  ## the same step made has the current version and not all of it. A read-only one
+  ## without `pick_mark` is used without it (`noMarks`).
   try:
-    let gaps = s.db.schemaGaps(Migrations)
+    let all = s.db.schemaGaps(Migrations)
+    let gaps = if mode == dmReadOnly: all.withoutPickMark else: all
+    s.noMarks = gaps.len < all.len
     if gaps.len > 0: gaps[0] else: ""
   except StoreError as e:
     "its schema (" & e.msg & ")"
+
+proc addMarks(s: var Slot): bool =
+  ## Adds `pick_mark` to the writable database of `s` when a build of step 5 from
+  ## before the table made it: in place, with no version change (D677). Where the
+  ## table is there, this neither writes nor waits for the write lock. False, with
+  ## the database closed and `why` said, when the table cannot be added.
+  try:
+    s.db.exec AddPickMark
+    result = true
+  except StoreError as e:
+    s.db.close()
+    s.why = "the first-break marks table could not be added to the records database (" &
+      e.msg & "), so it is not used"
 
 proc retireIncomplete(w: var Worker; s: var Slot; mode: DatabaseMode; code: var int): bool =
   ## True when the opened database of `s` holds the whole current schema, or when
   ## it did not and was set aside (as an older one is, D305) and a new one opened
   ## in its place. A read-only one is not renamed: it is closed and not used.
-  let gap = s.lacking
+  ## A writable one gains a missing `pick_mark` first (`addMarks`).
+  if mode == dmReadWrite and not s.addMarks():
+    return false
+  let gap = s.lacking(mode)
   if gap.len == 0:
     return true
   s.db.close()
@@ -636,31 +657,33 @@ proc readFor(w: Worker; q: var Queued) =
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
 
-proc picksTurn(w: var Worker; q: var Queued) =
+proc picksTurn(w: Worker; q: var Queued) =
+  ## A pick read or write of an open project store. A store that could not be opened
+  ## and a read-only one refuse a write with one answer. A stored mark that cannot be
+  ## read is left out of the answer and logged.
   let i = w.find(q.req.store)
   let writing = q.req.kind == rqPicksWrite
-  let why = w.whyNot(q.req.store, i, writing)
   if i < 0 or w.slots[i].kind != skProject:
     w.d.reply(q, q.answerFor(akUnavailable, "pick marks need an open project"))
     return
+  let why = w.whyNot(q.req.store, i, writing)
   var ans = q.answerFor()
-  let id = q.req.pickContent
-  try:
-    if w.slots[i].state == ssUnavailable:
-      ans.picksSessionOnly = true
-      ans.why = why
+  if writing and w.slots[i].state in {ssUnavailable, ssReadOnly}:
+    ans = q.answerFor(akUnavailable, NoPickWrites)
+  elif why.len > 0:
+    ans = q.answerFor(akUnavailable, why)
+  elif not w.slots[i].noMarks:
+    let id = q.req.pickContent
+    try:
       if writing:
-        w.slots[i].picks.writePicks(id, q.req.picks)
+        w.slots[i].db.writePicks(id, q.req.picks)
       else:
-        ans.picks = w.slots[i].picks.readPicks(id)
-    elif why.len > 0:
-      ans = q.answerFor(akUnavailable, why)
-    elif writing:
-      w.slots[i].db.writePicks(id, q.req.picks)
-    else:
-      ans.picks = w.slots[i].db.readPicks(id)
-  except CatchableError as e:
-    ans = q.answerFor(akFailed, e.msg)
+        var skipped: seq[string] = @[]
+        ans.picks = w.slots[i].db.readPicks(id, skipped)
+        for mark in skipped:
+          w.say("The stored first-break mark of " & mark & " is not valid and is not shown.")
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
   w.d.reply(q, ans)
 
 proc listsReadTurn(w: Worker; q: var Queued) =

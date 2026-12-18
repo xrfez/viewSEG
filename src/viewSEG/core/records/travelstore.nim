@@ -207,7 +207,7 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
     try:
       if not c.quickCheck:
         return reading(cpDamaged, "the database fails its check")
-      let gaps = c.schemaGaps(Migrations)
+      let gaps = c.schemaGaps(Migrations).withoutPickMark
       if gaps.len > 0:
         return reading(cpOlder, "written by an older version of the program (schema " &
           $version & ", without " & gaps[0] & "); it is left as it is")

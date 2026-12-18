@@ -299,7 +299,6 @@ type
     counts*: Counts ## `rqCounts`
     compacted*: Compacted ## `rqCompact`
     picks*: seq[PickMark] ## Marks returned by `rqPicksRead`.
-    picksSessionOnly*: bool ## Either pick request used memory only. `why` says why.
     listsRead*: bool ## `rqListsRead`: the lists below were asked for
     stationMoves*: StationMoves ## `rqListsRead`
     traceRules*: TraceRules ## `rqListsRead`
@@ -681,11 +680,13 @@ func listsWriteRequest*(store: StoreId; moves: StationMoves; rules: TraceRules):
   Request(store: store, kind: rqListsWrite, stationMoves: moves, traceRules: rules)
 
 func picksReadRequest*(store: StoreId; id: ContentId): Request {.inline.} =
-  ## All marks on content `id` in this project. A failed open uses session marks.
+  ## All marks on content `id` in this project. A store that could not be opened
+  ## answers `akUnavailable`; a stored row that is not a valid mark is left out and logged.
   Request(store: store, kind: rqPicksRead, pickContent: id)
 
 func picksWriteRequest*(store: StoreId; id: ContentId;
     marks: sink seq[PickMark]): Request {.inline.} =
-  ## Keeps `marks` together in this project, in memory only if its open failed.
-  ## A closed store, the user's database and a read-only store refuse writes.
+  ## Keeps `marks` together in this project. A closed store, the user's database, a
+  ## read-only store and one that could not be opened refuse the write (`akUnavailable`;
+  ## the last two with the same words).
   Request(store: store, kind: rqPicksWrite, pickContent: id, picks: marks)

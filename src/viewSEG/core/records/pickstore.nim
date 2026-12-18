@@ -2,9 +2,10 @@
 ## A mark belongs to one content, trace and source. An automatic pick is
 ## recorded only as evidence for a mark. Times do not include edit shifts.
 
-import std/[algorithm, math, options, strutils, tables]
+import std/[math, options, strutils]
 import ../store/db
 import ./queries
+from ../stationmoves import cleanNote
 
 type
   PickSource* = enum ## Who made a mark, stored as text.
@@ -17,25 +18,31 @@ type
     pvBad = "bad"
     pvCannotJudge = "cannot judge"
 
-  PickMark* = object                        ## One source's mark on a trace of this content.
-    trace*: int64                           ## Zero-based ordinal in the file.
+  PickMark* = object
+    ## One source's mark on a trace of this content.
+    trace*: int64
+      ## Zero-based ordinal in the file.
     source*: PickSource
-    pickMs*: Option[float64]                ## Override in ms, absent for a verdict alone.
+      ## Who made the mark; one mark per trace and source.
+    pickMs*: Option[float64]
+      ## Override in ms, absent for a verdict alone.
     verdict*: PickVerdict
-    reason*: string                         ## The evidence and limits used to judge the pick.
-    snr*: Option[float64]                   ## Signal-to-noise ratio when available.
-    residualMs*: Option[float64]            ## Pick minus model, in ms.
-    polarity*: int64                        ## First motion as evidence only, -1 or 1, unknown 0.
-    algorithmMs*, modelMs*: Option[float64] ## Times judged against, in ms.
-    basis*: uint64                          ## Hash of the picker inputs at the time of judgement.
-    madeAt*: int64                          ## Unix nanoseconds.
-
-  PickKey = object
-    trace: int64
-    source: PickSource
-
-  SessionPicks* = object ## A project's marks while its database is unavailable.
-    byContent: Table[int64, Table[PickKey, PickMark]]
+      ## The judgement of the pick, `pvNone` for an override alone.
+    reason*: string
+      ## The evidence and limits used to judge the pick. Stored cut to 256 bytes, as a
+      ## station move's note is (`cleanNote`).
+    snr*: Option[float64]
+      ## Signal-to-noise ratio when available.
+    residualMs*: Option[float64]
+      ## Pick minus model, in ms.
+    polarity*: int64
+      ## First motion as evidence only, -1 or 1, unknown 0.
+    algorithmMs*, modelMs*: Option[float64]
+      ## Times judged against, in ms.
+    basis*: uint64
+      ## Hash of the picker inputs at the time of judgement.
+    madeAt*: int64
+      ## Unix nanoseconds.
 
 func finite(value: Option[float64]): bool {.inline.} =
   value.get(0.0).classify in {fcNormal, fcSubnormal, fcZero, fcNegZero}
@@ -57,8 +64,9 @@ proc number(st: Statement; i: int): Option[float64] =
 
 proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark]) =
   ## Replaces only the supplied trace/source pairs, in order, in one transaction.
-  ## Each row needs a pick or verdict. Verdicts and agent picks require a reason.
-  ## Numbers must be finite and the trace must be in range when the count is known.
+  ## Each row needs a pick or verdict. Verdicts and agent picks require a reason,
+  ## which is stored cut as a station move's note is (`cleanNote`). Numbers must be
+  ## finite and the trace must be in range when the count is known.
   ## Raises ValueError for invalid marks and StoreError for a missing content.
   db.writing(ch):
     let content = db.prepare("""UPDATE content SET changed_seq=?2 WHERE id=?1
@@ -72,7 +80,9 @@ proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark]) =
     let st = db.prepare("""INSERT OR REPLACE INTO pick_mark
       (content_id, trace, source, pick_ms, verdict, reason, snr, residual_ms, polarity,
        algorithm_ms, model_ms, basis, made_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""")
-    for m in marks:
+    for given in marks:
+      var m = given
+      m.reason = cleanNote(m.reason)
       checkMark(id, m, traces)
       st.reset()
       st.bindInt(1, int64(id))
@@ -90,8 +100,10 @@ proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark]) =
       st.bindInt(13, m.madeAt)
       discard st.step()
 
-proc readPicks*(db: Database; id: ContentId): seq[PickMark] =
-  ## Reads marks in file order, user before agent. Invalid rows raise ValueError.
+proc readPicks*(db: Database; id: ContentId; skipped: var seq[string]): seq[PickMark] =
+  ## Reads marks in file order, user before agent. A stored row that is not a valid
+  ## mark is left out and named in `skipped` by content and trace, so the content's
+  ## other marks are still read.
   let st = db.prepare("""SELECT trace, source, pick_ms, verdict, reason, snr, residual_ms,
     polarity, algorithm_ms, model_ms, basis, made_at, coalesce(c.traces, 0)
     FROM pick_mark p JOIN content c ON c.id=p.content_id
@@ -99,25 +111,13 @@ proc readPicks*(db: Database; id: ContentId): seq[PickMark] =
   st.bindInt(1, int64(id))
   result = @[]
   while st.step():
-    let m = PickMark(trace: st.columnInt(0), source: parseEnum[PickSource](st.columnText(1)),
-      pickMs: st.number(2), verdict: parseEnum[PickVerdict](st.columnText(3)),
-      reason: st.columnText(4), snr: st.number(5), residualMs: st.number(6),
-      polarity: st.columnInt(7), algorithmMs: st.number(8), modelMs: st.number(9),
-      basis: cast[uint64](st.columnInt(10)), madeAt: st.columnInt(11))
-    checkMark(id, m, st.columnInt(12))
-    result.add m
-
-proc writePicks*(picks: var SessionPicks; id: ContentId; marks: seq[PickMark]) =
-  ## Keeps a batch until close. Invalid marks raise ValueError before any change.
-  for m in marks:
-    checkMark(id, m)
-  for m in marks:
-    picks.byContent.mgetOrPut(int64(id), default(Table[PickKey, PickMark]))[
-      PickKey(trace: m.trace, source: m.source)] = m
-
-proc readPicks*(picks: SessionPicks; id: ContentId): seq[PickMark] =
-  ## The marks kept in memory for this content, in the same order as a database read.
-  result = @[]
-  for m in picks.byContent.getOrDefault(int64(id)).values:
-    result.add m
-  result.sort(proc(a, b: PickMark): int = cmp((a.trace, a.source), (b.trace, b.source)))
+    try:
+      let m = PickMark(trace: st.columnInt(0), source: parseEnum[PickSource](st.columnText(1)),
+        pickMs: st.number(2), verdict: parseEnum[PickVerdict](st.columnText(3)),
+        reason: st.columnText(4), snr: st.number(5), residualMs: st.number(6),
+        polarity: st.columnInt(7), algorithmMs: st.number(8), modelMs: st.number(9),
+        basis: cast[uint64](st.columnInt(10)), madeAt: st.columnInt(11))
+      checkMark(id, m, st.columnInt(12))
+      result.add m
+    except ValueError:
+      skipped.add "content " & $id & ", trace " & $st.columnInt(0)

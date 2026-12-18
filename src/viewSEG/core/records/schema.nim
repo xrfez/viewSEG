@@ -18,6 +18,28 @@ const
   RecordsFolder* = "records"     ## the folder that holds the database and its side files
   RecordsFile* = "records.vsdb"  ## the database's name inside `RecordsFolder`
 
+const AddPickMark* = """
+CREATE TABLE IF NOT EXISTS pick_mark(
+  content_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
+  trace INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  pick_ms REAL,
+  verdict TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  snr REAL,
+  residual_ms REAL,
+  polarity INTEGER NOT NULL,
+  algorithm_ms REAL,
+  model_ms REAL,
+  basis INTEGER NOT NULL,
+  made_at INTEGER NOT NULL,
+  PRIMARY KEY(content_id, trace, source)
+) STRICT, WITHOUT ROWID;
+"""
+  ## `pick_mark`, the last table of step 5. A writable open runs it on a database a build
+  ## of step 5 from before the table made, so it is added in place: no version change,
+  ## nothing set aside (`storethread`).
+
 const Migrations* = @[
   """
 CREATE TABLE meta(key TEXT PRIMARY KEY, int INTEGER, text TEXT) STRICT, WITHOUT ROWID;
@@ -436,23 +458,7 @@ CREATE TABLE preplot_source(
 CREATE INDEX preplot_receiver_file ON preplot_receiver(file, n);
 CREATE INDEX preplot_source_file ON preplot_source(file, n);
 
-CREATE TABLE pick_mark(
-  content_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
-  trace INTEGER NOT NULL,
-  source TEXT NOT NULL,
-  pick_ms REAL,
-  verdict TEXT NOT NULL,
-  reason TEXT NOT NULL,
-  snr REAL,
-  residual_ms REAL,
-  polarity INTEGER NOT NULL,
-  algorithm_ms REAL,
-  model_ms REAL,
-  basis INTEGER NOT NULL,
-  made_at INTEGER NOT NULL,
-  PRIMARY KEY(content_id, trace, source)
-) STRICT, WITHOUT ROWID;
-"""]
+""" & AddPickMark]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
   ## hashed), `sighting` (where and as what a content was seen, with the file's
@@ -510,7 +516,9 @@ CREATE TABLE pick_mark(
   ## `pick_mark`, one judgement or override per content, zero-based trace and
   ## source (user or agent), removed with the content. A database from before
   ## the current step or missing a required table, column, index or trigger is
-  ## set aside whole on its first writable open (`storethread`).
+  ## set aside whole on its first writable open (`storethread`), except a step-5
+  ## one without `pick_mark`: `AddPickMark` adds it there, and a read-only open
+  ## uses the database without it (`withoutPickMark`).
 
 const
   OldP1Kind = "kind IN ('p1','p1angles')"
@@ -526,3 +534,12 @@ AND NOT EXISTS (SELECT 1 FROM survey_part WHERE file=survey_file.id AND (""" &
                     ## transaction. The document keeps retired originals for Import again.
     "DELETE FROM survey_file WHERE " & OldP1Only & ";\n" &
     "DELETE FROM survey_part WHERE " & OldP1Kind & ";"
+
+func withoutPickMark*(gaps: openArray[string]): seq[string] =
+  ## `gaps` (from `schemaGaps`) less a missing `pick_mark`, which a build of step 5 from
+  ## before the table did not make and a writable open adds (`AddPickMark`). A read-only
+  ## open or a copy's check uses such a database: it holds no marks.
+  result = @[]
+  for gap in gaps:
+    if gap != "pick_mark":
+      result.add gap

@@ -1873,7 +1873,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   project. A records database written by an older version, the user's or a project's, is
   renamed aside beside itself and a new empty one starts; it is not converted in place. So
   is one whose version is current but that lacks a table, column, index or trigger of it
-  (`schemaGaps`, judged after the open). A file of ours at version 0 with no schema yet
+  (`schemaGaps`, judged after the open), except a missing `pick_mark`, which a writable
+  open adds in place (`AddPickMark`) and a read-only open or a copy's check overlooks
+  (`withoutPickMark`). A file of ours at version 0 with no schema yet
   (schema cookie 0: another open is making it, or one stopped before its first schema step
   was committed) is new, not older: `schemaVersion` says so and `open` makes its schema.
   A read-write `open` reads the version and the table count in one transaction, so two
@@ -1895,8 +1897,13 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The automatic pick and model time are evidence for that mark only. Automatic picks
   are recomputed. Times on a trace are in ms before any edit shift.
   `rqPicksWrite` replaces the supplied keys together and `rqPicksRead` reads one
-  content. If the project database could not open, these requests use memory until
-  the store closes and report `picksSessionOnly` with the reason.
+  content. A reason is stored cut to 256 bytes, as a station move's note is. A store
+  that could not be opened and a read-only one refuse a pick write with the same
+  answer; nothing is kept in memory instead. A stored row that is not a valid mark is
+  left out of a read and logged; the content's other marks are still read.
+  A step-5 database made before `pick_mark` gains the table on its first writable
+  open, in place (no version change, nothing set aside); a read-only open or a
+  folder copy's check uses it without the table, and its pick reads find no marks.
   A changed file leaves its marks with the old content. A marked content counts
   as having data for compaction. Removing it deletes its marks. Joining identical
   contents keeps both sets of marks, taking the newer judgement for the same trace

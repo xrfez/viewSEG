@@ -423,7 +423,10 @@ go with it) and a new empty database starts. The log says once that it was an ol
 version, where the old file is, and that records are read again as files are opened. A
 database whose version number is current but that lacks a table, column, index or trigger
 of that version (an earlier build of the same version made it) counts as older: it is renamed
-the same way, the log naming what it lacks, and a folder copy of one is not imported. A
+the same way, the log naming what it lacks, and a folder copy of one is not imported. The
+one exception is the first-break marks table: a database that lacks only it gains it when
+opened writable, in place, and keeps everything else; opened read-only, or as a folder copy,
+it is used without it and shows no marks. A
 database from a newer version is not renamed and not opened. A file this process already
 holds is not judged again. A header that cannot be read is not called older; the
 open says why the file could not be used. A rename that cannot be made leaves the old file
