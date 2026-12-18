@@ -1451,15 +1451,26 @@ proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] 
   if not sidePresent(dir): return
   if fs.getFileInfo(dir, followSymlink = false).kind != pcDir:
     raise newException(IOError, dir & " is not a plain directory")
-  let allowed = [name, name & "-wal", name & "-shm"]
+  let wal = name & "-wal"
+  let allowed = [name, wal, name & "-shm"]
+  var logged = false
   for _, path in fs.walkDirChecked(dir):
     let file = path.lastPathPart
     if file notin allowed:
       raise newException(IOError, "this project folder's records directory also contains " & file)
     requireClosed(path, false)
-    result.add file
-  if holdsRecords(dir / name, name & "-wal" in result):
+    logged = logged or file == wal
+  if holdsRecords(dir / name, logged):
     raise newException(IOError, "this project folder's records database holds records now")
+  # A read of the WAL can create the SHM. Removal of an absent side file is harmless.
+  result = @allowed
+
+proc checkDbDestination*(_: FileSystem; dest, workingName: string;
+    holdsRecords: RecordsCheck) {.inline.} =
+  ## Checks the destination as `moveDbFolder` does before replacing it. Raises if the
+  ## folder exists and does not contain just an empty working database and its optional
+  ## WAL and SHM, or cannot be checked. Leaves any previous take's aside alone.
+  discard checkedDbFiles(dest, workingName, holdsRecords)
 
 proc clearStaleAside(aside, name: string; holdsRecords: RecordsCheck) =
   try:

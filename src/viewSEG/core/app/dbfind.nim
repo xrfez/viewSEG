@@ -8,8 +8,9 @@
 ## database waits: none is open (`waits`). Yes renames the database's folder to this folder's
 ## key on a job (`moveProjectDb`, through `fs`), and the project's database opens then, its
 ## survey and records with it. No opens a new empty database; the one kept stays where it was
-## and is offered again at the next open while this folder's database holds no records. Of
-## several databases of the project whose folders are gone, the one opened last is offered.
+## and is offered again while only the empty working database and its WAL and SHM are
+## there. An archive or any other entry blocks the offer. Of several databases of the
+## project whose folders are gone, the one opened last is offered.
 ## Leaving the project drops the question. An agent sees it and cannot answer it: taking a
 ## database is the user's click only, as deleting one is (`core/app/projectdbs`).
 

@@ -32,18 +32,20 @@ is gone, the open asks one question, "This project's database was kept for <old 
 which is gone. Use it here?" (of several such databases, the one opened last, and the
 question says how many). Use it here renames that database's folder to the new key and the
 project's survey and records come back; New empty database starts an empty one, as before,
-leaves the kept one where it is, and the question is asked again at the next open while the
-new database holds no records. While the question waits no records database is open (the
-project is open, and nothing waits on a job). The project refuses station move and trace
+leaves the kept one where it is, and the question can be asked again at the next open.
+If the destination folder already exists, viewSEG asks only when it contains an empty
+working database and nothing else except its optional WAL and SHM files. An archive such
+as `records-old-schema-1.vsdb`, a subfolder or any other entry prevents the question.
+While the question waits, the project is open but its records database stays closed.
+No job waits for the answer. The project refuses station move and trace
 rule edits while it waits for its database. Leaving the project drops the question. Before a take,
 viewSEG checks the offered database again and confirms that its recorded folder is still
-gone. If the take is refused, Messages gives the reason and the project opens its own
-database as usual. An archived database or other extra file in the destination folder
-blocks replacing its empty working database. If an earlier move left a folder ending in
-`.before-take`, **Use it here** clears it only after verifying it contains an empty working
-database and no other files except its WAL and SHM. Otherwise the move stops and Messages
-names the folder. A database whose
-folder is still there (a copy of the project), or one whose folder does not answer, is not
+gone. It also checks the destination again. If the take is refused, Messages gives the
+reason and the project opens its own database as usual. If an earlier move left a
+folder ending in `.before-take`, **Use it here** clears it only after verifying it contains
+an empty working database and no other files except its WAL and SHM. Otherwise the move
+stops and Messages names the folder. A database whose folder is still there (a copy of
+the project), or one whose folder does not answer, is not
 offered; a project with no id asks nothing. An agent sees the question in the `project`
 part (`recordsQuestion`) and cannot answer it: taking a database is the user's click only.
 A project whose folder cannot be written is refused before it opens, so its

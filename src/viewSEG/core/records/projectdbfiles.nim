@@ -19,7 +19,7 @@
 ##   Another viewSEG on this configuration folder is refused at start (`instance.lock`). A
 ##   side file that cannot be removed is named in the outcome, and the folder stays, so the
 ##   next listing still shows what is left.
-## - `findGoneDb` finds, for a project folder that has no database here, the database of the
+## - `findGoneDb` finds, for a project folder that can take a database, the database of the
 ##   same project id whose recorded folder is gone (the folder was renamed or moved on this
 ##   computer); `moveProjectDb` takes it for the folder's key once the user said yes.
 
@@ -75,7 +75,7 @@ type
     key*, name*, folder*: string
 
   FoundDb* = object
-    ## What `findGoneDb` found for a project folder with no database of its own.
+    ## What `findGoneDb` found for a project folder that can take a database.
     offered*: ProjectDb
       ## the database offered: the last opened of `gone`; its `key` is "" when none is
     gone*: int    ## how many databases of the project's id have a folder that is gone
@@ -309,24 +309,23 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   ## The database under `config` of the project `id` that the project folder `folder` may
   ## take: one whose recorded folder (its meta's) is gone, `dpGone`. Of several, the last
   ## opened is offered and `gone` counts them. None when `id` is not a project id, when
-  ## `folder` has a database that holds records (one made empty by an earlier "no" does
-  ## not count: the question is asked again), or when no database of `id` records a folder
+  ## the destination exists and contains anything beyond an empty working database and
+  ## its WAL and SHM, or when no database of `id` records a folder
   ## that is gone: one that does not answer in `limit` is not gone, and a database that
   ## records no folder, whose folder's name is not a key, or that already has this
   ## folder's key is not offered. Reads the databases read-only. Never raises.
   result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
   let root = config / RecordsFolder / ProjectsFolder
-  let own = localDir(config, result.into) / WorkingName
-  if not fs.dirExists(root) or (fs.fileExists(own) and holdsRecords(own, fs.fileExists(own &
-      "-wal"))): return
+  if not fs.dirExists(root): return
   var keys: seq[string] = @[]
   try:
+    fs.checkDbDestination(localDir(config, result.into), WorkingName, holdsRecords)
     for kind, path in fs.walkDirChecked(root):
       let key = path.lastPathPart
       if kind == pcDir and key != result.into and isProjectKey(key) and key.startsWith(id & "-"):
         keys.add key
-  except OSError:
-    return # (nothing listed, nothing offered)
+  except OSError, IOError:
+    return # The destination refused the take or the listing failed.
   keys.sort()
   var dbs: seq[ProjectDb] = @[]
   for key in keys:

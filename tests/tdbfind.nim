@@ -36,6 +36,8 @@
 ## Refusing every existing aside blocked Yes after an interrupted take. Skipping the row
 ## check removed a survey. Without the file and folder checks, an archive or the target of
 ## a link was removed. Ignoring failed cleanup let the take proceed with the aside still there.
+## Checking only the working file at open offered a take that an archive would block.
+## Removing only files listed before the row check left the SHM created by a WAL read.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -144,16 +146,47 @@ proc main*() =
       doAssert st.projectPart["recordsQuestion"].getStr == ""
       st.shutdown()
 
-    block refusedTakeKeepsFiles:
+    block blockedDestination:
       let own = dbOf(config, renamed)
       let archive = own.parentDir / "records-old-schema-1.vsdb"
       copyFile(oldDb, archive)
       let saved = readFile(archive)
+      st = start(config)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "archive did not suppress the question"
+      doAssert st.recordsFile == own and st.projectPart["recordsQuestion"].getStr == ""
+      st.shutdown()
+      doAssert readFile(archive) == saved and fileExists(oldDb)
+      removeFile(archive)
+      let extra = own.parentDir / "other"
+      createDir(extra)
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered over a subfolder"
+      moveFile(own, fx.dir / WorkingName)
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered over a non-database entry"
+      moveFile(fx.dir / WorkingName, own)
+      removeDir(extra)
+
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      copyFile(oldDb, archive)
+      st.answer(yes = true)
+      doAssert st.said("records directory also contains " & archive.lastPathPart),
+        "the archive did not refuse the take"
+      doAssert readFile(archive) == saved and fileExists(oldDb) and not st.project.surveyHeld
+      st.shutdown()
+      removeFile(archive)
+
+    block refusedTakeKeepsFiles:
+      let own = dbOf(config, renamed)
+      let archive = own.parentDir / "records-old-schema-1.vsdb"
       let nested = oldDb.parentDir / "inside"
       createDir(nested)
       st = start(config)
       st.openProject(renamed)
       doAssert st.dbFind.asking
+      copyFile(oldDb, archive)
+      let saved = readFile(archive)
       st.answer(yes = true)
       doAssert fileExists(archive), "a refused take deleted the archived database"
       doAssert readFile(archive) == saved, "a refused take changed the archived database"
@@ -227,6 +260,7 @@ proc main*() =
         setFsHook(nil)
         refusedPath = ""
       copyFile(dbOf(config, renamed), aside / WorkingName)
+      writeFile(aside / (WorkingName & "-wal"), "")
       st = start(privateConfig)
       st.openProject(renamed)
       doAssert st.dbFind.asking and fileExists(aside / WorkingName)
