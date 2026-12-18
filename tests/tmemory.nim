@@ -44,7 +44,9 @@
 ## Without the missing remembered-entry check, importing into a project with an open file
 ## raised IndexDefect. Without the size-only note on the no-change message, a repeated NIF
 ## import omitted the comparison notice. With the no-change sentence already ending in a
-## full stop, a repeated import said "already..".
+## full stop, a repeated import said "already..". With a wrong name for the first
+## no-database import, the size-only sentence was "3 edits imported from other.nif (only
+## its size was compared).".
 
 import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
@@ -96,7 +98,7 @@ proc lastError(st: AppState): string =
     if e.severity == sevError: result = e.text
 
 proc lastEdits(st: AppState): string =
-  ## The newest info sentence about edits (a no-change import).
+  ## The no-change import's info sentence, naming the list and the open file.
   for e in st.log:
     if e.source == "edits" and e.severity == sevInfo: result = e.text
 
@@ -365,6 +367,11 @@ proc main*() =
       doAssert st.said("stored file size differs", sevWarning) == 0
       doAssert st.said("only its size was compared", sevInfo) == beforeNif + 1,
         "no records database: the import did not say only the size was compared"
+      var sizeSaid = ""
+      for e in st.log:
+        if e.severity == sevInfo and "only its size was compared" in e.text:
+          sizeSaid = e.text
+      doAssert "imported from " & nif.extractFilename in sizeSaid, sizeSaid
       st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: nif)
       let nifSaid = "Every edit in " & nif.extractFilename & " was on " &
         b.extractFilename & " already (only its size was compared)."

@@ -245,7 +245,8 @@ proc lastSaid(log: MessageLog): string =
   for i in countdown(log.len - 1, 0):
     if log[i].source == "receiver gather": return log[i].text
 
-proc lastSaid(st: AppState): string = st.log.lastSaid
+proc lastSaid(st: AppState): string {.inline.} =
+  st.log.lastSaid
 
 proc drawnKilled(st: var AppState): seq[int] =
   ## The traces the main panel draws killed (blank) in its newest tile, once it is drawn.
