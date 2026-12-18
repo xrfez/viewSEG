@@ -13,6 +13,8 @@
 ## check consumed the cursor before refusing the block. Treating an angular P1 as a grid P1
 ## lost its angular source count. Superseding an incoming draft or a file with retained points
 ## refused publication. Skipping placement for grid P1 rows lost the layer's placement report.
+## Keying a blank reshoot 0, not the S file's default index 1, held one shot of a P1 and an
+## S file as two sources.
 
 import std/[assertions, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -499,9 +501,11 @@ proc main*() =
     (source.easting, source.northing) = (500030.0, 6000000.0)
     var extra = source
     (extra.point, extra.easting) = (103.0, 500040.0)
+    var blank = source
+    (blank.point, blank.index, blank.easting) = (102.0, 1, 500025.0)
     let headers = @[SpsHeader(code: "00", description: "SPS format version num.",
       data: "SPS 2.1;")]
-    doAssert writeSps(SpsFile(headers: headers, points: @[source, extra]), sPath).len == 0
+    doAssert writeSps(SpsFile(headers: headers, points: @[source, blank, extra]), sPath).len == 0
 
     let xPath = root / "grid.x"
     let relation = SpsRelation(recordType: 'X', fieldRecord: 1, recordIncrement: 1,
@@ -546,6 +550,10 @@ proc main*() =
           doAssert layer.placed.points == layer.points[prSource].len,
             "held P1 source rows bypassed placement"
       doAssert found == 1, "expected one map source at " & $point
+      var given = 0
+      for layer in st.survey.layers:
+        if layer.origin == loSurveyFile: given += layer.counts[prSource].given
+      doAssert given == st.project.doc.store.sources, "the map and the held count disagree"
       doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source WHERE line=2001 AND point=" &
         $point & " AND idx=" & $index & " AND easting=" & $x & " AND northing=6000000") == 1,
         "held source row disagrees at " & $point
@@ -577,7 +585,7 @@ proc main*() =
         doAssert (record.reshoot, record.latitude, record.longitude) == ('A', 43.0, -110.0)
         doAssert (record.dayOfYear, record.hour, record.minute, record.second) == (17, 12, 30, 59))
       st.checkSource(101, 500010)
-      st.checkSource(102, 500020, 0)
+      st.checkSource(102, 500020, 1)
 
       (shot.point, shot.easting, shot.northing, shot.reshoot) = (101.0, 500050.0, 6000000.0, 'A')
       writeFile(p1Path, p1Head & encodeP1(shot) & "\n")
@@ -588,7 +596,7 @@ proc main*() =
       st.waitImport(before)
       doAssert st.project.doc.store.sources == 2, "Update lost the omitted P1 source"
       st.checkSource(101, 500050)
-      st.checkSource(102, 500020, 0)
+      st.checkSource(102, 500020, 1)
       writeFile(p1Path, p1Text)
 
     for p1First in [true, false]:
@@ -608,7 +616,7 @@ proc main*() =
         "mixing P1 and S lost a source"
       doAssert st.project.doc.store.sources == 3, "mixed sources were miscounted"
       st.checkSource(101, if p1First: 500030 else: 500010)
-      st.checkSource(102, 500020, 0)
+      st.checkSource(102, if p1First: 500025 else: 500020, 1)
       st.checkSource(103, 500040)
       doAssert cell(db, "SELECT count(*) FROM survey_part p JOIN survey_file f ON p.file=f.id " &
         "WHERE f.name='grid.p1'") > 0, "mixing P1 and S lost the P1 parts"
@@ -622,7 +630,7 @@ proc main*() =
       let layer = st.survey.findFile(anglesPath)
       doAssert layer >= 0 and st.survey.layers[layer].points[prSource].len == 1,
         "angles-only P1 lost its map source"
-      st.checkSource(102, 500020, 0)
+      st.checkSource(102, if p1First: 500025 else: 500020, 1)
       st.checkSource(103, 500040)
       st.importFiles(JoinFile(path: anglesPath, kind: jkP1))
       doAssert st.project.doc.store.sources == 4, "reimport counted the same P1 original twice"
@@ -644,7 +652,7 @@ proc main*() =
       doAssert st.project.doc.store.sources == 2 and st.project.doc.store.relations == 0,
         "P1 overwrite kept earlier files"
       st.checkSource(101, 500010)
-      st.checkSource(102, 500020, 0)
+      st.checkSource(102, 500020, 1)
 
     block p1AgentAndImportAgain:
       let job = root / "JobP1Again"
@@ -670,7 +678,7 @@ proc main*() =
       again.waitImport(before)
       doAssert again.project.doc.store.sources == 2, "Import again miscounted the P1 sources"
       again.checkSource(101, 500010)
-      again.checkSource(102, 500020, 0)
+      again.checkSource(102, 500020, 1)
 
   block mapOnly:
     let config = root / "config-map-import"

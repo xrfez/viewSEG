@@ -188,6 +188,9 @@ The import reports disagreements in easting, northing or elevation. Each point l
 the `survey_file` row for its original.
 
 A SEG P1 file adds its grid positions to the same source rows as an SPS S file.
+A P1 record's reshoot code is its index (`A` is 2, `B` is 3 and so on). A blank code is
+index 1, as for an SPS station that gives no index, so one shot from a P1 and an S file
+is one source row, which the later import updates.
 The first record for a repeated source in one P1 file supplies its position.
 Reshoot codes, angles, depths and shot times stay with the original P1 file.
 A P1 file with latitude and longitude alone keeps those details with the file.

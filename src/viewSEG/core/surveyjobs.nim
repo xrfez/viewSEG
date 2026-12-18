@@ -509,16 +509,19 @@ proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) 
     close(f)
   (info, text)
 
-func p1Number(lineName: string): float64 =
+func p1Number*(lineName: string): float64 =
   ## A P1 record's line field as a number; NaN for a text name.
   result = NaN
   if not lineName.isEmptyOrWhitespace:
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
-func p1Index(reshoot: char): int16 {.inline.} =
-  # As parseSEG's join: a reshoot code is the point index (blank: any).
-  if reshoot in {'A'..'Z'}: int16(ord(reshoot) - ord('A') + 2) else: 0'i16
+func p1Index*(reshoot: char; blank = 1'i16): int16 {.inline.} =
+  ## The point index of a P1 record with reshoot code `reshoot`, as parseSEG's join reads
+  ## it: `A` is 2, `B` 3 and so on. A blank code gives `blank`: by default 1, the index an
+  ## SPS file gives a station that names none, so a P1 shot and an S station are one held
+  ## source row; 0 (any index, as the join matches it) for a record drawn from its file.
+  if reshoot in {'A'..'Z'}: int16(ord(reshoot) - ord('A') + 2) else: blank
 
 proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
     lines: JoinOptions): SurveyLayer =
@@ -530,7 +533,7 @@ proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
         if r.lineName.len > 0 or not r.point.isNaN: # (else a record kept raw)
           # As parseSEG's join: a text line name mapped, or its trailing digits.
           let line = b.lineOf(r.lineName, p1Number(r.lineName))
-          b.addPoint(prSource, line, r.point, p1Index(r.reshoot), r.easting, r.northing, NaN)
+          b.addPoint(prSource, line, r.point, p1Index(r.reshoot, 0), r.easting, r.northing, NaN)
   result = b.finish()
 
 proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;

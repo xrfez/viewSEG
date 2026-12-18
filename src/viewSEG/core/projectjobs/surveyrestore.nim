@@ -4,7 +4,6 @@
 import std/[json, jsonutils, math, monotimes, options, strutils, times]
 import parseSEG
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
-from ../numbertext import toFloatGuarded
 import ../[coords, crsdef, filekinds, inbox, jobs, join, project, session, survey, surveycrs,
   surveyjobs,
   surveyread]
@@ -32,12 +31,6 @@ iterator heldParts*(access: RecordsAccess; id: int64; ctx: JobContext): SurveyPa
 
 func pointIndex(i: int): int16 {.inline.} =
   int16(clamp(i, int(low(int16)), int(high(int16))))
-
-func p1Number(lineName: string): float64 =
-  result = NaN
-  if not lineName.isEmptyOrWhiteSpace:
-    try: result = toFloatGuarded(lineName.strip)
-    except ValueError: discard
 
 iterator heldPoints(access: RecordsAccess; kind: SurveyPointKind; id: int64;
     ctx: JobContext): seq[HeldSurveyPoint] =
@@ -201,9 +194,8 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
               if r.easting.isNaN: r.easting = r.longitude
               if r.northing.isNaN: r.northing = r.latitude
             if layers:
-              let index = if r.reshoot in {'A'..'Z'}: ord(r.reshoot) - ord('A') + 2 else: 0
               builder.addPoint(prSource, builder.lineOf(r.lineName, p1Number(r.lineName)),
-                r.point, int16(index), r.easting, r.northing, NaN)
+                r.point, p1Index(r.reshoot, 0), r.easting, r.northing, NaN)
       g[].addP1(pf)
     for role in SurveyPointKind:
       for page in access.heldPoints(role, held.id, ctx):
