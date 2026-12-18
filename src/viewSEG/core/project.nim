@@ -389,16 +389,23 @@ func counted(n: int; noun: string): string =
   $n & " " & noun & (if n == 1: "" else: "s")
 
 proc missingSurveyWords*(doc: ProjectDoc): string =
-  ## Description of the missing survey, empty when no originals are listed.
+  ## One Import again notice for a missing survey or missing SEG P1 originals.
   var count = 0
-  for entry in doc.surveyOriginals: inc count
+  var missingP1 = false
+  for entry in doc.surveyOriginals:
+    inc count
+    missingP1 = missingP1 or entry.kind == jkP1
   result = ""
   if count > 0:
     let date =
       if doc.imported == Time(): ""
       else: ", imported " & doc.imported.utc.format("yyyy-MM-dd")
-    result = "The survey of this project (" & counted(count, "file") & date &
-      ") is not on this computer"
+    let files = counted(count, "file") & date
+    if missingP1:
+      result = "SEG P1 shots are missing from this database. Choose Import again to read " &
+        "the missing originals (" & files & ")."
+    elif doc.survey.len == 0:
+      result = "The survey of this project (" & files & ") is not on this computer"
 
 func heldWords*(held: StoreInfo): string =
   ## The stations and relation records `held` counts, as "R 26 stations, S 5 stations,

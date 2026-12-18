@@ -1,3 +1,5 @@
+## Without the cleanup on open, obsolete P1 parts stayed in the survey. Without
+## the notice for missing P1 originals, a held SPS file hid Import again.
 ## Without the loading check, matching did not wait for the held files.
 ## An import populates held survey rows and template counts. Reopen builds the map
 ## from the held survey and preserves edits in the database. Clear empties the survey
@@ -783,6 +785,49 @@ proc main*() =
       again.checkSource(101, 500010)
       again.checkSource(102, 500020, 1)
       again.checkGather(500010)
+
+    for withSps in [false, true]:
+      let job = root / ("OldShots" & $withSps)
+      let config = root / ("old-shots-" & $withSps)
+      var st = start(config)
+      st.openNew(job)
+      st.importFiles(p1, JoinFile(path: anglesPath, kind: jkP1))
+      if withSps: st.importFiles(spsFile)
+      st.flushFiles()
+      let path = st.recordsFile
+      discard st.shutdown()
+      block oldParts:
+        var db = open(path, RecordsAppId, Migrations)
+        try:
+          db.transaction:
+            db.exec "DELETE FROM preplot_source WHERE file IN " &
+              "(SELECT id FROM survey_file WHERE kind='p1')"
+            db.exec "UPDATE survey_part SET kind='p1' WHERE kind='p1info'"
+            db.exec "INSERT INTO survey_part(file,n,kind,records,hash,data) " &
+              "SELECT file,n+1,'p1angles',records,0,X'' FROM survey_part WHERE kind='p1'"
+        finally:
+          db.close()
+
+      var back = start(config)
+      defer: discard back.shutdown()
+      back.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert back.settle(back.inProject and back.recordsReady and back.jobs.active.len == 0)
+      doAssert cell(path, "SELECT count(*) FROM survey_part") == 0, "obsolete P1 parts"
+      doAssert back.project.doc.unheld.len == 2 and
+        back.project.doc.unheld.allIt(it.kind == jkP1), "missing P1 originals"
+      doAssert back.project.doc.store.sources == (if withSps: 3 else: 0)
+      if withSps: back.checkSource(101, 500030)
+      let notice = back.surveyNotice
+      doAssert "SEG P1" in notice and notice.count("Import again") == 1, "missing P1 notice"
+      let serial = back.joinReport.serial
+      back.apply Command(kind: ckImportAgain)
+      back.waitImport(serial)
+      doAssert back.surveyNotice.len == 0 and back.project.doc.unheld.len == 0
+      doAssert back.project.doc.store.sources == (if withSps: 4 else: 3)
+      back.checkSource(101, 500010)
+      back.checkSource(102, 500020, 1)
+      if withSps: back.checkSource(103, 500040)
+      back.checkGather(500010)
 
   block mapOnly:
     let config = root / "config-map-import"

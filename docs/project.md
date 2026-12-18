@@ -227,9 +227,13 @@ this computer”. Those entries contribute no layers or counts. The old loose su
 generated O files and binary survey stay on disk. Opening the project reads survey records from
 the database alone.
 
-If the database holds no survey and the document names originals, the Project window
-opens once with a notice showing the file count and the import date in UTC when known.
-**Import again** merges all the originals with their saved SPS reading choices, coordinate
+Older projects stored SEG P1 shots only in packed file records. On the first writable
+open, the database drops those records and keeps the rest of the survey. The project
+still lists the P1 originals. Choose **Import again** to read them into source rows.
+
+When the database holds no survey or lacks listed SEG P1 files, the Project window
+opens once with a notice showing the missing file count and the import date in UTC
+when known. **Import again** merges the missing originals with their saved SPS reading choices, coordinate
 systems, options and units, each original for the kinds of record it still gave (a combined
 file whose relations a later file replaced gives its points alone). A project without an id
 has no records database and so holds no survey: it shows no notice, and `import survey
@@ -1115,7 +1119,7 @@ each opened file queued to be matched (`followProject`).
   at change they are not. At keep, survey imports can also be stored in the project. `project folder` and `project crs` are offered at keep and change only
   the project document, and its shot table may be cleared, imported into
   or edited at keep. `update survey` merges changed originals and `import survey again`
-  merges the listed originals when this computer holds no survey. Both require keep.
+  merges missing originals when the survey or listed SEG P1 files are absent. Both require keep.
 
 ## Decisions
 

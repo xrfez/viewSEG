@@ -1242,8 +1242,8 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   ## `ckUpdateSurvey`: merge the changed originals using their latest saved reading choices.
   ## Stations they omit stay in the held survey and are counted. Ignored, with its line in the log,
   ## while a job-count commit runs, with no project, or no original changed.
-  ## `ckImportAgain` merges all listed originals when no survey is held; ignored, by its own
-  ## name, for a project without an id or a writable records database.
+  ## `ckImportAgain` merges missing originals when offered for a missing survey or SEG P1
+  ## files. It requires a project id and a writable records database.
   if state.busyJobCounts(cmd): return
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")

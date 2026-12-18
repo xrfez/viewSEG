@@ -5,6 +5,7 @@ import std/[options, strutils]
 import parseSEG
 import ../identity
 import ../store/db
+from schema import DropOldP1Parts
 
 static: doAssert cpuEndian == littleEndian, "survey blocks are written little-endian"
 
@@ -488,5 +489,7 @@ proc clearSurveyParts*(db: Database; kind: SurveyPartKind) =
   discard s.step()
 
 proc sweepSurveyParts*(db: Database) =
-  ## Removes incoming files and their headers and parts after an interrupted import.
+  ## Removes abandoned imports and retires files that held P1 shots only as parts.
+  ## Called on writable project open before the survey listing is read.
   db.exec "DELETE FROM survey_file WHERE state=0"
+  db.exec DropOldP1Parts

@@ -492,3 +492,11 @@ CREATE INDEX preplot_source_file ON preplot_source(file, n);
   ## Each row refers to the survey file that supplied it. A database from before
   ## the current step or missing a required table, column, index or trigger is
   ## set aside whole on its first writable open (`storethread`).
+
+const DropOldP1Parts* = """
+DELETE FROM survey_file
+WHERE id IN (SELECT file FROM survey_part WHERE kind IN ('p1','p1angles'));
+"""
+  ## Data cleanup within step 5 on writable project open. The old P1 file rows
+  ## own the parts by cascade. The document keeps the originals for Import again.
+  ## A new database version would set aside unrelated survey and job records too.
