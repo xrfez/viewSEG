@@ -342,18 +342,16 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   minimized.
 - `shotColumnsOptions` gives the Columns window of a shot-log import in draw order: Delimiter,
   lines to skip, header row, Clock, Time pattern, Presets, Missing values, each column's Meaning
-  and Name, Apply, Cancel and Guess again, followed by Show Columns. Request it with
+  and Name, Apply, Cancel and Guess again. Request it with
   `{"parts":["shotColumnsOptions"]}`. Values come from the staged map the application holds.
   Unapplied edits are the user's in the Columns window. They can affect the window's Apply
   button while the read still describes the staged map. Apply's `whyNot` gives the validation
-  reason for that staged map. Each setting's `change` uses `import shot log` with `logPath`,
-  `logMapped: true` and a replacement `logMap`. Supply the roles, including a GPSTB or Time
-  (UTC) column, even when changing only the delimiter. Presets fills the user's Time pattern
-  and Guess again fills the user's draft map.
+  reason for that staged map. Each setting's `change` is Apply's command: the setting is given
+  in the whole `logMap` that Apply sends. Presets fills the user's Time pattern and Guess again
+  fills the user's draft map.
   At `keep`, set `logAcceptMap: true` with the staged `logReview` and the `logMap` to apply,
-  or set `logDropMap: true` with that `logReview` to cancel. Show Columns takes `logShowMap: true`
-  and `logPath` to stage a file for review. With no import staged, the window's controls have
-  no value and say "No shot log is being imported." Show Columns can start a new import.
+  or set `logDropMap: true` with that `logReview` to cancel. With no import staged, the
+  window's controls have no value and say "No shot log is being imported."
   The same read works with the window open, closed or never opened.
 - `shotLog`: The Shot log window's saved option (`shotLog`: `followPlot`, and `options` with what it does and the command that sets it) and the shot table as the window holds it (`table`). `table.columns` lists every column but an ignored one, in catalogue order (the window may hide or move some), each with its `col` (what `edit shot log cell` takes as `logCol`) and `name`. `table.rows` is a page of the shots in time order, paged like the other tables (`rows`, `offset`, `total`, `next`; rows only when `shotLog` is named in `parts`). Each row has `row` (the number `select shot log rows` and `edit shot log cell` take), `time` (as the window's Time (UTC) column), `timeUs`, `cells` (one text per column in the order of `columns`) and `problems` (the Shot log window's status tooltip for that row: the texts it flags, joined with "; ", empty when the row has no warning). `table.revision` changes when the table does. With no shot table read, `rows` is empty and `notes` says so. Nothing is read from disk to answer.
 - `componentColours`: The component colours (`componentColours`: `hydrophone`, `vertical`, `inline` and `crossline`, each `#rrggbb`, and `options` with what each does and the command that sets it).
@@ -1256,7 +1254,10 @@ Turn agent control on for agents you would let do what you can do in the windows
   answered, the same counts (`wait` does not wait for the answer).
   With `logShowMap` omitted, `import shot log` proceeds using the map given, the last map
   when it fits, or a guess in that order. A map without GPSTB or Time (UTC) is refused.
-  `shotColumnsOptions` describes how to show Columns and apply or cancel a staged map.
+  With `logShowMap: true` the file is staged for review in the Columns window instead; with
+  no `logMap` given, a remembered map that matches the file and already has GPSTB or Time
+  (UTC) skips that review, as for the menu. `shotColumnsOptions` describes a staged map and
+  how to apply or cancel it.
   An `edit shot log cell` of a GPSTB or Time (UTC) column is ignored, as in the grid: the
   time is the shot's key, corrected in the log file and imported again.
    The shot log lives in the project's database only. Clear shot log empties the

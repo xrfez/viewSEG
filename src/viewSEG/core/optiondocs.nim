@@ -487,19 +487,24 @@ const
     "dateTimePattern to supply a pattern with the command."
   ColumnsGuessRefused = "Guess again fills the user's unapplied map in the Columns window."
 
-func columnsChange(field: string): string =
-  ColumnsCommand & "logPath, logMapped (true) and logMap (" & field & "). " &
-    "logMap replaces the map. Supply its roles, including GPSTB or Time (UTC). " &
-    "Requires keep. The value shown is from the staged map." & ColumnsDraft
+func applyChange(review, map: string): string =
+  ## Apply's command, accepting the staged import with `map`.
+  ColumnsCommand & "logAcceptMap (true), " & review & " and logMap (" & map &
+    "). Requires keep."
+
+func valueChange(review, field: string): string =
+  ## A value row's command: the control's field is given in the whole map Apply sends.
+  applyChange(review, "the whole map to apply, with its " & field) &
+    " The value shown is from the staged map." & ColumnsDraft
 
 func columnsWords*(option: ColumnsOption): OptionDoc {.inline.} =
   ## The label and explanation the Columns window uses for this control.
   ColumnsTable[option]
 
 func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
-  ## Describes the staged map and its Apply validation, then the command to show Columns.
-  ## Unapplied edits belong to the user in the window. A missing offer leaves the controls
-  ## without values. Show Columns takes a file path and can start a new import.
+  ## Describes the staged map and its Apply validation. A value row's change is Apply's
+  ## command with the map that holds the value. Unapplied edits belong to the user in the
+  ## window. A missing offer leaves the controls without values.
   let map = offer.map
   var roles, names: seq[string]
   var review = "logReview (matching the staged import)"
@@ -518,41 +523,37 @@ func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
     case option
     of coDelimiter:
       if offer.open: row.value = $map.delimiter
-      row.change = columnsChange("delimiter")
+      row.change = valueChange(review, "delimiter")
     of coSkip:
       if offer.open: row.value = $map.skipLines
-      row.change = columnsChange("skipLines")
+      row.change = valueChange(review, "skipLines")
     of coHeader:
       if offer.open: row.value = if map.hasHeader: "on" else: "off"
-      row.change = columnsChange("hasHeader")
+      row.change = valueChange(review, "hasHeader")
     of coClock:
       if offer.open: row.value = $map.clock
-      row.change = columnsChange("clock")
+      row.change = valueChange(review, "clock")
     of coPattern:
       if offer.open: row.value = map.dateTimePattern
-      row.change = columnsChange("dateTimePattern")
+      row.change = valueChange(review, "dateTimePattern")
     of coSentinels:
       if offer.open: row.value = map.sentinels.join(", ")
-      row.change = columnsChange("sentinels")
+      row.change = valueChange(review, "sentinels")
     of coRole:
       row.value = roles.join("; ")
-      row.change = columnsChange("roles")
+      row.change = valueChange(review, "roles")
     of coName:
       row.value = names.join("; ")
-      row.change = columnsChange("names")
+      row.change = valueChange(review, "names")
     of coPresets: row.refused = ColumnsPresetsRefused
     of coApply:
-      row.change = ColumnsCommand & "logAcceptMap (true), " & review &
-        " and logMap (the map to apply). Requires keep. Availability is for the staged map." &
-        ColumnsDraft
+      row.change = applyChange(review, "the map to apply") &
+        " Availability is for the staged map." & ColumnsDraft
     of coCancel:
       row.change = ColumnsCommand & "logDropMap (true) and " & review & ". Requires keep."
     of coGuess: row.refused = ColumnsGuessRefused
     row.available = row.whyNot.len == 0
     result.add row
-  result.add OptionDoc(id: "shot-columns.show", label: "Show Columns",
-    explain: "Stage a shot-log file and show its Columns window for review.", available: true,
-    change: ColumnsCommand & "logPath and logShowMap (true). Requires keep.")
 
 func shotColumnsDocs*(st: AppState): seq[OptionDoc] {.inline.} =
   ## `columnsDocs` of the import the application holds staged.

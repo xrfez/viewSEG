@@ -6,6 +6,7 @@
 ##
 ## Seen to fail: with the Presets row left with neither a command nor a refusal, "Columns
 ## command for coPresets".
+## Seen to fail: with the Show Columns row kept, "a row that is no control of Columns".
 ## Seen to fail: with `filterDocs` reading the filter's value from `hits`
 ## rather than the settings, "a filter is on when the settings say so" failed;
 ## with the highlight left out of `layerDocs`, "the highlight has a doc" failed.
@@ -90,7 +91,7 @@ proc main*() =
     var st = initAppState()
     defer: st.shutdown()
     let docs = st.shotColumnsDocs
-    doAssert docs.len == ord(high(ColumnsOption)) + 2
+    doAssert docs.len == ord(high(ColumnsOption)) + 1, "a row that is no control of Columns"
     for option in ColumnsOption:
       let drawn = columnsWords(option)
       let row = docs[ord(option)]
