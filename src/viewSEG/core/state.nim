@@ -6939,15 +6939,14 @@ proc outputBinary(state: var AppState; cmd: Command) =
 proc displayPreset(state: var AppState; cmd: Command) =
   # Apply only changes the panel. List edits are checked against the presets in effect.
   let k = state.findPanel(cmd.panel)
-  var why = ""
   if cmd.presetAction in {paApply, paSave} and k < 0:
     state.ignore(cmd, $cmd.panel & " does not exist")
   elif cmd.presetAction in {paApply, paSave} and state.panels[k].layers.len == 0:
     state.ignore(cmd, $cmd.panel & " shows nothing")
   else:
-    let presets {.cursor.} = state.livePresets
     case cmd.presetAction
     of paApply:
+      let presets {.cursor.} = state.livePresets
       let i = presets.find(cmd.presetName)
       if i < 0: state.ignore(cmd, "no display preset is named \"" & cleanName(cmd.presetName) & "\"")
       else:
@@ -6956,10 +6955,13 @@ proc displayPreset(state: var AppState; cmd: Command) =
     of paSave, paRename, paDelete:
       let display = if cmd.presetAction == paSave: state.panels[k].layers[0].display
                     else: DisplaySettings()
-      if state.project.choices.editPreset(state.project.doc.displayPresets, presets,
-          cmd, display, keeps(cmd.origin), why):
-        state.projectChanged()
-      if why.len > 0: state.log.add(sevWarning, "commands", "Display preset: " & why)
+      var why = ""
+      case state.project.choices.editPreset(state.project.doc.displayPresets, cmd, display,
+          keeps(cmd.origin), why)
+      of peRefused: state.ignore(cmd, why)
+      of peStored: state.projectChanged()
+      of peInEffect:
+        if why.len > 0: state.log.add(sevWarning, "commands", "Display preset: " & why)
 
 proc holdCursor(state: var AppState; cmd: Command) =
   ## `ckSpectrumCursor`: a spectrum window's cursor held at a bin's

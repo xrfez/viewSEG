@@ -26,7 +26,9 @@
 ## lists without accounting for NaN marked an identical Save as a change.
 ## Dropping the temporary list hid a preset as soon as it was made.
 ## Saving the default display lost density. Skipping the warnings left one of
-## three and hid the reason a temporary rename could not be kept.
+## three and hid the reason a temporary rename could not be kept. Logging a refused
+## edit as a plain warning, not through `ignore`, said a refused rename unlike other
+## refused commands.
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
@@ -206,6 +208,8 @@ proc main*() =
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paRename,
         presetName: "Viridis", presetNewName: "temporary")
       doAssert st.project.revision == revision, "rejected rename changed the document"
+      doAssert st.log[st.log.len - 1].text.startsWith("Ignored \"display preset\": a display"),
+        "a refused rename was not said as ignored: " & st.log[st.log.len - 1].text
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paApply,
         presetName: "nothing")
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
