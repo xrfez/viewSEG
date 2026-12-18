@@ -37,11 +37,14 @@
 ## allowed for in `utils/plotref` left out, "second run: 67 of 35258 pixels
 ## off the reference" (the column on the edge).
 ##
+## Without the shared preset read, this test fails to build with "undeclared field: 'livePresets'".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os]
+import std/[json, math, monotimes, options, os, sequtils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
+from viewSEG/remote/tools import stateReport
 import utils/[fixtures, plotref, waiting]
 
 type
@@ -205,11 +208,19 @@ proc main*() =
           "red-black: no red or no black")
     typeInto("plot.preset name", "Section")
     step("saved", noop, proc (f: FrameInfo): bool =
-      result = f.core.settings.displayPresets.len == 1
+      result = f.core.livePresets.len == 1
       if result:
-        doAssert f.core.settings.displayPresets[0].name == "Section"
+        doAssert f.core.livePresets[0].name == "Section"
         # kept in the project open (the default one): presets are a project's own
-        doAssert f.core.project.doc.displayPresets.len == 1)
+        doAssert f.core.project.doc.displayPresets.len == 1
+        let answer = f.core.stateReport(f.frontend, """{"parts":["displayPresets","panels"]}""")
+        let report = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+        let presets = report["displayPresets"]
+        doAssert presets.len == 1 and presets[0]["name"].getStr == "Section",
+          "the displayPresets part lost Section"
+        let main = report["panels"].getElems.filterIt(it["id"].getInt == int(MainPanel))
+        doAssert main.len == 1 and main[0]["displayPreset"].getStr == "Section",
+          "the panel lost its preset name")
     key(skEscape)
     proc another(f: FrameInfo) =
       var d = f.display
@@ -269,7 +280,7 @@ proc main*() =
       steady = if f.complete and f.core.selection.hover < 0: steady + 1 else: 0
       result = steady > 5
       if result:
-        doAssert f.core.settings.displayPresets.len == 1, "second run: no preset"
+        doAssert f.core.livePresets.len == 1, "second run: no preset"
         let d = f.display
         doAssert d.colourMap == cmRedBlack and d.clipPercentile == 95 and d.mode == dmDensity
         f.offReference("second run"))

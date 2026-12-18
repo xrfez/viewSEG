@@ -287,8 +287,9 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
       if state.breaksIndex(k) >= 0:
         result["firstBreaks"] = breaksJson(state.shownBreaks(k), state.breakOffsetUnit(k),
           state.breakUnitFromSurvey(k))
-    let shown = state.settings.displayPresets.shownPreset(layer.display)
-    result["displayPreset"] = %(if shown >= 0: state.settings.displayPresets[shown].name else: "")
+    let presets {.cursor.} = state.livePresets
+    let shown = presets.shownPreset(layer.display)
+    result["displayPreset"] = %(if shown >= 0: presets[shown].name else: "")
     result["filter"] = toJson(layer.filter)
     if layer.filter.templateOnly: result["templateWait"] = %p.templateWait
     result["order"] = toJson(layer.order)
@@ -1282,7 +1283,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "properties" in wanted: r["properties"] = state.propertiesJson()
   if "displayPresets" in wanted:
     var list = newJArray()
-    for p in state.settings.displayPresets:
+    for p in state.livePresets:
       list.add %*{"name": p.name, "display": toJson(p.display)}
     r["displayPresets"] = list
   if "spectra" in wanted:

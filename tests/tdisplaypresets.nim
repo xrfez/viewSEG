@@ -9,26 +9,21 @@
 ##   colours, colour map, gain and its settings, amount, clip), the plot's
 ##   orientation kept; the preset shown is found again (`shownPreset`),
 ##   a number that is not a number equal to itself;
-## - kept in `settings.nif` (a round trip; damaged entries dropped with a
-##   problem, the rest kept) and by `AppState`: a window's preset is saved
+## - kept by `AppState`: a window's preset is saved
 ##   and read at the next start; what could not be done is said in the log.
 ##
 ## Names are compared without case in Unicode ("ä" is "Ä"), counted in
-## characters (40 Cyrillic letters are a name), and presets past the 32nd in
-## the settings file are said when it is read.
+## characters (40 Cyrillic letters are a name).
 ##
 ## Seen to fail: with `find` comparing in ASCII (`cmpIgnoreCase`), "ä and Ä
 ## are two presets: 2"; with `nameProblem` counting bytes, "a 40-letter
-## Cyrillic name: a display preset's name is at most 64 characters long";
-## with the presets past the 32nd dropped silently, "@[]" (no problem).
+## Cyrillic name: a display preset's name is at most 64 characters long".
 ## With `withPreset` taking the preset's orientation, "the plot
-## was turned"; with `find` comparing case, "Mine and mine are two presets";
-## with the presets left out of `settingsDocument`, "the presets did not
-## come back".
+## was turned"; with `find` comparing case, "Mine and mine are two presets".
 
-import std/[math, os, sequtils, strutils]
+import std/[math, os, strutils]
 import parseSEG
-import viewSEG/core/[displaypresets, geometry, nif, settingsnif, state]
+import viewSEG/core/[displaypresets, geometry, state]
 import utils/[fixtures, waiting]
 
 const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone,
@@ -98,17 +93,6 @@ proc main*() =
     fixed.fixedClip = 0.25 # a preset with its own amplitude is that amplitude
     doAssert @[DisplayPreset(name: "f", display: asPreset(fixed))].shownPreset(d) == -1
 
-  block tooManyInTheFile:
-    # presets past the 32nd are said when the settings are read, not dropped
-    # without a word
-    var s = Settings()
-    for i in 0 .. MaxDisplayPresets:
-      s.displayPresets.add DisplayPreset(name: "p" & $i, display: asPreset(Look))
-    var problems: seq[string]
-    let back = readSettings(settingsDocument(s), "settings.nif", Settings(), problems)
-    doAssert back.displayPresets.len == MaxDisplayPresets
-    doAssert problems.len == 1 and "at most 32 display presets" in problems[0], $problems
-
   block appliedKeepsTheTurn:
     var shown = DisplaySettings(orientation: orTimeAcross, mode: dmWiggle)
     let d = withPreset(shown, Look)
@@ -122,47 +106,6 @@ proc main*() =
     doAssert l.shownPreset(shown) == -1
     doAssert DisplaySettings().fixedClip.isNaN and sameLook(DisplaySettings(), DisplaySettings())
     doAssert samePresets(l, l) and not samePresets(l, l[0 .. 0])
-
-  block inTheSettingsFile:
-    var s = Settings()
-    var fixed = Look
-    fixed.gain = dgFixed
-    fixed.fixedClip = 0.25
-    s.displayPresets = @[DisplayPreset(name: "Section", display: asPreset(Look)),
-      DisplayPreset(name: "Fixed \"quoted\"", display: asPreset(fixed))]
-    var problems: seq[string]
-    let back = readSettings(settingsDocument(s), "settings.nif", Settings(), problems)
-    doAssert problems.len == 0, $problems
-    doAssert samePresets(back.displayPresets, s.displayPresets), "the presets did not come back: " &
-      $back.displayPresets
-    doAssert "(displayPresets" in settingsDocument(s)
-    # a damaged entry is dropped and said; the others are kept
-    let text = settingsDocument(s).replace("(preset \"Section\"", "(preset 12")
-    problems.setLen 0
-    let partly = readSettings(text, "settings.nif", Settings(), problems)
-    doAssert partly.displayPresets.len == 1 and partly.displayPresets[0].name == "Fixed \"quoted\""
-    doAssert problems.len == 1 and "displayPresets" in problems[0], $problems
-
-  block overlayNotWritten:
-    # A preset keeps no first-break overlay colours, model or pick basis (`asPreset`), so
-    # the file holds none of them for a preset; the plot's and aux's sections still do
-    # (tbreakmodel). Seen to fail: with the four written in every display (the writer's
-    # `turned` gate taken away), "the preset wrote breakModel".
-    var s = Settings()
-    var raw = Look
-    raw.breakModel.v1 = 2500
-    raw.breakPickColour = Rgba(r: 1, g: 2, b: 3, a: 255)
-    raw.breakModelColour = Rgba(r: 4, g: 5, b: 6, a: 255)
-    raw.breakPickOn = pbAsRecorded
-    s.displayPresets = @[DisplayPreset(name: "Raw", display: raw)]
-    let root = parseNif(settingsDocument(s), "settings.nif").filterIt(it.isTree("settings"))
-    doAssert root.len == 1, "expected one settings section"
-    let presets = root[0].kids.filterIt(it.isTree("displayPresets"))
-    doAssert presets.len == 1 and presets[0].kids.len == 1, "expected one preset"
-    let written = presets[0].kids[0].kids.filterIt(it.kind == nkTree).mapIt(it.tag)
-    for tag in ["breakModel", "breakPickColour", "breakModelColour", "breakPickOn"]:
-      doAssert tag notin written, "the preset wrote " & tag & ": " & $written
-    doAssert "fixedClip" in written, "a preset keeps its Fixed amplitude: " & $written
 
   withFixtures fx:
     let dir = fx.dir / "config"

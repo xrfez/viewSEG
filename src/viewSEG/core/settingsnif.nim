@@ -385,10 +385,10 @@ proc writeJoinOptions*(w: var NifWriter; j: JoinOptions) =
   w.close()
 
 proc writeDisplayPresets*(w: var NifWriter; presets: openArray[DisplayPreset]) =
-  ## Named displays in a `(displayPresets ...)` tree, as the settings file
-  ## holds them (a project keeps its own the same way). A preset writes no
-  ## orientation, first-break model, colours or pick basis (`asPreset` keeps
-  ## none of them), even though a plot's display writes them always.
+  ## Writes the shared `(displayPresets ...)` tree for settings and projects.
+  ## A preset writes no orientation, first-break model, overlay colours or
+  ## pick basis. For a display stored with `asPreset`, the first-break
+  ## visibility flags and marker size are written at their defaults.
   w.open("displayPresets")
   for p in presets:
     w.open("preset")

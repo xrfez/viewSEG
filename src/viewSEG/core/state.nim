@@ -194,9 +194,9 @@ from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilte
   surveyXSource, templateAvailable, underlayPaths, vendorFolders, vendorGen, wanted, wantedSpreads
 from reads/project import catalogHold, checkedOpen, surveyNotice,
   defaultProjectDir, headerNamesOf, headerTooLong, lastFolderAfterRemove, lastFolderStart,
-  lastFolderText, leaveRefusal, liveBinaries, livePatterns, liveTexts, memoryList, namePatternCap,
-  noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
-  ownPositionReads, ownPositionState, preparedCurrent, readRow,
+  lastFolderText, leaveRefusal, liveBinaries, livePatterns, livePresets, liveTexts, memoryList,
+  namePatternCap, noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap,
+  ownPositionOf, ownPositionReads, ownPositionState, preparedCurrent, readRow,
   relaunchBy, relaunchPreparation, relaunchProject, relaunchWanted,
   settingsGridFolder, spared, vendorChoice, vendorLoad, writingWork
 # Again, after the reads modules: `export panels` would otherwise name
@@ -302,9 +302,9 @@ export readSurvey.stationMoves, readSurvey.crsLocked
 export readPanels.shownBreaks
 export readPanels.shownBreaksKept
 export SlowPer64, SlowChunkTraces
-export checkedOpen, defaultProjectDir, leaveRefusal, memoryList, namePatternCap, noNamePattern,
-  noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf, ownPositionReads,
-  ownPositionState, relaunchBy, relaunchPreparation, surveyNotice,
+export checkedOpen, defaultProjectDir, leaveRefusal, livePresets, memoryList, namePatternCap,
+  noNamePattern, noOutputBinary, noOutputText, outputBinaryCap, outputTextCap, ownPositionOf,
+  ownPositionReads, ownPositionState, relaunchBy, relaunchPreparation, surveyNotice,
   relaunchProject, relaunchWanted, settingsGridFolder, vendorChoice, vendorLoad, writingWork
 export checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
   gatherEditsWait, pendingShotEdit, shotTableState

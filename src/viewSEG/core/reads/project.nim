@@ -35,6 +35,7 @@ import ../filelist
 import ../session
 import ../pathlist
 import ../app/relaunch
+from ../displaypresets import DisplayPreset
 privateAccess(AppState)
 privateAccess(VendorState)
 privateAccess(Remembered)
@@ -261,6 +262,11 @@ proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputText]): CatalogHold[Outp
 proc catalogHold*(doc: ProjectDoc; kind: typedesc[OutputBinary]): CatalogHold[OutputBinary] =
   ## The binary catalog `doc` holds.
   binaryHoldOf(doc)
+
+
+func livePresets*(state: AppState): lent seq[DisplayPreset] {.inline.} =
+  ## Borrows the display presets in effect, in list order.
+  result = state.settings.displayPresets
 
 
 proc livePatterns*(state: AppState): CatalogHold[OutputPattern] =

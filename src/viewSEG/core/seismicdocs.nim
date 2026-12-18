@@ -1368,8 +1368,9 @@ proc addGear(rows: var seq[OptionDoc]; state: AppState; p: Panel; inputs: Seismi
     rows.add(soCursorLine, onOff(s.cursorLine), explain = cursorLineTip(s.cursorLine, d.turn))
     rows.add(soAcross, onOff(across), explain = timeAcrossTip(across))
     if caps.displayPresets:
-      let active = shownPreset(s.displayPresets, d)
-      for i, preset in s.displayPresets:
+      let presets {.cursor.} = state.livePresets
+      let active = presets.shownPreset(d)
+      for i, preset in presets:
         rows.add(soPreset, onOff(i == active), label = preset.name,
           explain = displayPresetTip(preset.name), suffix = $i)
         let draft = if inputs.presetMenu == preset.name: inputs.presetMenuName else: preset.name
@@ -1382,7 +1383,7 @@ proc addGear(rows: var seq[OptionDoc]; state: AppState; p: Panel; inputs: Seismi
         rows.add(soPresetMenuDelete, preset.name, label = presetMenuDeleteLabel(preset.name),
           suffix = $i)
       let picked = inputs.presetPicked
-      let known = s.displayPresets.find(picked) >= 0
+      let known = presets.find(picked) >= 0
       rows.add(soPresetName, inputs.presetName)
       rows.add(soPresetSave, whyNot = if inputs.presetName.len == 0: "Type a preset name" else: "")
       let renameTip = presetRenameTip(picked, known)

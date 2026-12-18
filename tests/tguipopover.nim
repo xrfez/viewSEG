@@ -49,7 +49,7 @@ proc complete(f: FrameInfo): bool =
     f.panel.pending.gen == f.panel.requestGen
 
 proc presetNames(f: FrameInfo): seq[string] =
-  for p in f.core.settings.displayPresets: result.add p.name
+  for p in f.core.livePresets: result.add p.name
 
 proc main*() =
 

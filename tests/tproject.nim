@@ -65,15 +65,22 @@
 ## the viewSEG default text header and a slice by shot log writes its own.
 ## Without folder protection an export could replace a legacy survey copy.
 ## With the id left out of the writer, the document held no `(id`.
+## With the preset writer omitting breakShowPicks, "expected the preset to write breakShowPicks
+## as true".
 
-import std/[assertions, options, strutils, times]
+import std/[assertions, options, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[join, nif, outputnames, outputtext, processing, project, projectjobs,
+import viewSEG/core/[displaypresets, geometry, join, nif, outputnames, outputtext, panels,
+  processing,
+  project, projectjobs,
   projectnif, shotlog]
 
 func h(path: string): string =
   ## A POSIX-style absolute path as the host writes it: on Windows on drive C.
   when defined(windows): "C:" & path.replace('/', '\\') else: path
+
+const Look = DisplaySettings(mode: dmDensity, colourMap: cmViridis, gain: dgNone,
+  gainDb: 6, clipPercentile: 97.5, colours: pcTheme, overlap: 2, fills: {wfNegative})
 
 proc main*() =
 
@@ -117,6 +124,57 @@ proc main*() =
     problems.setLen 0
     discard readProject(text.replace("(size 4812733)", "(size big)"), "project.nif", problems)
     doAssert problems.len == 1 and "line" in problems[0], $problems
+
+  block tooManyInTheFile:
+    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    for i in 0 .. MaxDisplayPresets:
+      doc.displayPresets.add DisplayPreset(name: "p" & $i, display: asPreset(Look))
+    var problems: seq[string] = @[]
+    let back = readProject(projectDocument(doc), "project.nif", problems)
+    doAssert back.hasPresets and back.displayPresets.len == MaxDisplayPresets
+    doAssert problems.len == 1 and "at most 32 display presets" in problems[0], $problems
+
+  block presetsInTheDocument:
+    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    var fixed = Look
+    fixed.gain = dgFixed
+    fixed.fixedClip = 0.25
+    doc.displayPresets = @[DisplayPreset(name: "Section", display: asPreset(Look)),
+      DisplayPreset(name: "Fixed \"quoted\"", display: asPreset(fixed))]
+    var problems: seq[string] = @[]
+    let text = projectDocument(doc)
+    let back = readProject(text, "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.hasPresets and samePresets(back.displayPresets, doc.displayPresets),
+      "the project presets did not round-trip: " & $back.displayPresets
+    let damaged = text.replace("(preset \"Section\"", "(preset 12")
+    problems.setLen 0
+    let partly = readProject(damaged, "project.nif", problems)
+    doAssert partly.displayPresets.len == 1 and partly.displayPresets[0].name == "Fixed \"quoted\""
+    doAssert problems.len == 1 and "displayPresets" in problems[0], $problems
+
+  block overlayNotWritten:
+    var doc = ProjectDoc(name: "Land", hasPresets: true)
+    var raw = Look
+    raw.breakModel.v1 = 2500
+    raw.breakPickColour = Rgba(r: 1, g: 2, b: 3, a: 255)
+    raw.breakModelColour = Rgba(r: 4, g: 5, b: 6, a: 255)
+    raw.breakPickOn = pbAsRecorded
+    doc.displayPresets = @[DisplayPreset(name: "Raw", display: raw)]
+    let root = parseNif(projectDocument(doc), "project.nif").filterIt(it.isTree("project"))
+    doAssert root.len == 1, "expected one project section"
+    let presets = root[0].kids.filterIt(it.isTree("displayPresets"))
+    doAssert presets.len == 1 and presets[0].kids.len == 1, "expected one preset"
+    let fields = presets[0].kids[0].kids.filterIt(it.kind == nkTree)
+    let written = fields.mapIt(it.tag)
+    for (tag, value) in [("breakShowPicks", "true"), ("breakShowModel", "true"),
+        ("breakShowWeak", "false"), ("breakSize", "medium")]:
+      let nodes = fields.filterIt(it.tag == tag)
+      doAssert nodes.len == 1 and nodes[0].kids.len == 1 and nodes[0].kids[0].text == value,
+        "expected the preset to write " & tag & " as " & value
+    for tag in ["breakModel", "breakPickColour", "breakModelColour", "breakPickOn"]:
+      doAssert tag notin written, "the preset wrote " & tag & ": " & $written
+    doAssert "fixedClip" in written, "a preset keeps its Fixed amplitude: " & $written
 
   block unheldOnly:
     let entry = SurveyEntry(kind: jkSps, original: ProjectPath(absolute: "/field/old.r"))

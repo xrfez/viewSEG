@@ -1691,8 +1691,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   user chose last; polarity is not kept), Units (metric or imperial, for what a plot
   shows of a mass, force or velocity; stored values stay SI), scale units, per-monitor calibrations, the
   status bar's fields, the sort presets, the user's own sort keys, the cursor time line
-  and the named display presets. Changed only by commands: `ckSettings`, and the plot window's
-  `ckDisplay`, `ckSort` and `ckHeader`, which the plot defaults follow, `ckDisplayPreset`; `ckExportSettings`,
+  and the named display presets. The Seismic gear, its option descriptions and the state
+  report use the same preset read (`core/reads/project.livePresets`). Changed only by commands:
+  `ckSettings`, and the plot window's `ckDisplay`, `ckSort` and `ckHeader`, which the plot
+  defaults follow, `ckDisplayPreset`; `ckExportSettings`,
   `ckImportSettings` (read on the disk thread, taken in as an `mkRead` message) and
   `ckResetSettings`. Kept as NIF in `<config>/settings.nif` (`core/settingsnif`, through
   the small reader and writer `core/nif`), read at start before the window opens

@@ -541,7 +541,7 @@ proc drawPresets(gear: var PlotGearUi; st: AppState; p: Panel; marks: var Marks;
   ## that applies, renames or deletes it without drawing it first; a box for
   ## a name, Save (the display shown, under that name), Rename and Delete
   ## (the preset clicked or right-clicked last).
-  let presets = st.settings.displayPresets
+  let presets {.cursor.} = st.livePresets
   let shown = presets.shownPreset(p.layers[0].display)
   template command(action: PresetAction; name: string; newName = "") =
     res.commands.add Command(kind: ckDisplayPreset, panel: p.id, presetAction: action,
