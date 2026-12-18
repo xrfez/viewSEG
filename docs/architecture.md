@@ -312,14 +312,24 @@ The same flow holds the identity of each open file: the stamp and what the recor
 holds of it (`takeIdentified`, `takeLookup`), the content it is confirmed to be (`confirm`)
 or the new one it becomes (`becomeNew`), the hash of every byte that decides between
 candidates (`takeHashed`, `reidentify`) and the contents the user asks to forget
-(`forgetFiles`). `core/state` calls these from its message and command arms and from the
-answers of the records store; it passes none of them on.
-The records flow also handles write replies. It updates the kept edits' revision and merge
-base (`takeEditsWritten`), merges edits written by another instance (`takeTheirs`), binds
-files to newly made or remade content (`takeMade`), joins duplicate contents and takes the
-joined edits (`joinInto`, `takeJoinedEdits`), and distributes gather write results to the
-open files (`takeGatherWritten`). It reports write failures through `sayWriteFailed`.
-`core/state` passes matched replies to `takeWriteAnswer`, which keeps the handlers private.
+(`forgetFiles`). The message and command handlers in `core/state` call the records flow for
+these operations. The flow matches store replies to requests in `takeRecords` and sends
+write results to `takeWriteAnswer`.
+The write handlers update the kept edits' revision and merge
+base (`takeEditsWritten`), merge edits written by another instance (`takeTheirs`), bind
+files to newly made or remade content (`takeMade`), join duplicate contents and take the
+joined edits (`joinInto`, `takeJoinedEdits`), and distribute gather write results to the
+open files (`takeGatherWritten`). They report write failures through `sayWriteFailed`.
+On a database switch or quit, `handOverRecords` queues pending edits and processes store
+replies through `takeRecords`. Retries share one deadline. Other messages wait in
+`heldMail` for the next inbox drain. A project switch allows two seconds (`HandOverWait`).
+`forgetFileMemory` reports unconfirmed edits before clearing local edits and bindings.
+`adoptRecords` drops the shot table view and rebinds open files to the new store.
+An import can force a reopen without handing edits over again. If the close finishes late,
+`reopenIfImportClosed` checks the store, project folder and import hold before reopening.
+The flow adopts the trace rules after a store reply or import (`adoptRuleBaseline`).
+`core/state` passes in `dropOldJoins` for an empty survey reply because clearing joins can
+reopen files. Of the hand-over routines and constants, it re-exports only `HandOverWait`.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the

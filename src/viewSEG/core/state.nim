@@ -165,7 +165,7 @@ from reads/helpers import onTheMap, plural, usable, utcWords
 export utcWords
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
   checkingWords, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
-  gatherEditsWait, nextRefView, openTells, pendingShotEdit, recordsWanted, seismicAt,
+  gatherEditsWait, nextRefView, openTells, pendingShotEdit, seismicAt,
   shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
   reversedOwnOrRule, traceKilled
 from reads/settings import isMadePath, keeps, stores, layoutPending, hasVibProfileInEffect,
@@ -366,12 +366,11 @@ export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitin
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog, flowGeometry.GatherRunning,
   flowGeometry.GatherNoSensor, flowGeometry.GatherSurveyLoading,
   flowGeometry.GatherSurveyUpdating, flowGeometry.GatherNoFiles
-# Records writes, project edit lists and what is remembered of each open file (its identity,
-# hash and forgetting). Routines state still calls are exposed to core only.
+# Records store hand-over, project edit lists and what is remembered of each open file.
 import flows/records as flowRecords
-from flows/records import becomeNew, forgetFiles, linkSame, takeHashed, takeIdentified,
-  takeLookup, takeWriteAnswer
-export flowRecords.setStationMoves, flowRecords.setTraceRules
+from flows/records import adoptRecords, adoptRuleBaseline, dropShotTableView, forgetFileMemory,
+  forgetFiles, handOverRecords, pinHeld, reopenIfImportClosed, takeHashed, takeIdentified
+export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTraceRules
 from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters
@@ -912,41 +911,10 @@ proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
   ## The next or previous page of a report's Database tab.
   state.jobCounts.tabs[report].turn(forward)
 
-proc takeRecords(state: var AppState; m: sink Msg)
 proc dropOldJoins(state: var AppState)
-proc reopenIfImportClosed(state: var AppState; store: StoreId)
 
-const HandOverWait* = initDuration(seconds = 2)
-  ## how long a project's opening or closing waits for the edits handed to the store thread
-
-proc handOverRecords(state: var AppState; wait: Duration): seq[string] =
-  ## Hands the store thread every edit not written yet and waits, at most `wait` in all, for
-  ## the answers of every write in flight, taking them in as the session does (a conflict
-  ## merged and written again, a content made, a content gone made again); what else comes
-  ## meanwhile is kept for the next `drainInbox` (`heldMail`). Returns the names of the files
-  ## whose edits are not known to be written then (`unwritten`): the caller says so. Used at
-  ## the quit and when a project opens or closes: a project change so waits on the UI thread,
-  ## at most `HandOverWait` (2 s) when the store thread is slow, bounded and said. The wait
-  ## looks at the inbox every millisecond (`Inbox` has no wait of its own to sleep on).
-  if not state.recordsOn: return
-  let deadline = getMonoTime() + wait
-  var got: seq[Msg] = @[]
-  while true:
-    state.storeEdits()
-    var waiting = false
-    for w in state.recRequests.values:
-      if w.kind in {rwEdits, rwMake, rwRemake, rwJoin}: waiting = true
-    if (not waiting and state.unwritten.len == 0) or getMonoTime() >= deadline or
-        not state.recordsOn:
-      break
-    state.inbox.drainInto(got)
-    if got.len == 0: sleep 1
-    for m in got.mitems:
-      if m.kind in {mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged,
-          mkRecordsPage, mkRecordsPlan, mkRecordsDone}:
-        state.takeRecords(move m)
-      else: state.heldMail.add move m
-  result = state.unwritten
+proc takeRecords(state: var AppState; m: sink Msg) {.inline.} =
+  flowRecords.takeRecords(state, m, dropOldJoins)
 
 proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
   ## Tells the Messages window, once and in words, what changed in the project's
@@ -1110,7 +1078,8 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   state.saveProject(first = true, again = state.saves[sdProject].inFlight)
   # every edit handed to the store thread, and the answers of those in flight waited for (a
   # conflict merged): what is not confirmed written in `wait` is said, never written over
-  state.sayUnwritten(state.handOverRecords(wait), "before the quit", stderrToo = true)
+  state.sayUnwritten(state.handOverRecords(wait, dropOldJoins), "before the quit",
+    stderrToo = true)
   for path in toSeq(state.treatJobs.keys): # a choice whose look-up had not ended
     let name = path.extractFilename
     state.log.add(sevWarning, name, "The choice for " & name & " is kept for this session " &
@@ -2285,13 +2254,6 @@ proc selectShotRows(state: var AppState; wanted: seq[int]; traces: bool;
     state.stSelRev = state.selection.selectedRevision
     state.stShown = state.shownGather(k)
 
-proc adoptRuleBaseline(state: var AppState; rules: TraceRules) =
-  state.keptUndo.keepItIf(it.kind != kuRules)
-  state.keptRedo.keepItIf(it.kind != kuRules)
-  reset state.ruleOverlay
-  state.project.doc.traceRules = rules
-  state.followRules(false)
-
 var lookupWait* = initDuration(seconds = 10)
   ## how long a lookup the program asked for itself is waited for before it is asked again
   ## (UI thread; a test shortens it)
@@ -2658,82 +2620,6 @@ proc deleteProjectDb*(state: var AppState; key: string) =
   state.projectDbs.remove(state.jobs, state.inbox.poster, state.log, state.recordsHome, key,
     state.recordsPath, state.project.job != NoJob)
 
-proc pinHeld(state: var AppState; held: JobHeld) =
-  ## Pins what a job just asked fills (`held.pin`) until that job's work is back.
-  ## `NoJob`, or a nil pin, holds nothing.
-  state.holdRef(held.job, held.pin)
-
-proc pinHeld(state: var AppState; pins: seq[JobHeld]) =
-  ## Pins each job `pins` names, as `pinHeld` of one.
-  for held in pins: state.pinHeld(held)
-
-proc takeRecords(state: var AppState; m: sink Msg) =
-  ## What the store thread says: where the records database stands, what a write or a read
-  ## came to, and what another program changed.
-  case m.kind
-  of mkRecordsState:
-    let st = m.recStatus
-    if st.state == ssClosed: state.reopenIfImportClosed(st.store)
-    if st.store == state.recordsStore and st.store != NoStore:
-      (state.recordsState, state.recordsWhy) = (st.state, st.why)
-      if st.state in {ssReady, ssReadOnly}:
-        state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
-        state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
-          state.settings.recordsAgeDays, state.spared)
-      if state.lists.takeStatus(st):
-        if st.stationMoves != state.project.doc.stationMoves:
-          state.project.doc.stationMoves = st.stationMoves
-          state.followMoves(false)
-        if st.traceRules != state.project.doc.traceRules:
-          state.adoptRuleBaseline(st.traceRules)
-      if st.state == ssUnavailable:
-        if not state.recordsSaid:
-          state.recordsSaid = true
-          state.log.add(sevWarning, "file memory", "What is remembered about files cannot be " &
-            "kept in this run: " & st.path & " cannot be opened (" & st.why & "). Edits are " &
-            "kept for this session only.")
-        for r in state.remembered.mitems: r.state = rsSession
-  of mkRecordsLookedUp:
-    let ans = m.recAnswer
-    for i in 0 ..< state.remembered.len:
-      if state.remembered[i].lookup == ans.request and ans.request != NoRequest:
-        state.remembered[i].lookup = NoRequest
-        if ans.kind == akOk and ans.lookups.len == 1: state.takeLookup(i, ans.lookups[0])
-        else: state.lostRecords(i, ans.why)
-        return
-  of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
-    if m.kind == mkRecordsDone and state.recordsPage.takeCompacted(state.jobs,
-        state.inbox.poster, state.log, state.recordsAccess, m.recAnswer, state.spared): return
-    if m.kind == mkRecordsPage and not state.mapCounts.isNil:
-      discard state.mapCounts.take(m.recAnswer)
-    if m.kind == mkRecordsPage and not state.mapFold.isNil:
-      discard state.mapFold.take(m.recAnswer)
-    if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
-    if m.kind == mkRecordsPage:
-      if state.takeHeldAsk(m.recAnswer, dropOldJoins) or state.jobCounts.job.take(
-          m.recAnswer): return
-      for tab in state.jobCounts.tabs.mitems:
-        if tab.take(m.recAnswer): return
-    var w: RecWrite
-    if not state.recRequests.pop(uint64(m.recAnswer.request), w): return
-    var failed = ""
-    if m.recAnswer.kind != akOk: failed = m.recAnswer.why
-    for r in m.recAnswer.results:
-      if failed.len == 0 and r.failed.len > 0: failed = r.failed
-    state.takeWriteAnswer(w, m.recAnswer, failed)
-  of mkRecordsChanged:
-    let ch = m.recChange
-    if not state.mapCounts.isNil: state.mapCounts.noteChanged(ch.store)
-    if not state.mapFold.isNil: state.mapFold.noteChanged(ch.store)
-    if ch.store == state.recordsStore and state.recordsOn:
-      var ids: seq[ContentId] = @[]
-      for c in state.bound.keys:
-        if ch.overflow or ContentId(c) in ch.ids: ids.add ContentId(c)
-      if ids.len > 0:
-        let id = state.records.send(contentsRequest(state.recordsStore, ids))
-        if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwChanged)
-  else: discard
-
 proc readTraceHeaders*(state: var AppState; i, index: int): JobId =
   ## Reads trace `index` of open file `sessions[i]` on a job: its keys and
   ## the fields of its headers, from the file's map, which may be on a drive
@@ -2998,19 +2884,6 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
     by: CommandOrigin)
 
-proc forgetFileMemory(state: var AppState) =
-  ## What is remembered about the files opened this run, handed to the store thread and
-  ## waited for (`handOverRecords`, at most `HandOverWait`; what is not confirmed written is
-  ## said), then forgotten here: the files of the next project are looked up again.
-  state.sayUnwritten(state.handOverRecords(HandOverWait), "before the project changed",
-    stderrToo = false)
-  state.edits.clear()
-  state.editKey.clear()
-  inc state.editsMoved
-  state.remembered.clear()
-  state.bound.clear()
-  state.parked.clear()
-
 const
   ShotLogNotStored* = "The shot log is shown for this run only and not kept: no project " &
     "is open."
@@ -3026,8 +2899,6 @@ proc dropShotLayers(state: var AppState) =
   for i in 0 ..< state.survey.layers.layers.len:
     if state.survey.layers.layers[i].origin == loShotLog: ids.add state.survey.layers.layers[i].id
   for id in ids: discard state.survey.layers.remove(id)
-
-proc dropShotTableView(state: var AppState)
 
 proc dropShotLogs(state: var AppState) =
   ## Cancels a shot log's jobs, takes its layer off the map and drops a table held for
@@ -3333,17 +3204,6 @@ proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
     let carried = carryRows(state.shotRows, before.view, now.view)
     state.selectShotRows(carried.rows, false)
 
-proc dropShotTableView(state: var AppState) =
-  ## The project or its database changed: the table's follow slot and map layer go
-  ## with the view.
-  state.follow.drop(ShotTableLogId)
-  let at = state.survey.layers.findShotLog(ShotTableLogId)
-  if at >= 0: discard state.survey.layers.remove(state.survey.layers.layers[at].id)
-  if state.shotRows.log == ShotTableLogId:
-    state.shotRows = ShotRows(revision: state.shotRows.revision + 1)
-  state.shotTable.forgetShotTable(state.jobs)
-  inc state.shotLogsRev
-
 proc shotTableEnded(state: var AppState; job: JobInfo): bool =
   let before = state.shotTableView
   let access = state.tableAccess
@@ -3426,63 +3286,10 @@ proc releaseLock(state: var AppState) =
       cancellable: false), unlockWork(stageRelease(state.project.dir, state.project.lock)))
     state.project.lock = FileLock()
 
-proc rebindRecords(state: var AppState) =
-  ## Content ids belong to the database just left. Open files are looked up again in the one
-  ## of now; the session's edits stay on screen.
-  state.remembered.clear()
-  state.bound.clear()
-  state.parked.clear()
-  for s in state.sessions:
-    if not s.derived: state.identify(s)
-
-proc adoptRecords(state: var AppState; force = false) =
-  ## Opens the records database of now (`recordsWanted`) when it is not the one open. What is
-  ## pending is handed to the one open first, so a write queued before the switch lands there,
-  ## and that one is closed only after. A failed open of a project never reaches here. The same
-  ## file is left as it is. `force` closes and opens it again without handing edits over:
-  ## Import has replaced the file, or closed it and left the old one. While the project's
-  ## question of a database kept for a folder that is gone waits (`core/app/dbfind`), the one
-  ## open is handed what is pending and closed the same way, and none is open until the
-  ## answer.
-  if state.records.isNone: return
-  let waiting = state.dbFind.waits(state.project.dir)
-  let path = if waiting: "" else: state.recordsWanted
-  if not waiting and (path.len == 0 or (not force and path == state.recordsPath)): return
-  let kind = if path == state.userRecordsPath: skUser else: skProject
-  if not force:
-    state.sayUnwritten(state.handOverRecords(HandOverWait),
-      "before the records database changed", stderrToo = false)
-  state.dropShotTableView()
-  if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
-  state.recordsPath = path
-  if waiting:
-    (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =
-      (NoStore, ssClosed, "", false)
-    state.lists.restart(NoStore, false)
-    return
-  (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
-  state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
-    OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
-    at: nsOf(getTime())))
-  state.lists.restart(state.recordsStore, kind == skProject)
-  if state.recordsStore == NoStore:
-    (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
-  if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
-
-proc reopenIfImportClosed(state: var AppState; store: StoreId) =
-  ## A close Import gave up finished later. The same file is opened again, and only for the
-  ## project that asked, not under a running import: that import's end reopens it. The reopen
-  ## clears the flag; so do an import that closed or replaced the store, and leaving.
-  if not state.importReopenOnClose or state.importHold: return
-  if store != state.importReopenStore or store == NoStore: return
-  if state.project.dir != state.importFolder or state.importFolder.len == 0: return
-  state.importReopenOnClose = false
-  state.adoptRecords(force = true)
-
 proc takeChosenRecords(state: var AppState) =
   ## The question of `core/app/dbfind` is answered: the project's records database opens,
   ## and its survey is asked for as at the open.
-  state.adoptRecords()
+  state.adoptRecords(dropOldJoins)
   if state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
 
 proc takeDbTaken(state: var AppState; m: sink Msg) =
@@ -3508,7 +3315,7 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.crs.voidCrsAsks()
   state.jobCounts.leavePreview(state.jobs)
   state.clearSession()
-  state.forgetFileMemory()
+  state.forgetFileMemory(dropOldJoins)
   state.resetDerived()
   state.profileNoteAt = MonoTime()
   state.profileNoteBase = VibQcProfile()
@@ -3545,7 +3352,7 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.folderCopyAt = ""
   state.folderCopySize = ""
   state.localAt = ""
-  if switchRecords: state.adoptRecords()
+  if switchRecords: state.adoptRecords(dropOldJoins)
 
 proc reloadVendorMaps(state: var AppState; loud = false; prepare = "") =
   ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
@@ -3692,11 +3499,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   elif not news.created:
     state.saveProject()
     state.clearSession()
-    state.forgetFileMemory()
+    state.forgetFileMemory(dropOldJoins)
   if news.created and wasIn: discard
   elif news.created:
     # handed to the user's database, then forgotten: not shown, and not copied in
-    state.forgetFileMemory()
+    state.forgetFileMemory(dropOldJoins)
   let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
   let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
   let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()
@@ -3715,7 +3522,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   state.dbFind.offer(dir, move news.found, state.recordsHome, state.recordsPath)
-  state.adoptRecords()
+  state.adoptRecords(dropOldJoins)
   if carried.len > 0:
     p.doc.stationMoves = carried # (the open files already follow them)
     state.projectChanged()
@@ -6490,7 +6297,7 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
       state.dropImportedEdits()
       state.adoptRuleBaseline(state.project.doc.traceRules)
       state.importReopenOnClose = false
-      state.adoptRecords(force = true)
+      state.adoptRecords(dropOldJoins, force = true)
       state.project.geometry = nil
       state.project.joinSurvey = JoinSurvey()
       state.restoreSurvey(layers = true)
@@ -6498,13 +6305,14 @@ proc finishDbImport(state: var AppState; entry: sink LogEntry) =
         if not s.derived: state.editsChanged(s.path)
     elif source == ImportReopen or source == ImportCloseLeft:
       state.importReopenOnClose = false
-      state.adoptRecords(force = true)
+      state.adoptRecords(dropOldJoins, force = true)
     elif source == ImportCloseLater:
       state.importReopenOnClose = true
       state.importReopenStore = state.recordsStore
     elif source == ImportIdle and state.importReopenOnClose:
       if entry.text == ClosedMeanwhile: entry.text = EarlierCloseEnded
-      if state.recordsState == ssClosed: state.reopenIfImportClosed(state.recordsStore)
+      if state.recordsState == ssClosed:
+        state.reopenIfImportClosed(state.recordsStore, dropOldJoins)
   state.askFolderCopy()
   state.log.add(entry)
 

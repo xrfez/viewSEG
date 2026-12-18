@@ -20,30 +20,38 @@
 ## (`linkSame`) and the contents the user asked to forget (`forgetFiles`).
 ## Store replies update bindings and revisions, merge conflicting edits, join duplicate
 ## content, apply the answers for gather edits, and report write failures.
+##
+## Hand pending edits to the store before switching databases or quitting. Process store
+## replies during the wait, keep other mail for the inbox, and rebind open files when the
+## database changes. A late close after an import can reopen the same project's store.
 
-import std/[importutils, math, options, os, sequtils, sets, strutils, tables, times]
+import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
   log, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
+from ../shotfollowtarget import drop
+from ../shotselect import ShotRows
+from ../survey import findShotLog, layers, remove
 import ../records/[storeprotocol, storethread]
 from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
-  ewWritten, kcApart, Lookup, nsOf, parseRecordKey, partValue, RecordKeyKind, sfDuplicate, timeOfNs,
-  toEditLists, treatOf
-import ../app/[dbfind, gatheredits, listsync, rulechanges]
-from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsOn,
-  rememberedAt, shownTraces, shownTreat, storeFor
+  ewWritten, kcApart, Lookup, nsOf, OpenStamp, parseRecordKey, partValue, RecordKeyKind,
+  sfDuplicate, timeOfNs, toEditLists, treatOf
+import ../app/[dbfind, gatheredits, jobcountpoll, jobcounttabs, listsync, mapcounts, mapfold,
+  recordspage, rulechanges, shottable]
+from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsAccess,
+  recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import utcWords
 from ../reads/panels import moveDistanceWords
-from ../reads/project import readRow
+from ../reads/project import readRow, spared
 from ../reads/survey import stationMoves, stationWords
-from base import EditKept, KeptFit, NoContent, editOverlay, ignore, keptWhere, offer, pushKept,
-  sendRecords
+from base import EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere, offer,
+  pushKept, sendRecords
 from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify, lostRecords
 from geometry as flowGeometry import queueOpenMoves
 from plots import resample
-from survey as flowSurvey import projectChanged
+from survey as flowSurvey import projectChanged, takeHeldAsk
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -107,6 +115,15 @@ proc followRules*(state: var AppState; docChanged: bool) =
   inc state.rulesRevision
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
+
+proc adoptRuleBaseline*(state: var AppState; rules: TraceRules) =
+  ## Adopt `rules` after a store reply or database import. Clear the rule overlay and
+  ## rule history, keep other undo and redo steps, and refresh trace panels without a write.
+  state.keptUndo.keepItIf(it.kind != kuRules)
+  state.keptRedo.keepItIf(it.kind != kuRules)
+  reset state.ruleOverlay
+  state.project.doc.traceRules = rules
+  state.followRules(false)
 
 proc listsEditProblem*(state: AppState): string =
   ## Why the lists cannot be edited now, or empty: a records database import runs, the project
@@ -379,12 +396,12 @@ proc link(state: var AppState; i, j: int) =
     "they are remembered once, for both.")
   state.editsChanged(state.remembered[j].path)
 
-proc linkSame*(state: var AppState; i: int) =
-  ## Links `remembered[i]`'s file to another path opened this run that holds the same
-  ## content (`link`): bound to the same content, or of the same hash of every byte. Two of
-  ## one size and ends whose content is not known to be one (neither bound to it) are hashed
-  ## to tell: their size, ends and time agreeing is not enough to give one's edits to the
-  ## other. Two files bound to two contents are never linked.
+proc linkSame(state: var AppState; i: int) =
+  # Links `remembered[i]`'s file to another path opened this run that holds the same
+  # content (`link`): bound to the same content, or of the same hash of every byte. Two of
+  # one size and ends whose content is not known to be one (neither bound to it) are hashed
+  # to tell: their size, ends and time agreeing is not enough to give one's edits to the
+  # other. Two files bound to two contents are never linked.
   template r: untyped = state.remembered[i]
   if r.state notin {rsNew, rsConfirmed}: return
   for j in 0 ..< state.remembered.len:
@@ -476,10 +493,10 @@ proc confirm(state: var AppState; i: int; row: ContentRow) =
   if state.treatParts.getOrDefault(r.path) != {}: state.storeTreat(row.id, r.path)
   state.editsChanged(r.path)
 
-proc becomeNew*(state: var AppState; i: int) =
-  ## No content remembered is `remembered[i]`'s file's: it may be edited, nothing it is
-  ## treated as comes from what is remembered, and its content is made at its first kept edit
-  ## or choice (`makeContent`).
+proc becomeNew(state: var AppState; i: int) =
+  # No content remembered is `remembered[i]`'s file's: it may be edited, nothing it is
+  # treated as comes from what is remembered, and its content is made at its first kept edit
+  # or choice (`makeContent`).
   template r: untyped = state.remembered[i]
   (r.state, r.content, r.hashWhy) = (rsNew, NoContent, "")
   r.candidates.setLen 0
@@ -489,11 +506,11 @@ proc becomeNew*(state: var AppState; i: int) =
       (state.treatParts.getOrDefault(r.path) != {} or not state.editsAt(r.path).kept.isEmpty):
     state.makeContent(i)
 
-proc takeLookup*(state: var AppState; i: int; l: Lookup) =
-  ## What the records database holds of `remembered[i]`'s stamp decides where it stands: the
-  ## one content the stamp confirms is its own (`confirm`); with no content of its size and
-  ## ends it is new (`becomeNew`); with such contents and none confirmed, it is checked by the
-  ## hash of every byte, its edits waiting (`rsChecking`).
+proc takeLookup(state: var AppState; i: int; l: Lookup) =
+  # What the records database holds of `remembered[i]`'s stamp decides where it stands: the
+  # one content the stamp confirms is its own (`confirm`); with no content of its size and
+  # ends it is new (`becomeNew`); with such contents and none confirmed, it is checked by the
+  # hash of every byte, its edits waiting (`rsChecking`).
   template r: untyped = state.remembered[i]
   r.offers = l.offers
   let mine = confirmedOf(l)
@@ -896,9 +913,9 @@ proc takeGatherWritten(state: var AppState; ans: Answer) =
       path: e.path), one, failed)
     state.editsChanged(e.path)
 
-proc takeWriteAnswer*(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
-  ## Dispatches a matched store answer using the saved request kind. Updates bindings and
-  ## edits, handles joins and list writes, and handles refusals.
+proc takeWriteAnswer(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
+  # Dispatches a matched store answer using the saved request kind. Updates bindings and
+  # edits, handles joins and list writes, and handles refusals.
   case w.kind
   of rwEdits: state.takeEditsWritten(w, ans, failed)
   of rwMake, rwRemake: state.takeMade(w, ans, failed)
@@ -921,3 +938,185 @@ proc takeWriteAnswer*(state: var AppState; w: RecWrite; ans: Answer; failed: str
         var problems: seq[string] = @[]
         var outside = 0
         state.takeTheirs(c, row.edits.get.toEditLists(problems, high(int), outside))
+
+proc pinHeld*(state: var AppState; held: JobHeld) =
+  ## Keep the job's output alive until its work returns. Ignore `NoJob` and nil pins.
+  state.holdRef(held.job, held.pin)
+
+proc pinHeld*(state: var AppState; pins: seq[JobHeld]) =
+  ## Keep each job's output alive until that job's work returns.
+  for held in pins: state.pinHeld(held)
+
+proc dropShotTableView*(state: var AppState) =
+  ## Cancel the table's jobs and discard its view, history, follow slot, map layer and
+  ## row selection when the project or database changes.
+  state.follow.drop(ShotTableLogId)
+  let at = state.survey.layers.findShotLog(ShotTableLogId)
+  if at >= 0: discard state.survey.layers.remove(state.survey.layers.layers[at].id)
+  if state.shotRows.log == ShotTableLogId:
+    state.shotRows = ShotRows(revision: state.shotRows.revision + 1)
+  state.shotTable.forgetShotTable(state.jobs)
+  inc state.shotLogsRev
+
+type DropOldJoins = proc (state: var AppState) {.nimcall.}
+
+proc takeRecords*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins)
+  ## Apply store status, read and write replies, and changes made by another program.
+  ## An empty held-survey answer calls `dropOldJoins` to clear stale file joins.
+
+const HandOverWait* = initDuration(seconds = 2) ## Time for pending edits on a project switch.
+
+proc handOverRecords*(state: var AppState; wait: Duration;
+    dropOldJoins: DropOldJoins): seq[string] =
+  ## Queue pending edits and return the file names whose writes remain unconfirmed.
+  ## With no active store, return immediately with no names. On quit or a project switch,
+  ## all retries share one deadline (`HandOverWait` for a project switch). Process store
+  ## replies as usual, including merges and retries. Keep other mail in `heldMail` for
+  ## the next `drainInbox`. Poll the inbox on the UI thread, sleeping 1 ms when empty.
+  if not state.recordsOn: return
+  let deadline = getMonoTime() + wait
+  var got: seq[Msg] = @[]
+  while true:
+    state.storeEdits()
+    var waiting = false
+    for w in state.recRequests.values:
+      if w.kind in {rwEdits, rwMake, rwRemake, rwJoin}: waiting = true
+    if (not waiting and state.unwritten.len == 0) or getMonoTime() >= deadline or
+        not state.recordsOn:
+      break
+    state.inbox.drainInto(got)
+    if got.len == 0: sleep 1
+    for m in got.mitems:
+      if m.kind in {mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged,
+          mkRecordsPage, mkRecordsPlan, mkRecordsDone}:
+        state.takeRecords(move m, dropOldJoins)
+      else: state.heldMail.add move m
+  result = state.unwritten
+
+proc forgetFileMemory*(state: var AppState; dropOldJoins: DropOldJoins) =
+  ## Hand pending edits to the store, report unconfirmed writes after `HandOverWait`,
+  ## then clear local edits and bindings so the next project looks up its files afresh.
+  state.sayUnwritten(state.handOverRecords(HandOverWait, dropOldJoins),
+    "before the project changed", stderrToo = false)
+  state.edits.clear()
+  state.editKey.clear()
+  inc state.editsMoved
+  state.remembered.clear()
+  state.bound.clear()
+  state.parked.clear()
+
+proc rebindRecords(state: var AppState) =
+  # Content ids belong to the old database. Look up open files again and keep edits visible.
+  state.remembered.clear()
+  state.bound.clear()
+  state.parked.clear()
+  for s in state.sessions:
+    if not s.derived: state.identify(s)
+
+proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = false) =
+  ## Switch to `recordsWanted` if it differs from the open database. Hand pending edits
+  ## to the old store before closing it, then rebind open files to the new store. While
+  ## the choice of a database from a missing folder is pending, leave the store closed.
+  ## After an import, `force` reopens even the same path and skips the hand-over because
+  ## the import already closed or replaced the file.
+  if state.records.isNone: return
+  let waiting = state.dbFind.waits(state.project.dir)
+  let path = if waiting: "" else: state.recordsWanted
+  if not waiting and (path.len == 0 or (not force and path == state.recordsPath)): return
+  let kind = if path == state.userRecordsPath: skUser else: skProject
+  if not force:
+    state.sayUnwritten(state.handOverRecords(HandOverWait, dropOldJoins),
+      "before the records database changed", stderrToo = false)
+  state.dropShotTableView()
+  if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
+  state.recordsPath = path
+  if waiting:
+    (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =
+      (NoStore, ssClosed, "", false)
+    state.lists.restart(NoStore, false)
+    return
+  (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
+  state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
+    OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
+    at: nsOf(getTime())))
+  state.lists.restart(state.recordsStore, kind == skProject)
+  if state.recordsStore == NoStore:
+    (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
+  if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
+
+proc reopenIfImportClosed*(state: var AppState; store: StoreId; dropOldJoins: DropOldJoins) =
+  ## Reopen after a late import close only for the expected store and project folder.
+  ## A running import defers the reopen to its completion. Clear the request before
+  ## forcing the database open again.
+  if not state.importReopenOnClose or state.importHold: return
+  if store != state.importReopenStore or store == NoStore: return
+  if state.project.dir != state.importFolder or state.importFolder.len == 0: return
+  state.importReopenOnClose = false
+  state.adoptRecords(dropOldJoins, force = true)
+
+proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
+  case m.kind
+  of mkRecordsState:
+    let st = m.recStatus
+    # A late close can open a new store. Compare ids after the reopen so the old
+    # store's closed status cannot overwrite the new store's opening status.
+    if st.state == ssClosed: state.reopenIfImportClosed(st.store, dropOldJoins)
+    if st.store == state.recordsStore and st.store != NoStore:
+      (state.recordsState, state.recordsWhy) = (st.state, st.why)
+      if st.state in {ssReady, ssReadOnly}:
+        state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
+        state.recordsPage.autoLook(state.jobs, state.inbox.poster, state.recordsAccess,
+          state.settings.recordsAgeDays, state.spared)
+      if state.lists.takeStatus(st):
+        if st.stationMoves != state.project.doc.stationMoves:
+          state.project.doc.stationMoves = st.stationMoves
+          state.followMoves(false)
+        if st.traceRules != state.project.doc.traceRules:
+          state.adoptRuleBaseline(st.traceRules)
+      if st.state == ssUnavailable:
+        if not state.recordsSaid:
+          state.recordsSaid = true
+          state.log.add(sevWarning, "file memory", "What is remembered about files cannot be " &
+            "kept in this run: " & st.path & " cannot be opened (" & st.why & "). Edits are " &
+            "kept for this session only.")
+        for r in state.remembered.mitems: r.state = rsSession
+  of mkRecordsLookedUp:
+    let ans = m.recAnswer
+    for i in 0 ..< state.remembered.len:
+      if state.remembered[i].lookup == ans.request and ans.request != NoRequest:
+        state.remembered[i].lookup = NoRequest
+        if ans.kind == akOk and ans.lookups.len == 1: state.takeLookup(i, ans.lookups[0])
+        else: state.lostRecords(i, ans.why)
+        return
+  of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
+    if m.kind == mkRecordsDone and state.recordsPage.takeCompacted(state.jobs,
+        state.inbox.poster, state.log, state.recordsAccess, m.recAnswer, state.spared): return
+    if m.kind == mkRecordsPage and not state.mapCounts.isNil:
+      discard state.mapCounts.take(m.recAnswer)
+    if m.kind == mkRecordsPage and not state.mapFold.isNil:
+      discard state.mapFold.take(m.recAnswer)
+    if m.kind == mkRecordsPage and state.jobCountPoll.take(state.records, m.recAnswer): return
+    if m.kind == mkRecordsPage:
+      if state.takeHeldAsk(m.recAnswer, dropOldJoins) or state.jobCounts.job.take(
+          m.recAnswer): return
+      for tab in state.jobCounts.tabs.mitems:
+        if tab.take(m.recAnswer): return
+    var w: RecWrite
+    if not state.recRequests.pop(uint64(m.recAnswer.request), w): return
+    var failed = ""
+    if m.recAnswer.kind != akOk: failed = m.recAnswer.why
+    for r in m.recAnswer.results:
+      if failed.len == 0 and r.failed.len > 0: failed = r.failed
+    state.takeWriteAnswer(w, m.recAnswer, failed)
+  of mkRecordsChanged:
+    let ch = m.recChange
+    if not state.mapCounts.isNil: state.mapCounts.noteChanged(ch.store)
+    if not state.mapFold.isNil: state.mapFold.noteChanged(ch.store)
+    if ch.store == state.recordsStore and state.recordsOn:
+      var ids: seq[ContentId] = @[]
+      for c in state.bound.keys:
+        if ch.overflow or ContentId(c) in ch.ids: ids.add ContentId(c)
+      if ids.len > 0:
+        let id = state.records.send(contentsRequest(state.recordsStore, ids))
+        if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwChanged)
+  else: discard
