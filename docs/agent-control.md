@@ -878,7 +878,9 @@ Each reply is `{kept, rows, notes, total, offset, limit, returned, next, hardCap
 `flaggedStations` is, in station order. `kept` is `"kept"` (the project keeps the list),
 `"not kept"` (its last write failed) or `"session only"` (no project is open, or a change below the **keep** level is in the list), and `notes` says
 why. While a project is still opening, `notes` says its lists are being read. A state request
-for all parts gives `kept`, `total` and `notes` with no rows.
+for all parts gives `kept`, `total` and `notes` with no rows. A writable project whose id field
+is present but cannot be read has `kept` set to `"session only"`; `notes` says the project's
+id cannot be read.
 
 ## Stored job counts
 

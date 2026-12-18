@@ -38,7 +38,7 @@ type
 
 const BothLists* = {lpMoves, lpRules} ## what a carry into a new project writes
 
-const NoIdKept* = "this project has no id: its station moves and trace rules are kept " &
+const NoIdKept* = "this project's id cannot be read: its station moves and trace rules are kept " &
   "for this session only"
   ## Said at open, and in both list windows, when a writable project's id is unreadable.
 

@@ -922,6 +922,8 @@ kept. A line above it counts them; with none the window says "No receiver statio
 **Remove** on a row takes that move away, as **Remove the move of this station** in the
 plot's menu does; there is no undo for a move. The Project window lists no moves. When a write
 of the moves to the project failed, a line above the table says so.
+If a project's id field is present but cannot be read, its station moves and trace rules are
+kept for this session only, and Messages says the project's id cannot be read.
 
 ## Filters
 

@@ -27,8 +27,9 @@
 ## With an older kept answer clearing `owed`, "an older kept answer cleared the newer write's
 ## owed list". With a project that has no id not given one at open, "the project was not
 ## given an id"; with the session-only notice said for a project that has an id, "a project
-## with an id was said to keep lists for this session". What the two windows draw is checked
-## in `tguiruleslist` and `tguiproject`.
+## with an id was said to keep lists for this session". With the old notice for an unreadable
+## id, "the malformed-id notice did not name the unreadable id". What the two windows draw
+## is checked in `tguiruleslist` and `tguiproject`.
 
 import std/[importutils, json, os, sequtils, strutils, tables]
 import viewSEG/core/[agentlevels, log, project, stationmoves, tracerules]
@@ -155,7 +156,11 @@ proc noIdProject(job, config: string) =
   ## A project whose file has no id (made by 0.5.1 and earlier) is given one at open: it is
   ## not said to keep its lists for this session only, and a move made then is there at the
   ## next open, with the same id.
+  doAssert NoIdKept == "this project's id cannot be read: its station moves and trace rules " &
+    "are kept for this session only", "the malformed-id notice did not name the unreadable id"
   doAssert noIdNotice("", true) == NoIdKept
+  doAssert noIdNotice("bad-id", true) == NoIdKept,
+    "a project with an unreadable id was not given the notice"
   doAssert noIdNotice("", false) == "", "a project that is not writable was given the notice"
   doAssert noIdNotice("0123456789abcdef0123456789abcdef", true) == "",
     "a project with an id was given the notice"

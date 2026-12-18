@@ -1427,6 +1427,8 @@ from a time on.
 Station moves and trace rules are kept in the project's records database. A project whose
 document lacks an id field gets its own database when it opens. Messages counts the station
 moves and trace rules that the database did not take from an older project file.
+If the project's id field is present but cannot be read, its station moves and trace rules are
+kept for this session only, and Messages says the project's id cannot be read.
 Changing or removing one does not replace the other moves the database keeps. Just after a
 project opens, a move or a rule is refused until its moves and rules are read. Messages says
 "the project is still opening". When the database cannot take a change (a full disk, a locked or
