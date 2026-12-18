@@ -78,6 +78,9 @@
 ## Skipping the empty-folder check under the lock lets New publish beside another writer's file.
 ## Unlocking before rollback lets another New take the lock while project files still exist.
 ## Replaying every filter group saved the agent's choices when the window changed one.
+## Sourcing a fresh layer from the document lost the session's filters.
+## Making the default from the filters in effect carried over the current project's band.
+## Omitting the filter snapshot from New dropped the filters with the presets box clear.
 ## Removing the lock before the subfolders leaves them in place when the lock removal starts.
 ## Dropping rollback's leftover paths from a creation error hides the project document it left.
 ## Omitting a failed lock removal hides a lock file that remains after rollback.
@@ -769,6 +772,11 @@ proc main*() =
       shown.raw = true
       saw.apply Command(kind: ckProcessing, panel: MainPanel, processing: shown)
       doAssert saw.project.revision == rev, "Raw dirtied the project"
+      saw.apply Command(kind: ckClose, file: saw.sessions[0].id)
+      doAssert saw.settle(saw.sessions.len == 0)
+      saw.showFile(record)
+      doAssert saw.panel(MainPanel).layers[0].processing == temporary,
+        "fresh Seismic layer missed the effective filters"
       saw.shutdown()
       saw = start(cfg)
       saw.apply Command(kind: ckOpenProject, projectPath: folder)
@@ -802,6 +810,20 @@ proc main*() =
         "band edit did not store the whole band"
       doAssert again.panel(MainPanel).layers[0].processing == stored,
         "a new Seismic layer missed the stored band"
+      again.keepDefaultProjectIn(cfg)
+      again.openDefaultProject()
+      doAssert again.settle(again.project.dir == again.defaultProjectDir and
+        again.projectOpening.len == 0), "default project did not open"
+      doAssert again.project.doc.processing == Processing(),
+        "default project copied the current project's filters"
+      again.shutdown()
+      again = start(cfg)
+      again.keepDefaultProjectIn(cfg)
+      again.openDefaultProject()
+      doAssert again.settle(again.inProject and again.projectOpening.len == 0)
+      again.showFile(record)
+      doAssert again.panel(MainPanel).layers[0].processing == Processing(),
+        "the default reopened with filters"
       again.shutdown()
     block refusedNewRemoval:
       let settings = fx.dir / "config-remove-new"
@@ -1098,6 +1120,8 @@ proc main*() =
       st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
         presetAction: paSave, presetName: "Temporary")
       doAssert st.livePresets.len == 2 and st.project.doc.displayPresets.len == 1
+      let filters = Processing(band: pbLowCut, f1: 2, f2: 6)
+      st.apply Command(kind: ckProcessing, panel: MainPanel, origin: coAgent, processing: filters)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Look 2", dataFolders: @[field],
         takePresets: true)
       doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
@@ -1108,10 +1132,12 @@ proc main*() =
         st.projectOpening.len == 0)
       doAssert st.livePresets.len == 0 and st.project.doc.displayPresets.len == 0,
         "unticked New copied presets"
+      doAssert st.project.doc.processing == filters, "unticked window New dropped the filters"
       st.flushFiles()
       st.shutdown()
       var problems: seq[string]
       let back = readProject(readFile(fx.dir / "Look 2" / "project.nif"), "project.nif", problems)
+      doAssert back.processing == filters, "window New missed the effective filters"
       doAssert back.displayPresets.mapIt(it.name) == @["Changed look", "Temporary"],
         "New project did not take the presets in effect: " & $back.displayPresets.mapIt(it.name)
   echo "tprojectflow: done"

@@ -45,8 +45,7 @@ type NewProject* = object
   data*: seq[string]           ## the data folders, absolute
   arrangement*: string         ## The window arrangement to save, or empty to skip the layout file.
   presets*: seq[DisplayPreset] ## presets selected for the new project, empty to start without any
-  processing*: Processing
-  takeProcessing*: bool
+  processing*: Processing      ## effective plot filters, unfiltered by default
 
 proc lookPlace*(p: ProjectPath; dir: string): PlaceLook =
   ## Where data folder `p` of the project in `dir` is now.
@@ -146,10 +145,9 @@ proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): Projec
   for part in [VendorFolderName]:
     makeProjectDir(dir.partOf(part), made)
   result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime(),
-    displayPresets: np.presets)
+    displayPresets: np.presets, processing: np.processing)
   for d in np.data:
     if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
-  if np.takeProcessing: (result.processing, result.hasProcessing) = (np.processing, true)
   let doc = documentOf(dir)
   writeWhole(doc, projectDocument(result))
   made.files.add doc

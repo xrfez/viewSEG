@@ -8,7 +8,7 @@
 ##   header said;
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
-## - a document with no system written without a CRS node, including the empty preset list;
+## - a document with no system written without a CRS node, with default filters and empty presets;
 ## - the files' systems as one node, each entry with its original's paths and identity: an
 ##   entry with a different path or identity is reported
 ##   and left out; the node kept as it was by a program that does not know it;
@@ -92,7 +92,7 @@ proc setNow(st: var AppState; code, words: string) =
   st.apply Command(kind: ckProjectCrs, crsCode: code)
   doAssert st.settle(st.said(words)), "no answer for " & code & ": " & words
 
-const Before = """
+const WithoutCrs = """
 (.nif27)
 (.vendor "viewSEG")
 (project
@@ -108,6 +108,14 @@ const Before = """
   (units (survey usFeet) (file feet) (surveyFromHeaders false) (fileFromHeaders false))
   (notes "H20 grid units: US survey feet"))
  (referenceId "")
+ (processing
+  (dc none)
+  (band none)
+  (f1 4.0)
+  (f2 8.0)
+  (f3 60.0)
+  (f4 80.0)
+  (aux false))
  (displayPresets))
 """
 
@@ -138,7 +146,7 @@ proc main*() =
 
   block nothing_written_without_crs:
     let text = projectDocument(sample())
-    doAssert text == Before, "a document with no system is written as it was: " & text
+    doAssert text == WithoutCrs, "unexpected project document for a project with no CRS: " & text
     let back = load(text, problems)
     doAssert problems.len == 0, $problems
     doAssert back.crs.isNone and back.unheld[0].crs.isNone

@@ -972,7 +972,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "storeBytes": p.doc.store.bytes,
       "restoreMs": p.restoreMs, "missingGrids": state.missingGridsJson},
     "displayPresets": p.doc.displayPresets.len,
-    "filters": p.doc.hasProcessing, "opening": state.projectOpening,
+    "opening": state.projectOpening,
     "recordsQuestion": state.dbFind.question, "recordsTaking": state.dbFind.taking,
     "earlierOutputs": earlier, "gridFolders": state.gridFolders}
   let settings = state.projectSettingsJson

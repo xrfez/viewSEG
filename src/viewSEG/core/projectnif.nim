@@ -682,7 +682,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
   of vmAutomatic: discard
   of vmNamed: w.value("vendorMap", d.vendorChoice.name)
   of vmNone: w.value("vendorMap", "") # (a named map is never empty)
-  if d.hasProcessing: w.writeProcessing(d.processing)
+  w.writeProcessing(d.processing)
   w.writeDisplayPresets(d.displayPresets)
   if d.hasOutputPatterns: w.writeOutputPatterns(d)
   if d.outputPattern.len > 0: w.value("outputPattern", d.outputPattern)
@@ -2056,7 +2056,6 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "importing": r.importFiles(c, result)
       of "processing":
         result.processing = readProcessing(c, name, Processing(), r.problems)
-        result.hasProcessing = true
       of "displayPresets":
         result.displayPresets = readDisplayPresets(c, name, r.problems)
       of "outputPatterns": r.outputPatterns(c, result)

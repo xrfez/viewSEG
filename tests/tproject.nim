@@ -22,6 +22,7 @@
 ## Omitting the relative branch of `matchesOriginal` lost the relative original.
 ## Omitting unheld entries from the survey node lost the only entry on save.
 ## Writing the old binary survey metadata again left a store node in the document.
+## Writing processing only when flagged omitted the unfiltered project choices.
 ## With the folder's copy of the
 ## database, the survey files' originals or the
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
@@ -98,7 +99,6 @@ proc main*() =
       sources: 1200,
       receivers: 3954, relations: 1200)
     d.processing = Processing(band: pbBandPass, f1: 5, f2: 10, f3: 50, f4: 70)
-    d.hasProcessing = true
     let text = projectDocument(d)
     doAssert "(copy " notin text and "(path \"../field/day1\")" in text, text
     var problems: seq[string]
@@ -109,9 +109,14 @@ proc main*() =
     doAssert back.options.trailingDigits and back.options.lineNames == d.options.lineNames
     doAssert back.units == d.units and back.notes == d.notes
     doAssert "(store " notin text and back.store == StoreInfo(), "legacy store written back"
-    doAssert back.hasProcessing and back.processing.band == pbBandPass and back.processing.f3 == 50
+    doAssert back.processing == d.processing
     doAssert back.displayPresets.len == 0 and "(displayPresets" in text,
       "empty preset list missing from project"
+    let unfiltered = readProject("(project (version 1) (name \"Unfiltered\"))",
+      "project.nif", problems)
+    doAssert unfiltered.processing == Processing(), "absent plot filters changed the default"
+    doAssert "(processing" in projectDocument(unfiltered),
+      "project omitted its unfiltered plot choices"
     # A later version's part is kept and written back; a newer version is said.
     let later = text.replace("(version 1)", "(version 1)\n (picks (file \"x\"))")
     let l = readProject(later, "project.nif", problems)

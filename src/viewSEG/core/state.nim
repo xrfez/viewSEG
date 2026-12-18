@@ -8195,7 +8195,6 @@ proc applyCmdProcessing(state: var AppState; cmd: Command) =
       inc p.revision
       if state.project.choices.editProcessing(state.project.doc.processing, was, pr,
           keeps(cmd.origin) and not cmd.processingForSession):
-        state.project.doc.hasProcessing = true
         state.projectChanged()
       if cmd.origin == coAgent: # the popover's warning for a width the record cannot resolve
         for n in pr.notches:

@@ -153,8 +153,7 @@ type
     imported*: Time ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset] ## named displays in the order saved
-    processing*: Processing ## the plot's filters in the project
-    hasProcessing*: bool ## `processing` was set in the project (else the user's stand)
+    processing*: Processing ## stored plot filters, unfiltered when absent from the file
     outputPatterns*: seq[OutputPattern]
       ## how a file written from this project is named
     hasOutputPatterns*: bool

@@ -80,22 +80,18 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
   if relaunch and make: state.relaunch.makeFor(p.job, state.log)
 
-func defaultProjectOptions*(state: AppState): NewProject =
-  ## The default project takes the processing in effect and starts without
-  ## display presets or a window arrangement.
-  NewProject(name: DefaultProjectName,
-    processing: state.liveProcessing, takeProcessing: true)
+const DefaultProjectOptions = NewProject(name: DefaultProjectName)
 
 proc openDefault*(state: var AppState; by: CommandOrigin) =
   ## Opens or creates the default project and answers requests waiting for it.
   let dir = state.projectGap.dir
   if dir.len > 0 and state.project.dir != dir:
-    state.openProject(dir, by, orMake = true, np = state.defaultProjectOptions)
+    state.openProject(dir, by, orMake = true, np = DefaultProjectOptions)
   if state.project.job == NoJob or state.project.jobDir != dir: state.projectGap.answered()
 
 proc newProject*(state: var AppState; cmd: Command) =
   ## Makes a project with the window arrangement in effect and the first entry for each
-  ## data folder. Takes the presets in effect only when requested. Opens the
+  ## data folder. Takes the filters in effect and, when requested, the presets. Opens the
   ## project or requests a restart after creation.
   if cmd.projectPath.len == 0:
     state.ignore(cmd, "no folder was named for the project")
@@ -119,7 +115,7 @@ proc newProject*(state: var AppState; cmd: Command) =
       return
   let np = NewProject(name: name, data: data, arrangement: state.arrangement,
     presets: (if cmd.takePresets: state.livePresets else: @[]),
-    processing: state.liveProcessing, takeProcessing: true)
+    processing: state.liveProcessing)
   state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
     leaving = some(cmd))
 
@@ -145,5 +141,5 @@ proc openStartupProject*(state: var AppState; project: Option[string]; by: Comma
   state.project.jobBy = by
   state.project.job = state.jobs.submit(JobSpec(title: "Open the startup project",
     lane: jlInteractive, cancellable: false), startProjectWork(request, named,
-    state.projectGap, state.defaultProjectOptions, denied, state.inbox.poster,
+    state.projectGap, DefaultProjectOptions, denied, state.inbox.poster,
     state.recordsHome))

@@ -411,7 +411,7 @@ proc main*() =
       let spec = Processing(aux: true, dc: dcTrend, band: pbHighCut, f1: 1, f2: 3,
         f3: 90, f4: 120.5, notches: @[NotchFilter(hz: 50, widthHz: 1.5, harmonics: 4),
         NotchFilter(on: false, hz: 16.7)])
-      let doc = projectDocument(ProjectDoc(name: "Filters", processing: spec, hasProcessing: true))
+      let doc = projectDocument(ProjectDoc(name: "Filters", processing: spec))
       doAssert "(processing" in doc and "(band highCut)" in doc, doc
       var problems: seq[string] = @[]
       let back = readProject(doc, "project.nif", problems)

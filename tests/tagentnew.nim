@@ -9,6 +9,8 @@
 
 ## Without the tick check, an unticked New copied the previous presets.
 ## With the project count falling back to -1, an empty project reported -1.
+## Reporting the old filters flag exposed it again in the project part.
+## Omitting the filter snapshot from New lost the filters set before Allow once.
 
 import std/[assertions, json, options, os, strutils]
 import viewSEG/core/[agentask, layouts, project, state]
@@ -30,10 +32,13 @@ proc layoutOf(dir: string): string =
   var problems: seq[string] = @[]
   readLayout(readFile(dir / ProjectLayoutName), ProjectLayoutName, problems).imgui
 
-proc storedCount(st: AppState; fe: Frontend): int =
+proc projectPart(st: AppState; fe: Frontend): JsonNode =
   let answer = st.stateReport(fe, $(%*{"parts": ["project"]}))
   let report = parseJson(parseJson(answer)["content"][0]["text"].getStr)
-  result = report["project"]["displayPresets"].getInt
+  result = report["project"]
+
+proc storedCount(st: AppState; fe: Frontend): int =
+  st.projectPart(fe)["displayPresets"].getInt
 
 proc main*() =
   withFixtures fx:
@@ -50,8 +55,10 @@ proc main*() =
     var live = OnceLive
     var fe = Frontend(arrangement: proc (): string = live)
     var control: AgentControl
+    doAssert not st.projectPart(fe).hasKey("filters"), "project reported a filter ownership flag"
 
-    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+    let file = fx.surveySegy()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: file)
     doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
     let onceDir = fx.dir / "Once"
     var applied = false
@@ -61,6 +68,10 @@ proc main*() =
     doAssert st.openAsks.len == 1, "no ask was parked"
     st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
       presetAction: paSave, presetName: "While waiting")
+    let onceFilters = Processing(band: pbLowCut, f1: 2, f2: 6, aux: true)
+    var raw = onceFilters
+    raw.raw = true
+    st.apply Command(kind: ckProcessing, origin: coAgent, panel: MainPanel, processing: raw)
     doAssert st.livePresets.len == 1
     doAssert st.storedCount(fe) == 0, "empty project count was " & $st.storedCount(fe)
     doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
@@ -70,6 +81,8 @@ proc main*() =
       st.jobs.active.len == 0), "Allow once did not make the project"
     doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "While waiting",
       "Allow once missed the preset made before approval"
+    doAssert st.project.doc.processing == onceFilters,
+      "Allow once missed the filters set before approval"
     let onceText = layoutOf(onceDir)
     doAssert OnceLive in onceText, "Allow once saved the lagging arrangement: " & onceText
     doAssert Lagging notin onceText, "Allow once kept the lag: " & onceText
@@ -88,6 +101,12 @@ proc main*() =
     applied = false
     st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
       presetAction: paRename, presetName: "While waiting", presetNewName: "At grant")
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: file)
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    var grantFilters = onceFilters
+    grantFilters.notches = @[NotchFilter(hz: 33)]
+    st.apply Command(kind: ckProcessing, origin: coAgent, panel: MainPanel,
+      processing: grantFilters)
     let granted = st.runCommand(fe, $(%*{"kind": "new project", "projectPath": grantDir,
       "projectName": "Grant", "takePresets": true}), applied)
     doAssert applied, "the grant did not apply: " & granted
@@ -96,6 +115,7 @@ proc main*() =
       st.jobs.active.len == 0), "the grant did not make the project: " & granted
     doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "At grant",
       "the grant missed the live preset"
+    doAssert st.project.doc.processing == grantFilters, "the grant missed the effective filters"
     let grantText = layoutOf(grantDir)
     doAssert "Applied" in grantText, "the grant saved the lagging arrangement: " & grantText
     doAssert Lagging notin grantText and OnceLive notin grantText, grantText
@@ -119,6 +139,7 @@ proc main*() =
       st.jobs.active.len == 0), emptied
     doAssert st.storedCount(fe) == 0 and st.livePresets.len == 0,
       "the grant copied presets without a tick"
+    doAssert st.project.doc.processing == grantFilters, "unticked New dropped the filters"
     let emptyText = layoutOf(emptyDir)
     doAssert KeptText in emptyText, "empty text replaced the arrangement: " & emptyText
 

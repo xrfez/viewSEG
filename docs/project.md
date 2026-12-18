@@ -898,7 +898,8 @@ before has none of these and takes their defaults, without a message.
 Display presets and plot filters are kept in `project.nif`.
 A plot filter edit saves only the changed group. Raw affects the current layer.
 The spectrum's Aux button and agent filter commands last for the session.
-Older settings files' plot filters are ignored.
+The program skips plot filter entries in older `settings.nif` files and drops them
+the next time it saves the settings.
 
 The windows' arrangement and job settings (the Files window's sort order, filter text, and controller and
 vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). A map layer's size scale and show tick are the project's alone in the same way, named by the file as the project holds it (a survey file's project-relative path; the shot table's layer is named `shot table`, so its size and tick come back with the project like any other), its role and its kind: they come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. A window setting for the map is taken onto the loaded layers and onto what the session remembers of a layer that is not loaded, so what is drawn agrees with the book, and a layer returned to untouched is drawn at scale 1 and shown, also when it is loaded again. A file the project does not hold is not written, and a size or tick set on it lasts the session, as does the highlight's tick. An entry whose layer is not loaded is kept. The group ticks, the pan and zoom, the filters, the ruler and the underlay rows are not part of it. Closing the project opens the default project: its presets, filters, windows and window settings come back (default docking when that project has no layout).
@@ -910,15 +911,17 @@ in (`~/viewSEG projects`, on Windows `Documents\viewSEG projects`, by default; C
 the data folders (the folder Files lists, by default; Add a data folder...), and *Take my
 display presets*. With the box ticked, the new project keeps the presets in effect
 when it is created, including temporary changes. With the box clear, the new project
-starts without display presets. The plot's filters are copied into the project
-too. A project is open at every moment (the default project at least, below), so the project
+starts without display presets. New always copies the plot filters in effect, including
+temporary filter edits. Raw starts off on a fresh layer. A project is open at every
+moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
 project). A data folder selected twice is kept once, with its first spelling. If New is
 refused, one sentence says why and the current project stays open.
 New writes the current docking, floating windows, sizes and visibility to the new project's
 `layout.nif` when an arrangement is available. The new project starts with an empty window
-book. Automatic creation of the default project skips the layout file.
+book. Automatic creation of the default project starts with unfiltered plots and skips
+the layout file.
 New checks the folder first (it must be empty apart from the lock and file manager files,
 and hold no project), then takes the destination lock, checks again, and writes the project files.
 If creation fails, viewSEG removes the files and empty folders it just made. A folder that
