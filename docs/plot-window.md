@@ -834,7 +834,9 @@ or why it has none ("SNR not measured: killed", "dead in the headers", "no first
 time", "no room before the first break", "another component of its node is not measured", "an
 unrotated geophone whose node's station is not known", ...), and the record's median ("record
 median SNR 10.4 dB, 40 of 48 measured"); the key's tooltip gives the median too. The numbers are
-fixed; no limit flags a trace yet. The extra read takes only the samples the windows span.
+fixed. No limit flags a trace yet. For each chunk of ordinary traces, the extra read spans
+both windows of every trace to be measured, with one sample of padding on either side where
+available. For a correlated view it reads whole listen traces.
 
 The setting is the window's, off in a new one until turned on, and kept with the plot's
 display (`firstBreaks` in `settings.nif`) so a new plot starts as the last was left; a display

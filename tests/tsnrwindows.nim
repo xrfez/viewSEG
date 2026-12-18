@@ -10,6 +10,8 @@
 ## rejected a NaN outside both windows. Omitting the finite reference row gave "no room".
 ## Returning early when both times were absent hid row 5's reason and the median.
 ## Using the displayed fit for SNR gave "pick choice moved SNR".
+## Removing the late read checks separately lost an unreadable row, kept picks after a cut
+## or read again after a cut during the smoothed SNR pass for As recorded picks.
 ## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
 ## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
 ## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
@@ -25,11 +27,14 @@
 
 import std/[assertions, math, os, strutils]
 import parseSEG
+from parseSEG/model/traceindex import mindex
 import processSEG/core/pool
 import processSEG/synth
 import processSEG/qc/snr
 import viewSEG/core/[firstbreakjobs, firstbreaks, mapkinds, snrwindows]
 import viewSEG/core/state
+from viewSEG/core/cutfile import cutWords
+from viewSEG/core/filesystem import FsOp, foMapped, setFsHook
 import utils/[fixtures, noisefiles, waiting]
 
 const
@@ -130,6 +135,12 @@ proc shownBreaks(path: string; overlay: bool; basis = pbSmoothed): FirstBreaks =
     st.jobs.active.len == 0), "no first breaks were kept"
   result = st.firstBreaks[0]
   st.shutdown()
+
+when not defined(windows):
+  var mappedReads {.threadvar.}: int
+
+  proc countReads(op: FsOp; path: string) =
+    if op == foMapped: inc mappedReads
 
 proc main*() =
   block aKnownRatioAndNoiseAlone:
@@ -285,6 +296,48 @@ proc main*() =
         for i in 0 ..< Count:
           doAssert same(raw.snrDb[i], scan.snrDb[i]) and raw.snrWhy[i] == scan.snrWhy[i],
             "pick choice moved row " & $i
+
+  block unreadableOnlyDuringSnr:
+    withFixtures fx:
+      let path = fx.snrShot("late-row.sgy")
+      var f = openSeismic(path, keys = true)
+      defer: f.close()
+      let file = addr f
+      # Give just one row an undecodable codec after both pick passes.
+      var injected = false
+      proc failRow(done, total: int): bool =
+        if done == total and not injected:
+          file[].mindex.codecs.add TraceCodec(kind: skSegy)
+          file[].mindex.entries[10].record = uint32(file[].index.codecs.high)
+          injected = true
+        result = true
+      let b = breaksOfRecord(file, path, 0 ..< f.len, [], failRow)
+      doAssert injected and b.state == bkDone and b.twoPass and b.skipped[10] == srNone
+      doAssert b.snrWhy[10] == snUnreadable and b.snrDb[10].isNaN, "lost unreadable row"
+      doAssert b.snrWhy[9] == snMeasured and b.snrWhy[11] == snMeasured
+
+  when not defined(windows): # Windows will not shrink a mapped file.
+    block cutAfterBothPickPasses:
+      withFixtures fx:
+        for basis in [pbSmoothed, pbAsRecorded]:
+          let path = fx.snrShot("late-cut.sgy")
+          var f = openSeismic(path, keys = true)
+          defer: f.close()
+          let prefix = readFile(path)[0 ..< int(f.traceEntry(10).offset)]
+          var cut = false
+          proc cutFile(done, total: int): bool =
+            if done == total and not cut:
+              writeFile(path, prefix)
+              cut = true
+            result = true
+          mappedReads = 0
+          setFsHook(countReads)
+          defer: setFsHook(nil)
+          let b = breaksOfRecord(addr f, path, 0 ..< f.len, [], cutFile, pick = basis)
+          doAssert cut and b.twoPass
+          doAssert b.state == bkFailed and b.picked == 0, "kept picks after cut"
+          doAssert cutWords(false) in b.why and path.extractFilename in b.why, b.why
+          doAssert mappedReads == 3, "read again after cut"
 
   block theWindowsAndTheirWords:
     let p = snrParams(40)

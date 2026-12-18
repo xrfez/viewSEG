@@ -262,7 +262,8 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## counts, where the offsets came from; `unit` is the offsets' and `fromSurvey` says the
   ## survey gave it), and the record's median signal-to-noise ratio (`summaryWords`); a click
   ## on the rest (or on the wheel at its end) opens the popover: where the model comes from
-  ## (fitted, or the one the user gives), the bars' colours and size. The result says whether `d` changed.
+  ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
+  ## `d` changed.
   result = (false, d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)

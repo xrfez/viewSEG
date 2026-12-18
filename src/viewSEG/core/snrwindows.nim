@@ -33,6 +33,7 @@ const
   SnrMeaning* = "(signal + noise) / noise in dB: the mean power of the 500 ms after the " &
     "first-break model time over that of up to 500 ms before it, the model's guide window " &
     "between them, each window's mean removed; noise alone reads about 0 dB"
+    ## The definition of signal-to-noise shown as `snrMeaning` in the picks summary.
 
 type
   SnrReason* = enum
