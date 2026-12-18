@@ -22,7 +22,8 @@
 ##   (`NoiseWork.shared`) or, when none is there, finds them itself and
 ##   posts them for the overlay, so a record is picked once.
 ## - **Low SNR:** the record's measured SNR values below the project limit, using the
-##   same first-break result as the noisy-trace test.
+##   same first-break result as the noisy-trace test. With no measured trace, the filter
+##   says not checked.
 ## - **Against the template** (the relation records of the record's domain:
 ##   a shot's X record, found by its source station (`core/relationcheck`), or
 ##   a receiver gather's O records, found by its receiver station and checked
@@ -455,7 +456,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## (`noise.settings`), on the first breaks `noise.shared` holds or, when it
   ## holds none, on those it finds itself and posts with the result. A shot's
   ## template-only noise check uses the same winning X channel relations as Quality.
-  ## With `minSnrDb` set it marks traces whose measured SNR is below the given dB limit.
+  ## With `minSnrDb` set it marks traces whose measured SNR is below the given dB limit
+  ## or reports not checked when no trace has a measurement.
   ## Submit with the file in `reads`; `relations` is read in place, never copied.
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
@@ -584,12 +586,6 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
           else:
             seismic.add i
             if k.status == tsDead: hits[mfDead].traces.add base + traces.a + i
-        if minSnrDb.isSome:
-          let limit = minSnrDb.get
-          for i in seismic:
-            let trace = traces.a + i
-            if br.snrOf(trace) < limit:
-              hits[mfLowSnr].traces.add base + trace
         if relations.isNil:
           for m in [mfMissing, mfUnlisted, mfDuplicate]:
             (hits[m].state, hits[m].note) = (fsNotChecked, "no relation file is loaded, and " &
@@ -627,6 +623,19 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
         for m in TraceFilters - {mfMissing, mfUnlisted, mfDuplicate} - GeometryFilters:
           hits[m].count = hits[m].traces.len
           hits[m].note = "traces"
+        if minSnrDb.isSome:
+          let limit = minSnrDb.get
+          var measured = false
+          for i in seismic:
+            let trace = traces.a + i
+            let snr = br.snrOf(trace)
+            measured = measured or not snr.isNaN
+            if snr < limit:
+              hits[mfLowSnr].traces.add base + trace
+          hits[mfLowSnr].count = hits[mfLowSnr].traces.len
+          if not measured:
+            (hits[mfLowSnr].state, hits[mfLowSnr].note) =
+              (fsNotChecked, "no trace of the record has an SNR")
         if noiseError.len > 0:
           for m in NoiseFilters: (hits[m].state, hits[m].note) = (fsNotChecked, noiseError)
         if summary.ready:

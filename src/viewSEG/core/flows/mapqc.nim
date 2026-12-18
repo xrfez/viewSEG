@@ -140,13 +140,13 @@ proc followFirstBreaks(state: var AppState) =
   var kept: seq[FirstBreaks]
   for b in state.breaks.mitems:
     var superseded = state.findSession(b.key.file) < 0
-    var wantedNow = false
+    var wantedNow = b.state == bkFailed and state.recordQc.key.minSnrDb.isSome and
+      b.key == state.recordQc.pickKey
     for (key, _) in wanted:
       if key == b.key: wantedNow = true
       elif b.key.supersededBy(key):
         superseded = true
-    # a result no panel wants is kept only when done (to show while another guide's picks are
-    # made, or to step back to); a failed one goes, so asking again picks again
+    # Keep completed picks for stepping back to a record or while another guide's picks run.
     if superseded or (not wantedNow and b.state != bkDone):
       if b.job != NoJob:
         discard state.jobs.cancel(b.job)
@@ -320,7 +320,7 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   ## their source); and the shots whose listed spread is not the template's.
   ## With no record shown, each enabled record filter is `fsNotChecked` with
   ## the note "no record is shown"; the survey-wide spread check still applies.
-  ## An enabled low SNR filter without a limit says where to set one.
+  ## Low SNR says why when its limit is missing or no trace in the record has an SNR.
   let on = state.settings.map.filters
   for f in TraceFilters * on: result[f] = state.recordQc.hits[f]
   if mfBreakOffModel in on: result[mfBreakOffModel] = state.breakFilters.hits.offModel

@@ -984,7 +984,9 @@ counts and earlier reports as they were."
 
 The Map's **Low SNR** filter marks and counts traces in the record shown whose measured
 SNR is below the project's minimum. Traces without a measurement keep their reason in the
-first-break readout. Changing the minimum updates the Map filter.
+first-break readout. If no trace was measured, the filter says **not checked** and its
+tooltip explains why. Clearing the minimum leaves an enabled filter visible so you can
+untick it. Changing the minimum updates the Map filter.
 
 ### The project's job counts
 

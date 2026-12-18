@@ -10,19 +10,19 @@
 ##
 ## Seen to fail: with the signature test out of `followRecordQc`, the `.dat` started a
 ## job; with the notes out of `filterHits`, "no note"; with the key test out of `followRecordQc`
-## (a job for every frame), the seismic record never settled. Not tested: the failed pick of the first breaks
-## (`bkFailed`, counted as an answer in `followRecordQc`'s key): no fixture makes the picker fail
-## (a SEG-Y without a sample interval cannot be written, and one patched by hand still read one);
-## the `.dat` of the report hit it, and the signature exemption now keeps it out of reach.
+## (a job for every frame), the seismic record never settled.
 ## Omitting "low SNR" from the map filter list failed "low SNR filter is missing".
 ## Removing the missing-limit guards exposed the option, started a record job or left no reason.
 ## Without the signature exemption, the signature started a job. Without checking the toggle,
 ## a disabled filter asked for first breaks. Leaving low SNR out of the picking schedule left
 ## the job without ownership of the picks. Omitting the limit from the job key kept the old
 ## count on a limit change. Adding low SNR to the amplitude filters started a separate pass.
+## Removing the no-measurement result reported a noise record as checked.
+## Dropping a failed pick still used by Low SNR restarted its check on an auxiliary-only record.
 
-import std/[atomics, os, sequtils, strutils]
+import std/[assertions, atomics, os, sequtils, strutils]
 import parseSEG
+import processSEG/synth
 import viewSEG/core/[firstbreaks, mapkinds, optiondocs, state]
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
@@ -53,6 +53,20 @@ proc frames(st: var AppState; n: int) =
 proc queued(st: AppState): int =
   for j in st.jobs.list:
     if j.spec.title == "Check the record shown for the map's filters": inc result
+
+proc noiseRecord(path: string; auxiliary: bool) =
+  ## No offsets or coherent signal. An auxiliary-only record has no pickable trace.
+  var writer = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
+  for i in 0 ..< 8:
+    var trace = newSeq[float32](1000)
+    trace.addNoise(0.1, int64(i + 1))
+    var keys = initTraceKeys()
+    (keys.record, keys.channel, keys.intervalUs, keys.status) =
+      (1.0, float64(i + 1), 2000.0, tsLive)
+    if auxiliary:
+      (keys.traceCode, keys.status) = (6'i16, tsAuxiliary)
+    writer.writeTrace(keys, trace)
+  doAssert writer.close().len == 0
 
 proc main*() =
   block optionalSnrFilter:
@@ -96,6 +110,37 @@ proc main*() =
       let cleared = st.filterHits[mfLowSnr]
       doAssert cleared.state == fsNotChecked and cleared.traces.len == 0 and cleared.count == 0 and
         not st.row.available and "Minimum SNR" in st.row.whyNot, "clear must remove low SNR hits"
+
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0)
+      for auxiliary in [false, true]:
+        let noisePath = fx.dir / (if auxiliary: "auxiliary.sgy" else: "noise.sgy")
+        noiseRecord(noisePath, auxiliary)
+        st.setFilters({})
+        st.open(noisePath)
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)
+        let before = st.queued
+        st.setFilters({mfLowSnr})
+        let check = st.recordQc.job
+        doAssert check != NoJob
+        doAssert st.settle(st.jobs.list.anyIt(it.id == check and it.state == jsDone))
+        st.frames(25)
+        doAssert st.recordQc.job == NoJob and st.queued == before + 1,
+          "a record with no SNR measurements must be checked just once"
+        let unchecked = st.filterHits[mfLowSnr]
+        let pickState = if auxiliary: bkFailed else: bkDone
+        doAssert st.firstBreaks.anyIt(it.key.file == st.sessions[0].id and
+          it.state == pickState and it.snr.measured == 0), "expected a pick with no SNR"
+        doAssert unchecked.state == fsNotChecked and unchecked.count == 0 and
+          unchecked.traces.len == 0 and unchecked.note == "no trace of the record has an SNR",
+          "a record with no SNR measurements must say not checked"
+        doAssert not st.row.available and st.row.whyNot == unchecked.note and
+          "not checked" in st.row.label and unchecked.note in st.row.explain
+        st.setFilters({})
+        doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
+          "a failed pick stayed after Low SNR was disabled"
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0)
 
   for kind in ["dat", "vib"]:
     withFixtures fx:

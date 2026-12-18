@@ -1031,7 +1031,8 @@ Use `qcClearSnr: true` to clear it.
 With a minimum SNR set, include `"low SNR"` in `map filters` to mark traces in the record
 shown whose measured SNR is below that limit. The result has the same count and trace IDs
 as `state`'s `map.filters`. Without a minimum, `mapOptions` gives the reason the filter is
-unavailable. An enabled filter reports that reason as `not checked`.
+unavailable. An enabled filter reports that reason as `not checked`. With a minimum
+set, an enabled filter also reports `not checked` if the record has no SNR measurements.
 
 At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
 its records database: the receiver stations or the shots with the figures the Missing traces

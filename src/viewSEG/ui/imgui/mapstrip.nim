@@ -335,35 +335,36 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
     marks.mark("map.noise tip " & hint)
     tip(hint)
   let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
+  let hasSnrLimit = snrLimitOf(st.inProject, st.project.doc.qcLimits).isSome
   for f in FilterOrder:
-    if f == mfLowSnr and snrLimitOf(st.inProject, st.project.doc.qcLimits).isNone:
+    var on = f in st.settings.map.filters
+    if f == mfLowSnr and not hasSnrLimit and not on:
       p.filterLabels[f] = ""
       igTextWrapped(("To use Low SNR, " & SnrLimitNeeded & ".").cstring)
       marks.mark("map.filter low SNR unavailable")
-      continue
-    igPushID_Int(cint(ord(f) + 1000))
-    # its mark, as the map draws it: a shape of its own, the colour of its kind
-    glyphIcon(filterInk(t, f, ink.background), ink.background, f.shapeOf, FilterMarks[f].symbol,
-      "##mark")
-    marks.mark("map.filter mark " & $f)
-    igSameLine(0, -1)
-    var on = f in st.settings.map.filters
-    let h = if on: hits[f] else: FilterHits()
-    p.filterLabels[f] = filterLabel(f, h)
-    if igCheckbox(mapLabelArg(filterId(f), p.filterLabels[f]).cstring, addr on):
-      var s = st.settings
-      if on: s.map.filters.incl f else: s.map.filters.excl f
-      res.commands.add Command(kind: ckSettings, settings: s)
-    marks.mark("map.filter " & $f)
-    tip(mapTipArg(filterId(f), filterTip(f, h, st.amplitudeInEffect.outlierZ)))
-    if on and h.traces.len > 0:
+    else:
+      igPushID_Int(cint(ord(f) + 1000))
+      # its mark, as the map draws it: a shape of its own, the colour of its kind
+      glyphIcon(filterInk(t, f, ink.background), ink.background, f.shapeOf, FilterMarks[f].symbol,
+        "##mark")
+      marks.mark("map.filter mark " & $f)
       igSameLine(0, -1)
-      if igSmallButton(mapLabelArg(filterId(f) & ".select", FilterSelectLabel).cstring):
-        res.commands.add Command(kind: ckSelect, traces: h.traces, mode: smReplace)
-      marks.mark("map.filter select " & $f)
-      tip(mapTipArg(filterId(f) & ".select", filterSelectTip(h.traces.len)))
-    if f == mfPositionOff and on: p.toleranceRow(st, marks, res)
-    igPopID()
+      let h = if on: hits[f] else: FilterHits()
+      p.filterLabels[f] = filterLabel(f, h)
+      if igCheckbox(mapLabelArg(filterId(f), p.filterLabels[f]).cstring, addr on):
+        var s = st.settings
+        if on: s.map.filters.incl f else: s.map.filters.excl f
+        res.commands.add Command(kind: ckSettings, settings: s)
+      marks.mark("map.filter " & $f)
+      tip(mapTipArg(filterId(f), filterTip(f, h, st.amplitudeInEffect.outlierZ)))
+      if on and h.traces.len > 0:
+        igSameLine(0, -1)
+        if igSmallButton(mapLabelArg(filterId(f) & ".select", FilterSelectLabel).cstring):
+          res.commands.add Command(kind: ckSelect, traces: h.traces, mode: smReplace)
+        marks.mark("map.filter select " & $f)
+        tip(mapTipArg(filterId(f) & ".select", filterSelectTip(h.traces.len)))
+      if f == mfPositionOff and on: p.toleranceRow(st, marks, res)
+      igPopID()
   let geometry = geometryShown(st)
   if geometry.len > 0:
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))

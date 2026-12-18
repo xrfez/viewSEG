@@ -26,8 +26,9 @@
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
 ## "Noisy" and "Killed" labels instead of "not checked".
 ## Always offering the low SNR checkbox failed "no minimum SNR must hide the filter toggle".
+## Hiding the enabled filter after clearing its limit failed "Low SNR must remain untickable".
 
-import std/[math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
@@ -124,8 +125,20 @@ proc runMain() =
     proc clearSnr(f: FrameInfo) = f.apply Command(kind: ckQcLimits, qcClearSnr: true)
     step("low SNR is offered with a limit", setSnr, proc (f: FrameInfo): bool =
       f.markOf("map.filter low SNR").size.x > 0)
-    step("clearing the limit removes the toggle", clearSnr, proc (f: FrameInfo): bool =
-      f.markOf("map.filter low SNR unavailable").size.x > 0 and
+    tickWhenSteady(mfLowSnr)
+    step("an enabled Low SNR can be unticked after clearing its limit", clearSnr,
+      proc (f: FrameInfo): bool =
+      let rows = f.frontend.mapOptions()
+      let row = rows.mapRow("map.filter.low-snr")
+      doAssert row.id.len > 0
+      if row.available: return false
+      doAssert row.value == "on" and "not checked" in row.label and "Minimum SNR" in row.whyNot
+      doAssert f.markOf("map.filter low SNR").size.x > 0, "Low SNR must remain untickable"
+      doAssertDrawnAreRows(mapDrawnWords(), rows, [row.id])
+      true)
+    step("Low SNR is off and unavailable", filterTick(mfLowSnr), proc (f: FrameInfo): bool =
+      mfLowSnr notin f.core.settings.map.filters and
+        f.markOf("map.filter low SNR unavailable").size.x > 0 and
         f.markOf("map.filter low SNR").size.x == 0)
     # (noisy last: its result puts a line of words above the list, moving every row below it)
     tickWhenSteady(mfDead)
