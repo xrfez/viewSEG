@@ -337,7 +337,7 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # The project open cycle, by an alias: `core/project` and `reads/project` have its name.
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
-from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, clearSession,
+from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices,
   closeProject, dropHeld, dropShotLogs, endProjectWork, forgetSaves, loadReferences,
   projectFolder, reloadVendorMaps, saveArrangement, saveProject, saveSettings, stopShotTraces,
   takeFolderCopy, takeOpened, takeProject, takeSaved

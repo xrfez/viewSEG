@@ -5,6 +5,7 @@
 ## default project, the survey wait, the new start; `ccDefer` dropped from `leaves`.
 ## For Open, the tables also fail with each request, arrival, outcome, inspection,
 ## startup, fallback or job-end condition removed in isolation.
+## The switch table fails without each close, store, replacement or creation choice.
 
 import std/assertions
 from viewSEG/core/agentlevels import alKeep, alLook
@@ -74,6 +75,21 @@ proc main*() =
       doAssert d.leaves == (d in {ccDefer, ccRestart, ccHere}), $d
     doAssert not ccNotOpen.leaves and not ccDefault.leaves
     doAssert ccDefer.leaves and ccRestart.leaves and ccHere.leaves
+
+  block switch_every_case:
+    # Each row covers both records choices. Only a local leave may adopt the user store.
+    for (wasIn, created, restoreUser, keepStore, switchStore) in [
+        (false, false, false, swFirstOpen, swFirstOpen),
+        (false, true, false, swFirstNew, swFirstNew),
+        (true, false, false, swReplaceOpen, swReplaceOpen),
+        (true, true, false, swReplaceNew, swReplaceNew),
+        (false, false, true, swStay, swStay),
+        (false, true, true, swStay, swStay),
+        (true, false, true, swLeave, swUserRecords),
+        (true, true, true, swLeave, swUserRecords)]:
+      for (switchRecords, want) in [(false, keepStore), (true, switchStore)]:
+        let got = switchDisposition(wasIn, created, restoreUser, switchRecords)
+        doAssert got == want, "wanted " & $want & ", got " & $got
 
   block open_requests:
     for (origin, level, busy, sameDir, make, inProject, restarts, want) in [

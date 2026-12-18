@@ -549,3 +549,26 @@ func failureDisposition*(deferred: bool; status: JobState): OpenEndDisposition =
     if deferred: oeDeferred
     elif status == jsFailed: oeFailed
     else: oeCancelled
+
+type
+  SwitchDisposition* = enum ## How to hand off the session on a local close or successful open.
+    swStay                  ## No project to close.
+    swLeave                 ## Leave without adopting another records store.
+    swUserRecords           ## Leave and adopt the user's records store.
+    swFirstOpen             ## Clear the loose session and report discarded lists.
+    swFirstNew              ## Keep open files and carry lists and sensors into the new project.
+    swReplaceOpen           ## Leave the old project and restore an existing one.
+    swReplaceNew            ## Leave the old project and start a new one with its own lists.
+
+func switchDisposition*(wasIn, created, restoreUser, switchRecords: bool): SwitchDisposition =
+  ## A local close returns to the user context (`restoreUser`), optionally switching
+  ## records stores. An incoming project always binds its own store after handoff.
+  ## Only a first creation keeps the open files, station moves, trace rules and sensors.
+  if restoreUser:
+    if not wasIn: result = swStay
+    elif switchRecords: result = swUserRecords
+    else: result = swLeave
+  elif wasIn:
+    result = if created: swReplaceNew else: swReplaceOpen
+  else:
+    result = if created: swFirstNew else: swFirstOpen

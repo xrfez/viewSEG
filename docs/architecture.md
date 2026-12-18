@@ -88,7 +88,8 @@ refusal, which comes first), and `closeDisposition` says what Close project does
 leaving close go on. The project flow uses `openDisposition` to choose whether to inspect,
 make or open a project and how to handle each reply. It uses `failureDisposition` to
 decide whether to retain a refusal, open the default or keep a deferred reply pending.
-The decisions stay inside core.
+For a local close or successful open, `switchDisposition` decides which session to clear,
+what to carry and whether to adopt the user records store. The decisions stay inside core.
 It imports no other `core/app` module. `core/app/relaunch`,
 `core/app/leaveask` and `core/app/defaultproject` pass on their entry points.
 Each exposes only the `turn` or `dir` overloads for its own state type.
@@ -266,7 +267,11 @@ lock release for replies posted by workers that outlive shutdown. Shutdown repos
 unread replies to release their locks. The inbox exposed through `core/state` offers the
 ordinary frame drain.
 `core/state` supplies the join cleanup (`dropOldJoins`) for the leave and the open. On a
-completed open, `takeOpened` captures correlation marks before leaving the old project. It binds
+completed open, `takeOpened` passes the switch decision to `adoptProject`, which captures
+correlation marks before leaving the old project. Creating the first project keeps the open
+files and carries station moves, trace rules and sensors. Opening an existing project instead
+clears the session and reports the discarded lists. Only a non-default project updates the
+recent projects and last project. The flow binds
 the new records store before requesting survey restore, starts the data-folder listing, checks
 which open files need their correlation marks refreshed, and loads underlays last. `takeProject`
 handles inspection replies separately from open replies and passes survey restore replies to the
@@ -2167,7 +2172,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the defaults), and a `<config>/layout.nif` an older version left is neither read nor written. The
   start arranges the windows as the layout of the project it opens says (default docking when it has none),
   in one hidden draw, before it shows the main window, so the first picture shown is that arrangement.
-  `takeOpened` sets `layoutOnDisk` from the project open job's result. When a save goes to
+  `takeProjectLayout` sets `layoutOnDisk` from the project open job's result. When a save goes to
   the disk thread, `saveArrangement` sets it too. This lets a book returned to the defaults
   overwrite the existing file without a disk lookup on the UI thread.
   Named layouts save the arrangement only. `ckSaveLayout` writes

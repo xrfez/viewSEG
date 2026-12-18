@@ -417,10 +417,7 @@ proc cancelShotStores(state: var AppState) =
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
 
-proc clearSession*(state: var AppState) =
-  ## Closes every open file, takes the survey files off the map and cancels an import under
-  ## way: a project begins, or ends, with nothing of before.
-  state.dropShotLogs()
+proc cancelSessionWork(state: var AppState) =
   if state.survey.joining.job != NoJob:
     discard state.jobs.cancel(state.survey.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)
@@ -442,10 +439,14 @@ proc clearSession*(state: var AppState) =
     if x.session == NoSession:
       discard state.jobs.cancel(x.job, force = true)
       state.survey.droppedLoads.add x.job
+
+proc closeSessionFiles(state: var AppState) =
   for o in state.opening.mitems: o.unwanted = true
   state.reopens.setLen 0 # a file cut short is not shown again in the next project
   state.watchOpen()
   while state.sessions.len > 0: state.closeSession(state.sessions.high, quiet = true)
+
+proc clearSessionMap(state: var AppState) =
   state.dropUnderlays()
   var ids: seq[SurveyLayerId] = @[]
   for i in 0 ..< state.survey.layers.layers.len:
@@ -454,6 +455,12 @@ proc clearSession*(state: var AppState) =
   for id in ids: discard state.survey.layers.remove(id)
   state.followMap()
   state.survey.surveyCount.forget()
+
+proc clearSession(state: var AppState) =
+  state.dropShotLogs()
+  state.cancelSessionWork()
+  state.closeSessionFiles()
+  state.clearSessionMap()
 
 proc releaseLock(state: var AppState) =
   # Lets the project's lock go, on a job (a close on a share may wait).
@@ -494,14 +501,35 @@ proc loadReferences*(state: var AppState; folder: string) =
   discard state.jobs.submit(JobSpec(title: "Read the reference archive", lane: jlInteractive),
     listWork(folder, state.inbox.poster))
 
-proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecords = true) =
-  ## Saves the open project, clears its session and hands over pending edits before
-  ## releasing its lock. Restores the default window book and reloads the user archive.
-  ## Adopts the user records store when `switchRecords` is true. The records hand-over and
-  ## store adoption call `dropOldJoins` when needed. With no project open it does nothing;
-  ## a pending profile change note is dropped.
+proc useArchive(state: var AppState; folder: string) =
+  state.refsHome = folder
+  state.refs = ReferenceIndex()
+  state.refsLoaded = false
+  inc state.refsRev
+  state.loadReferences(state.refsHome)
+
+proc resetProjectWindows(state: var AppState) =
+  if state.windows != WindowBook() or state.keptWindows != WindowBook():
+    state.windows = WindowBook()
+    state.keptWindows = WindowBook()
+    inc state.windowsRev
+  state.layoutSaved = state.layoutRev
+  state.layoutOnDisk = false
+  # the project's sizes do not linger after it closes. Not a layout save.
+  state.clearMapLayerChoices()
+  state.adoptLoadedMap()
+
+proc forgetFolderCopy(state: var AppState) =
+  inc state.folderCopySerial # a look still on its way for the closed project is dropped
+  state.folderCopyState = ""
+  state.folderCopyPending = false
+  state.folderCopyAt = ""
+  state.folderCopySize = ""
+  state.localAt = ""
+
+proc leaveProject(state: var AppState; dropOldJoins: DropOldJoins) =
+  # Hand pending edits to the old store before releasing the project lock.
   template p: untyped = state.project
-  if p.dir.len == 0: return
   state.cancelShotStores()
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
@@ -517,22 +545,8 @@ proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecord
   state.survey.dropHeldAsk() # a leave does not wait for its answer
   state.dbFind.drop()
   state.releaseLock()
-  # With no project (tests only) the config folder's archive is the one in force, read again.
-  # With no records home there is none: the archive stays empty and writes nothing.
-  state.refsHome = if state.recordsHome.len > 0: referencesFolder(state.recordsHome) else: ""
-  state.refs = ReferenceIndex()
-  state.refsLoaded = false
-  inc state.refsRev
-  state.loadReferences(state.refsHome)
-  if state.windows != WindowBook() or state.keptWindows != WindowBook():
-    state.windows = WindowBook()
-    state.keptWindows = WindowBook()
-    inc state.windowsRev
-  state.layoutSaved = state.layoutRev
-  state.layoutOnDisk = false
-  # the project's sizes do not linger after it closes. Not a layout save.
-  state.clearMapLayerChoices()
-  state.adoptLoadedMap()
+  state.useArchive(if state.recordsHome.len > 0: referencesFolder(state.recordsHome) else: "")
+  state.resetProjectWindows()
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
@@ -540,13 +554,33 @@ proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins; switchRecord
   state.forgetSaves()
   inc state.rulesRevision # (none now)
   state.importReopenOnClose = false
-  inc state.folderCopySerial # a look still on its way for the closed project is dropped
-  state.folderCopyState = ""
-  state.folderCopyPending = false
-  state.folderCopyAt = ""
-  state.folderCopySize = ""
-  state.localAt = ""
-  if switchRecords: state.adoptRecords(dropOldJoins)
+  state.forgetFolderCopy()
+
+type SessionCarry = object
+  moves: StationMoves
+  rules: TraceRules
+  sensors: SensorTable
+  droppedMoves, droppedRules: int
+
+proc handOverSession(state: var AppState; d: SwitchDisposition;
+    dropOldJoins: DropOldJoins): SessionCarry =
+  template doc: untyped = state.project.doc
+  result = SessionCarry()
+  case d
+  of swStay: discard
+  of swLeave, swReplaceOpen, swReplaceNew: state.leaveProject(dropOldJoins)
+  of swUserRecords:
+    state.leaveProject(dropOldJoins)
+    state.adoptRecords(dropOldJoins)
+  of swFirstOpen:
+    state.saveProject()
+    state.clearSession()
+    state.forgetFileMemory(dropOldJoins)
+    result = SessionCarry(droppedMoves: doc.stationMoves.len, droppedRules: doc.traceRules.len)
+  of swFirstNew:
+    # Pending edits go to the user's database. Only the lists and sensors follow the files.
+    state.forgetFileMemory(dropOldJoins)
+    result = SessionCarry(moves: doc.stationMoves, rules: doc.traceRules, sensors: doc.sensors)
 
 proc reloadVendorMaps*(state: var AppState; loud = false; prepare = "") =
   ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
@@ -578,7 +612,9 @@ proc closeProject*(state: var AppState; cmd: Command; dropOldJoins: DropOldJoins
       state.change(cmd.origin, s): s.lastProject = ""
   of ccHere:
     let name = state.project.doc.name
-    state.leaveProject(dropOldJoins)
+    let action = switchDisposition(state.inProject, created = false, restoreUser = true,
+      switchRecords = true)
+    discard state.handOverSession(action, dropOldJoins)
     state.change(cmd.origin, s): s.lastProject = ""
     state.log.add(sevInfo, "project", "Closed the project " & name & ".")
     state.vendor.choice = VendorChoice()
@@ -655,6 +691,123 @@ proc releaseOpenLock(state: var AppState; dir: string; lock: FileLock) =
   discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
     cancellable: false), unlockWork(stageRelease(dir, lock)))
 
+proc bindProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
+    dropOldJoins: DropOldJoins) =
+  template p: untyped = state.project
+  let dir = news.dir
+  p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
+    folders: move news.folders, by: by,
+    surveyJob: NoJob,
+    lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  p.doc.store = StoreInfo()
+  state.dropHeld()
+  state.crs.voidCrsAsks()
+  state.jobCounts.leavePreview(state.jobs)
+  state.forgetSaves()
+  inc state.rulesRevision # (the project's rules are another list now)
+  state.dbFind.offer(dir, move news.found, state.recordsHome, state.recordsPath)
+  state.adoptRecords(dropOldJoins)
+
+proc applyCarry(state: var AppState; carry: SessionCarry) =
+  template p: untyped = state.project
+  if carry.moves.len > 0:
+    p.doc.stationMoves = carry.moves # (the open files already follow them)
+    state.projectChanged()
+  if carry.rules.len > 0:
+    p.doc.traceRules = carry.rules
+    state.projectChanged()
+  if carry.moves.len > 0 or carry.rules.len > 0: state.writeLists(BothLists)
+  if carry.sensors.len > 0:
+    p.doc.sensors = carry.sensors
+    state.projectChanged()
+  inc p.revision
+
+proc takeProjectLayout(state: var AppState; news: ProjectNews) =
+  if news.layoutFound:
+    if news.layout.len > 0:
+      state.loaded = Layout(imgui: news.layout, windows: news.windows)
+      inc state.loads
+      state.arrangement = news.layout
+    state.takeWindows(news.windows)
+    state.layoutSaved = state.layoutRev
+  elif state.arrangement.len > 0:
+    state.takeWindows(WindowBook())
+    inc state.layoutRev # the windows as they are, the project's own from now on
+    state.layoutAt = getMonoTime()
+  else:
+    state.takeWindows(WindowBook())
+  state.layoutOnDisk = news.layoutFound
+
+proc reportProject(state: var AppState; news: ProjectNews; carry: SessionCarry) =
+  template p: untyped = state.project
+  let dir = news.dir
+  if state.reportProjectOpenProblems(news.problems, news.retiredCsv): state.projectChanged()
+  if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
+    state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
+  state.vendor.choice = p.doc.vendorChoice
+  state.reloadVendorMaps()
+  state.log.add(sevInfo, "project", (if news.created: "Made the project " else:
+    "Opened the project ") & p.doc.name & " (" & dir & ")" &
+    ".")
+  state.askFolderCopy()
+  state.log.sayCarried(carry.moves.len, carry.rules.len, carry.droppedMoves, carry.droppedRules,
+    p.doc.fileMoves, p.doc.fileRules,
+    not isProjectId(p.doc.id))
+
+proc checkProjectFolders(state: var AppState): string =
+  template p: untyped = state.project
+  var missing: seq[string] = @[]
+  result = ""
+  for i, f in p.folders:
+    if f.state == psFound and result.len == 0: result = f.path
+    elif f.state == psMissing and i < p.doc.data.len: missing.add p.doc.data[i].displayName
+  if missing.len > 0:
+    state.log.add(sevWarning, "project", "The data " & (if missing.len == 1: "folder " &
+      missing[0] & " is" else: "folders " & missing.join(", ") & " are") & " not where the " &
+      "project last found " & (if missing.len == 1: "it" else: "them") & ": Locate... in the " &
+      "Project window says where " & (if missing.len == 1: "it is" else: "they are") & " now.")
+
+proc restoreProjectSurvey(state: var AppState; first: string; by: CommandOrigin) =
+  if first.len > 0:
+    # the folder the Files panel listed last in this project, else its first data folder
+    # (the scan finds out whether the last one is still there)
+    let start = state.project.lastFolderStart(first)
+    state.lastFolderTried = (start, if start != first: first else: "")
+    state.startListing(@[start], start, "", by)
+  if state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
+
+proc adoptProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
+    d: range[swFirstOpen..swReplaceNew]; isDefault: bool; dropOldJoins: DropOldJoins) =
+  let dir = news.dir
+  var wasMarks: seq[(string, string)] = @[]
+  for j, s in state.sessions:
+    if not s.derived:
+      wasMarks.add (s.diskPath, state.marksKeyOf(j))
+  let carry = state.handOverSession(d, dropOldJoins)
+  state.bindProject(news, by, dropOldJoins)
+  state.applyCarry(carry)
+  state.useArchive(referencesFolder(dir))
+  if not isDefault: # what is opened when nothing else is remembered
+    state.change(by, s):
+      s.recentProjects.addRecent(dir, MaxRecent)
+      s.lastProject = dir
+  state.takeProjectLayout(news)
+  state.reportProject(news, carry)
+  let first = state.checkProjectFolders()
+  case d
+  of swFirstOpen, swReplaceOpen: state.restoreProjectSurvey(first, by)
+  of swFirstNew:
+    state.queueOpenMoves()
+    state.dropShotLogs()
+  of swReplaceNew: state.queueOpenMoves()
+  # The project's edits are in place. An open file whose marks are not those its
+  # correlated view was made with is asked for again, as a mark changed by hand.
+  for (path, was) in wasMarks:
+    let oi = state.originIndex(path)
+    if oi >= 0 and state.marksKeyOf(oi) != was:
+      state.askCorrelateAgain(path)
+  state.loadProjectUnderlays()
+
 proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## A project opened (or made) by its job: the session becomes its own. One that
   ## cannot be written is not adopted: the previous project stays, as when the
@@ -699,111 +852,9 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
     state.relaunch.made(dir, news.doc.name, by, state.log)
     return
   of ooAdopt: discard
-  let wasIn = p.dir.len > 0
-  var wasMarks: seq[(string, string)] = @[]
-  for j, s in state.sessions:
-    if not s.derived:
-      wasMarks.add (s.diskPath, state.marksKeyOf(j))
-  if wasIn: state.leaveProject(dropOldJoins, switchRecords = false)
-  elif not news.created:
-    state.saveProject()
-    state.clearSession()
-    state.forgetFileMemory(dropOldJoins)
-  if news.created and wasIn: discard
-  elif news.created:
-    # handed to the user's database, then forgotten: not shown, and not copied in
-    state.forgetFileMemory(dropOldJoins)
-  let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
-  let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
-  let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()
-  # made with no project open and not carried into an existing one: said below
-  let (droppedMoves, droppedRules) =
-    if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
-    else: (0, 0)
-  p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
-    folders: move news.folders, by: by,
-    surveyJob: NoJob,
-    lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
-  p.doc.store = StoreInfo()
-  state.dropHeld()
-  state.crs.voidCrsAsks()
-  state.jobCounts.leavePreview(state.jobs)
-  state.forgetSaves()
-  inc state.rulesRevision # (the project's rules are another list now)
-  state.dbFind.offer(dir, move news.found, state.recordsHome, state.recordsPath)
-  state.adoptRecords(dropOldJoins)
-  if carried.len > 0:
-    p.doc.stationMoves = carried # (the open files already follow them)
-    state.projectChanged()
-  if carriedRules.len > 0:
-    p.doc.traceRules = carriedRules
-    state.projectChanged()
-  if (carried.len > 0 or carriedRules.len > 0): state.writeLists(BothLists)
-  if carriedSensors.len > 0:
-    p.doc.sensors = carriedSensors
-    state.projectChanged()
-  inc p.revision
-  state.refsHome = referencesFolder(dir)
-  state.refs = ReferenceIndex()
-  state.refsLoaded = false
-  inc state.refsRev
-  state.loadReferences(state.refsHome)
-  if not isDefault: # what is opened when nothing else is remembered
-    state.change(by, s):
-      s.recentProjects.addRecent(dir, MaxRecent)
-      s.lastProject = dir
-  if news.layoutFound:
-    if news.layout.len > 0:
-      state.loaded = Layout(imgui: news.layout, windows: news.windows)
-      inc state.loads
-      state.arrangement = news.layout
-    state.takeWindows(news.windows)
-    state.layoutSaved = state.layoutRev
-  elif state.arrangement.len > 0:
-    state.takeWindows(WindowBook())
-    inc state.layoutRev # the windows as they are, the project's own from now on
-    state.layoutAt = getMonoTime()
-  else:
-    state.takeWindows(WindowBook())
-  state.layoutOnDisk = news.layoutFound
-  if state.reportProjectOpenProblems(news.problems, news.retiredCsv): state.projectChanged()
-  if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
-    state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
-  state.vendor.choice = p.doc.vendorChoice
-  state.reloadVendorMaps()
-  state.log.add(sevInfo, "project", (if news.created: "Made the project " else:
-    "Opened the project ") & p.doc.name & " (" & dir & ")" &
-    ".")
-  state.askFolderCopy()
-  state.log.sayCarried(carried.len, carriedRules.len, droppedMoves, droppedRules,
-    p.doc.fileMoves, p.doc.fileRules,
-    not isProjectId(p.doc.id))
-  var missing: seq[string] = @[]
-  var first = ""
-  for i, f in p.folders:
-    if f.state == psFound and first.len == 0: first = f.path
-    elif f.state == psMissing and i < p.doc.data.len: missing.add p.doc.data[i].displayName
-  if missing.len > 0:
-    state.log.add(sevWarning, "project", "The data " & (if missing.len == 1: "folder " &
-      missing[0] & " is" else: "folders " & missing.join(", ") & " are") & " not where the " &
-      "project last found " & (if missing.len == 1: "it" else: "them") & ": Locate... in the " &
-      "Project window says where " & (if missing.len == 1: "it is" else: "they are") & " now.")
-  if not news.created and first.len > 0:
-    # the folder the Files panel listed last in this project, else its first data folder
-    # (the scan finds out whether the last one is still there)
-    let start = p.lastFolderStart(first)
-    state.lastFolderTried = (start, if start != first: first else: "")
-    state.startListing(@[start], start, "", by)
-  if not news.created and state.recordsPath != state.userRecordsPath: state.askHeldSurvey()
-  if news.created: state.queueOpenMoves()
-  if news.created and not wasIn: state.dropShotLogs()
-  # The project's edits are in place. An open file whose marks are not those its
-  # correlated view was made with is asked for again, as a mark changed by hand.
-  for (path, was) in wasMarks:
-    let oi = state.originIndex(path)
-    if oi >= 0 and state.marksKeyOf(oi) != was:
-      state.askCorrelateAgain(path)
-  state.loadProjectUnderlays()
+  let action = switchDisposition(state.inProject, news.created, restoreUser = false,
+    switchRecords = false)
+  state.adoptProject(news, by, action, isDefault, dropOldJoins)
 
 proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## Takes a project job's reply. Survey restore goes to the survey flow.

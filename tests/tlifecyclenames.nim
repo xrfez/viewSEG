@@ -20,11 +20,19 @@
 ## both qualified calls compiled ("shutdown drain visible through inbox true,
 ## through state.inbox true").
 
+## Passing `switchDisposition` through the state failed the switch visibility check.
+
 import std/assertions
+import viewSEG/core/state
 import utils/[defaultnames, leaveasknames, projectflownames, relaunchnames, statelifenames,
   surveyleavenames]
 
 proc main*() =
+  ## Checks the lifecycle names exposed to importers of the state and its older modules.
+  doAssert not (declared(switchDisposition) or declared(SwitchDisposition) or
+    declared(swStay) or declared(swLeave) or declared(swUserRecords) or declared(swFirstOpen) or
+    declared(swFirstNew) or declared(swReplaceOpen) or declared(swReplaceNew)),
+    "a switch decision is named"
   doAssert relaunchModuleHidden(), "the lifecycle module is named"
   doAssert relaunchHelpersHidden(), "a private new-start helper is named"
   doAssert relaunchNamesKept(), "a name an importer had is gone"
