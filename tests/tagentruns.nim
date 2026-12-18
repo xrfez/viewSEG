@@ -30,8 +30,8 @@
 ## A Vibrator QC run's files are compared once every save is written (`filesOf`): the set-up's
 ## settings are saved `SaveDelay` after they change, so a run slowed past it saw
 ## config/settings.nif appear. Without the flush before the run, "running wrote a file"
-## (config/settings.nif), every time. A layout save queued before the second snapshot
-## (`ckLayout`) is in it only because that snapshot flushes: with `tree` instead of
+## (config/settings.nif), every time. The run's comparison uses complete snapshots; a layout
+## save queued after it has a separate flushed snapshot (`ckLayout`): with `tree` instead of
 ## `filesOf` there, "a pending layout save escaped the final flush".
 
 import std/[algorithm, json, options, os, sequtils, strutils]
@@ -333,18 +333,20 @@ proc main*() =
         let row = run["rows"][i]
         doAssert row[0] == %r.path.extractFilename and row[2] == %r.vibrator, $row
         doAssert row[columns.find("sentence")] == %r.sentence, $row
-      # a layout save still waiting is not on disk until this flush writes it
+      let afterRun = st.filesOf(fx.dir)
+      var wrote = afterRun
+      var had = before
+      wrote.sort()
+      had.sort()
+      doAssert wrote == had, "running wrote a file: " & $afterRun
+
+      # a layout save still waiting is not on disk until this separate flush writes it
       let layoutPath = fx.dir / "job" / "layout.nif"
       if fileExists(layoutPath): removeFile(layoutPath)
       st.apply Command(kind: ckLayout, arrangement: "[Window][Probe]\n")
-      let after = st.filesOf(fx.dir)
-      doAssert "job/layout.nif" in after,
-        "a pending layout save escaped the final flush: " & $after
-      var wrote = after.filterIt(it != "job/layout.nif")
-      var had = before.filterIt(it != "job/layout.nif")
-      wrote.sort()
-      had.sort()
-      doAssert wrote == had, "running wrote a file: " & $after
+      let afterLayout = st.filesOf(fx.dir)
+      doAssert "job" / "layout.nif" in afterLayout,
+        "a pending layout save escaped the final flush: " & $afterLayout
       # a folder with no signature file: listed, then failed with the reason
       let empty = fx.dir / "empty"
       createDir(empty)
