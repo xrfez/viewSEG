@@ -9,40 +9,23 @@ import parseSEG
 import ../core/[edits, outputnames, outputnamevalues, outputtext, sigtypes, vendormaps]
 
 from ../core/outputdocs import TextDefaultName
+from ../core/outputtextdocs import TextOption, textLabel
 export TextDefaultName
 
 const
   TextWindowTitle* = "Text header template###output.text"
-  TextNameHint* = "Name of this template"
-  TextNameTip* = "The name the project keeps this template by."
   CharsetLabel* = "Character set"
-  CharsetEbcdic* = "EBCDIC"
-  CharsetAscii* = "ASCII"
-  CharsetTip* = "How the header is written in the file. EBCDIC is the traditional one. " &
-    "A copy of a SEG-Y file is written in the character set of its source."
-  LinesTip* = "One card a line: at most 38 lines of 80 characters (cards 39 and 40 are " &
-    "always written by the library). A word in braces is filled in for each file."
-  InsertToken* = "Insert a token"
-  InsertTip* = "Put a token at the cursor of the lines above, or at the end when the " &
-    "cursor was not in them."
+  SaveButton* = toSave.textLabel ## the buttons of the binary header editor read the same words
+  SaveNewButton* = toSaveNew.textLabel
+  DeleteButton* = toDelete.textLabel
+  CancelButton* = toCancel.textLabel
   PreviewLabel* = "Preview"
   PreviewSample* = "No file is shown: sample values are filled in."
   PreviewReading* = "The file's values are being read: sample values are filled in."
   PreviewTitle* = "Read the shown file's values for a text header"
   PreviewTooBig* = "The file has too many traces to read here: sample values are filled in."
-  SaveButton* = "Save"
-  SaveNewButton* = "Save as new"
-  DeleteButton* = "Delete"
-  CancelButton* = "Cancel"
-  SaveTip* = "Keep this template in the project under this name, replacing the one of " &
-    "that name, and use it."
-  SaveNewTip* = "Keep this template as a new one and use it. The name must be new."
-  DeleteTip* = "Remove the template of this name from the project."
-  CancelTip* = "Close without changing the project. Esc does the same."
-  NameTaken* = "A template of this name is kept already; Save replaces it."
-  NothingToDelete* = "No template of this name is kept."
-  PreviewLimit* = 200_000 ## traces of a shown file read to fill the preview in
-  TextCapacity* = 12288   ## characters the lines box holds
+  PreviewLimit* = 200_000        ## traces of a shown file read to fill the preview in
+  TextCapacity* = 12288          ## characters the lines box holds
 
 type
   TextEdit* = object
@@ -80,7 +63,7 @@ func problem*(e: TextEdit): string =
   textProblem(e.toTemplate)
 
 func charsetWord*(encoding: TextEncoding): string =
-  if encoding == teAscii: CharsetAscii else: CharsetEbcdic
+  (if encoding == teAscii: toAscii else: toEbcdic).textLabel
 
 func insertToken*(e: var TextEdit; word: string; cursor: int): int =
   ## Puts `{word}` into the text at byte `cursor`, or at the end when `cursor`

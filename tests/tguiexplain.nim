@@ -23,6 +23,7 @@
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
+## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
 ## Replacing the drawn Output Filter tooltip with "Wrong" fails with "Output filter tooltip cut".
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
 ## With the y bound 4 px whatever the text's lines, "Vibrator roles tooltip matches the named
@@ -50,7 +51,8 @@
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
-import viewSEG/core/[explain, geometry, join, state, vibdocs]
+import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
+from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/reportdocs import relationsLayer
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
@@ -939,6 +941,50 @@ proc main*() =
       proc (f: FrameInfo): bool = f.markOf("headers.sets st1cs1.channelType 0").size.x > 0)
     headersTip("sets.previous", "headers.sets previous")
     headersTip("sets.next", "headers.sets next")
+    # the Text header template editor, in a project that can keep templates (last: a new
+    # project closes the shown file the steps above need)
+    createDir(fx.dir / "text data")
+    step("a project keeps templates", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "text job",
+        dataFolders: @[fx.dir / "text data"])),
+      proc (f: FrameInfo): bool = f.core.project.dir == fx.dir / "text job")
+    step("the SEG-Y format is held", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckWindows, window: widOutput,
+        windowPatch: WindowPatch(output: OutputPatch(format: some(okSegy))))),
+      proc (f: FrameInfo): bool = f.core.windows.output.format == okSegy)
+    click("menu.File")
+    click("menu.Output...")
+    step("the Text header edit button is live", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.text.edit").size.x > 0 and f.markNames("output.text.edit.dim").len == 0)
+    click("output.text.edit")
+    step("the Text header editor is drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.text.window").size.x > 0 and f.markOf("output.text.lines").size.x > 0)
+    for (id, mark) in [("name", "output.text.name"), ("charset.ebcdic",
+        "output.text.charset EBCDIC"), ("charset.ascii", "output.text.charset ASCII"), ("lines",
+            "output.text.lines"),
+        ("insert", "output.text.insert"), ("import", "output.text.import")]:
+      reportTip("Text header", "outputText", id, mark)
+    click("output.text.name")
+    step("the name box has the keyboard", noop, proc (f: FrameInfo): bool = f.typing)
+    step("a name is typed", proc (f: FrameInfo) = f.typeText("Survey"),
+      proc (f: FrameInfo): bool = f.markOf("output.text.name Survey").size.x > 0)
+    click("output.text.lines")
+    step("the lines box has the keyboard", noop, proc (f: FrameInfo): bool = f.typing)
+    step("a line is typed", proc (f: FrameInfo) = f.typeText("C 1 FROM shots"),
+      proc (f: FrameInfo): bool = f.markNames("output.text.save.dim").len == 0)
+    for (id, mark) in [("save", "output.text.save"), ("save.new", "output.text.savenew"),
+        ("cancel", "output.text.cancel")]:
+      reportTip("Text header", "outputText", id, mark)
+    block:
+      var cutFrames = 0
+      step("Text header delete tooltip says no template is kept", proc (f: FrameInfo) =
+        let rect = f.markOf("output.text.delete")
+        doAssert rect.size.x > 0, "output.text.delete is not shown"
+        f.moveMouse(rect.centre),
+        proc (f: FrameInfo): bool = drawsTooltip(NothingToDelete, "Text header delete", cutFrames))
+    click("output.text.cancel")
+    step("the Text header editor closes", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.text.window").size.x == 0)
 
     var at = 0
     var started = false

@@ -71,6 +71,7 @@
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, headersdocs, mapdocs, mapkinds, optiondocs, outputdocs,
+  outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
@@ -121,6 +122,21 @@ proc main*() =
     doAssert rows.rowOf("output.filter").label == "Filter by file name"
     doAssert rows.rowOf("output.revision").refused.contains("user's setting")
     doAssert rows.rowOf("output.names").value == "As the source file"
+
+  block outputTextWindowOptions:
+    ## Seen to fail: giving the Save as new row the Save words made the label check fail.
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.textDocs
+    doAssert rows.len == ord(high(TextOption)) + 1, "a Text header control is not described"
+    for option in TextOption:
+      let row = rows.rowOf("outputText." & $option)
+      doAssert row.label == option.textLabel and row.explain == option.textTip, $row
+      if row.change.len > 0:
+        doAssert row.change.offeredKind and row.refused.len == 0, $row
+    doAssert rows.rowOf("outputText.charset.ascii").label == "ASCII"
+    doAssert rows.rowOf("outputText.save.new").label == "Save as new"
+    doAssert rows.rowOf("outputText.save").change != rows.rowOf("outputText.save.new").change
 
   block headersWindowOptions:
     var st = initAppState()

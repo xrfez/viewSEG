@@ -16,7 +16,8 @@ from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
-  namepreviewjobs, outputbinary, outputdocs, outputjobs, outputtext, panels, processing,
+  namepreviewjobs, outputbinary, outputdocs, outputjobs, outputtext, outputtextdocs, panels,
+  processing,
   settings, state, vendormaps, windowbook]
 import ../../view/[filetable, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
@@ -1549,14 +1550,14 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
   if igBegin(TextWindowTitle.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
     marks.markWindow("output.text.window")
     let focused = igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint)
-    igSetNextItemWidth(min(max(igGetFontSize() * 14, textWidth(TextNameHint) +
+    igSetNextItemWidth(min(max(igGetFontSize() * 14, textWidth(toName.textLabel) +
       igGetStyle().FramePadding.x * 2 + 8), igGetContentRegionAvail().x))
-    discard igInputTextWithHint("##text.name", TextNameHint.cstring,
+    discard igInputTextWithHint("##text.name", toName.textLabel.cstring,
       cast[cstring](addr ui.textNameBuf[0]), csize_t(ui.textNameBuf.len), 0, nil, nil)
     ui.textEdit.name = bufText(ui.textNameBuf)
     marks.mark("output.text.name")
     if ui.textEdit.name.len > 0: marks.mark("output.text.name " & ui.textEdit.name)
-    tip(TextNameTip)
+    tip(toName.textTip)
     igTextUnformatted(CharsetLabel.cstring, nil)
     for enc in [teEbcdic, teAscii]:
       igSameLine(0, -1)
@@ -1565,7 +1566,7 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
         ui.textEdit.encoding = enc
       marks.mark("output.text.charset " & word)
       if ui.textEdit.encoding == enc: marks.mark("output.text.charset " & word & ".on")
-      tip(CharsetTip)
+      tip((if enc == teAscii: toAscii else: toEbcdic).textTip)
     fonts.withFont(frMono, 0):
       let wide = igCalcTextSize(repeat('0', MaxTextLine).cstring, nil, false, -1).x
       let pad = igGetStyle().FramePadding.x
@@ -1580,11 +1581,11 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
         y: h), flags, watchCursor, addr ui.textCursor)
       marks.mark("output.text.lines")
     ui.textEdit.text = bufText(ui.linesBuf)
-    tip(LinesTip)
+    tip(toLines.textTip)
     igTextUnformatted(ui.textEdit.lengthNote.cstring, nil)
     marks.mark("output.text.count " & ui.textEdit.lengthNote)
     igSetNextItemWidth(igGetFontSize() * 14)
-    if igBeginCombo("##text.token", InsertToken.cstring, 0):
+    if igBeginCombo("##text.token", toInsert.textLabel.cstring, 0):
       for info in TextTokens:
         let label = tokenLabel(info) & "  " & info.about
         if igSelectable_Bool((label & "##tok").cstring, false, 0, ImVec2_c(x: 0, y: 0)):
@@ -1594,24 +1595,24 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
         marks.mark("output.text.token " & info.word)
       igEndCombo()
     marks.mark("output.text.insert")
-    tip(InsertTip)
+    tip(toInsert.textTip)
     igSameLine(0, -1)
-    if igButton((ImportButton & "##text").cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((toImport.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)):
       ui.askText = true
       ui.askTextGen = ui.importGen
       outp.askAt = ui.source
     marks.mark("output.text.import")
-    tip(ImportTip)
+    tip(toImport.textTip)
     if ui.haveUndo:
       igSameLine(0, -1)
-      if igButton((UndoImportButton & "##text").cstring, ImVec2_c(x: 0, y: 0)):
+      if igButton((toUndoImport.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)):
         ui.textEdit.text = ui.importUndo
         setBuf(ui.linesBuf, ui.importUndo)
         ui.textCursor = -1
         ui.haveUndo = false
         ui.importSay = ""
       marks.mark("output.text.import.undo")
-      tip(UndoImportTip)
+      tip(toUndoImport.textTip)
     if ui.importSay.len > 0:
       wrappedIn(ui.importSay, t.roles[rlInfo])
       marks.mark("output.text.import.note " & ui.importSay)
@@ -1654,30 +1655,30 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
       elif not taken and names.len >= MaxOutputTexts: outputTextCap()
       else: ""
     igBeginDisabled(saveWhy.len > 0)
-    if igButton((SaveButton & "##text").cstring, ImVec2_c(x: 0, y: 0)): save = true
+    if igButton((toSave.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)): save = true
     igEndDisabled()
     marks.mark("output.text.save")
-    tip(if saveWhy.len > 0: saveWhy else: SaveTip)
+    tip(if saveWhy.len > 0: saveWhy else: toSave.textTip)
     if saveWhy.len > 0: marks.mark("output.text.save.dim " & saveWhy)
     igSameLine(0, -1)
     let newWhy = if saveWhy.len > 0: saveWhy elif taken: NameTaken else: ""
     igBeginDisabled(newWhy.len > 0)
-    if igButton((SaveNewButton & "##text").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
+    if igButton((toSaveNew.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
     igEndDisabled()
     marks.mark("output.text.savenew")
-    tip(if newWhy.len > 0: newWhy else: SaveNewTip)
+    tip(if newWhy.len > 0: newWhy else: toSaveNew.textTip)
     if newWhy.len > 0: marks.mark("output.text.savenew.dim " & newWhy)
     igSameLine(0, -1)
     let dropWhy = if why.len > 0: why elif not taken: NothingToDelete else: ""
     igBeginDisabled(dropWhy.len > 0)
-    if igButton((DeleteButton & "##text").cstring, ImVec2_c(x: 0, y: 0)): drop = true
+    if igButton((toDelete.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)): drop = true
     igEndDisabled()
     marks.mark("output.text.delete")
-    tip(if dropWhy.len > 0: dropWhy else: DeleteTip)
+    tip(if dropWhy.len > 0: dropWhy else: toDelete.textTip)
     igSameLine(0, -1)
-    if igButton((CancelButton & "##text").cstring, ImVec2_c(x: 0, y: 0)): cancel = true
+    if igButton((toCancel.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)): cancel = true
     marks.mark("output.text.cancel")
-    tip(CancelTip)
+    tip(toCancel.textTip)
     if focused:
       if igIsKeyPressed_Bool(ImGui_Key_Escape, false): cancel = true
       elif igIsKeyPressed_Bool(ImGui_Key_Enter, false) and igGetIO_Nil().KeyCtrl and

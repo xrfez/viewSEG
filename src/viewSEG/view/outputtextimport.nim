@@ -15,11 +15,6 @@ import ../core/outputtext
 
 const
   ImportLimit* = 1 shl 20 ## bytes of a file read to be taken in as plain text
-  ImportButton* = "Import..."
-  ImportTip* = "Take the text of a file in as this template's lines: a text file, or the " &
-    "text header of a SEG-Y file. Nothing is kept until you save."
-  UndoImportButton* = "Undo import"
-  UndoImportTip* = "Put back the lines that were there before the import."
   ImportReading* = "The file is being read."
   ImportTitle* = "Read a text header file"
   ImportTooBig* = "The file is larger than 1 MiB and does not start with a SEG-Y text " &

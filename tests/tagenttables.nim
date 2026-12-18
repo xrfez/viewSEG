@@ -1302,6 +1302,57 @@ proc main*() =
         let item = selected.row(id)
         doAssert item["available"].getBool and item["value"] == %value, $item
 
+  block outputTextOptionsNamed:
+    ## Seen to fail: removing the `row.whyNot = st.textWhy` line of `textDocs`
+    ## (core/outputtextdocs.nim) leaves Save available with no project and fails
+    ## "Save was offered without a project".
+    var st = initAppState()
+    defer: st.shutdown()
+    const named = """{"parts":["outputTextOptions"]}"""
+    let fe = Frontend()
+    proc readRows(): JsonNode =
+      let answer = st.stateReport(fe, named)
+      doAssert not answer.isError, "the named Text header read was refused"
+      result = answer.body["outputTextOptions"]["options"]
+
+    proc row(rows: JsonNode; id: string): JsonNode =
+      for item in rows:
+        if item["id"].getStr == "outputText." & id: return item
+      doAssert false, "missing Text header row " & id
+
+    let rows = readRows()
+    let controls = @["name", "charset.ebcdic", "charset.ascii", "lines", "insert", "import",
+      "import.undo", "save", "save.new", "delete", "cancel"]
+    doAssert rows.elems.mapIt(it["id"].getStr) == controls.mapIt("outputText." & it),
+      "Text header controls out of draw order"
+    for item in rows:
+      doAssert item["label"].getStr.len > 0 and item["explain"].getStr.len > 0, $item
+      doAssert item.hasKey("change") != item.hasKey("refused"), $item
+    for id in ["name", "charset.ebcdic", "charset.ascii", "lines", "insert", "import",
+        "import.undo", "cancel"]:
+      let item = rows.row(id)
+      doAssert item["value"].getStr == "" and "user's draft" in item["refused"].getStr, $item
+    for id in ["save", "save.new", "delete"]:
+      let item = rows.row(id)
+      doAssert not item["available"].getBool and item["whyNot"] ==
+        %"Open or make a writable project to keep text header templates.",
+        "Save was offered without a project: " & id
+      doAssert item["value"] == %"none kept" and item["change"].getStr.startsWith("command"), $item
+    doAssert "textAction \"delete\"" in rows.row("delete")["change"].getStr
+    doAssert not st.stateReport(fe, "{}").body.hasKey("outputTextOptions"),
+      "the named Text header read appeared in the overview"
+    doAssert "outputTextOptions" in toolList(), "the Text header read is missing from the tool list"
+    withFixtures fx:
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "text project")
+      doAssert st.settle(st.inProject), "no Text header project"
+      st.apply Command(kind: ckOutputText, textAction: otaSave,
+        textTemplate: OutputText(name: "Field", encoding: teAscii, lines: @["C01 FIELD"]))
+      doAssert st.settle(st.outputTextsInEffect.len == 1), "the template was not kept"
+      for id in ["save", "save.new", "delete"]:
+        let item = readRows().row(id)
+        doAssert item["available"].getBool and not item.hasKey("whyNot") and
+          item["value"] == %"1 kept", $item
+
   block seismicOptionsNamed:
     var st = initAppState()
     const part = """{"parts":["seismicOptions"]}"""
