@@ -174,6 +174,8 @@
 ## With the judge row ignoring a held problem, "the judge row did not give the held problem".
 ## With a limit box using scientific notation, "1e-05 was".
 ## With a limit change missing the closing brace, "a limit change dropped the brace".
+## With the busy wait of the records thread left at its 30 s, the failed moves write
+## ("the write did not fail") can outlast the 60 s every wait is given on a loaded machine.
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils, times]
@@ -199,6 +201,7 @@ from viewSEG/core/reportdocs import RunGoingWhy
 from viewSEG/core/filelist import MaxTreeFiles
 from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListing
 import viewSEG/core/filesystem
+from viewSEG/core/records/storethread import storeBusyMs
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
 from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime, crGpsMicros, mapFault
@@ -456,6 +459,10 @@ proc listParts() =
     doAssert part("traceRules")["kept"] == %"kept", "the rules were not touched"
 
     # a write that fails marks the list it was of
+    # (a locked database answers soon: the write fails at its own busy wait, not at the
+    # 30 s a loaded machine can stretch past the wait's limit)
+    storeBusyMs = 300
+    defer: storeBusyMs = 30_000
     st.apply Command(kind: ckCloseProject)
     st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
     doAssert st.settle(st.inProject and not st.listSync.opening), "not opened again"
