@@ -14,11 +14,18 @@ type
     notes*: seq[string]   ## a value the boxes refused, in the unit the user typed
     openReferences*: bool ## the References button was pressed
 
+const
+  TipWrapEm* = 36'f32  ## the width, in font sizes, a tooltip wraps at
+  NoteWrapEm* = 30'f32 ## the width, in font sizes, of a `wrapped` paragraph
+
 proc tip*(text: string) =
-  ## A tooltip of `text` while the item is hovered, including when it is disabled.
+  ## A tooltip of `text` while the item is hovered, including when it is disabled. The text
+  ## wraps at `TipWrapEm` font sizes, so a long one stays inside the window.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPos().x + TipWrapEm * igGetFontSize())
     igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
     igEndTooltip()
 
 proc follow*(line: ControlLine; width: float32) =
@@ -98,7 +105,7 @@ proc group*(title, name: string; marks: var Marks) =
   igSeparatorText(title.cstring)
   marks.mark(name & ".group " & title)
 
-proc wrapped*(text: string; t: Theme; em = 30'f32; colour = rlTextDim) =
+proc wrapped*(text: string; t: Theme; em = NoteWrapEm; colour = rlTextDim) =
   ## A paragraph of `em` font sizes' width in the muted (or another role's) colour.
   igPushTextWrapPos(igGetCursorPos().x + em * igGetFontSize())
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[colour]))

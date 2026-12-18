@@ -30,6 +30,10 @@
 ## A synthetic .dat/.vib pair exercises the signature controls in a writable project.
 ## Changing the forcescale read's words in vibdocs while keeping the drawn tooltip
 ## fails with "Vibrator forcescale tooltip matches the named read did not happen".
+## Adding " extra" to the forcescale read's words (vibdocs forceScaleTip use in the read) or
+## to the judge read's words fails with "tooltip cut: ... glyph vertices drawn of ... expected".
+## Removing the wrap position of plotoutput's tip() fails the same way (a long tip runs off the
+## 1600 px window).
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -39,7 +43,7 @@ import imguin/cimgui
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs]
 import viewSEG/remote/tools
-import viewSEG/ui/imgui/[app, plotwindows]
+import viewSEG/ui/imgui/[app, plotoutput, plotwindows]
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
 import viewSEG/view/maplayers
 import utils/[fixtures, sigfiles, waiting]
@@ -77,47 +81,67 @@ proc tipOf(f: FrameInfo; mark: string): string =
   let prefix = mark & ".tip:"
   for n in f.markNames(prefix): return n[prefix.len .. ^1]
 
+var cutFrames = 0 # consecutive frames the drawn tooltip had fewer glyphs than the text
+
 proc drawsTooltip(text: string): bool =
   # The tooltip's text is one draw command of the content clip. Compare that command's
-  # glyphs with the whole text, laid out here as one text. A tooltip drawn a line at a time
-  # (chrome's) puts the item spacing between its lines, so a glyph may sit lower by that
-  # spacing for each line before it.
+  # glyphs with the whole text, laid out here as one text with no clip: a tip() tooltip wraps
+  # at TipWrapEm, one drawn a line at a time (chrome's) does not wrap. A tooltip with fewer
+  # glyphs than the text is cut. A tooltip drawn a line at a time puts the item spacing between
+  # its lines, so a glyph may sit lower by that spacing for each line before it.
   # The binding declares ImDrawIdx as cushort. The C build uses unsigned int.
   {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   for i in 0..3:
     let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)
     if window == nil or not window.Active or window.Hidden or
         (window.Flags and ImGui_WindowFlags_Tooltip.cint) == 0: continue
-    let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
-    defer: ImDrawList_destroy(expected)
-    expected.ImDrawList_ResetForNewFrame()
-    expected.ImDrawList_PushClipRectFullScreen()
-    expected.ImDrawList_AddText_Vec2(window.DC.CursorStartPos, high(ImU32), text.cstring, nil)
+    let fontSize = igGetFontSize()
     let draw = window.DrawList
     let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
     let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
     let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
-    let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
     let clip = window.InnerClipRect
     let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
-    for c in 0..<draw.CmdBuffer.Size:
-      let cmd = commands[c]
-      if cmd.ClipRect != content or cmd.ElemCount == 0: continue
-      let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
-      if draw.VtxBuffer.Size.int - first != expected.VtxBuffer.Size.int: return false
-      let spaced = text.count('\n').float32 * igGetStyle().ItemSpacing.y + 4
-      var lineY = -1e30'f32
-      var lineShift = 0'f32
-      for j in 0..<expected.VtxBuffer.Size:
-        let got = glyphs[first + j]
-        let need = want[j]
-        if got.uv != need.uv or got.pos.x != need.pos.x: return false
-        if abs(need.pos.y - lineY) > 0.5:
-          lineY = need.pos.y
-          lineShift = got.pos.y - need.pos.y
-          if abs(lineShift) > spaced: return false
-        elif abs((got.pos.y - need.pos.y) - lineShift) > 4: return false
-      return true
+    for wrap in [TipWrapEm * fontSize, 0'f32]:
+      let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+      defer: ImDrawList_destroy(expected)
+      expected.ImDrawList_ResetForNewFrame()
+      expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
+      expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, window.DC.CursorStartPos,
+        high(ImU32), text.cstring, nil, wrap, nil)
+      let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+      for c in 0..<draw.CmdBuffer.Size:
+        let cmd = commands[c]
+        if cmd.ClipRect != content or cmd.ElemCount == 0: continue
+        let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
+        let drawn = draw.VtxBuffer.Size.int - first
+        # (the tooltip of the item before may still be open for a frame or two)
+        cutFrames = if drawn < expected.VtxBuffer.Size.int: cutFrames + 1 else: 0
+        doAssert cutFrames < 20, "tooltip cut: " & $drawn & " glyph vertices drawn of " &
+          $expected.VtxBuffer.Size & " expected"
+        if drawn != expected.VtxBuffer.Size.int: continue
+        let spaced = text.count('\n').float32 * igGetStyle().ItemSpacing.y + 4
+        var lineY = -1e30'f32
+        var lineShift = 0'f32
+        var same = true
+        for j in 0..<expected.VtxBuffer.Size:
+          let got = glyphs[first + j]
+          let need = want[j]
+          if got.uv != need.uv or got.pos.x != need.pos.x:
+            same = false
+            break
+          if abs(need.pos.y - lineY) > 0.5:
+            lineY = need.pos.y
+            lineShift = got.pos.y - need.pos.y
+            if abs(lineShift) > spaced:
+              same = false
+              break
+          elif abs((got.pos.y - need.pos.y) - lineShift) > 4:
+            same = false
+            break
+        if same:
+          cutFrames = 0
+          return true
   false
 
 proc wheelDrawList(): ptr ImDrawList =
@@ -144,7 +168,7 @@ proc drawsAdvancedNote(f: FrameInfo; text: string): bool =
   expected.ImDrawList_PushClipRectFullScreen()
   let fontSize = igGetFontSize()
   expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, pos, high(ImU32), text.cstring,
-    nil, 30 * fontSize, nil)
+    nil, NoteWrapEm * fontSize, nil)
   let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
   let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
   let white = igGetFontTexUvWhitePixel()
