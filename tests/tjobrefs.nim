@@ -51,6 +51,12 @@
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
 ##
+## The map's record check holds what it reads until its job is back: `record_check_holds_stations`
+## queues a check behind the held lane, on a file joined to a survey, and sees the survey's
+## stations on `qcHeld` for that job. Seen to fail: `followRecordQc`'s
+## `qcHeld.add (q.job, stations)` replaced by `discard`, "the record check does not hold the
+## stations it reads".
+##
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
 ## - every routine under `src/` that returns a `JobWork` carries `{.jobMaker.}`, but for
@@ -121,7 +127,8 @@ import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputj
   vibprofile]
 import viewSEG/core/app/[reportruns, shotimport, shottable]
 import viewSEG/core/records/jobqueries
-import utils/waiting
+import viewSEG/core/reads/panels as readPanels
+import utils/[fixtures, waiting]
 
 const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
 const Shots = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
@@ -1058,6 +1065,32 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: Sample)
     doAssert st.settle(st.jobs.active.len == 0 and st.shotTableView != nil and
       st.shotTableView.view.rows.len == 6), "the import did not fill the table"
+
+  block record_check_holds_stations:
+    privateAccess(AppState)
+    withFixtures fx:
+      let sps = fx.surveySps()
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: st.finish
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveyShotSegy("held.sgy"))
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+          JoinFile(path: sps.x, kind: jkSps)], joinOptions: JoinOptions(),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob),
+        "the join did not end"
+      let stations = st.stationsOf(0)
+      doAssert stations != nil, "the file has no stations"
+      st.jobs.holdLane()
+      var s = st.settings
+      s.map.filters = {mfPositionOff}
+      st.apply Command(kind: ckSettings, settings: s)
+      let job = st.recordQc.job
+      doAssert job != NoJob, "no record check was queued"
+      doAssert st.survey.qcHeld.anyIt(it.job == job and it.relations == stations),
+        "the record check does not hold the stations it reads"
 
 when isMainModule:
   main()

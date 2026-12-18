@@ -32,6 +32,7 @@ import processSEG/core/[types, workspace]
 import processSEG/qc/firstbreak
 import viewSEG/core/[breakmodel, cutfile, displaypresets, firstbreakjobs, firstbreaks, join]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/mapqc import breakKeyFor
 import utils/[breakfiles, fixtures, waiting]
 
 var

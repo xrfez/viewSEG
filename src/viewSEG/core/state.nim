@@ -4738,9 +4738,6 @@ proc projectFolder(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
-proc breakKeyFor(state: AppState; i, gather: int): BreakKey {.inline.} =
-  mapqc.breakKeyFor(state, i, gather)
-
 proc showHeldBack(state: var AppState; path: string) =
   ## Panels that could not show `path` while a job had it to itself (the close
   ## of the open it replaced, still queued when the new one was shown) are

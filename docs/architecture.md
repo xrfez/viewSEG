@@ -289,6 +289,7 @@ It runs the map's record checks using units from `geometry`, holds the survey in
 until the worker returns, and handles geometry replies separately from pick results.
 It plans the map's spreads and reads the folder's shots too, and `followMapWork` runs the
 follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
+It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).
 `core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them

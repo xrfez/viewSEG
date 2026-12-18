@@ -646,7 +646,8 @@ proc takeRecordQc*(state: var AppState; m: sink Msg) =
       q.key.share = 2 # the result it posted is the shared one now: no second job for it
 
 proc endMapWork*(state: var AppState; job: JobInfo): bool =
-  ## Finishes a record check, shot load or spread job and reports any failure.
+  ## Finishes a record check, shot load or spread job and notes a failure on the filters, the
+  ## log or the spreads' words.
   ## Keeps abandoned checks' survey inputs alive and returns whether the job was handled.
   if job.abandoned: # its work still runs, and reads them: kept until it is back
     for c in state.survey.qcHeld:
