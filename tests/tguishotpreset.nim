@@ -10,10 +10,15 @@
 ## pattern, `Time (UTC) for the column` found the box empty; with the pick-list's item
 ## not filling the box, `Unix seconds` found the old pattern.
 ##
+## Each control of the Columns window shows, hovered, the words the named read
+## `shotColumnsOptions` gives for it. Seen to fail: with the Apply tooltip drawn as "Go", the
+## hover of apply never showed the named words.
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[json, math, monotimes, options, os, strutils, times]
+from viewSEG/remote/tools import stateReport
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -83,6 +88,32 @@ proc main*() =
       , 2000)
     step("no time is read yet", noop, proc (f: FrameInfo): bool =
       not f.core.shotTableListed and f.markOf("shotlog.import").size.x > 0)
+    proc hoverColumns(id, mark: string) =
+      ## The control's tooltip is the words the named read gives for it, whatever its text.
+      var expected = ""
+      let prefix = "shot-columns." & id & ".tip:"
+      step("the Columns " & id & " tooltip matches the named read", proc (f: FrameInfo) =
+        let answer = f.core.stateReport(f.frontend, """{"parts":["shotColumnsOptions"]}""")
+        let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+        for row in reply["shotColumnsOptions"]["options"]:
+          if row["id"].getStr == "shot-columns." & id: expected = row["explain"].getStr
+        doAssert expected.len > 0, id & " has no explain"
+        let box = f.markOf(mark)
+        doAssert box.size.x > 0, id & " is not drawn"
+        f.moveMouse(vec2(box.pos.x + 8, box.centre.y)),
+        proc (f: FrameInfo): bool = prefix & expected in f.markNames(prefix))
+    hoverColumns("delimiter", "shotlog.delimiter")
+    hoverColumns("skip-lines", "shotlog.skip")
+    hoverColumns("header-row", "shotlog.header")
+    hoverColumns("clock", "shotlog.clock")
+    hoverColumns("time-pattern", "shotlog.pattern")
+    hoverColumns("time-presets", "shotlog.presets")
+    hoverColumns("missing-values", "shotlog.sentinels")
+    hoverColumns("column-role", "shotlog.rolecombo 1")
+    hoverColumns("column-name", "shotlog.name 1")
+    hoverColumns("apply", "shotlog.apply")
+    hoverColumns("cancel", "shotlog.cancel")
+    hoverColumns("guess", "shotlog.guess")
     step("Time (UTC) for the column", proc (f: FrameInfo) =
       f.click(f.markOf("shotlog.rolecombo 1").centre),
       proc (f: FrameInfo): bool =

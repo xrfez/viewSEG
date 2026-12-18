@@ -8,7 +8,7 @@
 
 import std/[strutils]
 import imguin/cimgui
-import ../../core/[geometry, shotlog, state]
+import ../../core/[geometry, optiondocs, shotlog, state]
 import ../../core/app/shotimport
 import ../../view/[shotlogwords, theme]
 import marks, placement, style
@@ -55,6 +55,18 @@ proc tip(text: string) =
     igPopTextWrapPos()
     igEndTooltip()
 
+proc optionTip(option: ColumnsOption; marks: var Marks; why = "") =
+  ## The control's tooltip: its words from the table the agent's read has, or `why`.
+  let words = columnsWords(option)
+  let text = if why.len > 0: why else: words.explain
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetFontSize() * 32)
+    igTextUnformatted(text.cstring, nil)
+    igPopTextWrapPos()
+    igEndTooltip()
+    marks.mark(words.id & ".tip:" & text)
+
 proc dim(text: string; t: Theme) =
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   igPushTextWrapPos(0)
@@ -74,6 +86,7 @@ proc roleCombo(col: int; role: var ColumnRole; marks: var Marks): bool =
   let open = igBeginCombo(("##role" & $col).cstring, label(role).cstring,
     ImGui_ComboFlags_HeightLargest.cint)
   marks.mark("shotlog.rolecombo " & $col)
+  optionTip(coRole, marks)
   if open:
     for r in ColumnRole:
       if igSelectable_Bool(label(r).cstring, r == role, 0, ImVec2_c(x: 0, y: 0)):
@@ -156,14 +169,15 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     wrapped(duplicateSentence(r), t.roles[rlWarning])
     marks.mark("shotlog.duplicate " & label(r))
   igAlignTextToFramePadding()
-  igTextUnformatted("Delimiter", nil)
+  igTextUnformatted(columnsWords(coDelimiter).label.cstring, nil)
   igSameLine(0, -1)
   if enumCombo("##delim", ui.draft.delimiter, igGetFontSize() * 8):
     ui.touched = true
     ui.dirty = true
   marks.mark("shotlog.delimiter")
+  optionTip(coDelimiter, marks)
   igSameLine(0, -1)
-  igTextUnformatted("lines to skip", nil)
+  igTextUnformatted(columnsWords(coSkip).label.cstring, nil)
   igSameLine(0, -1)
   igSetNextItemWidth(igGetFontSize() * 6)
   if igInputInt("##skip", addr ui.skip, 1, 10, 0):
@@ -171,24 +185,25 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     ui.dirty = true
   if ui.skip < 0: ui.skip = 0
   marks.mark("shotlog.skip")
+  optionTip(coSkip, marks)
   igSameLine(0, -1)
   var header = ui.draft.hasHeader
-  if igCheckbox("header row", addr header):
+  if igCheckbox(columnsWords(coHeader).label.cstring, addr header):
     ui.draft.hasHeader = header
     ui.touched = true
     ui.dirty = true
   marks.mark("shotlog.header")
+  optionTip(coHeader, marks)
   igAlignTextToFramePadding()
-  igTextUnformatted("Clock", nil)
+  igTextUnformatted(columnsWords(coClock).label.cstring, nil)
   igSameLine(0, -1)
   if enumCombo("##clock", ui.draft.clock, igGetFontSize() * 6):
     ui.touched = true
     ui.dirty = true
   marks.mark("shotlog.clock")
-  tip("The clock of a time written as a calendar date; seconds or microseconds since " &
-    "1970 are always UTC")
+  optionTip(coClock, marks)
   igAlignTextToFramePadding()
-  igTextUnformatted("Time pattern", nil)
+  igTextUnformatted(columnsWords(coPattern).label.cstring, nil)
   igSameLine(0, -1)
   let current = bufText(ui.pattern).strip
   var preview = PresetsHint
@@ -202,7 +217,7 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     ui.dirty = true
   marks.mark("shotlog.pattern")
   marks.mark("shotlog.patterntext " & current)
-  tip(PatternTip)
+  optionTip(coPattern, marks)
   igSameLine(0, -1)
   igSetNextItemWidth(presetWidth)
   if igBeginCombo("##presets", preview.cstring, 0):
@@ -214,17 +229,18 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
       marks.mark("shotlog.presetitem " & p.label)
     igEndCombo()
   marks.mark("shotlog.presets")
-  tip(PresetsTip)
+  optionTip(coPresets, marks)
   if ui.note.len > 0:
     dim(ui.note, t)
     marks.mark("shotlog.timenote " & ui.note)
     tip(TimeSourceTip)
-  igTextUnformatted("Missing values, one per line", nil)
+  igTextUnformatted(columnsWords(coSentinels).label.cstring, nil)
   if igInputTextMultiline("##sentinels", cast[cstring](addr ui.sentinels[0]),
       csize_t(ui.sentinels.len), ImVec2_c(x: -1, y: igGetTextLineHeight() * 4), 0, nil, nil):
     ui.touched = true
     ui.dirty = true
   marks.mark("shotlog.sentinels")
+  optionTip(coSentinels, marks)
   let tableH = max(igGetTextLineHeight() * 6,
     igGetContentRegionAvail().y - igGetFrameHeightWithSpacing())
   if igBeginTable("shotlog.importcols", 4, ImGui_TableFlags_RowBg.cint or
@@ -232,8 +248,8 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
       ImGui_TableFlags_SizingStretchProp.cint, ImVec2_c(x: 0, y: tableH), 0):
     igTableSetupColumn("Column", 0, 0, 0)
     igTableSetupColumn("First values", 0, 0, 1)
-    igTableSetupColumn("Meaning", 0, 0, 2)
-    igTableSetupColumn("Name", 0, 0, 3)
+    igTableSetupColumn(columnsWords(coRole).label.cstring, 0, 0, 2)
+    igTableSetupColumn(columnsWords(coName).label.cstring, 0, 0, 3)
     igTableHeadersRow()
     for c in 0 ..< width:
       igTableNextRow(0, 0)
@@ -267,7 +283,7 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
           ui.dirty = true
         marks.mark("shotlog.name " & $c)
         marks.mark("shotlog.nametext " & $c & " " & bufText(ui.nameBufs[c]))
-        tip(NameTip)
+        optionTip(coName, marks)
         for bad in ui.nameFaults:
           if bad.col == c:
             wrapped(bad.why, t.roles[rlWarning])
@@ -283,20 +299,20 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("shotlog.apply")
-  tip(if fault.len > 0: fault else: "Import with this map")
+  optionTip(coApply, marks, fault)
   igSameLine(0, -1)
   if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)) or
       igIsKeyPressed_Bool(ImGui_Key_Escape, false):
     result.add Command(kind: ckImportShotLog, logDropMap: true, logReview: offer.review)
     igCloseCurrentPopup()
   marks.mark("shotlog.cancel")
-  tip("Discard this file; the shot table is not changed")
+  optionTip(coCancel, marks)
   igSameLine(0, -1)
   if igButton(GuessButton.cstring, ImVec2_c(x: 0, y: 0)):
     ui.fill(guessMap(log.text), width, fresh = false)
     ui.touched = true
   marks.mark("shotlog.guess")
-  tip("Fill the map from the header names and the first rows")
+  optionTip(coGuess, marks)
   igEndPopup()
 
 const ShotQuestionId = "Import shot log###shotlog.question"

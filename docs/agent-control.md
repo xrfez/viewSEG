@@ -214,6 +214,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `vibratorOptions` | no | Each Vibrator analysis window's controls and their current values, only when named. |  |
 | `vibratorQcOptions` | no | The going or last Vibrator QC run and availability of the agent command, only when named. |  |
 | `shotLogOptions` | no | The Shot log window's controls and the values the application holds, only when named. |  |
+| `shotColumnsOptions` | no | The shot-log import's Columns window controls and the map the import was staged with, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -339,6 +340,16 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   can start with a supplied destination. A running export, an empty table or a table in which no shot has a shot point prevents it from
   starting; the row and the refusal give the sentence the window's Export tip gives. The same read works with the window open, closed or never opened, and with the app
   minimized.
+- `shotColumnsOptions` gives the Columns window of a shot-log import in draw order: Delimiter,
+  lines to skip, header row, Clock, Time pattern, Presets, Missing values, each column's Meaning
+  and Name, Apply, Cancel and Guess again. Request it with `{"parts":["shotColumnsOptions"]}`.
+  The values are the map the import was staged with, which the application holds; what the
+  user has typed in the window since lives only there and is not read, and Apply, Cancel and
+  Guess again are the user's. Each setting's `change` names the `import shot log` command
+  that gives a new import that field of its map; Presets only fills Time pattern. Apply's
+  `whyNot` is the reason the window gives when the map cannot be applied. With no import
+  staged every row says "No shot log is being imported." and has no value. The same read works
+  with the window open, closed or never opened.
 - `shotLog`: The Shot log window's saved option (`shotLog`: `followPlot`, and `options` with what it does and the command that sets it) and the shot table as the window holds it (`table`). `table.columns` lists every column but an ignored one, in catalogue order (the window may hide or move some), each with its `col` (what `edit shot log cell` takes as `logCol`) and `name`. `table.rows` is a page of the shots in time order, paged like the other tables (`rows`, `offset`, `total`, `next`; rows only when `shotLog` is named in `parts`). Each row has `row` (the number `select shot log rows` and `edit shot log cell` take), `time` (as the window's Time (UTC) column), `timeUs`, `cells` (one text per column in the order of `columns`) and `problems` (the Shot log window's status tooltip for that row: the texts it flags, joined with "; ", empty when the row has no warning). `table.revision` changes when the table does. With no shot table read, `rows` is empty and `notes` says so. Nothing is read from disk to answer.
 - `componentColours`: The component colours (`componentColours`: `hydrophone`, `vertical`, `inline` and `crossline`, each `#rrggbb`, and `options` with what each does and the command that sets it).
 - `headers`: The Headers window (`headers`: the tab shown, its toggles, the saved `columns`, `tableFields` and `tableScope`, `options`, each saved option with what it does and the command that sets it, what it has on screen, the traces its Trace tab is about with what its reader read of each (and the groups of its keys a geometry join gave), and the facts its Summary gives of the file the plot shows: the summary, the coordinate units and reference, the file headers, the join). The vendor fields each trace read for the Headers window has (`headers`'s `trace.read` entries: `vendor`, the blocks the maps decode of its header extensions, each with its `map`, `block` and `fields`).

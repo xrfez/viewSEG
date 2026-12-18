@@ -133,6 +133,7 @@ proc toolList*(): string =
         "the Vibrator analysis controls (vibratorOptions, only when named), " &
         "the Vibrator QC controls (vibratorQcOptions, only when named), " &
         "the Shot log controls (shotLogOptions, only when named), " &
+        "the shot-log import's Columns controls (shotColumnsOptions, only when named), " &
         "the file list (fileList), the Reopen with options controls (reopenOptions, only " &
         "when named in parts), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &

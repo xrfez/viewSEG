@@ -4,6 +4,8 @@
 ## `change` names an offered command and its value follows the layer's toggle;
 ## the window's own names (`mapLayers`) are the docs' labels.
 ##
+## Seen to fail: with the Presets row left with neither a command nor a refusal, "Columns
+## command for coPresets".
 ## Seen to fail: with `filterDocs` reading the filter's value from `hits`
 ## rather than the settings, "a filter is on when the settings say so" failed;
 ## with the highlight left out of `layerDocs`, "the highlight has a doc" failed.
@@ -70,6 +72,7 @@ from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
 import viewSEG/view/[filetable, vibfolderwords]
+from viewSEG/view/shotlogwords import PatternTip, NameTip, PresetsTip
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
@@ -83,6 +86,21 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   doAssert false, "no row " & id
 
 proc main*() =
+  block shotColumnsOptionWords:
+    var st = initAppState()
+    defer: st.shutdown()
+    let docs = st.shotColumnsDocs
+    doAssert docs.len == ord(high(ColumnsOption)) + 1
+    for option in ColumnsOption:
+      let drawn = columnsWords(option)
+      let row = docs[ord(option)]
+      doAssert row.id == drawn.id and row.label == drawn.label and row.explain == drawn.explain,
+        "Columns display words differ for " & $option
+      doAssert (row.change.len > 0) != (row.refused.len > 0), "Columns command for " & $option
+      doAssert row.explain.len > 0 and row.value == "", "Columns row of no import " & $option
+    doAssert PatternTip == columnsWords(coPattern).explain and
+      NameTip == columnsWords(coName).explain and PresetsTip == columnsWords(coPresets).explain
+
   block shotLogOptionWords:
     var st = initAppState()
     defer: st.shutdown()

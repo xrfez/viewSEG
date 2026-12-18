@@ -4,6 +4,9 @@
 ## shutdown in shotLogTable or projectSettings, the nested query kept the
 ## state alive and removing records.vsdb failed with a sharing violation.
 ##
+## Seen to fail: with Apply's reason left empty, "Apply's reason"; with the no-import reason
+## left out, "a row of no import is held" (the Columns rows).
+##
 ## - the row builders on a hand-made result: every value is the program's own (`pickOf`,
 ##   `modelOf`, `differenceMs`, the rule's flags), a number the program lacks is `null`, never
 ##   0, with the row saying why; paging (offset, limit, past the end, the hard cap), the `only`
@@ -192,7 +195,7 @@ from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListi
 import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
-from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime
+from viewSEG/core/shotlog import ColumnRole, crSourceLine, crTime, crGpsMicros, mapFault
 from viewSEG/core/shotlogsps import initShotSpsOptions
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/project import VibJobWeights
@@ -696,6 +699,76 @@ proc shotLogTable() =
       withoutProject.log[withoutProject.log.len - 1].text ==
       "Ignored \"export SPS\": " & NoSpsRows,
       "the command with no shot point: " & withoutProject.log[withoutProject.log.len - 1].text
+
+proc shotColumnsRows() =
+  ## The Columns window of a shot-log import is read by name from the staged import the
+  ## application holds: no import, no value and the reason; a staged one, its map's values and
+  ## Apply's reason; the same value after the dialog is answered says none again.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+    const part = """{"parts":["shotColumnsOptions"]}"""
+    proc rows(): JsonNode =
+      let reply = st.stateReport(Frontend(), part)
+      doAssert not reply.isError, "the Columns options must be readable without a frontend"
+      reply.body["shotColumnsOptions"]["options"]
+    proc rowOf(all: JsonNode; option: ColumnsOption): JsonNode =
+      for row in all:
+        if row["id"].getStr == columnsWords(option).id: return row
+      doAssert false, "no Columns row " & $option
+    doAssert not st.stateReport(Frontend(), "{}").body.hasKey("shotColumnsOptions"),
+      "the Columns options leaked into the overview"
+    var none = rows()
+    doAssert none.len == ord(high(ColumnsOption)) + 1
+    for option in ColumnsOption:
+      let row = none.rowOf(option)
+      doAssert row["label"].getStr == columnsWords(option).label and
+        row["explain"].getStr == columnsWords(option).explain, "words differ for " & $option
+      doAssert not row["available"].getBool and row["whyNot"].getStr == "No shot log is being " &
+        "imported.", "a row of no import is held for " & $option & ": " & $row
+      doAssert row{"value"}.getStr == "", "a value with no import for " & $option
+      doAssert (row{"change"}.getStr.len > 0) != (row{"refused"}.getStr.len > 0), $option
+    let held = fx.dir / "held.csv"
+    writeFile(held, "ticks,note\n1300000001000000,a\n")
+    st.apply Command(kind: ckImportShotLog, logPath: held, logShowMap: true)
+    doAssert st.settle(st.shotImportMapping.open and st.jobs.active.len == 0),
+      "the map was not held"
+    let staged = rows()
+    let map = st.shotImportMapping.map
+    doAssert staged.rowOf(coDelimiter)["value"].getStr == $map.delimiter
+    doAssert staged.rowOf(coSkip)["value"].getStr == $map.skipLines
+    doAssert staged.rowOf(coHeader)["value"].getStr == (if map.hasHeader: "on" else: "off")
+    doAssert staged.rowOf(coClock)["value"].getStr == $map.clock
+    doAssert staged.rowOf(coPattern)["value"].getStr == map.dateTimePattern
+    doAssert staged.rowOf(coRole)["value"].getStr.startsWith("Column 1: "),
+      $staged.rowOf(coRole)
+    for option in [coDelimiter, coSkip, coHeader, coClock, coPattern, coSentinels, coRole,
+        coName, coApply]:
+      doAssert staged.rowOf(option)["available"].getBool == (option != coApply or
+        mapFault(map).len == 0), $option
+    for option in [coDelimiter, coSkip, coHeader, coClock, coPattern, coSentinels, coRole,
+        coName]:
+      doAssert "logMap" in staged.rowOf(option)["change"].getStr, $option
+    for option in [coPresets, coApply, coCancel, coGuess]:
+      doAssert staged.rowOf(option){"refused"}.getStr.len > 0 and
+        staged.rowOf(option){"change"}.getStr == "", $option
+    # a map with GPSTB on two columns cannot be applied: Apply says why, as the window does
+    var offer = st.shotImportMapping
+    offer.map.roles = @[crGpsMicros, crGpsMicros]
+    let fault = mapFault(offer.map)
+    doAssert fault.len > 0
+    let held2 = offer.columnsDocs[ord(coApply)]
+    doAssert not held2.available and held2.whyNot == fault, "Apply's reason: " & held2.whyNot
+    doAssert offer.columnsDocs[ord(coDelimiter)].available
+    st.apply Command(kind: ckImportShotLog, logDropMap: true,
+      logReview: st.shotImportMapping.review)
+    doAssert st.settle(not st.shotImportMapping.open), "the dialog was not answered"
+    none = rows()
+    doAssert not none.rowOf(coApply)["available"].getBool and
+      none.rowOf(coDelimiter){"value"}.getStr == "", "a dropped import kept its value"
 
 proc flaggedShotRow() =
   ## A row the Shot log window flags carries that status text; a clean row is empty.
@@ -2722,6 +2795,7 @@ proc main*() =
   listParts()
   shotLogTable()
   flaggedShotRow()
+  shotColumnsRows()
   projectSettings()
   jobCountTables()
   echo "tagenttables: ok"

@@ -9,11 +9,13 @@
 ## `noiseDocs` describes the global noise exclusion controls in the map state, and
 ## `headersDocs` the Headers window's saved options in the headers state, and
 ## `shotLogDocs` the Shot log window's controls, and
+## `shotColumnsDocs` the Columns window of a shot-log import, and
 ## `componentColourDocs` the component colours in their state part.
 
 import std/[math, strutils]
-import firstbreaks, geometry, mapkinds, mapstate, noisearea, state, survey
+import firstbreaks, geometry, mapkinds, mapstate, noisearea, shotlog, state, survey
 from settingsnif import colourText
+from app/shotimport import MapOffer
 from shotlayout import sortColumns
 
 type
@@ -414,6 +416,133 @@ func shotLogDocs*(st: AppState): seq[OptionDoc] =
       if row.whyNot.len == 0: row.whyNot = row.refused
     row.available = row.whyNot.len == 0
     result.add row
+
+type
+  ColumnsOption* = enum ## Controls of the shot-log import's Columns window in draw order.
+    coDelimiter = "delimiter"
+    coSkip = "skip-lines"
+    coHeader = "header-row"
+    coClock = "clock"
+    coPattern = "time-pattern"
+    coPresets = "time-presets"
+    coSentinels = "missing-values"
+    coRole = "column-role"
+    coName = "column-name"
+    coApply = "apply"
+    coCancel = "cancel"
+    coGuess = "guess"
+
+func columnsWord(option: ColumnsOption; label, explain: string): OptionDoc =
+  OptionDoc(id: "shot-columns." & $option, label: label, explain: explain)
+
+const
+  TimeSourceText* = "Slicing and matching use GPSTB when that column is chosen: a row " &
+    "whose GPSTB is empty or does not read has no time (Problems says GPSTB missing), " &
+    "and Time (UTC) is not used instead. Without GPSTB they use Time (UTC)."
+    ## what the Columns window says of the time a row has
+  ColumnsTable = [
+    coDelimiter: columnsWord(coDelimiter, "Delimiter",
+      "What separates the fields of a row: comma, tab, semicolon or spaces."),
+    coSkip: columnsWord(coSkip, "lines to skip",
+      "Lines at the top of the file left out before the header row, or before the first " &
+        "row when there is no header."),
+    coHeader: columnsWord(coHeader, "header row",
+      "The first line after the skipped ones holds the column names, not a shot."),
+    coClock: columnsWord(coClock, "Clock",
+      "The clock of a time written as a calendar date; seconds or microseconds since " &
+        "1970 are always UTC"),
+    coPattern: columnsWord(coPattern, "Time pattern",
+      "How the cell of the Time (UTC) column reads as a time.\n" &
+        "yyyy: year, four digits      yy: two digits (50 to 99 is 19xx, 0 to 49 is 20xx)\n" &
+        "ddd: day of year      mo: month      dd: day of month\n" &
+        "hh: hour      mi: minute      ss: second\n" &
+        "f: the digits of the fraction of a second, after a dot or a comma\n" &
+        "u: whole microseconds      any other character must be there as written\n" &
+        "mm is not a field: write mo for the month and mi for the minute.\n" &
+        "Example: yyyy-mo-dd hh:mi:ss.ffffff      a trailing Z is accepted.\n" &
+        "Seconds or microseconds since 1970: epoch seconds, epoch microseconds.\n" &
+        "Empty: the form the first rows decide is used; when they decide none, type it.\n" &
+        TimeSourceText),
+    coPresets: columnsWord(coPresets, "Presets",
+      "Fill the pattern box with a form that is often needed. The box stays free text."),
+    coSentinels: columnsWord(coSentinels, "Missing values, one per line",
+      "Cell text that means missing, besides a blank cell. One text per line."),
+    coRole: columnsWord(coRole, "Meaning",
+      "What the column means. Each system column, Time (UTC) too, can be chosen for one " &
+        "column only. Ignore leaves the column out. User defined keeps it under a name."),
+    coName: columnsWord(coName, "Name",
+      "The name of a user defined column. It cannot be one of the system's names " &
+        "(whatever the capitals, spaces or punctuation), Ignore, or another column's name. " &
+        "Empty: the header's name."),
+    coApply: columnsWord(coApply, "Apply",
+      "Import with this map"),
+    coCancel: columnsWord(coCancel, "Cancel",
+      "Discard this file; the shot table is not changed"),
+    coGuess: columnsWord(coGuess, "Guess again",
+      "Fill the map from the header names and the first rows")]
+  NoColumnsImport = "No shot log is being imported."
+  ColumnsUserDialog = "The user's choice in the Columns window: Apply and Cancel answer the " &
+    "dialog there. An agent's import has no dialog."
+  ColumnsPresetsRefused = "A shortcut for Time pattern: set dateTimePattern."
+
+func columnsChange(field: string): string =
+  ## The command that gives a new import this field of its map.
+  "command \"" & $ckImportShotLog & "\": logPath, logMapped (true) and logMap (" & field & ")."
+
+func columnsWords*(option: ColumnsOption): OptionDoc {.inline.} =
+  ## The label and explanation the Columns window uses for this control.
+  ColumnsTable[option]
+
+func columnsDocs*(offer: MapOffer): seq[OptionDoc] =
+  ## Describes the Columns window of a shot-log import from the staged import `offer`: the map the import was staged with and why Apply is held. What the
+  ## user has typed in the window since lives only there and is not read. The same with the
+  ## window open, closed or never opened; with no import staged no row has a value.
+  let map = offer.map
+  var roles, names: seq[string]
+  if offer.open:
+    for c in 0 ..< offer.log.width:
+      let role = if c < map.roles.len: map.roles[c] else: crText
+      roles.add "Column " & $(c + 1) & ": " & label(role)
+      if role == crText and c < map.names.len and map.names[c].len > 0:
+        names.add "Column " & $(c + 1) & ": " & map.names[c]
+  for option in ColumnsOption:
+    var row = columnsWords(option)
+    row.whyNot = if not offer.open: NoColumnsImport
+                 elif option == coApply: mapFault(map)
+                 else: ""
+    case option
+    of coDelimiter:
+      if offer.open: row.value = $map.delimiter
+      row.change = columnsChange("delimiter")
+    of coSkip:
+      if offer.open: row.value = $map.skipLines
+      row.change = columnsChange("skipLines")
+    of coHeader:
+      if offer.open: row.value = if map.hasHeader: "on" else: "off"
+      row.change = columnsChange("hasHeader")
+    of coClock:
+      if offer.open: row.value = $map.clock
+      row.change = columnsChange("clock")
+    of coPattern:
+      if offer.open: row.value = map.dateTimePattern
+      row.change = columnsChange("dateTimePattern")
+    of coSentinels:
+      if offer.open: row.value = map.sentinels.join(", ")
+      row.change = columnsChange("sentinels")
+    of coRole:
+      row.value = roles.join("; ")
+      row.change = columnsChange("roles")
+    of coName:
+      row.value = names.join("; ")
+      row.change = columnsChange("names")
+    of coPresets: row.refused = ColumnsPresetsRefused
+    of coApply, coCancel, coGuess: row.refused = ColumnsUserDialog
+    row.available = row.whyNot.len == 0
+    result.add row
+
+func shotColumnsDocs*(st: AppState): seq[OptionDoc] {.inline.} =
+  ## `columnsDocs` of the import the application holds staged.
+  columnsDocs(st.shotImportMapping)
 
 const ComponentColourNoun* = "colour of that component's traces and its button"
   ## What a component colour row says it sets, without its article or full stop: the row's

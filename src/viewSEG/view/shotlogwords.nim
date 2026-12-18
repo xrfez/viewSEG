@@ -2,7 +2,7 @@
 
 import std/[strutils, times]
 import parseSEG
-import ../core/[shotfollow, shotfollowtarget, shotlog]
+import ../core/[optiondocs, shotfollow, shotfollowtarget, shotlog]
 
 const
   WindowTip* = "A shot log: one row per shot, with a time in UTC and the problems the reader found."
@@ -32,25 +32,13 @@ const
     ## the top line's note on a table an import filled where no database keeps it
   Reading* = "Reading..."
   ColumnsButton* = "Columns..."
-  ApplyButton* = "Apply"
-  CancelButton* = "Cancel"
-  GuessButton* = "Guess again"
-  TimeSourceTip* = "Slicing and matching use GPSTB when that column is chosen: a row " &
-    "whose GPSTB is empty or does not read has no time (Problems says GPSTB missing), " &
-    "and Time (UTC) is not used instead. Without GPSTB they use Time (UTC)."
-  PatternTip* = "How the cell of the Time (UTC) column reads as a time.\n" &
-    "yyyy: year, four digits      yy: two digits (50 to 99 is 19xx, 0 to 49 is 20xx)\n" &
-    "ddd: day of year      mo: month      dd: day of month\n" &
-    "hh: hour      mi: minute      ss: second\n" &
-    "f: the digits of the fraction of a second, after a dot or a comma\n" &
-    "u: whole microseconds      any other character must be there as written\n" &
-    "mm is not a field: write mo for the month and mi for the minute.\n" &
-    "Example: yyyy-mo-dd hh:mi:ss.ffffff      a trailing Z is accepted.\n" &
-    "Seconds or microseconds since 1970: epoch seconds, epoch microseconds.\n" &
-    "Empty: the form the first rows decide is used; when they decide none, type it.\n" &
-    TimeSourceTip
-  PresetsHint* = "Presets"
-  PresetsTip* = "Fill the pattern box with a form that is often needed. The box stays free text."
+  ApplyButton* = columnsWords(coApply).label
+  CancelButton* = columnsWords(coCancel).label
+  GuessButton* = columnsWords(coGuess).label
+  TimeSourceTip* = TimeSourceText
+  PatternTip* = columnsWords(coPattern).explain
+  PresetsHint* = columnsWords(coPresets).label
+  PresetsTip* = columnsWords(coPresets).explain
   TimePresets* = [(label: "Unix microseconds", pattern: "epoch microseconds"),
     (label: "Unix seconds", pattern: "epoch seconds"),
     (label: "2024-03-01 00:00:00.000000", pattern: "yyyy-mo-dd hh:mi:ss.ffffff"),
@@ -58,9 +46,7 @@ const
     (label: "2024 061 00:00:00 (day of year)", pattern: "yyyy ddd hh:mi:ss")]
     ## the Time pattern box's pick-list: the epoch forms, then calendar forms of the kind
     ## `detectTimePattern` proposes
-  NameTip* = "The name of a user defined column. It cannot be one of the system's names " &
-    "(whatever the capitals, spaces or punctuation), Ignore, or another column's name. " &
-    "Empty: the header's name."
+  NameTip* = columnsWords(coName).explain
   PointerRow = "Trace under the pointer: row "
   SignatureRow = "Selected signature: row "
   FileRow = "Selected file: row "
