@@ -368,7 +368,7 @@ func shotSpsWhy*(state: AppState; hasDestination: bool): string =
   ## Why the SPS export command cannot start, or "" when it can.
   if state.spsJob != NoJob: SpsRunning
   elif not state.shotTableListed: EmptyShotTable
-  elif state.shotTableView != nil and not state.shotTableView[].hasShotPoint: NoSpsRows
+  elif not state.shotTableView[].hasShotPoint: NoSpsRows
   elif not hasDestination: "no file name was given"
   else: ""
 

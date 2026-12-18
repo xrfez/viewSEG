@@ -25,12 +25,14 @@
 ## command, "the SPS file was not written". With the command asking the drive whether
 ## the name is taken, "the UI thread called the file system". With the job
 ## passing `replace = true`, "a file made after the check was replaced".
+## Seen to fail: with the command's refusal return left out, "an SPS job started for a
+## table with no shot point". With the refusal not logged, "the refusal was not logged: blank
+## imported into the shot table: 2 new, 2 total, 5 removed.". With the sps.run id not the one
+## the row uses, "shot-log.sps.run was not in the Shot log options".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-## Applying the panel's shot-point check to the command row makes it unavailable
-## even though the command can start an export for that table.
 import std/[assertions, json, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, shotlog, shotlogsps, state]
@@ -266,11 +268,21 @@ proc main*() =
     step("the command refuses a table without shot points", proc (f: FrameInfo) =
       let answer = f.core.stateReport(f.frontend, """{"parts":["shotLogOptions"]}""")
       let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+      var found = false
       for row in reply["shotLogOptions"]["options"]:
         if row["id"].getStr == "shot-log.sps.run":
+          found = true
           doAssert not row["available"].getBool and row["whyNot"].getStr == disabledWhy,
             "The command row did not say the window's reason: " & $row
-      f.apply(Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(), spsDest: omitted)),
+      doAssert found, "shot-log.sps.run was not in the Shot log options"
+      let before = f.core.log.len
+      f.apply(Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
+        spsDest: omitted))
+      let said = if f.core.log.len == 0: "" else: f.core.log[f.core.log.len - 1].text
+      doAssert not f.core.spsRunning, "an SPS job started for a table with no shot point"
+      doAssert f.core.log.len == before + 1 and
+        said == "Ignored \"export SPS\": " & disabledWhy, "the refusal was not logged: " & said
+      discard said,
       proc (f: FrameInfo): bool =
         not f.core.spsRunning and not fileExists(omitted))
 
