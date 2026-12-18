@@ -123,7 +123,6 @@ survey, edits, first-break marks, shot table and job counts. [File memory](docs/
 shows how many pick marks each file keeps before you remove records. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored
 marks on the displayed record.
-[Pick verdicts](docs/agent-control.md#commands) apply to the same file trace.
 Reopening restores the survey from that database. After a project folder
 moves on the same computer, viewSEG offers to reuse its database only if the destination
 can accept it. You confirm the move, and Messages explains any failure.
