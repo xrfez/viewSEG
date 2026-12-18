@@ -21,6 +21,7 @@
 ## paths miss their siblings and locating `/data` re-points `/other`.
 ## Omitting the relative branch of `matchesOriginal` lost the relative original.
 ## Omitting unheld entries from the survey node lost the only entry on save.
+## With a slash-only original, the protection check missed the normalized Windows path.
 ## Writing the old binary survey metadata again left a store node in the document.
 ## Writing processing only when flagged omitted the unfiltered project choices.
 ## With the folder's copy of the
@@ -185,12 +186,12 @@ proc main*() =
     doAssert "fixedClip" in written, "a preset keeps its Fixed amplitude: " & $written
 
   block unheldOnly:
-    let entry = SurveyEntry(kind: jkSps, original: ProjectPath(absolute: "/field/old.r"))
+    let entry = SurveyEntry(kind: jkSps, original: ProjectPath(absolute: h"/field/old.r"))
     let doc = ProjectDoc(name: "Moved", unheld: @[entry])
     var problems: seq[string] = @[]
     let saved = readProject(projectDocument(doc), "project.nif", problems)
     doAssert saved.survey.len == 0 and saved.unheld == @[entry], "save lost the unheld listing"
-    doAssert entry.original.absolute in ownFiles("/project", doc), "unheld original unprotected"
+    doAssert entry.original.absolute in ownFiles(h"/project", doc), "unheld original unprotected"
 
   block projectId:
     let a = newProjectId()
