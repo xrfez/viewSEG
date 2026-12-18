@@ -559,7 +559,7 @@ proc commandFields*(): seq[CommandField] =
   for f in variantFields():
     var kinds: set[CommandKind] = {}
     for k in f.kinds:
-      if docAllows(f.name, k): kinds.incl k
+      if docAllows(f.name, k) and (k != ckHover or f.name != "panel"): kinds.incl k
     if kinds != {}: result.add CommandField(name: f.name, kinds: kinds, schema: f.schema)
 
 proc takes*(kind: CommandKind): seq[string] =

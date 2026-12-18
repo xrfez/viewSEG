@@ -1335,6 +1335,12 @@ func isNone*(x: StoreLink): bool {.inline.} =
   ## Whether the link is to no thread.
   x.p == nil
 
+proc acceptsRequests*(x: StoreThread): bool =
+  ## Whether the thread accepts new requests at the time of the check.
+  if x.p != nil:
+    withLock x.p.lock:
+      result = not x.p.quit
+
 proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite;
     stamp = OpenStamp()): StoreId =
   ## Starts opening the database at `path` (made when it is not there, read-write; the

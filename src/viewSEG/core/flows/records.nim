@@ -1043,9 +1043,25 @@ proc followRecords*(state: var AppState) =
   state.followPickMarks()
   state.storeEdits()
 
+proc takePickWrite(state: var AppState; m: Msg): bool {.inline.} =
+  m.kind == mkRecordsDone and state.verdicts.written(m.recAnswer, state.log)
+
+proc takeStagedPickWrites(state: var AppState) =
+  # A database switch can happen while drainInbox is still processing its current mail.
+  if state.verdicts.writesInFlight:
+    for m in state.mail: discard state.takePickWrite(m)
+
+proc takePostedPickWrites(state: var AppState) =
+  state.takeStagedPickWrites()
+  if state.verdicts.writesInFlight:
+    var got: seq[Msg] = @[]
+    state.inbox.drainInto(got)
+    for m in got.mitems:
+      if not state.takePickWrite(m): state.heldMail.add move m
+
 proc takePickAnswer(state: var AppState; m: var Msg): bool =
   case m.kind
-  of mkRecordsDone: result = state.verdicts.written(m.recAnswer, state.log)
+  of mkRecordsDone: result = state.takePickWrite(m)
   of mkRecordsPage:
     let content = state.verdicts.readContent(m.recAnswer)
     if content != NoContent:
@@ -1078,8 +1094,10 @@ proc handOverRecords*(state: var AppState; wait: Duration;
   ## all retries share one deadline (`HandOverWait` for a project switch). Process store
   ## replies as usual, including merges and retries. Keep other mail in `heldMail` for
   ## the next `drainInbox`. Poll the inbox on the UI thread, sleeping 1 ms when empty.
-  ## When the project changes, report verdicts still waiting for a file's content.
+  ## Wait for handed verdict writes too. When the project changes, report verdicts still
+  ## waiting for a file's content.
   if projectChanging: state.verdicts.dropPending("the project changed", state.log)
+  state.takeStagedPickWrites()
   if not state.recordsOn: return
   let deadline = getMonoTime() + wait
   var got: seq[Msg] = @[]
@@ -1088,7 +1106,8 @@ proc handOverRecords*(state: var AppState; wait: Duration;
     var waiting = false
     for w in state.recRequests.values:
       if w.kind in {rwEdits, rwMake, rwRemake, rwJoin}: waiting = true
-    if (not waiting and state.unwritten.len == 0) or getMonoTime() >= deadline or
+    if (not waiting and not state.verdicts.writesInFlight and state.unwritten.len == 0) or
+        getMonoTime() >= deadline or
         not state.recordsOn:
       break
     state.inbox.drainInto(got)
@@ -1137,6 +1156,7 @@ proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = fals
       "before the records database changed", stderrToo = false)
   state.dropShotTableView()
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
+  state.takePostedPickWrites()
   state.recordsPath = path
   if waiting:
     (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =

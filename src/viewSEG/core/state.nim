@@ -879,6 +879,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   # conflict merged): what is not confirmed written in `wait` is said, never written over
   state.sayUnwritten(state.handOverRecords(wait, dropOldJoins, state.relaunchWanted),
     "before the quit", stderrToo = true)
+  state.verdicts.dropPending("viewSEG quit before the file's content was made", state.log)
   for path in toSeq(state.treatJobs.keys): # a choice whose look-up had not ended
     let name = path.extractFilename
     state.log.add(sevWarning, name, "The choice for " & name & " is kept for this session " &

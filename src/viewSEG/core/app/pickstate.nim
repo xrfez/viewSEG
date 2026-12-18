@@ -244,7 +244,7 @@ func pickWords(t: MarkTarget; cmd: Command): string =
       " to " & $span.b & " ms, file time)"
   else: ""
 
-func refusal(t: MarkTarget; cmd: Command): string =
+proc refusal(t: MarkTarget; th: StoreThread; cmd: Command): string =
   ## Why `cmd` is refused on `t`; "" when it is not.
   if cmd.origin != coAgent:
     return "a pick verdict is an agent's: the windows do not give one"
@@ -252,6 +252,7 @@ func refusal(t: MarkTarget; cmd: Command): string =
     return "no project is open: a verdict is kept in a project's records database"
   result = t.storeWords
   if result.len > 0: return
+  if not th.acceptsRequests(): return "the records database's thread has stopped"
   if not t.panelFound:
     return "there is no " & $t.panel
   if t.file.isNil:
@@ -292,7 +293,7 @@ proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
   ## returns the refusal and sends nothing. An override must be within the trace's samples
   ## in file time. The picks must belong to the current guide and the database to the
   ## open project. The reason must contain text after cleaning and truncation.
-  result = t.refusal(cmd)
+  result = t.refusal(th, cmd)
   if result.len > 0: return
   let mark = PendingMark(trace: cmd.trace,
     mark: t.markOf(cmd, cmd.trace - t.file.base, madeAt))
@@ -369,6 +370,10 @@ proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
     p.refresh(int64(p.handed[i].content))
   p.handed.delete(i)
   true
+
+func writesInFlight*(p: PickState): bool {.inline.} =
+  ## Whether a verdict already handed to the database is waiting for its write answer.
+  p.handed.len > 0
 
 func writesOut*(p: PickState): seq[string] =
   ## What `wait` names of the verdicts waiting for content or a write answer.

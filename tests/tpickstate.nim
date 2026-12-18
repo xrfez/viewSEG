@@ -39,6 +39,12 @@
 ## Without the mark hashes a new source changed no revision, and without the marked filter
 ## the read included unmarked traces.
 ## Reading the first content for another record exposed the earlier marks.
+## With the close queued ahead of the make, fvMakeFailed could reach the write refusal.
+## Without the drop after handover, fvQuit lost its "not kept" message. Letting a stopped
+## thread accept commands let the first verdict wait for a make. Including the panel in
+## the hover schema offered a field the tool refuses. Without waiting for write answers,
+## handover left a verdict outstanding. Ignoring frame mail or the inbox during a forced
+## reopen reported writes with known answers as unconfirmed.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
@@ -55,10 +61,11 @@ from viewSEG/core/appstate import RecWrite, Remembered, rwGather
 from viewSEG/core/pathlist import `[]`
 from viewSEG/core/reads/files import rememberedAt
 from viewSEG/core/flows/files import identify
-from viewSEG/core/flows/records import adoptRecords
+from viewSEG/core/flows/records import adoptRecords, handOverRecords
 from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
 import viewSEG/core/store/db
+from viewSEG/remote/schema import takes
 from viewSEG/remote/tools import Frontend, busy, runCommand, stateReport
 import utils/[breakfiles, fixtures, records, waiting]
 
@@ -310,12 +317,14 @@ proc kept(dir: string; shot: Session) =
 proc pendingMakes() =
   var p = PickState()
   var log = initMessageLog()
-  let th = StoreThread()
+  let box = initInbox()
+  let th = newStoreThread(box.poster())
+  defer: th.stop()
   let first = aim(standing = fsNew)
   let otherPath = "/data/other.sgy"
   let other = aim(standing = fsNew, file = Session(path: otherPath, base: Base))
   let path = "/data/shot.sgy"
-  block stoppedMake:
+  block makeCouldNotQueue:
     doAssert p.verdict(th, ask(), first, 77) == ""
     p.awaitContent(path, path, NoRequest, log)
     doAssert p.writesOut.len == 0 and log.len == 1 and
@@ -333,10 +342,16 @@ proc pendingMakes() =
     doAssert p.makingPaths(RequestId(2), "").len == 0, "an old reply took a newer verdict"
 
   block stoppedWriteAfterMake:
+    doAssert th.stop()
     p.made(path, th, StoreId(1), ContentId(1), log)
     doAssert p.writesOut.len == 1 and log.len == 2 and
       "was not kept: the records database's thread has stopped" in log[1].text,
       "the verdict could not be handed on but no failure was recorded"
+
+  block stoppedVerdict:
+    var q = PickState()
+    q.refused(th, first, ask(), "the records database's thread has stopped")
+    q.refused(th, aim(), ask(), "the records database's thread has stopped")
 
 proc projectDb(config, job: string): string =
   ## The records database of the writable project in `job`.
@@ -436,6 +451,7 @@ proc throughTheTool(malformed = false) =
     let unmarkedRevision = st.picks()["revision"].getInt
 
     block hoverFields:
+      doAssert takes(ckHover) == @["trace"], "hover offered a field it refuses"
       let valid = command($(%*{"kind": "hover", "trace": base + 5}))
       doAssert not valid["isError"].getBool, $valid
       for (name, value) in [("panel", %7), ("path", %"shot.sgy"), ("verdict", %"good"),
@@ -570,19 +586,37 @@ proc throughTheTool(malformed = false) =
         let entry = st.log[i]
         if entry.severity == sevWarning and "may not have been kept" in entry.text:
           warnings.add entry.text
-      doAssert warnings.len == traces.len, "the switch did not report every verdict: " & $warnings
+      doAssert warnings.len == traces.len, "the switch reported unexpected verdicts: " & $warnings
       for i, trace in traces:
         doAssert ("trace " & $trace & " of shot.sgy") in warnings[i], $warnings[i]
 
-    # Before another drain, only the switch can clear the pending verdicts.
-    block reopenStore:
+    block handoverTakesWriteAnswer:
+      privateAccess(AppState)
       let before = st.log.len
       answer = command(verdictJson(base + 5))
+      doAssert not answer["isError"].getBool and st.pickWritesOut.len == 1, $answer
+      doAssert st.records.ask(fenceRequest(st.recordsStore), WaitMs).kind == akOk
+      discard st.handOverRecords(initDuration(seconds = 2), dropOldJoins)
+      doAssert st.pickWritesOut.len == 0, "handover did not take the verdict's write answer"
+      expectUnconfirmed(before, [])
+
+    # Before another drain, only the switch can clear the pending verdicts.
+    block reopenStore:
+      privateAccess(AppState)
+      let before = st.log.len
+      answer = command(verdictJson(base + 5))
+      # One answer is in the frame's current mail when the switch is processed.
+      doAssert st.records.ask(fenceRequest(st.recordsStore), WaitMs).kind == akOk
+      st.inbox.drainInto(st.mail)
       let second = command(verdictJson(base + 7))
       doAssert st.pickWritesOut.len == 2, $answer & $second
+      # The other answer is posted and still in the inbox.
+      doAssert st.records.ask(fenceRequest(st.recordsStore), WaitMs).kind == akOk
       st.adoptRecords(dropOldJoins, force = true)
+      for m in st.mail.mitems: st.heldMail.add move m
+      st.mail.setLen 0
       doAssert st.pickWritesOut.len == 0, "reopening left a verdict pending"
-      expectUnconfirmed(before, [base + 5, base + 7])
+      expectUnconfirmed(before, [])
       expectRefusal(parseJson(verdictJson(base + 5)), "still opening: call wait")
       doAssert st.settle(st.recordsReady and st.recordState(path) == rsConfirmed and
         busy(st, fe).len == 0)
@@ -659,7 +693,7 @@ proc throughTheTool(malformed = false) =
       st.adoptRecords(dropOldJoins)
       doAssert st.recordsFile.len == 0
       doAssert st.pickWritesOut.len == 0, "waiting for a database left a verdict pending"
-      expectUnconfirmed(before, [trace])
+      expectUnconfirmed(before, [])
 
     block readOnlyAndUnavailable:
       # Deliver status from real opens. A read-only store is never used to keep a verdict.
@@ -674,7 +708,7 @@ proc throughTheTool(malformed = false) =
 
 type FirstVerdict = enum
   fvKept, fvMakeFailed, fvChanged, fvBoundElsewhere, fvNewAgain, fvForgotten, fvProjectClosed,
-  fvProjectRestart, fvStoreReopened, fvGatherKept, fvGatherRefused, fvGatherChangedGroup
+  fvProjectRestart, fvQuit, fvStoreReopened, fvGatherKept, fvGatherRefused, fvGatherChangedGroup
 
 proc firstVerdict(outcome: FirstVerdict) =
   privateAccess(AppState)
@@ -707,9 +741,9 @@ proc firstVerdict(outcome: FirstVerdict) =
     let r = st.rememberedAt(path)
     let store = st.recordsStore
     if outcome == fvMakeFailed:
-      # Close the worker's store in queue order, ahead of the make. The UI has
-      # not seen the close yet when it accepts the verdict.
-      doAssert st.records.closeStore(store) != NoRequest
+      # Confirm the worker closed the store before queuing the make. Its close status
+      # still waits in the inbox when the command accepts the verdict.
+      doAssert st.records.ask(closeRequest(store), WaitMs).kind == akOk
     if outcome in {fvGatherKept, fvGatherRefused, fvGatherChangedGroup}:
       # Start the kind of batch a kept gather edit sends before issuing a verdict
       # from the source file's panel. Do not drain the batch's reply yet.
@@ -799,6 +833,13 @@ proc firstVerdict(outcome: FirstVerdict) =
       of fvProjectClosed:
         st.apply Command(kind: ckCloseProject)
         "the project changed"
+      of fvQuit:
+        # The UI can lose records access with a make still waiting for its answer.
+        st.recordsState = ssClosed
+        doAssert not st.relaunchWanted
+        doAssert st.shutdown()
+        shut = true
+        "viewSEG quit before the file's content was made"
       of fvProjectRestart:
         st.relaunchOnProjectChange(true)
         st.apply Command(kind: ckCloseProject)
