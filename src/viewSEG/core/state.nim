@@ -6038,7 +6038,7 @@ proc exportShotSpsCmd(state: var AppState; cmd: Command) =
   ## with them. The job refuses a destination that exists.
   let why = state.shotSpsWhy(cmd.spsDest.len > 0)
   if why.len > 0:
-    state.ignore(cmd, why.strip(leading = false, chars = {'.'}))
+    state.ignore(cmd, why)
     return
   let table = state.shotTableView
   let dest = canonical(cmd.spsDest)

@@ -115,9 +115,10 @@ proc report*(state: var AppState; severity: Severity; source, text: string) =
   state.log.add(severity, source, text)
 
 proc ignore*(state: var AppState; cmd: Command; why: string) =
-  ## Logs, as a warning, that `cmd` was ignored and `why` (words without a full stop). It
-  ## applies nothing and stops nothing: the caller returns.
-  state.log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
+  ## Logs, as a warning, that `cmd` was ignored and `why`. A reason that does not already
+  ## end with a full stop gets one. It applies nothing and stops nothing: the caller returns.
+  let text = if why.endsWith('.'): why else: why & "."
+  state.log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & text)
 
 
 proc refuseBelowKeep*(state: var AppState; cmd: Command): bool =

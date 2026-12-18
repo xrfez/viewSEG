@@ -54,6 +54,9 @@
 ## not saying so, "@[]" for the reply's messages (block aHeldBackCloseSaysSo); with `started` left
 ## out of the program part, a key error on "started". With `started` formatted to whole seconds,
 ## the same-second start test got "2023-11-14T22:13:20Z" for "2023-11-14T22:13:20.123456781Z".
+## Seen to fail: with `ignore` always appending a stop, the trace quality reply was
+## "Ignored \"run trace quality\": Choose a folder first..". With the stop left off a
+## reason that has none, the clear-shot-log reply had no stop.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -65,6 +68,8 @@ import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsde
   jobs, plotoptions, project, qualityjobs, recordingkind, state, tracerules, treatas]
 import viewSEG/core/records/[schema, travelnames]
 import viewSEG/core/store/db
+from viewSEG/core/reportdocs import NeedFolderWhy, NoRelationsWhy
+from viewSEG/core/reportrun import NeedVibFolderWhy
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, records, waiting]
 
@@ -300,6 +305,31 @@ const Filters = Processing(raw: true, aux: true, dc: dcTrend, band: pbBandPass, 
   ## filters with every field away from its default (raw is never kept)
 
 proc main*() =
+
+  block oneStopOnARefusal:
+    var st = initAppState()
+    defer: st.shutdown()
+    let fe = Frontend()
+    proc refused(command: string): string =
+      var applied = false
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied, command & ": " & answer
+      let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+      doAssert reply["ignored"].getBool, command & " was not ignored: " & $reply
+      let texts = reply["messages"].mapIt(it["text"].getStr)
+      doAssert texts.len == 1, command & ": " & $texts
+      texts[0]
+    let quality = refused("""{"kind": "run trace quality"}""")
+    doAssert quality == "Ignored \"run trace quality\": " & NeedFolderWhy, quality
+    let plain = refused("""{"kind": "clear shot log"}""")
+    doAssert plain == "Ignored \"clear shot log\": no shot log is loaded.", plain
+    let missing = refused("""{"kind": "run missing traces"}""")
+    doAssert missing == "Ignored \"run missing traces\": " & NoRelationsWhy, missing
+    let vib = refused("""{"kind": "run vibrator qc"}""")
+    doAssert vib == "Ignored \"run vibrator qc\": " & NeedVibFolderWhy, vib
+    st.apply Command(kind: ckCutGather)
+    let slice = st.log[st.log.len - 1].text
+    doAssert slice == "Ignored \"slice by shot log\": " & CutNeedBoth, slice
 
   block carriedFieldByField:
     var kept, before, after = Settings()
