@@ -580,18 +580,18 @@ proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
   state.agentLevel = level
 
 proc saveNamed(state: var AppState; name, imgui: string) =
-  ## Keeps `imgui` as the user's layout `name`, replacing one of that name.
+  # Keeps the arrangement as the user's layout, replacing one of that name.
   let path = layoutPath(state.configDir, name)
-  state.diskIo.replace(path, layoutDocument(Layout(name: name, imgui: imgui,
-    windows: state.keptWindows)),
+  let doc = layoutDocument(Layout(name: name, imgui: imgui), includeWindows = false)
+  state.diskIo.replace(path, doc,
     "the layout \"" & name & "\"", done = "Layout \"" & name & "\" saved in " & path & ".")
   state.layoutList = state.layoutList.added(SavedLayout(name: name, path: path))
   state.savedLayouts.add SavedLayout(name: name, path: path)
 
 proc keepLayoutsIn*(state: var AppState; dir: string; presetDirs: openArray[string]) =
-  ## From now on, saves named layouts in `dir`'s `layouts/` and lists those and the
-  ## presets in `presetDirs`' `layouts/`. The arrangement itself is saved only into the
-  ## open project (`<project>/layout.nif`); nothing of it is kept in `dir`.
+  ## Saves named arrangements in `dir`'s `layouts/` and lists those and the presets
+  ## in `presetDirs`' `layouts/`. Automatic saves keep the live arrangement and the
+  ## project's saved window book in `<project>/layout.nif`.
   assertUiThread()
   if state.configDir.len == 0: state.configDir = dir
   state.diskIo.listLayouts(dir, @presetDirs) # off this thread: the folders may be slow
@@ -9514,13 +9514,8 @@ proc takeLayout(state: var AppState; m: Msg) =
   state.logProblems("layouts", problems)
   if l.name.len == 0 or layoutNameProblem(l.name).len > 0: l.name = m.readPath.splitFile.name
   if layoutNameProblem(l.name).len > 0: l.name = "Imported"
-  state.loaded = l
+  state.loaded = Layout(name: l.name, imgui: l.imgui)
   inc state.loads
-  let bookBefore = state.keptWindows
-  state.takeWindows(l.windows)
-  if state.keptWindows != bookBefore:
-    inc state.layoutRev
-    state.layoutAt = getMonoTime()
   state.log.add(sevInfo, "layouts", "Layout \"" & l.name & "\" loaded.")
   if m.purpose == rpImportLayout and state.configDir.len > 0:
     var name = l.name

@@ -2948,8 +2948,8 @@ that does not name Units loads as Metric.
 
 **Layouts.** The windows open as the open project's `layout.nif` says (the default
 project's, when that is what is open), the hidden ones hidden. With no layout there,
-they dock as at a first start. The arrangement is the project's alone: each project keeps
-its own, and nothing of it is kept per user (only the main window's place). On Windows and
+they dock as at a first start. Each project automatically keeps its own arrangement.
+The main window's place is a user setting. On Windows and
 X11, a panel dragged out of the main window gets a system frame in addition to its viewSEG title bar. See
 [window frames](../windows.md). Use the **Window** menu to arrange panels.
 
@@ -2960,6 +2960,11 @@ X11, a panel dragged out of the main window gets a system frame in addition to i
 | **Icon in the tray**, **Minimize to the tray** | whether viewSEG's icon is in the system tray, and whether minimizing hides the main window there |
 | Wide plot, Side by side, Plot and map | the presets that ship with viewSEG |
 | Load, Save layout as..., Import layout..., Export layout... | your own layouts: saved under a name, loaded again, written to a file and read from one |
+
+Named layouts and presets carry the docking, floating windows, sizes and visibility.
+Loading or importing one keeps the current project's window settings, including its sorts,
+filters, Output ticks, Slice choices and map layer settings. A layout file from an older
+version may contain window settings. Load and Import use its arrangement only.
 
 The **View** menu ticks each window (Seismic, Files, Records, Map, Headers, Jobs, Messages, Spectrum, Aux, Missing traces, Trace quality, Vibrator QC, Output, Shot log, Imported Survey): a click on a window in sight hides it, on one hidden (or behind another tab) shows it in front; the Seismic window is always shown. A window's close button (the X on its tab or in its title bar) does the same as unticking it here, and its entry brings it back. It also holds the theme.
 

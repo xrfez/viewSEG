@@ -2005,12 +2005,14 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Whether the file written is already on disk is remembered
   from the read (`noteLayoutFile`) and from a write handed to the disk thread, so a book
   returned to the defaults is still written over it and the window's thread does not look.
-  Named layouts: `ckSaveLayout` writes `<config>/layouts/<name>.nif`; `ckLoadLayout` and
-  `ckImportLayout` read a file on the disk thread, and the frontend arranges its windows
-  when `AppState.layoutLoads` goes up
-  (`igClearIniSettings`, `igLoadIniSettingsFromMemory`, between frames); `ckExportLayout`
-  writes one anywhere (the frontend first reports the arrangement on screen, as for
-  `ckSaveLayout`). Presets ship in `assets/layouts/`; a user's layout of the same name
+  Named layouts save the arrangement only. `ckSaveLayout` writes
+  `<config>/layouts/<name>.nif`; `ckLoadLayout` and `ckImportLayout` read a file on the disk
+  thread. The frontend arranges its windows when `AppState.layoutLoads` goes up
+  (`igClearIniSettings`, `igLoadIniSettingsFromMemory`, between frames). Both commands
+  leave the live and saved window books in place, even when the chosen file contains a book.
+  Import saves the arrangement as a named layout. `ckExportLayout` writes the arrangement
+  and saved window book to the chosen file, after the frontend reports the arrangement on
+  screen. Presets ship in `assets/layouts/`; a user's layout of the same name
   hides a preset. The main window's own place is in the settings (`window`), not in a
   layout: at start it is opened there when a screen still holds its top edge, made to fit
   the screen it is on when no screen is as large, and opened in the middle of the primary

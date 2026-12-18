@@ -22,7 +22,7 @@
 ##   holder; read at an open by `loadLayoutFile`, which moves a damaged file aside as
 ##   `loadSettings` does (with no project open, nothing is saved; a `<config>/layout.nif`
 ##   from an older version is neither read nor written);
-## - `<config>/layouts/<name>.nif`: the layouts the user saved by name;
+## - `<config>/layouts/<name>.nif`: arrangements the user saved by name;
 ## - `<assets>/layouts/*.nif`: presets that ship with the program.
 
 import std/[algorithm, os, strutils]
@@ -58,8 +58,8 @@ type
     layout*: Layout
     notes*: seq[Note]
 
-func layoutDocument*(l: Layout): string =
-  ## `l` as a NIF document.
+func layoutDocument*(l: Layout; includeWindows = true): string =
+  ## `l` as a NIF document. Set `includeWindows` to false for an arrangement-only layout.
   var w = initNifWriter()
   w.open("layout")
   w.open("version")
@@ -72,7 +72,7 @@ func layoutDocument*(l: Layout): string =
   w.open("imgui")
   w.add l.imgui
   w.close()
-  writeWindows(w, l.windows)
+  if includeWindows: writeWindows(w, l.windows)
   w.close()
   w.finish
 

@@ -7,15 +7,20 @@
 ## the arrangement a moment after it changes and at shutdown, saves it under
 ## a name, loads, exports and imports layouts, and says what failed. The arrangement
 ## is the open project's: `lastExit` runs in a project.
+## A named layout moves the arrangement between projects while each project
+## keeps its own window book.
 ##
 ## Seen to fail: with `layoutDocument` not writing `(name ...)`, `roundTrip`
 ## lost the name; with `added` keeping the entries of the new one's name,
 ## `listing` still listed the preset of that name; with `ckLayout` not
 ## noting the change, `lastExit` found no `layout.nif` in the project; with every problem
 ## of a layout or an imported settings file said, `thousandsOfProblems` got
-## 5 000 notes at start, and 5 001 lines logged by a load.
+## 5 000 notes at start, and 5 001 lines logged by a load. With the writer
+## always including `(windows ...)`, `acrossProjects` found a book in Save as.
+## With the old call to `takeWindows` restored, loading a legacy layout
+## changed the live window book.
 
-import std/[os, strutils]
+import std/[assertions, options, os, strutils]
 import viewSEG/core/state
 from viewSEG/core/project import ProjectLayoutName
 import utils/[projectsession, waiting]
@@ -104,6 +109,66 @@ proc main*() =
     st.shutdown()
     let got = loadLayoutFile(file)
     doAssert got.found and got.layout.imgui == ini
+
+  block acrossProjects:
+    let configA = tmp / "layout-a"
+    var a = startInProject(configA)
+    a.apply Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+      order: some(FilesOrder(column: fscSize)), filter: some("A")))
+    a.apply Command(kind: ckLayout, arrangement: ini)
+    a.apply Command(kind: ckSaveLayout, layoutName: "Mine")
+    let legacyIni = ini & "\n; older arrangement"
+    let legacy = tmp / "Legacy.nif"
+    a.apply Command(kind: ckLayout, arrangement: legacyIni)
+    a.apply Command(kind: ckExportLayout, docPath: legacy)
+    a.shutdown()
+    let named = layoutPath(configA, "Mine")
+    doAssert "(windows" notin readFile(named), "Save as wrote a window book"
+    let legacyText = readFile(legacy)
+    let fromA = loadLayoutFile(legacy)
+    doAssert fromA.found and fromA.layout.windows.files.order ==
+      some(FilesOrder(column: fscSize)) and fromA.layout.windows.files.filter == "A"
+
+    let configB = tmp / "layout-b"
+    var b = startInProject(configB)
+    defer: b.shutdown()
+    b.apply Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+      order: some(FilesOrder(column: fscModified)), filter: some("B")))
+    b.apply Command(kind: ckWindows, window: widOutput,
+      windowPatch: WindowPatch(output: OutputPatch(keepOwn: some(true))))
+    b.apply Command(kind: ckWindows, window: widSlice,
+      windowPatch: WindowPatch(slice: SlicePatch(order: some(sokStation))))
+    b.apply Command(kind: ckWindows, window: widMap, windowPatch: WindowPatch(
+      map: MapPatch(layers: @[MapLayerPatch(file: "survey.rps", role: mbrSource,
+        kind: mbkSurvey, scale: some(2'f32), shown: some(false))])))
+    let book = b.windows
+    let rev = b.windowsRevision
+    doAssert book.files.order == some(FilesOrder(column: fscModified)) and book.files.filter == "B"
+    doAssert book.output.keepOwn and book.slice.order == sokStation and book.mapLayers.len == 1
+    b.flushFiles()
+    for (cmd, expectedIni) in [
+        (Command(kind: ckLoadLayout, docPath: legacy), legacyIni),
+        (Command(kind: ckLoadLayout, docPath: named), ini),
+        (Command(kind: ckImportLayout, docPath: legacy), legacyIni),
+        (Command(kind: ckImportLayout, docPath: named), ini)]:
+      let label = $cmd.kind & " " & cmd.docPath.extractFilename
+      let loads = b.layoutLoads
+      b.apply(cmd)
+      doAssert b.settle(b.layoutLoads == loads + 1), label & " did not load"
+      doAssert b.loadedLayout.imgui == expectedIni, label & " lost the arrangement"
+      doAssert b.windows == book, label & " changed the live window book"
+      doAssert b.keptWindows == book, label & " changed the kept window book"
+      doAssert b.windowsRevision == rev, label & " bumped the window book revision"
+      doAssert b.loadedLayout.windows == WindowBook(), label & " returned a window book"
+      # The frontend reports the arrangement once it has shown it.
+      b.apply Command(kind: ckLayout, arrangement: b.loadedLayout.imgui)
+      b.flushFiles()
+      let saved = loadLayoutFile(b.layoutFile)
+      doAssert saved.found and saved.layout.imgui == expectedIni, label & " was not saved"
+      doAssert saved.layout.windows == book, label & " changed the window book on disk"
+    doAssert "(windows" notin readFile(layoutPath(configB, "Legacy")),
+      "Import kept the old window book in the named layout"
+    doAssert readFile(legacy) == legacyText, "Import rewrote the chosen file"
 
   block saveAs:
     let dir = tmp / "app2"

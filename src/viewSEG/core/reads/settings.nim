@@ -52,8 +52,8 @@ func layouts*(state: AppState): lent seq[SavedLayout] {.inline.} =
   state.layoutList
 
 func loadedLayout*(state: AppState): lent Layout {.inline.} =
-  ## The layout loaded last (`ckLoadLayout`, `ckImportLayout`): the
-  ## frontend arranges its windows so when `layoutLoads` goes up.
+  ## The layout for the frontend to arrange when `layoutLoads` goes up.
+  ## `ckLoadLayout` and `ckImportLayout` supply the arrangement only.
   state.loaded
 
 func layoutLoads*(state: AppState): int {.inline.} =
