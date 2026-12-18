@@ -6,14 +6,17 @@
 ##   carry it either; the per-user file is left as it was. The panels in sight are docked,
 ##   inside the main window and larger than a tab, and the first frame shown already has the
 ##   places the later frames have.
-## - That settled arrangement, written into the project: the first frame shown has those places,
-##   not an empty dock that fills in a frame later.
+## - That settled arrangement with the Files window floated, written into the project: the first
+##   frame shown has Files floating at its saved size and every panel at the places of the later
+##   frames, not default docking nor an empty dock that fills in a frame later.
 ## - `--reset-windows` over a project whose layout floats one panel: default docking on the first
 ##   frame shown, that float not used.
 ##
 ## Seen to fail: with the start reading `<config>/layout.nif` again, "the per-user arrangement
 ## was used"; with the window shown before a draw has applied the docking, "plot is not docked
-## on the first shown frame" (the first swap is an empty dock).
+## on the first shown frame" (the first swap is an empty dock); with the start project's
+## arrangement not arranged (layoutflow's `arrange` of the start's layout turned off), "the
+## saved layout's floated Files window is docked on the first shown frame".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## Set `VIEWSEG_SCREENSHOTS` to write the first shown frame of the default docking and of the
@@ -46,13 +49,15 @@ proc shot(f: FrameInfo; name: string) =
   createDir(dir)
   doAssert f.savePng(dir / name), "the screenshot was not written: " & name
 
-proc docked(f: FrameInfo; what: string) =
-  ## The panels a start shows are docked, in the main window, and those in sight have a size.
+proc docked(f: FrameInfo; what: string; floating = "") =
+  ## The panels a start shows are docked, in the main window, and those in sight have a size;
+  ## but `floating`, which is only shown.
   for id in ids:
     let w = f.windowPlace(id)
     doAssert w.shown, id & " is not shown " & what
-    doAssert w.docked and not w.apart, id & " is not docked " & what & ": " & $w
-    doAssert w.rect.inside(f.mainWindowRect), id & " is outside the main window " & what
+    if id != floating:
+      doAssert w.docked and not w.apart, id & " is not docked " & what & ": " & $w
+      doAssert w.rect.inside(f.mainWindowRect), id & " is outside the main window " & what
   for id in sight:
     let w = f.windowPlace(id)
     doAssert w.inSight, id & " is not in sight " & what
@@ -104,28 +109,8 @@ proc main*() =
     doAssert readFile(old) == layoutDocument(Layout(imgui: Stale)),
       "the older per-user file was written over"
 
-    # The arrangement the first run settled on, as the project would have saved it.
-    writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: plain)))
-    var saved0, saved5: seq[Rect]
-    proc saved(f: FrameInfo) =
-      f.shot("saved-layout.png")
-      if f.index == 0:
-        f.docked("with the saved layout, on the first shown frame")
-        doAssert "Stale" notin f.layoutText, "the per-user one was used"
-        saved0 = f.places
-      elif f.index == 5:
-        saved5 = f.places
-        f.stop()
-    doAssert run(options(saved)) == 0
-    doAssert saved0.len == ids.len and saved5.len == ids.len, "the saved run ended early"
-    for i, id in ids:
-      doAssert saved0[i].near(saved5[i]), id &
-        " is not in place on the first shown frame of the saved layout: " &
-        $saved0[i] & " then " & $saved5[i]
-      doAssert saved0[i].near(later[i]), id &
-        " did not keep the saved arrangement: " & $saved0[i] & " not " & $later[i]
-
-    # --reset-windows: a floated panel in the project is not where the first frame puts it.
+    # The arrangement the first run settled on with the Files window floated, as the project
+    # would have saved it: not default docking, so the first frame shown tells them apart.
     proc blocks(text: string): seq[string] =
       var cur = ""
       for line in text.splitLines:
@@ -139,6 +124,30 @@ proc main*() =
       if not b.startsWith("[Window][files]"): floated.add b & "\n"
     floated.add "[Window][files]\nPos=40,40\nSize=280,180\nCollapsed=0\n\n"
     writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: floated)))
+    var saved0, saved5: seq[Rect]
+    proc saved(f: FrameInfo) =
+      f.shot("saved-layout.png")
+      if f.index == 0:
+        f.docked("with the saved layout, on the first shown frame", floating = "files")
+        let files = f.windowPlace("files")
+        doAssert not files.docked, "the saved layout's floated Files window is docked " &
+          "on the first shown frame: " & $files
+        doAssert abs(files.rect.size.x - 280) <= 1 and abs(files.rect.size.y - 180) <= 1,
+          "the floated Files window is not at its saved size on the first shown frame: " &
+          $files.rect
+        doAssert "Stale" notin f.layoutText, "the per-user one was used"
+        saved0 = f.places
+      elif f.index == 5:
+        saved5 = f.places
+        f.stop()
+    doAssert run(options(saved)) == 0
+    doAssert saved0.len == ids.len and saved5.len == ids.len, "the saved run ended early"
+    for i, id in ids:
+      doAssert saved0[i].near(saved5[i]), id &
+        " is not in place on the first shown frame of the saved layout: " &
+        $saved0[i] & " then " & $saved5[i]
+
+    # --reset-windows over that floated panel: not where the first frame puts it.
     var reset = false
     proc overReset(f: FrameInfo) =
       if f.index == 0:

@@ -853,6 +853,40 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
     ui.core.logFile)
 
+type
+  StartShow = object
+    ## How a start comes to its first picture: the start project is asked for once
+    ## (`awaiting`, put off while files are dropped on the window: `dropping`), the window
+    ## stays hidden while it opens (`opening`), and one draw while it is still hidden applies
+    ## its arrangement (`warm`), so docking is in place on the first frame shown.
+    awaiting, dropping, opening, warm: bool
+
+func initStartShow(opts: RunOptions): StartShow =
+  StartShow(awaiting: opts.persist or opts.project.isSome or opts.openPaths.len > 0,
+    opening: opts.persist)
+
+proc askProject(show: var StartShow; core: var AppState; opts: RunOptions; paths: seq[string]) =
+  ## Asks for the start project, once no file is being dropped.
+  if show.awaiting and not show.dropping:
+    core.openStartupProject(opts.project, opts.projectBy, paths)
+    show.awaiting = false
+
+proc opened(show: var StartShow; ui: var Ui): bool =
+  ## Once the start project's open has ended: true when it failed (no project is open);
+  ## else its arrangement is arranged for the hidden draw.
+  result = false
+  if show.opening and not show.awaiting and ui.core.projectOpening.len == 0 and not show.warm:
+    if ui.core.inProject:
+      ui.layout.followLayouts(ui.windows, ui.core)
+      show.warm = true
+    else: result = true
+
+proc reveal(show: var StartShow; window: ptr SDL_Window) =
+  ## After the hidden draw: the window is shown, and the start is over.
+  discard SDL_ShowWindow(window)
+  show.opening = false
+  show.warm = false
+
 proc runWindow(opts: RunOptions; start: SessionStart): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
@@ -963,12 +997,9 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.core.askBeforeLeaving(true)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
   var
-    awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
-    openingStart = opts.persist
-    warmStart = false   ## one draw while the window is still hidden, so docking is applied
+    show = initStartShow(opts)
     startupFailure = none(string)
     startPaths = opts.openPaths
-    droppingAtStart = false
     frame = 0
     event: SDL_Event
     startsAgain = false # the loop ended for a project change alone
@@ -978,7 +1009,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
-    pace.holdPace(ui.core, ui.agent, window, driven or openingStart)
+    pace.holdPace(ui.core, ui.agent, window, driven or show.opening)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
     ui.mark "events"
@@ -1003,7 +1034,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
           SDL_EVENT_WINDOW_RESTORED.uint32]:
         ui.layout.notePlaced(true)
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
-        droppingAtStart = awaitingStart
+        show.dropping = show.awaiting
         ui.drops.beginDrop()
       elif event.type_field == SDL_EVENT_DROP_POSITION.uint32:
         ui.drops.dragOver(event.drop.windowID.uint32, vec2(event.drop.x, event.drop.y))
@@ -1012,8 +1043,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
           vec2(event.drop.x, event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_COMPLETE.uint32:
         ui.drops.endDrop()
-        droppingAtStart = false
-        if awaitingStart:
+        show.dropping = false
+        if show.awaiting:
           startPaths.add ui.drops.takePaths()
         else:
           ui.drops.openOnMap(ui.map, ui.core)
@@ -1024,9 +1055,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         refreshIcons() # the title bar's and taskbar's icons at the new size
         if ui.look.rescale(scale):
           ui.say("Display scale: " & $int(round(scale * 100)) & " %")
-    if awaitingStart and not droppingAtStart:
-      ui.core.openStartupProject(opts.project, opts.projectBy, startPaths)
-      awaitingStart = false
+    show.askProject(ui.core, opts, startPaths)
     for ev in pollShellEvents():
       pace.delivered()
       ui.onShellEvent(ev)
@@ -1038,19 +1067,15 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     ui.project.pollGridFolders(ui.core)
     ui.map.pollGridFolders(ui.core)
     ui.files.pollGridFolders(ui.core)
-    if openingStart and not awaitingStart and ui.core.projectOpening.len == 0 and not warmStart:
-      if not ui.core.inProject:
-        startupFailure = some(ui.core.openRefusal)
-        break
-      # Loaded here. One hidden draw applies it; the window is shown after that draw.
-      ui.layout.followLayouts(ui.windows, ui.core)
-      warmStart = true
+    if show.opened(ui): # one hidden draw applies its arrangement; shown after that draw
+      startupFailure = some(ui.core.openRefusal)
+      break
     let concealed = (SDL_GetWindowFlags(window) and
       (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
-    if openingStart and not warmStart:
+    if show.opening and not show.warm:
       ui.mark("opening the startup project", idle = true)
       SDL_Delay(10)
-    elif concealed and not warmStart:
+    elif concealed and not show.warm:
       ui.mark "agents"
       ui.agent.serve(ui.core, asleep)
       ui.mark("minimized", idle = true)
@@ -1077,7 +1102,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
       ui.mark "agents" # what agents asked, answered from this frame
       ui.agent.serve(ui.core, awake)
-      let warming = warmStart
+      let warming = show.warm
       if not warming and opts.onFrame != nil:
         ui.mark("test hook", idle = true) # not the program's own work
         opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
@@ -1089,11 +1114,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         igUpdatePlatformWindows()
         igRenderPlatformWindowsDefault(nil, nil)
         discard SDL_GL_MakeCurrent(win, ctx)
-      if warming:
-        # The hidden draw is not a frame the user sees: no swap, frame 0 is the next one.
-        discard SDL_ShowWindow(window)
-        openingStart = false
-        warmStart = false
+      if warming: # not a frame the user sees: no swap, frame 0 is the next one
+        show.reveal(window)
       else:
         ui.mark("swap", idle = true) # waits for the display under vsync
         discard SDL_GL_SwapWindow(window)
@@ -1140,7 +1162,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.map.stopGpu() # while the GL context is current
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
-  if not openingStart:
+  if not show.opening:
     notePlacement(ui.window, ui.core)
     ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited
@@ -1150,7 +1172,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   let quitAt = getMonoTime()
   let diskLimit = if opts.quitDiskLimit > initDuration(): opts.quitDiskLimit else: DiskQuitLimit
   let ended = ui.core.shutdown(diskLimit = diskLimit, tick = proc () {.raises: [].} =
-    if not openingStart and getMonoTime() - quitAt >= SavingShownAfter:
+    if not show.opening and getMonoTime() - quitAt >= SavingShownAfter:
       inc frame
       try: ui.savingFrame(window, opts, frame)
       except Exception: discard) # a frame that fails only stops the message
