@@ -47,6 +47,10 @@
 ## Treating a role edit as a keep failed "temporary roles saved". Skipping the override
 ## update for a window selection failed "window left an override".
 ## Refusing to save a layout found only in the temporary list lost the window swap.
+## Treating an already absent saved role as an agent entry after Roles from the codes
+## failed "roles from the codes reported an agent entry".
+## Saving the live list when the saved role list was empty failed
+## "window edit saved the other layout or lost the edited choice: weSwap".
 ## Clearing only the live id on deletion failed "deleted reference survived restart".
 ## Clearing every saved id on deletion failed "unrelated choice lost". Clearing the live
 ## selection unconditionally failed "deleted id hidden by a temporary selection".
@@ -570,10 +574,14 @@ proc main*() =
         var st = appIn(dir)
         st.openJob(job)
         st.useLiveAgentLevel(alChange)
+        let four = st.openVib(fx.vibFourSegy())
+        st.swapRoles(four, coAgent)
         let w = st.openVib(fx.vibOtherFourSegy())
         st.swapRoles(w, coAgent)
         let temporary = st.vibRoleChoices
         doAssert hasLayout(temporary, OtherLayout) and st.project.doc.vibRoles.len == 0
+        let fourChoice = temporary.filterIt(it.startsWith(FourLayout & " "))
+        doAssert fourChoice.len == 1
         case edit
         of weSwap:
           st.swapRoles(w)
@@ -584,22 +592,31 @@ proc main*() =
           doAssert st.settle(not st.plots[w].waiting)
         of weCodes:
           st.rolesFromCodes(w)
+          doAssert st.plots[w].params.roles.source == rsCodes
+          doAssert not st.said("not kept, because the entry is the agent's"),
+            "roles from the codes reported an agent entry"
         let chosen = st.vibRoleChoices
         let saved = st.project.doc.vibRoles
-        doAssert chosen != temporary
-        doAssert chosen.len == (if edit == weCodes: 0 else: 1)
+        doAssert chosen != temporary, "window edit left the roles unchanged: " & $edit
+        doAssert fourChoice[0] in chosen, "window edit changed the other layout: " & $edit
+        doAssert saved == chosen.filterIt(it != fourChoice[0]),
+          "window edit saved the other layout or lost the edited choice: " & $edit
+        doAssert saved.len == (if edit == weCodes: 0 else: 1)
+        let file = st.savedFile(job)
+        doAssert not fileHasLayout(file, FourLayout), "the file held the other layout: " & $edit
+        doAssert fileHasLayout(file, OtherLayout) == (edit != weCodes)
         doAssert st.undoKeptEdit()
         doAssert st.vibRoleChoices == temporary and st.project.doc.vibRoles.len == 0
         doAssert st.redoKeptEdit()
-        doAssert st.vibRoleChoices == chosen
+        doAssert st.vibRoleChoices == chosen and st.project.doc.vibRoles == saved
         st.useLiveAgentLevel(alLook)
-        let restored = st.vibRoleChoices
+        doAssert st.vibRoleChoices == saved, "the other layout survived the level drop: " & $edit
         st.shutdown()
         var back = appIn(dir)
         back.apply Command(kind: ckOpenProject, projectPath: job)
         doAssert back.settle(back.inProject)
-        doAssert back.project.doc.vibRoles == chosen, "window edit lost on restart: " & $edit
-        doAssert saved == chosen and restored == chosen, "window edit left an override: " & $edit
+        doAssert back.project.doc.vibRoles == saved, "window edit lost on restart: " & $edit
+        doAssert back.vibRoleChoices == saved, "the other layout survived restart: " & $edit
         back.shutdown()
 
     block catalogAtChangeIsLiveOnly:

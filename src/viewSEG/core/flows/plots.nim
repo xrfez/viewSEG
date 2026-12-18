@@ -1530,7 +1530,8 @@ proc forgetRoles(state: var AppState; w: int; origin: CommandOrigin) =
   let key = layoutKey(s.recordCodes(g), s.gathers[g].traces.len)
   if not holdsChoice(state.vibRoleChoices, key): return
   discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
-    if not holdsChoice(value, key): return kfAbsent
+    # The document already follows the codes when it has no choice for this layout.
+    if not holdsChoice(value, key): return kfSame
     let next = value.withoutChoice(key)
     if next == value: return kfSame
     value = next
