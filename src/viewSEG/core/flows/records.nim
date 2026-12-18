@@ -958,13 +958,15 @@ proc dropShotTableView*(state: var AppState) =
   state.shotTable.forgetShotTable(state.jobs)
   inc state.shotLogsRev
 
-type DropOldJoins = proc (state: var AppState) {.nimcall.}
+type DropOldJoins* = proc (state: var AppState) {.nimcall.}
+  ## What the hand-over calls to clear the state's joins before files are reopened; `core/state`
+  ## supplies it, and the joined files rejoin with fresh keys.
 
 proc takeRecords*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins)
   ## Apply store status, read and write replies, and changes made by another program.
   ## An empty held-survey answer calls `dropOldJoins` to clear stale file joins.
 
-const HandOverWait* = initDuration(seconds = 2) ## Time for pending edits on a project switch.
+const HandOverWait* = initDuration(seconds = 2) ## Time for pending edits on a project or records database change.
 
 proc handOverRecords*(state: var AppState; wait: Duration;
     dropOldJoins: DropOldJoins): seq[string] =
@@ -994,7 +996,7 @@ proc handOverRecords*(state: var AppState; wait: Duration;
   result = state.unwritten
 
 proc forgetFileMemory*(state: var AppState; dropOldJoins: DropOldJoins) =
-  ## Hand pending edits to the store, report unconfirmed writes after `HandOverWait`,
+  ## Hand pending edits to the store, waiting at most `HandOverWait`, report unconfirmed writes,
   ## then clear local edits and bindings so the next project looks up its files afresh.
   state.sayUnwritten(state.handOverRecords(HandOverWait, dropOldJoins),
     "before the project changed", stderrToo = false)
