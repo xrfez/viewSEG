@@ -13,7 +13,9 @@
 ## export, that name was not declared ("a project-flow name an importer had
 ## is gone"). With `from app/lifecycle import` in core/state followed by
 ## `export commandDisposition`, it was declared ("a lifecycle decision is named");
-## with `closeProject` passed on, "a project-flow helper is named".
+## with `closeProject` passed on, "a project-flow helper is named". With
+## `export inbox` passing everything on, `declared(drainForShutdown)` was true
+## ("the shutdown drain is named").
 
 import std/assertions
 import utils/[defaultnames, leaveasknames, projectflownames, relaunchnames, statelifenames,
@@ -33,6 +35,7 @@ proc main*() =
   doAssert stateLifecycleHidden(), "the lifecycle module is named"
   doAssert stateLifecycleKept(), "a name an importer had is gone"
   doAssert stateDecisionsHidden(), "a lifecycle decision is named"
+  doAssert stateShutdownDrainHidden(), "the shutdown drain is named"
   doAssert projectFlowHidden(), "the project flow is named"
   doAssert projectFlowHelpersHidden(), "a project-flow helper is named"
   doAssert projectFlowNamesKept(), "a project-flow name an importer had is gone"

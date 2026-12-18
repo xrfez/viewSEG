@@ -208,7 +208,8 @@ from panels import MainPanel
 import panels, settings, spectra, survey, project
 export MainPanel
 
-export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
+export inbox except drainForShutdown # shutdown's own: core only
+export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity,
     jobs, join, joinedsurvey, listsync,
     shotfollowtarget, shotselect,
     layouts, log, windowbook,
@@ -336,9 +337,9 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, clearSession,
-  closeProject, dropHeld, dropShotLogs, forgetSaves, loadReferences, projectFolder,
-  reloadVendorMaps, saveArrangement, saveProject, saveSettings, stopShotTraces, takeFolderCopy,
-  takeOpened, takeProject, takeSaved, endProjectWork
+  closeProject, dropHeld, dropShotLogs, endProjectWork, forgetSaves, loadReferences,
+  projectFolder, reloadVendorMaps, saveArrangement, saveProject, saveSettings, stopShotTraces,
+  takeFolderCopy, takeOpened, takeProject, takeSaved
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
   flowProject.openStartupProject, flowProject.takeWindows, flowProject.SaveRetry,
   flowProject.refreshFolderCopy, flowProject.relaunchOnProjectChange, flowProject.replyBeforeOpen,
@@ -810,7 +811,7 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## including unread replies returned to the inbox.
   var late = move state.heldMail
   var more: seq[Msg] = @[]
-  state.inbox.drainInto(more, releaseProjectLocks = true)
+  state.inbox.drainForShutdown(more)
   for m in more.mitems: late.add move m
   var told: seq[LogEntry] = @[]
   for m in late.mitems:

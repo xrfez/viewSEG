@@ -524,7 +524,8 @@ proc poster*(b: Inbox): Poster =
 
 proc post*(p: Poster; msg: sink Msg) {.raises: [].} =
   ## Hands `msg` to the UI thread. Any thread.
-  ## During shutdown, releases a project-open reply's lock before queueing it.
+  ## Once shutdown has armed it (`drainForShutdown`), releases a project-open reply's
+  ## lock before queueing it, for the rest of the inbox's life.
   assert p.p != nil, "a Poster made with poster(inbox)"
   withLock p.p.lock:
     if not (p.p.unlockOpenReplies and msg.kind == mkProject and msg.news.kind == pnOpened):
@@ -540,10 +541,9 @@ proc hasMail*(b: Inbox): bool =
   withLock b.p.lock:
     result = b.p.items.len > 0
 
-proc drainInto*(b: Inbox; dest: var seq[Msg]; releaseProjectLocks: bool) =
-  ## Replaces `dest` with messages in posting order. If `releaseProjectLocks`,
-  ## project-open replies posted from now on release their locks before queueing.
-  ## Repost any drained open replies to release their locks too.
+proc drain(b: Inbox; dest: var seq[Msg]; releaseProjectLocks: bool) =
+  # Arming and taking the messages share one critical section, so a reply is
+  # either taken here or posted after the release was armed.
   assert b.p != nil, "an Inbox made with initInbox"
   dest.setLen 0
   withLock b.p.lock:
@@ -553,4 +553,11 @@ proc drainInto*(b: Inbox; dest: var seq[Msg]; releaseProjectLocks: bool) =
 
 proc drainInto*(b: Inbox; dest: var seq[Msg]) {.inline.} =
   ## Replaces `dest` with every message posted since the last call, oldest first.
-  b.drainInto(dest, releaseProjectLocks = false)
+  b.drain(dest, releaseProjectLocks = false)
+
+proc drainForShutdown*(b: Inbox; dest: var seq[Msg]) {.inline.} =
+  ## Like `drainInto`, for shutdown's last drain only: also arms the release, so
+  ## every project-open reply posted from now on releases its lock before it is
+  ## queued (`post`). Repost the drained open replies to release their locks too.
+  ## Core only: `core/state` does not pass it on.
+  b.drain(dest, releaseProjectLocks = true)

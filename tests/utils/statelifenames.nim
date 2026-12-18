@@ -15,3 +15,8 @@ proc stateDecisionsHidden*(): bool =
   not declared(commandDisposition) and not declared(CommandDisposition) and
     not declared(closeDisposition) and not declared(CloseDisposition) and
     not declared(cmApply) and not declared(ccHere) and not declared(leaves)
+
+proc stateShutdownDrainHidden*(): bool =
+  ## The drain that arms shutdown's release of project locks is core's own; the
+  ## frame's drain is still named.
+  not declared(drainForShutdown) and declared(drainInto)
