@@ -30,9 +30,8 @@ const
     ImGui_TableFlags_ScrollX.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_SizingFixedFit.cint
 
-proc tip(text: string; report = ctMissing) =
-  var flags = ImGui_HoveredFlags_ForTooltip.cint
-  if report == ctQuality: flags = flags or ImGui_HoveredFlags_AllowWhenDisabled.cint
+proc tip(text: string) =
+  let flags = ImGui_HoveredFlags_ForTooltip.cint or ImGui_HoveredFlags_AllowWhenDisabled.cint
   if igIsItemHovered(flags) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
@@ -97,7 +96,7 @@ proc drawTable(rows: openArray[CountRow]; side: CountSide; report: CountReport;
       var line = prefix & ".row"
       for text in cells(rows[int(i)], side, report):
         if igTableNextColumn(): igTextUnformatted(text.cstring, nil)
-        tip(CountColumnTip, report)
+        tip(CountColumnTip)
         if int(i) < 8: line.add "|" & text
       if int(i) < 8: marks.mark(line)
   ImGuiListClipper_End(clipper)
@@ -110,11 +109,11 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
   result = none(DatabaseExport)
   if radio(ReceiverSide, "dbreceivers", tab.side == cnReceivers, marks, prefix & ".receivers"):
     tab.side = cnReceivers
-  if report == ctQuality: tip(qoDbSide.qualityTip, report)
+  tip(if report == ctQuality: qoDbSide.qualityTip else: moDbSide.missingTip)
   igSameLine(0, -1)
   if radio(ShotSide, "dbshots", tab.side == cnSources, marks, prefix & ".shots"):
     tab.side = cnSources
-  if report == ctQuality: tip(qoDbSide.qualityTip, report)
+  tip(if report == ctQuality: qoDbSide.qualityTip else: moDbSide.missingTip)
   case report
   of ctMissing:
     igSameLine(0, -1)
@@ -127,7 +126,7 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
       igSameLine(0, -1)
       if radio(name, "dbpart", tab.component == i, marks, prefix & ".component " & name):
         tab.component = i
-      tip(qoDbComponent.qualityTip, report)
+      tip(qoDbComponent.qualityTip)
   igTextUnformatted(SortLabel.cstring, nil)
   let sorts = if report == ctMissing: {byStation, byMissing}
     else: {byStation, byFaults, byUnusable}
@@ -136,7 +135,7 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
     if radio(SortNames[sort], "dbsort", tab.sort == sort, marks,
         prefix & ".sort " & SortNames[sort]):
       tab.sort = sort
-    if report == ctQuality: tip(qoDbSort.qualityTip, report)
+    tip(if report == ctQuality: qoDbSort.qualityTip else: moDbSort.missingTip)
 
   let ask = tab.askOf(report)
   if not st.refreshCountTab(report, ask):
@@ -164,7 +163,7 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
       head.add "# component: " & ComponentNames[tab.component] & "\n"
     result = some(DatabaseExport(ask: ask, dbPath: st.recordsFile, head: head))
   marks.mark(prefix & ".export")
-  tip(CountsExportTip, report)
+  tip(if report == ctQuality: CountsExportTip else: moDbExport.missingTip)
   igSameLine(0, -1)
   let (number, shown) = (view.pageNumber, view.page.rows.len)
   var turn = 0
@@ -174,7 +173,10 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
   igEndDisabled()
   if report == ctQuality:
     let why = qoDbPrevious.qualityPageWhy(view)
-    tip(if why.len > 0: why else: qoDbPrevious.qualityTip, report)
+    tip(if why.len > 0: why else: qoDbPrevious.qualityTip)
+  else:
+    let why = moDbPrevious.missingDbWhy(view)
+    tip(if why.len > 0: why else: moDbPrevious.missingTip)
   igSameLine(0, -1)
   igBeginDisabled(view.page.next.isNone)
   if igButton(NextPage.cstring, ImVec2_c(x: 0, y: 0)): turn = 1
@@ -182,7 +184,10 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
   igEndDisabled()
   if report == ctQuality:
     let why = qoDbNext.qualityPageWhy(view)
-    tip(if why.len > 0: why else: qoDbNext.qualityTip, report)
+    tip(if why.len > 0: why else: qoDbNext.qualityTip)
+  else:
+    let why = moDbNext.missingDbWhy(view)
+    tip(if why.len > 0: why else: moDbNext.missingTip)
   if shown == 0:
     let none = if ask.rows == crMissing: NoMissingRows else: NoCountRows
     say(none, marks, prefix & ".message " & none)

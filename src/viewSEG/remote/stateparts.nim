@@ -63,6 +63,9 @@ const
     StatePart(name: "qualityOptions",
       about: "The Trace quality window's controls and the values the application holds, " &
         "only when named."),
+    StatePart(name: "missingOptions",
+      about: "The Missing traces window's controls and the values the application holds, " &
+        "only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1341,8 +1344,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "quality" in wanted:
     r["quality"] = optionsJson(state.qualityDocs(overview = parts == nil))
     r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page)
+  if parts != nil and "missingOptions" in wanted:
+    r["missingOptions"] = optionsJson(state.missingDocs)
   if "missing" in wanted:
-    r["missing"] = optionsJson(state.missingDocs)
+    r["missing"] = optionsJson(state.missingDocs(overview = parts == nil))
     r["missing"]["run"] = missingRun(state.folderRun(frMissing), table.page)
   if "vibratorQc" in wanted:
     r["vibratorQc"] = state.vibratorRun(state.folderRun(frVibrator), table.page)
@@ -1403,7 +1408,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
-  ## `qualityOptions` gives the Trace quality controls when named, independently of the frontend.
+  ## `qualityOptions` and `missingOptions` give the corresponding report controls when
+  ## named, independently of the frontend.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

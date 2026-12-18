@@ -36,6 +36,8 @@
 ## Removing the wrap from plotoutput's tip() clips a long tooltip in the 1600 px window.
 ## The failure names the window and row ID. Giving the Database Previous button a tooltip
 ## other than its row's reason fails "Trace quality database.previous tooltip cut".
+## Drawing the ordinary Missing traces Run help while disabled fails "Missing traces run
+## tooltip cut".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -44,11 +46,12 @@ import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs]
+from viewSEG/core/reportdocs import relationsLayer
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
-from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
+from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing
 import viewSEG/view/maplayers
 import utils/[fixtures, jobseed, sigfiles, waiting]
 
@@ -636,22 +639,29 @@ proc main*() =
         "a closed Map has an explanation"
       true)
 
-    proc qualityTip(id, mark: string; field = "explain") =
-      const part = """{"parts":["qualityOptions"]}"""
+    proc reportTip(window, prefix, id, mark: string; field = "explain") =
+      let part = prefix & "Options"
+      let request = $(%*{"parts": [part]})
       var expected = ""
       var cutFrames = 0
       proc start(f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
-        for row in f.report(part)["qualityOptions"]["options"]:
-          if row["id"].getStr == "quality." & id:
+        for row in f.report(request)[part]["options"]:
+          if row["id"].getStr == prefix & "." & id:
             expected = row{field}.getStr
             if field == "whyNot" and expected.len == 0:
               expected = row["explain"].getStr
-        doAssert expected.len > 0, "no Trace quality " & field & " for " & id
+        doAssert expected.len > 0, "no " & window & " " & field & " for " & id
         f.moveMouse(rect.centre)
-      step("Trace quality " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(expected, "Trace quality " & id, cutFrames))
+      step(window & " " & id & " tooltip matches the named read", start,
+        proc (f: FrameInfo): bool = drawsTooltip(expected, window & " " & id, cutFrames))
+
+    proc qualityTip(id, mark: string; field = "explain") =
+      reportTip("Trace quality", "quality", id, mark, field)
+
+    proc missingTip(id, mark: string; field = "explain") =
+      reportTip("Missing traces", "missing", id, mark, field)
 
     step("show the shot file for Trace quality", proc (f: FrameInfo) =
       f.apply(Command(kind: ckShowFile, panel: MainPanel, path: land, listFolder: false)),
@@ -699,6 +709,64 @@ proc main*() =
     qualityTip("database.export", "quality.db.export")
     qualityTip("database.previous", "quality.db.previous", "whyNot")
     qualityTip("database.next", "quality.db.next", "whyNot")
+
+    let missingSps = fx.mapSps()
+    let missingX = fx.mapXps()
+    let missingShot = fx.mapShotSegd(0, 2, {mdMissing})
+    click("menu.Reports")
+    click("menu.Missing traces...")
+    step("Missing traces File is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.tab File").size.x > 0)
+    missingTip("tab.file", "missing.tab File")
+    click("missing.tab Folder")
+    step("Missing traces Folder is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.run").size.x > 0)
+    missingTip("tab.folder", "missing.tab Folder")
+    missingTip("folder", "missing.folderbutton")
+    missingTip("subfolders", "missing.subfolders")
+    missingTip("run", "missing.run", "whyNot")
+    missingTip("untold", "missing.untold shot gathers")
+    missingTip("folder.add", "missing.addjob", "whyNot")
+    click("missing.tab Database")
+    step("Missing traces Database is drawn", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.db.allrows").size.x > 0)
+    missingTip("tab.database", "missing.tab Database")
+    missingTip("database.side", "missing.db.receivers")
+    missingTip("database.allrows", "missing.db.allrows")
+    missingTip("database.sort", "missing.db.sort Most missing")
+    step("Missing traces Database has rows", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.db.export").size.x > 0)
+    missingTip("database.export", "missing.db.export")
+    missingTip("database.previous", "missing.db.previous", "whyNot")
+    missingTip("database.next", "missing.db.next", "whyNot")
+    step("open a file and relations for Missing traces", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckLoadSurvey, paths: @[missingSps.s, missingSps.r, missingX]))
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: missingShot, listFolder: false)),
+      proc (f: FrameInfo): bool =
+        let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+        f.core.relationsLayer >= 0 and shown >= 0 and
+          f.core.sessions[shown].diskPath == missingShot)
+    click("missing.tab File")
+    step("Missing traces File is ready", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.export").size.x > 0)
+    missingTip("file.add", "missing.addjob")
+    click("missing.addjob")
+    step("Missing traces Add job counts asks first", noop,
+      proc (f: FrameInfo): bool = f.markOf("missing.addjob.confirm").size.x > 0)
+    missingTip("add.confirm", "missing.addjob.confirm")
+    missingTip("add.cancel", "missing.addjob.cancel")
+    click("missing.addjob.cancel")
+    missingTip("figures", "missing.stat Receiver stations expected by the X records.")
+    missingTip("export", "missing.export")
+    missingTip("statistics", "missing.statsbox")
+    missingTip("skipped", "missing.skipped")
+    missingTip("unmatched", "missing.unmatched")
+    missingTip("filter", "missing.filter")
+    missingTip("sort.receiver.line", "missing.header Receiver line")
+    missingTip("sort.receiver.point", "missing.header Receiver point")
+    missingTip("sort.missing", "missing.header Missing")
+    step("Missing traces closes", proc (f: FrameInfo) = askClose(awMissing),
+      proc (f: FrameInfo): bool = f.markOf("missing.tab File").size.x == 0)
 
     block signatureOptions:
       let dir = fx.dir / "signature"

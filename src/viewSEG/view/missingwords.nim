@@ -22,11 +22,8 @@ const
   Continuous* = "This file is a continuous receiver recording; it is not checked."
   NoTemplateRecord* = "No record of the file has a record in the relation records."
   NothingMissing* = "Every station the template calls for is in the data."
-  FiguresTip* = "In the template, found and missing: each station (line and point) counts " &
-    "once, over all the records. In the line counted per record, a station counts once for " &
-    "each record that calls for it, so found and missing can add up to more than the " &
-    "template: a station found in one record and missing from another is in both."
-  StopButton* = "Stop"
+  FiguresTip* = moFigures.missingTip
+  StopButton* = moFileStop.missingLabel
   ExportButton* = rwMissing.optionLabel(roExport)
   RunButton* = rwMissing.optionLabel(roRun)
   FolderButton* = rwMissing.optionLabel(roFolder)
@@ -50,19 +47,18 @@ const
   NoRows* = "Nothing to show."
   NoneSkipped* = "No file was skipped."
   NoneUnmatched* = "No record was left unmatched."
-  SkippedFiles* = "Skipped"
-  UnmatchedRecords* = "Unmatched"
-  NotChecked* = "Not checked"
+  SkippedFiles* = moSkipped.missingLabel
+  UnmatchedRecords* = moUnmatched.missingLabel
+  NotChecked* = moNotChecked.missingLabel
   NoneNotChecked* = "Every file was checked."
   ColLine* = "Line"
   ColPoint* = "Point"
-  ColReceiverLine* = "Receiver line"
-  ColReceiverPoint* = "Receiver point"
-  ColSourceLine* = "Source line"
-  ColSourcePoint* = "Source point"
-  ColMissing* = "Missing"
-  MissingTip* = "The records (of the files) whose relation record calls for this station and " &
-    "that do not have it."
+  ColReceiverLine* = moReceiverLine.missingLabel
+  ColReceiverPoint* = moReceiverPoint.missingLabel
+  ColSourceLine* = moSourceLine.missingLabel
+  ColSourcePoint* = moSourcePoint.missingLabel
+  ColMissing* = moMissing.missingLabel
+  MissingTip* = moMissing.missingTip
   FilterStations* = rwMissing.optionLabel(roFilter)
   FilterStationsTip* = rwMissing.optionTip(roFilter)
 

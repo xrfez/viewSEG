@@ -15,9 +15,8 @@ const
   NoMissingRows* = "No stations with traces missing."
   ReceiverSide* = QualityReceivers
   ShotSide* = QualityShots
-  AllRowsBox* = "All rows"
-  AllRowsTip* = "Off: only the rows with something missing. The figures above are always of " &
-    "all rows."
+  AllRowsBox* = moDbAllRows.missingLabel
+  AllRowsTip* = moDbAllRows.missingTip
   SortLabel* = qoDbSort.qualityLabel
   SortNames* = QualityDbSorts
   ComponentLabel* = qoDbComponent.qualityLabel

@@ -51,9 +51,10 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, settings, state]
+import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/[missingwords, theme]
 import utils/[fixtures, jobseed, sigfiles, waiting]
@@ -198,9 +199,15 @@ proc main*() =
     proc jobTitles(f: FrameInfo): seq[string] =
       for j in f.core.jobs.list(): result.add j.spec.title
 
+    proc missingOptions(f: FrameInfo): JsonNode =
+      let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["missingOptions"]}"""))
+      parseJson(reply["content"][0]["text"].getStr)["missingOptions"]["options"]
+
+    var beforeOpen: JsonNode
     step("closed at the start", noop, proc (f: FrameInfo): bool =
       result = wait > 4
       if result:
+        beforeOpen = f.missingOptions()
         doAssert awMissing in f.hiddenWindows, $f.hiddenWindows
         doAssert not f.windowPlace("missing").inSight)
 
@@ -217,6 +224,8 @@ proc main*() =
           opened = true
       result = f.has("missing.tab File") and f.has("missing.message " & NoTemplate)
       if result:
+        doAssert f.missingOptions() == beforeOpen,
+          "opening Missing traces without a file changed the application options"
         let (m, p) = (f.windowPlace("missing"), f.windowPlace("plot"))
         doAssert m.inSight and m.docked and not m.apart, "not in the centre dock: " & $m
         doAssert abs(m.rect.pos.x - p.rect.pos.x) <= 2 and abs(m.rect.pos.y - p.rect.pos.y) <= 2,
@@ -464,7 +473,11 @@ proc main*() =
     step("a reloaded survey is checked again", reloadSurvey, scannedAgain)
 
     var closed = false
-    proc closeIt(f: FrameInfo) = discard
+    var folderSettings: seq[JsonNode]
+    proc closeIt(f: FrameInfo) =
+      for row in f.missingOptions():
+        if row["id"].getStr in ["missing.folder", "missing.subfolders", "missing.untold"]:
+          folderSettings.add row
     proc closedDone(f: FrameInfo): bool =
       if not closed and wait >= 3:
         let at = f.tabCloseAt("missing")
@@ -472,6 +485,13 @@ proc main*() =
         f.click(at)
         closed = true
       result = closed and awMissing in f.hiddenWindows and not f.windowPlace("missing").inSight
+      if result:
+        var afterClose: seq[JsonNode]
+        for row in f.missingOptions():
+          if row["id"].getStr in ["missing.folder", "missing.subfolders", "missing.untold"]:
+            afterClose.add row
+        doAssert folderSettings.len == 3 and afterClose == folderSettings,
+          "closing Missing traces changed the saved settings"
     step("the window's close button hides it", closeIt, closedDone)
 
     var shownAgain = false

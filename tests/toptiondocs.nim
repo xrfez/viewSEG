@@ -98,7 +98,10 @@ proc main*() =
       if row.id.startsWith("quality.sort."):
         doAssert row.explain == headerTip(row.label) and row.value == "" and
           "user's choice" in row.whyNot, $row
-    doAssert st.missingDocs.len == 9, "Trace quality controls appeared in Missing traces"
+    doAssert st.missingDocs.len == 31
+    doAssert st.missingDocs(overview = true).len == 9
+    for row in st.missingDocs:
+      doAssert row.id.startsWith("missing.") and row.id != "missing.side", $row
 
 
   block shotColumnsOptionWords:

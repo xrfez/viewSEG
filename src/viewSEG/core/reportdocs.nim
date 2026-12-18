@@ -1,12 +1,6 @@
 ## Labels, tooltips and current option descriptions for Trace quality and Missing traces.
-## The Trace quality read describes the saved settings and the report work the application
-## holds. Choices kept by the window have no reported value.
-##
-## The two windows share their controls' rows (`ReportOption`) but for the one that picks
-## the stations' side, and word them for what each does. Run is offered to an agent as a
-## command of its own (`RunCommand`), refused for the reason the window's button is greyed
-## (`runWhy`). The Missing traces rows are the same as before this module held Trace
-## quality's other controls.
+## The named reads describe the saved settings and the report work the application
+## holds. Choices kept by either window have no reported value.
 
 import std/options
 import optiondocs, qualityreport, state
@@ -45,6 +39,30 @@ type
     qoDbExport = "database.export"       ## Export CSV... on the Database tab.
     qoDbPrevious = "database.previous"   ## Previous page on the Database tab.
     qoDbNext = "database.next"           ## Next page on the Database tab.
+
+  MissingOption* = enum                     ## Controls specific to Missing traces.
+    moFileAdd = "file.add"                  ## Add the File preview's counts.
+    moFolderAdd = "folder.add"              ## Add the Folder preview's counts.
+    moAddConfirm = "add.confirm"            ## Yes in the Add job counts question.
+    moAddCancel = "add.cancel"              ## Cancel in the Add job counts question.
+    moFileStop = "file.stop"                ## Stop the File scan.
+    moFolderStop = "folder.stop"            ## Stop the Folder scan.
+    moFigures = "figures"                   ## Help for the scan's figures.
+    moSkipped = "skipped"                   ## Show skipped files.
+    moUnmatched = "unmatched"               ## Show unmatched records.
+    moNotChecked = "notchecked"             ## Show files left out of the Folder scan.
+    moReceiverLine = "sort.receiver.line"   ## Sort by receiver line.
+    moReceiverPoint = "sort.receiver.point" ## Sort by receiver point.
+    moSourceLine = "sort.source.line"       ## Sort by source line.
+    moSourcePoint = "sort.source.point"     ## Sort by source point.
+    moMissing = "sort.missing"              ## Sort by missing records.
+    moDatabase = "tab.database"             ## Switch to the Database tab.
+    moDbSide = "database.side"              ## Choose receivers or shots.
+    moDbAllRows = "database.allrows"        ## Include rows with nothing missing.
+    moDbSort = "database.sort"              ## Choose stored count order.
+    moDbExport = "database.export"          ## Export stored counts as CSV.
+    moDbPrevious = "database.previous"      ## Show the previous page.
+    moDbNext = "database.next"              ## Show the next page.
 
 const
   SettingBacked* = {roFolder, roSubfolders, roUntold}
@@ -191,6 +209,59 @@ func qualityTip*(o: QualityOption): string =
   of qoDbExport: "Writes every row of this list, not only the page shown, to a CSV file."
   of qoDbPrevious: "Show the previous page of stored counts."
   of qoDbNext: "Show the next page of stored counts."
+
+func missingLabel*(o: MissingOption): string =
+  ## The control's visible label, before any count is appended.
+  case o
+  of moFileAdd, moFolderAdd: QualityAddLabel
+  of moAddConfirm: qoAddConfirm.qualityLabel
+  of moAddCancel: qoAddCancel.qualityLabel
+  of moFileStop, moFolderStop: QualityStopLabel
+  of moFigures: "Statistics"
+  of moSkipped: "Skipped"
+  of moUnmatched: "Unmatched"
+  of moNotChecked: "Not checked"
+  of moReceiverLine: "Receiver line"
+  of moReceiverPoint: "Receiver point"
+  of moSourceLine: "Source line"
+  of moSourcePoint: "Source point"
+  of moMissing: "Missing"
+  of moDatabase: qoDatabase.qualityLabel
+  of moDbSide: qoDbSide.qualityLabel
+  of moDbAllRows: "All rows"
+  of moDbSort: qoDbSort.qualityLabel
+  of moDbExport: rwMissing.optionLabel(roExport)
+  of moDbPrevious: qoDbPrevious.qualityLabel
+  of moDbNext: qoDbNext.qualityLabel
+
+func missingTip*(o: MissingOption): string =
+  ## The tooltip when the control is usable.
+  case o
+  of moFileAdd, moFolderAdd: qoFileAdd.qualityTip
+  of moAddConfirm: qoAddConfirm.qualityTip
+  of moAddCancel: qoAddCancel.qualityTip
+  of moFileStop, moFolderStop: "Stop checking the traces for this tab."
+  of moFigures:
+    "In the template, found and missing: each station (line and point) counts " &
+      "once, over all the records. In the line counted per record, a station counts once for " &
+      "each record that calls for it, so found and missing can add up to more than the " &
+      "template: a station found in one record and missing from another is in both."
+  of moSkipped: "List the files the scan skipped and why."
+  of moUnmatched: "List the records the scan could not match and why."
+  of moNotChecked: "List the files the scan left out of the check and why."
+  of moReceiverLine, moReceiverPoint, moSourceLine, moSourcePoint:
+    "Sort by " & o.missingLabel & ". Shift-click adds a sort column."
+  of moMissing:
+    "The records (of the files) whose relation record calls for this station and " &
+      "that do not have it."
+  of moDatabase: qoDatabase.qualityTip
+  of moDbSide: qoDbSide.qualityTip
+  of moDbAllRows:
+    "Off: only the rows with something missing. The figures above are always of all rows."
+  of moDbSort: "Order the list by station or most missing traces."
+  of moDbExport: qoDbExport.qualityTip
+  of moDbPrevious: qoDbPrevious.qualityTip
+  of moDbNext: qoDbNext.qualityTip
 
 const
   QualityColLine* = "Line"
@@ -466,9 +537,89 @@ func qualityDocs*(st: AppState; overview = false): seq[OptionDoc] =
   for o in qoDatabase..qoDbNext:
     result.add o.qualityDoc(st)
 
-func missingDocs*(st: AppState): seq[OptionDoc] =
-  ## The Missing traces window's options in the order the window shows them, with their
-  ## state now.
-  for o in ReportOption:
-    if o != roSide:
-      result.add rwMissing.reportDoc(o, st)
+func missingReportDoc(o: ReportOption; st: AppState): OptionDoc =
+  result = rwMissing.reportDoc(o, st)
+  case o
+  of roFolder, roSubfolders, roUntold:
+    result.change = "command \"" & $ckReportOptions &
+      "\": reportWindow missing, reportOptions." & $o & ". Requires keep."
+  of roRun:
+    result.change = "command \"" & $ckRunMissing &
+      "\": uses the saved Missing traces folder options. The answer gives the job number." &
+      " Request `missing` and read `missing.run`. Requires change."
+  of roTabFile, roTabFolder:
+    result.refused = UserChoice
+  of roStats, roFilter:
+    result.refused = UserChoice
+    if result.available:
+      result.whyNot = UserChoice
+      result.available = false
+  of roExport:
+    result.refused = UserAction
+    if result.available:
+      result.whyNot = "The user chooses the table to export in the window."
+      result.available = false
+  of roSide:
+    discard
+
+func missingDbWhy*(o: MissingOption; view: CountView): string =
+  ## Why Previous or Next is disabled on a displayed Missing traces Database page.
+  case o
+  of moDbPrevious: qoDbPrevious.qualityPageWhy(view)
+  of moDbNext: qoDbNext.qualityPageWhy(view)
+  else: ""
+
+func missingDoc(o: MissingOption; st: AppState): OptionDoc =
+  result = OptionDoc(id: "missing." & $o, label: o.missingLabel, explain: o.missingTip)
+  case o
+  of moFileAdd, moFolderAdd:
+    let consumer = if o == moFileAdd: jcMissing else: jcMissingFolder
+    result.whyNot = st.qualityAddWhy(consumer)
+    result.change = "command \"" & $ckAddJobCounts & "\": jobConsumer " &
+      $(ord(consumer) + 1) & ". Requires keep and confirmation."
+  of moFileStop, moFolderStop:
+    let run = st.folderRun(frMissing)
+    let job = if o == moFileStop: st.jobCounts.previewJob(jcMissing)
+      elif run.stage == rsRunning: run.job
+      else: NoJob
+    if job == NoJob: result.whyNot = NoScan
+    else: result.value = $int(job)
+    result.change = "command \"" & $ckCancelJob & "\": job from this row's value. Requires change."
+  of moDbExport, moDbPrevious, moDbNext:
+    let view = st.jobCounts.tabs[ctMissing]
+    result.whyNot = if not st.recordsOn: QualityNoDatabase
+      elif view.why.len > 0: view.why
+      elif not view.have: QualityNoPage
+      elif view.page.state == cpEmpty: QualityNoJobCounts
+      else: o.missingDbWhy(view)
+    result.refused = UserAction
+  of moDatabase, moDbSide, moDbAllRows, moDbSort, moReceiverLine..moMissing:
+    result.whyNot = UserChoice
+    result.refused = UserChoice
+  else:
+    result.refused = UserAction
+  result.available = result.whyNot.len == 0
+
+func missingDocs*(st: AppState; overview = false): seq[OptionDoc] =
+  ## Missing traces controls in draw order, or the original nine report rows in the overview.
+  if overview:
+    for o in ReportOption:
+      if o != roSide:
+        result.add o.missingReportDoc(st)
+    return
+  result.add roTabFile.missingReportDoc(st)
+  for o in [moFileAdd, moAddConfirm, moAddCancel, moFileStop]:
+    result.add o.missingDoc(st)
+  for o in [roTabFolder, roFolder, roSubfolders, roRun, roUntold]:
+    result.add o.missingReportDoc(st)
+  for o in [moFolderAdd, moFolderStop, moFigures]:
+    result.add o.missingDoc(st)
+  for o in [roExport, roStats]:
+    result.add o.missingReportDoc(st)
+  for o in moSkipped..moNotChecked:
+    result.add o.missingDoc(st)
+  result.add roFilter.missingReportDoc(st)
+  for o in moReceiverLine..moMissing:
+    result.add o.missingDoc(st)
+  for o in moDatabase..moDbNext:
+    result.add o.missingDoc(st)

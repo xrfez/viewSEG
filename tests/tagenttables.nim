@@ -7,6 +7,8 @@
 ## With the named Trace quality read omitted, "Trace quality options must be readable".
 ## Removing its named-only check, the no-scan reason, or the no-database reason fails
 ## the Trace quality options checks.
+## Without the Missing traces named part, the read was refused. Omitting its named-only
+## guard leaked it into the overview, and skipping the overview kept all its rows.
 ## Seen to fail: with Apply's reason left empty, "Apply's reason"; with the no-import reason
 ## left out, "a row of no import is held" (the Columns rows).
 ## Without the Columns command descriptions, "Apply does not say how to accept the staged map".
@@ -183,7 +185,7 @@
 ## ("the write did not fail") can outlast the 60 s every wait is given on a loaded machine.
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
-  strutils, times]
+  strutils, tables, times]
 import parseSEG
 import parseSSDAT
 import parseSSVIB
@@ -958,6 +960,43 @@ proc main*() =
     doAssert "qualityOptions" in toolList(), "the Trace quality read is missing from the tool list"
     doAssert st.stateReport(Frontend(), """{"parts":["quality"]}""").body["quality"]["options"] ==
       rows, "the named report and options give different Trace quality controls"
+
+  block missingOptionsNamed:
+    let st = initAppState()
+    let fe = Frontend()
+    let envelope = parseJson(st.stateReport(fe, """{"parts":["missingOptions"]}"""))
+    doAssert not envelope{"isError"}.getBool, "the named Missing traces read was refused"
+    let reply = parseJson(envelope["content"][0]["text"].getStr)
+    doAssert reply.hasKey("missingOptions"), "the named Missing traces read was refused"
+    let rows = reply["missingOptions"]["options"]
+    let ids = ["tab.file", "file.add", "add.confirm", "add.cancel", "file.stop",
+      "tab.folder", "folder", "subfolders", "run", "untold", "folder.add", "folder.stop",
+      "figures", "export", "statistics", "skipped", "unmatched", "notchecked", "filter",
+      "sort.receiver.line", "sort.receiver.point", "sort.source.line", "sort.source.point",
+      "sort.missing", "tab.database", "database.side", "database.allrows", "database.sort",
+      "database.export", "database.previous", "database.next"]
+    doAssert rows.len == ids.len, "the Missing traces read should cover all controls"
+    var byId: Table[string, JsonNode]
+    for i, id in ids:
+      let row = rows[i]
+      doAssert row["id"].getStr == "missing." & id, $row
+      doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+      doAssert row.hasKey("change") != row.hasKey("refused"), $row
+      byId[id] = row
+    doAssert byId["tab.file"]["whyNot"].getStr ==
+      "No relation records (X records) are imported, so there is nothing to" &
+        " check against: import a survey with an X or O relation file."
+    doAssert byId["file.add"]["whyNot"].getStr == "no project is open"
+    doAssert byId["folder.stop"]["whyNot"].getStr == "No scan is running for this tab."
+    for id in ["database.side", "database.allrows", "database.sort", "filter", "statistics"]:
+      doAssert byId[id]["value"].getStr == "" and "user's choice" in byId[id]["refused"].getStr
+    doAssert byId["database.export"]["whyNot"].getStr ==
+      "Nothing is remembered in this run, so there are no job counts."
+    let overview = st.stateReport(fe, "{}").body
+    doAssert not overview.hasKey("missingOptions"), "the named read appeared in the overview"
+    doAssert overview["missing"]["options"].len == 9, "the overview lost the original report rows"
+    doAssert "missingOptions" in toolList(), "the Missing traces read is missing from the tool list"
+    doAssert st.stateReport(fe, """{"parts":["missing"]}""").body["missing"]["options"] == rows
 
   block seismicOptionsNamed:
     var st = initAppState()

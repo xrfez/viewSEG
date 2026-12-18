@@ -216,6 +216,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `shotLogOptions` | no | The Shot log window's controls and the values the application holds, only when named. |  |
 | `shotColumnsOptions` | no | The shot-log import's Columns window controls and the map the import was staged with, only when named. |  |
 | `qualityOptions` | no | The Trace quality window's controls and the values the application holds, only when named. |  |
+| `missingOptions` | no | The Missing traces window's controls and the values the application holds, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -490,14 +491,17 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   station side, filter, sort, export choices and Database selection are the user's choices
   in the window. The read works with the window open, closed or never opened and gives the
   reasons held by the application when a control is unavailable.
-- The named `quality` part includes the same `options` plus its paged folder `run` result.
-  The overview gives the eight report rows with the same ids as `missing`, with side,
-  statistics, filter and export marked as the user's choices (`available` false, `whyNot`
-  says so; D659). `missing` includes the Missing traces options and its paged folder `run`
-  result. Each of its `options` has an `id`, `label`, `explain`, `value` (the folder,
-  `subfolders` and `untold` the settings keep; "" for what the window itself keeps),
-  `available` with `whyNot`, and `change`, the command that sets it (for Run, its run
-  command), or `refused`, why no command is offered. See
+- Request `{"parts":["missingOptions"]}` for the Missing traces controls with their tooltip
+  text in draw order. The folder, subfolders and untold values follow the saved settings.
+  Use `report options` with `reportWindow: "missing"` and the field named by the row.
+  Run uses `run missing traces`, Add job counts gives the preview's `jobConsumer`, and
+  Stop gives the running scan's job number for `cancel job`. The tab, station filter and
+  sort, export choices and Database selection belong to the user in the window. The read
+  works with the window open, closed or never opened.
+- The named `quality` and `missing` parts include their respective option rows and a
+  paged folder `run` result. Each row has an `id`, `label`, `explain`, `value`, `available`
+  with `whyNot` when unavailable, and either `change` with the command or `refused` with
+  the reason no command is offered. See
   [Running the folder reports](#running-the-folder-reports).
 - `vibratorQc`: The Vibrator QC window's run, as `run` above is for the other two.
 - `vendorMaps`: The vendor header maps (`vendorMaps`: the project's rule, `choice` (`automatic`, `none` or a map's name); the `folders` they are loaded from in order of preference, each with its `path`, where it is `from`, whether it `exists` and how many `maps` it gave; the `maps` loaded, each with its `name`, `file`, `folder`, where it is `from` and what it `appliesTo`; the `problems` of maps that did not load or loaded with a note; the maps `shadowed` by one of the same name in an earlier folder; and `loads`, how many loads were taken in; docs/user/vendor-maps.md).

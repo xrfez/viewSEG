@@ -134,7 +134,8 @@ proc toolList*(): string =
         "the Vibrator QC controls (vibratorQcOptions, only when named), " &
         "the Shot log controls (shotLogOptions, only when named), " &
         "the shot-log import's Columns controls (shotColumnsOptions, only when named), " &
-        "the Trace quality controls (qualityOptions, only when named), " &
+        "the Trace quality and Missing traces controls (qualityOptions and missingOptions, " &
+        "only when named), " &
         "the file list (fileList), the Reopen with options controls (reopenOptions, only " &
         "when named in parts), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &

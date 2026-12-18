@@ -212,6 +212,7 @@ import std/[assertions, base64, importutils, json, math, monotimes, options, os,
 import parseSEG
 import viewSEG/core/[agentask, agentlevel, components, coords, crsdef, explain, geometry,
   noisearea, outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+from viewSEG/core/reportdocs import relationsLayer
 from viewSEG/core/shotlog import ShotView
 import viewSEG/core/app/[jobcountcommit, jobcountpoll, jobcounttabs]
 import viewSEG/core/units
@@ -1688,7 +1689,7 @@ proc main*() =
         for opt in report[window]["options"]:
           result[opt["id"].getStr] = opt
 
-      let missing = options("missing")
+      let missing = options("missingOptions")
       doAssert missing["missing.folder"]["value"] == %folder
       doAssert missing["missing.subfolders"]["value"] == %"on"
       doAssert missing["missing.untold"]["value"] == %"receiver gathers"
@@ -1740,6 +1741,64 @@ proc main*() =
       doAssert not st.runCommand(fe, $partial, applied).isError
       doAssert st.settings.quality.folder == relativeFolder, "omitted report folder"
       doAssert st.settings.quality.untold == ukNotChecked
+
+  block missingRunOptions:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.useLiveAgentLevel(alKeep)
+      discard fx.mapShotSegy(0, 2)
+      let fe = Frontend()
+      var applied = false
+      proc row(id: string): JsonNode =
+        let answer = st.stateReport(fe, """{"parts":["missingOptions"]}""").body
+        for opt in answer["missingOptions"]["options"]:
+          if opt["id"].getStr == "missing." & id: return opt
+        doAssert false, "missing Missing traces option " & id
+      const run = """{"kind":"run missing traces"}"""
+      let noRelations = st.runCommand(fe, run, applied)
+      doAssert noRelations.isError and row("run")["whyNot"].getStr in noRelations
+      let sps = fx.mapSps()
+      st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, fx.mapXps])
+      doAssert st.settle(st.relationsLayer >= 0 and st.jobs.active.len == 0)
+      let noFolder = st.runCommand(fe, run, applied)
+      doAssert noFolder.isError and row("run")["whyNot"].getStr in noFolder
+      let setFolder = %*{"kind": "report options", "reportWindow": "missing",
+        "reportOptions": {"folder": fx.dir}}
+      doAssert not st.runCommand(fe, $setFolder, applied).isError
+      let started = st.runCommand(fe, run, applied)
+      doAssert not started.isError, started
+      let job = started.body["job"].getInt
+      let stop = row("folder.stop")
+      doAssert job != int(NoJob) and stop["available"].getBool and stop["value"].getStr == $job
+      doAssert "cancel job" in stop["change"].getStr
+      let busy = st.runCommand(fe, run, applied)
+      let reason = row("run")["whyNot"].getStr
+      doAssert reason.len > 0 and busy.isError and
+        busy.body["messages"].elems.anyIt(reason in it["text"].getStr)
+      let cancel = %*{"kind": "cancel job", "job": job}
+      doAssert not st.runCommand(fe, $cancel, applied).isError
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert not row("folder.stop")["available"].getBool, "Stop still available after the scan"
+
+      st.rememberFilesIn(fx.dir / "config")
+      doAssert row("database.export"){"whyNot"}.getStr == "No Database page is ready.",
+        "Missing traces Database export should give the no-page reason"
+      const missingCountsError = "The stored missing counts could not be read."
+      block:
+        privateAccess(AppState)
+        privateAccess(CountView)
+        st.jobCounts.tabs[ctMissing].why = missingCountsError
+      doAssert row("database.next"){"whyNot"}.getStr == missingCountsError,
+        "Missing traces Database paging should give the held read error"
+      block:
+        privateAccess(AppState)
+        privateAccess(CountView)
+        st.jobCounts.tabs[ctMissing].why = ""
+        st.jobCounts.tabs[ctMissing].have = true
+        st.jobCounts.tabs[ctMissing].page.state = cpEmpty
+      doAssert row("database.export"){"whyNot"}.getStr == "No job counts yet.",
+        "Missing traces Database export should give the empty-page reason"
 
   block traceQualityRunOptions:
     withFixtures fx:
@@ -2053,7 +2112,7 @@ proc main*() =
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
             "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
-            "shotLogOptions", "shotColumnsOptions", "qualityOptions"]), part
+            "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

@@ -21,7 +21,7 @@ import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, 
   qualityjobs, reportdocs, reportrun, state]
 import ../../core/app/jobcountexport
 import ../../core/records as filerecs
-import ../../view/[jobcountwords, missingwords]
+import ../../view/missingwords
 import focus, icons, jobcountbutton, jobcountpages, marks, overflow
 
 type
@@ -454,6 +454,8 @@ proc drawRows(ui: var MissingUi; rows: openArray[StationRow]; side: StationSide;
     igTextDisabled(empty.cstring)
     marks.mark("missing.norows")
     return
+  let options = if side == ssReceivers: [moReceiverLine, moReceiverPoint, moMissing]
+    else: [moSourceLine, moSourcePoint, moMissing]
   let names = columnNames(side)
   const keys = [scLine, scPoint, scMissing]
   if not igBeginTable("##stations", names.len.cint, tableFlags, ImVec2_c(x: 0, y: 0), 0):
@@ -462,7 +464,7 @@ proc drawRows(ui: var MissingUi; rows: openArray[StationRow]; side: StationSide;
   for c, name in names:
     if igTableSetColumnIndex(cint(c)):
       let clicked = headerCell(name, placeOf(ui.sort, keys[c]), marks,
-        if keys[c] == scMissing: MissingTip else: "")
+        options[c].missingTip)
       if clicked:
         clickSort(ui.sort, keys[c], igGetIO_Nil().KeyShift)
         ui.sortDirty = true
@@ -517,6 +519,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
     if igButton(StopButton.cstring, ImVec2_c(x: 0, y: 0)) and s.job != NoJob:
       out0.commands.add Command(kind: ckCancelJob, job: s.job)
     marks.mark("missing.stop")
+    tip((if folderTab: moFolderStop else: moFileStop).missingTip)
     return
   if not s.have:
     igPushTextWrapPos(0)
@@ -590,15 +593,17 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
   for row in r.unmatched: unmatchedLines.add row.path & " " & $row.record & ": " & row.why
   var notCheckedLines: seq[string] = @[]
   for row in r.notChecked: notCheckedLines.add row.path & " — " & row.why
-  template popupButton(label, id, markName: string) =
-    if igButton(label.cstring, ImVec2_c(x: 0, y: 0)): igOpenPopup_Str(id.cstring, 0)
+  template popupButton(o: MissingOption; count: int; id, markName: string) =
+    if igButton(countLabel(o.missingLabel, count).cstring, ImVec2_c(x: 0, y: 0)):
+      igOpenPopup_Str(id.cstring, 0)
     marks.mark(markName)
+    tip(o.missingTip)
     igSameLine(0, -1)
-  popupButton(countLabel(SkippedFiles, r.skipped.len), "##skipped", "missing.skipped")
-  popupButton(countLabel(UnmatchedRecords, r.unmatched.len), "##unmatched",
+  popupButton(moSkipped, r.skipped.len, "##skipped", "missing.skipped")
+  popupButton(moUnmatched, r.unmatched.len, "##unmatched",
     "missing.unmatched")
   if folderTab:
-    popupButton(countLabel(NotChecked, r.notChecked.len), "##notchecked",
+    popupButton(moNotChecked, r.notChecked.len, "##notchecked",
       "missing.notchecked")
   igNewLine()
   drawPopup("##skipped", NoneSkipped, "missing.skippedline ", skippedLines, marks)
@@ -634,10 +639,11 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
   if sub: marks.mark("missing.subfolderson")
   tip(SubfoldersTip)
   igSameLine(0, -1)
-  igBeginDisabled(chosen.len == 0 or st.relationsLayer < 0 or ui.folder.running)
+  let why = rwMissing.runWhy(st)
+  igBeginDisabled(why.len > 0)
   if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.runAsked = true
   igEndDisabled()
-  tip(MissingRunTip)
+  tip(if why.len > 0: why else: MissingRunTip)
   marks.mark("missing.run")
   igTextUnformatted(UntoldLabel.cstring, nil)
   for choice in UntoldKind:
@@ -648,7 +654,7 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
       s.missing.untold = choice
       out0.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("missing.untold " & UntoldNames[choice])
-  tip(UntoldTip)
+    tip(UntoldTip)
 
 proc closed*(ui: var MissingUi; st: var AppState) =
   ## The window is not open: it lets go of the previews whose scan is over. The tab still
@@ -695,8 +701,8 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
         ui.drawFolderControls(st, marks, result)
         ui.drawScan(st, true, marks, result)
         igEndTabItem()
-      let databaseOn = igBeginTabItem(DatabaseTabName.cstring, nil, 0)
-      tip(DatabaseTabTip)
+      let databaseOn = igBeginTabItem(moDatabase.missingLabel.cstring, nil, 0)
+      tip(moDatabase.missingTip)
       marks.mark("missing.tab Database")
       if databaseOn:
         ui.tab = mtDatabase

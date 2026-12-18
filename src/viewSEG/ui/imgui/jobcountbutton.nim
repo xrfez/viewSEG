@@ -28,6 +28,7 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
   let why = st.qualityAddWhy(consumer)
   let quality = consumer in {jcQuality, jcQualityFolder}
   let option = if folderTab: qoFolderAdd else: qoFileAdd
+  let missing = if folderTab: moFolderAdd else: moFileAdd
   let id = "Add the job counts?###" & prefix & ".addjob.ask"
   igBeginDisabled(why.len > 0)
   if igButton(QualityAddLabel.cstring, ImVec2_c(x: 0, y: 0)) and why.len == 0:
@@ -35,8 +36,7 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
   igEndDisabled()
   marks.mark(prefix & ".addjob")
   if why.len > 0: marks.mark(prefix & ".addjob.off")
-  if quality: tip(if why.len > 0: why else: option.qualityTip)
-  else: tip(why)
+  tip(if why.len > 0: why elif quality: option.qualityTip else: missing.missingTip)
   if openAsk.getOrDefault(prefix):
     igOpenPopup_Str(id.cstring, 0)
     openAsk[prefix] = false
@@ -52,12 +52,12 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
         jobConsumer: ord(consumer) + 1)
       igCloseCurrentPopup()
     marks.mark(prefix & ".addjob.confirm")
-    if quality: tip(qoAddConfirm.qualityTip)
+    tip(if quality: qoAddConfirm.qualityTip else: moAddConfirm.missingTip)
     igSameLine(0, -1)
     if igButton(qoAddCancel.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)) or
         igIsKeyPressed_Bool(ImGui_Key_Escape, false):
       igCloseCurrentPopup()
     igSetItemDefaultFocus()
     marks.mark(prefix & ".addjob.cancel")
-    if quality: tip(qoAddCancel.qualityTip)
+    tip(if quality: qoAddCancel.qualityTip else: moAddCancel.missingTip)
     igEndPopup()
