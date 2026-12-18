@@ -14,6 +14,7 @@
 import std/[math, strutils]
 import firstbreaks, geometry, mapkinds, mapstate, noisearea, state, survey
 from settingsnif import colourText
+from shotlayout import sortColumns
 
 type
   OptionDoc* = object
@@ -349,7 +350,7 @@ func clearShotSortWhy*(sortCount: int): string =
   if sortCount == 0: NoShotSort else: ""
 
 func shotLogWhy*(st: AppState; option: ShotLogOption): string =
-  ## The reason held by the application for an unavailable Shot log action.
+  ## The reason shown for an unavailable Shot log control.
   let history = st.shotTableState
   case option
   of slUndo: (if history.undoCount == 0: NoUndoShot else: "")
@@ -361,7 +362,7 @@ func shotLogWhy*(st: AppState; option: ShotLogOption): string =
     elif table == nil or table.view.rows.len == 0: EmptyShotTable
     elif not table[].hasShotPoint: NoSpsRows
     else: ""
-  of slClearSort: clearShotSortWhy(st.shotLayout.sort.len)
+  of slClearSort: clearShotSortWhy(st.shotLayout.sortColumns(st.shotGridKeys).len)
   of slLeftOut: shotLogWords(slLeftOut).explain
   else: ""
 
@@ -371,14 +372,18 @@ func shotLogDocs*(st: AppState): seq[OptionDoc] =
   let history = st.shotTableState
   let layout = st.shotLayout
   var sort, columns: seq[string]
-  for key in layout.sort:
-    sort.add key.name & (if key.descending: " descending" else: " ascending")
+  let keys = st.shotGridKeys
+  for key in layout.sortColumns(keys):
+    sort.add keys[key.col] & (if key.descending: " descending" else: " ascending")
   for col in layout.columns:
     columns.add col.name & (if col.hidden: " hidden" else: " shown") &
       (if col.width > 0: " (" & $col.width & " em)" else: "")
   for option in ShotLogOption:
     var row = shotLogWords(option)
-    row.whyNot = st.shotLogWhy(option)
+    row.whyNot = case option
+      of slSpsRun: st.shotSpsWhy(hasDestination = true)
+      of slClearSort: clearShotSortWhy(sort.len)
+      else: st.shotLogWhy(option)
     case option
     of slFollowPlot:
       row = st.settings.shotLog.shotLogDocs[0]
@@ -402,7 +407,8 @@ func shotLogDocs*(st: AppState): seq[OptionDoc] =
       if not st.shotTableListed: row.whyNot = ShotEditNeedsTable
       elif history.session: row.whyNot = SessionNotEdited
     of slSpsRun:
-      row.change = "command \"" & $ckExportShotSps & "\": spsOptions, spsDest."
+      row.change = "command \"" & $ckExportShotSps & "\": spsOptions, spsDest." &
+        " Requires a file name."
     of slLeftOut:
       row.refused = row.whyNot
     else:

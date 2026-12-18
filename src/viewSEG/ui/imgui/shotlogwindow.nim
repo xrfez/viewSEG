@@ -347,10 +347,6 @@ proc gridMap(st: AppState): ShotLogMap =
 proc gridWidth(st: AppState): int =
   if tableView(st) != nil: tableView(st).columns.len else: 0
 
-proc gridKeys(st: AppState): seq[string] =
-  ## The names a layout keeps the grid's columns under, which its header shows.
-  if tableView(st) != nil: tableView(st)[].catalogueKeys else: @[]
-
 proc shotTime(st: AppState; row: int): Option[int64] =
   ## The time that names the shot of grid row `row`, when the grid shows the shot
   ## table; none otherwise.
@@ -454,7 +450,7 @@ proc syncLayout(ui: var ShotLogUi; st: AppState; width: int) =
   ui.layout = kept
   ui.layoutSet = true
   ui.layoutCols = width
-  ui.keys = st.gridKeys
+  ui.keys = st.shotGridKeys
   ui.placed = ui.layout.places(ui.keys, ui.eligible(st))
   ui.sortCols = ui.layout.sortColumns(ui.keys)
   ui.placeVisible()
@@ -944,7 +940,6 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
       discard igTableNextColumn()
       igPushID_Int(-1)
       let timeHit = cellBox(time, ui.focus.acts)
-      optionTip(slSelectRow, marks)
       igPopID()
       if timeHit.clicked:
         ui.selected = row
@@ -980,7 +975,6 @@ proc drawGrid(ui: var ShotLogUi; st: AppState; width, n: int; t: Theme;
             let dbl = ui.allowEditing and igIsItemHovered(0) and
               igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint) and ui.focus.acts
             if dbl: ui.editOrRefuse(st, row, c, result)
-            optionTip(slEditCell, marks)
           igPopID()
           if row == 0: marks.mark("shotlog.cell 0 " & $c & " " & text)
       if row == ui.selected: marks.mark("shotlog.at " & $row)

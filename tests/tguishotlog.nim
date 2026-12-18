@@ -51,9 +51,10 @@
 ## The table lists its own columns before the mapped ones: the test lays SEQ, FFID,
 ## SourceLine and SourcePoint out first (as a user drags them) to edit them in sight.
 ## A different Filter tooltip fails the comparison with the named Shot log options.
+## With either grid tooltip restored, hovering row 0 finds that cell's tooltip.
 import std/[algorithm, assertions, json, math, monotimes, options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[geometry, recordtime, shotlayout, shotlog, state]
+import viewSEG/core/[geometry, optiondocs, recordtime, shotlayout, shotlog, state]
 import utils/records
 import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
@@ -295,6 +296,22 @@ proc main*() =
           f.moveMouse(vec2(box.pos.x + 8, box.centre.y)),
           proc (f: FrameInfo): bool = prefix & expected in f.markNames(prefix))
 
+      var gridTips: set[ShotLogOption]
+      proc hoverCell(mark: string; option: ShotLogOption) =
+        let prefix = "shot-log." & $option & ".tip:"
+        step("row 0 has no " & $option & " tooltip", proc (f: FrameInfo) =
+          let cells = f.markNames("shotlog." & mark)
+          doAssert cells.len > 0, mark & " is not drawn"
+          f.moveMouse(f.markOf(cells[0]).centre),
+          proc (f: FrameInfo): bool =
+            if f.markNames(prefix).len > 0: gridTips.incl option
+            (getMonoTime() - since).inMilliseconds >= 750)
+
+      hoverCell("time 0 ", slSelectRow)
+      hoverCell("cell 0 ", slEditCell)
+      step("neither cell showed a tooltip", noop, proc (f: FrameInfo): bool =
+        doAssert gridTips == {}, "Grid cell tooltips appeared: " & $gridTips
+        true)
       hoverOption("filter", "filter")
       hoverOption("problems-only", "problemsbox")
       hoverOption("only-selected", "onlybox")

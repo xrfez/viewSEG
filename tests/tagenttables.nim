@@ -26,6 +26,8 @@
 ## file to itself (a sentence, no keys read), paging's `next`, and `only` without a part.
 ##
 ## Without the named Shot log options read, it is refused on a bare frontend.
+## Counting the raw layout keys makes Clear sort available for an absent column.
+## Removing the running or empty-table export refusals loses those reasons from the read.
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
@@ -580,16 +582,36 @@ proc shotLogTable() =
       "The named options missed the running import"
     doAssert st.settle(st.shotTableListed and st.jobs.active.len == 0), "the log was not stored"
     let loaded = options()
-    doAssert loaded.rowOf("sps.run")["available"].getBool, "Export cannot see the shot points"
+    let exportOption = loaded.rowOf("sps.run")
+    doAssert exportOption["available"].getBool, "Export refused a loaded table"
+    doAssert "Requires a file name." in exportOption["change"].getStr
+    st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions())
+    let refused = st.log[st.log.len - 1].text
+    doAssert not st.spsRunning and "no file name was given" in refused,
+      "The command accepted a missing file name"
     st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
       spsDest: fx.dir / "points.sps")
-    doAssert options().rowOf("sps.run"){"whyNot"}.getStr == "An SPS export is already running.",
+    let running = options().rowOf("sps.run")
+    doAssert not running["available"].getBool and
+      running{"whyNot"}.getStr == "an SPS export is already running",
       "The named options missed the running export"
+    st.apply Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(),
+      spsDest: fx.dir / "other.sps")
+    doAssert running["whyNot"].getStr in st.log[st.log.len - 1].text,
+      "The command accepted a second export"
     doAssert st.settle(not st.spsRunning), "the SPS export did not end"
     doAssert loaded.rowOf("undo")["value"].getStr == "0" and
       loaded.rowOf("undo"){"whyNot"}.getStr == "No cell edit to undo.", "Undo has no history yet"
     doAssert loaded.rowOf("clear-sort"){"whyNot"}.getStr == "No column sort is set.",
       "Clear sort should say why it is disabled"
+    let unknownSort = """{"kind":"shot log layout","slogLayout":{
+      "sort":[{"name":"Absent column","descending":true}]}}"""
+    let unknownAnswer = st.runCommand(Frontend(), unknownSort, changed)
+    doAssert changed and not unknownAnswer.isError, unknownAnswer
+    let clearSort = options().rowOf("clear-sort")
+    doAssert not clearSort["available"].getBool and
+      clearSort{"whyNot"}.getStr == "No column sort is set." and
+      clearSort["value"].getStr.len == 0, "Clear sort counted an absent column: " & $clearSort
     let layout = """{"kind":"shot log layout","slogLayout":{"columns":[
       {"name":"SourceLine","hidden":true,"width":8}],"sort":[
       {"name":"SourcePoint","descending":true}]}}"""

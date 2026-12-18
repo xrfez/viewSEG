@@ -27,7 +27,8 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-## Reporting the export as available for a table with no shot point fails the named read.
+## Applying the panel's shot-point check to the command row makes it unavailable
+## even though the command can start an export for that table.
 import std/[assertions, json, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[geometry, shotlog, shotlogsps, state]
@@ -258,6 +259,17 @@ proc main*() =
       proc (f: FrameInfo): bool =
         const prefix = "shot-log.export-sps.tip:"
         prefix & disabledWhy in f.markNames(prefix))
+
+    let omitted = fx.dir / "omitted.sps"
+    step("the command accepts a table without shot points", proc (f: FrameInfo) =
+      let answer = f.core.stateReport(f.frontend, """{"parts":["shotLogOptions"]}""")
+      let reply = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+      for row in reply["shotLogOptions"]["options"]:
+        if row["id"].getStr == "shot-log.sps.run":
+          doAssert row["available"].getBool, "The command row refused a table without shot points"
+      f.apply(Command(kind: ckExportShotSps, spsOptions: initShotSpsOptions(), spsDest: omitted)),
+      proc (f: FrameInfo): bool =
+        not f.core.spsRunning and "No row could be written." in f.core.spsOutcome)
 
     var at = 0
     var started = false

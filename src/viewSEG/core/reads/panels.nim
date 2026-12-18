@@ -359,6 +359,18 @@ func shotTableView*(state: AppState): ref ShotTableView {.inline.} =
   ## The project's shot table as last read (one revision); nil before it is read.
   state.shotTable.view
 
+func shotGridKeys*(state: AppState): seq[string] =
+  ## The column names the Shot log grid uses for its layout.
+  if state.shotTableListed: state.shotTableView[].catalogueKeys
+  else: @[]
+
+func shotSpsWhy*(state: AppState; hasDestination: bool): string =
+  ## Why the SPS export command cannot start, or "" when it can.
+  if state.spsJob != NoJob: "an SPS export is already running"
+  elif not state.shotTableListed: EmptyShotTable
+  elif not hasDestination: "no file name was given"
+  else: ""
+
 func shotTableFollow*(state: AppState): bool {.inline.} =
   ## Whether follow keeps the shot table's index (the list the plot is matched to).
   state.follow.indexOf(ShotTableLogId) != nil

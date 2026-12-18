@@ -274,6 +274,7 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.databaseBackupLine, readPanels.projectDir, readPanels.shotImportQuestion,
   readPanels.shotImportMapping, readPanels.shotTableListed, readPanels.shotLogsRevision,
   readPanels.shotTableView, readPanels.shotTableFollow, readPanels.shotTableOnMap,
+  readPanels.shotGridKeys, readPanels.shotSpsWhy,
   readPanels.shotLayout, readPanels.shotLogReading, readPanels.shotTableMap,
   readPanels.projectOpening, readPanels.joins, readPanels.joinedOf, readPanels.geometryUnitsOf,
   readPanels.offsetUnitInForce, readPanels.spreads, readPanels.shots, readPanels.recordQc,
@@ -7119,18 +7120,12 @@ proc cutGatherCmd(state: var AppState; cmd: Command) =
 
 proc exportShotSpsCmd(state: var AppState; cmd: Command) =
   ## Starts the write of the shot table's source points as an SPS file, its cell edits
-  ## with them; refused while the table holds no shot. The job refuses a destination
-  ## that exists; the drive is not asked here.
-  if state.spsJob != NoJob:
-    state.ignore(cmd, "an SPS export is already running")
+  ## with them. The job refuses a destination that exists.
+  let why = state.shotSpsWhy(cmd.spsDest.len > 0)
+  if why.len > 0:
+    state.ignore(cmd, why)
     return
-  let table = state.shotTable.view
-  if table == nil or table.view.rows.len == 0:
-    state.ignore(cmd, EmptyShotTable)
-    return
-  if cmd.spsDest.len == 0:
-    state.ignore(cmd, "no file name was given")
-    return
+  let table = state.shotTableView
   let dest = canonical(cmd.spsDest)
   state.spsSink = SpsSink(dest: dest)
   state.spsRevision = table.revision
