@@ -130,7 +130,7 @@ func weightedUnit(u: AmplitudeUnit): string =
   if u == auForce: "N" elif u == auRecorded: "kg × as recorded" else: "kg × " & $u
 
 when defined(testPlanCount):
-  var planBuilds*: int ## Hilbert plans `measureSweep` has built (tests only).
+  var planBuilds* {.threadvar.}: int ## Hilbert plans `measureSweep` built on this thread (tests only).
 
 proc measureSweep(x: openArray[float32]; track: SweepTrack; dtMs: float64;
     hp: var HilbertPlan[float32]; ws: var Workspace): SweepShape =
