@@ -20,10 +20,16 @@
 ## mkClosed is already posted and not drained. Seen to fail: the written log had no Closed line
 ## for quit.sgy (the closer still held it) and for posted.sgy (the release was already posted).
 ##
+## A second open of a path the closer still holds is refused in one sentence (a mapped file
+## cannot be replaced while it is open). Seen to fail: Show File and Open each laid out another
+## session ("a second open started", "Open started a second session"). If a second session is
+## already mapped, "Closed" waits until that session is closed too. Seen to fail: "Closed was
+## said while a session still maps the file".
+##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
-import std/[os, strutils, times]
-import viewSEG/core/state
+import std/[importutils, os, strutils, times]
+import viewSEG/core/[appstate, filejobs, state, surveyjobs]
 import utils/[fixtures, waiting]
 
 proc main*() =
@@ -145,6 +151,85 @@ proc main*() =
         discard st.shutdown()
         doAssert closedIn(st.logFile), "the session log has no Closed line for a release already posted"
 
+    proc closedCount(st: AppState; name: string): int =
+      let line = "Closed " & name & "."
+      for e in st.log:
+        if e.text == line: inc result
+
+    proc refused(st: AppState; name: string): bool =
+      for e in st.log:
+        if e.text == name & " is still closing and is not free to replace.": return true
+
+    proc closingFile(st: var AppState; path: string) =
+      var s = st.settings
+      s.files.prepareNext = false
+      st.apply Command(kind: ckSettings, settings: s)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and mapped(path))
+      st.holdCloser(true)
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+      doAssert st.isClosing(path) and mapped(path)
+
+    block showWhileClosing:
+      # Show File of a path the closer still holds must not start a second open.
+      withFixtures fx:
+        let path = fx.dir / "again.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        st.closingFile(path)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.sessions.len == 0, "a second open started while the file was closing"
+        doAssert st.refused("again.sgy"), "the refusal was not said"
+        doAssert st.isClosing(path) and mapped(path)
+        st.holdCloser(false)
+        doAssert st.settle(st.closedCount("again.sgy") == 1 and not mapped(path) and
+          not st.isClosing(path)), "Closed was not said once the file was free"
+        discard st.shutdown()
+
+    block openWhileClosing:
+      withFixtures fx:
+        let path = fx.dir / "opened.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        st.closingFile(path)
+        st.apply Command(kind: ckOpen, paths: @[path])
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.sessions.len == 0, "Open started a second session while the file was closing"
+        doAssert st.refused("opened.sgy"), "Open did not say the refusal"
+        st.holdCloser(false)
+        doAssert st.settle(st.closedCount("opened.sgy") == 1 and not mapped(path))
+        discard st.shutdown()
+
+    block secondMap:
+      # A second session already mapped (the open was not the public command) must keep
+      # "Closed" unsaid until that session is closed too.
+      withFixtures fx:
+        let path = fx.dir / "second.sgy"
+        copyFile(fx.surveySegy, path)
+        var st = initAppState()
+        st.closingFile(path)
+        privateAccess(AppState)
+        privateAccess(Pending)
+        let job = st.jobs.submit(JobSpec(title: "Open second.sgy", lane: jlInteractive,
+          reads: @[path]), openFileWork(path, st.inbox.poster,
+          indexCacheFile(st.indexCache, path)))
+        st.opening.add Pending(job: job, path: path, panel: MainPanel,
+          surveyOpen: new SurveyOpen)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == path and
+          st.panel(MainPanel).laidOut), "the second open was not laid out"
+        doAssert mapped(path) and st.isClosing(path)
+        st.holdCloser(false)
+        doAssert waitUntil(st.mailWaiting), "the closer did not post the first release"
+        discard st.drainInbox()
+        doAssert st.closedCount("second.sgy") == 0,
+          "Closed was said while a session still maps the file"
+        doAssert st.isClosing(path) and st.sessions.len == 1 and mapped(path)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.closedCount("second.sgy") == 1 and not mapped(path) and
+          not st.isClosing(path)), "Closed was not said once no session mapped the file"
+        discard st.shutdown()
 
 when isMainModule:
   main()

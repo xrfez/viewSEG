@@ -231,7 +231,7 @@ proc checkBreakModel(dir, record: string) =
   doAssert st.project.doc.breakModel == given, "colour saved a temporary model"
   doAssert st.project.revision == rev, "colour dirtied the project"
   st.apply Command(kind: ckClose, file: st.sessions[0].id)
-  doAssert st.settle(st.sessions.len == 0)
+  doAssert st.settle(st.sessions.len == 0 and not st.isClosing(record))
   st.showFile(record)
   doAssert st.panel(MainPanel).layers[0].display.breakModel == temporary,
     "fresh layer lost the temporary model"
@@ -263,7 +263,8 @@ proc checkBreakModel(dir, record: string) =
   st.apply Command(kind: ckDisplay, panel: MainPanel, origin: coAgent, display: d)
   st.keepDefaultProjectIn(cfg)
   st.openDefaultProject()
-  doAssert st.settle(st.project.dir == st.defaultProjectDir and st.projectOpening.len == 0)
+  doAssert st.settle(st.project.dir == st.defaultProjectDir and st.projectOpening.len == 0 and
+    not st.isClosing(record) and not st.isClosing(canonical(record)))
   st.showFile(record)
   doAssert st.panel(MainPanel).layers[0].display.breakModel == BreakModel(),
     "the default project inherited a temporary model"
@@ -939,7 +940,7 @@ proc main*() =
       saw.apply Command(kind: ckProcessing, panel: MainPanel, processing: shown)
       doAssert saw.project.revision == rev, "Raw dirtied the project"
       saw.apply Command(kind: ckClose, file: saw.sessions[0].id)
-      doAssert saw.settle(saw.sessions.len == 0)
+      doAssert saw.settle(saw.sessions.len == 0 and not saw.isClosing(record))
       saw.showFile(record)
       doAssert saw.panel(MainPanel).layers[0].processing == temporary,
         "fresh Seismic layer missed the effective filters"
@@ -1183,7 +1184,8 @@ proc main*() =
         "the project's stopped match did not end cancelled"
       gate.open()
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+      doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0 and
+        not st.isClosing(record))
       st.showFile(record)
       doAssert st.settle(st.joinReport.outcome == joJoined and not st.importing),
         "the project could not match the file again"

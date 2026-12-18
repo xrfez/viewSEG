@@ -222,7 +222,7 @@ proc main*() =
       doAssert lines.valueOf("Traces") == $SurveyTraces
       # Shown again from the file list: the options hold for this run.
       st.apply Command(kind: ckClose, file: s.id)
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.settle(st.sessions.len == 0 and not st.isClosing(path))
       st.showIt(path)
       doAssert st.shownSession.facts.opened.choice.verifyAll, "the options went with the close"
       # The defaults again: the cache the first open wrote is read.
@@ -317,7 +317,7 @@ proc main*() =
       doAssert st.log.len - logged < 8, "a page of messages: " & $(st.log.len - logged)
       # a later open of the file reads it as before
       st.apply Command(kind: ckClose, file: id)
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.settle(st.sessions.len == 0 and not st.isClosing(path))
       st.showIt(path)
       doAssert st.sessions[0].file.kind == skSegy and st.sessions[0].len == SurveyTraces
       st.shutdown()
@@ -423,7 +423,7 @@ proc main*() =
         st.sessions[0].len == SurveyTraces), "the failed reopens did not end"
       doAssert st.openChoiceOf(canonical(path)).isDefault, "the untried choice was kept"
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.settle(st.sessions.len == 0 and not st.isClosing(path))
       st.showIt(path)
       doAssert st.sessions[0].file.kind == skSegy and st.sessions[0].facts.opened.choice.isDefault,
         "a later open used a choice that was never in force"
