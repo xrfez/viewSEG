@@ -32,8 +32,8 @@
 ## tooltip fails the named-read comparison (see the "tooltip cut" lines below).
 ## Adding " extra" to the forcescale read's words (vibdocs forceScaleTip use in the read) or
 ## to the judge read's words fails with "tooltip cut: ... glyph vertices drawn of ... expected".
-## Removing the wrap position of plotoutput's tip() fails the same way (a long tip runs off the
-## 1600 px window).
+## Removing the wrap from plotoutput's tip() clips a long tooltip in the 1600 px window.
+## The failure names the window and row ID.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -83,67 +83,74 @@ proc tipOf(f: FrameInfo; mark: string): string =
   let prefix = mark & ".tip:"
   for n in f.markNames(prefix): return n[prefix.len .. ^1]
 
-var cutFrames = 0 # consecutive frames the drawn tooltip had fewer glyphs than the text
+proc sameTooltipGlyphs(got, want: ptr UncheckedArray[ImDrawVert]; first, count: int;
+    spacing: float32): bool =
+  var lineY = -1e30'f32
+  var lineShift = 0'f32
+  for j in 0..<count:
+    let drawn = got[first + j]
+    let expected = want[j]
+    if drawn.uv != expected.uv or drawn.pos.x != expected.pos.x:
+      return false
+    if abs(expected.pos.y - lineY) > 0.5:
+      lineY = expected.pos.y
+      lineShift = drawn.pos.y - expected.pos.y
+      if abs(lineShift) > spacing:
+        return false
+    elif abs((drawn.pos.y - expected.pos.y) - lineShift) > 4:
+      return false
+  result = true
 
-proc drawsTooltip(text: string): bool =
+proc drawsTooltip(text, name: string; cutFrames: var int): bool =
   # The tooltip's text is one draw command of the content clip. Compare that command's
   # glyphs with the whole text, laid out here as one text with no clip: a tip() tooltip wraps
   # at TipWidth. Check both layouts. A tooltip with fewer glyphs than the text is cut.
   # A tooltip drawn a line at a time adds item spacing between its lines.
   # The binding declares ImDrawIdx as cushort. The C build uses unsigned int.
   {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
+  var drawnShort, expectedFull: int
+  var enoughGlyphs = false
+  let spacing = text.count('\n').float32 * igGetStyle().ItemSpacing.y + 4
   for i in 0..3:
     let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)
-    if window == nil or not window.Active or window.Hidden or
-        (window.Flags and ImGui_WindowFlags_Tooltip.cint) == 0: continue
-    let fontSize = igGetFontSize()
-    let draw = window.DrawList
-    let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
-    let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
-    let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
-    let clip = window.InnerClipRect
-    let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
-    for wrap in [TipWidth * fontSize, 0'f32]:
-      let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
-      defer: ImDrawList_destroy(expected)
-      expected.ImDrawList_ResetForNewFrame()
-      expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
-      expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, window.DC.CursorStartPos,
-        high(ImU32), text.cstring, nil, wrap, nil)
-      let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
-      for c in 0..<draw.CmdBuffer.Size:
-        let cmd = commands[c]
-        if cmd.ClipRect != content or cmd.ElemCount == 0: continue
-        let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
-        let drawn = draw.VtxBuffer.Size.int - first
-        # (the tooltip of the item before may still be open for a frame or two)
-        cutFrames = if drawn < expected.VtxBuffer.Size.int: cutFrames + 1 else: 0
-        doAssert cutFrames < 20, "tooltip cut: " & $drawn & " glyph vertices drawn of " &
-          $expected.VtxBuffer.Size & " expected"
-        if drawn != expected.VtxBuffer.Size.int: continue
-        let spaced = text.count('\n').float32 * igGetStyle().ItemSpacing.y + 4
-        var lineY = -1e30'f32
-        var lineShift = 0'f32
-        var same = true
-        for j in 0..<expected.VtxBuffer.Size:
-          let got = glyphs[first + j]
-          let need = want[j]
-          if got.uv != need.uv or got.pos.x != need.pos.x:
-            same = false
-            break
-          if abs(need.pos.y - lineY) > 0.5:
-            lineY = need.pos.y
-            lineShift = got.pos.y - need.pos.y
-            if abs(lineShift) > spaced:
-              same = false
-              break
-          elif abs((got.pos.y - need.pos.y) - lineShift) > 4:
-            same = false
-            break
-        if same:
-          cutFrames = 0
-          return true
-  false
+    if window != nil and window.Active and not window.Hidden and
+        (window.Flags and ImGui_WindowFlags_Tooltip.cint) != 0:
+      let fontSize = igGetFontSize()
+      let draw = window.DrawList
+      let commands = cast[ptr UncheckedArray[ImDrawCmd]](draw.CmdBuffer.Data)
+      let indices = cast[ptr UncheckedArray[uint32]](draw.IdxBuffer.Data)
+      let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+      let clip = window.InnerClipRect
+      let content = ImVec4_c(x: clip.Min.x, y: clip.Min.y, z: clip.Max.x, w: clip.Max.y)
+      for wrap in [TipWidth * fontSize, 0'f32]:
+        let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+        defer: ImDrawList_destroy(expected)
+        expected.ImDrawList_ResetForNewFrame()
+        expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
+        expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, window.DC.CursorStartPos,
+          high(ImU32), text.cstring, nil, wrap, nil)
+        let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+        for c in 0..<draw.CmdBuffer.Size:
+          let cmd = commands[c]
+          if cmd.ClipRect == content and cmd.ElemCount > 0:
+            let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
+            let drawn = draw.VtxBuffer.Size.int - first
+            let needed = expected.VtxBuffer.Size.int
+            if drawn < needed:
+              (drawnShort, expectedFull) = (drawn, needed)
+            else:
+              enoughGlyphs = true
+              if drawn == needed and sameTooltipGlyphs(glyphs, want, first, needed, spacing):
+                cutFrames = 0
+                return true
+  # Allow the previous item's tooltip to linger while the pointer moves between rows.
+  if expectedFull > 0 and not enoughGlyphs:
+    inc cutFrames
+  else:
+    cutFrames = 0
+  doAssert cutFrames < 20, name & " tooltip cut: " & $drawnShort &
+    " glyph vertices drawn of " & $expectedFull & " expected"
+  result = false
 
 proc wheelDrawList(): ptr ImDrawList =
   let lists = igGetDrawData().CmdLists
@@ -403,24 +410,29 @@ proc main*() =
     proc fkOptionTip(id: string) =
       const part = """{"parts":["fkOptions"]}"""
       let mark = "new plot 1." & id
+      let rowId = "fk.1." & id
+      let name = "F-K " & rowId
       var expected = ""
+      var cutFrames = 0
       proc start(f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
         let reply = f.report(part)
         doAssert reply.hasKey("fkOptions"), "the named F-K read was refused"
         for row in reply["fkOptions"]["options"]:
-          if row["id"].getStr == "fk.1." & id:
+          if row["id"].getStr == rowId:
             expected = row["explain"].getStr
         doAssert expected.len > 0, "no explanation for " & mark
         f.moveMouse(rect.centre)
       step("F-K " & id & " tooltip matches the named read", start, proc (f: FrameInfo): bool =
-        drawsTooltip(expected))
+        drawsTooltip(expected, name, cutFrames))
 
     proc vibOptionTip(id, mark: string; line = -1) =
       # the drawn tooltip of the control on `mark` equals the named read's `explain` of `id`
       let full = "new plot 1." & mark
+      let name = "Vibrator " & id
       var expected = ""
+      var cutFrames = 0
       proc start(f: FrameInfo) =
         let rect = f.markOf(full)
         doAssert rect.size.x > 0, full & " is not shown"
@@ -432,7 +444,7 @@ proc main*() =
           expected = lines[line]
         f.moveMouse(rect.centre)
       step("Vibrator " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(expected))
+        proc (f: FrameInfo): bool = drawsTooltip(expected, name, cutFrames))
 
     # --- each analysis window, one at a time, every pane
     proc window(view: AnalysisView) =

@@ -107,8 +107,7 @@ func vibWords*(option: VibOption): OptionDoc {.inline.} =
   VibWords[option]
 
 func broken*(text: string; cols = 70): string =
-  ## `text` with a line break at a space near every `cols` characters, for a tooltip (which
-  ## does not wrap).
+  ## Inserts line breaks in `text` at word boundaries near `cols` bytes per line.
   var width = 0
   for word in text.splitWhitespace:
     if width > 0 and width + 1 + word.len > cols:
