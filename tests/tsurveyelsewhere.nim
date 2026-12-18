@@ -16,12 +16,14 @@
 ## the line named "join geometry".
 ## A store that failed to open still has an ID. With no check that the store is writable,
 ## Import again was admitted for that store and only failed on its job.
+## Searching for the raw Windows path missed the escaped NIF string and added no legacy copy.
 import std/[assertions, importutils, json, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[agentlevels, crsdef, jobs, join, project, projectnif, state]
 import viewSEG/core/app/[surveyrequest, surveystate]
 from viewSEG/core/survey import SurveyContent
 from viewSEG/core/appstate import AppState
+from viewSEG/core/nif import nifString
 from viewSEG/core/records/storeprotocol import RequestId
 from viewSEG/core/records/travelnames import localDir, projectKey, canonicalFolder, WorkingName
 from viewSEG/core/flows/files import surveyBusy
@@ -65,8 +67,8 @@ proc main*() =
       SurveyEntry(kind: jkSps, original: ProjectPath(absolute: s)),
       SurveyEntry(kind: jkSps, original: placeOf(dir, x)),
       SurveyEntry(kind: jkSps, original: ProjectPath(path: "survey/made/field.ops"))]
-    let legacy = projectDocument(doc).replace("(absolute \"" & s & "\")",
-      "(absolute \"" & s & "\") (copy \"survey/files/field.s\")")
+    let absolute = "(absolute " & nifString(s) & ")"
+    let legacy = projectDocument(doc).replace(absolute, absolute & " (copy \"survey/files/field.s\")")
     doAssert "(copy " in legacy
     writeFile(documentOf(dir), legacy)
     let config = fx.dir / "config"
