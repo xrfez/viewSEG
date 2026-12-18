@@ -17,14 +17,18 @@ proc cutId*(job: string) =
   text.delete(at .. ending)
   writeFile(documentOf(job), text)
 
-proc makeIdless*(job, config: string) =
-  ## Makes a project in `job`, with the settings in `config`, and takes its id away.
+proc makeProject*(job, config: string) =
+  ## Makes a project in `job`, with the settings in `config`.
   createDir(config)
   var st = initAppState()
   st.rememberFilesIn(config)
   st.apply Command(kind: ckNewProject, projectPath: job)
   doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
   st.shutdown()
+
+proc makeIdless*(job, config: string) =
+  ## Makes a project in `job`, with the settings in `config`, and takes its id away.
+  makeProject(job, config)
   cutId(job)
 
 proc lockWrites*(recordsFile: string): Database =

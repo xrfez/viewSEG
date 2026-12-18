@@ -46,7 +46,8 @@
 ## Apply note or separate row wording, the pick marks read as edits that Apply copies.
 import std/[assertions, math, monotimes, options, os, strutils, times]
 import imguin/cimgui
-from viewSEG/core/projectnif import projectDocument
+from viewSEG/core/project import ProjectFileName, documentOf
+from viewSEG/core/projectnif import projectDocument, readProject
 import parseSEG
 import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
 from viewSEG/core/edits import EditLists, teKilled
@@ -55,6 +56,7 @@ import viewSEG/core/app/listsync
 from viewSEG/core/records/pickstore import PickMark, psUser, writePicks
 from viewSEG/core/records/schema import RecordsAppId, Migrations
 import viewSEG/core/records/storethread
+from viewSEG/core/records/travelnames import WorkingName, canonicalFolder, localDir, projectKey
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
@@ -118,6 +120,10 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
+proc idOf(dir: string): string =
+  var problems: seq[string] = @[]
+  readProject(readFile(documentOf(dir)), ProjectFileName, problems).id
+
 proc earlierTooltips(fx: Fixtures) =
   const Traces = 4
   const Seen = 1_700_000_000'i64 * 1_000_000_000
@@ -130,9 +136,13 @@ proc earlierTooltips(fx: Fixtures) =
   let stamp = quickIdentity(path, modified)
   let config = fx.dir / "config"
   let project = fx.dir / "project"
-  makeIdless(project, fx.dir / "maker")
-  createDir(recordsFileIn(config).parentDir)
-  var db = open(recordsFileIn(config), RecordsAppId, Migrations)
+  # A project with an id keeps its records in a database of its own: the one it is opened with
+  # holds the earlier outputs (a project with no id is given a new, empty one at open).
+  makeProject(project, fx.dir / "maker")
+  let projectDb = localDir(config, projectKey(idOf(project), canonicalFolder(project))) /
+    WorkingName
+  createDir(projectDb.parentDir)
+  var db = open(projectDb, RecordsAppId, Migrations)
   var edits = EditLists()
   edits.lists[teKilled] = @[1, 2]
   for count in 0..2:
