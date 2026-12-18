@@ -1373,12 +1373,6 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## Its survey and project parts include missing grid names and URLs.
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
-  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K and
-  ## Vibrator analysis and Vibrator QC give their controls only when `reopenOptions`, `seismicOptions`,
-  ## `mapOptions`, `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
-  ## `correlationOptions`, `fkOptions`, `vibratorOptions` or `vibratorQcOptions` is named,
-  ## respectively.
-
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
   ## Vibrator analysis and Vibrator QC give their controls only when the corresponding part
   ## is named: `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions`,
