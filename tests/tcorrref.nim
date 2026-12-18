@@ -35,14 +35,17 @@
 ## recorded reference, "the deletion log still claims the recorded reference". With
 ## the none sentence still "No reference is chosen.", "none does not say to
 ## choose one". With `carryOver` asking a frozen correlation again, "a frozen
-## correlation was asked again". With the literal "the pilot is gone" in
-## `core/reads/files.nim` and that folder not walked, the scan stays quiet;
+## correlation was asked again". With the unfrozen ask removed from
+## `carryOver`, "reopen did not ask the unfrozen correlation again". With
+## the literal "the pilot is gone" in `core/reads/files.nim` and that folder
+## not walked, the scan stays quiet;
 ## walking `core/reads/` names the file. The same with the literal in
 ## `core/flows/base.nim`: only walking `core/flows/` names it.
 
-import std/[json, math, os, sequtils, strutils]
+import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, references, state]
+import viewSEG/core/jobs {.all.}
 import viewSEG/remote/schema
 import utils/[chosenref, fixtures, waiting]
 
@@ -472,6 +475,7 @@ proc main*() =
     # Reopen with options shifts the trace ids. A frozen correlation keeps
     # the picture it had; one that is not frozen is asked again.
     withFixtures fx:
+      privateAccess(AppState)
       var st = initAppState()
       let path = fx.delayed()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -479,6 +483,8 @@ proc main*() =
       let base = st.sessions[0].base
       discard st.chooseStored(fx.dir / "refs", base, "the pilot")
       let free = st.openCorr(@[base + 2])
+      # Detach the window from its seismic panel so a follow cannot ask for it.
+      st.plots[free].panel = NoPanel
       let held = st.openCorr(@[base + 1])
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[held].id,
         plotParams: st.plots[held].params, plotFrozen: true)
@@ -490,8 +496,17 @@ proc main*() =
       let freeAsks = st.plots[free].asks
       st.apply Command(kind: ckReopen, reopenPath: path,
         openChoice: OpenChoice(verifyAll: true))
-      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].base != base and
-        not st.plots[held].waiting and not st.plots[free].waiting), "not reopened"
+      # Let the old session's exclusive close finish before carryOver asks.
+      afterSubmit = proc (jobs: Jobs; id: JobId) {.nimcall, gcsafe, raises: [].} =
+        if jobs.info(id).get.spec.exclusive.len > 0:
+          doAssert waitUntil(jobs.info(id).get.state == jsDone), "the old session did not close"
+      try:
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].base != base and
+          not st.plots[held].waiting and not st.plots[free].waiting), "not reopened"
+      finally:
+        afterSubmit = nil
+      doAssert st.plots[free].asks > freeAsks, "reopen did not ask the unfrozen correlation again"
+      doAssert st.plots[free].traces == @[st.sessions[0].base + 2]
       doAssert st.plots[held].frozen
       doAssert st.plots[held].asks == heldAsks, "a frozen correlation was asked again"
       doAssert st.plots[held].result.gen == heldGen, "a frozen correlation was answered again"
@@ -499,7 +514,6 @@ proc main*() =
         "a frozen correlation changed its curve"
       doAssert st.plots[held].traces[0] == st.sessions[0].base + 1,
         "the frozen window kept the old ids: " & $st.plots[held].traces
-      doAssert st.plots[free].asks > freeAsks, "an unfrozen correlation was not asked again"
       discard st.shutdown()
 
   block length_and_interval_name_the_reference_they_mean:
