@@ -175,6 +175,10 @@ const
     # Storing QC settings uses shared refusals and marks the project document changed.
     ("core/flows/mapqc", "core/flows/base"),
     ("core/flows/mapqc", "core/flows/survey"),
+    # Applying station moves pauses and resumes readers through the shared writers, and reads
+    # a file's positions again when its keys moved.
+    ("core/flows/geometry", "core/flows/base"),
+    ("core/flows/geometry", "core/flows/survey"),
   ]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.

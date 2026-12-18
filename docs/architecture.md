@@ -285,6 +285,13 @@ It handles commands to store the vibrator QC profile and weights and to set or c
 project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
 `core/state` passes on `TemplateView`, `templateView` and `filterHits`.
+`core/flows/geometry.nim` holds the station moves of the open files: every open file and
+gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
+with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the
+file paused for it and resumed, and the read of a trace's own header position
+(`askOwnPosition`). It uses `base` for the move queue and the held bases, and `survey` to read
+a file's positions again. The change of the project's document (`followMoves` with
+`docChanged`) stays in `core/state`. `core/state` passes on none of its names.
 The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
 processSEG's exclusion rules into the viewer's words.
 

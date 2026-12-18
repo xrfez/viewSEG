@@ -355,6 +355,8 @@ import flows/files as flowFiles
 export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.surveyInEffect,
     flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
+# The station moves, by an alias: `geometry` is the name of no other module. No name of it is passed on.
+import flows/geometry as flowGeometry
 from flows/mapqc import endBreaksWork, followBreakFilters, followFirstBreaks, keepBreaks,
   storeQcLimits, storeVibProfile, storeVibWeights, takeFirstBreaks, withoutSignatureFilters
 export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits
@@ -536,7 +538,6 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.savedRev = if loaded.rewrite: state.keptRev - 1 else: state.keptRev
   state.changedAt = getMonoTime()
   discard state.diskIo
-proc queueOpenMoves(state: var AppState)
 
 proc dropHeld(state: var AppState; follow = true; roles = false) =
   ## Drops every session overlay. With `follow`, open files take the document
@@ -3936,45 +3937,6 @@ proc endOpening(state: var AppState; i: int; how: JobState; error = "") =
     if how == jsFailed: state.failed(p)
     state.chooseShown()
 
-proc pauseMoveReaders(state: var AppState; path: string) =
-  ## Has the readers of the panels that show `path` let go of it, for the
-  ## station-move job that needs it to itself; their tiles stay drawn meanwhile.
-  for k in 0 ..< state.panels.len:
-    let i = state.shownFile(k)
-    if i >= 0 and state.sessions[i].path == path:
-      if state.panels[k].id notin state.movesPaused:
-        state.movesPaused.add state.panels[k].id
-      if not state.readers[k].isNil:
-        state.readers[k].show(ReaderSource(gen: state.panels[k].sourceGen))
-
-proc resumeMoveReaders(state: var AppState) =
-  ## The panels the station-move job paused show their file again: the same
-  ## gather at the same scales, the tiles from before drawn until the first
-  ## new one (made from the moved keys) comes.
-  for id in state.movesPaused:
-    let k = state.findPanel(id)
-    let i = if k >= 0: state.shownFile(k) else: -1
-    if i >= 0:
-      template p: untyped = state.panels[k]
-      let s = state.sessions[i]
-      let g = p.layers[0].source.gather
-      if p.laidOut and p.layout.traces > 0 and not state.readers[k].isNil and
-          g in 0 ..< s.gathers.len and state.jobs.hold(s.path):
-        if p.view.traces.width > 0:
-          p.carry = p.view
-          p.carryLayout = p.layout
-        inc p.requestGen
-        p.sourceGen = p.requestGen
-        p.samplesGen = p.requestGen # the first new tile replaces those from before
-        p.pending = ReadRequest()
-        inc p.revision
-        state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
-          path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
-      else:
-        state.newSource(k)
-  state.movesPaused.setLen 0
-
 proc dropUnderlays(state: var AppState)
 proc loadProjectUnderlays(state: var AppState)
 
@@ -3986,15 +3948,6 @@ proc dropOldJoins(state: var AppState) =
   for s in state.sessions:
     if s.id notin joined and state.joinedRelations(s.id) < 0: state.checkRecords(s)
   if state.project.geometry.isNil: state.drainProjectMoves()
-
-proc takeMoves(state: var AppState; m: Msg) =
-  ## A station-move job did it (its end, `finishMoves`, refreshes the map).
-  if m.job != state.movesJob or m.movedSession != state.movesSession: return
-  state.movesDone = true
-  state.movesChanged = m.movedCount
-  state.movesRevision = m.movedRevision
-  if state.findSession(m.movedSession) >= 0:
-    state.putMoveBases(m.movedSession, m.movedBases)
 
 proc takeLeap(state: var AppState; m: Msg) =
   ## A leap-second re-read did it (its end, `finishLeap`, publishes the revision).
@@ -4938,27 +4891,6 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
         "at: " & job.error & ".")
   else: result = false
 
-proc queueOpenMoves(state: var AppState) =
-  ## Has every open file and gather take the station moves: a file the survey can
-  ## still match is joined again (one still reading is left: its join reads the
-  ## list when it applies), a gather and any other file get a job of their own.
-  let moves = state.stationMoves
-  let matchable = state.surveyMatchable
-  for s in state.sessions:
-    if s.isSignature or s.noSeismic: continue
-    # (a move job under way has not posted its bases yet: it is not "nothing to take back")
-    let underWay = (state.movesJob != NoJob and state.movesSession == s.id) or
-      (state.survey.joining.job != NoJob and state.survey.joining.session == s.id and
-        state.survey.joining.step == jpJoining)
-    if moves.len == 0 and state.moveBasesOf(s.id).len == 0 and not underWay: continue
-    if matchable and not s.gathered: # (a gather is not matched to the survey)
-      if state.survey.joining.job != NoJob and state.survey.joining.session == s.id and
-          state.survey.joining.step == jpReading: continue
-      state.moveQueue.keepItIf(it != s.id)
-      if s.id notin state.project.queue: state.project.queue.add s.id
-    else:
-      state.enqueueMoves(s.id)
-
 proc followMoves(state: var AppState; docChanged: bool) =
   if docChanged and state.project.dir.len > 0:
     state.projectChanged()
@@ -5039,32 +4971,6 @@ proc noteScales(state: var AppState) =
     $noVolts & " lack a descale in the file, " & $noSensor & " lack a sensor for their " &
     "component" & (if other > 0: ", " & $other & " are left as recorded" else: "") &
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
-
-proc followMoves(state: var AppState) =
-  ## The next queued file or gather takes the station moves, once no import and no
-  ## other move job runs. A file a survey can still match goes to that queue.
-  if state.movesJob != NoJob or state.importing or state.leapJob != NoJob: return
-  while state.moveQueue.len > 0:
-    let id = state.moveQueue[0]
-    state.moveQueue.delete(0)
-    let i = state.findSession(id)
-    if i < 0: continue
-    let s = state.sessions[i]
-    if s.isSignature or s.noSeismic: continue
-    if state.surveyMatchable and not s.gathered:
-      if id notin state.project.queue: state.project.queue.add id
-      continue
-    let moves = state.stationMoves
-    let bases = state.moveBasesOf(id)
-    if moves.len == 0 and bases.len == 0: continue
-    state.pauseMoveReaders(s.path)
-    state.movesSession = id
-    state.movesDone = false
-    state.movesChanged = 0
-    state.movesJob = state.jobs.submit(JobSpec(title: "Apply station moves for " & s.name,
-      lane: jlInteractive, exclusive: @[s.path]), movesApplyWork(s.filePtr, s.path, s.id, moves,
-      bases, state.jobs.holdRelease, state.inbox.poster, s.gatherOffsetScale))
-    return
 
 proc projectFolder(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
@@ -5869,28 +5775,6 @@ proc reloadLeaps(state: var AppState) =
       "There is no settings folder, so there is no leap-second file to read.")
     return
   state.diskIo.read(path, rpLeapFile, 1 shl 20)
-
-proc finishMoves(state: var AppState; job: JobInfo) =
-  ## The station-move job ended: the panels it paused read their file again,
-  ## and a file whose keys changed has its positions read again.
-  state.resumeMoveReaders()
-  let session = state.movesSession
-  let changed = state.movesChanged
-  let revision = state.movesRevision
-  let done = state.movesDone
-  state.movesJob = NoJob
-  state.movesDone = false
-  state.movesChanged = 0
-  if job.state == jsDone and done:
-    let i = state.findSession(session)
-    if i >= 0 and changed > 0:
-      let s = state.sessions[i]
-      s.setKeysRevision(revision)
-      state.readPositions(s)
-      state.log.add(sevInfo, s.name, "Station moves applied to " & plural(changed, "trace") &
-        " of " & s.name & ".")
-  elif job.state == jsFailed:
-    state.log.add(sevError, "station moves", "Station moves were not applied: " & job.error & ".")
 
 proc finishLeap(state: var AppState; job: JobInfo) =
   ## The leap-second re-read ended: the panels it paused show their file again,
@@ -7254,25 +7138,6 @@ proc keysHeld*(state: AppState; trace: int): tuple[keys: Option[TraceKeys]; busy
     return
   result.keys = state.keysInMemory(trace)
   discard state.jobs.release(path)
-
-proc askOwnPosition(state: var AppState; cmd: Command) =
-  ## `ckOwnPosition`: has a job read the position trace `ownTrace`'s own header gives, unless
-  ## it is known (an answer of none too) or being read; a file in memory or a derived view has
-  ## no header of its own to read.
-  let i = state.findTrace(cmd.ownTrace)
-  if i < 0: return
-  let s = state.sessions[i]
-  if s.derived or s.isSignature or s.noSeismic or s.file.inMemory: return
-  let local = cmd.ownTrace - s.base
-  for o in state.ownPositions:
-    if o.session == s.id and o.index == local: return
-  for o in state.ownAsking:
-    if o.session == s.id and o.index == local: return
-  state.ownAsking.add (session: s.id, index: local)
-  inc state.ownReadCount
-  discard state.jobs.submit(JobSpec(title: "Read the header position of a trace of " & s.name,
-    lane: jlInteractive, reads: @[s.path]),
-    ownPositionWork(s.filePtr, s.path, s.id, local, state.inbox.poster))
 
 func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
   ## The moves that position receiver station `key`: those of the first station the join
