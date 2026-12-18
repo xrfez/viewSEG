@@ -428,7 +428,7 @@ Vibrator analysis lives in these modules.
 | Vibrator analysis module | Responsibility |
 |---|---|
 | `core/vibanalysis.nim` | Public import path and vibrator signature analysis. |
-| `core/vibanalysis/sweepfacts.nim` | Sweep envelope and phase measurements and sweep-shape tolerances. |
+| `core/vibanalysis/sweepfacts.nim` | Wording of measured sweep shapes and their difference (`sweepDifference`); the measurement and tolerances are processSEG's. |
 | `core/vibanalysis/planmatch.nim` | Plan comparison by sample count, rate, alignment and signal difference. |
 
 ## The SPS preview

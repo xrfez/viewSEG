@@ -129,14 +129,19 @@ func weightedUnit(u: AmplitudeUnit): string =
   ## traces as recorded (counts) unless calibrated.
   if u == auForce: "N" elif u == auRecorded: "kg × as recorded" else: "kg × " & $u
 
-proc measureSweep(x: openArray[float32]; track: SweepTrack; dtMs: float64;
+proc measureSweep*(x: openArray[float32]; track: SweepTrack; dtMs: float64;
     hp: var HilbertPlan[float32]; ws: var Workspace): SweepShape =
+  ## The shape of the sweep `track` read from `x`. `hp` and `ws` are reused between calls and
+  ## are built only when the track has a readable sweep (a start and an end): a silent
+  ## reference leaves them untouched.
   # Reuse the plan for a second reference of the same length. A different length needs
   # its own FFT padding so the measured frequencies keep the same bits.
   let samples = max(1, x.len)
+  if track.extent.startMs.isNaN or track.extent.endMs.isNaN:
+    # No readable sweep: measureShape returns before using a plan, so build none.
+    return SweepShape()
   try:
     if samples != hp.samples:
-      reset(hp)
       hp = initHilbertPlan(float32, samples)
     ws.reserve(hp.shapeWorkspace)
     result = measureShape(x, track, dtMs, hp, ws)
