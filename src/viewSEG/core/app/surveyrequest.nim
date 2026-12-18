@@ -1,7 +1,7 @@
 ## Inputs to survey reading. A file keeps its own column choices, even when several
 ## files are read together. Placement uses the chosen source system after parsing.
 
-import std/[options, os, strutils]
+import std/[options, os]
 from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
   SpsRelationColumns, SpsRevision, check, rdSource, relationDomainOf, spsAuto, sraLetter,
   sraReceivers, sraRelation, sraSources
@@ -91,7 +91,7 @@ func namesXRecords(spec: SurveyFileSpec): bool =
   if spec.kind == fkSps and relationDomainOf(spec.path) == rdSource:
     case spec.options.readAs
     of sraLetter: result = spsByName(spec.path) == fkSpsRelation
-    of sraRelation: result = spec.path.splitFile.ext.toLowerAscii != ".o"
+    of sraRelation: result = true
     of sraReceivers, sraSources: discard
 
 func relationProblem*(request: SurveyRequest): string =

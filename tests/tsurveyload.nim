@@ -51,6 +51,8 @@
 ##
 ## With the old import summary, the failed read said nothing was shown while
 ## the manually loaded layer stayed visible.
+## The old name lists miss .r01, .o and .o01. Treating all relation letters alike
+## or using only the name puts receiver-domain records under the SPS X label.
 ##
 ## Runs alone: it measures the time the land survey takes to load, and
 ## bounds the frame that takes in an opened file (20 ms).
@@ -60,6 +62,7 @@ import parseSEG
 import viewSEG/core/[agentlevels, coords, coordreport, crsdef, filejobs, surveyjobs]
 import viewSEG/core/state {.all.}
 from viewSEG/core/reads/panels import surveyLengthUnit
+from viewSEG/core/reads/project import contentsListed
 import viewSEG/view/filetable
 import privatefiles
 import utils/[fixtures, owntime, waiting]
@@ -513,7 +516,7 @@ proc main*() =
           else: "H" & align($i, 2, '0') & " Some header", 80) & "\r\n"
       let bytes = bytesOf(head[0 ..< SniffBytes])
       for (name, want) in [("a.sps", fkSpsSource), ("a.RPS", fkSpsReceiver),
-          ("a.xps", fkSpsRelation), ("a.s01", fkSps), ("a.ops", fkSpsRelation)]:
+          ("a.xps", fkSpsRelation), ("a.s01", fkSps), ("a.ops", fkSpsReceiverRelation)]:
         doAssert fileKindOf(bytes, name, whole = false) == want, name
       # Without H00 naming SPS, the name must say SPS.
       let plain = bytesOf(head.replace("H00 SPS format version num.     SPS 2.1;",
@@ -561,6 +564,58 @@ proc main*() =
       # Clicked again, unchanged: loaded already.
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "planted.r")
       doAssert st.log.has("planted.r is loaded already, as it is now.")
+      st.shutdown()
+
+  block surveyNamesAndDomains:
+    withFixtures fx:
+      let sps = fx.plantedSps()
+      let headers = "H00 SPS format version num.     SPS V2.1;\n"
+      let x = readFile(sps.x)
+      let o = x.replace("\nX", "\nO")
+      doAssert o != x
+      let r = readFile(sps.r)
+      let s = readFile(sps.s)
+      doAssert surveyKind(x & o, "mixed.x", true) == fkSps, "mixed relation domains"
+      for (ext, nameKind, domain) in [
+          (".o", "SPS O", rdReceiver), (".o01", "SPS O", rdReceiver),
+          (".OPS", "SPS O", rdReceiver), (".x", "SPS X", rdSource),
+          (".x01", "SPS X", rdSource), (".xps", "SPS X", rdSource),
+          (".r", "SPS R", rdSource), (".r01", "SPS R", rdSource),
+          (".rps", "SPS R", rdSource), (".rel", "SPS", rdSource),
+          (".rcv", "SPS", rdSource), (".rec", "SPS", rdSource),
+          (".s01", "SPS", rdSource)]:
+        let path = fx.dir / ("names" & ext)
+        doAssert relationDomainOf(path) == domain, ext & " X record domain"
+        doAssert $surveyKind(headers & x, path, true) ==
+          (if domain == rdReceiver: "SPS O" else: "SPS X"), ext & " X record kind"
+        doAssert $surveyKind(headers & o, path, true) == "SPS O", ext & " O record kind"
+        doAssert $surveyKind(headers & r, path, true) == "SPS R", ext & " R record kind"
+        doAssert $surveyKind(headers & s, path, true) == "SPS S", ext & " S record kind"
+        doAssert $spsByName(path) == nameKind, ext & " name kind"
+        doAssert $surveyKind(headers, path, true) == nameKind, ext & " header-only kind"
+
+  block receiverRelationsListedAndLoaded:
+    withFixtures fx:
+      let x = readFile(fx.plantedSps().x)
+      let dir = fx.dir / "relations"
+      createDir(dir)
+      let named = dir / "named.o"
+      let letter = dir / "letter.x"
+      writeFile(named, x)
+      writeFile(letter, x.replace("\nX", "\nO"))
+      var st = initAppState()
+      st.apply Command(kind: ckBrowse, paths: @[dir])
+      doAssert st.settle(not st.fileList.scanning)
+      for path in [letter, named]:
+        doAssert st.contentsListed(path) == {scORecords}, path.extractFilename & " listed domain"
+        let e = st.fileList.find(path)
+        doAssert e >= 0 and st.fileList.entries[e].typeText == "SPS O",
+          path.extractFilename & " file-list label"
+        st.load(path)
+        doAssert st.settle(st.survey.findFile(path) >= 0)
+        let layer = st.fileLayer(path)
+        doAssert layer.xRuns == 0 and layer.relationRuns > 0, path.extractFilename & " map domain"
+        doAssert $layer.kind == "SPS O", path.extractFilename & " map layer label"
       st.shutdown()
 
   block loadsWithProgress:

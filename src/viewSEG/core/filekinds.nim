@@ -18,8 +18,8 @@
 ## `looksLikeSps` judges them) or, when the head holds only header records
 ## (SPS headers are often longer than 4 KiB), by an `H00` record that names
 ## SPS, or by three header records and a name ending as SPS files do. Which
-## records it holds comes from its data records, else from that ending
-## (`.s`, `.sps`, `.r`, `.rps`, `.x`, `.x01`, `.xps`, `.ops` ...). A SEG P1 file is
+## records it holds comes from its data records, else from that ending. O records
+## and X records in `.o`, `.o01` or `.ops` files are receiver-domain. A SEG P1 file is
 ## known by its data records: a blank first column, `N` or `S` in column 35
 ## and `E` or `W` in column 45. Fixed 80-byte cards without line ends are
 ## read as such; EBCDIC survey files are not recognised.
@@ -28,28 +28,31 @@ import std/[os, strutils]
 from numbertext import toFloatGuarded
 import parseSEG/common/seismickind
 import parseSEG/model/indexwalk
+from parseSEG/survey/join import RelationDomain, rdReceiver, rdSource, relationDomainOf
 import sigdat, sigtypes, sigvib
 
 type
   FileKind* = enum
     ## What a file holds, as far as its first bytes tell.
-    fkUnknown = "unknown"   ## neither seismic nor survey (or too short to tell yet)
+    fkUnknown = "unknown"           ## neither seismic nor survey (or too short to tell yet)
     fkSegy = "SEG-Y"
     fkSegd = "SEG-D"
     fkSeg2 = "SEG-2"
-    fkSpsSource = "SPS S"   ## SPS source points (S records)
-    fkSpsReceiver = "SPS R" ## SPS receiver points (R records)
-    fkSpsRelation = "SPS X" ## SPS relations (X or O records)
-    fkSps = "SPS"           ## SPS of more than one kind of record, or of no data yet
-    fkP1 = "P1"             ## SEG P1 shotpoint positions
-    fkDat = "vibrator .dat" ## a vibrator controller's .dat signature file (`core/sigdat`)
-    fkVib = "vibrator .vib" ## its .vib signature record (`core/sigvib`)
+    fkSpsSource = "SPS S"           ## SPS source points (S records)
+    fkSpsReceiver = "SPS R"         ## SPS receiver points (R records)
+    fkSpsRelation = "SPS X"         ## SPS source-domain relations
+    fkSps = "SPS"                   ## SPS of more than one kind of record, or of no data yet
+    fkP1 = "P1"                     ## SEG P1 shotpoint positions
+    fkDat = "vibrator .dat"         ## a vibrator controller's .dat signature file (`core/sigdat`)
+    fkVib = "vibrator .vib"         ## its .vib signature record (`core/sigvib`)
+    fkSpsReceiverRelation = "SPS O" ## SPS receiver-domain relations
 
 const
   SignatureFileKinds* = {fkDat, fkVib}
     ## signature files: decoded into SEG-Y in memory when opened (`core/signatures`)
   SeismicKinds* = {fkSegy, fkSegd, fkSeg2, fkDat, fkVib}
-  SpsKinds* = {fkSpsSource, fkSpsReceiver, fkSpsRelation, fkSps}
+  SpsRelationKinds* = {fkSpsRelation, fkSpsReceiverRelation} ## SPS files holding only relations.
+  SpsKinds* = {fkSpsSource, fkSpsReceiver, fkSps} + SpsRelationKinds
   SurveyKinds* = SpsKinds + {fkP1}
 
 func sweepKindOf*(k: FileKind): SignatureKind =
@@ -108,22 +111,24 @@ func digitsOrBlank(field: string): bool =
 
 const
   SourceEndings = [".s", ".sps", ".src", ".sou", ".shot", ".shp"]
-  ReceiverEndings = [".r", ".rps", ".rcv", ".rec"]
-  RelationEndings = [".x", ".x01", ".xps", ".rel", ".ops"]
+  ReceiverEndings = [".r", ".r01", ".rps"]
+  RelationEndings = [".x", ".x01", ".xps", ".o", ".o01", ".ops"]
 
 func spsByName*(name: string): FileKind =
   ## Infer the SPS kind from the filename, returning `fkSps` for an unknown ending.
-  ## Relation files include `.x`, `.x01`, `.xps`, `.rel` and `.ops`.
+  ## Relation names are `.x`, `.x01` and `.xps` for X or `.o`, `.o01` and `.ops` for O.
   let ext = name.splitFile.ext.toLowerAscii
   if ext in SourceEndings: fkSpsSource
   elif ext in ReceiverEndings: fkSpsReceiver
-  elif ext in RelationEndings: fkSpsRelation
+  elif ext in RelationEndings:
+    if relationDomainOf(ext) == rdReceiver: fkSpsReceiverRelation else: fkSpsRelation
   else: fkSps
 
 func surveyKind*(head: string; name: string; whole: bool): FileKind =
   ## The survey kind of a file whose first bytes are `head` (all of it with
   ## `whole`, else its last line may be cut short and is left out) and whose
-  ## name is `name`; `fkUnknown` when it is not a survey file.
+  ## name is `name`; `fkUnknown` when it is not a survey file. Relation-only data
+  ## is classified by domain. The name supplies the domain of X-letter records.
   result = fkUnknown
   var at = 0
   if head.len >= 3 and head[0] == '\xEF' and head[1] == '\xBB' and head[2] == '\xBF': at = 3
@@ -145,8 +150,10 @@ func surveyKind*(head: string; name: string; whole: bool): FileKind =
         lo += 80
     if lo < head.len and whole: lines.add lo ..< head.len
   var points: array[2, int] # S, R
-  var relations, p1, headers, comments, others = 0
+  var relations: array[RelationDomain, int]
+  var p1, headers, comments, others = 0
   var declared = false
+  let xDomain = relationDomainOf(name)
   for s in lines:
     let line = head[s.a .. s.b]
     if line.len == 0 or line[0] notin {'H', 'S', 'R', 'X', 'O', 'C', ' '}:
@@ -162,20 +169,25 @@ func surveyKind*(head: string; name: string; whole: bool): FileKind =
           inc points[ord(line[0] == 'R')]
         else: inc others
       of 'X', 'O':
-        if digitsOrBlank(line.col(39, 48)): inc relations else: inc others
+        if digitsOrBlank(line.col(39, 48)):
+          inc relations[if line[0] == 'O': rdReceiver else: xDomain]
+        else:
+          inc others
       of 'C': inc comments
       else: # a blank first column: SEG P1 data, or a blank line
         if line.col(35, 35)[0] in {'N', 'S'} and line.col(45, 45)[0] in {'E', 'W'} and
             line.col(27, 34).allCharsInSet(Digits + {' '}):
           inc p1
-  let sps = points[0] + points[1] + relations
+  let sps = points[0] + points[1] + relations[rdSource] + relations[rdReceiver]
   if p1 > sps:
     result = fkP1
   elif sps > 0 and sps >= others:
-    let kinds = ord(points[0] > 0) + ord(points[1] > 0) + ord(relations > 0)
+    let kinds = ord(points[0] > 0) + ord(points[1] > 0) +
+      ord(relations[rdSource] > 0) + ord(relations[rdReceiver] > 0)
     result = if kinds > 1: fkSps
              elif points[0] > 0: fkSpsSource
              elif points[1] > 0: fkSpsReceiver
+             elif relations[rdReceiver] > 0: fkSpsReceiverRelation
              else: fkSpsRelation
   elif sps == 0 and p1 == 0 and others == 0 and headers > 0 and
       (declared or (headers >= 3 and spsByName(name) != fkSps)):

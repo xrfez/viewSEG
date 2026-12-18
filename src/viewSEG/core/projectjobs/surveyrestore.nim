@@ -95,7 +95,8 @@ func fileKind(draft: SurveyFileDraft): FileKind =
   case draft.contents
   of "R": result = fkSpsReceiver
   of "S": result = if draft.format == sfP1: fkP1 else: fkSpsSource
-  of "X", "O": result = fkSpsRelation
+  of "X": result = fkSpsRelation
+  of "O": result = fkSpsReceiverRelation
   else: result = fkSps
 
 proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;

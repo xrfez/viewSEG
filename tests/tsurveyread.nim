@@ -8,6 +8,7 @@
 ## Preferring the kept layout replaces an explicit choice of standard columns.
 ## Clearing the producer's point codes loses G1 and G2. Removing its header-only
 ## handling refuses header.r despite its SPS headers.
+## Counting receiver-domain names as X files refuses an .o01 beside an .x.
 
 import std/[assertions, options, os]
 import parseSEG
@@ -55,7 +56,7 @@ proc writeChunked(path: string; rows: int) =
 proc main*() =
   block relationFiles:
     let a = initSurveyFileSpec("a.XPS")
-    let b = initSurveyFileSpec("b.rel")
+    let b = initSurveyFileSpec("b.x01")
     let forcedX = initSurveyFileSpec("forced.txt", choices = initSpsChoices(readAs = sraRelation))
     let forcedR = initSurveyFileSpec("receiver.x", choices = initSpsChoices(readAs = sraReceivers))
     for second in [b, forcedX]:
@@ -64,7 +65,10 @@ proc main*() =
         "Name one relation file: a.XPS and " & second.path & " both hold relations",
         "request accepted two X files"
     let forcedO = initSurveyFileSpec("gathers.O", choices = initSpsChoices(readAs = sraRelation))
-    for other in [initSurveyFileSpec("gathers.ops"), forcedO,
+    let forcedO01 = initSurveyFileSpec("gathers.o01",
+      choices = initSpsChoices(readAs = sraRelation))
+    for other in [forcedO01, initSurveyFileSpec("gathers.ops"), initSurveyFileSpec("gathers.o01"),
+        forcedO,
         initSurveyFileSpec("p1.x", fkP1), initSurveyFileSpec("table.x", fkUnknown),
         forcedR, initSurveyFileSpec("unknown.txt")]:
       doAssert initSurveyRequest(@[a, other]).relationProblem == "",

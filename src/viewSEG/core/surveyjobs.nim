@@ -464,7 +464,7 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
   let info = checkedOpen(path, f)
   var b = builderFor(path, kind, info, lines)
   var first = true
-  let relations = kind == fkSpsRelation # (no points: nothing to place)
+  let relations = kind in SpsRelationKinds # (no points: nothing to place)
   let fp = if relations: place else: resolvedPlace(path, jkSps, place, false)
   var placing = if relations: Placing() else: newPlacing(fp)
   try:
@@ -1178,7 +1178,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         if needCrs.len > 0:
           # A file wants a system: the rest are only checked for the same, so that one system
           # is chosen for all of them; nothing more is read into the join.
-          if sniffed != fkSpsRelation:
+          if sniffed notin SpsRelationKinds:
             let angles = kind == jkP1 and
               spec.forMap(fkP1).readSurvey(
                 readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
@@ -1194,7 +1194,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 sources.add (i, reuse[i], nil, -1)
               else:
                 var fp = placeAt(places, i, name)
-                let relations = sniffed == fkSpsRelation
+                let relations = sniffed in SpsRelationKinds
                 if not relations: fp = resolvedPlace(jf.path, jkSps, fp, false)
                 var placing = if relations: Placing() else: newPlacing(fp)
                 var f: File
@@ -1539,7 +1539,7 @@ proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
           let info = checkedOpen(path, f)
           let domain = relationDomainOf(path)
           var g = addr result
-          let relations = kind == fkSpsRelation
+          let relations = kind in SpsRelationKinds
           let spec = input.forMap(kind)
           try:
             if relations:

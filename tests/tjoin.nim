@@ -196,12 +196,14 @@ proc main*() =
       doAssert applied and parseJson(answer)["isError"].getBool, answer
       doAssert st.log.len == before + 1 and
         st.log[before].text == "Name one relation file: a.x and b.x both hold relations"
-      let o = fx.dir / "gathers.ops"
+      let o = fx.dir / "gathers.o01"
       copyFile(survey.x, o)
       st.apply Command(kind: ckJoin, joinFiles: sps(a, o))
       doAssert st.settle(st.joinReport.serial > 0 and not st.importing)
       doAssert st.survey.findFile(a) >= 0 and st.survey.findFile(o) >= 0,
         "one X file and one O file were not imported together"
+      doAssert st.survey.layers[st.survey.findFile(o)].contents == {scORecords},
+        ".o01 imported beside .x lost its receiver-domain relations"
 
   block projectRelationRequests:
     withFixtures fx:

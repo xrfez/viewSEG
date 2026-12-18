@@ -211,10 +211,14 @@ A header-only receiver file keeps its own provenance. Unless you choose **Overwr
 whole survey**, an import never removes a source. Stations omitted by a later file or
 by Update stay in the survey.
 Choose one X relation file per import. With the usual SPS reading choices, Import
-counts names ending in `.x`, `.x01`, `.xps` or `.rel` as X files even when the preview
-says **unknown**. To select an `.x01` file in **Add files**, choose **All files**.
-An X file replaces the X template as a whole. Its generated O follows it, and the
-import may supply an explicit O file alongside it.
+counts names ending in `.x`, `.x01` or `.xps` as X files even when the preview
+says **unknown**. An X file replaces the X template as a whole. Its generated O
+follows it, and the import may supply a receiver-domain O file alongside it.
+The SPS filter in **Add files** includes receiver names (`.r`, `.r01`, `.rps`),
+X names (`.x`, `.x01`, `.xps`) and O names (`.o`, `.o01`, `.ops`).
+X-letter records in files with O names are receiver-domain. O-letter
+records are receiver-domain under any name. The file list and map show
+receiver-domain relations as **SPS O**.
 
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens.

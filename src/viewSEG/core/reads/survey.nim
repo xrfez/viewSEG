@@ -152,7 +152,7 @@ func placedAs*(l: SurveyLayer; place: FilePlace): bool =
   ## place).
   let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
   let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
-  if l.kind == fkSpsRelation: return true
+  if l.kind in SpsRelationKinds: return true
   result = l.placed.target.id == target
   if result:
     result =

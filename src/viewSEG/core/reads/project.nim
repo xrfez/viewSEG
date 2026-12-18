@@ -78,11 +78,11 @@ proc surveyNotice*(state: AppState): string =
     result = state.project.doc.missingSurveyWords
 
 func contentsListed*(state: AppState; path: string): set[SurveyContent] =
-  ## The kinds of record the file list says survey file `path` holds; none when it is
-  ## not listed or says several kinds.
+  ## The records the file list identifies for survey file `path`. Uses the domain
+  ## determined by the scan for relations. Empty for an unlisted or mixed survey file.
   let e = state.files.find(path)
   if e < 0: return {}
-  contentsOf(state.files.entries[e].kind, relationDomainOf(path))
+  contentsOf(state.files.entries[e].kind)
 
 
 func settingsGridFolder*(state: AppState): string {.inline.} =

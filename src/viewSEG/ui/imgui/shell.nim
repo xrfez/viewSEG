@@ -300,12 +300,14 @@ proc postShellEvent*(ev: sink ShellEvent) =
 
 # ---------------------------------------------------------------- dialogs --
 
+const spsFilterPatterns = "sps;rps;xps;ops;s;r;x;o;r01;x01;o01"
+
 let seismicFilters = [
   SDL_DialogFileFilter(name: "Seismic and survey files",
-    pattern: "sgy;segy;sgd;segd;sg2;dat;vib;sps;rps;xps;ops;s;r;x;p1"),
+    pattern: "sgy;segy;sgd;segd;sg2;dat;vib;" & spsFilterPatterns & ";p1"),
   SDL_DialogFileFilter(name: "Seismic and signature files",
     pattern: "sgy;segy;sgd;segd;sg2;dat;vib"),
-  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)", pattern: "sps;rps;xps;ops;s;r;x;p1"),
+  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)", pattern: spsFilterPatterns & ";p1"),
   SDL_DialogFileFilter(name: "Vibrator signature files (*.dat, *.vib)", pattern: "dat;vib"),
   SDL_DialogFileFilter(name: "SEG-Y (*.sgy, *.segy)", pattern: "sgy;segy"),
   SDL_DialogFileFilter(name: "SEG-D (*.sgd, *.segd)", pattern: "sgd;segd"),
@@ -324,8 +326,8 @@ let nifFilters = [
 
 let joinFilters = [
   SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)",
-    pattern: "sps;rps;xps;ops;s;r;x;p1;p190;txt;tsv"),
-  SDL_DialogFileFilter(name: "SPS (*.sps, *.rps, *.xps)", pattern: "sps;rps;xps;ops;s;r;x"),
+    pattern: spsFilterPatterns & ";p1;p190;txt;tsv"),
+  SDL_DialogFileFilter(name: "SPS files", pattern: spsFilterPatterns),
   SDL_DialogFileFilter(name: "SEG P1 (*.p1)", pattern: "p1;p190"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 

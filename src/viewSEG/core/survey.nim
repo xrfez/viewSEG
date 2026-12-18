@@ -773,13 +773,14 @@ func held*(s: Survey): set[SurveyContent] =
   ## The kinds of record the loaded survey files hold.
   for i in 0 ..< s.layers.len: result = result + s.layers[i].contents
 
-func contentsOf*(kind: FileKind; domain: RelationDomain): set[SurveyContent] =
-  ## The kinds of record a survey file of `kind` holds, as far as the kind says (a relation
-  ## file by the domain of its records); none for a file of several kinds, or no survey file.
+func contentsOf*(kind: FileKind): set[SurveyContent] =
+  ## The record type or relation domain identified by `kind`. Empty for a file
+  ## of several kinds, or for other files.
   case kind
   of fkSpsSource, fkP1: {scSources}
   of fkSpsReceiver: {scReceivers}
-  of fkSpsRelation: (if domain == rdSource: {scXRecords} else: {scORecords})
+  of fkSpsRelation: {scXRecords}
+  of fkSpsReceiverRelation: {scORecords}
   else: {}
 
 func clashes*(old, layer: SurveyLayer): bool =

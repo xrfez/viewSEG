@@ -2576,7 +2576,7 @@ type
 
   FileList = object          # core/filelist: what the Files window lists
     title, folder: string    # the folder listed ("" for files chosen one by one)
-    entries: seq[FileEntry]  # path, name, kind (SEG-Y, SEG-D, SEG-2, SPS S / R / X, P1:
+    entries: seq[FileEntry]  # path, name, kind (SEG-Y, SEG-D, SEG-2, SPS S / R / X / O, P1:
                              # core/filekinds), size, modified,
                              # status (steady, writing, incomplete), isNew
     changes: seq[EntryChange] # the newest changes of `entries`, for the file table
@@ -2787,7 +2787,7 @@ type
   SurveyLayer = object       # core/survey: where one file's sources and receivers are
     id: SurveyLayerId        # never reused
     origin: LayerOrigin      # an open file's traces, or a survey file
-    kind: FileKind           # SPS S / R / X, P1, or the seismic file's standard
+    kind: FileKind           # SPS S / R / X / O, P1, or the seismic file's standard
     path, name: string
     session: SessionId       # traces: the open file, its `base`, its `keysRevision`
     points: array[PointRole, PointSet] # sources, receivers: a SpatialIndex (positions in

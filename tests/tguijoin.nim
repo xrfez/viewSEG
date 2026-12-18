@@ -40,6 +40,7 @@
 ## Without .x01 among the relation endings, Import accepted line.x01 beside a.x
 ## when the contents of line.x01 were unknown. With only headers in the first
 ## 4 KiB, Add also missed the SPS X kind of line.x01.
+## The old survey and SPS filters hide .o, .o01, .x01 and .r01 in Add files.
 ## Without the overwrite checkbox, the project import offers no overwrite.
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
 ## unselected S and X stay. Without resetting on open, the notice remains on reopening.
@@ -89,7 +90,7 @@ from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
-from viewSEG/ui/imgui/shell {.all.} import joinFilters
+from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 import viewSEG/view/theme
 import privatefiles
 import utils/[fixtures, records, waiting]
@@ -706,6 +707,7 @@ proc importKinds() =
   let relations = readFile(samples / "land.x")
   kindAtImport("land.x", relations, "SPS X", fkSpsRelation)
   kindAtImport("line.x01", headers & relations, "SPS X", fkSpsRelation)
+  kindAtImport("land.o01", relations, "SPS O", fkSpsReceiverRelation)
 
 proc previewDrawn() =
   ## The selected file's preview under the file rows: bands for a point line, a header
@@ -948,6 +950,10 @@ proc main*() =
     doAssert "txt" in extensions and "tsv" in extensions,
       "Add files hid .txt or .tsv survey files"
     doAssert "csv" notin extensions, "Add files offered CSV as a survey format"
+    for filter in [joinFilters[0], joinFilters[1], seismicFilters[0], seismicFilters[2]]:
+      let names = ($filter.pattern).split(';')
+      for name in ["o", "o01", "ops", "x", "x01", "xps", "r", "r01", "rps"]:
+        doAssert name in names, "Add files hid ." & name
 
   overwriteWhereItActs()
   importKinds()

@@ -570,6 +570,9 @@ proc main*() =
       cell(st.recordsFile, "SELECT count(*) FROM survey_file WHERE name='second.ops'") == 1
     doAssert cell(st.recordsFile, "SELECT template_sources FROM job_receiver " &
       "WHERE line=1001 AND point=101") == 1, "discarded O counted its shot"
+    let layer = st.survey.findFile(second)
+    doAssert layer >= 0 and $st.survey.layers[layer].kind == "SPS O",
+      "the held O file lost its receiver-domain label"
     discard st.shutdown()
 
   block receiverPlanUnitesAllIndices:
