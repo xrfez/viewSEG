@@ -78,12 +78,9 @@ const
     ## the user added, and may not choose the system of one the user added. A file opened
     ## again with other options (`ckReopen`) is read as before, read-only, for
     ## the session; a folder for a demultiplexed copy, which would be written
-    ## there, is refused. A reference (listed, stored, generated, a reference from a record stored or
-    ## previewed, selected, renamed, deleted, copied into the project) is the project's
-    ## `references` folder when one is open, otherwise the program's own archive, never a
-    ## seismic file. Storing, generating, storing a reference from a record, renaming, deleting or copying
-    ## one is what an open project keeps and follows the level; with no project it is asked
-    ## at write. Selecting one is for the session when an agent asks, as a setting is
+    ## there, is refused. Reference commands use the open project's
+    ## `references` folder. Storing, generating, storing a reference from a record, renaming and
+    ## deleting are keep commands. An agent's selection lasts for the session.
 
 static:
   for k in CommandKind:

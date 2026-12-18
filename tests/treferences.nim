@@ -1,11 +1,10 @@
 ## The reference archive (`core/references`): a folder of one-trace SEG-Y
-## files and an index, for the program's own archive and for a project's.
+## files and an index.
 ##
 ## Store, list, rename, delete, a name already used, a damaged index, an index that
 ## cannot be read (every change refused, the folder left as it was; a window's store asks
 ## and may overwrite it, `irAsk` and `irOverwrite`), a
-## missing SEG-Y file, an atomic write, a copy from one archive into
-## another, and a sweep generated against processSEG called by hand.
+## missing SEG-Y file, an atomic write, and a sweep generated against processSEG called by hand.
 ##
 ## The words for a trace's length: N samples at dt are N·dt ("12 000 samples at 1 ms =
 ## 12 000 ms (12 s)", their times 0 to 11 999), the archive's Length column says the same,
@@ -25,9 +24,7 @@
 ## With `runeLen` in place of the byte length, 61 Cyrillic letters (122 bytes,
 ## 61 characters) were accepted and "name_limit_counts_bytes" failed. With
 ## `noteOrphans` still run on a newer index, "newer_index_does_not_report_orphans"
-## said "1 reference file is not in the index". With `copyInto` calling `findId`
-## before the version check, "copy_from_a_newer_index_says_why" said
-## "there is no reference \"r1\" in the main archive".
+## said "1 reference file is not in the index".
 ## With the origin check removed from `storedSpan`, choosing a generated sweep with a
 ## Vibrator plot open raised FieldDefect on `origin.fileName`.
 
@@ -249,49 +246,6 @@ proc main*() =
     doAssert loadIndex(folder).entries[0].name == "two"
     removeTemp(dir)
 
-  block copy_between_archives:
-    let dir = tempDir()
-    let main = referencesFolder(dir / "main")
-    let proj = referencesFolder(dir / "project")
-    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", record: 1, trace: 1,
-      fromMs: 0, toMs: 2)
-    let id = storeSamples(main, "shared", 4000, @[1'f32, 2, 3], origin)
-    let copied = copyInto(main, proj, id)
-    doAssert copied.len > 0
-    let there = loadIndex(proj)
-    doAssert there.entries.len == 1 and there.entries[0].name == "shared"
-    doAssert there.entries[0].id == copied
-    doAssert readReferenceFile(proj / there.entries[0].file).samples == @[1'f32, 2, 3]
-    doAssertRaises ValueError: discard copyInto(main, proj, id)
-    removeTemp(dir)
-
-  # Copy from a newer source says that index's version problem, not that the
-  # id is missing. Seen failing when copyInto calls findId first ("there is no
-  # reference \"r1\" in the main archive").
-  block copy_from_a_newer_index_says_why:
-    let dir = tempDir()
-    let main = referencesFolder(dir / "main")
-    let proj = referencesFolder(dir / "project")
-    createDir(main)
-    createDir(proj)
-    writeFile(indexPath(main), ("""(.nif27)
-(.vendor "viewSEG")
-(references
-  (version REFVER)
-  (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
-    (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
-""").replace("REFVER", $(ReferenceVersion + 1)))
-    var why = ""
-    try:
-      discard copyInto(main, proj, "r1")
-    except ValueError as e:
-      why = e.msg
-    doAssert "written by a newer viewSEG" in why, "copy from a newer index: " & why
-    doAssert "there is no reference" notin why, why
-    doAssert not fileExists(indexPath(proj)), "a refused copy wrote the destination"
-    doAssert readFile(indexPath(main)).contains("must not load"), "the source index was changed"
-    removeTemp(dir)
-
   block generate_matches_processSEG:
     let g = GeneratedReference(name: "", law: rlLinear, f1Hz: 8, f2Hz: 80, durationMs: 8000,
       dtMs: 2, taperStartMs: 200, taperEndMs: 300, amplitude: 1)
@@ -397,13 +351,9 @@ proc main*() =
     # did), "the save was not refused".
     let dir = tempDir()
     let folder = referencesFolder(dir / "unreadable")
-    let other = referencesFolder(dir / "other")
     let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
       toMs: 2)
-    let pilot = PilotRule(name: "each record", trace: 1, startMs: 0, spanMs: 200)
     let id = storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
-    let away = storeSamples(other, "from away", 2000, @[3'f32, 4], origin)
-    let rule = storePilotRule(other, pilot)
     let before = folderBytes(folder)
     doAssert before.len == 2, $before
     setFsHook(unreadableIndex)
@@ -421,8 +371,6 @@ proc main*() =
       trace: 2, startMs: 0, spanMs: 200))
     refused("rename"): renameIn(folder, id, "renamed")
     refused("delete"): discard deleteIn(folder, id)
-    refused("copy"): discard copyInto(other, folder, away)
-    refused("rule copy"): discard copyInto(other, folder, rule)
     refused("save"): writeIndex(folder, ReferenceIndex(version: ReferenceVersion))
     let seen = loadIndex(folder)
     doAssert seen.entries.len == 0 and seen.problems.len == 1 and not seen.damaged

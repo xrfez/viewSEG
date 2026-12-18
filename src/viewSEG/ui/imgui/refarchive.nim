@@ -25,10 +25,8 @@ type
     confirmId: string
     confirmAsk: bool
     selected: string     ## the selected row's id: "" for none, `NoneRow` for the None row
-    selMain: bool        ## the selection is in the project's main archive table
     scrollToSelected: bool
     renameFocus: bool
-    mainOpen: bool       ## the Main archive header was open last frame
     confirmWasOpen: bool ## the delete confirmation was showing last frame
 
 func shown*(ui: ArchiveUi): bool {.inline.} =
@@ -119,13 +117,12 @@ func archiveWindowWidth(c: ArchiveColumns): float32 =
   c.name + c.length + c.interval + c.frequency + c.date + c.use + c.source +
     2 * igGetStyle().WindowPadding.x + igGetStyle().ScrollbarSize + 16
 
-proc markCell(marks: var Marks; prefix: string; row: int; column: string; index: int) =
-  ## The last item's rectangle as "<prefix>.<column>.<row>" and its column's cell as
-  ## "<prefix>.<column> column.<row>" (tests: the text is inside its column).
-  marks.mark(prefix & "." & column & "." & $row)
+proc markCell(marks: var Marks; row: int; column: string; index: int) =
+  # Mark the text and its cell so their rectangles can be compared.
+  marks.mark("references." & column & "." & $row)
   let cell = igTableGetCellBgRect(igGetCurrentTable(), cint(index))
-  marks.markRect(prefix & "." & column & " column." & $row, ImVec2_c(x: cell.Min.x, y: cell.Min.y),
-    ImVec2_c(x: cell.Max.x, y: cell.Max.y))
+  marks.markRect("references." & column & " column." & $row,
+    ImVec2_c(x: cell.Min.x, y: cell.Min.y), ImVec2_c(x: cell.Max.x, y: cell.Max.y))
 
 proc rightText(text: string) =
   ## `text` against the right edge of the cell.
@@ -136,7 +133,7 @@ proc rightText(text: string) =
 type
   ArchiveAct = enum
     aaUse = "Use", aaView = "View", aaRename = "Rename", aaDelete = "Delete",
-    aaCompareA = "Compare as A", aaCompareB = "Compare as B", aaCopy = "Copy to project"
+    aaCompareA = "Compare as A", aaCompareB = "Compare as B"
 
   ActState = array[ArchiveAct, tuple[enabled: bool; why: string]]
     ## Which actions the selected row allows, and why one does not (its tooltip).
@@ -144,33 +141,29 @@ type
 const NoneRow = "\x01none" ## the selected row's id when it is the None row
 
 const ActMark: array[ArchiveAct, string] = ["use", "view", "rename", "delete", "compareA",
-  "compareB", "copy"]
+  "compareB"]
 
-proc actionsOf(st: AppState; id: string; inMain: bool): ActState =
-  ## What the row `id` (of the main archive's table when `inMain`) allows.
+proc actionsOf(st: AppState; id: string): ActState =
+  # What the selected row allows.
   const none = "Select a reference in the list first"
   for a in ArchiveAct: result[a] = (false, none)
-  let index = if inMain: st.mainReferences else: st.references
+  let index = st.references
   if id == NoneRow:
     const notOne = "None is not a reference"
     for a in ArchiveAct: result[a] = (false, notOne)
     result[aaUse] = (st.chosenReference.len > 0, "No reference is in use already")
   elif id.len > 0 and index.findId(id) >= 0:
     let e = index.entries[index.findId(id)]
-    let used = e.id == st.chosenReference and not inMain
+    let used = e.id == st.chosenReference
     let unusable = e.missing or e.blocked
-    result[aaUse] = (not inMain and not used,
-      if inMain: "Copy it into the project first"
-      else: "The plots already use this reference")
-    result[aaView] = (not unusable and st.referencesHome.len > 0 and not inMain,
-      if inMain: "Copy it into the project first" else: "Its file is not there")
-    result[aaRename] = (not inMain, "The main archive is not changed from here")
-    result[aaDelete] = (not inMain, result[aaRename].why)
+    result[aaUse] = (not used, "The plots already use this reference")
+    result[aaView] = (not unusable and st.referencesHome.len > 0, "Its file is not there")
+    result[aaRename] = (true, "")
+    result[aaDelete] = (true, "")
     let noCompare = if e.isPilot: "A trace of each record is not one waveform: view it, and " &
         "store it as a fixed reference first" else: "Its file is not there"
     result[aaCompareA] = (not unusable and not e.isPilot, noCompare)
     result[aaCompareB] = result[aaCompareA]
-    result[aaCopy] = (inMain, "Only a main archive reference is copied into the project")
 
 proc perform(ui: var ArchiveUi; res: var ReferencesOutput; a: ArchiveAct; id: string;
     st: AppState) =
@@ -194,12 +187,11 @@ proc perform(ui: var ArchiveUi; res: var ReferencesOutput; a: ArchiveAct; id: st
   of aaCompareB:
     res.commands.add Command(kind: ckSetCompare, compareSlot: cwB, compareRef: id,
       compareTrace: -1)
-  of aaCopy: res.commands.add Command(kind: ckCopyReference, refId: id)
 
 proc drawActionBar(ui: var ArchiveUi; st: AppState; marks: var Marks;
     res: var ReferencesOutput) =
-  ## One row of buttons that act on the selected row, of either table.
-  let acts = st.actionsOf(ui.selected, ui.selMain)
+  # The buttons act on the selected row.
+  let acts = st.actionsOf(ui.selected)
   for a in ArchiveAct:
     if a != aaUse: igSameLine(0, -1)
     igBeginDisabled(not acts[a].enabled)
@@ -209,25 +201,21 @@ proc drawActionBar(ui: var ArchiveUi; st: AppState; marks: var Marks;
     marks.mark("references.act." & ActMark[a])
     tip(if acts[a].enabled: ($a & " the selected reference") else: acts[a].why)
 
-proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppState;
-    marks: var Marks; res: var ReferencesOutput; markPrefix: string) =
-  ## The rows of one table. One row is selected (`ui.selected`, in the table `ui.selMain`
-  ## names): a click anywhere on it selects it, a double click views it. The radio in the
-  ## first column is the reference in use.
+proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
+    marks: var Marks; res: var ReferencesOutput) =
+  # A click selects a row, a double click views it. The radio marks the reference in use.
   let order = orderOf(index, ui.sort, ui.descending)
-  let writable = not inMain
   let chosen = st.chosenReference
-  let rows = (if inMain: @[] else: @[-1]) & order
+  let rows = @[-1] & order
   for n, i in rows:
     let isNone = i < 0
     let id = if isNone: NoneRow else: index.entries[i].id
-    let rowMark = if isNone: "references.nonerow" else: markPrefix & ".row." & $(n - (
-        if inMain: 0 else: 1))
+    let rowMark = if isNone: "references.nonerow" else: "references.row." & $(n - 1)
     igPushID_Str(id.cstring)
     igTableNextRow(0, 0)
     discard igTableNextColumn()
     let start = igGetCursorScreenPos()
-    let selected = ui.selected == id and ui.selMain == inMain
+    let selected = ui.selected == id
     var missing = false
     var name = NoneChoiceLabel
     if not isNone:
@@ -241,7 +229,6 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppSta
         ImGui_SelectableFlags_AllowOverlap.cint or ImGui_SelectableFlags_AllowDoubleClick.cint,
         ImVec2_c(x: 0, y: 0)):
       ui.selected = id
-      ui.selMain = inMain
     igPopStyleColor(3)
     marks.mark(rowMark)
     let table = igGetCurrentTable()
@@ -249,49 +236,47 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppSta
       let shade = if selected: ImGui_Col_Header else: ImGui_Col_HeaderHovered
       igTableSetBgColor(ImGui_TableBgTarget_RowBg0.cint, igGetColorU32_Col(shade.cint, 1), -1)
     if igIsItemHovered(0) and igIsMouseDoubleClicked_Nil(ImGui_MouseButton_Left.cint):
-      if st.actionsOf(id, inMain)[aaView].enabled: ui.perform(res, aaView, id, st)
+      if st.actionsOf(id)[aaView].enabled: ui.perform(res, aaView, id, st)
     if selected:
       if ui.scrollToSelected:
         if not igIsItemVisible(): igSetScrollHereY(0.5)
         ui.scrollToSelected = false
     if igIsItemClicked(ImGui_MouseButton_Right.cint):
       ui.selected = id
-      ui.selMain = inMain
     if igBeginPopupContextItem("##rowmenu", ImGui_PopupFlags_MouseButtonRight.cint):
-      let acts = st.actionsOf(id, inMain)
+      let acts = st.actionsOf(id)
       for a in ArchiveAct:
         if igMenuItem_Bool(($a).cstring, nil, false, acts[a].enabled):
           ui.perform(res, a, id, st)
       igEndPopup()
     # the radio over the row's selectable
     igSetCursorScreenPos(start)
-    if writable:
-      let used = if isNone: chosen.len == 0 else: id == chosen
-      # a ring and a dot the size of the text, no filled disc
-      igPushStyleVar_Vec2(ImGui_StyleVar_FramePadding.cint, ImVec2_c(x: 0, y: 0))
-      igPushStyleVar_Float(ImGui_StyleVar_FrameBorderSize.cint, 1)
-      let ring = igGetStyleColorVec4(ImGui_Col_TextDisabled.cint)[]
-      igPushStyleColor_Vec4(ImGui_Col_Border.cint, ring)
-      for c in [ImGui_Col_FrameBg, ImGui_Col_FrameBgHovered, ImGui_Col_FrameBgActive]:
-        igPushStyleColor_Vec4(c.cint, ImVec4_c(x: 0, y: 0, z: 0, w: 0))
-      let picked = igRadioButton_Bool("##use", used)
-      igPopStyleColor(4)
-      igPopStyleVar(2)
-      if picked:
-        res.commands.add Command(kind: ckSelectReference,
-          refId: (if used or isNone: "" else: id))
-      marks.mark(if isNone: "references.none" else: markPrefix & ".use." & $(n - 1))
-      tip(if isNone: NoneChoiceTip elif used: "The plots use this reference. Click again for none."
-          else: "Use this reference in the plots")
+    let used = if isNone: chosen.len == 0 else: id == chosen
+    # a ring and a dot the size of the text, no filled disc
+    igPushStyleVar_Vec2(ImGui_StyleVar_FramePadding.cint, ImVec2_c(x: 0, y: 0))
+    igPushStyleVar_Float(ImGui_StyleVar_FrameBorderSize.cint, 1)
+    let ring = igGetStyleColorVec4(ImGui_Col_TextDisabled.cint)[]
+    igPushStyleColor_Vec4(ImGui_Col_Border.cint, ring)
+    for c in [ImGui_Col_FrameBg, ImGui_Col_FrameBgHovered, ImGui_Col_FrameBgActive]:
+      igPushStyleColor_Vec4(c.cint, ImVec4_c(x: 0, y: 0, z: 0, w: 0))
+    let picked = igRadioButton_Bool("##use", used)
+    igPopStyleColor(4)
+    igPopStyleVar(2)
+    if picked:
+      res.commands.add Command(kind: ckSelectReference,
+        refId: (if used or isNone: "" else: id))
+    marks.mark(if isNone: "references.none" else: "references.use." & $(n - 1))
+    tip(if isNone: NoneChoiceTip elif used: "The plots use this reference. Click again for none."
+        else: "Use this reference in the plots")
     discard igTableNextColumn()
-    if ui.renameId == id and writable and not isNone:
+    if ui.renameId == id and not isNone:
       if ui.renameFocus:
         igSetKeyboardFocusHere(0)
         ui.renameFocus = false
       igSetNextItemWidth(-1)
       let enter = igInputText("##rename", cast[cstring](addr ui.rename[0]),
         csize_t(ui.rename.len), ImGui_InputTextFlags_EnterReturnsTrue.cint, nil, nil)
-      marks.mark(markPrefix & ".rename")
+      marks.mark("references.rename")
       if (igIsItemActive() or igIsItemDeactivated()) and
           igIsKeyPressed_Bool(ImGui_Key_Escape, false):
         ui.renameId = ""
@@ -312,38 +297,38 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppSta
         tip(if missing: "its SEG-Y file is missing" else: name)
     if not isNone:
       let e = index.entries[i]
-      let k = n - (if inMain: 0 else: 1)
+      let k = n - 1
       discard igTableNextColumn()
       rightText(lengthText(e))
-      markCell(marks, markPrefix, k, "length", 2)
+      markCell(marks, k, "length", 2)
       discard igTableNextColumn()
       rightText(intervalText(e))
-      markCell(marks, markPrefix, k, "interval", 3)
+      markCell(marks, k, "interval", 3)
       discard igTableNextColumn()
       rightText(frequencyText(e))
-      markCell(marks, markPrefix, k, "frequency", 4)
+      markCell(marks, k, "frequency", 4)
       discard igTableNextColumn()
       fittedText(sourceText(e), igGetContentRegionAvail().x)
       discard igTableNextColumn()
       igTextUnformatted(e.date.cstring, nil)
-      markCell(marks, markPrefix, k, "date", 6)
+      markCell(marks, k, "date", 6)
     if selected:
       # the highlight: the whole row, known now that every cell is drawn
       let (a, b) = (igTableGetCellBgRect(table, 0), igTableGetCellBgRect(table, 6))
       marks.markRect("references.selected", a.Min, b.Max)
     igPopID()
 
-proc drawTable(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppState;
-    marks: var Marks; res: var ReferencesOutput; height: float32; markPrefix: string) =
+proc drawTable(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
+    marks: var Marks; res: var ReferencesOutput; height: float32) =
   ## One archive table of `height` (at most 0: what is left, less its size).
   const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_Sortable.cint
   let columns = archiveColumns(index)
-  if igBeginTable((markPrefix & ".table" & columns.tableKey).cstring, 7, flags,
+  if igBeginTable(("references.table" & columns.tableKey).cstring, 7, flags,
       ImVec2_c(x: 0, y: height), 0):
     let outer = igGetCurrentTable().OuterRect
-    marks.markRect(markPrefix & ".table", outer.Min, outer.Max)
+    marks.markRect("references.table", outer.Min, outer.Max)
     igTableSetupScrollFreeze(0, 1)
     setupArchiveColumns(columns)
     igTableHeadersRow()
@@ -353,14 +338,13 @@ proc drawTable(ui: var ArchiveUi; index: ReferenceIndex; inMain: bool; st: AppSt
       ui.sort = RefSort(clamp(int(s.ColumnIndex) - 1, 0, 5))
       ui.descending = s.SortDirection == ImGui_SortDirection_Descending
       specs.SpecsDirty = false
-    ui.drawRows(index, inMain, st, marks, res, markPrefix)
+    ui.drawRows(index, st, marks, res)
     igEndTable()
 
 proc stepSelection(ui: var ArchiveUi; st: AppState; step: ListStep) =
-  ## The arrow, page, Home and End keys move the selection along the table it is in.
-  var ids: seq[string]
-  let index = if ui.selMain: st.mainReferences else: st.references
-  if not ui.selMain: ids.add NoneRow
+  # The arrow, page, Home and End keys move the selection along the table.
+  var ids = @[NoneRow]
+  let index = st.references
   for i in orderOf(index, ui.sort, ui.descending): ids.add index.entries[i].id
   if ids.len > 0:
     let at = ids.find(ui.selected)
@@ -381,8 +365,7 @@ const ConfirmId = "Delete this reference?###refs.confirm"
 
 proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
     marks: var Marks): ReferencesOutput =
-  ## The archive window: the list, the project's main archive, and delete confirmation.
-  ## A newer main archive shows its problem instead of "The main archive is empty."
+  ## Draws the project's reference archive and its row actions.
   if not ui.shown: return
   let vp = igGetMainViewport()
   if ui.placeAgain or ui.bringUp:
@@ -413,52 +396,26 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
       igTextWrapped("%s", p.cstring)
     # a selection whose row is gone (deleted, another archive) is none
     if ui.selected != NoneRow:
-      let index = if ui.selMain: st.mainReferences else: st.references
-      if index.findId(ui.selected) < 0: ui.selected = ""
+      if st.references.findId(ui.selected) < 0: ui.selected = ""
     if ui.renameId.len > 0 and ui.renameId != ui.selected:
       ui.renameId = ""
       ui.renameProblem = ""
     ui.drawActionBar(st, marks, result)
-    # The first table takes the height that is left. A project's main archive hangs under
-    # it: its header at the window's bottom, and the table, when open, a share of the height.
-    let avail = igGetContentRegionAvail().y
-    let line = igGetTextLineHeightWithSpacing()
-    let mainHeight = max(igGetFontSize() * 7, avail * 0.4)
-    var reserve = 0'f32
-    if ui.renameProblem.len > 0: reserve += line
-    if st.inProject:
-      reserve += igGetFrameHeightWithSpacing()
-      if ui.mainOpen: reserve += mainHeight + line + igGetStyle().ItemSpacing.y
-    ui.drawTable(st.references, false, st, marks, result,
-      if reserve > 0: -reserve else: -1e-30'f32, "references")
+    let height = if ui.renameProblem.len > 0: -igGetTextLineHeightWithSpacing()
+                 else: -1e-30'f32
+    ui.drawTable(st.references, st, marks, result, height)
     if ui.renameProblem.len > 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
       igTextWrapped("%s", ui.renameProblem.cstring)
       igPopStyleColor(1)
       marks.mark("references.rename.problem")
-    if st.inProject:
-      ui.mainOpen = igCollapsingHeader_TreeNodeFlags("Main archive".cstring, 0)
-      marks.mark("references.main.header")
-      if ui.mainOpen:
-        marks.mark("references.main")
-        igTextDisabled("Read-only. Copy one into the project to use it.")
-        if st.mainReferences.newer:
-          for p in st.mainReferences.problems:
-            igTextWrapped("%s", p.cstring)
-            marks.mark("references.main.problem " & p)
-        elif st.mainReferences.entries.len == 0:
-          igTextDisabled("The main archive is empty.")
-          marks.mark("references.main.empty")
-        else:
-          ui.drawTable(st.mainReferences, true, st, marks, result, mainHeight,
-            "references.main")
     # the keys of the list, while the window has the focus and no name is being typed
     if ui.renameId.len == 0:
       let step = stepOf("references")
       if step != lsNone: ui.stepSelection(st, step)
       if igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint) and
           not igGetIO_Nil().WantTextInput:
-        let acts = st.actionsOf(ui.selected, ui.selMain)
+        let acts = st.actionsOf(ui.selected)
         if igIsKeyPressed_Bool(ImGui_Key_Delete, false) and acts[aaDelete].enabled:
           ui.perform(result, aaDelete, ui.selected, st)
         if igIsKeyPressed_Bool(ImGui_Key_F2, false) and acts[aaRename].enabled:

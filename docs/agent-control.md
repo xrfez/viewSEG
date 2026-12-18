@@ -562,15 +562,14 @@ schema (in the tool list) gives every field and value; the most used:
 | `job switches` | `jobReceivers`, `jobSources` (`append`, `overwrite` or `default`; empty or left out: that side stays) | Chooses the receiver and source switches of the job-count adds to come, as the Project window's Job counts section does. A side never chosen follows the gathers counted: shot gathers append to receivers and overwrite sources, receiver gathers the reverse. Before the first add no gathers are counted, and a side never chosen follows the gathers of that add's files. For the session only: not saved, and back to the default when the project is left or a change of its gather kind has taken effect (a change that was cancelled or failed keeps the choice). Applied at keep; refused with no project or for another word |
 | `vendor map` | `vendorMap` (a loaded map's name, `automatic` or `none`) | Sets the project's vendor map rule, as Project > Vendor map does: only that map is offered to decoding for the project's files (and only decodes those it matches), every map loaded (`automatic`), or none. A project must be open. For the session only: an agent's choice is not saved in the project. `state`'s `vendorMaps.choice` says the rule in force |
 | `reload vendor maps` | (none) | Reads the vendor header maps again from every folder (Tools > Reload vendor maps): the project's, the user's settings folder, beside the program, the environment's. The Vendor tab shows the new decode from maps added or edited while the program runs. If files are open when the loaded maps change, Messages reminds you that they keep the layout they were opened with. Reopen a seismic file from disk to apply the new layout. Reads the folders only. `wait`, then `state`'s `vendorMaps` and `messages` |
-| `list references` | (none) | Reads the reference archive in force (the project's when one is open, otherwise the main archive) and, with a project open, the main archive too |
-| `store reference` | `refStore` (`name`, `trace` a survey-wide id, `fromMs`, `toMs`; `toMs` below 0 keeps the trace's end; `phaseDeg`: 0, or 180 to turn the stored window over) | Stores that trace as recorded, turned over when the trace is reversed on its own (no filter, no reverse-all, no gain), cut to the window, as a named reference; a killed or dead trace is refused. A name already used is refused. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and not done until allowed; below write the level sentence refuses it |
-| `generate reference` | `refGenerate` (`name`, `law`: `linear`, `exponential`, `dB/octave`, `dB/Hz`, `f1Hz`, `f2Hz`, `durationMs`, `dtMs` (0: the file on show), `taperStartMs`, `taperEndMs`, `taperShape` (`tpLinear`, `tpCosine`, `tpCos2`, `tpHamming`, `tpBlackman`, `tpBlackmanHarris`, `tpKaiser`, `tpGaussian`, `tpPower`; left out: `tpCos2`), `taperParam` (Kaiser beta, Gaussian sigma or the power exponent; left out or null: that shape's default), `phaseDeg` (degrees; left out: 0; 180 reverses the polarity; there is no separate polarity), `amplitude` (0 means 1), `boostDb`, `filter`: the recording filter, left out: none, see below) | Makes a sweep and stores it. `name` empty: one made from the parameters. A shape, parameter or phase processSEG refuses is refused, and nothing is stored. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and not done until allowed; below write the level sentence refuses it |
-| `reference from record` | `refFromRecord` (`name`, `aux`: true for auxiliary trace N of the record, false for trace N of it; `trace` N from 1; `startMs`; `spanMs`, more than 0; `phaseDeg`: 0, or 180 to turn the cut over, left out: 0) | Stores a rule, not samples: when this reference is the chosen one, each record uses its own trace by the rule, cut to the window (the Generate dialog's "A trace of the record"). `name` empty: one made from the rule. A record with no such trace says so in the correlation window. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and not done until allowed; below write the level sentence refuses it |
+| `list references` | (none) | Reads the open project's reference archive |
+| `store reference` | `refStore` (`name`, `trace` a survey-wide id, `fromMs`, `toMs`; `toMs` below 0 keeps the trace's end; `phaseDeg`: 0, or 180 to turn the stored window over) | Stores that trace as recorded, turned over when the trace is reversed on its own (no filter, no reverse-all, no gain), cut to the window, as a named reference; a killed or dead trace is refused. A name already used is refused. Applied to the project's reference archive at keep and above. The level sentence refuses it below keep |
+| `generate reference` | `refGenerate` (`name`, `law`: `linear`, `exponential`, `dB/octave`, `dB/Hz`, `f1Hz`, `f2Hz`, `durationMs`, `dtMs` (0: the file on show), `taperStartMs`, `taperEndMs`, `taperShape` (`tpLinear`, `tpCosine`, `tpCos2`, `tpHamming`, `tpBlackman`, `tpBlackmanHarris`, `tpKaiser`, `tpGaussian`, `tpPower`; left out: `tpCos2`), `taperParam` (Kaiser beta, Gaussian sigma or the power exponent; left out or null: that shape's default), `phaseDeg` (degrees; left out: 0; 180 reverses the polarity; there is no separate polarity), `amplitude` (0 means 1), `boostDb`, `filter`: the recording filter, left out: none, see below) | Makes a sweep and stores it. `name` empty: one made from the parameters. A shape, parameter or phase processSEG refuses is refused, and nothing is stored. Applied to the project's reference archive at keep and above. The level sentence refuses it below keep |
+| `reference from record` | `refFromRecord` (`name`, `aux`: true for auxiliary trace N of the record, false for trace N of it; `trace` N from 1; `startMs`; `spanMs`, more than 0; `phaseDeg`: 0, or 180 to turn the cut over, left out: 0) | Stores a rule, not samples: when this reference is the chosen one, each record uses its own trace by the rule, cut to the window (the Generate dialog's "A trace of the record"). `name` empty: one made from the rule. A record with no such trace says so in the correlation window. Applied to the project's reference archive at keep and above. The level sentence refuses it below keep |
 | `reference from record preview` | `refFromRecord` (as `reference from record`) | Reads, off the UI thread, the trace the rule takes from the record on show, for the Generate dialog's preview; nothing is stored, and what it reads is shown only in the Generate dialog |
 | `select reference` | `refId` ("" : none) | The reference a cross-correlation uses, and a vibrator signature uses instead of the recorded reference, or the aux reference. With none chosen a correlation says so and does not draw. The project saves the user's choice. An agent's selection and vibrator role edits are temporary even at keep and write. Lowering the level below change restores both project choices. |
-| `rename reference` | `refId`, `refNewName` | Renames a reference without changing its id or selection. A name already used is refused. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and not done until allowed; below write the level sentence refuses it |
-| `delete reference` | `refId` | Removes a reference from the archive in force. Deletion clears any saved or temporary selection of that id. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and not done until allowed; below write the level sentence refuses it |
-| `copy reference` | `refId` | Copies a reference of the main archive into the project open. With a project open this is what the project keeps: applied at keep, never asked, refused below keep. With no project it is a write: asked at write and then ignored (nothing is written into the program's own archive); below write the level sentence refuses it |
+| `rename reference` | `refId`, `refNewName` | Renames a reference without changing its id or selection. A name already used is refused. Applied to the project's reference archive at keep and above. The level sentence refuses it below keep |
+| `delete reference` | `refId` | Removes a reference from the project's archive. Deletion clears any saved or temporary selection of that id. Applied to the project's reference archive at keep and above. The level sentence refuses it below keep |
 | `view reference` | `refId` | Opens that reference in its own window: samples against time, and its amplitude spectrum. The file under QC stays open |
 | `close reference view` | `refWindow` | Closes that window |
 | `set compare` | `compareSlot` (`A` or `B`), `compareTrace` (a survey-wide id) or `compareRef` (a reference id; `compareTrace` -1) | Copies that trace, or that stored reference, into the slot. The copy does not follow the plot, the selection or the file. Filling the second slot opens the window. `wait`, then `state`'s `compare` lists both slots and the table (peak, shift in ms, polarity) |
@@ -954,12 +953,12 @@ agent is told, for a kind that needs a higher level:
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored survey, its stored
 shot table, its stored references, its stored job counts and a backup of its records database included
-(importing a shot log, updating the survey, clearing either, storing, generating,
-renaming, deleting or copying a reference, storing a reference from a record, adding or clearing the job counts, and backing up the
-records database into the project folder);
-supported writes outside the project require write and your approval. With no project open,
-importing a shot log, updating the survey and those reference commands also require write
-and approval. A run grant supplies approval for the same kind of write into the same folder.
+(importing a shot log, updating the survey, clearing either, storing, generating, renaming or
+deleting a reference, storing a reference from a record, adding or clearing the job counts, and
+backing up the records database into the project folder).
+Supported writes outside the project require write and your approval. With no project open,
+importing a shot log and updating the survey also require write and approval. A run grant supplies
+approval for the same kind of write into the same folder.
 When approval is needed, the command replies with
 `{"status":"asked","ask":"<id>","words":...}` and waits for your answer.
 
@@ -1110,7 +1109,6 @@ The table says, for each kind, its class and whether it is offered today.
 | `select reference` | change | yes |
 | `delete reference` | keep | yes |
 | `rename reference` | keep | yes |
-| `copy reference` | keep | yes |
 | `view reference` | change | yes |
 | `close reference view` | change | yes |
 | `set compare` | change | yes |
@@ -1218,10 +1216,8 @@ Turn agent control on for agents you would let do what you can do in the windows
 
 - **Write a file outside the project without approval.** Exporting messages
   and creating a project need write and your approval. A run grant supplies approval for the
-  same kind of write into the same folder. The project's own
-  survey, shot table and references are keep, not asked. With no project, storing,
-  generating, renaming, deleting or copying a reference, and storing a reference from a record, are
-  asked the same way (a copy is then ignored: it never writes the program's own archive).
+  same kind of write into the same folder. At keep and above, an agent can write to
+  the project's survey, shot table and reference archive without asking.
   You answer in the Messages window; an unanswered ask is refused after
   ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup)
   and removing entries of File memory stay refused at every level.

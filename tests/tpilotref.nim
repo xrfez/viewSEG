@@ -135,10 +135,6 @@ proc main*() =
           startMs: 0, spanMs: 0))
       renameIn(folder, id, "p renamed")
       doAssert loadIndex(folder).entries[0].name == "p renamed"
-      let copy = copyInto(folder, fx.dir / "other", id)
-      let other = loadIndex(fx.dir / "other")
-      doAssert other.entries.len == 1 and pilotRuleOf(other.entries[0]).trace == 2 and
-        other.findId(copy) == 0
       doAssert deleteIn(folder, id) == "p renamed"
       doAssert loadIndex(folder).entries.len == 0
 

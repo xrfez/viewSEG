@@ -135,7 +135,6 @@ type
     raGenerated = "generated"
     raRenamed = "renamed"
     raDeleted = "deleted"
-    raCopied = "copied"
     raViewed = "viewed"
     raPilotShown = "record reference shown"
     raRuleStored = "rule stored"
@@ -200,7 +199,7 @@ type
   ReferenceNews* = object
     ## What a reference job posts.
     home*: string                 ## the archive folder it acted on
-    main*: bool                   ## the program's own archive, listed beside a project's
+    main*: bool                   ## whether the job read the archive for the no-project state
     index*: ReferenceIndex
     act*: RefAct
     failure*: string

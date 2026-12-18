@@ -207,7 +207,7 @@ const
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
-    ("takeReferences", 84), ("treatAs", 67), ("applyCommand", 303),
+    ("takeReferences", 82), ("treatAs", 67), ("applyCommand", 300),
     ("drainInbox", 247)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []

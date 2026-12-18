@@ -731,7 +731,6 @@ proc main*() =
       st.agent(%*{"kind": "reference from record"})
       st.agent(%*{"kind": "delete reference"})
       st.agent(%*{"kind": "rename reference"})
-      st.agent(%*{"kind": "copy reference"})
       st.agent(%*{"kind": "update survey"})
       st.agent(%*{"kind": "import survey again"})
       st.agent(%*{"kind": "import shot log", "logPath": currentSourcePath().parentDir.parentDir /

@@ -104,8 +104,9 @@ envelope and others.
 
 **Keep a job in a project.** A project is always open. Its
 [display presets](docs/plot-window.md#display-presets), plot filters,
-[first-break model](docs/plot-window.md#first-break-overlay) and reference archive
-live in the project folder. New projects can copy the display presets currently in use.
+[first-break model](docs/plot-window.md#first-break-overlay) and
+[reference archive](docs/user/references.md#reference-archive) live in the project folder.
+New projects can copy the display presets currently in use.
 The local records database holds the survey, edits, shot table
 and job counts. Reopening restores the survey from that database. After a project folder
 moves on the same computer, viewSEG offers to reuse its database only if the destination

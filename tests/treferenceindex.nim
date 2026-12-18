@@ -2,8 +2,7 @@
 ## the folder is left as it was. Every path that writes the index of an
 ## archive whose index.nif is damaged, beside an older index.nif.damaged, is
 ## run with the write failing (a full disk): an agent's store and generate
-## (`storeSamples`, `irNone`), a copy of a reference and of a rule
-## (`copyInto`), and a trace of each record (`storePilotRule`). Each leaves
+## (`storeSamples`, `irNone`) and a trace of each record (`storePilotRule`). Each leaves
 ## index.nif and index.nif.damaged as they were, no new SEG-Y and no temporary
 ## file, and says the write's error. A successful write still moves the
 ## damaged index aside over the older one.
@@ -75,25 +74,9 @@ proc damagedArchive(folder: string) =
 type Path = enum
   pStore = "an agent's store"
   pGenerate = "an agent's generate"
-  pCopy = "a copy"
-  pCopyRule = "a copy of a rule"
   pRule = "a trace of each record"
 
-proc source(dir: string): string =
-  ## A healthy archive holding a stored trace ("trace") and a rule ("rule").
-  result = referencesFolder(dir / "source")
-  if not fileExists(indexPath(result)):
-    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
-      toMs: 2)
-    discard storeSamples(result, "trace", 2000, @[1'f32, 2], origin)
-    discard storePilotRule(result, PilotRule(name: "rule", aux: true, trace: 2, startMs: 0,
-      spanMs: 100))
-
-proc idOf(folder, name: string): string =
-  let index = loadIndex(folder)
-  result = index.entries[index.findName(name)].id
-
-proc write(p: Path; dir, folder: string) =
+proc write(p: Path; folder: string) =
   ## Writes into `folder` by the path `p`.
   case p
   of pStore:
@@ -102,23 +85,17 @@ proc write(p: Path; dir, folder: string) =
   of pGenerate:
     discard storeSamples(folder, "made", 2000, @[7'f32, 8, 9], ReferenceOrigin(generated: true,
       law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 4, dtMs: 2, amplitude: 1))
-  of pCopy:
-    let src = source(dir)
-    discard copyInto(src, folder, idOf(src, "trace"))
-  of pCopyRule:
-    let src = source(dir)
-    discard copyInto(src, folder, idOf(src, "rule"))
   of pRule:
     discard storePilotRule(folder, PilotRule(name: "each", aux: true, trace: 3, startMs: 0,
       spanMs: 50))
 
-proc failedWrite(p: Path; dir, folder: string; hook: FsHook): string =
+proc failedWrite(p: Path; folder: string; hook: FsHook): string =
   ## The message of `p`'s write into `folder` under `hook`; "" when it was not refused.
   result = ""
   writes = 0
   setFsHook(hook)
   try:
-    write(p, dir, folder)
+    write(p, folder)
   except CatchableError as e:
     result = e.msg
   setFsHook(nil)
@@ -128,11 +105,10 @@ proc main*() =
   block a_full_disk_leaves_the_folder_as_it_was:
     let dir = tempDir()
     for p in Path:
-      discard source(dir) # made before the hook is set
       let folder = referencesFolder(dir / $p.ord)
       damagedArchive(folder)
       let before = folderBytes(folder)
-      let why = failedWrite(p, dir, folder, fullDisk)
+      let why = failedWrite(p, folder, fullDisk)
       doAssert why.startsWith("cannot write " & indexPath(folder) & ": "), $p & ": " & why
       doAssert Full in why, $p & ": " & why
       doAssert fileExists(indexPath(folder)) and readFile(indexPath(folder)) == Damaged and
@@ -155,7 +131,7 @@ proc main*() =
     for p in [pStore, pRule]:
       let folder = referencesFolder(dir / $p.ord)
       damagedArchive(folder)
-      let why = failedWrite(p, dir, folder, failedRename)
+      let why = failedWrite(p, folder, failedRename)
       doAssert why == "cannot write " & indexPath(folder) & ": " & Full, $p & ": " & why
       doAssert fileExists(indexPath(folder)) and readFile(indexPath(folder)) == Damaged,
         $p & ": the damaged index was not moved back: " & $folderBytes(folder)
@@ -167,7 +143,7 @@ proc main*() =
     let dir = tempDir()
     let folder = referencesFolder(dir / "back")
     damagedArchive(folder)
-    let why = failedWrite(pRule, dir, folder, noIndexWrite)
+    let why = failedWrite(pRule, folder, noIndexWrite)
     doAssert why.startsWith("cannot write " & indexPath(folder) & ": " & Full), why
     doAssert (indexPath(folder) & ".damaged was left") in why, "what is left was not named: " &
       why
@@ -181,7 +157,7 @@ proc main*() =
       let folder = referencesFolder(dir / $p.ord)
       damagedArchive(folder)
       let before = folderBytes(folder)
-      let why = failedWrite(p, dir, folder, noSetAside)
+      let why = failedWrite(p, folder, noSetAside)
       doAssert "could not be set aside as index.nif.damaged: read-only file" in why,
         $p & ": " & why
       for name in folderBytes(folder):
@@ -198,7 +174,7 @@ proc main*() =
     for p in Path:
       let folder = referencesFolder(dir / $p.ord)
       damagedArchive(folder)
-      write(p, dir, folder)
+      write(p, folder)
       let index = loadIndex(folder)
       doAssert not index.damaged and index.entries.len == 1, $p & ": " & $index.problems
       doAssert readFile(indexPath(folder) & ".damaged") == Damaged,
@@ -208,9 +184,9 @@ proc main*() =
   block a_failed_write_onto_a_healthy_index_leaves_no_segy:
     let dir = tempDir()
     let folder = referencesFolder(dir / "healthy")
-    write(pStore, dir, folder)
+    write(pStore, folder)
     let before = folderBytes(folder)
-    let why = failedWrite(pGenerate, dir, folder, fullDisk)
+    let why = failedWrite(pGenerate, folder, fullDisk)
     doAssert why.startsWith("cannot write " & indexPath(folder) & ": "), why
     doAssert folderBytes(folder) == before, "a new SEG-Y was left: " & $folderBytes(folder)
     removeTemp(dir)

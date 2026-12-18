@@ -10,8 +10,7 @@
 ## asks. At most 16 wait. An unanswered ask is refused after ten minutes and
 ## is not remembered. A project change refuses what was waiting and drops the
 ## grants. A level change does not. `busy` names an open ask. Quit drops the
-## book. With no project a copy of a reference is asked; with a project it is
-## keep and is not asked.
+## book. List references reads the project's archive. Copy reference is refused as an unknown kind.
 ##
 ## Seen to fail: with `considerWrite` refusing every write, the answer was not
 ## the asked JSON. With `sameOpen` never matching, a retry while open got a
@@ -24,9 +23,11 @@
 ## log had no "The user refused". With a project change applying the parked
 ## write, the project-changed sentence was absent. With the level door skipped,
 ## a keep-level export was asked. With no-project writes not raised, a generate
-## was applied instead of asked.
+## was applied instead of asked. With list references still reading the old archive,
+## "list references read the old archive" failed. With the copy kind still registered,
+## "copy reference was recognized" failed.
 
-import std/[json, monotimes, os, sequtils, strutils, times]
+import std/[assertions, json, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[agentask, agentlevel, references, state]
 import viewSEG/remote/tools
 import utils/waiting
@@ -351,52 +352,40 @@ proc main*() =
       st.log[st.log.len - 1].text
     st.shutdown()
 
-  block twoCopiesAreTwoAsks:
-    var st = appIn(scratch / "copyask")
-    doAssert st.settle(st.referencesLoaded), "the archive was not read"
-    st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
-      name: "alpha", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 200, dtMs: 2,
-      amplitude: 1))
-    st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
-      name: "beta", law: rlLinear, f1Hz: 12, f2Hz: 50, durationMs: 200, dtMs: 2,
-      amplitude: 1))
-    doAssert st.settle(st.references.entries.len >= 2), st.log[st.log.len - 1].text
-    var idA, idB = ""
-    for e in st.references.entries:
-      if e.name == "alpha": idA = e.id
-      elif e.name == "beta": idB = e.id
-    doAssert idA.len > 0 and idB.len > 0 and idA != idB, idA & " " & idB
-    st.agentLevel = alWrite
-    let c1 = %*{"kind": "copy reference", "refId": idA}
-    let c2 = %*{"kind": "copy reference", "refId": idB}
-    let ask1 = askId(st.give(fe, c1).text)
-    let (same, sameText) = st.give(fe, c1)
-    doAssert not same, sameText
-    doAssert askId(sameText) == ask1, sameText
-    let (other, otherText) = st.give(fe, c2)
-    doAssert not other, otherText
-    let ask2 = askId(otherText)
-    doAssert ask1 != ask2, "two copies shared ask " & ask1
-    doAssert st.answer(ask1, aaRefuse) == ""
-    doAssert st.answer(ask2, aaRefuse) == ""
-    st.takeAsks()
-    let job = scratch / "copyask-proj"
+  block listsOnlyTheProjectArchive:
+    let config = scratch / "list-references"
+    var st = appIn(config)
+    defer: st.shutdown()
+    doAssert st.settle(st.referencesLoaded), "the initial archive was not read"
+    let job = config / "job"
     if dirExists(job): removeDir(job)
-    st.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
-    st.takeAsks()
+    st.apply(Command(kind: ckNewProject, projectPath: job))
+    doAssert st.settle(st.inProject and st.referencesLoaded), "the project archive was not read"
+    let old = referencesFolder(config)
+    createDir(old)
+    defer: removeDir(old)
+    writeFile(indexPath(old), "damaged index")
+    createDir(st.referencesHome)
+    writeFile(indexPath(st.referencesHome), "damaged index")
+    let (applied, reply) = st.give(fe, %*{"kind": "list references"})
+    doAssert applied, reply
+    doAssert st.settle(st.busy(fe).len == 0), "list references did not finish"
+    doAssert st.references.damaged, "project archive was not read"
+    for entry in st.log:
+      doAssert indexPath(old) notin entry.text, "list references read the old archive"
+
+  block retiredCopyKindIsUnknown:
+    var st = appIn(scratch / "retired-copy")
+    defer: st.shutdown()
+    let job = scratch / "retired-copy-project"
+    if dirExists(job): removeDir(job)
+    st.apply(Command(kind: ckNewProject, projectPath: job))
+    doAssert st.settle(st.inProject and st.referencesLoaded), "the project archive was not read"
     st.agentLevel = alKeep
-    let (one, oneText) = st.give(fe, c1)
-    doAssert one and parseJson(oneText).hasKey("command"), oneText
-    doAssert st.openAsks.len == 0, "a copy into the project was asked"
-    doAssert st.settle(st.references.entries.anyIt(it.name == "alpha")),
-      st.log[st.log.len - 1].text
-    let (two, twoText) = st.give(fe, c2)
-    doAssert two and parseJson(twoText).hasKey("command"), twoText
-    doAssert st.openAsks.len == 0
-    doAssert st.settle(st.references.entries.anyIt(it.name == "beta")),
-      st.log[st.log.len - 1].text
-    st.shutdown()
+    let (applied, text) = st.give(fe, %*{"kind": "copy reference", "refId": "r1"})
+    doAssert text.startsWith("refused: no command \"copy reference\""),
+      "copy reference was recognized: " & text
+    doAssert not applied, text
 
 when isMainModule:
   main()

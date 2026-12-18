@@ -9,7 +9,7 @@
 ## Moved out of the preference set into offered: project folder, project crs,
 ## vibrator profile, vibrator weights, shot log layout. Moved into the file
 ## set: new project. Update survey, import of a shot log, and storing, generating,
-## a pilot rule, deleting, renaming and copying a reference are keep and offered
+## a pilot rule, deleting, and renaming a reference are keep and offered
 ## (what the project stores). With no project the door raises them to write.
 ## Remove, clear, remap, cell edit, undo and redo of a shot
 ## log are keep and offered (the project's stored copy is what it keeps).
@@ -59,7 +59,7 @@ const
     ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportAgain,
     ckImportShotLog,
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-    ckRenameReference, ckCopyReference, ckAddJobCounts, ckClearJobCounts,
+    ckRenameReference, ckAddJobCounts, ckClearJobCounts,
     ckJobSwitches, ckRunMissing, ckRunQuality, ckRunVibratorQc}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase,
@@ -139,7 +139,7 @@ proc main*() =
         ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout, ckClearShotLog,
         ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
         ckUpdateSurvey, ckImportAgain, ckImportShotLog, ckStoreReference, ckGenerateReference,
-        ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
+        ckPilotReference, ckDeleteReference, ckRenameReference,
         ckAddJobCounts, ckClearJobCounts, ckJobSwitches}
       Writes = {ckNewProject, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportShotSps, ckCutGather}
@@ -159,7 +159,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
+    doAssert counts[nLook] == 10 and counts[nKeep] == 41 and counts[nWrite] == 6 and
       counts[nNever] == 19 and counts[nChange] == 75, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

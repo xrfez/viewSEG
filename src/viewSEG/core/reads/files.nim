@@ -61,10 +61,6 @@ func references*(state: AppState): lent ReferenceIndex {.inline.} =
   ## The reference archive in force, as last read.
   state.refs
 
-func mainReferences*(state: AppState): lent ReferenceIndex {.inline.} =
-  ## The program's own reference archive, listed beside a project's.
-  state.mainRefs
-
 func chosenReference*(state: AppState): string {.inline.} =
   ## The temporary reference or the project's choice. An empty id means none.
   state.project.vib.effectiveReference(state.project.doc.referenceId)

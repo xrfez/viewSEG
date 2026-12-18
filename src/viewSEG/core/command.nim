@@ -278,7 +278,7 @@ type
       ## read the vendor header maps again (the project's, the user's, the program's, the
       ## environment's): files open show the new decode
     ckListReferences = "list references"
-      ## read the reference archive in force (and the main one, when a project is open)
+      ## read the project's reference archive
     ckStoreReference = "store reference"
       ## store a trace (as recorded, reversed when the trace is), cut to a time window, as a named reference
     ckGenerateReference = "generate reference"
@@ -297,8 +297,6 @@ type
       ## remove a reference from the archive in force
     ckRenameReference = "rename reference"
       ## give a reference another name (a name already used is refused)
-    ckCopyReference = "copy reference"
-      ## copy a reference of the main archive into the project open
     ckViewReference = "view reference"
       ## open a reference in its own window: samples against time, and its
       ## amplitude spectrum. The file under QC stays open
@@ -777,10 +775,10 @@ type
         ## of the record, else trace `trace` of the record (from 1); the window
         ## from `startMs` for `spanMs`; `phaseDeg` 0 (left out) or 180 (turned
         ## over after the cut); `name` "": one made from the rule
-    of ckSelectReference, ckDeleteReference, ckRenameReference, ckCopyReference,
+    of ckSelectReference, ckDeleteReference, ckRenameReference,
         ckViewReference, ckCloseRefView:
       refId*: string
-        ## ckSelectReference, ckDeleteReference, ckRenameReference, ckCopyReference,
+        ## ckSelectReference, ckDeleteReference, ckRenameReference,
         ## ckViewReference: the reference's id; "" for ckSelectReference is none
         ## (a correlation draws nothing; a vibrator signature uses the recorded reference, or the aux reference)
       refNewName*: string

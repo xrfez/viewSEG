@@ -251,7 +251,7 @@ export readSettings.messagesFile, readSettings.startedAt, readSettings.logFile,
   readSettings.arrangement, readSettings.settingsRevision, readSettings.itemThreads,
   readSettings.needsSave, readSettings.saveSerial, readSettings.savePending
 export readFiles.recordsStatus, readFiles.listSync, readFiles.recordsFile, readFiles.references,
-  readFiles.mainReferences, readFiles.chosenReference, readFiles.correlateOn,
+  readFiles.chosenReference, readFiles.correlateOn,
   readFiles.correlateNote, readFiles.profileNoted, readFiles.openRefusal, readFiles.openRefusals,
   readFiles.correlating, readFiles.referencesHome, readFiles.referencesLoaded,
   readFiles.indexAskSerial, readFiles.indexAsked, readFiles.indexAskReason, readFiles.pilotPreview,
@@ -6323,24 +6323,6 @@ proc closeRefView(state: var AppState; cmd: Command) =
   let i = state.refViews.findIt(it.id == cmd.refWindow)
   if i >= 0: state.refViews.delete i
 
-proc copyReference(state: var AppState; cmd: Command) =
-  if not state.inProject:
-    state.ignore(cmd, "no project is open")
-    return
-  let why = state.refsWritable
-  if why.len > 0:
-    state.ignore(cmd, why)
-    return
-  if state.mainRefsHome.len == 0:
-    state.ignore(cmd, "there is no main archive in this run")
-    return
-  if cmd.refId.len == 0:
-    state.ignore(cmd, "no reference was named")
-    return
-  discard state.jobs.submit(JobSpec(title: "Copy a reference into the project",
-    lane: jlInteractive, userWrite: true), copyWork(state.mainRefsHome, state.refsHome, cmd.refId,
-    state.inbox.poster))
-
 proc clearGoneChoice(state: var AppState; id, name: string): bool =
   # A temporary selection can hide the saved id. Clear each only if it was deleted.
   let live = state.chosenReference
@@ -6445,8 +6427,6 @@ proc takeReferences(state: var AppState; m: sink Msg) =
   elif n.act == raDeleted:
     if not clearedChoice:
       state.log.add(sevInfo, "references", "Deleted the reference \"" & n.name & "\".")
-  elif n.act == raCopied:
-    state.log.add(sevInfo, "references", "Copied \"" & n.name & "\" into the project.")
 
 proc setCompareTrace(state: var AppState; cmd: Command) =
   if cmd.compareSlot == cwBoth:
@@ -7528,8 +7508,6 @@ proc applyCommand(state: var AppState; cmd: Command) =
         leaving = some(cmd))
   of ckListReferences:
     state.loadReferences(state.refsHome, main = false)
-    if state.inProject and state.mainRefsHome.len > 0:
-      state.loadReferences(state.mainRefsHome, main = true)
   of ckStoreReference: state.storeReference(cmd)
   of ckGenerateReference: state.generateReference(cmd)
   of ckPilotReference: state.pilotReference(cmd)
@@ -7537,7 +7515,6 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckSelectReference: state.selectReference(cmd)
   of ckDeleteReference: state.deleteReference(cmd)
   of ckRenameReference: state.renameReference(cmd)
-  of ckCopyReference: state.copyReference(cmd)
   of ckViewReference: state.viewReference(cmd)
   of ckCloseRefView: state.closeRefView(cmd)
   of ckBackupDatabase: state.backupDatabase(cmd)

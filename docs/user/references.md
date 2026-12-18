@@ -152,20 +152,22 @@ one waveform, so it cannot be compared as A or B.
 
 ## Reference archive
 
-**Reference archive...** lists the references you can use. The window's title says which
-archive it shows. The archive is read again each time its window is opened (so a
-failed read is retried by opening it again).
+**Reference archive...** lists the open project's references. They travel with the project
+folder. Opening the window reads the archive again.
 
-- With no project open, the list is the main archive: yours, kept beside what viewSEG
-  remembers about files, and there again next time you start.
-- With a project open, the list is the project's. The references travel with the project
-  folder. The main archive is shown below, collapsed, and each of its rows can be copied
-  into the project. It is not changed from here.
+Files from the former Main archive are still in the `references` folder under your viewSEG
+settings folder. You can bring them into a project in two ways.
 
-Each reference is a one-trace SEG-Y file (IEEE float, the sample interval in the header,
+- To bring in the entire archive, close viewSEG and copy the whole `references` folder,
+  including `index.nif` and the SEG-Y files, into a project with an empty reference archive.
+- To bring in an individual waveform, open its `.sgy` file and
+  [store its trace as a reference](#store-a-trace). To bring in an individual
+  trace-of-each-record rule, recreate it with **A trace of the record** in the Generate dialog.
+
+Each stored waveform is a one-trace SEG-Y file (IEEE float, the sample interval in the header,
 the name in the textual header) in a `references` folder, with an index beside it. Any
 SEG-Y tool can open one. An index entry whose file is not a single name in that folder
-is reported and left alone: it is not opened, renamed, deleted or copied. A SEG-Y left
+is reported and left alone: it is not opened, renamed or deleted. A SEG-Y left
 in the folder with no index entry (a write that did not finish) is reported once and
 left; it is not deleted.
 
@@ -173,15 +175,15 @@ The index is the file `index.nif` in that folder. When it is there but cannot be
 permissions, a failing drive), the archive lists no reference and says why, and every
 change to it is refused with a message naming the file, "…index.nif cannot be read:
 <reason>": store,
-generate, a trace of each record, rename, delete and copy change nothing in the folder
+generate, a trace of each record, rename and delete change nothing in the folder
 (no index is written, nothing is moved aside, no reference file is written), from the
 window, the plots and an agent alike (a store or Generate from the window then asks
 whether to overwrite the index, below). Make the file readable again and the archive is as
-it was. An index that is read but is not an index document is damaged: rename and delete
-are refused, and the next reference an agent, a trace of each record or a copy writes into
-the archive moves it aside as `index.nif.damaged` (replacing an older one) and starts a new
-index. The new index is written before the damaged one is moved: when that write fails (a
-full disk), the folder is left as it was, the damaged index and an older
+it was. A damaged index blocks renaming and deleting. Saving a trace-of-each-record rule
+or storing or generating a reference through agent control moves the damaged index aside as
+`index.nif.damaged` (replacing an older one) and starts a new index. The new index is written
+before the damaged one is moved. If that write fails, for example when the disk is full,
+the folder is left as it was, the damaged index and an older
 `index.nif.damaged` included, the new reference's SEG-Y is removed, and the message says
 why ("cannot write …index.nif: <reason>"). If the new index was written but cannot take
 the index's place, the damaged one is moved back (an older `index.nif.damaged` it replaced
@@ -191,9 +193,8 @@ where.
 An index written by a newer viewSEG (a higher index version than this program writes) is
 refused whole: the archive lists no reference, and the message says why: "…index.nif was
 written by a newer viewSEG (version N): none of it is loaded, and it is not changed".
-SEG-Y files beside it stay in the folder and are not reported as not in the index. With a
-project open, the Main archive shows that reason in place of "The main archive is empty."
-Every change is refused with that same reason (store, generate, rename, delete and copy,
+SEG-Y files beside it stay in the folder and are not reported as not in the index.
+Every change is refused with that same reason (store, generate, rename and delete,
 from the window or an agent), no Overwrite is offered, and nothing is moved aside or written. A
 viewSEG of that version or a later one reads the archive as it was.
 
@@ -221,11 +222,10 @@ is the **Use** mark, then the name, which takes the spare width of the window.
 Click anywhere on a row to select it: one row is selected at a time, and the Up, Down,
 Page Up, Page Down, Home and End keys move the selection. The buttons above the table act on
 the selected row: **Use**, **View**, **Rename**, **Delete**, **Compare as A**, **Compare as
-B** and, for a row of the main archive under a project, **Copy to project**. A button that
-does not apply is dimmed, and its tooltip says why (nothing selected, a main archive row
-cannot be renamed, a trace of each record cannot be compared). The same actions are in the menu of a
-right click on a row. Double-click a row to view it; the Delete key deletes it and F2
-renames it. Renaming edits the name in the row: Enter keeps it, Escape leaves the name as
+B**. A button that does not apply is dimmed, and its tooltip says why, such as when no
+row is selected or a trace of each record cannot be compared. Right-click a row for the same
+actions. Double-click a row to view it. The Delete key deletes it and F2 renames it.
+Renaming edits the name in the row: Enter keeps it, Escape leaves the name as
 it was; a name already used is refused, the reason is shown in the window, and nothing is
 overwritten. **Delete** asks first and names the reference; the question opens in the middle of
 the main window, and the archive has the keyboard again when it closes.
@@ -239,8 +239,7 @@ when it cannot be read the window says why. (A trace of each record is a rule, n
 waveform: it needs the file whose record is on show, and says so when none is open.) The window shows that reference until you close it. If you rename
 the reference, the title follows. If you delete it, the window says so.
 
-The table takes the height of the window. With a project open, the **Main archive** header
-stays at the window's bottom; open it and the two tables share the height.
+The table takes the height of the window.
 
 **Use** (the mark in the first column, or the button) selects the one reference the plots
 use. The **None** row is the default: no reference is chosen; the mark of a chosen row,

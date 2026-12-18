@@ -658,7 +658,7 @@ type
       ## the archive in force (`references` of the project, or the program's own)
     mainRefsHome: string ## the program's own archive
     refs: ReferenceIndex ## the archive in force, as last read
-    mainRefs: ReferenceIndex ## the program's own, listed beside a project's
+    mainRefs: ReferenceIndex ## the archive cached for the no-project state
     lastFolderTried: (string, string)
       ## a project opened on the folder listed last (the first), and the data folder to list
       ## instead should that listing fail

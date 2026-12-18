@@ -505,32 +505,3 @@ proc deleteIn*(folder, id: string): string {.gcsafe.} =
     discard fs.tryRemoveFile(folder / index.entries[i].file)
   index.entries.delete i
   writeIndex(folder, index)
-
-proc copyInto*(fromFolder, toFolder, id: string): string {.gcsafe.} =
-  ## Copies reference `id` from one archive into the other (a new id, the
-  ## same name and samples). Returns the new id. A name already in the
-  ## destination raises `ValueError` and copies nothing, and so does a
-  ## destination index file that cannot be read (`IOError`). A newer source
-  ## raises `ValueError` with that index's version problem and copies nothing.
-  ## A failed write of the destination's index leaves it as it was, with no
-  ## new SEG-Y (`storeSamples`).
-  assertWorkerThread()
-  let src = loadIndex(fromFolder)
-  if src.newer:
-    raise newException(ValueError, src.problems.join("; "))
-  let i = src.findId(id)
-  if i < 0:
-    raise newException(ValueError, "there is no reference \"" & id & "\" in the main archive")
-  if src.entries[i].isPilot:
-    return storePilotRule(toFolder, pilotRuleOf(src.entries[i]))
-  if src.entries[i].blocked:
-    raise newException(ValueError, "the reference \"" & src.entries[i].name &
-      "\" names a file outside the archive: it was not copied")
-  if src.entries[i].missing:
-    raise newException(ValueError, "the reference \"" & src.entries[i].name &
-      "\" has no file: it was not copied")
-  if not singleFileName(src.entries[i].file):
-    raise newException(ValueError, "the reference \"" & src.entries[i].name &
-      "\" names a file outside the archive: it was not copied")
-  let (samples, us) = readReferenceFile(fromFolder / src.entries[i].file)
-  storeSamples(toFolder, src.entries[i].name, us, samples, src.entries[i].origin)

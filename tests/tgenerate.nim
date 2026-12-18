@@ -332,8 +332,8 @@ proc main*() =
     doAssert c.refGenerate.f1Hz == 8, "a later field wiped the ones already read"
 
   block an_unreadable_index_is_refused_by_the_window_and_the_agent:
-    # A project's archive whose index.nif cannot be read: the window's generate, rule and
-    # copy, and the agent's generate, rename and delete are each refused with the file's
+    # A project's archive whose index.nif cannot be read: the window's generate and rule,
+    # and the agent's generate, rename and delete are each refused with the file's
     # name, and the folder is left byte for byte. Seen to fail: with `readForChange`
     # reading through `loadIndex` (as it did), "the window's generate changed the folder".
     let dir = tempDir() / "unreadable"
@@ -342,15 +342,9 @@ proc main*() =
     var st = initAppState()
     st.keepSettingsIn(cfg, loadSettings(cfg / SettingsFileName))
     st.rememberFilesIn(cfg)
-    doAssert st.settle(st.referencesLoaded), "the main archive was not read"
-    var g = base()
-    g.name = "in main"
-    st.apply Command(kind: ckGenerateReference, refGenerate: g)
-    doAssert st.settle(st.references.entries.anyIt(it.name == "in main")),
-      st.log[st.log.len - 1].text
-    let mainId = st.references.entries[0].id
     st.apply Command(kind: ckNewProject, projectPath: dir / "job")
     doAssert st.settle(st.inProject and st.referencesLoaded), st.log[st.log.len - 1].text
+    var g = base()
     g.name = "keep one"
     st.apply Command(kind: ckGenerateReference, refGenerate: g)
     doAssert st.settle(st.references.entries.anyIt(it.name == "keep one")),
@@ -378,8 +372,6 @@ proc main*() =
     refused("window's rule"):
       st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "each record",
         trace: 1, startMs: 0, spanMs: 200))
-    refused("window's copy"):
-      st.apply Command(kind: ckCopyReference, refId: mainId)
     let fe = Frontend()
     st.agentLevel = alKeep
     var applied = false

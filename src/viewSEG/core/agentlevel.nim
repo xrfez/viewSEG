@@ -140,7 +140,6 @@ const NeedOf*: array[CommandKind, Need] = [
     ckSelectReference: nChange,
     ckDeleteReference: nKeep,
     ckRenameReference: nKeep,
-    ckCopyReference: nKeep,
     ckViewReference: nChange,
     ckCloseRefView: nChange,
     ckSetCompare: nChange,
@@ -193,9 +192,7 @@ const NeedOf*: array[CommandKind, Need] = [
   ## `ckClearSurvey`'s floor is the change. Whether the project keeps the survey
   ## is not in the command: `clearSurveyRefusal` answers, and the door uses that.
   ## `ckUpdateSurvey`, `ckImportAgain`, `ckImportShotLog` and the stored-reference kinds are
-  ## keep: what the project stores. With no project the door raises them to
-  ## write (`RaisedWithoutProject`). A copy with no project is asked and then
-  ## ignored: it never writes the program's own archive.
+  ## keep. Stored references belong to the open project.
 ## `ckUnderlay` is a change, including `find`: an add at keep is the same class
 ## (the floor is not raised; a write is the handler's keep gate, not a higher
 ## Need). Below keep an agent cannot change an underlay the project keeps, and
@@ -217,11 +214,9 @@ const
     ## clearing or editing that copy) is a keep. With no project the door raises the survey,
     ## the shot log and the references to write.
   RaisedWithoutProject* = {ckUpdateSurvey, ckImportAgain, ckImportShotLog, ckStoreReference,
-      ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference,
-      ckCopyReference}
-    ## Keep when a project is open. With no project the door raises these to
-    ## write. Store, generate, a reference from a record, delete and rename then write the
-    ## program's own archive. A copy is asked and then ignored.
+      ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference}
+    ## Keeps that write to the project's survey, shot log or reference archive.
+    ## The door raises these to write when no project is open.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
     ## The kinds the door refuses as the user's preferences, the windows'
@@ -319,7 +314,7 @@ func needOf*(cmd: Command): Need =
 const DestKinds = {
   ckExportSettings, ckExportLayout, ckExportLog, ckNewProject,
   ckCutGather, ckExportShotSps, ckReopen, ckStoreReference, ckGenerateReference,
-  ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
+  ckPilotReference, ckDeleteReference, ckRenameReference,
   ckImportShotLog, ckUpdateSurvey, ckImportAgain}
   ## Every asked write: the `nWrite` floor, a demux reopen, and the kinds the
   ## door raises to write when no project is open.

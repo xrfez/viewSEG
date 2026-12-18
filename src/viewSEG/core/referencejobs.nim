@@ -154,21 +154,6 @@ proc viewWork*(folder, file, id, name: string; window: int; fromMs: float64;
         window: window, failure: e.msg, pilotTrace: -1)
       post(to, ctx.id, news)
 
-proc copyWork*(fromFolder, toFolder, id: string; to: Poster): JobWork {.jobMaker.} =
-  ## Copies a reference of the main archive into the project's.
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase "copying the reference"
-    try:
-      let newId = copyInto(fromFolder, toFolder, id)
-      let index = loadIndex(toFolder)
-      let i = index.findId(newId)
-      let name = if i >= 0: index.entries[i].name else: ""
-      var news = ReferenceNews(home: toFolder, act: raCopied, id: newId, name: name,
-        index: index)
-      post(to, ctx.id, news)
-    except CatchableError as e:
-      failed(to, ctx.id, toFolder, e.msg)
-
 proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork {.jobMaker.} =
   ## Stores the rule `rule` names (no sample is read).
   result = proc (ctx: JobContext) {.gcsafe.} =

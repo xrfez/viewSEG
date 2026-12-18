@@ -890,7 +890,7 @@ the work: **Stop it and go on**, or **Stay**. This covers **Project > Close proj
 asked about is what you ordered that writes, running or waiting: Output of a file or a
 batch, slices of a file or a folder, exports of SPS, saving a
 shot log, importing a shot log (while its merge writes), database **Backup** and
-**Import**, storing, generating or copying a reference, and survey import, **Update** and
+**Import**, storing or generating a reference, and survey import, **Update** and
 **Clear**. **Stay** (or Escape)
 changes nothing. **Stop it and go on** stops the work, except that a survey step being
 written is finished first. viewSEG's own reading and checking never asks. A second Ctrl+C

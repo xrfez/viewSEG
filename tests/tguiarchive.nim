@@ -1,20 +1,20 @@
 ## The Reference archive window as a selectable list, headless, on samples/ only: a click on
 ## a row selects that one row, the buttons above the table act on it and do nothing with no
 ## row selected, a double click views, the mark in the first column is the reference in use,
-## the arrow keys move the selection, and the table takes the height the window is given,
-## with a project's Main archive hanging under it. The five are made in the default project
-## open at the start. Three are made in a second project to check its table. The Main archive
-## is filled beforehand for the separate Copy to project check. Screenshots go under .scratch.
+## the arrow keys move the selection, and one project archive table fills the window.
+## Five references are made in the default project, then three in a second project.
+## Screenshots go under .scratch.
 ##
 ## Seen to fail: with the rows' selectable drawn without the selection, "a click did not
 ## select the second row"; with the table's height fixed (as it was), "the table did not grow
-## with the window". With a newer Main index drawn as empty, "the empty label hides the
-## refusal". With the second project's sweep generation skipped, "three sweeps are stored
+## with the window". With the Main header and Copy to project still present, the checks
+## for "the Main archive header is visible" and "Copy to project is visible" fail.
+## With the second project's sweep generation skipped, "three sweeps are stored
 ## in the second project did not happen".
 
-import std/[algorithm, math, monotimes, options, os, strutils]
+import std/[algorithm, assertions, math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[geometry, references, state, threads]
+import viewSEG/core/[geometry, references, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -34,8 +34,6 @@ proc click(f: FrameInfo; q: Vec2; button = 1) =
   f.pressMouse(q, true, button)
   f.pressMouse(q, false, button)
 
-proc newerMain()
-
 proc main*() =
   withFixtures fx:
     let path = root / "samples" / "land" / "shots.sgy"
@@ -43,17 +41,9 @@ proc main*() =
     let config = fx.dir / "config"
     createDir(config)
     createDir(shots)
-    # The Main archive holds all five for the Main table and Copy to project checks.
     let chirps = [("Chirp B", 8.0, 40.0), ("Chirp A", 10.0, 80.0), ("Chirp D", 6.0, 60.0),
       ("Chirp C", 12.0, 90.0)]
     let pilot = PilotRule(name: "Chirp E pilot", aux: false, trace: 1, startMs: 0, spanMs: 200)
-    markWorkerThread() # the archive is written off the UI thread; run() marks it again
-    for (n, f1, f2) in chirps:
-      let g = GeneratedReference(name: n, law: rlLinear, f1Hz: f1, f2Hz: f2, durationMs: 200,
-        dtMs: 2, amplitude: 1)
-      discard storeSamples(referencesFolder(config), n, 2000.0, generateSamples(g),
-        ReferenceOrigin(generated: true, dtMs: 2.0, durationMs: 200))
-    discard storePilotRule(referencesFolder(config), pilot)
     var steps: seq[Step]
     var at = 0
     var started = false
@@ -62,7 +52,6 @@ proc main*() =
     var failed = ""
     var before: Rect ## a table's rectangle before the window was given more height
     var windowBefore: Rect
-    var inUse = ""
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -118,7 +107,7 @@ proc main*() =
 
     step("no row is selected, and the buttons do nothing", noop, proc (f: FrameInfo): bool =
       doAssert f.markNames("references.selected").len == 0, "a row was selected at the start"
-      for a in ["use", "view", "rename", "delete", "compareA", "compareB", "copy"]:
+      for a in ["use", "view", "rename", "delete", "compareA", "compareB"]:
         doAssert f.markOf("references.act." & a).size.x > 0, "no button " & a
       if wait == 3:
         for a in ["use", "view", "delete", "rename"]:
@@ -236,16 +225,14 @@ proc main*() =
     step("three sweeps are stored in the second project", storeProjectSweeps,
       proc (f: FrameInfo): bool = f.core.references.entries.len == 3)
 
-    step("a project: its table and the Main archive header under it", noop,
-        proc (f: FrameInfo): bool =
-      result = f.core.mainReferences.entries.len == 5 and
-        f.markOf("references.main.header").size.x > 0 and wait > 10
+    step("only the project archive is visible", noop, proc (f: FrameInfo): bool =
+      result = f.markOf("references.row.2").size.x > 0 and wait > 4
       if result:
-        # the header is the window's last thing; the table has the height that is left
-        let win = f.markOf("references")
-        let head = f.markOf("references.main.header")
-        doAssert win.pos.y + win.size.y - (head.pos.y + head.size.y) < 30,
-          "the Main archive header is not at the window's bottom")
+        doAssert f.markOf("references.act.copy").size.x == 0,
+          "Copy to project is visible"
+        doAssert f.markOf("references.main.header").size.x == 0,
+          "the Main archive header is visible"
+        doAssert f.markOf("references.row.3").size.x == 0, "the table has an extra reference")
 
     step("the project's table grows with the window", proc (f: FrameInfo) =
       before = f.markOf("references.table")
@@ -256,28 +243,6 @@ proc main*() =
       if result:
         let grown = f.markOf("references.table").size.y - before.size.y
         doAssert abs(grown - 80) <= 2, "the project's table did not grow: " & $grown)
-
-    step("the Main archive opens, and both tables show", noop, proc (f: FrameInfo): bool =
-      if f.markOf("references.main.table").size.x == 0:
-        discard f.clickMark("references.main.header")
-      result = f.markOf("references.main.table").size.y > 40 and wait > 8
-      if result:
-        doAssert f.markOf("references.table").size.y > 40, "the project's table is gone"
-        let win = f.markOf("references")
-        let main = f.markOf("references.main.table")
-        doAssert main.pos.y + main.size.y <= win.pos.y + win.size.y + 1,
-          "the Main archive's table runs out of the window"
-        discard f.savePng(shots / "reference-archive-project.png"))
-
-    step("a main archive row: Use does nothing, Copy to project copies it", proc (f: FrameInfo) =
-      inUse = f.core.chosenReference, proc (f: FrameInfo): bool =
-      let row = f.markOf("references.main.row.2")
-      if f.markOf("references.selected").pos.y != row.pos.y:
-        discard f.clickMark("references.main.row.2")
-      elif wait mod 12 == 3: f.click(f.markOf("references.act.use").centre)
-      elif wait mod 12 == 9: f.click(f.markOf("references.act.copy").centre)
-      doAssert f.core.chosenReference == inUse, "Use took a main archive row"
-      f.core.references.entries.len == 4)
 
     proc onFrame(f: FrameInfo) =
       inc wait
@@ -304,87 +269,6 @@ proc main*() =
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
     echo "tguiarchive: ", steps.len, " steps"
-  newerMain()
-
-proc newerMain() =
-  ## A newer Main index shows its refusal in the Main archive, not "The main
-  ## archive is empty." Seen to fail when that label is drawn for version 2.
-  withFixtures fx:
-    let path = root / "samples" / "land" / "shots.sgy"
-    doAssert fileExists(path), path
-    let config = fx.dir / "config"
-    let refs = referencesFolder(config)
-    createDir(refs)
-    writeFile(indexPath(refs), ("""(.nif27)
-(.vendor "viewSEG")
-(references
-  (version REFVER)
-  (entry (id "r1") (name "must not load") (intervalUs 2000.0) (samples 1)
-    (date "2026-01-01T00:00:00Z") (file "r1.sgy")))
-""").replace("REFVER", $(ReferenceVersion + 1)))
-    var steps: seq[Step]
-    var at = 0
-    var started = false
-    var wait = 0
-    var since: MonoTime
-    var failed = ""
-
-    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
-      steps.add Step(name: name, act: act, done: done)
-
-    proc noop(f: FrameInfo) = discard
-
-    step("the newer main archive is loaded", noop, proc (f: FrameInfo): bool =
-      f.core.referencesLoaded and f.core.inProject and f.core.mainReferences.newer and
-        f.markOf("menu.Analysis").size.x > 0)
-
-    step("Analysis > Reference archive...", proc (f: FrameInfo) =
-      click(f, f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Reference archive...")
-      if it.size.x == 0:
-        if wait mod 8 == 0: click(f, f.markOf("menu.Analysis").centre)
-      elif wait mod 6 == 3: click(f, it.centre)
-      f.markOf("references").size.x > 0 and wait > 6)
-
-    step("the Main archive shows the refusal", noop, proc (f: FrameInfo): bool =
-      if f.markOf("references.main").size.x == 0:
-        let h = f.markOf("references.main.header")
-        if h.size.x > 0 and wait mod 6 == 3: click(f, h.centre)
-        return false
-      var saw = false
-      for n in f.markNames("references.main.problem"):
-        if "newer viewSEG" in n: saw = true
-      doAssert saw, "the empty label hides the refusal: " &
-        $f.markNames("references.main.problem")
-      doAssert f.markOf("references.main.empty").size.x == 0,
-        "the empty label hides the refusal"
-      true)
-
-    proc onFrame(f: FrameInfo) =
-      inc wait
-      if at >= steps.len: f.stop()
-      elif not started:
-        steps[at].act(f)
-        started = true
-        since = getMonoTime()
-      elif steps[at].done(f):
-        inc at
-        started = false
-        wait = 0
-      elif overdue(wait, 400, since):
-        failed = steps[at].name & " did not happen"
-        for e in f.core.log: echo "  log: ", e.text
-        discard f.savePng(shots / "archive-newer-failed.png")
-        f.stop()
-
-    let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000), theme: forceDark,
-      persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
-      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
-      onFrame: onFrame))
-    doAssert code == 0, "run() exit code " & $code
-    doAssert failed.len == 0, failed
-    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
-    echo "tguiarchive newer: ", steps.len, " steps"
 
 when isMainModule:
   main()

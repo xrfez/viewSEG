@@ -214,7 +214,6 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: proj, projectName: "Job")
       doAssert st.settle(st.inProject and st.referencesLoaded), "the project archive was not read"
       doAssert st.references.entries.len == 0, "a new project started with the main archive"
-      doAssert st.mainReferences.entries.len >= 1, "the main archive was dropped"
       doAssert st.chosenReference == "", "the project's choice is not the file's pilot"
       st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "the pilot",
         trace: id, fromMs: 0, toMs: -1))
