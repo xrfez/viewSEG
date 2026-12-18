@@ -407,9 +407,13 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the same `whyNot` as the button's tooltip. `run vibrator qc` has its own command refusals.
   All, None and the file ticks are usable whenever the list has files. Changes made while
   judging apply to the next Run. `run vibrator qc` (`vibFolder`, `vibSubfolders`) chooses a
-  folder and whether to include subfolders, then starts a run. `cancel job` asks it to stop.
-  Files..., the ticks, All, None, the filter, the sort, Copy, Export CSV... and the tabs have
-  no command and say so in `refused`. The overview omits this part.
+  folder and whether to include subfolders, then starts a run. The folder and file controls
+  can still be used during listing. The window shows Cancel during judging, and offers Copy,
+  Export CSV... and sortable headers when it holds a results table, including after
+  cancellation. The Cancel row tells you which job to pass to `cancel job`. Use
+  `vibratorQc.listJob` when present, otherwise `vibratorQc.job`. Files..., the ticks, All, None,
+  the filter, the sort, Copy, Export CSV... and the tabs have no command and say so in `refused`.
+  The overview omits this part.
 - `vibratorOptions` gives the controls of each open Vibrator analysis window in draw order.
   Request it with `{"parts":["vibratorOptions"]}`. The rows cover Roles... (the polarity line's
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,
@@ -803,17 +807,18 @@ starts: `run missing traces` and `run trace quality` run the folder, subfolders 
 choice the window keeps (set them first with `report options`), and `run vibrator qc` lists
 `vibFolder` (its subfolders with `vibSubfolders`) and judges every signature file in it with
 the project's vibrator QC configuration. The answer names the `job`; the window then shows the
-run as if Run were pressed. The Vibrator QC window follows its run until the user picks a
-folder or files there: the pick is kept, and it stops a run that is still listing or judging
-(`cancelled`). A run is refused while the report's run is going, as the window's Run is not
-offered then. Running writes no file: a CSV stays the user's Export.
+listing followed by judging. The user can replace the folder or files during listing, which
+asks the old listing to stop. During judging, the window shows Cancel and keeps tick edits
+for the next Run. The report refuses a second run while it lists or judges. Use Export CSV...
+to save the results.
 
 `state`'s `missing.run`, `quality.run` and `vibratorQc` say where the latest run is: `state`
 (`none`, `listing` (Vibrator QC), `running`, `done`, `cancelled`, `failed` with `why`), `job`
 (and `listJob` for Vibrator QC), `folder` and `subfolders`. The id `run vibrator qc` answers
-is that listing. `cancel job` with it stops the whole run: the listing, and the judging that
-follows (none is left queued). When a run is done, the parts give the table the window shows,
-a row per station (Missing traces: the side the window shows; Trace quality: the side with
+is that listing. Use `listJob` with `cancel job` to ask that run to stop during listing or
+judging. For a run started with the window's Run button, use its `job` to ask judging to stop.
+When a run is done, the parts give the table the window shows, a row per station
+(Missing traces: the side the window shows; Trace quality: the side with
 more traces, named by `side`) or per file (Vibrator QC), with a `summary` and the `columns`
 as keys, paged as the other tables are (`rows`, `offset`; `total`, `next`); the rows are
 given only when the part is named. When the folder mixes shot and receiver gathers,

@@ -36,6 +36,9 @@
 ##
 ## With the run record used for options again, "run should say Choose a folder or files."
 ## fails after configuring the window and before choosing any files.
+## With the old result and job checks, "sort should say No results yet" fails before a run.
+## Without Cancel's tooltip, "a file unticked while a command's run judges stays unticked
+## at its end" cannot advance past the hover.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -46,6 +49,7 @@ import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, si
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
 from viewSEG/core/reportrun import RunGoingWhy
+from viewSEG/core/vibqcdocs import NoRunGoing
 import viewSEG/ui/imgui/app
 import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
@@ -439,6 +443,8 @@ proc main*() =
     step("the unchosen Run row explains the disabled button", noop, proc (f: FrameInfo): bool =
       f.need("run", NothingChosen)
       f.need("selection", NothingChosen)
+      f.need("sort", NoRows)
+      f.valueIs("sort", "")
       true)
     hoverTip("run", "vibfolder.run", disabled = true)
     step("a listed empty folder offers no ticks", proc (f: FrameInfo) =
@@ -629,8 +635,12 @@ proc main*() =
 
     proc sortVerdict(f: FrameInfo) = f.click(f.markOf("vibfolder.header Verdict").centre)
     proc sortedVerdict(f: FrameInfo): bool =
-      f.markOf("vibfolder.sort Verdict").size.x > 0
+      result = f.markOf("vibfolder.sort Verdict").size.x > 0
+      if result: f.valueIs("sort", "Verdict ascending")
     step("a click on Verdict sorts by Verdict", sortVerdict, sortedVerdict)
+    step("another click reverses the sort", sortVerdict, proc (f: FrameInfo): bool =
+      result = f.markOf("vibfolder.sort Verdict-").size.x > 0
+      if result: f.valueIs("sort", "Verdict descending"))
 
     var filterAt = vec2(0, 0)
     proc startFilter(f: FrameInfo) =
@@ -771,7 +781,11 @@ proc main*() =
       let stage = f.core.folderRun(frVibrator).stage
       case followPhase
       of 0:
-        if stage == rsListing:
+        if stage == rsListing and f.markOf("vibfolder.progress").size.x > 0 and
+            f.markOf("vibfolder.run.disabled").size.x > 0:
+          for id in ["folder", "files", "subfolders"]: f.available(id)
+          for id in ["all", "none", "selection", "run", "cancel"]: f.need(id, ListingPhase)
+          doAssert "vibratorQc.listJob" in f.optionOf("cancel")["change"].getStr
           discard f.core.jobs.submit(JobSpec(title: "hold", lane: jlBackground), heldSecond)
           firstGate.open()
           inc followPhase
@@ -782,14 +796,31 @@ proc main*() =
             f.available(id)
             doAssert "next Run" in f.explainOf(id), id & " does not say when the edit applies"
           f.need("run", RunGoingWhy)
-          f.clickBox("vibfolder.file good.dat")
+          for id in ["folder", "files", "subfolders"]: f.need(id, RunGoingWhy)
+          f.available("cancel")
+          doAssert "vibratorQc.listJob" in f.optionOf("cancel")["change"].getStr
+          f.moveMouse(f.markOf("vibfolder.cancel").centre)
           inc followPhase
       of 2:
+        if f.shownTip("cancel") == f.explainOf("cancel"):
+          f.click(f.markOf("vibfolder.none").centre)
+          inc followPhase
+      of 3:
+        if f.markOf("vibfolder.ticked 0 of 3").size.x > 0:
+          f.valueIs("selection", "0 of 3")
+          f.click(f.markOf("vibfolder.all").centre)
+          inc followPhase
+      of 4:
+        if f.markOf("vibfolder.ticked 3 of 3").size.x > 0:
+          f.valueIs("selection", "3 of 3")
+          f.clickBox("vibfolder.file good.dat")
+          inc followPhase
+      of 5:
         if f.markOf("vibfolder.untick good.dat").size.x > 0:
           f.valueIs("selection", "2 of 3")
           secondGate.open()
           inc followPhase
-      of 3:
+      of 6:
         if stage == rsDone and f.markOf("vibfolder.row good.dat pass").size.x > 0:
           f.click(f.markOf("vibfolder.tab Files").centre)
           inc followPhase
@@ -862,6 +893,33 @@ proc main*() =
           "Run after a command's run lost the list: " & $f.markNames("vibfolder.ticked ")
         result = true
     step("Run after a command's run keeps the list and its ticks", runOwn, listKept)
+    var cancelClicked = false
+    proc runToCancel(f: FrameInfo) =
+      secondGate.close()
+      discard f.core.jobs.submit(JobSpec(title: "hold", lane: jlBackground), heldSecond)
+      f.click(f.markOf("vibfolder.run").centre)
+    proc cancelledOwn(f: FrameInfo): bool =
+      let run = f.core.folderRun(frVibrator)
+      if not cancelClicked:
+        if f.markOf("vibfolder.cancel").size.x > 0:
+          doAssert run.stage == rsRunning and run.listJob == NoJob
+          let cancel = f.optionOf("cancel")
+          doAssert "vibratorQc.job" in cancel["change"].getStr, $cancel
+          f.click(f.markOf("vibfolder.cancel").centre)
+          cancelClicked = true
+      elif run.stage == rsCancelled and f.markOf("vibfolder.copy").size.x > 0 and
+          f.markOf("vibfolder.export").size.x > 0 and
+          f.markOf("vibfolder.header File").size.x > 0:
+        secondGate.open()
+        for id in ["copy", "export", "sort"]: f.available(id)
+        f.need("cancel", NoRunGoing)
+        result = true
+    step("cancelling a user Run leaves its results controls available", runToCancel, cancelledOwn)
+    step("the Files tab before choosing new files", proc (f: FrameInfo) =
+      f.click(f.markOf("vibfolder.tab Files").centre),
+      proc (f: FrameInfo): bool =
+        result = f.markOf("vibfolder.files").size.x > 0
+        if not result and wait mod 8 == 0: f.click(f.markOf("vibfolder.tab Files").centre))
     step("the named read follows a new choice after a run", chooseFiles, proc (f: FrameInfo): bool =
       result = filesChosen(f)
       if result: doAssert f.core.folderRun(frVibrator).folder == folder)
@@ -924,6 +982,9 @@ proc main*() =
           failed = steps[at].name & " did not happen (marks: " &
             $f.markNames("vibfolder.") & ")"
           f.stop()
+    defer:
+      firstGate.open()
+      secondGate.open()
     let code = run(RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
       configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"),

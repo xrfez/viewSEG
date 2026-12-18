@@ -1379,6 +1379,12 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `mapOptions`, `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
   ## `correlationOptions`, `fkOptions`, `vibratorOptions` or `vibratorQcOptions` is named,
   ## respectively.
+
+  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
+  ## Vibrator analysis and Vibrator QC give their controls only when the corresponding part
+  ## is named: `reopenOptions`, `seismicOptions`, `mapOptions`, `spectrumOptions`,
+  ## `spectrogramOptions`, `envelopeOptions`, `phaseOptions`, `correlationOptions`, `fkOptions`,
+  ## `vibratorOptions` or `vibratorQcOptions`.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

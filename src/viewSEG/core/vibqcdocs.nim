@@ -8,7 +8,7 @@
 ## them, or filter and sort the rows: those rows say so in `refused`. The frontend supplies
 ## the current choices and the window's reasons, including edits made between runs.
 
-import optiondocs, reportrun, state, vibfolderconf, vibfolderqc
+import jobs, optiondocs, reportrun, state, vibfolderconf, vibfolderqc
 
 export optiondocs.OptionDoc
 
@@ -39,6 +39,9 @@ type
     sort*: string         ## The results column and sort direction.
     runWhy*: string       ## The reason Run is unavailable, empty when it can run.
     selectionWhy*: string ## Why the list offers no ticks to edit, empty when it has files.
+    listing*: bool        ## The window is listing files for the choice.
+    judging*: bool        ## The window is judging the files and shows Cancel.
+    haveResults*: bool    ## The window holds a results table, including after cancellation.
 
 const
   NothingChosen* = "Choose a folder or files."
@@ -55,7 +58,7 @@ const
         " a Vibrator signature window). Needs that configuration, a folder or files chosen and" &
         " at least one file ticked."),
     vqCancel: OptionDoc(id: "cancel", label: "Cancel",
-      explain: "Stops the run that is listing or judging the files."),
+      explain: "Asks to stop judging the files."),
     vqCopy: OptionDoc(id: "copy", label: "Copy",
       explain: "Copies the whole results table as text, not only the rows the filter shows."),
     vqExport: OptionDoc(id: "export", label: "Export CSV...",
@@ -114,20 +117,18 @@ func runWhyFor*(config: VibQcConfig; chosen, listing, listed: bool; ticked: int)
   elif ticked == 0: NoTicked
   else: ""
 
-func running(run: FolderRun): bool {.inline.} =
-  run.stage in {rsListing, rsRunning}
-
-func whyNot(option: VibQcOption; run: FolderRun; values: VibQcValues): string =
+func whyNot(option: VibQcOption; values: VibQcValues): string =
   case option
   of vqRun: result = values.runWhy
   of vqCancel:
-    if not run.running: result = NoRunGoing
-  of vqCopy, vqExport:
-    if run.stage != rsDone: result = NoRows
+    if values.listing: result = ListingPhase
+    elif not values.judging: result = NoRunGoing
+  of vqCopy, vqExport, vqSort:
+    if not values.haveResults: result = NoRows
   of vqFolder, vqFiles, vqSubfolders:
-    if run.running: result = RunGoingWhy
+    if values.judging: result = RunGoingWhy
   of vqAll, vqNone, vqSelection: result = values.selectionWhy
-  of vqTabFiles, vqTabResults, vqFilter, vqSort: discard
+  of vqTabFiles, vqTabResults, vqFilter: discard
 
 func valueOf(option: VibQcOption; values: VibQcValues): string =
   case option
@@ -146,13 +147,15 @@ func vibratorQcDocs*(st: AppState; values: VibQcValues): seq[OptionDoc] =
     var row = vibQcWords(option)
     row.id = "vibratorQc." & row.id
     row.value = option.valueOf(values)
-    row.whyNot = option.whyNot(run, values)
+    row.whyNot = option.whyNot(values)
     row.available = row.whyNot.len == 0
     case option
     of vqRun, vqFolder, vqSubfolders: row.change = RunChange
     of vqCancel:
-      row.change = "command \"" & $ckCancelJob & "\": job (the id `" & $ckRunVibratorQc &
-        "` answered; it stops the listing and the judging)."
+      let job = if run.listJob != NoJob:
+          "`vibratorQc.listJob` (asks the listing or judging to stop)"
+        else: "`vibratorQc.job` (asks judging to stop)"
+      row.change = "command \"" & $ckCancelJob & "\": job from " & job & "."
     else: row.refused = Refusals[option]
     result.add row
 

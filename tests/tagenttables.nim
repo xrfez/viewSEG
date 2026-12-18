@@ -179,8 +179,7 @@ import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
 from viewSEG/core/vibprofile import VibQcProfile
 from viewSEG/core/vibqcdocs import NoRows, NoRunGoing, NothingChosen
-from viewSEG/core/reportrun import RunGoingWhy
-from viewSEG/core/app/reportruns import frVibrator, rsDone, rsFailed, rsListing
+from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsListing
 import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
@@ -1093,7 +1092,8 @@ proc main*() =
 
   block vibratorQcOptionsNamed:
     # Without the frontend, choices start empty. The run's choices still belong to the
-    # paged run part.
+    # paged run part. With Cancel back to naming only the command's returned id,
+    # "Cancel does not name vibratorQc.listJob" fails.
     withFixtures fx:
       var st = initAppState()
       defer: st.shutdown()
@@ -1137,10 +1137,24 @@ proc main*() =
       doAssert row("run")["whyNot"].getStr == NothingChosen, $row("run")
       let empty = fx.dir / "novib"
       createDir(empty)
-      st.apply Command(kind: ckRunVibratorQc, vibFolder: empty, vibSubfolders: true)
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      let started = st.runCommand(fe, $(%*{"kind": "run vibrator qc", "vibFolder": empty,
+        "vibSubfolders": true}), applied)
+      doAssert applied and not started.isError, started
       doAssert st.folderRun(frVibrator).stage == rsListing
-      doAssert st.settle(st.folderRun(frVibrator).stage == rsFailed)
-      let run = st.stateReport(fe, """{"parts":["vibratorQc"]}""").body["vibratorQc"]
+      const runPart = """{"parts":["vibratorQc"]}"""
+      let listing = st.stateReport(fe, runPart).body["vibratorQc"]
+      doAssert listing["state"].getStr == "listing", $listing
+      let id = listing["listJob"].getInt
+      doAssert id == started.body["job"].getInt and id > 0, $listing
+      doAssert "vibratorQc.listJob" in row("cancel")["change"].getStr,
+        "Cancel does not name vibratorQc.listJob"
+      let stopped = st.runCommand(fe, $(%*{"kind": "cancel job", "job": id}), applied)
+      doAssert applied and not stopped.isError, stopped
+      doAssert st.settle(st.folderRun(frVibrator).stage == rsCancelled)
+      let run = st.stateReport(fe, runPart).body["vibratorQc"]
+      doAssert run["state"].getStr == "cancelled" and run["job"].kind == JNull, $run
       doAssert run["folder"].getStr == empty and run["subfolders"].getBool, $run
       doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off",
         "the window's choices were filled in from the run"
