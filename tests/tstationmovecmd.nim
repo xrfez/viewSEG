@@ -10,16 +10,25 @@
 ## With `queueOpenMoves` forgetting a move while its job had not yet posted what it replaced,
 ## the keys stayed moved (about 2 runs in 10, then the wait for the restore ran out).
 ##
+## The same holds for a move made while the project's question for its held survey files is
+## still pending (`askingHeld`): the empty answer, and the unavailable one of a database
+## that is locked, apply it (`takeHeldAsk` -> `dropOldJoins` -> `drainProjectMoves`), by the
+## window, by an agent and by undo, with the record open before the project and opened after
+## the move. Omitting the drain left the header position where it was. "The database missing"
+## in the `missingDatabase` blocks is a fresh empty one, an answer with no files; a database
+## that cannot be opened answers `akUnavailable` (the locked blocks).
+##
 ## A project with no survey uses the header position even when its database is missing
 ## or locked. Omitting the drain in `dropOldJoins` left receiver X at 500000 instead of
 ## 500400 after a locked database made the survey restore fail.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[project, projectnif, state, stationmoves]
+import viewSEG/core/[project, state, stationmoves]
 from viewSEG/core/openchoice import OpenChoice
-from viewSEG/core/flows/files import surveyBusy
+from viewSEG/core/flows/files import surveyBusy, surveyWorkRuns
 import viewSEG/core/records/liststore
+from viewSEG/core/store/db import Database
 from viewSEG/core/records/storeprotocol import StoreState
 from viewSEG/core/records/storethread import storeBusyMs
 import utils/[farsurvey, fixtures, listprojects, steps, waiting]
@@ -41,10 +50,59 @@ proc showRecord(st: var AppState; path: string) =
   doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
     "the record did not open"
 
+proc asking(st: AppState): bool =
+  ## The question for the held survey files is asked and not answered (`askingHeld`).
+  st.surveyBusy and not st.surveyWorkRuns
+
 proc checkReceiver(st: var AppState; x: float64) =
   doAssert st.settle(st.jobs.active.len == 0), "the move did not finish"
   let actual = st.sessions[0].file.index.keys[2].rcvX
   doAssert near(actual, x), "expected receiver X " & $x & ", got " & $actual
+
+type Way = enum
+  byWindow, byAgent, byUndo
+
+proc movedWhileAsking(dir, config, job, record: string; way: Way; opened: bool; lockPath: string;
+    base: float64) =
+  ## Opens `job` and makes a move after the question for the held survey files is asked and
+  ## before its answer is taken; the answer then applies it.
+  let wait = storeBusyMs
+  storeBusyMs = 100
+  defer: storeBusyMs = wait
+  let locked = lockPath.len > 0
+  var others: seq[Database]
+  if locked: others.add lockWrites(lockPath)
+  defer:
+    for other in others.mitems: unlockWrites(other)
+  var st = initAppState()
+  st.rememberFilesIn(dir / config)
+  defer: st.shutdown()
+  if opened: st.showRecord(record)
+  st.apply Command(kind: ckOpenProject, projectPath: job)
+  # Drains until the question is asked and stops there, with no drain between it and the move
+  # that could take the answer.
+  for _ in 1..5000:
+    discard st.drainInbox()
+    if st.asking: break
+    sleep(1)
+  doAssert st.asking, "the question for the held files was not asked, or it was already answered"
+  var expected = 500100.0
+  case way
+  of byWindow: st.apply moveCmd(101, 500100, 6000000)
+  of byAgent:
+    st.useLiveAgentLevel(alChange)
+    var edit = moveCmd(101, 500200, 6000000)
+    edit.origin = coAgent
+    st.apply edit
+    expected = 500200
+  of byUndo:
+    st.apply moveCmd(101, 500100, 6000000)
+    doAssert st.undoKeptEdit()
+    expected = base
+  doAssert st.asking, "the move took the answer"
+  doAssert st.settle(not st.asking and st.inProject), "the question was not answered"
+  if not opened: st.showRecord(record)
+  st.checkReceiver(expected)
 
 proc main*() =
   block commandOnTheList:
@@ -101,7 +159,8 @@ proc main*() =
         st.rememberFilesIn(fx.dir / "config")
         defer: st.shutdown()
         st.apply Command(kind: ckOpenProject, projectPath: job)
-        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady)
+        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady),
+          "the project did not open"
         st.showRecord(record)
         st.checkReceiver(7000)
         st.apply moveCmd(101, 500100, 6000000)
@@ -126,11 +185,21 @@ proc main*() =
         st.rememberFilesIn(fx.dir / "other config")
         defer: st.shutdown()
         st.apply Command(kind: ckOpenProject, projectPath: job)
-        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady)
+        doAssert st.settle(st.inProject and st.recordsStatus.state == ssReady),
+          "the project did not open"
         doAssert st.recordsFile != db and not st.project.surveyHeld
         st.apply moveCmd(101, 500300, 6000000)
         st.showRecord(record)
         st.checkReceiver(500300)
+        doAssert st.undoKeptEdit()
+        st.checkReceiver(500000)
+        st.apply moveCmd(101, 500350, 6000000)
+        st.checkReceiver(500350)
+        st.useLiveAgentLevel(alChange)
+        var edit = moveCmd(101, 500360, 6000000)
+        edit.origin = coAgent
+        st.apply edit
+        st.checkReceiver(500360)
         doAssert not st.surveyBusy
 
       block lockedDatabase:
@@ -158,6 +227,27 @@ proc main*() =
         st.checkReceiver(500400)
         doAssert st.undoKeptEdit()
         st.checkReceiver(500000)
+
+  block movesWhileTheQuestionIsPending:
+    withFixtures fx:
+      let record = fx.twoSetSegd()
+      let job = fx.dir / "job"
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      createDir(fx.dir / "field")
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
+      st.apply moveCmd(101, 7000, 1)
+      let db = st.recordsFile
+      st.shutdown()
+      for way in Way:
+        for opened in [false, true]:
+          # a database with the move: its answer has no survey files
+          movedWhileAsking(fx.dir, "config", job, record, way, opened, "", 7000)
+          # a database that is fresh and empty
+          movedWhileAsking(fx.dir, "other config", job, record, way, opened, "", 500000)
+          # a database that is locked: the unavailable answer
+          movedWhileAsking(fx.dir, "config", job, record, way, opened, db, 500000)
 
   block keysFollowAndOwnPosition:
     withFixtures fx:
