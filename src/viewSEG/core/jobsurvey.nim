@@ -23,7 +23,6 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
   else:
     if preplot[].hasReceiverStations:
       for row in preplot.stations[ppReceiver]: yield (row.line, row.point)
-      for row in preplot.csvReceivers: yield (row.line, row.point)
     elif sources != nil:
       for rec in sources[].records(rdReceiver):
         for run in sources[].relationRuns(rec, rdReceiver):

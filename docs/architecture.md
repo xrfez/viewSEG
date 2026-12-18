@@ -1929,8 +1929,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   file's points in a temporary table; one statement writes them over the held records of
   the same keys and one removes the codes the file no longer supplies. Stations the
   file omits stay, including when it has only a header. SEG P1 shots merge with S stations
-  by the same rule. A receiver CSV supplies receiver results even when it has only a header. Survey
-  writes use the database's exclusive job resource.
+  by the same rule. Survey writes use the database's exclusive job resource.
   Importing a shot log into a writable project with an id merges it into `job_source` by
   time through two store-thread requests: a plan that writes nothing (new times, the
    stored times the file lacks, duplicates, unreadable times, the table's revision), then the

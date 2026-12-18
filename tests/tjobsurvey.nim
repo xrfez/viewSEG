@@ -25,7 +25,7 @@
 ## gave it an incomplete position. Keeping grid pairs in parts duplicated positions.
 ## With the format check in the read loop, a late non-survey file made a direct
 ## join parse the preceding S file twice and a project import parse it before refusing.
-## Checking CSV as survey data dropped the table. Ignoring an open failure reported
+## Ignoring an open failure reported
 ## the wrong reason. Ignoring the chosen SPS kind dropped a readable project original.
 ## Without `d.close()` at the end of heldPointsAndRollback, the database stayed open until
 ## `main` returned (`fill` captures it, so it lives in main's closure environment), and on

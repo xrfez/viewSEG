@@ -13,7 +13,8 @@
 ##   survey foot, 0.3048 the international, 1 the metre; a rounded factor;
 ##   80-byte cards without line ends; a last line without a line end when
 ##   the whole file was read; an H20 and an H201 that contradict each other:
-##   the factor taken, and a warning that names both), a SEG P1 file's H2000; P1's H2000 with or without
+##   the factor taken, and a warning that names both), a SEG P1 file's H2000;
+##   P1's H2000 with or without
 ##   a factor, and OGP P1/11's projection parameters' unit;
 ## - the unit of the coordinate system chosen for the run (`ckProjectCrs`) first among the
 ##   map's unit sources, and the map's unit, the files' after it;
@@ -45,7 +46,8 @@
 ## given, ...)"; with the units' reads on the interactive lane, "the
 ## seismic file waited for the survey file's headers: 3003 ms"; with an H20 and H201 that contradict each other passed
 ## over, "no warning for Metres + 0.3048006096"; with a P1 unit code taken for the factor, "1 FEET: (unit:
-## metres, ...)"; with P1/11 not read, "P1/11: (unit: not given, ...)"; with the last line without a line end left out of a whole
+## metres, ...)"; with P1/11 not read, "P1/11: (unit: not given, ...)"; with
+## the last line without a line end left out of a whole
 ## file, "a last line without a line end: (unit: feet, ...)"; with the unit
 ## words matched whole, as first written,
 ## "unit words read wrong: \"Meters (m)\": not given, ..."; with H201's

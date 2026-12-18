@@ -45,14 +45,14 @@ from filekinds import FileKind, SpsKinds, fkP1
 export TraceMatch, surveyunit
 
 type
-  JoinFileKind* = enum
-    jkSps = "SPS"
-    jkP1 = "SEG P1"
+  JoinFileKind* = enum ## The survey file formats a join reads.
+    jkSps = "SPS"      ## SPS S, R and X (or O) files.
+    jkP1 = "SEG P1"    ## SEG P1 shotpoint files, read as sources.
 
   JoinFile* = object
     ## A survey file to join.
-    path*: string
-    kind*: JoinFileKind
+    path*: string                ## Path of the survey file the join reads.
+    kind*: JoinFileKind          ## Initial kind from the name until the head identifies the format.
     choices*: Option[SpsChoices] ## Explicit SPS description, absent when none was supplied.
 
   HeaderCoordinates* = enum

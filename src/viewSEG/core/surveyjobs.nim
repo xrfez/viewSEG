@@ -1080,7 +1080,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     direct = true): JobWork {.jobMaker.} =
   ## The work of the first job of a join: reads `files`, each as `request`'s
   ## description in the same place says (SPS with parseSEG's
-  ## `addSps` a chunk at a time, SEG P1 with `addP1`) into one geometry with `opts`' line names, trailing digits and
+  ## `addSps` a chunk at a time, SEG P1 with `addP1`) into one geometry with
+  ## `opts`' line names, trailing digits and
   ## components, saying each file's problems in the log; then works out what
   ## joining it to open file `session` (`file`) does (`planJoin`), and posts
   ## both (`mkJoining`). It reads the file's keys only: submitted with the

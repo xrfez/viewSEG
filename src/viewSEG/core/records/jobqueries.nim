@@ -826,15 +826,10 @@ type
     supplied*: set[PreplotKind]
       ## Kinds supplied by the import, including empty files.
     stations*: array[PreplotKind, seq[PreplotStation]] ## Input records in file order per kind.
-    csvReceiversSupplied*: bool
-      ## An explicit receiver CSV was supplied, even if empty.
-    csvReceivers*: seq[JobReceiverRow]
-      ## Receiver membership supplied by CSV tables.
 
 func hasReceiverStations*(preplot: SurveyPreplot): bool =
-  ## Whether the fill replaces receiver membership. A CSV with a kind column
-  ## supplies it when it has receiver rows.
-  ppReceiver in preplot.supplied or preplot.csvReceiversSupplied or preplot.csvReceivers.len > 0
+  ## Whether the fill replaces receiver membership.
+  ppReceiver in preplot.supplied
 
 func surveyPoint*(row: PreplotStation): SurveyPoint =
   ## Returns the supplied SPS record or the numeric station from a caller with
@@ -1047,7 +1042,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## Replaces the specified packed kinds and publishes incoming files in that transaction.
   ## Merges each supplied file's points in the same transaction, keeping the first
   ## record of each station, index and code in that file. Every supplied number must
-  ## be finite. Without R or CSV receiver membership, the import can change counts
+  ## be finite. Without R receiver membership, the import can change counts
   ## on existing receivers.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## In a partial fill, `hasReceiverTemplate` resets all existing receiver counts
