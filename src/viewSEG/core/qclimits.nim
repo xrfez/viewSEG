@@ -1,5 +1,6 @@
 ## The QC limits a project keeps (`docs/project.md`): amplitude thresholds, the
-## noise exclusion, and the header-position tolerance. One set for the survey.
+## noise exclusion, the header-position tolerance, and the optional minimum SNR.
+## One set for the survey. The minimum SNR has no fallback.
 ## A part not set is absent: a reader uses today's value (the library's amplitude
 ## limits, the settings' noise, the settings' position tolerance), not a copy
 ## taken when the project was made. A set part is used as stored, including when
@@ -8,7 +9,7 @@
 ## followed. The amplitude window (`startMs`, `endMs`) is not stored: a stored
 ## copy keeps the library's.
 
-import std/[math, strutils]
+import std/[math, options, strutils]
 import processSEG/qc/amplitude
 import analysis, mapkinds, nif, noisearea
 
@@ -57,11 +58,12 @@ type
     noiseLater*: seq[NifNode]
     hasPositionTolerance*: bool
     positionTolerance*: float64
+    minSnrDb*: Option[float64] ## Minimum measured SNR in dB, if set. Stored values are finite.
     later*: seq[NifNode]
 
 func stored*(d: JobLimits): bool {.inline.} =
   ## Whether `d` holds anything to write.
-  d.hasAmplitude or d.hasNoise or d.hasPositionTolerance or d.later.len > 0 or
+  d.hasAmplitude or d.hasNoise or d.hasPositionTolerance or d.minSnrDb.isSome or d.later.len > 0 or
     d.amplitudeLater.len > 0 or d.noiseLater.len > 0
 
 func keptAmplitude*(p: AmplitudeParams): AmplitudeParams =
@@ -119,6 +121,10 @@ func toleranceOf*(open: bool; stored: JobLimits; global: float64): float64 =
   if open and stored.hasPositionTolerance: stored.positionTolerance
   else: global
 
+func snrLimitOf*(open: bool; stored: JobLimits): Option[float64] {.inline.} =
+  ## The minimum SNR in effect, in dB, when the open project sets one.
+  if open: stored.minSnrDb else: none(float64)
+
 func badNumber(name, words: string; v: float64): string =
   if v.isNaN: name & " must be " & words & ", not a number"
   else: name & " must be " & words & ", not " & $v
@@ -129,7 +135,8 @@ func limitProblem(name: string; v: float64; r: SettingRange): string =
 
 func limitsProblem*(setAmplitude, setNoise, setTolerance: bool; amplitude: AmplitudeParams;
     noise: NoiseSettings; tolerance: float64;
-    noiseFields: set[NoiseKept] = {NoiseKept.low .. NoiseKept.high}): string =
+    noiseFields: set[NoiseKept] = {NoiseKept.low .. NoiseKept.high};
+    setSnr = false; minSnrDb = NaN): string =
   ## Why these values cannot be stored, the first one; "" when they can. A part
   ## whose flag is clear is not judged. Only the named noise fields are judged.
   ## A bad value refuses the whole command.
@@ -158,4 +165,6 @@ func limitsProblem*(setAmplitude, setNoise, setTolerance: bool; amplitude: Ampli
       return "noise steps must be a whole number from 0 to " & $MaxStations &
         ", not " & $selected.steps
   if setTolerance and not positionOk(tolerance):
-    result = badNumber("position tolerance", ToleranceWords, tolerance)
+    return badNumber("position tolerance", ToleranceWords, tolerance)
+  if setSnr and minSnrDb.classify in {fcNan, fcInf, fcNegInf}:
+    result = badNumber("minimum SNR (dB)", "a finite number", minSnrDb)

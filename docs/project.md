@@ -510,8 +510,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (`vibWeights`) are stored once, in kilograms: the hold-down, the baseplate mass and
    the reaction mass. A weight not set is left out; a document without the tree has
    none. They are the job's, not a file header's. The job's QC limits (`qcLimits`) are
-    stored once: the amplitude limits, the noise exclusion and the header-position
-    tolerance. A field not set is left out, and a reader then uses today's value (the
+    stored once: the amplitude limits, the noise exclusion, the header-position
+    tolerance and the optional minimum SNR (`minSnrDb`, in dB). A field left unset is
+    omitted. For amplitude, noise and position, a reader then uses today's value (the
     library's amplitude limits, or the settings' noise exclusion and position tolerance).
     A refused value is said once and left out: it is not written back as a number. A child
     this version does not know is kept and written back inside the part it was read in.
@@ -959,17 +960,18 @@ coordinates are used as they are. The commands an agent gives for the same are u
 ### The project's QC limits
 
 The **Project** window has a collapsed **QC limits** section (only with a project open). It
-shows the limits in effect in three groups: the amplitude limits (clip run, clip tolerance,
+shows the amplitude limits (clip run, clip tolerance,
 spike factor, spike half-window, DC ratio, outlier z-score), the noisy-trace area (automatic,
-a fixed time, a radius or a number of stations, with its two checkboxes) and the header
-position tolerance.
+a fixed time, a radius or a number of stations, with its two checkboxes), the header
+position tolerance and **Minimum SNR (dB)**.
 Typing a number and pressing Enter keeps it in the project. The amplitude and position groups
 each show their source. An amplitude edit keeps the whole amplitude group. For the noisy-trace
 area, the project keeps each field you edit, and the other fields continue to follow the
 program's settings. Project, Settings and the map's noise tooltip name the noise fields the
 project keeps. Counts and reports made with the project open use the effective values.
 A value outside its range is refused, and the section says why under
-the boxes.
+the boxes. **Minimum SNR (dB)** starts blank and accepts any finite dB value, including zero
+or a negative value. **Clear** removes it from the project.
 **Use the program's**, beside a group this project keeps, gives that group back: its fields
 leave the project, as if they had never been set, and every count and report made from now
 on uses the program's value, including a later change of it. A group that is already the

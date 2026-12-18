@@ -348,10 +348,9 @@ type
     ckVibProfile = "vibrator profile"
       ## keep these settings as the project's vibrator QC profile
     ckQcLimits = "qc limits"
-      ## keep these amplitude limits, this noise exclusion, or this header-position
-      ## tolerance in the project, or give a named group back to the program. A part
-      ## not named is left as stored. Giving a group back drops its fields, as if
-      ## never set. The reply to a change says, in `sentence`, that stored job counts stay
+      ## keep amplitude limits, noise exclusion, header-position tolerance or a minimum SNR
+      ## in the project, or clear a named part. A part not named is left as stored. Clearing
+      ## drops its fields. The reply to a change says, in `sentence`, that stored job counts stay
     ckVibWeights = "vibrator weights"
       ## keep these as the project's vibrator QC job weights
     ckStationMove = "station move"
@@ -952,6 +951,9 @@ type
         ## ckQcLimits: give the project's noisy-trace area back to the program
       qcClearTolerance*: bool
         ## ckQcLimits: give the project's header position tolerance back to the program
+      qcSetSnr*: bool ## ckQcLimits: store `qcMinSnrDb`
+      qcMinSnrDb*: float64 = NaN ## ckQcLimits: the finite minimum SNR (dB) when `qcSetSnr`
+      qcClearSnr*: bool ## ckQcLimits: clear the minimum SNR
     of ckImportShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
       logMap*: ShotLogMap ## ckImportShotLog when logMapped, or with logAcceptMap

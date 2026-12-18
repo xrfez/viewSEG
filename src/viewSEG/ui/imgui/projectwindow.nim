@@ -425,7 +425,8 @@ proc qcSend(ui: var ProjectUi; res: var ProjectOutput; cmd: Command) =
   ## Sends a QC limits command; a value it would refuse is also said under the section,
   ## in the command's own words.
   ui.qcRefusal = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
-    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields,
+    cmd.qcSetSnr, cmd.qcMinSnrDb)
   res.commands.add cmd
 
 func originWords(own: bool): string =
@@ -444,7 +445,7 @@ proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
 
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
-  ## The QC limits in effect, with the source of each group or individual noise field.
+  ## The QC limits in effect, including the optional minimum SNR.
   ## Every change is a `ckQcLimits` command.
   ## A group this project keeps has "Use the program's", which gives that group back.
   let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
@@ -568,6 +569,16 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       "default. The map's position filter shows and sets the same value.",
       st.positionToleranceSetting, marks, typed, 12):
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: typed))
+  let snr = own.minSnrDb
+  if ui.qcNumber(31, "Minimum SNR (dB)", "project.qc.minSnrDb",
+      (if snr.isSome: "%.6g" else: ""),
+      "Keep a minimum signal-to-noise ratio in the project.", snr.get(NaN), marks, typed, 12):
+    ui.qcSend(res, Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: typed))
+  if snr.isSome:
+    igSameLine(0, -1)
+    if button("Clear##snrLimit", "project.qc.clearSnr", "Remove the project's minimum SNR.",
+        true, marks):
+      ui.qcSend(res, Command(kind: ckQcLimits, qcClearSnr: true))
   if ui.qcRefusal.len > 0:
     igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
     marks.mark("project.qc.refused")

@@ -32,6 +32,11 @@
 ##
 ## Seen to fail: with a limits change clearing the job counts, "a limits change moved the
 ## stored job counts".
+## Leaving the minimum SNR tag unrecognised failed "minimum SNR must be read as a limit".
+## Omitting storage and omitting the writer each failed "minimum SNR did not round trip".
+## Ignoring the open-project check failed "closed project supplied an SNR limit".
+## Accepting non-finite SNR failed "invalid minimum SNR was stored". Taking a second
+## copy failed "the first minimum SNR must count".
 
 import std/[monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -448,6 +453,12 @@ proc main*() =
       st.apply Command(kind: ckQcLimits, qcClearNoise: true, qcClearTolerance: true)
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert jobRows(records) == counted, "a limits change moved the stored job counts"
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 3.0)
+      doAssert st.project.doc.qcLimits.minSnrDb == some(3.0)
+      st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+      doAssert st.project.doc.qcLimits.minSnrDb.isNone
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert jobRows(records) == counted, "minimum SNR moved the stored job counts"
       st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: noise,
         qcSetTolerance: true, qcPositionTolerance: 12.5)
       st.flushFiles()
@@ -610,6 +621,18 @@ proc main*() =
       result.doc = readProject([project], "nan.nif", problems)
       result.problems = problems
       result.written = projectDocument(result.doc)
+    let snr = readText("(minSnrDb -3.25)")
+    doAssert snr.problems.len == 0 and snr.doc.qcLimits.minSnrDb == some(-3.25),
+      "minimum SNR must be read as a limit"
+    doAssert snrLimitOf(false, snr.doc.qcLimits).isNone, "closed project supplied an SNR limit"
+    doAssert "(minSnrDb -3.25)" in snr.written, "minimum SNR did not round trip"
+    let duplicateSnr = readText("(minSnrDb 0) (minSnrDb -1)")
+    doAssert duplicateSnr.doc.qcLimits.minSnrDb == some(0.0) and
+      duplicateSnr.problems.mentions("given twice") == 1, "the first minimum SNR must count"
+    for db in [NaN, Inf, -Inf]:
+      let invalid = readNodes(tree("minSnrDb", NifNode(kind: nkFloat, floatVal: db)))
+      doAssert invalid.doc.qcLimits.minSnrDb.isNone and "minSnrDb" notin invalid.written and
+        invalid.problems.mentions("finite number") == 1, "invalid minimum SNR was stored"
     proc kidsOf(text, tag: string): seq[NifNode] =
       var found: seq[NifNode] = @[]
       proc walk(n: NifNode) =

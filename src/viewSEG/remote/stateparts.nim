@@ -1,7 +1,7 @@
 ## The `state` tool (`remote/tools`): the list of its parts and the report that
 ## answers a call, as the windows read the application state.
 
-import std/[algorithm, json, math, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
   filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputdocs, plotdocs, properties,
@@ -15,7 +15,7 @@ from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf,
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
 from ../core/app/dbfind import question, taking
 from ../core/leapfile import dateText, pathLine
-from ../core/qclimits import LimitsKeepCounts
+from ../core/qclimits import LimitsKeepCounts, snrLimitOf
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
 import protocol, schema, agenttables, reportparts, toolargs
@@ -945,7 +945,9 @@ proc projectSettingsJson(state: AppState): JsonNode =
       "qcAmplitude": toJson(state.amplitudeInEffect),
       "noiseStored": d.qcLimits.hasNoise, "qcNoise": toJson(state.noiseInEffect),
       "toleranceStored": d.qcLimits.hasPositionTolerance,
-      "qcPositionTolerance": state.positionToleranceSetting},
+      "qcPositionTolerance": state.positionToleranceSetting,
+      "snrStored": d.qcLimits.minSnrDb.isSome,
+      "qcMinSnrDb": toJson(snrLimitOf(state.inProject, d.qcLimits))},
     "vibProfile": (if d.hasVibProfile: toJson(d.vibProfile) else: newJNull()),
     "vibWeights": toJson(d.vibJobWeights), "sensors": sensors,
     "namePatterns": {"stored": d.hasOutputPatterns, "chosen": d.outputPattern,

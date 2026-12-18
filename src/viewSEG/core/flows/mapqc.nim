@@ -4,7 +4,7 @@
 ## Plans the map's spreads and reads the folder's shots, and runs these follow-ups in order.
 ## Handles commands for the vibrator QC profile, weights and project QC limits.
 
-import std/[importutils, monotimes, sequtils, sets, tables, times]
+import std/[importutils, monotimes, options, sequtils, sets, tables, times]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 import ../[agentlevels, appstate, breakmodel, command, edits, firstbreakjobs, firstbreaks, inbox,
@@ -449,9 +449,8 @@ proc storeVibWeights*(state: var AppState; origin: CommandOrigin; w: VibJobWeigh
     state.vibWeightsOverlay.on = false
 
 proc storeQcLimits*(state: var AppState; cmd: Command) =
-  ## Keeps the parts `cmd` names in the project, or gives a named group back to
-  ## the program. A part not named stays. No project, an agent below keep, or a
-  ## value out of range stores nothing: the last refuses
+  ## Keeps or clears the parts `cmd` names in the project. A part not named stays.
+  ## No project, an agent below keep, or an invalid value stores nothing: the last refuses
   ## the whole command. A group both stored and given back refuses the command.
   ## Giving back a group that is not set changes nothing and says nothing.
   ## Unknown children of a cleared group stay, and are written back inside it.
@@ -462,11 +461,12 @@ proc storeQcLimits*(state: var AppState; cmd: Command) =
   if state.refuseBelowKeep(cmd): return
   if (cmd.qcSetAmplitude and cmd.qcClearAmplitude) or
       (cmd.qcSetNoise and cmd.qcClearNoise) or
-      (cmd.qcSetTolerance and cmd.qcClearTolerance):
+      (cmd.qcSetTolerance and cmd.qcClearTolerance) or (cmd.qcSetSnr and cmd.qcClearSnr):
     state.ignore(cmd, "a group cannot be stored and given back in the same command")
     return
   let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
-    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields,
+    cmd.qcSetSnr, cmd.qcMinSnrDb)
   if why.len > 0:
     state.ignore(cmd, why)
     return
@@ -494,6 +494,8 @@ proc storeQcLimits*(state: var AppState; cmd: Command) =
   if cmd.qcClearTolerance and next.hasPositionTolerance:
     next.hasPositionTolerance = false
     next.positionTolerance = 0
+  if cmd.qcSetSnr: next.minSnrDb = some(cmd.qcMinSnrDb)
+  if cmd.qcClearSnr: next.minSnrDb = none(float64)
   if next != state.project.doc.qcLimits:
     state.project.doc.qcLimits = next
     state.projectChanged()

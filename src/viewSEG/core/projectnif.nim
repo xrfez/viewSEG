@@ -149,10 +149,10 @@
 ## The job's QC limits are `(qcLimits (amplitude (clipRun 3) (clipTolerance 0.0)
 ## (spikeFactor 10.0) (spikeHalfWindowMs 20.0) (dcRatio 0.2) (outlierZ 3.5))
 ## (noise (area auto) (timeMs 100.0) (radius 500.0) (steps 8) (allLines false)
-## (templateOnly true)) (positionTolerance 5.0))`. A field is written only when
+## (templateOnly true)) (positionTolerance 5.0) (minSnrDb 3.0))`. A field is written only when
 ## it was accepted. Absent amplitude fields are the library's; an absent noise
-## or position field is today's settings, not a copy. A refused value is said
-## once and left out: it does not count as set, and it is not written back as a
+## or position field is today's settings, not a copy. An absent minimum SNR has no fallback.
+## A refused value is said once and left out: it does not count as set and is not written as a
 ## number. A child this version does not know is kept and written back inside
 ## the part it was read in. Absent means none, so a project made earlier is
 ## written back without the node.
@@ -382,6 +382,7 @@ proc writeQcLimits(w: var NifWriter; d: JobLimits) =
     for n in d.noiseLater: w.add n
     w.close
   if d.hasPositionTolerance: w.value("positionTolerance", d.positionTolerance)
+  if d.minSnrDb.isSome: w.value("minSnrDb", d.minSnrDb.get)
   for n in d.later: w.add n
   w.close
 
@@ -1991,7 +1992,7 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## A field that is accepted is stored. A refused field is said once and left
   ## out. A second copy of a part is said and skipped: the first counts, even
   ## when every field of it was refused. A second `(qcLimits)` is said and skipped.
-  var sawAmplitude, sawNoise, sawTolerance = false
+  var sawAmplitude, sawNoise, sawTolerance, sawSnr = false
   for c in n.kids:
     if c.kind != nkTree: r.problem(c, "(qcLimits) holds trees")
     else:
@@ -2012,6 +2013,14 @@ proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
         else:
           sawTolerance = true
           r.readPositionTolerance(c, d.qcLimits)
+      of "minSnrDb":
+        if sawSnr:
+          r.problem(c, "(minSnrDb) is given twice; the first counts")
+        else:
+          sawSnr = true
+          var db: float64
+          if finiteNumber(c, db): d.qcLimits.minSnrDb = some(db)
+          else: r.problem(c, "(minSnrDb) needs a finite number in dB")
       else: d.qcLimits.later.add c
 
 func retiredName(original: ProjectPath): string {.inline.} =

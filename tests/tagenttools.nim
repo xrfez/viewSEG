@@ -210,6 +210,9 @@
 ## QC limits, seen to fail: with the sentence in every `qc limits` reply, "a rejected
 ## value"; without it, "a set said nothing".
 ## Removing the lower-bound check before looking up the previous pick verdict overflowed.
+## Omitting the SNR command fields made its set a refusal.
+## Omitting its set and clear each failed the corresponding change reply. Removing finite
+## validation accepted a non-finite value, and allowing set and clear together failed its refusal.
 
 import std/[assertions, base64, importutils, json, math, monotimes, options, os, sequtils, sets,
   strutils, tables, times]
@@ -556,6 +559,31 @@ proc agentLimits() =
     doAssert back.body{"sentence"}.getStr == Note, "a give-back said nothing: " & back
     let again = st.run(%*{"kind": "qc limits", "qcClearTolerance": true})
     doAssert not again.isError and Note notin again, "already given back: " & again
+    proc snr(st: AppState): JsonNode =
+      st.stateReport(Frontend(), """{"parts":["project"]}""").body["project"]["qcLimits"]
+    let unset = st.snr
+    doAssert unset["qcMinSnrDb"].kind == JNull and not unset["snrStored"].getBool,
+      "minimum SNR must start unset: " & $unset
+    let setSnr = st.run(%*{"kind": "qc limits", "qcSetSnr": true, "qcMinSnrDb": -3.25})
+    doAssert not setSnr.isError and setSnr.body{"sentence"}.getStr == Note,
+      "minimum SNR set: " & setSnr
+    let stored = st.snr
+    doAssert stored["qcMinSnrDb"].getFloat == -3.25 and stored["snrStored"].getBool,
+      "minimum SNR state after set: " & $stored
+    let missing = st.run(%*{"kind": "qc limits", "qcSetSnr": true})
+    doAssert missing.isError and st.snr == stored, "setting SNR requires a value: " & missing
+    for value in ["null", "1e999", "-1e999"]:
+      let bad = st.runCommand(Frontend(),
+        """{"kind":"qc limits","qcSetSnr":true,"qcMinSnrDb":""" & value & "}", applied)
+      doAssert bad.isError and "finite number" in bad and st.snr == stored,
+        "non-finite minimum SNR was not refused: " & bad
+    let both = st.run(%*{"kind": "qc limits", "qcSetSnr": true, "qcMinSnrDb": 0,
+      "qcClearSnr": true})
+    doAssert both.isError and st.snr == stored, "setting and clearing SNR must be refused"
+    let clearSnr = st.run(%*{"kind": "qc limits", "qcClearSnr": true})
+    doAssert not clearSnr.isError and clearSnr.body{"sentence"}.getStr == Note,
+      "minimum SNR clear: " & clearSnr
+    doAssert st.snr == unset, "minimum SNR state after clear: " & $st.snr
 
 proc alreadyOpenDoesNotRestart() =
   ## With relaunch on, opening the project already open does not start a new instance:

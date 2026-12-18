@@ -1494,9 +1494,10 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 The plot, the spectra and the exports are not converted: they keep the recorded values.
 
 **QC limits.** With a project open, **Project > Project...** has a collapsed **QC limits**
-section with the amplitude, noisy-trace and position limits in effect. It names the noise fields
-the project overrides. Other noise fields follow the program's settings.
-Type a number and press Enter to keep it in the project.
+section with the amplitude, noisy-trace and position limits in effect and **Minimum SNR (dB)**.
+The section names the noise fields the project overrides. Other noise fields follow the
+program's settings. Type a number and press Enter to keep it in the project. The minimum
+SNR starts blank. **Clear** removes the value.
 When a limit in effect changes while Trace quality is open, the **File** tab rescans the file
 shown and the **Folder** tab clears its result. Press **Run** to scan the folder again.
 Previously exported reports keep their original results. The section says so: "Changing a

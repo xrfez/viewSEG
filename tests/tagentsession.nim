@@ -882,6 +882,13 @@ proc main*() =
       st.agent(%*{"kind": "output binary", "binaryAction": "delete", "binarySet":
         {"name": "AGENT"}})
       doAssert st.project.doc.outputBinaries.len == 0 and st.project.doc.outputBinary == ""
+      st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5,
+        "qcSetSnr": true, "qcMinSnrDb": 4.5})
+      let project = parseJson(parseJson(st.stateReport(fe, """{"parts":["project"]}"""))[
+        "content"][0]["text"].getStr)["project"]
+      doAssert project["qcLimits"]["snrStored"].getBool and
+        project["qcLimits"]["qcMinSnrDb"].getFloat == 4.5 and
+        project["qcLimits"]["qcPositionTolerance"].getFloat == 12.5
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "reload vendor maps"})
       st.agent(%*{"kind": "open pair"}) # (the panel shows no signature file: ignored, in words)
@@ -916,7 +923,6 @@ proc main*() =
         "windowPatch": {"filter": "shot"}})
       doAssert st.windows.files.filter == "shot" and st.windows.files.order.get.column == fscSize,
         "a filter-only window setting changed the sort or was not taken"
-      st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5})
       st.useLiveAgentLevel(alKeep)
       st.agent(%*{"kind": "map filters", "mapFilters": ["noisy", "killed"]})
       st.agent(%*{"kind": "map options", "mapOptions": {

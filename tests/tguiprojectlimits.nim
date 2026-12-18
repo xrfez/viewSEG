@@ -25,6 +25,8 @@
 ## Using the group flag for Project failed "Project omitted the template override".
 ## Listing every field failed "Settings claimed the radius". Dropping the empty-mask
 ## fallback failed "Project omitted the program source".
+## With no minimum SNR control, "the minimum SNR box is offered" did not happen.
+## Showing Clear with an unset minimum SNR failed the initial check that Clear is hidden.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -169,6 +171,16 @@ proc main*() =
       true)
     show("project", "project.qc.spikeFactor", "1-program")
 
+    step("the minimum SNR box is offered", noop, proc (f: FrameInfo): bool =
+      f.markOf("project.qc.minSnrDb").size.x > 0 or f.reach("project", "project.qc.minSnrDb"))
+    step("the minimum SNR starts unset", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.project.doc.qcLimits.minSnrDb.isNone
+      doAssert f.markOf("project.qc.clearSnr").size.x == 0
+      true)
+    typeIn("project.qc.minSnrDb", "0")
+    step("zero is stored as minimum SNR", noop, proc (f: FrameInfo): bool =
+      f.core.project.doc.qcLimits.minSnrDb == some(0.0))
+
     typeIn("project.qc.spikeFactor", "25")
     step("25 is stored", noop, proc (f: FrameInfo): bool =
       let l = f.core.project.doc.qcLimits
@@ -195,7 +207,10 @@ proc main*() =
         f.core.project.doc.qcLimits.hasAmplitude)
     step("25 is still there", noop, proc (f: FrameInfo): bool =
       doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 25.0
+      doAssert f.core.project.doc.qcLimits.minSnrDb == some(0.0), "minimum SNR was not saved"
       f.markOf("project.qc.amplitude project").size.x > 0)
+    clickIn("project", "project.qc.clearSnr", proc (f: FrameInfo): bool =
+      f.core.project.doc.qcLimits.minSnrDb.isNone)
     step("the button is only beside a project's group", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("project.qc.useprogram.noise").size.x == 0, "a program's group"
       doAssert f.markOf("project.qc.useprogram.tolerance").size.x == 0, "a program's group"
