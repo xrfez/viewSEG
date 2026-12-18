@@ -7,6 +7,7 @@
 ##   "this project's", and the project closed and opened again still has it;
 ## - a spike factor of -1 is refused: the section says why (`project.qc.refused`) and the
 ##   stored 25 stays;
+## - typing 1e999 into Minimum SNR is refused under the section and keeps the previous limit;
 ## - Settings and Project name the stored noise fields, and changing a program value
 ##   still changes an inherited field;
 ## - "Use the program's" is beside a group this project keeps, absent for the program's, and a
@@ -26,11 +27,12 @@
 ## Listing every field failed "Settings claimed the radius". Dropping the empty-mask
 ## fallback failed "Project omitted the program source".
 ## With no minimum SNR control, "the minimum SNR box is offered" did not happen.
+## Hiding the refusal failed "minimum SNR refusal must be shown below the field".
 ## Showing Clear with an unset minimum SNR failed the initial check that Clear is hidden.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, noisearea, qclimits, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
@@ -180,6 +182,15 @@ proc main*() =
     typeIn("project.qc.minSnrDb", "0")
     step("zero is stored as minimum SNR", noop, proc (f: FrameInfo): bool =
       f.core.project.doc.qcLimits.minSnrDb == some(0.0))
+
+    typeIn("project.qc.minSnrDb", "1e999")
+    step("the infinite minimum SNR is refused and zero stays", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.project.doc.qcLimits.minSnrDb == some(0.0), "the previous minimum SNR stays"
+      if wait < 2: return false
+      let refusal = f.markOf("project.qc.refused")
+      doAssert refusal.size.x > 0 and refusal.pos.y > f.markOf("project.qc.minSnrDb").pos.y,
+        "minimum SNR refusal must be shown below the field"
+      true)
 
     typeIn("project.qc.spikeFactor", "25")
     step("25 is stored", noop, proc (f: FrameInfo): bool =

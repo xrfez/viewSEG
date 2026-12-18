@@ -87,9 +87,9 @@ const filterTips: array[MapFilter, string] = [
     " model\". " & ClearCase,
   "Traces whose measured signal-to-noise ratio is below the project's Minimum SNR (dB)"]
 
-const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak, mfNotJudged, mfLowSnr,
-  mfClipped, mfSpiky, mfConstant, mfDcOffset, mfAllZero, mfNotANumber, mfMissing, mfUnlisted,
-  mfDuplicate, mfAuxiliary, mfNoPosition, mfReversed, mfSpreadDiffers, mfPositionOff,
+const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak, mfNotJudged,
+  mfLowSnr, mfClipped, mfSpiky, mfConstant, mfDcOffset, mfAllZero, mfNotANumber, mfMissing,
+  mfUnlisted, mfDuplicate, mfAuxiliary, mfNoPosition, mfReversed, mfSpreadDiffers, mfPositionOff,
   mfBreakOffModel, mfBreakOffNeighbours]
   ## the order the filters are listed in: the noisy-trace test's findings together
 static: doAssert FilterOrder.len == ord(high(MapFilter)) + 1, "a filter is not listed"

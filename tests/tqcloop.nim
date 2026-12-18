@@ -19,11 +19,14 @@
 ## count on a limit change. Adding low SNR to the amplitude filters started a separate pass.
 ## Removing the no-measurement result reported a noise record as checked.
 ## Dropping a failed pick still used by Low SNR restarted its check on an auxiliary-only record.
+## Skipping receiver-gather SNR left no measured traces flagged. Using raw samples for a
+## correlated view made its SNR match the uncorrelated record.
 
-import std/[assertions, atomics, os, sequtils, strutils]
+import std/[assertions, atomics, math, os, sequtils, strutils]
 import parseSEG
 import processSEG/synth
-import viewSEG/core/[firstbreaks, mapkinds, optiondocs, state]
+import viewSEG/core/[firstbreaks, mapkinds, optiondocs, references, session, state]
+from viewSEG/core/receivergather import AnyComponent
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
 var starts: Atomic[int]
@@ -67,6 +70,40 @@ proc noiseRecord(path: string; auxiliary: bool) =
       (keys.traceCode, keys.status) = (6'i16, tsAuxiliary)
     writer.writeTrace(keys, trace)
   doAssert writer.close().len == 0
+
+proc shotsForReceiver(dir: string) =
+  ## A line of sources shooting into one receiver, with breaks following the offsets.
+  createDir(dir)
+  for i in 0 ..< 24:
+    let offset = 250.0 + 50.0 * float64(i)
+    var trace = newSeq[float32](1000)
+    trace.addRicker(2, 35 + 0.4 * offset, 30, 1)
+    trace.addNoise(0.03, int64(i + 1))
+    var keys = initTraceKeys()
+    (keys.record, keys.channel, keys.intervalUs, keys.status) =
+      (float64(i + 1), 1.0, 2000.0, tsLive)
+    keys.time = 1_700_000_000.0 + float64(i)
+    (keys.rcvLine, keys.rcvPoint) = (10.0, 1.0)
+    (keys.srcLine, keys.srcPoint) = (20.0, float64(i + 1))
+    (keys.rcvX, keys.rcvY) = (1000.0, 1000.0)
+    (keys.srcX, keys.srcY, keys.offset) = (1000.0 + offset, 1000.0, offset)
+    var writer = openSeismicWriter(dir / ("shot-" & $i & ".sgd"),
+      SegdOutputOptions(sampleIntervalUs: 2000, numSamples: trace.len))
+    writer.writeTrace(keys, trace)
+    doAssert writer.close().len == 0
+
+proc checkShownSnr(st: var AppState; s: Session; label: string) =
+  ## The high limit marks each measured trace in the view's own numbering.
+  doAssert st.settle(st.recordQc.job == NoJob and st.recordQc.key.file == s.id),
+    label & ": QC did not finish for the shown record"
+  let h = st.filterHits[mfLowSnr]
+  doAssert h.state == fsDone and h.count > 0, label & ": no measured traces were flagged"
+  let picks = st.firstBreaks.filterIt(it.key.file == s.id and it.state == bkDone)
+  doAssert picks.len == 1 and picks[0].receiverGather == s.gathered
+  var measured: seq[int] = @[]
+  for trace in s.gathers[0].traces:
+    if not picks[0].snrOf(trace).isNaN: measured.add s.base + trace
+  doAssert h.traces == measured and h.count == measured.len, label & ": wrong trace IDs"
 
 proc main*() =
   block optionalSnrFilter:
@@ -141,6 +178,55 @@ proc main*() =
           "a failed pick stayed after Low SNR was disabled"
         st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.sessions.len == 0)
+
+    block receiverGather:
+      withFixtures fx:
+        let shots = fx.dir / "shots"
+        shotsForReceiver(shots)
+        var st = initAppState(indexCache = fx.dir / "cache")
+        defer: st.shutdown()
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        st.apply Command(kind: ckBrowse, paths: @[shots])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.folder == shots)
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)
+        st.setFilters({mfLowSnr})
+        st.apply Command(kind: ckReceiverGather, gatherLine: 10, gatherPoint: 1,
+          gatherComponent: AnyComponent)
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.sessions.len == 1 and st.sessions[0].gathered and st.panel(MainPanel).laidOut,
+          "the receiver gather was not shown"
+        st.checkShownSnr(st.sessions[0], "receiver gather")
+
+    block correlatedView:
+      withFixtures fx:
+        let raw = fx.noisyShot("uncorrelated.sgy")
+        var st = initAppState(indexCache = fx.dir / "cache")
+        defer: st.shutdown()
+        st.rememberFilesIn(fx.dir / "config")
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+        doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.referencesLoaded)
+        st.open(raw)
+        st.setCorrelateLimit(1)
+        st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "pulse",
+          trace: st.sessions[0].base + NoisyTraces - 1, fromMs: 680, toMs: 728))
+        doAssert st.settle(st.references.entries.len == 1), "the reference was not stored"
+        st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)
+        st.setFilters({mfLowSnr})
+        doAssert st.settle(st.recordQc.job == NoJob and st.filterHits[mfLowSnr].state == fsDone)
+        let rawFile = st.sessions[0].id
+        let rawSnr = st.firstBreaks.filterIt(it.key.file == rawFile)[0].snrDb
+        st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.sessions.anyIt(it.isCorrelatedView and it.id == st.selection.activeGather.file),
+          "the correlated view was not shown"
+        let shown = st.selection.activeGather.file
+        st.checkShownSnr(st.session(shown), "correlated view")
+        let listenSnr = st.firstBreaks.filterIt(it.key.file == shown)[0].snrDb
+        doAssert listenSnr.len == rawSnr.len and
+          (0 ..< listenSnr.len).anyIt(abs(listenSnr[it] - rawSnr[it]) > 0.01),
+          "correlated view must measure listen-time samples"
 
   for kind in ["dat", "vib"]:
     withFixtures fx:
