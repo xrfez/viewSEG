@@ -1017,6 +1017,134 @@ proc sweepTolerances() =
     doAssert not d.same and d.words.startsWith("sweeps not compared: the project's " &
       "reference's sweep cannot be read"), d.words
 
+proc sweepFailsOneQuantity() =
+  ## `sweepFails` (the verdict on the recorded pilot's sweep against the plan's): one
+  ## quantity off at a time, each on both sides of its tolerance, and each read or not read.
+  ## Plan: 8-80 Hz in 10 s read from 0 to 10 000 ms, tracked every 10 ms.
+  ## Seen to fail: with `startRead` dropped from the length's and the start's term, "a start
+  ## off alone but not read" failed; with `endRead` dropped, "an end cut by the traces"; with
+  ## the length's term left out, "a length off alone"; with the start's, the end's, "a start
+  ## off alone", "an end off alone".
+  let plan = SweepShape(startHz: 8, endHz: 80, lengthMs: 10000, firstMs: 0, lastMs: 10000,
+    startStepHz: 0.072, endStepHz: 0.072, stepMs: 10)
+  let traceEnd = 10000.0
+  block a_pilot_the_plan:
+    doAssert not sweepFails(plan, plan, traceEnd)
+  block a_length_off_alone:
+    var pilot = plan
+    pilot.lengthMs = 10200 # 100 ms is the most it may differ by
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot.lengthMs = 10050
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.lengthMs = 9800
+    doAssert sweepFails(plan, pilot, traceEnd)
+  block a_start_off_alone:
+    var pilot = plan
+    pilot.startHz = 12 # 0.72 Hz is the most it may differ by
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot.startHz = 8.4
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.startHz = 4
+    doAssert sweepFails(plan, pilot, traceEnd)
+  block an_end_off_alone:
+    var pilot = plan
+    pilot.endHz = 75
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot.endHz = 79.6
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.endHz = 85
+    doAssert sweepFails(plan, pilot, traceEnd)
+  block a_start_off_alone_but_not_read:
+    # the pilot's start taken on to before the row's first sample, beyond one step (10 ms):
+    # its start is no reading of the sweep's, nor its length; the end is still compared
+    var pilot = plan
+    pilot.startHz = 12
+    pilot.firstMs = -5
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot.firstMs = -20
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.endHz = 70
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot = plan
+    pilot.lengthMs = 10500
+    pilot.firstMs = -20
+    doAssert not sweepFails(plan, pilot, traceEnd)
+  block an_end_cut_by_the_traces:
+    # the envelope still up within one step of the traces' end: the sweep runs on past them,
+    # so neither its end frequency nor its length is a reading
+    var pilot = plan
+    pilot.endHz = 70
+    pilot.lastCut = true
+    pilot.lastMs = 9985 # 15 ms short of the traces' end: read
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot.lastMs = 9995 # 5 ms short: not read
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.lastCut = false # a sweep that ended there with its taper is read
+    doAssert sweepFails(plan, pilot, traceEnd)
+    pilot = plan
+    pilot.lengthMs = 9500
+    pilot.lastCut = true
+    pilot.lastMs = 9995
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.startHz = 12 # the start is still compared
+    doAssert sweepFails(plan, pilot, traceEnd)
+  block an_unread_sweep_never_fails:
+    var pilot = plan
+    pilot.startHz = 12
+    pilot.why = "it was not tracked"
+    doAssert not sweepFails(plan, pilot, traceEnd)
+    pilot.why = ""
+    var other = plan
+    other.why = "its frequency could not be read off its phase"
+    doAssert not sweepFails(other, pilot, traceEnd)
+
+proc forceAgreementLimits() =
+  ## The recorded GF against GF from M and B (masses 3000 and 1000 kg): the warning when the
+  ## level ratio's range along the sweep is over 3 dB, or the phase differs by over 10 degrees,
+  ## each seen from both sides. The recorded GF is 1 degree off its reference.
+  ## Seen to fail: with the limits 4 dB and 5 degrees, "a range of 3.5 dB" and "a phase of 8
+  ## degrees" (7 read) failed; with 3 dB and 10 degrees made 2 and 12, "2.5 dB"
+  ## and "12 degrees" (11 read) failed.
+  proc warns(phaseDeg, gain: float64): string =
+    let (m, b) = massesFor(phaseDeg)
+    var gf = good() # one second of it at `gain` times its amplitude: the ratio moves by that
+    gf.burstAtS = 3.0
+    gf.burstLenS = 1.0
+    gf.burstGain = gain
+    fourRows(gf, m, b, AnalysisParams()).judgeWarning
+  let Said = "the recorded GF does not match M and B with the typed masses ("
+  doAssert warns(1, 1.0).len == 0
+  doAssert warns(1, 1.334).len == 0, "2.5 dB" # 20·log10(1.334)
+  let level = warns(1, 1.496) # 3.5 dB
+  doAssert Said in level and "level ratio varies by 3.5 dB" in level, level
+  doAssert warns(8, 1.0).len == 0, "a phase of 7 degrees"
+  let phase = warns(12, 1.0) # 11 degrees
+  doAssert Said in phase and "phase differs by up to 11 degrees" in phase, phase
+
+proc recordedShareMargin() =
+  ## A trace that ends within one tracked step (10 ms) of the reference sweep's end is the
+  ## whole sweep; one that ends further short is judged on the part recorded.
+  ## Seen to fail: with the margin taken out of `traceEnd + SweepTimeSteps * stepMs <
+  ## e0.endMs`, traces 15 ms short read "pass on the part recorded".
+  for (cutS, partial) in [(9.995, false), (9.985, false), (9.975, true), (9.96, true)]:
+    var file = planSweep()
+    file.cutAtS = cutS
+    let r = againstPlan(file, planSweep().referenceOf.sweepRow)
+    doAssert r.qc.verdict == qvPass, r.qc.line
+    doAssert r.qc.recordedPct.isNaN != partial, $cutS & ": " & $r.qc.recordedPct
+    doAssert ("part recorded" in r.qc.line) == partial, $cutS & ": " & r.qc.line
+
+proc roundedTopStep() =
+  ## `roundedTop`: a whole hertz within 0.5 % of one, else a tenth. At 50.2 Hz the step is
+  ## 0.251 Hz: a reading 0.24 Hz off a whole hertz is that hertz, 0.27 off is not.
+  ## Seen to fail: with 0.004 for 0.005, 50.24 read 50.2; with 0.006, 50.27 read 50.
+  doAssert roundedTop(50.24) == 50.0
+  doAssert roundedTop(49.76) == 50.0
+  doAssert roundedTop(50.27) == 50.3
+  doAssert roundedTop(49.73) == 49.7
+  doAssert roundedTop(120.0) == 120.0
+  doAssert roundedTop(220.4) == 220.0 # beyond 100 Hz a half hertz is within 0.5 %
+
 proc sameSweepReadsTheSame() =
   ## Noise under the difference limit is still the plan; noise over it, another taper, or a
   ## linear fade-in is not. A sweep 2 s longer, 2 Hz higher at its end or 1 Hz higher at its
@@ -1734,8 +1862,12 @@ proc main*() =
   noiseOutsideTheSweepIsNoSweep()
   sameSweepReadsTheSame()
   sweepTolerances()
+  sweepFailsOneQuantity()
+  recordedShareMargin()
+  roundedTopStep()
   baseTests()
   judgeChoice()
+  forceAgreementLimits()
   fullScalePerSignal()
   targetForce()
   bandWarnings()
