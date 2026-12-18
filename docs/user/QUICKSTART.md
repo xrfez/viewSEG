@@ -849,6 +849,7 @@ which file is being written. **Stop** finishes the file in progress and skips th
 rest; the line then says **Stopped.** The line above the table is the total (written,
 failed, skipped). The table is one row per file: the relative path, the outcome (and
 the reason when it failed), how many traces were written and dropped, and the notes.
+Hover a column header for its explanation.
 Columns can be resized. **Copy results** puts that table on the clipboard. **Export log...**
 (dim until a run has finished or was stopped) asks where to save a text file, by default
 `viewSEG-output-<date>-<time>.txt` in the destination folder, and writes it in the

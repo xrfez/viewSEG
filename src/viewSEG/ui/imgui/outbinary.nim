@@ -210,6 +210,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
           if ui.binFilled and i < ui.binValues.len and ui.binValues[i].len > 0:
             igTextDisabled("%s", ui.binValues[i].cstring)
             marks.mark("output.binary.shown " & f.name & " " & ui.binValues[i])
+            tip(BinShownTip)
           discard igTableNextColumn()
           let note = ui.binEdit.fieldNote(i)
           if note.text.len > 0:

@@ -1,26 +1,25 @@
 ## The Text header template window's labels and help, shared by its drawing and the
-## named `outputTextOptions` state read. A row's words are the ones the window draws;
-## its value is what the application holds (the templates the project keeps). The
-## template being edited (name, character set, lines, the cursor) is the user's draft
-## and belongs to the window. It is the Output window's own editor: window 18's rows
-## are in `core/outputdocs`.
+## named `outputTextOptions` state read. Save, Save as new and Delete report the
+## kept template count. The templates are in `project.textHeaders.items`. The
+## template being edited (name, character set, lines, the cursor) belongs to the window.
 
 import command, optiondocs, state
 from outputdocs import textWhy
+from project import MaxOutputTexts
 
 type
-  TextOption* = enum ## In the order of the controls in the window.
-    toName = "name"
-    toEbcdic = "charset.ebcdic"
-    toAscii = "charset.ascii"
-    toLines = "lines"
-    toInsert = "insert"
-    toImport = "import"
-    toUndoImport = "import.undo"
-    toSave = "save"
-    toSaveNew = "save.new"
-    toDelete = "delete"
-    toCancel = "cancel"
+  TextOption* = enum             ## In the order of the controls in the window.
+    toName = "name"              ## The draft template's name.
+    toEbcdic = "charset.ebcdic"  ## Select EBCDIC for the draft.
+    toAscii = "charset.ascii"    ## Select ASCII for the draft.
+    toLines = "lines"            ## Edit the text cards.
+    toInsert = "insert"          ## Insert a token in the cards.
+    toImport = "import"          ## Load cards from a text or SEG-Y file.
+    toUndoImport = "import.undo" ## Restore the cards from before the import.
+    toSave = "save"              ## Keep and use the draft, replacing a template of that name.
+    toSaveNew = "save.new"       ## Keep and use the draft under a new name.
+    toDelete = "delete"          ## Remove the kept template of the draft's name.
+    toCancel = "cancel"          ## Close the editor and discard the draft.
 
 const
   NameTaken* = "A template of this name is kept already; Save replaces it."
@@ -28,25 +27,23 @@ const
   NothingToDelete* = "No template of this name is kept."
     ## Why Delete is unavailable: the draft's name is not kept.
   TextDraft = "This is the user's draft in the Text header template window."
-  TextSaveChange = "command \"" & $ckOutputText & "\": textAction \"save\", textTemplate " &
-    "(the whole template: name, encoding \"ebcdic\" or \"ascii\" and lines; the `items` " &
-    "of project.textHeaders show the shape). It adds the template or replaces the kept " &
-    "one of that name, case ignored; then \"choose\" with its name uses it."
-  TextSaveNewChange = "command \"" & $ckOutputText & "\": textAction \"save\", " &
-    "textTemplate as for Save. The command replaces a kept template of the same name; " &
-    "Save as new is the same command with a name no kept template has."
+  TextSaveCommand = "command \"" & $ckOutputText & "\": textAction \"save\", textTemplate " &
+    "(the whole template with name, encoding \"ebcdic\" or \"ascii\" and lines). " &
+    "See project.textHeaders.items."
+  TextSaveChange = TextSaveCommand & " It adds the template or replaces the kept " &
+    "one of that name, case ignored. Then \"choose\" with its name to use it."
+  TextSaveNewChange = TextSaveCommand & " Use a new name. The command replaces a kept " &
+    "template of the same name, case ignored. Then \"choose\" with the new name to use it."
   TextDeleteChange = "command \"" & $ckOutputText & "\": textAction \"delete\", " &
     "textTemplate.name (the name of a kept template)."
+  CharsetHelp = "How the header is written in the file. EBCDIC is the traditional one. " &
+    "A copy of a SEG-Y file is written in the character set of its source."
 
   Words: array[TextOption, OptionDoc] = [
     toName: OptionDoc(label: "Name of this template",
       explain: "The name the project keeps this template by."),
-    toEbcdic: OptionDoc(label: "EBCDIC",
-      explain: "How the header is written in the file. EBCDIC is the traditional one. " &
-        "A copy of a SEG-Y file is written in the character set of its source."),
-    toAscii: OptionDoc(label: "ASCII",
-      explain: "How the header is written in the file. EBCDIC is the traditional one. " &
-        "A copy of a SEG-Y file is written in the character set of its source."),
+    toEbcdic: OptionDoc(label: "EBCDIC", explain: CharsetHelp),
+    toAscii: OptionDoc(label: "ASCII", explain: CharsetHelp),
     toLines: OptionDoc(label: "Lines",
       explain: "One card a line: at most 38 lines of 80 characters (cards 39 and 40 are " &
         "always written by the library). A word in braces is filled in for each file."),
@@ -76,23 +73,23 @@ func textTip*(option: TextOption): string {.inline.} =
   ## The control's ordinary help. A disabled control shows its reason instead.
   Words[option].explain
 
-func keptNames(st: AppState): seq[string] =
-  ## The names of the templates the project keeps; none without a project.
-  result = @[]
-  if st.inProject:
-    for t in st.outputTextsInEffect: result.add t.name
-
 func textDocs*(st: AppState): seq[OptionDoc] =
-  ## The window's controls in draw order. Save, Save as new and Delete hold the templates
-  ## the project keeps; the draft being edited is local.
-  let kept = st.keptNames
+  ## The controls in draw order. Save, Save as new and Delete give the kept template
+  ## count. Find the templates in `project.textHeaders.items`. With a project open,
+  ## an empty catalog prevents Delete and a full catalog prevents Save as new.
+  let kept = st.outputTextsInEffect.len
   for option in TextOption:
     var row = Words[option]
     row.id = "outputText." & $option
     case option
     of toSave, toSaveNew, toDelete:
-      row.value = if st.inProject: $kept.len & " kept" else: "none kept"
+      row.value = if st.inProject: $kept & " kept" else: "none kept"
       row.whyNot = st.textWhy
+      if row.whyNot.len == 0:
+        if option == toDelete and kept == 0:
+          row.whyNot = NothingToDelete
+        elif option == toSaveNew and kept >= MaxOutputTexts:
+          row.whyNot = outputTextCap()
       row.change = case option
         of toSave: TextSaveChange
         of toSaveNew: TextSaveNewChange

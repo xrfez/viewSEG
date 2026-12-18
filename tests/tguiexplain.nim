@@ -24,6 +24,10 @@
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
+## With BinShownTip omitted, "the shown binary value draws its tooltip did not happen".
+## Shortening the Results header, Undo import or enabled Delete tooltip fails the
+## named-read comparison for that control.
+## Removing the editor's template limit fails the Save as new tooltip comparison.
 ## Replacing the drawn Output All tooltip with "Tick" fails "Output selection.all tooltip cut".
 ## Replacing the drawn Output Filter tooltip with "Wrong" fails with "Output filter tooltip cut".
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
@@ -51,14 +55,19 @@
 
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
+from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
+from viewSEG/core/outputdocs import BinShownTip
+from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputtextdocs import NothingToDelete
+from viewSEG/core/project import MaxOutputTexts
 from viewSEG/core/reportdocs import relationsLayer
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
+from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/maplayers
 import utils/[fixtures, jobseed, sigfiles, waiting]
@@ -213,6 +222,19 @@ proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
+    let textData = fx.dir / "text data"
+    let outputDest = fx.dir / "written"
+    let textImport = fx.dir / "header.txt"
+    createDir(textData)
+    createDir(outputDest)
+    copyFile(land, textData / "shots.sgy")
+    writeFile(textImport, "C 1 IMPORTED\n")
+    let dialogs: DialogHook = proc (kind: DialogKind; location: string): seq[string] =
+      case kind
+      of dkOutputDest: result = @[outputDest]
+      of dkOutputSource: result = @[textData]
+      of dkOutputText: result = @[textImport]
+      else: discard
     var steps: seq[Step] = @[]
     var wait = 0
     var pointAt: Vec2
@@ -238,6 +260,15 @@ proc main*() =
       step("click " & mark, proc (f: FrameInfo) =
         f.pressMouse(pointAt, true, 1)
         f.pressMouse(pointAt, false, 1), after(3))
+    proc revealOutput(mark: string; f: FrameInfo): bool =
+      let item = f.markOf(mark)
+      let pane = f.markOf("output.pane.right")
+      if item.size.x <= 0 or pane.size.y <= 0: return false
+      if item.pos.y >= pane.pos.y + 2 and item.pos.y + item.size.y <=
+          pane.pos.y + pane.size.y - 2:
+        return true
+      f.scrollWheel(pane.centre, if item.pos.y > pane.pos.y: -2 else: 2)
+      result = false
     proc rightClick(mark: string) =
       ## A right click on plot `mark`, then Explain in the menu it opens.
       step("to " & mark, proc (f: FrameInfo) =
@@ -964,6 +995,9 @@ proc main*() =
       step("the signature partner is shown", noop, proc (f: FrameInfo): bool =
         let shown = f.core.shownFile(f.core.findPanel(MainPanel))
         shown >= 0 and f.core.sessions[shown].path == dat)
+      step("the floating signature plot closes", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+        proc (f: FrameInfo): bool = f.core.plots.len == 0)
 
     let manySets = fx.manySetsSegd(65)
     step("show a record with two pages of channel sets", proc (f: FrameInfo) =
@@ -981,11 +1015,15 @@ proc main*() =
     headersTip("sets.next", "headers.sets next")
     # the Text header template editor, in a project that can keep templates (last: a new
     # project closes the shown file the steps above need)
-    createDir(fx.dir / "text data")
     step("a project keeps templates", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "text job",
-        dataFolders: @[fx.dir / "text data"])),
+        dataFolders: @[textData])),
       proc (f: FrameInfo): bool = f.core.project.dir == fx.dir / "text job")
+    step("the Output fixture is shown", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[textData], showFirst: true)),
+      proc (f: FrameInfo): bool =
+        let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+        shown >= 0 and f.core.sessions[shown].path == textData / "shots.sgy")
     step("the SEG-Y format is held", proc (f: FrameInfo) =
       f.apply(Command(kind: ckWindows, window: widOutput,
         windowPatch: WindowPatch(output: OutputPatch(format: some(okSegy))))),
@@ -1020,9 +1058,61 @@ proc main*() =
         doAssert rect.size.x > 0, "output.text.delete is not shown"
         f.moveMouse(rect.centre),
         proc (f: FrameInfo): bool = drawsTooltip(NothingToDelete, "Text header delete", cutFrames))
+    click("output.text.import")
+    step("the text fixture is imported", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.text.import.undo").size.x > 0)
+    reportTip("Text header", "outputText", "import.undo", "output.text.import.undo")
+    step("the text catalog fills", proc (f: FrameInfo) =
+      for i in 0 ..< MaxOutputTexts:
+        f.apply(Command(kind: ckOutputText, textAction: otaSave,
+          textTemplate: OutputText(name: "Template " & $i, encoding: teAscii, lines: @["C01"]))),
+      proc (f: FrameInfo): bool = f.core.outputTextsInEffect.len == MaxOutputTexts)
+    reportTip("Text header", "outputText", "save.new", "output.text.savenew", "whyNot")
+    click("output.text.cancel")
+    step("a kept template is chosen", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOutputText, textAction: otaChoose,
+        textTemplate: OutputText(name: "Template 0"))),
+      proc (f: FrameInfo): bool =
+        f.markOf("output.text.window").size.x == 0 and f.core.outputTextInEffect == "Template 0")
+    click("output.text.edit")
+    step("the kept template is loaded", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.text.name Template 0").size.x > 0)
+    reportTip("Text header", "outputText", "save", "output.text.save")
+    reportTip("Text header", "outputText", "delete", "output.text.delete")
     click("output.text.cancel")
     step("the Text header editor closes", noop, proc (f: FrameInfo): bool =
       f.markOf("output.text.window").size.x == 0)
+    click("output.binary.edit")
+    step("the binary editor shows a value", noop, proc (f: FrameInfo): bool =
+      f.markNames("output.binary.shown jobId ").len == 1)
+    block:
+      var cutFrames = 0
+      step("the shown binary value draws its tooltip", proc (f: FrameInfo) =
+        let mark = f.markNames("output.binary.shown jobId ")[0]
+        f.moveMouse(f.markOf(mark).centre),
+        proc (f: FrameInfo): bool = drawsTooltip(BinShownTip, "Binary shown value", cutFrames))
+    click("output.binary.cancel")
+    step("the binary editor closes", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.binary.cancel").size.x == 0)
+    click("output.changeSource")
+    step("only the shown fixture is ticked", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.ready").size.x > 0 and
+        f.markNames("output.file ") == @["output.file shots.sgy on"])
+    click("output.changeDest")
+    step("the fixture is ready to write", noop, proc (f: FrameInfo): bool =
+      revealOutput("output.run", f))
+    reportTip("Output", "output", "run", "output.run")
+    click("output.run")
+    step("the fixture is written", noop, proc (f: FrameInfo): bool =
+      let summary = f.markNames("output.summary ")
+      if summary.len == 0: return false
+      doAssert summary == @["output.summary 1 0 0"], $summary & ": " & $f.markNames("output.row ")
+      result = true)
+    step("the results headers are visible", noop, proc (f: FrameInfo): bool =
+      revealOutput("output.results.file", f))
+    for column in ["file", "outcome", "written", "dropped", "notes"]:
+      let id = "results." & column
+      reportTip("Output", "output", id, "output." & id)
 
     var at = 0
     var started = false
@@ -1051,7 +1141,7 @@ proc main*() =
     let code = run(RunOptions(openPaths: @[land, sps[0], sps[1]], windowSize: (1600, 1000),
       theme: forceDark, persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
-      onFrame: onFrame))
+      dialogs: dialogs, onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name

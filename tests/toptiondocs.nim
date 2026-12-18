@@ -121,7 +121,8 @@ proc main*() =
       if row.change.len > 0:
         doAssert row.change.offeredKind and row.refused.len == 0, $row
     doAssert rows.rowOf("output.selection.shown").explain ==
-      "Tick the file the Seismic window shows, and no other.", "Only the shown file says another tip"
+      "Tick the file the Seismic window shows, and no other.",
+      "Only the shown file says another tip"
     doAssert rows.rowOf("output.revision").refused.startsWith(writeRefused(ckSettings)),
       "the Revision refusal is not the settings refusal"
     doAssert rows.rowOf("output.filter").label == "Filter by file name"
@@ -130,7 +131,8 @@ proc main*() =
 
   block outputTextWindowOptions:
     ## Seen to fail: giving the Only the shown file row BinShownTip fails "says another tip".
-  ## Seen to fail: giving the Save as new row the Save words made the label check fail.
+    ## Seen to fail: giving the Save as new row the Save words made the label check fail.
+    ## Giving Save as new the words "as for Save" loses the whole template's location.
     var st = initAppState()
     defer: st.shutdown()
     let rows = st.textDocs
@@ -143,6 +145,9 @@ proc main*() =
     doAssert rows.rowOf("outputText.charset.ascii").label == "ASCII"
     doAssert rows.rowOf("outputText.save.new").label == "Save as new"
     doAssert rows.rowOf("outputText.save").change != rows.rowOf("outputText.save.new").change
+    for id in ["outputText.save", "outputText.save.new"]:
+      doAssert "project.textHeaders.items" in rows.rowOf(id).change,
+        id & " does not name the whole template's location"
 
   block headersWindowOptions:
     var st = initAppState()

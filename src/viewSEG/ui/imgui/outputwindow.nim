@@ -19,6 +19,7 @@ import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
   namepreviewjobs, outputbinary, outputdocs, outputjobs, outputtext, outputtextdocs, panels,
   processing,
   settings, state, vendormaps, windowbook]
+from ../../core/project import MaxOutputTexts
 import ../../view/[filetable, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
 import fittext, focus, fonts, icons, marks, outbinary, outputparts, overflow, style
@@ -810,7 +811,13 @@ proc drawResults(ui: var OutputUi; marks: var Marks; outp: var OutputOutput) =
       igTableSetupColumn(ColNotes.cstring, ImGui_TableColumnFlags_WidthStretch.cint, 2,
         ImGuiID(4))
       igTableSetupScrollFreeze(0, 1)
-      igTableHeadersRow()
+      igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
+      for column, option in [ooResultFile, ooResultOutcome, ooResultWritten, ooResultDropped,
+          ooResultNotes]:
+        if igTableSetColumnIndex(cint(column)):
+          igTableHeader(option.outputLabel.cstring)
+          marks.mark("output." & $option)
+          tip(option.outputTip)
       for r in ui.result.items:
         let rel = slash(r.relative)
         igTableNextRow(0, 0)
@@ -1682,7 +1689,11 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
     tip(if saveWhy.len > 0: saveWhy else: toSave.textTip)
     if saveWhy.len > 0: marks.mark("output.text.save.dim " & saveWhy)
     igSameLine(0, -1)
-    let newWhy = if saveWhy.len > 0: saveWhy elif taken: NameTaken else: ""
+    let newWhy =
+      if saveWhy.len > 0: saveWhy
+      elif taken: NameTaken
+      elif names.len >= MaxOutputTexts: outputTextCap()
+      else: ""
     igBeginDisabled(newWhy.len > 0)
     if igButton((toSaveNew.textLabel & "##text").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
     igEndDisabled()

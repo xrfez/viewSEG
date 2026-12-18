@@ -2,6 +2,10 @@
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
 ## offered for SEG-D. With availability forced on, the held Correlated tick assertion fails.
+## Omitting the Text header catalog checks fails "Delete was offered with an empty catalog"
+## and "Save as new was offered at the template limit", respectively.
+## Removing either half of their part-selection check exposes the rows in the overview or in
+## an unrelated named read. Skipping the project reason check gives Delete the empty reason.
 ## The agent's tables of first-break picks and of geometry (`remote/tables`), without a window:
 ##
 ## On Windows the reserved name aux.sgy prevented fixture creation. Without
@@ -234,7 +238,8 @@ from viewSEG/core/shotlogsps import initShotSpsOptions
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputbinary import BinaryEntry, OutputBinary
 from viewSEG/core/outputnames import NamePart, OutputPattern, npStem, nsDot
-from viewSEG/core/project import VibJobWeights
+from viewSEG/core/outputtextdocs import NothingToDelete
+from viewSEG/core/project import MaxOutputTexts, VibJobWeights
 import viewSEG/core/app/[listsync, projectdbs, shottable]
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
@@ -1341,10 +1346,16 @@ proc main*() =
     doAssert "textAction \"delete\"" in rows.row("delete")["change"].getStr
     doAssert not st.stateReport(fe, "{}").body.hasKey("outputTextOptions"),
       "the named Text header read appeared in the overview"
+    doAssert not st.stateReport(fe, """{"parts":["program"]}""").body.hasKey("outputTextOptions"),
+      "the Text header read appeared in an unrelated named read"
     doAssert "outputTextOptions" in toolList(), "the Text header read is missing from the tool list"
     withFixtures fx:
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "text project")
       doAssert st.settle(st.inProject), "no Text header project"
+      let emptyDelete = readRows().row("delete")
+      doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
+        emptyDelete{"whyNot"}.getStr == NothingToDelete,
+        "Delete was offered with an empty catalog"
       st.apply Command(kind: ckOutputText, textAction: otaSave,
         textTemplate: OutputText(name: "Field", encoding: teAscii, lines: @["C01 FIELD"]))
       doAssert st.settle(st.outputTextsInEffect.len == 1), "the template was not kept"
@@ -1352,6 +1363,16 @@ proc main*() =
         let item = readRows().row(id)
         doAssert item["available"].getBool and not item.hasKey("whyNot") and
           item["value"] == %"1 kept", $item
+      for i in 1 ..< MaxOutputTexts:
+        st.apply Command(kind: ckOutputText, textAction: otaSave,
+          textTemplate: OutputText(name: "Field " & $i, encoding: teAscii, lines: @["C01 FIELD"]))
+      doAssert st.settle(st.outputTextsInEffect.len == MaxOutputTexts), "the catalog is not full"
+      let full = readRows()
+      let saveNew = full.row("save.new")
+      doAssert saveNew["value"] == %($MaxOutputTexts & " kept") and
+        not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputTextCap(),
+        "Save as new was offered at the template limit"
+      doAssert full.row("save")["available"].getBool, "Save cannot replace a kept template"
 
   block seismicOptionsNamed:
     var st = initAppState()

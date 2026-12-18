@@ -15,17 +15,17 @@ export TextDefaultName
 const
   TextWindowTitle* = "Text header template###output.text"
   CharsetLabel* = "Character set"
-  SaveButton* = toSave.textLabel ## the buttons of the binary header editor read the same words
-  SaveNewButton* = toSaveNew.textLabel
-  DeleteButton* = toDelete.textLabel
-  CancelButton* = toCancel.textLabel
+  SaveButton* = toSave.textLabel       ## Save label shared with the binary header editor.
+  SaveNewButton* = toSaveNew.textLabel ## Save as new label shared with the binary header editor.
+  DeleteButton* = toDelete.textLabel   ## Delete label shared with the binary header editor.
+  CancelButton* = toCancel.textLabel   ## Cancel label shared with the binary header editor.
   PreviewLabel* = "Preview"
   PreviewSample* = "No file is shown: sample values are filled in."
   PreviewReading* = "The file's values are being read: sample values are filled in."
   PreviewTitle* = "Read the shown file's values for a text header"
   PreviewTooBig* = "The file has too many traces to read here: sample values are filled in."
-  PreviewLimit* = 200_000        ## traces of a shown file read to fill the preview in
-  TextCapacity* = 12288          ## characters the lines box holds
+  PreviewLimit* = 200_000              ## traces of a shown file read to fill the preview in
+  TextCapacity* = 12288                ## characters the lines box holds
 
 type
   TextEdit* = object

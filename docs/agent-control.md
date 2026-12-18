@@ -219,7 +219,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `missingOptions` | no | The Missing traces window's controls and the values the application holds, only when named. |  |
 | `headersOptions` | no | Headers controls and their values, plus saved and default column arrays, only when named. |  |
 | `outputOptions` | no | The Output window's controls and the write choices the application holds, only when named. |  |
-| `outputTextOptions` | no | The Output window's Text header template editor: its controls and the templates the project keeps, only when named. |  |
+| `outputTextOptions` | no | The Text header template editor's controls and kept template count, only when named. See project.textHeaders.items for the templates. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -525,16 +525,19 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `whyNot` when the reference cannot be used. Change held write choices with
   `window settings`, `window: "output"` and the field under `windowPatch.output`.
   The source and destination, file ticks, Processing tick, inline name-pattern draft,
-  run and results belong to the window. To choose a saved pattern, template or set,
+  run and results belong to the window. The results column explanations appear on the
+  column headers. To choose a saved pattern, template or set,
   read the `items` in `project.namePatterns`, `project.textHeaders` or
   `project.binaryHeaders`. The items are also the complete values for the catalog
   commands' `save` actions.
 - Request `{"parts":["outputTextOptions"]}` for the Text header template editor's controls
   and tooltips (ids `outputText.*`). Save, Save as new and Delete hold how many templates the
-  project keeps and say why they are unavailable without a writable project. The name, the
+  project keeps and say why they are unavailable without a writable project. Delete is
+  unavailable when the catalog is empty. At 32 kept templates, Save as new is unavailable
+  and Save can still replace a kept template. The name, the
   character set, the lines, the token, Import, Undo import and Cancel are the user's draft
   and are refused. Save and Save as new are the `output text` command's `save` action with the
-  whole template (the `items` of `project.textHeaders` show its shape); Delete is its `delete`
+  whole template (see `project.textHeaders.items`). Delete is its `delete`
   action. The read works with the editor open, closed or never opened.
 - The overview gives ten `quality.*` rows and nine `missing.*` rows. Both include the
   File and Folder tabs, folder, subfolders, Run, untold choice, Export CSV, statistics

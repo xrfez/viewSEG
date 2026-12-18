@@ -31,7 +31,7 @@ project, the row is dim and its tooltip says so.
 - **In the shown file.** When the Seismic window shows a SEG-Y file, a dim column gives that
   file's own value of each field, read when the editor opens (the column says so while it is
   being read). It is empty for a file that is not SEG-Y, and for a Rev 2 field of a file that
-  is not Rev 2.
+  is not Rev 2. Hover a shown value for its explanation.
 - **Filter** shows only the fields with those letters in their name; **Only fields that are
   set** hides the others. Neither changes the set.
 - **Save** keeps the set in the project and uses it. **Save as new** does the same for a name

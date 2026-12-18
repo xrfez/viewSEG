@@ -75,8 +75,8 @@ const
       about: "The Output window's controls and the write choices the application holds, " &
         "only when named."),
     StatePart(name: "outputTextOptions",
-      about: "The Output window's Text header template editor: its controls and the " &
-        "templates the project keeps, only when named."),
+      about: "The Text header template editor's controls and kept template count, only when " &
+        "named. See project.textHeaders.items for the templates."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1433,8 +1433,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
   ## `qualityOptions`, `missingOptions`, `headersOptions`, `outputOptions` and
-  ## `outputTextOptions` give each window's controls when named, independently of the frontend. `headersOptions` includes
-  ## the saved columns and trace-table fields and the default fields as arrays.
+  ## `outputTextOptions` give each window's controls when named, independently of the frontend.
+  ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
