@@ -4964,7 +4964,7 @@ proc generateReference(state: var AppState; cmd: Command) =
   if tooLong.len > 0:
     state.ignore(cmd, tooLong)
     return
-  if g.name.strip.len == 0: g.name = defaultGenerateName(g)
+  if g.name.isEmptyOrWhitespace: g.name = defaultGenerateName(g)
   if state.refsLoaded:
     let problem = state.refs.nameProblem(g.name)
     if problem.len > 0:
@@ -5024,7 +5024,7 @@ proc pilotReference(state: var AppState; cmd: Command) =
   if bad.len > 0:
     state.ignore(cmd, bad)
     return
-  if rule.name.strip.len == 0: rule.name = defaultPilotName(rule)
+  if rule.name.isEmptyOrWhitespace: rule.name = defaultPilotName(rule)
   if state.refsLoaded:
     let problem = state.refs.nameProblem(rule.name)
     if problem.len > 0:
@@ -5074,7 +5074,7 @@ proc renameReference(state: var AppState; cmd: Command) =
   if cmd.refId.len == 0:
     state.ignore(cmd, "no reference was named")
     return
-  if cmd.refNewName.strip.len == 0:
+  if cmd.refNewName.isEmptyOrWhitespace:
     state.ignore(cmd, "a reference needs a name")
     return
   discard state.jobs.submit(JobSpec(title: "Rename a reference", lane: jlInteractive),

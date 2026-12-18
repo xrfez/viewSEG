@@ -267,7 +267,7 @@ proc underlayCommand*(state: var AppState; cmd: Command) =
       a.entry = initUnderlayEntry(placed.path, if placed.absolute.len >
           0: placed.absolute else: key)
       a.entry.byAgent = fromAgent
-    if why.len == 0 and cmd.underlayCode.strip.len > 0:
+    if why.len == 0 and not cmd.underlayCode.isEmptyOrWhitespace:
       why = crsCodeProblem(cmd.underlayCode)
       if why.len == 0:
         a.entry.crs = some(SourceCrs(def: CrsDef(code: normalCode(cmd.underlayCode)),
