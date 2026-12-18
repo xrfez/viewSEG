@@ -1922,7 +1922,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   drops the waiting verdict and says why in Messages. Rechecking a file on reopen
   suspends new verdicts even when the size and modification time still match.
   Outstanding writes are matched to the previous mark by content and file trace
-  across panels.
+  across panels. The picks table keeps its last completed marks snapshot while the
+  same content refreshes. Replacement answers need a current read of that content.
   An override must lie within that trace's sample
   times, read from the in-memory index built when the file opened.
   `state` supplies the project's own store id only when that database is active.

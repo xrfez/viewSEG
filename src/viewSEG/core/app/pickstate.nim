@@ -12,9 +12,10 @@
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
 ## - Stored marks are read for confirmed contents shown with the overlay on. Reads share
-##   one cache per content, refreshed after writes and changes to those contents. A failed
-##   read is asked again once before its reason is kept. `agentMarkAt` gives the mark a new
-##   verdict replaces. `waitsOn` matches outstanding writes by content and file trace.
+##   one cache per content. A refresh keeps the last completed snapshot visible while the
+##   same content is read again. A failed read is asked again once before its reason is kept.
+##   Replacement answers need a fresh snapshot. `waitsOn` matches outstanding writes by
+##   content and file trace.
 
 import std/[math, options, os, strutils, tables]
 from parseSEG import index
@@ -65,7 +66,7 @@ type
 
   PickStanding* = enum
     pmReading ## a read is due or in flight
-    pmReady   ## the read is complete: `rows` holds the marks
+    pmReady   ## `rows` holds the last completed read, including during a refresh
     pmWhyNot  ## the marks cannot be shown: `whyNot` says why
 
   PickMarks* = object ## The stored marks of a content, as far as a read has got.
@@ -124,15 +125,19 @@ func agentMarkAt*(marks: PickMarks; trace: int): Replaced =
     for m in marks.rows:
       if m.trace == trace and m.source == psAgent: return Replaced(standing: pmReady, mark: some(m))
 
-func marksFor*(p: PickState; store: StoreId; content: ContentId): PickMarks =
-  ## The visible content's completed read; reading while a read is due or in flight.
+func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false): PickMarks =
+  ## The visible content's last completed read or its refusal. With `fresh`, also return
+  ## `pmReading` with empty rows while a refresh is due or in flight.
   if p.readStore == store and int64(content) in p.reads:
-    result = p.reads[int64(content)].snapshot
+    let read {.cursor.} = p.reads[int64(content)]
+    if fresh and (read.dirty or read.request != NoRequest): return PickMarks()
+    result = read.snapshot
 
 proc refresh(p: var PickState; content: int64) =
-  p.reads[content].dirty = true
-  p.reads[content].retried = false
-  p.reads[content].snapshot = PickMarks()
+  template read: untyped = p.reads[content]
+  read.dirty = true
+  read.retried = false
+  if read.snapshot.standing == pmWhyNot: read.snapshot = PickMarks()
 
 proc changed*(p: var PickState; change: StoreChange) =
   ## Refresh visible contents named in a change from their own database.

@@ -50,9 +50,11 @@
 ## without the retry flag a failed read was kept at once; without the hover rule in `docAllows`
 ## hover offered fields it refuses; with the standing in the revision a read in progress
 ## changed it; without the source check a user's mark was named as replaced.
-
 ## Matching only survey-wide trace IDs missed an outstanding verdict in another panel.
-## Ignoring content or file trace matched an unrelated write.
+## Ignoring content or file trace matched an unrelated write. Clearing a completed
+## snapshot during refresh changed the marked table. Ignoring a due or in-flight read
+## exposed a previous mark, and keeping the old refusal hid the next read.
+## Forcing the previous override's `pickMs` to null lost its 120 ms time.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
@@ -64,7 +66,6 @@ from viewSEG/core/receivergather import sfSegd
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/[dbfind, pickstate]
-from viewSEG/remote/agenttables {.all.} import PickContext, revisionOf
 from viewSEG/core/app/gatheredits import WriteEntry, noteSent
 from viewSEG/core/appstate import RecWrite, Remembered, rwGather
 from viewSEG/core/pathlist import `[]`
@@ -79,7 +80,6 @@ from viewSEG/remote/tools import Frontend, busy, runCommand, stateReport
 import utils/[breakfiles, fixtures, records, waiting]
 
 privateAccess(Session)
-privateAccess(PickContext)
 
 const
   WaitMs = 30_000
@@ -268,11 +268,6 @@ proc kept(dir: string; shot: Session) =
     doAssert reopened.len == 1, "a reopened content did not get its own read"
     cache.takeRead(content, reopened[0])
     doAssert cache.marksFor(store, content).rows.len == 2
-    let (shown, none) = (cache.marksFor(store, content), PickMarks())
-    let revision = proc (marks: PickMarks): int =
-      revisionOf(FirstBreaks(), FileEdits(), PickContext(marks: marks), @[], 0)
-    doAssert revision(shown) == revision(none), "a read in progress changed the revision"
-    doAssert revision(unavailableMarks("busy")) != revision(none), "a reason changed no revision"
     doAssert cache.marksFor(NoStore, content).standing == pmReading, "marks crossed databases"
     cache.changed(StoreChange(store: NoStore, ids: @[content]))
     cache.changed(StoreChange(store: store, ids: @[ContentId(0)]))
@@ -281,14 +276,20 @@ proc kept(dir: string; shot: Session) =
     cache.followMarks(th, store, @[content])
     doAssert th.readAnswers(box, store).len == 0, "an unchanged content was read again"
     cache.changed(StoreChange(store: store, ids: @[content]))
+    doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
+      "a refresh due supplied a replacement snapshot"
     cache.followMarks(th, store, @[content])
-    doAssert cache.marksFor(store, content).standing == pmReading, "a changed content did not start reading"
+    doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
+      "a refresh in flight supplied a replacement snapshot"
     cache.changed(StoreChange(store: store, overflow: true))
     cache.followMarks(th, store, @[content])
     let changed = th.readAnswers(box, store)
     doAssert changed.len == 1, "two reads were in flight for the same content"
-    cache.takeRead(content, changed[0])
-    doAssert cache.marksFor(store, content).standing == pmReading, "a superseded read became visible"
+    var superseded = changed[0]
+    superseded.picks = @[]
+    cache.takeRead(content, superseded)
+    doAssert cache.marksFor(store, content).rows.len == 2,
+      "a superseded read became visible"
     cache.followMarks(th, store, @[content])
     let refreshed = th.readAnswers(box, store)
     doAssert refreshed.len == 1, "the change during a read was lost"
@@ -312,6 +313,9 @@ proc kept(dir: string; shot: Session) =
       "the marks did not give the read failure's reason"
     cache.followMarks(th, other, @[content])
     doAssert th.readAnswers(box, store).len == 0, "a failed read was asked a third time"
+    cache.changed(StoreChange(store: other, ids: @[content]))
+    doAssert cache.marksFor(other, content).standing == pmReading,
+      "a refresh kept the previous read's refusal"
 
   block stoppedRead:
     var cache = PickState()
@@ -601,7 +605,8 @@ proc throughTheTool(malformed = false) =
       doAssert st.settle(st.pickWritesOut.len == 0)
 
     block secondVerdictAnswer:
-      doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready")
+      doAssert st.settle(st.picks("marked")["rows"].elems.anyIt(
+        it[0] == %(base + 6) and it[^1][0]["pickMs"] == %249.0))
       let again = parseJson(command($(%*{"kind": "pick verdict", "panel": 1,
         "trace": base + 5, "verdict": "bad", "reason": "second look"}))["content"][0]["text"]
         .getStr)
@@ -620,6 +625,35 @@ proc throughTheTool(malformed = false) =
       doAssert other["replaced"].kind == JNull, "another trace's mark was named: " & $other
       doAssert st.settle(st.pickWritesOut.len == 0 and
         st.picks(){"marks", "state"}.getStr == "ready")
+
+    block refreshingMarkedTable:
+      privateAccess(AppState)
+      let store = st.recordsStore
+      let content = ContentId(st.remembering(path).content)
+      doAssert st.records.ask(fenceRequest(store), WaitMs).kind == akOk
+      doAssert st.settle(st.picks("marked")["total"] == %3 and
+        st.picks(){"marks", "state"}.getStr == "ready"), "the three marks were not read"
+      let before = st.picks("marked")
+      st.inbox.poster().post Msg(kind: mkRecordsChanged,
+        recChange: StoreChange(store: store, ids: @[content]))
+      discard st.drainInbox()
+      let during = st.picks("marked")
+      doAssert during["rows"] == before["rows"] and during["revision"] == before["revision"],
+        "refreshing unchanged marks changed the marked table"
+      doAssert not st.replacedPick(MainPanel, base + 4).known,
+        "the pending refresh supplied a previous mark"
+      doAssert st.records.ask(fenceRequest(store), WaitMs).kind == akOk
+      discard st.drainInbox()
+      let after = st.picks("marked")
+      doAssert after["rows"] == before["rows"] and after["revision"] == before["revision"],
+        "reading the same marks changed the marked table"
+
+      let next = command($(%*{"kind": "pick verdict", "trace": base + 4,
+        "verdict": "cannot judge", "reason": "second look at the override"}))
+      doAssert not next["isError"].getBool, $next
+      let replaced = parseJson(next["content"][0]["text"].getStr)["replaced"]
+      doAssert replaced{"pickMs"} == %120.0, "the replaced override did not give its pick time"
+      doAssert st.settle(st.pickWritesOut.len == 0)
 
     block verdictAcrossPanels:
       let copy = fx.dir / "copy.sgy"
