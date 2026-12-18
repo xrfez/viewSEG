@@ -30,15 +30,16 @@
 ## any stage unlike the shown one (not only a later one), the step holding the run's record
 ## behind its job's end fails with "a stale record ticked the file again: 3 of 3" on every run.
 ##
-## Every control's tooltip is the words the named read `vibratorQcOptions` gives it (Run, Cancel
-## excepted while greyed: a disabled Run says why). With the Filter tooltip a literal, "the filter
-## tooltip is the named read's did not happen".
+## Every control's tooltip is the words the named read `vibratorQcOptions` gives it (a greyed
+## Run excepted: its tooltip is the window's own reason). With the Filter tooltip a literal,
+## "the filter tooltip is the named read's did not happen".
 ##
-## With the run record used for options again, "run should say Choose a folder or files."
-## fails after configuring the window and before choosing any files.
-## With the old result and job checks, "sort should say No results yet" fails before a run.
-## Without Cancel's tooltip, "a file unticked while a command's run judges stays unticked
-## at its end" cannot advance past the hover.
+## The named read describes the going or last run and the `run vibrator qc` command, with the
+## window open and closed; the user's unrun picks, ticks, filter and sort give no value. With
+## the Folder... value left empty, "folder should read" fails while a command's run lists; with
+## Cancel's reason while listing removed, "cancel should say The window shows no Cancel".
+## Without Cancel's tooltip, "a file unticked while a command's run judges stays
+## unticked at its end" cannot advance past the hover.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -49,7 +50,7 @@ import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, si
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
 from viewSEG/core/reportrun import RunGoingWhy
-from viewSEG/core/vibqcdocs import NoRunGoing
+from viewSEG/core/vibqcdocs import CancelListingWhy, NoRunGoing, UserChoiceWhy
 import viewSEG/ui/imgui/app
 import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
@@ -428,33 +429,32 @@ proc main*() =
       ## The words of the tooltip open on the control `id`; "" when none is.
       let prefix = "vibfolder." & id & ".tip:"
       for n in f.markNames(prefix): return n[prefix.len .. ^1]
-    proc hoverTip(id, mark: string; disabled = false) =
-      # The tooltip shows the named row's explanation or its disabled reason.
+    proc hoverTip(id, mark: string; greyed = "") =
+      # The tooltip shows the named row's explanation, or `greyed`: the window's own reason.
       var expected = ""
       step("the " & id & " tooltip is the named read's", proc (f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
-        let key = if disabled: "whyNot" else: "explain"
-        expected = f.optionOf(id){key}.getStr
-        doAssert expected.len > 0, id & " has no " & key
+        expected = if greyed.len > 0: greyed else: f.optionOf(id)["explain"].getStr
+        doAssert expected.len > 0, id & " has no explain"
         f.moveMouse(rect.centre),
         proc (f: FrameInfo): bool = f.shownTip(id) == expected)
 
-    step("the unchosen Run row explains the disabled button", noop, proc (f: FrameInfo): bool =
-      f.need("run", NothingChosen)
-      f.need("selection", NothingChosen)
-      f.need("sort", NoRows)
+    step("the Run row is the command's, not the window's", noop, proc (f: FrameInfo): bool =
+      f.available("run")
+      for id in ["selection", "sort"]: f.need(id, UserChoiceWhy)
       f.valueIs("sort", "")
+      f.need("copy", NoRows)
       true)
-    hoverTip("run", "vibfolder.run", disabled = true)
+    hoverTip("run", "vibfolder.run", greyed = NothingChosen)
     step("a listed empty folder offers no ticks", proc (f: FrameInfo) =
       answer = @[empty]
       f.click(f.markOf("vibfolder.folder").centre),
       proc (f: FrameInfo): bool =
         if f.markOf("vibfolder.chosen Folder: " & empty).size.x == 0 or
             f.markOf("vibfolder.ready").size.x == 0: return false
-        f.need("selection", NoFiles)
-        f.need("run", NoTicked)
+        f.need("selection", UserChoiceWhy)
+        f.available("run")
         true)
     proc chooseFolder(f: FrameInfo) =
       asked.setLen 0
@@ -485,9 +485,9 @@ proc main*() =
         f.markOf("vibfolder.file deep.dat").size.x > 0 and
         f.markOf("vibfolder.ticked 4 of 4").size.x > 0
       if result:
-        f.valueIs("folder", folder)
-        f.valueIs("subfolders", "on")
-        f.valueIs("selection", "4 of 4")
+        f.valueIs("folder", "")
+        f.valueIs("subfolders", "off")
+        f.valueIs("selection", "")
         f.available("run")
     step("Include subfolders lists the folders under it", tickSubfolders, subfoldersListed)
 
@@ -515,9 +515,8 @@ proc main*() =
       doAssert f.markOf("vibfolder.file good.dat").size.x > 0 and
         f.markOf("vibfolder.file deep.dat").size.x > 0
       doAssert f.markOf("vibfolder.file reversed.dat").size.x == 0, "a file not chosen was listed"
-      f.valueIs("folder", "")
-      f.valueIs("files", "2 files, from " & folder)
-      f.valueIs("selection", "2 of 2")
+      f.valueIs("files", "")
+      f.valueIs("selection", "")
       true
     step("Files... lists those files", chooseFiles, filesChosen)
 
@@ -636,11 +635,11 @@ proc main*() =
     proc sortVerdict(f: FrameInfo) = f.click(f.markOf("vibfolder.header Verdict").centre)
     proc sortedVerdict(f: FrameInfo): bool =
       result = f.markOf("vibfolder.sort Verdict").size.x > 0
-      if result: f.valueIs("sort", "Verdict ascending")
+      if result: f.valueIs("sort", "")
     step("a click on Verdict sorts by Verdict", sortVerdict, sortedVerdict)
     step("another click reverses the sort", sortVerdict, proc (f: FrameInfo): bool =
       result = f.markOf("vibfolder.sort Verdict-").size.x > 0
-      if result: f.valueIs("sort", "Verdict descending"))
+      if result: f.valueIs("sort", ""))
 
     var filterAt = vec2(0, 0)
     proc startFilter(f: FrameInfo) =
@@ -653,7 +652,7 @@ proc main*() =
       if wait < 14: return false
       result = f.markOf("vibfolder.row reversed.dat fail").size.x > 0 and
         f.markOf("vibfolder.row good.dat pass").size.x == 0
-      if result: f.valueIs("filter", "reversed")
+      if result: f.valueIs("filter", "")
     step("the filter shows the reversed file", startFilter, filtered)
 
     var exportClicked = false
@@ -730,12 +729,12 @@ proc main*() =
       of 2:
         if f.markOf("vibfolder.ticked 0 of 3").size.x == 0: return false
         doAssert f.markOf("vibfolder.run.disabled").size.x > 0, "None left Run enabled"
-        f.need("run", NoTicked)
-        f.valueIs("selection", "0 of 3")
+        f.available("run")
+        f.valueIs("selection", "")
         f.moveMouse(f.markOf("vibfolder.run").centre)
         inc tickPhase
       of 3:
-        if f.shownTip("run") != f.optionOf("run")["whyNot"].getStr: return false
+        if f.shownTip("run") != NoTicked: return false
         f.click(f.markOf("vibfolder.all").centre)
         inc tickPhase
       else:
@@ -744,7 +743,7 @@ proc main*() =
           f.markOf("vibfolder.run.disabled").size.x == 0
         if result:
           f.available("run")
-          f.valueIs("selection", "3 of 3")
+          f.valueIs("selection", "")
     step("All and None tick the list", openFiles, ticks)
 
     var phase = 0
@@ -783,8 +782,10 @@ proc main*() =
       of 0:
         if stage == rsListing and f.markOf("vibfolder.progress").size.x > 0 and
             f.markOf("vibfolder.run.disabled").size.x > 0:
-          for id in ["folder", "files", "subfolders"]: f.available(id)
-          for id in ["all", "none", "selection", "run", "cancel"]: f.need(id, ListingPhase)
+          for id in ["run", "folder", "subfolders"]: f.need(id, RunGoingWhy)
+          for id in ["files", "all", "none", "selection"]: f.need(id, UserChoiceWhy)
+          f.need("cancel", CancelListingWhy)
+          f.valueIs("folder", folder)
           doAssert "vibratorQc.listJob" in f.optionOf("cancel")["change"].getStr
           discard f.core.jobs.submit(JobSpec(title: "hold", lane: jlBackground), heldSecond)
           firstGate.open()
@@ -793,10 +794,10 @@ proc main*() =
         if stage == rsRunning and f.markOf("vibfolder.cancel").size.x > 0 and
             f.markOf("vibfolder.tick good.dat").size.x > 0:
           for id in ["all", "none", "selection"]:
-            f.available(id)
+            f.need(id, UserChoiceWhy)
             doAssert "next Run" in f.explainOf(id), id & " does not say when the edit applies"
-          f.need("run", RunGoingWhy)
-          for id in ["folder", "files", "subfolders"]: f.need(id, RunGoingWhy)
+          for id in ["run", "folder", "subfolders"]: f.need(id, RunGoingWhy)
+          f.need("files", UserChoiceWhy)
           f.available("cancel")
           doAssert "vibratorQc.listJob" in f.optionOf("cancel")["change"].getStr
           f.moveMouse(f.markOf("vibfolder.cancel").centre)
@@ -807,17 +808,17 @@ proc main*() =
           inc followPhase
       of 3:
         if f.markOf("vibfolder.ticked 0 of 3").size.x > 0:
-          f.valueIs("selection", "0 of 3")
+          f.valueIs("selection", "")
           f.click(f.markOf("vibfolder.all").centre)
           inc followPhase
       of 4:
         if f.markOf("vibfolder.ticked 3 of 3").size.x > 0:
-          f.valueIs("selection", "3 of 3")
+          f.valueIs("selection", "")
           f.clickBox("vibfolder.file good.dat")
           inc followPhase
       of 5:
         if f.markOf("vibfolder.untick good.dat").size.x > 0:
-          f.valueIs("selection", "2 of 3")
+          f.valueIs("selection", "")
           secondGate.open()
           inc followPhase
       of 6:
@@ -911,7 +912,8 @@ proc main*() =
           f.markOf("vibfolder.export").size.x > 0 and
           f.markOf("vibfolder.header File").size.x > 0:
         secondGate.open()
-        for id in ["copy", "export", "sort"]: f.available(id)
+        for id in ["copy", "export"]: f.available(id)
+        f.need("sort", UserChoiceWhy)
         f.need("cancel", NoRunGoing)
         result = true
     step("cancelling a user Run leaves its results controls available", runToCancel, cancelledOwn)
@@ -920,9 +922,12 @@ proc main*() =
       proc (f: FrameInfo): bool =
         result = f.markOf("vibfolder.files").size.x > 0
         if not result and wait mod 8 == 0: f.click(f.markOf("vibfolder.tab Files").centre))
-    step("the named read follows a new choice after a run", chooseFiles, proc (f: FrameInfo): bool =
+    step("a new pick after a run is the user's: the read keeps the run's folder", chooseFiles,
+      proc (f: FrameInfo): bool =
       result = filesChosen(f)
-      if result: doAssert f.core.folderRun(frVibrator).folder == folder)
+      if result:
+        doAssert f.core.folderRun(frVibrator).folder == folder
+        f.valueIs("folder", folder))
 
     var budgetAt = -1
     var builtAt = 0
@@ -959,6 +964,28 @@ proc main*() =
       f.click(vec2(round(r.pos.x + r.size.x - 17), round(r.pos.y + 12)))
     step("the close button hides the window", pressClose, proc (f: FrameInfo): bool =
       awVibFolder in f.hiddenWindows)
+
+    # The window is closed and not drawn: the read follows a command's run all the same.
+    var closedSerial = 0
+    proc closedRun(f: FrameInfo) =
+      closedSerial = f.core.folderRun(frVibrator).serial
+      f.apply Command(kind: ckRunVibratorQc, vibFolder: folder, vibSubfolders: true)
+    proc closedRead(f: FrameInfo): bool =
+      let run = f.core.folderRun(frVibrator)
+      doAssert awVibFolder in f.hiddenWindows, "the window was shown again"
+      if run.serial != closedSerial + 1: return false
+      f.valueIs("folder", folder)
+      f.valueIs("subfolders", "on")
+      case run.stage
+      of rsListing: f.need("cancel", CancelListingWhy)
+      of rsRunning: f.available("cancel")
+      else: discard
+      result = run.stage == rsDone
+      if result:
+        for id in ["copy", "export", "run", "folder"]: f.available(id)
+        f.need("cancel", NoRunGoing)
+        f.need("files", UserChoiceWhy)
+    step("with the window closed, the read follows a command's run", closedRun, closedRead)
 
     var at = 0
     var started = false

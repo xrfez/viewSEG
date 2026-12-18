@@ -49,8 +49,6 @@ type
       ## The explanations of Generate's previews, as drawn in the last frame.
     reopenOptions*: proc (): seq[OptionDoc] {.closure.}
       ## The Reopen dialog's current rows, including edits while it is open.
-    vibratorQcOptions*: proc (): seq[OptionDoc] {.closure.}
-      ## The Vibrator QC window's rows with its current choices and reasons.
     seismicOptions*: proc (): seq[OptionDoc] {.closure.}
       ## The Seismic window's option rows with its live input values.
     mapOptions*: proc (): seq[OptionDoc] {.closure.}

@@ -401,19 +401,21 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   with `{"parts":["vibratorQcOptions"]}`. The rows cover Run, Cancel, Copy, Export CSV..., the
   Files tab, Folder..., Files..., Include subfolders, All, None, the file selection, the
   Results tab, Filter the rows and the column headers; each has its tooltip as `explain` and
-  an ID such as `vibratorQc.subfolders`. `value` reads the window's current folder, chosen
-  files, subfolder tick, ticked count, filter and sort, including edits before the first Run or
-  since the last one. The separate `vibratorQc` part describes the run. A disabled Run gives
-  the same `whyNot` as the button's tooltip. `run vibrator qc` has its own command refusals.
-  All, None and the file ticks are usable whenever the list has files. Changes made while
-  judging apply to the next Run. `run vibrator qc` (`vibFolder`, `vibSubfolders`) chooses a
-  folder and whether to include subfolders, then starts a run. The folder and file controls
-  can still be used during listing. The window shows Cancel during judging, and offers Copy,
-  Export CSV... and sortable headers when it holds a results table, including after
-  cancellation. The Cancel row tells you which job to pass to `cancel job`. Use
-  `vibratorQc.listJob` when present, otherwise `vibratorQc.job`. Files..., the ticks, All, None,
-  the filter, the sort, Copy, Export CSV... and the tabs have no command and say so in `refused`.
-  The overview omits this part.
+  an ID such as `vibratorQc.subfolders`. The rows describe what the application holds, the
+  same whether the window is open, closed, never opened or the application is minimized:
+  `value` of Folder... and Include subfolders is the going or last run's folder and
+  subfolders (the run the separate `vibratorQc` part describes). Run, Folder... and Include
+  subfolders are available when `run vibrator qc` (`vibFolder`, `vibSubfolders`) would be
+  accepted, else `whyNot` is that command's refusal; the window's own Run may still be greyed
+  until the user chooses and ticks files there. Cancel is available while the run judges;
+  while an agent's run lists its files the window shows no Cancel, and its `whyNot` says that
+  `cancel job` with `vibratorQc.listJob` stops the listing. The Cancel row tells you which job
+  to pass to `cancel job`: `vibratorQc.listJob` when present, otherwise `vibratorQc.job`. Copy
+  and Export CSV... are available when the run is done, or was cancelled while judging.
+  The files picked, the ticks (All, None, the file selection), the filter and the sort are the
+  user's unrun choices in the window: those rows give no `value` and say so in `whyNot`.
+  Files..., the ticks, the filter, the sort, Copy, Export CSV... and the tabs have no command
+  and say so in `refused`. The overview omits this part.
 - `vibratorOptions` gives the controls of each open Vibrator analysis window in draw order.
   Request it with `{"parts":["vibratorOptions"]}`. The rows cover Roles... (the polarity line's
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,

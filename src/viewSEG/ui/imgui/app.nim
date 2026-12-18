@@ -711,7 +711,6 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
     ui.map.show(view)
     true
   result.reopenOptions = proc (): auto = ui.reopen.reopenOptions(ui.core)
-  result.vibratorQcOptions = proc (): auto = ui.vibfolder.vibratorQcOptions(ui.core)
   result.mapOptions = proc (): auto = ui.map.mapOptions(ui.core)
   result.seismicOptions = proc (): auto = ui.trace.seismicOptions(ui.core, ui.look.theme)
   result.arrangement = proc (): string = $igSaveIniSettingsToMemory(nil)

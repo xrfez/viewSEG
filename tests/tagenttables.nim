@@ -178,8 +178,9 @@ import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
 from viewSEG/core/vibprofile import VibQcProfile
-from viewSEG/core/vibqcdocs import NoRows, NoRunGoing, NothingChosen
-from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsListing
+from viewSEG/core/vibqcdocs import CancelListingWhy, NoRows, NoRunGoing, UserChoiceWhy
+from viewSEG/core/reportdocs import RunGoingWhy
+from viewSEG/core/app/reportruns import frVibrator, rsCancelled, rsDone, rsListing
 import viewSEG/core/filesystem
 import viewSEG/core/[agentlevel, tracerules]
 from viewSEG/core/properties import bytesText
@@ -1091,23 +1092,36 @@ proc main*() =
       ids.count(prefix & "units") == 1, kind & " kg | lb row should follow " & after
 
   block vibratorQcOptionsNamed:
-    # Without the frontend, choices start empty. The run's choices still belong to the
-    # paged run part. With Cancel back to naming only the command's returned id,
-    # "Cancel does not name vibratorQc.listJob" fails.
+    # The rows describe what AppState holds: the going or last run's folder and subfolders,
+    # the command's refusal for Run, Folder and Subfolders, Cancel, Copy and Export by the
+    # run's stage; the user's unrun choices give no value. The read takes nothing from a
+    # window, so it is the same with the window open, closed, never opened or the app
+    # minimized: a bare Frontend (no window) and a minimized one read alike at every stage.
+    # Seen to fail: with the window's own Run reason, "Run is refused though the command
+    # brings its folder"; with the folder from the window's choice, "the folder is not the
+    # run's"; with Cancel available while listing, "Cancel while listing"; with the callback
+    # field put back on Frontend, "the window supplies the rows".
     withFixtures fx:
       var st = initAppState()
       defer: st.shutdown()
       const part = """{"parts":["vibratorQcOptions"]}"""
-      let fe = Frontend()
+      let bare = Frontend()
+      let asleep = Frontend(shoot: proc (target: string): Shot =
+        Shot(error: "the window is minimized"))
+      doAssert not compiles(bare.vibratorQcOptions), "the window supplies the rows"
       const ids = ["run", "cancel", "copy", "export", "tab.files", "folder", "files",
         "subfolders", "all", "none", "selection", "tab.results", "filter", "sort"]
-      proc rowsOf(): JsonNode =
+      const users = ["files", "all", "none", "selection", "filter", "sort"]
+      proc rowsOf(fe: Frontend): JsonNode =
         st.stateReport(fe, part).body["vibratorQcOptions"]["options"]
       proc row(id: string): JsonNode =
-        for r in rowsOf():
+        let rows = rowsOf(bare)
+        doAssert rows == rowsOf(asleep), "a minimized app reads other rows"
+        for r in rows:
           if r["id"].getStr == "vibratorQc." & id: return r
         doAssert false, "no row " & id
-      let rows = rowsOf()
+      proc why(id: string): string = row(id){"whyNot"}.getStr
+      let rows = rowsOf(bare)
       doAssert rows.len == ids.len
       for i in 0 ..< rows.len:
         let r = rows[i]
@@ -1115,49 +1129,72 @@ proc main*() =
         doAssert r["explain"].getStr.len > 0 and r["label"].getStr.len > 0, $r
         doAssert r["available"].getBool == not r.hasKey("whyNot"), $r
         doAssert r.hasKey("change") != r.hasKey("refused"), "change or refused: " & $r
-      doAssert row("run")["whyNot"].getStr == NotConfigured, $row("run")
-      doAssert row("copy")["whyNot"].getStr == NoRows and
-        row("cancel")["whyNot"].getStr == NoRunGoing, $rows
-      doAssert row("selection")["whyNot"].getStr == NothingChosen
+      doAssert why("run") == NotConfigured and why("folder") == NotConfigured, $row("run")
+      doAssert why("copy") == NoRows and why("export") == NoRows and
+        why("cancel") == NoRunGoing, $rows
       doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off"
+      for id in users:
+        doAssert why(id) == UserChoiceWhy and row(id)["value"].getStr == "", $row(id)
+        doAssert row(id)["refused"].getStr.len > 0, id
       for id in ["run", "folder", "subfolders"]:
         doAssert "run vibrator qc" in row(id)["change"].getStr, id
       doAssert "cancel job" in row("cancel")["change"].getStr
-      for id in ["files", "all", "none", "selection", "filter", "sort", "copy", "export"]:
+      for id in ["copy", "export"]:
         doAssert row(id)["refused"].getStr.len > 0, id
-      doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey(
+      doAssert not st.stateReport(bare, """{"parts":["plots"]}""").body.hasKey(
         "vibratorQcOptions"), "a different named part includes Vibrator QC options"
-      doAssert not st.stateReport(fe, "{}").body.hasKey("vibratorQcOptions"),
+      doAssert not st.stateReport(bare, "{}").body.hasKey("vibratorQcOptions"),
         "the overview includes Vibrator QC options"
 
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "qcproject")
       doAssert st.settle(st.inProject), "the project was not opened"
       st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(harmonics: 7))
       doAssert st.hasVibProfileInEffect
-      doAssert row("run")["whyNot"].getStr == NothingChosen, $row("run")
-      let empty = fx.dir / "novib"
-      createDir(empty)
+      for id in ["run", "folder", "subfolders"]:
+        doAssert row(id)["available"].getBool,
+          "Run is refused though the command brings its folder: " & $row(id)
       st.useLiveAgentLevel(alChange)
       var applied = false
-      let started = st.runCommand(fe, $(%*{"kind": "run vibrator qc", "vibFolder": empty,
+      let sigs = fx.dir / "sigs"
+      createDir(sigs)
+      discard datFile(sigs, "one.dat")
+      let judged = st.runCommand(bare, $(%*{"kind": "run vibrator qc", "vibFolder": sigs,
         "vibSubfolders": true}), applied)
+      doAssert applied and not judged.isError, judged
+      doAssert st.folderRun(frVibrator).stage == rsListing
+      doAssert row("folder")["value"].getStr == sigs and
+        row("subfolders")["value"].getStr == "on", "the folder is not the run's: " & $rowsOf(bare)
+      for id in ["run", "folder", "subfolders"]:
+        doAssert why(id) == RunGoingWhy, $row(id)
+      doAssert why("cancel") == CancelListingWhy, "Cancel while listing: " & $row("cancel")
+      doAssert "vibratorQc.listJob" in row("cancel")["change"].getStr, $row("cancel")
+      doAssert st.settle(st.folderRun(frVibrator).stage == rsDone), $st.folderRun(frVibrator)
+      for id in ["copy", "export", "run", "folder"]:
+        doAssert row(id)["available"].getBool, $row(id)
+      doAssert why("cancel") == NoRunGoing and row("folder")["value"].getStr == sigs
+      for id in users: doAssert why(id) == UserChoiceWhy, id
+
+      let empty = fx.dir / "novib"
+      createDir(empty)
+      let started = st.runCommand(bare, $(%*{"kind": "run vibrator qc", "vibFolder": empty}),
+        applied)
       doAssert applied and not started.isError, started
       doAssert st.folderRun(frVibrator).stage == rsListing
       const runPart = """{"parts":["vibratorQc"]}"""
-      let listing = st.stateReport(fe, runPart).body["vibratorQc"]
+      let listing = st.stateReport(bare, runPart).body["vibratorQc"]
       doAssert listing["state"].getStr == "listing", $listing
       let id = listing["listJob"].getInt
       doAssert id == started.body["job"].getInt and id > 0, $listing
       doAssert "vibratorQc.listJob" in row("cancel")["change"].getStr,
         "Cancel does not name vibratorQc.listJob"
-      let stopped = st.runCommand(fe, $(%*{"kind": "cancel job", "job": id}), applied)
+      let stopped = st.runCommand(bare, $(%*{"kind": "cancel job", "job": id}), applied)
       doAssert applied and not stopped.isError, stopped
       doAssert st.settle(st.folderRun(frVibrator).stage == rsCancelled)
-      let run = st.stateReport(fe, runPart).body["vibratorQc"]
+      let run = st.stateReport(bare, runPart).body["vibratorQc"]
       doAssert run["state"].getStr == "cancelled" and run["job"].kind == JNull, $run
-      doAssert run["folder"].getStr == empty and run["subfolders"].getBool, $run
-      doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off",
-        "the window's choices were filled in from the run"
+      doAssert row("folder")["value"].getStr == empty and
+        row("subfolders")["value"].getStr == "off", $rowsOf(bare)
+      doAssert why("copy") == NoRows and why("cancel") == NoRunGoing, $rowsOf(bare)
 
   block vibratorOptionsNamed:
     withFixtures fx:

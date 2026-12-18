@@ -578,11 +578,6 @@ func tickedCount(ui: VibFolderUi): int {.inline.} =
   # The list has unique paths. Only paths from this list are recorded as unticked.
   ui.listed.len - ui.unticked.len
 
-func emptyListWhy(ui: VibFolderUi): string =
-  if ui.listing: Listing
-  elif ui.choice.hasChoice: NoFiles
-  else: NothingChosen
-
 proc drawFiles(ui: var VibFolderUi; marks: var Marks) =
   ui.drawChoice(marks)
   let on = ui.tickedCount
@@ -710,20 +705,6 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
 
 proc runWhy(ui: VibFolderUi; config: VibQcConfig; n: int): string =
   runWhyFor(config, ui.choice.hasChoice, ui.listing, ui.haveList, n)
-
-proc vibratorQcOptions*(ui: VibFolderUi; st: AppState): seq[OptionDoc] =
-  ## The current choices and reasons used by the Vibrator QC window.
-  let total = ui.listed.len
-  let on = ui.tickedCount
-  let runWhy = if ui.running: RunGoingWhy else: ui.runWhy(vibQcConfig(st), on)
-  let sort = if ui.have:
-      columnLabel(ui.sortCol) & (if ui.sortDown: " descending" else: " ascending")
-    else: ""
-  st.vibratorQcDocs(VibQcValues(folder: ui.choice.folder, files: ui.choice.filesChoiceText,
-    subfolders: ui.choice.subfolders, selection: tickedCount(on, total),
-    filter: bufText(ui.filterBuf), sort: sort, runWhy: runWhy,
-    selectionWhy: (if total > 0: "" else: ui.emptyListWhy),
-    listing: ui.listing, judging: ui.running, haveResults: ui.have))
 
 proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var Marks) =
   ## The configuration as read-only text: the one the shown results were made with
