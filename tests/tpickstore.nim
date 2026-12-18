@@ -24,6 +24,8 @@
 ## only, while Forget removes the marks.
 ## Keeping the first cached offer makes a rewritten, reopened file report one pick mark
 ## after a second connection has added another, for both earlier-output variants.
+## Without the count in the unconfirmed warning, the fixture with matching size and quick
+## hash, a changed time and no full hash reports only its edits.
 
 import std/[assertions, json, locks, options, os, sequtils, strutils, tempfiles, times]
 from std/importutils import privateAccess
@@ -163,8 +165,13 @@ proc earlierOutput(config: string; unconfirmed: bool) =
     doAssert st.settle(st.earlierOf(shown).len == 1), "the earlier output is not listed"
     let first = st.earlierOf(shown)[0]
     doAssert first.unconfirmed == unconfirmed and first.marks == 1
-    doAssert st.log.anyIt("2 killed, 1 pick mark" in it.text and warning in it.text),
-      "the log omitted the marks"
+    let warnings = st.log.filterIt(warning in it.text)
+    doAssert warnings.len == 1, "the earlier output warning was not logged once"
+    let message = warnings[0].text
+    doAssert "2 killed, 1 pick mark" in message, "the earlier output warning omitted the mark count"
+    doAssert "Apply copies only the edits." in message and
+      "Forget removes the edits and any pick marks." in message,
+      "the earlier output warning did not say what Apply and Forget do"
 
     d = open(recordsFileIn(config), RecordsAppId, Migrations)
     d.writePicks(id, @[Judgment])

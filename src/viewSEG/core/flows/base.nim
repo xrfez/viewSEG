@@ -333,6 +333,9 @@ proc rememberEarlier(offers: var seq[FileRecord]; c: FileRecord) =
       return
   offers.add c
 
+const EarlierOutputActions = "Apply copies only the edits. " &
+  "Forget removes the edits and any pick marks."
+
 proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
   ## An earlier output of `path`'s name, whose edits are not this file's:
   ## listed with the file, and said once.
@@ -344,8 +347,7 @@ proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
       "(output again since " & (if c.opened != Time(): c.opened.local.format(
       "yyyy-MM-dd HH:mm") else: "it was last opened") & ": other contents): its " &
       keptWords(c.edits, c.marks) & " are not applied. They are kept as an earlier output of " &
-          name &
-      ", to look at, apply or forget (Project > Project...).")
+      name & " (Project > Project...). " & EarlierOutputActions)
 
 proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
   ## Edits that may be `remembered[i]`'s file's but that nothing proves were made on its
@@ -360,7 +362,7 @@ proc sayUnconfirmed(state: var AppState; i: int; c: FileRecord) =
     state.log.add(sevWarning, name, name & ": the edits made on " &
       (if c.opened != Time(): c.opened.local.format("yyyy-MM-dd HH:mm") else: "an earlier day") &
       " (" & keptWords(c.edits, c.marks) & ") are not confirmed as made on this file's content: " &
-      "they are kept apart (Project window: Apply or Forget).")
+      "they are kept apart (Project > Project...). " & EarlierOutputActions)
 
 proc sayEarlierNew(state: var AppState; path: string; c: FileRecord; own: EditLists) =
   ## `sayEarlier`, unless the edits of `c` are on the file already (`own`:

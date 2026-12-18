@@ -800,17 +800,16 @@ second.
 - **A file rewritten while open loses the earlier content's edits.** Opened again after
   another program wrote it, a file shows none of the edits made on its earlier content, and
   Messages says so; they stay remembered for that content.
-- **An earlier output is said, kept and listed.** When the file at a path is not the
-  one the edits there were made on, Messages says it once ("line7.sgy is not the file
-  your edits were made on (output again since 2026-11-14 10:32: other contents): its
-  12 killed, 3 reversed are not applied."), and the Project window lists the earlier
-  output's edits under the file, with **Apply them to this file** (one step: Edit > Undo
-  takes it back; offered only when the two have the same number of traces, and the
-  button says why when they do not) and **Forget them**, which removes the earlier
-  output's pick marks too. The Forget tooltip gives the count when the earlier output has pick
-  marks. The row, the message and the agent's `earlierOutputs` give their
-  count beside the edits ("2 killed, 2 pick marks"). Reopening refreshes the counts in
-  the Project window and `earlierOutputs`. Nothing is moved onto the new file by itself.
+- **An earlier output is said, kept and listed.** When a file has changed content or
+  the saved edits cannot be confirmed as its own, the Project window lists the earlier
+  output under the shown file and Messages warns once per output. The row, the warning
+  and the agent's `earlierOutputs` give the pick mark count beside the edits
+  ("2 killed, 2 pick marks"). Reopening refreshes the counts in the Project window and
+  `earlierOutputs`. **Apply them to this file** copies only the edits in one step that
+  Edit > Undo takes back. Apply requires the same number of traces in both files.
+  When Apply is unavailable, its tooltip explains why. **Forget them** removes the
+  earlier output's edits and any pick marks. Its tooltip gives the count when there are
+  pick marks.
   Once applied, the earlier output is neither said nor listed again: its edits are the file's own.
 - **Survey originals too.** An original is "changed" only when its content is: its
   size or the hash of its first and last 64 KiB differ, or, when those agree but its
