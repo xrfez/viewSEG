@@ -11,6 +11,10 @@
 ## With the project count falling back to -1, an empty project reported -1.
 ## Reporting the old filters flag exposed it again in the project part.
 ## Omitting the filter snapshot from New lost the filters set before Allow once.
+## A slash-only suffix timed out on Windows. Without deferred shutdown the project lock
+## hid the failed wait during cleanup. Waiting only for the layout left NilKept locked
+## when cleanup ran before the state took the new project.
+## Waiting for `laidOut` alone let the grant miss its filters on an empty panel.
 
 import std/[assertions, json, options, os, strutils]
 import viewSEG/core/[agentask, layouts, project, state]
@@ -44,6 +48,7 @@ proc main*() =
   withFixtures fx:
     let config = fx.dir / "config"
     var st = initAppState()
+    defer: st.shutdown()
     st.rememberFilesIn(config)
     st.keepDefaultProjectIn(config)
     st.openDefaultProject()
@@ -77,7 +82,7 @@ proc main*() =
     doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
     control.serve(st, fe)
     doAssert st.settled(dirExists(onceDir) and fileExists(onceDir / ProjectLayoutName) and
-      st.project.dir.endsWith("/Once") and st.projectOpening.len == 0 and
+      st.project.dir.lastPart == "Once" and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), "Allow once did not make the project"
     doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "While waiting",
       "Allow once missed the preset made before approval"
@@ -102,7 +107,7 @@ proc main*() =
     st.apply Command(origin: coAgent, kind: ckDisplayPreset, panel: MainPanel,
       presetAction: paRename, presetName: "While waiting", presetNewName: "At grant")
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: file)
-    doAssert st.settle(st.panel(MainPanel).laidOut)
+    doAssert st.settle(st.panel(MainPanel).layout.traces > 0)
     var grantFilters = onceFilters
     grantFilters.notches = @[NotchFilter(hz: 33)]
     st.apply Command(kind: ckProcessing, origin: coAgent, panel: MainPanel,
@@ -111,7 +116,7 @@ proc main*() =
       "projectName": "Grant", "takePresets": true}), applied)
     doAssert applied, "the grant did not apply: " & granted
     doAssert st.settled(fileExists(grantDir / ProjectLayoutName) and
-      st.project.dir.endsWith("/Grant") and st.projectOpening.len == 0 and
+      st.project.dir.lastPart == "Grant" and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), "the grant did not make the project: " & granted
     doAssert st.storedCount(fe) == 1 and st.livePresets[0].name == "At grant",
       "the grant missed the live preset"
@@ -135,7 +140,7 @@ proc main*() =
       "projectName": "Empty"}), applied)
     doAssert applied, "empty text was not applied under the grant: " & emptied
     doAssert st.settled(fileExists(emptyDir / ProjectLayoutName) and
-      st.project.dir.endsWith("/Empty") and st.projectOpening.len == 0 and
+      st.project.dir.lastPart == "Empty" and st.projectOpening.len == 0 and
       st.jobs.active.len == 0), emptied
     doAssert st.storedCount(fe) == 0 and st.livePresets.len == 0,
       "the grant copied presets without a tick"
@@ -155,7 +160,7 @@ proc main*() =
     doAssert not applied and "asked" in skip, skip
     doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
     control.serve(st, fe)
-    doAssert st.settled(st.project.dir.endsWith("/Skip") and st.jobs.active.len == 0)
+    doAssert st.settled(st.project.dir.lastPart == "Skip" and st.jobs.active.len == 0)
     doAssert st.storedCount(fe) == 0 and st.livePresets.len == 0,
       "Allow once copied presets without a tick"
 
@@ -173,10 +178,10 @@ proc main*() =
     let niled = st.runCommand(bare, $(%*{"kind": "new project", "projectPath": nilDir,
       "projectName": "NilKept"}), applied)
     doAssert applied, "a nil hook did not apply: " & niled
-    doAssert st.settled(fileExists(nilDir / ProjectLayoutName)), niled
+    doAssert st.settled(fileExists(nilDir / ProjectLayoutName) and
+      st.project.dir.lastPart == "NilKept"), niled
     let nilText = layoutOf(nilDir)
     doAssert NilKept in nilText, "a nil hook did not keep the state's arrangement: " & nilText
-    discard st.shutdown()
     echo "tagentnew: ok"
 
 when isMainModule:
