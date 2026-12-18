@@ -807,8 +807,9 @@ second.
   edits, the Project row lists them separately ("2 killed. 2 pick marks kept."), and a
   confirmed row words its pick marks the same way. A fresh lookup on reopen refreshes the list
   and counts in the Project window and `earlierOutputs` (a file unchanged since it was opened
-  in this run is not looked up again, so its earlier outputs refresh when it changes or at the
-  next start). Outputs removed from the records database drop from both lists. **Apply them to this file**
+  in this run is not looked up again, so its earlier outputs are looked up again on reopening a
+  changed file or on the file's first open in a new run). Outputs removed from the records
+  database drop from both lists. **Apply them to this file**
   copies only the edits in one step that Edit > Undo takes back. Its tooltip says that any
   pick marks stay with the old content. Apply requires the same number of traces in both files.
   When Apply is unavailable, its tooltip explains why. **Forget them** removes the
