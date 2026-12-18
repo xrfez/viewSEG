@@ -471,10 +471,10 @@ func forceScaleLabel*(kind: SignatureKind): string =
 func forceScaleTip*(kind: SignatureKind): string =
   ## The force-scale box's tooltip, as the window draws it for `kind`.
   (if kind == sgDat: "Your scale for a .dat's force channels: counts per pound-force. "
-   else: "Your accelerometer constant: with the header's sensitivity it turns the pound-" &
-     "counts of the ground force into pounds-force. ") &
-    "Empty: the force stays in counts (pound-counts). It changes what is shown and judged, " &
-    "never the samples. A local setting, kept in your settings and shipped with nothing"
+    else: "Your accelerometer constant: with the header's sensitivity it turns the pound-" &
+      "counts of the ground force into pounds-force. ") &
+     "Empty: the force stays in counts (pound-counts). It changes what is shown and judged, " &
+     "never the samples. A local setting, kept in your settings and shipped with nothing"
 
 func settingRefused(field: string): string =
   writeRefused(ckSettings) & " The field is " & field & "."
