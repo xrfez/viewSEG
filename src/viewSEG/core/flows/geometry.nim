@@ -161,7 +161,8 @@ proc askOwnPosition*(state: var AppState; cmd: Command) =
     ownPositionWork(s.filePtr, s.path, s.id, local, state.inbox.poster))
 
 proc dropUnderlays*(state: var AppState) =
-  ## The pictures under the map are taken off, and their open jobs stopped.
+  ## The pictures under the map are taken off, and a cancel is asked of each open job: a
+  ## worker blocked in a file read may still run until the read returns.
   for r in state.underlays.mitems:
     if r.job != NoJob:
       discard state.jobs.cancel(r.job)
@@ -169,8 +170,8 @@ proc dropUnderlays*(state: var AppState) =
   state.underlays.setLen 0
 
 proc startUnderlay(state: var AppState; i: int) =
-  ## Starts the job that opens row `i`, in the map's system; an open still under way for it
-  ## is stopped (its answer would be stale).
+  ## Starts the job that opens row `i`, in the map's system; a cancel is asked of an open
+  ## still under way for it, and its late answer is dropped as stale.
   template r: untyped = state.underlays[i]
   if r.job != NoJob: discard state.jobs.cancel(r.job)
   let chosen = if r.entry.crs.isSome: some(r.entry.crs.get.def) else: none(CrsDef)
