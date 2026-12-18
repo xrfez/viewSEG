@@ -27,18 +27,22 @@
 ## read did not happen": that tooltip is drawn a line at a time, each the item spacing lower.
 ## With the Ref row's explain adding the tips of the combo's entries, "Vibrator role.ref
 ## tooltip matches the named read did not happen".
+## A synthetic .dat/.vib pair exercises the signature controls in a writable project.
+## Changing the forcescale read's words in vibdocs while keeping the drawn tooltip
+## fails with "Vibrator forcescale tooltip matches the named read did not happen".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[explain, geometry, join, state]
+from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
+import viewSEG/core/[explain, geometry, join, state, vibdocs]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
 import viewSEG/view/maplayers
-import utils/[fixtures, waiting]
+import utils/[fixtures, sigfiles, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -52,6 +56,14 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 
 proc report(f: FrameInfo; parts: string): JsonNode =
   parseJson(parseJson(f.core.stateReport(f.frontend, parts))["content"][0]["text"].getStr)
+
+proc vibOptionExplain(f: FrameInfo; id: string): string =
+  let reply = f.report("""{"parts":["vibratorOptions"]}""")
+  doAssert reply.hasKey("vibratorOptions"), "the named Vibrator read was refused"
+  for row in reply["vibratorOptions"]["options"]:
+    if row["id"].getStr == "vibrator.1." & id:
+      return row["explain"].getStr
+  result = ""
 
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
@@ -107,6 +119,44 @@ proc drawsTooltip(text: string): bool =
         elif abs((got.pos.y - need.pos.y) - lineShift) > 4: return false
       return true
   false
+
+proc wheelDrawList(): ptr ImDrawList =
+  let lists = igGetDrawData().CmdLists
+  let drawLists = cast[ptr UncheckedArray[ptr ImDrawList]](lists.Data)
+  for i in 0..<lists.Size:
+    let draw = drawLists[i]
+    if ($draw.internal_OwnerName).startsWith("##Popup_"):
+      return draw
+
+proc drawsAdvancedNote(f: FrameInfo; text: string): bool =
+  # Compare the marked paragraph's glyphs with the read's words at the wheel's wrap width.
+  let note = f.markOf("new plot 1.advanced note")
+  let draw = wheelDrawList()
+  doAssert note.size.y > 0 and draw != nil, "the Advanced note is not shown"
+  let scale = igGetIO_Nil().DisplayFramebufferScale
+  let origin = igGetMainViewport().Pos
+  let pos = ImVec2_c(x: origin.x + note.pos.x / scale.x, y: origin.y + note.pos.y / scale.y)
+  let bottom = pos.y + note.size.y / scale.y
+  let right = pos.x + note.size.x / scale.x
+  let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+  defer: ImDrawList_destroy(expected)
+  expected.ImDrawList_ResetForNewFrame()
+  expected.ImDrawList_PushClipRectFullScreen()
+  let fontSize = igGetFontSize()
+  expected.ImDrawList_AddText_FontPtr(igGetFont(), fontSize, pos, high(ImU32), text.cstring,
+    nil, 30 * fontSize, nil)
+  let glyphs = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+  let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+  let white = igGetFontTexUvWhitePixel()
+  var at = 0
+  for i in 0..<draw.VtxBuffer.Size:
+    let got = glyphs[i]
+    if got.pos.x >= pos.x and got.pos.x <= right and got.pos.y >= pos.y and got.pos.y <= bottom and
+        got.uv != white:
+      if at >= expected.VtxBuffer.Size or got.uv != want[at].uv or got.pos != want[at].pos:
+        return false
+      inc at
+  result = at == expected.VtxBuffer.Size
 
 proc main*() =
   let land = root / "samples" / "land" / "shots.sgy"
@@ -342,20 +392,19 @@ proc main*() =
       step("F-K " & id & " tooltip matches the named read", start, proc (f: FrameInfo): bool =
         drawsTooltip(expected))
 
-    proc vibOptionTip(id, mark: string) =
+    proc vibOptionTip(id, mark: string; line = -1) =
       # the drawn tooltip of the control on `mark` equals the named read's `explain` of `id`
-      const part = """{"parts":["vibratorOptions"]}"""
       let full = "new plot 1." & mark
       var expected = ""
       proc start(f: FrameInfo) =
         let rect = f.markOf(full)
         doAssert rect.size.x > 0, full & " is not shown"
-        let reply = f.report(part)
-        doAssert reply.hasKey("vibratorOptions"), "the named Vibrator read was refused"
-        for row in reply["vibratorOptions"]["options"]:
-          if row["id"].getStr == "vibrator.1." & id:
-            expected = row["explain"].getStr
+        expected = f.vibOptionExplain(id)
         doAssert expected.len > 0, "no explanation for " & full
+        if line >= 0:
+          let lines = expected.splitLines()
+          doAssert lines.len == 2, "expected separate kg and lb explanations"
+          expected = lines[line]
         f.moveMouse(rect.centre)
       step("Vibrator " & id & " tooltip matches the named read", start,
         proc (f: FrameInfo): bool = drawsTooltip(expected))
@@ -423,6 +472,8 @@ proc main*() =
         ("baseplate", "baseplate mass"), ("hundred", "force target"),
         ("hundred.set", "set hundred"), ("target", "target force"), ("reset", "reset")]:
       vibOptionTip(id, mark)
+    vibOptionTip("units", "unit kg", 0)
+    vibOptionTip("units", "unit lb", 1)
     click("new plot 1.verdict")
     step("the settings closed", noop, proc (f: FrameInfo): bool =
       f.markOf("new plot 1.reaction mass").size.x == 0)
@@ -545,6 +596,61 @@ proc main*() =
       doAssert map["layers"].len > 0 and not map.hasKey("explain"),
         "a closed Map has an explanation"
       true)
+
+    block signatureOptions:
+      let dir = fx.dir / "signature"
+      let job = fx.dir / "signature job"
+      let dat = datFile(dir, "4321_0.dat")
+      var sweep = SynthVib()
+      sweep.header.sensitivity1 = 20
+      sweep.header.sensitivity2 = 25
+      let pilot = synthRef(sweep)
+      sweep.data[vcReference] = pilot
+      for channel in [vcBaseplateA, vcMassA, vcBaseplateB, vcMassB]:
+        sweep.data[channel] = newSeq[int16](pilot.len)
+        for i, sample in pilot:
+          sweep.data[channel][i] = int16(round(-0.3 * float64(sample)))
+      let signature = vibFile(dir, "0007.VIB", sweep)
+
+      step("the signature project opens", proc (f: FrameInfo) =
+        f.keepInMainWindow()
+        f.apply(Command(kind: ckNewProject, projectPath: job, dataFolders: @[dir])),
+        proc (f: FrameInfo): bool = f.core.project.dir == job)
+      step("the signature pair is listed", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckBrowse, paths: @[dir])),
+        proc (f: FrameInfo): bool =
+          not f.core.fileList.scanning and f.core.fileList.entries.len == 2)
+      step("the signature file opens", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckShowFile, panel: MainPanel, path: signature)),
+        proc (f: FrameInfo): bool =
+          f.core.sessions.len == 1 and f.core.sessions[0].path == signature)
+      step("the paired signature is judged", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[f.core.sessions[0].base])),
+        proc (f: FrameInfo): bool =
+          if f.core.plots.len == 0 or f.core.plots[0].waiting: return false
+          let answer = f.core.plots[0].result
+          doAssert answer.vibJudged and answer.polarity.kind == pkOpposite, signature
+          doAssert "the .dat of this sweep" in answer.controllerNote, dat
+          result = true)
+      vibOptionTip("roles.link", "reverse")
+      click("new plot 1.wheel")
+      step("the signature wheel opens", noop, proc (f: FrameInfo): bool =
+        f.markOf("new plot 1.advanced").size.x > 0)
+      click("new plot 1.advanced")
+      var expected = ""
+      step("Vibrator advanced note matches the named read", proc (f: FrameInfo) =
+        let note = f.markOf("new plot 1.advanced note")
+        expected = f.vibOptionExplain("advanced")
+        doAssert expected.len > 0, "no explanation for advanced"
+        f.moveMouse(note.centre),
+        proc (f: FrameInfo): bool = f.drawsAdvancedNote(expected))
+      for (id, mark) in [("forcescale", "force scale"), ("job.holddown", "job weight Hold-down"),
+          ("job.baseplate", "job weight Baseplate"), ("job.reaction", "job weight Reaction mass"),
+          ("set", "set label"), ("set.b", "set B"), ("set.a", "set A")]:
+        vibOptionTip(id, mark)
+      vibOptionTip("units", "job.unit kg", 0)
+      vibOptionTip("units", "job.unit lb", 1)
 
     var at = 0
     var started = false
