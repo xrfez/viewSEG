@@ -86,6 +86,26 @@ proc main*() =
       doAssert not st.leaveAsking and st.relaunchWanted, "asked with nothing writing"
       discard st.shutdown()
 
+    block the_default_project_is_not_asked_about:
+      # Close in the default project changes nothing, so it is neither held nor refused
+      # while work writes. Seen to fail with the leave question put before that check
+      # (`d.leaves and` dropped in `closeProject`): "the default project's Close from a
+      # window was asked about".
+      var st = initAppState()
+      st.rememberFilesIn(config)
+      st.keepDefaultProjectIn(config)
+      st.openDefaultProject()
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      st.askBeforeLeaving(true)
+      discard st.batch(fx.dir / "out")
+      doAssert st.writingWork.len == 1, $st.writingWork
+      for origin in [coWindow, coAgent]:
+        st.apply Command(kind: ckCloseProject, origin: origin)
+        let said = st.log[st.log.len - 1].text
+        doAssert not st.leaveAsking and said.startsWith("The default project stays open"),
+          "the default project's Close from " & $origin & " was asked about: " & said
+      discard st.shutdown()
+
     block an_output_batch:
       let job = fx.dir / "Batch"
       var st = start(config, job, @[field])

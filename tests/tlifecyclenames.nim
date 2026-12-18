@@ -11,7 +11,9 @@
 ## is gone"). With `openDefault` passed on, `declared(openDefault)` was true
 ## ("a project-flow helper is named"). With `askBeforeLeaving` left off the
 ## export, that name was not declared ("a project-flow name an importer had
-## is gone").
+## is gone"). With `from app/lifecycle import` in core/state followed by
+## `export commandDisposition`, it was declared ("a lifecycle decision is named");
+## with `closeProject` passed on, "a project-flow helper is named".
 
 import std/assertions
 import utils/[defaultnames, leaveasknames, projectflownames, relaunchnames, statelifenames,
@@ -30,6 +32,7 @@ proc main*() =
   doAssert surveyLeaveNamesKept(), "a name an importer had is gone"
   doAssert stateLifecycleHidden(), "the lifecycle module is named"
   doAssert stateLifecycleKept(), "a name an importer had is gone"
+  doAssert stateDecisionsHidden(), "a lifecycle decision is named"
   doAssert projectFlowHidden(), "the project flow is named"
   doAssert projectFlowHelpersHidden(), "a project-flow helper is named"
   doAssert projectFlowNamesKept(), "a project-flow name an importer had is gone"

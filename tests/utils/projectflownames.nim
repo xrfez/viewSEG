@@ -9,7 +9,7 @@ proc projectFlowHidden*(): bool =
 proc projectFlowHelpersHidden*(): bool =
   ## The open cycle's other routines are not passed on.
   not declared(openDefault) and not declared(openFailed) and not declared(holdsLeave) and
-    not declared(openProject) and not declared(newProject)
+    not declared(openProject) and not declared(newProject) and not declared(closeProject)
 
 proc projectFlowNamesKept*(): bool =
   ## The names an importer of the state already had.

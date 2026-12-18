@@ -80,7 +80,13 @@ that type, because the instance is reused.
 writing work runs (`LeaveAsk`), the default project and what waits while a
 project is opening (`ProjectGap`; `apply` is the door), and a survey close or
 open held until survey work ends
-(`SurveyLeave`). It imports no other `core/app` module. `core/app/relaunch`,
+(`SurveyLeave`). Two pure decisions take facts, never the state, and return a closed
+choice the state carries out: `commandDisposition` says whether `apply` carries a command
+out, keeps it waiting for the project being opened or refuses it (after the survey
+refusal, which comes first), and `closeDisposition` says what Close project does, which
+`core/flows/project`'s `closeProject` carries out once the leave question has let a
+leaving close go on. Only core imports them; `core/state` passes neither on.
+It imports no other `core/app` module. `core/app/relaunch`,
 `core/app/leaveask` and `core/app/defaultproject` pass on their entry points.
 Each exposes only the `turn` or `dir` overloads for its own state type.
 `core/app/surveywork` exposes the survey leave operations from `lifecycle` and the

@@ -34,6 +34,10 @@
 ##
 ## A survey close or open waits here until survey work ends (`SurveyLeave`).
 ##
+## What becomes of a command while a project is opening (`commandDisposition`) and
+## what Close project does (`closeDisposition`) are pure decisions over facts the
+## state passes in; the state carries them out.
+##
 ## The entry points in `leaveask`, `defaultproject` and `relaunch` forward only
 ## the `turn` and `dir` overloads for their own state types.
 
@@ -395,3 +399,44 @@ proc cancelLeave*(leave: var SurveyLeave) =
   if leave.hasOpen:
     var m = leave.takeOpen().get
     fs.unlock(m.news.lock)
+
+type
+  CommandDisposition* = enum
+    ## What becomes of a command that passed the survey refusal.
+    cmApply  ## carried out now
+    cmWait   ## waits until the project being opened is answered (`ProjectGap.waitFor`)
+    cmRefuse ## refused: the project is opening
+
+  CloseDisposition* = enum
+    ## What Close project does. The last three leave the project: the question
+    ## asked before leaving (`LeaveAsk`) may hold or refuse them first.
+    ccNotOpen ## refused: no project is open
+    ccDefault ## nothing: the default project stays open
+    ccDefer ## held until survey work ends (`SurveyLeave.deferClose`)
+    ccRestart ## a new start of the program opens the default project (`Relaunch.request`)
+    ccHere ## the project is left here and the default project opened
+
+func commandDisposition*(kind: CommandKind; origin: CommandOrigin;
+    inProject, opening: bool): CommandDisposition =
+  ## What becomes of a command of `kind` from `origin`, where `inProject` tells
+  ## whether a project is open and `opening` whether one is being opened. While
+  ## none is open and one is opening, a window command waits and an agent command
+  ## or a single trace-rule edit is refused; a cancel or remove is carried out, so
+  ## the open can be stopped.
+  if inProject or not opening or kind in {ckCancelJob, ckRemoveJob}: cmApply
+  elif origin == coAgent or kind == ckTraceRule: cmRefuse
+  else: cmWait
+
+func closeDisposition*(inProject, isDefault, surveyBusy, restarts: bool): CloseDisposition =
+  ## What Close project does, where `inProject` tells whether a project is open,
+  ## `isDefault` whether it is the default project, `surveyBusy` whether survey
+  ## work runs and `restarts` whether a project change starts the program again.
+  if not inProject: ccNotOpen
+  elif isDefault: ccDefault
+  elif surveyBusy: ccDefer
+  elif restarts: ccRestart
+  else: ccHere
+
+func leaves*(d: CloseDisposition): bool {.inline.} =
+  ## Whether the close leaves the project, so the leave question comes first.
+  d in {ccDefer, ccRestart, ccHere}

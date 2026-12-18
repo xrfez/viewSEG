@@ -155,6 +155,7 @@ import app/[dbfind, joinreports, listsync, projectdbs, recordspage, surveycount,
 import app/refindexask
 import app/rulechanges
 import app/relaunch
+from app/lifecycle import cmApply, cmRefuse, cmWait, commandDisposition
 import app/shotimport
 import app/surveystate
 import reads/settings as readSettings
@@ -335,7 +336,7 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices, clearSession,
-  dropHeld, dropShotLogs, forgetSaves, leaveProject, loadReferences, projectFolder,
+  closeProject, dropHeld, dropShotLogs, forgetSaves, loadReferences, projectFolder,
   reloadVendorMaps, saveArrangement, saveProject, saveSettings, stopShotTraces, takeFolderCopy,
   takeOpened, takeProject, takeSaved, endProjectWork
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
@@ -4161,27 +4162,24 @@ proc apply*(state: var AppState; cmd: Command) =
   assertUiThread()
   if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey, ckImportAgain} and
       state.refuseSurveyWork(): return
-  if not state.inProject and state.project.job != NoJob and
-      cmd.kind notin {ckCancelJob, ckRemoveJob}:
-    if cmd.origin == coAgent or cmd.kind == ckTraceRule:
-      state.ignore(cmd, "the project is opening")
-    else:
-      state.projectGap.waitFor([cmd])
-    return
-  state.notKept = false
-  state.applyCommand(cmd)
-  state.followMap() # a layer went (a file closed, a survey file unloaded)
-  state.relink()
-  state.followHidden()
-  state.followAux()
-  state.followInspect()
-  let followed = state.filesHeldByFollow()
-  state.followSpectrum()
-  state.followPlots()
-  state.releaseFollowed(followed)
-  state.followMapWork()
-  state.followProject()
-  state.followMoves()
+  case commandDisposition(cmd.kind, cmd.origin, state.inProject, state.project.job != NoJob)
+  of cmRefuse: state.ignore(cmd, "the project is opening")
+  of cmWait: state.projectGap.waitFor([cmd])
+  of cmApply:
+    state.notKept = false
+    state.applyCommand(cmd)
+    state.followMap() # a layer went (a file closed, a survey file unloaded)
+    state.relink()
+    state.followHidden()
+    state.followAux()
+    state.followInspect()
+    let followed = state.filesHeldByFollow()
+    state.followSpectrum()
+    state.followPlots()
+    state.releaseFollowed(followed)
+    state.followMapWork()
+    state.followProject()
+    state.followMoves()
 
 proc applyReady(state: var AppState) =
   # Applies commands queued during project open when they can run.
@@ -6370,26 +6368,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCloseRefView: state.closeRefView(cmd)
   of ckBackupDatabase: state.backupDatabase(cmd)
   of ckImportDatabase: state.importDatabase(cmd)
-  of ckCloseProject:
-    if not state.inProject: state.ignore(cmd, "no project is open")
-    elif state.projectGap.isDefault(state.project.dir):
-      state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
-        "open when no other is.")
-    elif state.holdsLeave(cmd): discard
-    elif state.surveyWorkRuns:
-      state.survey.surveyLeave.deferClose(cmd)
-      state.log.add(sevInfo, "project", "Closes once survey work ends") # D531
-    elif state.relaunch.on: # a new start opens the default project (D344, D368)
-      if state.relaunch.request("", cmd.origin, state.log):
-        state.change(cmd.origin, s): s.lastProject = ""
-    else:
-      let name = state.project.doc.name
-      state.leaveProject(dropOldJoins)
-      state.change(cmd.origin, s): s.lastProject = ""
-      state.log.add(sevInfo, "project", "Closed the project " & name & ".")
-      state.vendor.choice = VendorChoice()
-      state.reloadVendorMaps()
-      state.openDefault(cmd.origin)
+  of ckCloseProject: state.closeProject(cmd, dropOldJoins)
   of ckReloadVendors: state.reloadVendorMaps(loud = true)
   of ckVendorMap:
     if not state.inProject:

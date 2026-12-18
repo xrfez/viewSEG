@@ -9,3 +9,9 @@ proc stateLifecycleHidden*(): bool =
 proc stateLifecycleKept*(): bool =
   ## The state an importer already named is still named.
   declared(AppState)
+
+proc stateDecisionsHidden*(): bool =
+  ## The lifecycle's decisions are core's own: not passed on.
+  not declared(commandDisposition) and not declared(CommandDisposition) and
+    not declared(closeDisposition) and not declared(CloseDisposition) and
+    not declared(cmApply) and not declared(ccHere) and not declared(leaves)

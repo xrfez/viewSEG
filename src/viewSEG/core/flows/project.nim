@@ -29,6 +29,7 @@ from ../filesystem import FileLock
 from ../references import ReferenceIndex, referencesFolder
 from ../referencejobs import listWork
 from ../vendorjobs import vendorWork
+from ../vendormaps import VendorChoice
 from ../shotfollowtarget import dropAll
 from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
@@ -548,6 +549,34 @@ proc reloadVendorMaps*(state: var AppState; loud = false; prepare = "") =
   state.vendor.job = state.jobs.submit(JobSpec(title: "Read the vendor header maps",
     lane: jlPeeks),
     vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
+
+proc closeProject*(state: var AppState; cmd: Command; dropOldJoins: DropOldJoins) =
+  ## `ckCloseProject`: leaves the open project for the default one, here or by a
+  ## new start of the program, or once survey work ends (`closeDisposition`). The
+  ## default project stays open. A close that leaves may be held for the user's
+  ## answer, or refused for an agent, first (`holdsLeave`).
+  let d = closeDisposition(state.inProject, state.projectGap.isDefault(state.project.dir),
+    state.surveyWorkRuns, state.relaunch.on)
+  if d.leaves and state.holdsLeave(cmd): return
+  case d
+  of ccNotOpen: state.ignore(cmd, "no project is open")
+  of ccDefault:
+    state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
+      "open when no other is.")
+  of ccDefer:
+    state.survey.surveyLeave.deferClose(cmd)
+    state.log.add(sevInfo, "project", "Closes once survey work ends") # D531
+  of ccRestart: # a new start opens the default project (D344, D368)
+    if state.relaunch.request("", cmd.origin, state.log):
+      state.change(cmd.origin, s): s.lastProject = ""
+  of ccHere:
+    let name = state.project.doc.name
+    state.leaveProject(dropOldJoins)
+    state.change(cmd.origin, s): s.lastProject = ""
+    state.log.add(sevInfo, "project", "Closed the project " & name & ".")
+    state.vendor.choice = VendorChoice()
+    state.reloadVendorMaps()
+    state.openDefault(cmd.origin)
 
 proc projectFolder*(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
