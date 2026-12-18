@@ -13,20 +13,23 @@
 
 import std/[importutils, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import ../[agentlevels, appstate, command, edits, filelist, identity, jobs, log, pathlist,
-  project, session, stationindex, stationmoves, threads, tracerules, treatas]
+import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
+  log, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
 import ../records/[storeprotocol, storethread]
 from ../crashlogs import writeDiagnostic
-from ../records/queries import `==`, ContentId, nsOf, partValue
-import ../app/[dbfind, listsync, rulechanges]
-from ../reads/files import importRunning, keyOf, pendingParts, recordsOn, shownTraces,
+from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, kcApart, Lookup, nsOf,
+  parseRecordKey, partValue, RecordKeyKind, timeOfNs, toEditLists, treatOf
+import ../app/[dbfind, gatheredits, listsync, rulechanges]
+from ../reads/files import editsAt, importRunning, keyOf, pendingParts, recordsOn, rememberedAt,
+    shownTraces,
   shownTreat, storeFor
-from ../reads/settings import stores
+from ../reads/settings import keeps, stores
 from ../reads/helpers import utcWords
 from ../reads/panels import moveDistanceWords
 from ../reads/survey import stationMoves, stationWords
-from base import EditKept, KeptFit, NoContent, editOverlay, ignore, keptWhere, pushKept, sendRecords
-from files as flowFiles import editsChanged, hashFile
+from base import EditKept, KeptFit, NoContent, editOverlay, ignore, keptWhere, offer, pushKept,
+  sendRecords
+from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify, lostRecords
 from geometry as flowGeometry import queueOpenMoves
 from plots import resample
 from survey as flowSurvey import projectChanged
@@ -361,7 +364,7 @@ proc link(state: var AppState; i, j: int) =
     "they are remembered once, for both.")
   state.editsChanged(state.remembered[j].path)
 
-proc linkSame(state: var AppState; i: int) =
+proc linkSame*(state: var AppState; i: int) =
   ## Links `remembered[i]`'s file to another path opened this run that holds the same
   ## content (`link`): bound to the same content, or of the same hash of every byte. Two of
   ## one size and ends whose content is not known to be one (neither bound to it) are hashed
@@ -393,3 +396,238 @@ proc storeTreat*(state: var AppState; c: ContentId; path: string) =
   var ops: seq[WriteOp] = @[]
   for p in parts: ops.add treatOp(c, p, partValue(t, p), now)
   discard state.sendRecords(ops, rwTreat, c, path)
+
+proc confirm(state: var AppState; i: int; row: ContentRow) =
+  ## `remembered[i]`'s file is the content of `row`: bound to it, its edits and what it is
+  ## treated as brought back in the same step that lets it be edited (a content another path
+  ## of this run shows already shares that path's edits instead; one parked when its file was
+  ## rewritten comes back with its history), and seen now at its path.
+  template r: untyped = state.remembered[i]
+  let name = r.path.extractFilename
+  (r.state, r.content, r.hashWhy) = (rsConfirmed, row.id, "")
+  r.candidates.setLen 0
+  if row.full.isSome and not r.identity.fullKnown:
+    (r.identity.full, r.identity.fullKnown) = (row.full.get, true)
+  var other = -1
+  for j in 0 ..< state.remembered.len:
+    if j != i and other < 0 and state.remembered[j].state == rsConfirmed and
+        state.remembered[j].content == row.id:
+      other = j
+  var theirs = EditLists()
+  var unreadable = false
+  if row.edits.isSome:
+    # (read here, on the UI thread: a row of 3.3 MB, a million kills scattered, took 47 ms)
+    var problems: seq[string] = @[]
+    var outside = 0
+    theirs = row.edits.get.toEditLists(problems, high(int), outside)
+    unreadable = problems.len > 0
+    if unreadable:
+      state.log.add(sevWarning, name, "What is remembered about " & name & " cannot all be " &
+        "read (" & problems[0] & "): what could be read is shown; its edits are kept for " &
+        "this session only, and what is remembered is left as it is.")
+  let revision = if row.edits.isSome: row.edits.get.revision else: 0'i64
+  if other >= 0:
+    state.link(i, other)
+  else:
+    let key = state.keyOf(r.path)
+    var e = FileEdits()
+    let back = state.parked.pop(int64(row.id), e)
+    if not back:
+      discard state.edits.pop(key, e) # (none: an edit waits until this is decided)
+      e.remembered(theirs)
+    var b = state.bound.getOrDefault(int64(row.id), Bound(savedRev: -1))
+    if back and b.revision != revision: e.adopt(merged(b.base, e.kept, theirs))
+    (b.revision, b.base, b.unreadable) = (revision, theirs, unreadable)
+    b.extra = if row.edits.isSome: row.edits.get.extra else: ""
+    b.savedRev = if e.kept == theirs: e.keptRevision else: -1
+    state.edits[key] = move e
+    state.bound[int64(row.id)] = b
+    if back:
+      state.log.add(sevInfo, name, name & " holds again the content its edits were made on: " &
+        "they are back, with their history (Edit > Undo): " &
+        keptWords(state.edits[key].kept) & ".")
+    elif not theirs.isEmpty:
+      var said = name & ": " & keptWords(theirs) & ", as you left it"
+      if row.edits.get.changedAt > 0:
+        said.add " (" & timeOfNs(row.edits.get.changedAt).local.format("yyyy-MM-dd HH:mm") & ")"
+      state.log.add(sevInfo, name, said & ". The file itself holds none of it.")
+  state.loadTreat(r.path, row.treatOf)
+  let now = nsOf(getTime())
+  var ops = @[sightingOp(row.id, r.path, name, nsOf(r.modified), now),
+    touchOp(@[row.id], now, opened = true)]
+  if row.full.isNone and r.identity.fullKnown: ops.add fullOp(row.id, r.identity.full)
+  discard state.sendRecords(ops, rwOther, row.id, r.path)
+  if not r.identity.fullKnown: state.hashFile(i) # (its content gains its hash)
+  if state.treatParts.getOrDefault(r.path) != {}: state.storeTreat(row.id, r.path)
+  state.editsChanged(r.path)
+
+proc becomeNew*(state: var AppState; i: int) =
+  ## No content remembered is `remembered[i]`'s file's: it may be edited, nothing it is
+  ## treated as comes from what is remembered, and its content is made at its first kept edit
+  ## or choice (`makeContent`).
+  template r: untyped = state.remembered[i]
+  (r.state, r.content, r.hashWhy) = (rsNew, NoContent, "")
+  r.candidates.setLen 0
+  state.loadTreat(r.path, TreatAs())
+  state.linkSame(i)
+  if state.remembered[i].state == rsNew and
+      (state.treatParts.getOrDefault(r.path) != {} or not state.editsAt(r.path).kept.isEmpty):
+    state.makeContent(i)
+
+proc takeLookup*(state: var AppState; i: int; l: Lookup) =
+  ## What the records database holds of `remembered[i]`'s stamp decides where it stands: the
+  ## one content the stamp confirms is its own (`confirm`); with no content of its size and
+  ## ends it is new (`becomeNew`); with such contents and none confirmed, it is checked by the
+  ## hash of every byte, its edits waiting (`rsChecking`).
+  template r: untyped = state.remembered[i]
+  r.offers = l.offers
+  let mine = confirmedOf(l)
+  if mine.isSome:
+    for c in l.contents:
+      if c.id == mine.get: state.confirm(i, c)
+    state.offer(i)
+  elif l.contents.len == 0:
+    state.becomeNew(i)
+    state.offer(i)
+  else:
+    (r.state, r.candidates) = (rsChecking, l.contents)
+    state.hashFile(i)
+
+proc takeIdentified*(state: var AppState; m: sink Msg) =
+  ## A file's stamp and what the records database holds of it (`takeLookup`); when the
+  ## database did not answer the job in time, it is asked again and the file waits
+  ## (`rsLookingUp`).
+  var i = state.rememberedAt(m.identPath)
+  if i < 0 or state.remembered[i].job != m.job: return
+  template r: untyped = state.remembered[i]
+  r.job = NoJob
+  if r.verifying:
+    r.verifying = false
+    if m.identity.size == r.identity.size and m.identity.quick == r.identity.quick and
+        m.identModified == r.modified:
+      if r.state == rsConfirmed:
+        discard state.sendRecords(@[touchOp(@[r.content], nsOf(getTime()), opened = true)],
+          rwOther, r.content, r.path)
+      return
+    # rewritten keeping its size and time: another content, looked up now
+    state.detach(i, m.identModified)
+    let was = state.remembered[i]
+    state.remembered.replaceAt i, Remembered(path: was.path, size: was.size,
+      openModified: was.openModified, opened: was.opened, state: rsReading,
+      identity: m.identity, modified: m.identModified)
+    state.askLookup(i)
+    return
+  (r.identity, r.modified, r.stamped) = (m.identity, m.identModified, true)
+  state.gatherEdits.seen(r.path, r.identity, state.edits, state.parked)
+  if not state.recordsOn:
+    if state.records.isNone: r.state = rsSession
+    else: state.lostRecords(i, state.recordsWhy) # (said once; the stamp is kept)
+    return
+  r.state = rsLookingUp
+  case m.identAnswer.kind
+  of akOk:
+    if m.identAnswer.lookups.len == 1: state.takeLookup(i, m.identAnswer.lookups[0])
+    else: state.lostRecords(i, "the records database gave no answer")
+  of akTimeout: state.askLookup(i)
+  else: state.lostRecords(i, m.identAnswer.why)
+
+proc reidentify(state: var AppState; path: string) =
+  ## Reads the stamp of the open file at `path` again (it changed while it was hashed).
+  for k in 0 ..< state.sessions.len:
+    if not state.sessions[k].derived and state.sessions[k].diskPath == path:
+      let i = state.rememberedAt(path)
+      if i >= 0: state.remembered[i].openModified = Time() # (not the same any more)
+      state.identify(state.sessions[k])
+      return
+
+proc takeHashed*(state: var AppState; m: sink Msg) =
+  ## The hash of every byte of a file. Being checked, it decides: the content it is is
+  ## confirmed; none, and the file is new, said when a content of its size and ends had
+  ## edits (those stay that content's), and the contents no hash tells are offered. Bound to a
+  ## content without the hash, the content gains it.
+  let i = state.rememberedAt(m.hashedPath)
+  if i < 0 or state.remembered[i].hashJob != m.job: return
+  template r: untyped = state.remembered[i]
+  r.hashJob = NoJob
+  if m.hashChanged:
+    if r.state == rsChecking: state.reidentify(r.path) # back to reading its stamp
+    return
+  if m.hashed.size != r.identity.size or m.hashed.quick != r.identity.quick:
+    return # another file under this name since
+  r.identity = m.hashed
+  case r.state
+  of rsChecking:
+    let candidates = r.candidates
+    var at = -1
+    for j, c in candidates:
+      if at < 0 and c.full.isSome and c.full.get == r.identity.full: at = j
+    if at >= 0:
+      state.confirm(i, candidates[at])
+      state.offer(i, candidates.filterIt(it.full.isNone and it.id != candidates[at].id))
+    else:
+      let name = r.path.extractFilename
+      if candidates.anyIt(it.full.isSome and (it.edits.isSome or it.treatOf.isSet)):
+        state.log.add(sevWarning, name, name & " holds other content than the file its " &
+          "edits were made on (the same size and first and last 64 KiB, but not every byte): " &
+          "those edits are not applied; they stay remembered for that content.")
+      state.becomeNew(i)
+      state.offer(i, candidates.filterIt(it.full.isNone))
+  of rsConfirmed:
+    discard state.sendRecords(@[fullOp(r.content, r.identity.full)], rwOther, r.content,
+      r.path)
+    state.linkSame(i)
+  of rsNew:
+    state.linkSame(i)
+    if state.remembered[i].state == rsNew and not state.editsAt(r.path).kept.isEmpty:
+      state.makeContent(i) # it waited for the hash (another file has its size and ends)
+  else: discard
+
+proc forgetFiles*(state: var AppState; cmd: Command) =
+  ## `ckForgetFiles`: the contents and the edit sets set apart named by their keys
+  ## (`recordKey`, `apartKey`: File memory's and the offers' `doc`) are removed from the records
+  ## database, each said in the log; a file open now that was one of them is shown as it is on
+  ## disk, its content made again at its next kept edit.
+  if not keeps(cmd.origin):
+    state.ignore(cmd, "what is remembered about files is the user's: an agent cannot remove it")
+    return
+  if not state.recordsOn:
+    state.ignore(cmd, "nothing is remembered in this run")
+    return
+  var ops: seq[WriteOp] = @[]
+  for key in cmd.forget:
+    var kind: RecordKeyKind
+    var n = 0'i64
+    if not parseRecordKey(key, kind, n):
+      state.ignore(cmd, "\"" & key & "\" is not a key of what is remembered")
+    elif key in state.memoryRetired:
+      state.ignore(cmd, "\"" & key & "\" is from the database that was replaced")
+    else:
+      var rec = FileRecord()
+      for r in state.memoryList.records:
+        if r.doc == key and rec.doc.len == 0: rec = r
+      for path, list in state.earlier.mpairs:
+        for x in list:
+          if x.doc == key and rec.doc.len == 0: rec = x
+        list.keepItIf(it.doc != key)
+      if kind == kcApart: ops.add removeApartOp(n)
+      else:
+        let c = ContentId(n)
+        ops.add removeOp(@[c])
+        for i in 0 ..< state.remembered.len:
+          template r: untyped = state.remembered[i]
+          if r.content == c:
+            (r.content, r.state) = (NoContent, rsNew)
+            if state.keyOf(r.path) in state.edits:
+              state.edits[state.keyOf(r.path)].forget()
+              state.editsChanged(r.path)
+          if r.candidates.anyIt(it.id == c): # being checked against it: never its own now
+            r.candidates.keepItIf(it.id != c)
+            if r.state == rsChecking and r.candidates.len == 0: state.becomeNew(i)
+        state.bound.del n
+        state.parked.del n
+      let name = if rec.name.len > 0: rec.name else: key
+      state.log.add(sevInfo, "file memory", "Forgot " & name & " (" & keptWords(rec.edits) &
+        (if rec.path.len > 0: ", last seen at " & rec.path else: "") & ").")
+      state.memoryList.records.keepItIf(it.doc != key)
+      inc state.memoryList.revision
+  if ops.len > 0: discard state.sendRecords(ops, rwOther)

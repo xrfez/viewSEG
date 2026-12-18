@@ -200,7 +200,7 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 101),
-    ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
+    ("followInspect", 184), ("selectShotRows", 64),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 149),
     ("onFinished", 186),
@@ -214,6 +214,7 @@ const
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
     ("core/flows/records.nim", "stationMove", 77),
+    ("core/flows/records.nim", "confirm", 63),
     ("core/flows/geometry.nim", "underlayCommand", 99),
     ("core/flows/geometry.nim", "takeUnderlay", 64),
     ("core/flows/base.nim", "newSource", 65),

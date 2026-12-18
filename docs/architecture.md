@@ -308,6 +308,12 @@ the parts changed by a kept choice. It queues changed kept trace edits, creating
 its first edits when needed, and links open paths that share content so they share their
 edits. It uses the files flow to queue hashes for possible matches and refresh changed edits.
 The state module calls the records flow to report edits whose writes could not be confirmed.
+The same flow holds the identity of each open file: the stamp and what the records database
+holds of it (`takeIdentified`, `takeLookup`), the content it is confirmed to be (`confirm`)
+or the new one it becomes (`becomeNew`), the hash of every byte that decides between
+candidates (`takeHashed`, `reidentify`) and the contents the user asks to forget
+(`forgetFiles`). `core/state` calls these from its message and command arms and from the
+answers of the records store; it passes none of them on.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the
