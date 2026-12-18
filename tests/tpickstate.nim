@@ -5,7 +5,7 @@
 ##
 ## Seen to fail, each guard of `core/app/pickstate` taken out alone (its condition made false, or
 ## its words ""): every refusal's check (the origin, no project, each records database state,
-## no panel, no record (a crash), a correlated record, a receiver gather, each file standing,
+## no panel, no record (a crash), a correlated record, each file standing,
 ## the overlay off, picks not made, being made or failed, a trace not in the record, a blank
 ## reason, neither verdict nor pick, good or bad with no pick, a pick not finite or outside
 ## the samples) failed `refusals` with "wanted ..., got ..."; the failed write's line failed
@@ -55,6 +55,11 @@
 ## snapshot during refresh changed the marked table. Ignoring a due or in-flight read
 ## exposed a previous mark, and keeping the old refusal hid the next read.
 ## The direct cached agent-mark lookup returned unknown for a ready mark.
+## The blanket gather refusal blocked the first source write. Removing the identity checks
+## let changed files take a verdict. Ignoring a held or bound content lost its mark. Using
+## the gather index for the write or previous mark lost the replacement across panels.
+## Removing a source refusal lost its specific advice. Ignoring verification exposed an
+## unconfirmed mark. Subtracting the gather base before the lower bound check overflowed.
 ## Forcing the previous override's `pickMs` to null lost its 120 ms time.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
@@ -67,7 +72,9 @@ from viewSEG/core/receivergather import sfSegd
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/[dbfind, pickstate]
-from viewSEG/core/app/gatheredits import WriteEntry, noteSent
+from viewSEG/core/app/gatheredits import WriteEntry, noteSent, seen
+import viewSEG/core/app/gathersources
+from utils/gatherfiles import gatherSession, shotTrace
 from viewSEG/core/appstate import RecWrite, Remembered, rwGather
 from viewSEG/core/pathlist import `[]`
 from viewSEG/core/reads/files import rememberedAt
@@ -124,10 +131,6 @@ proc refusals(th: StoreThread; shot: Session) =
   p.refused(th, aim(file = nil), ask(), "no record is shown in panel 1")
   p.refused(th, aim(file = Session(path: "/data/shot.sgy", base: Base, origin: "/data/raw.sgy")),
     ask(), "shows a correlated record")
-  block receiverGather:
-    let gather = Session(path: freshGatherKey("R 7 1"), base: Base)
-    gather.asGathered("R 7 1", @[], @[])
-    p.refused(th, aim(file = gather), ask(), "shows a receiver gather")
   block failedGuide:
     var breaks = handMade()
     breaks.guided = gdFailed
@@ -806,7 +809,20 @@ proc throughTheTool(malformed = false) =
       doAssert "as recorded" in st.picks(){"marks", "whyNot"}.getStr,
         "the receiver gather did not say why stored marks are unavailable"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
-        "shows a receiver gather")
+        "receiver.sgd has no content in the records database yet: open it (command open file)" &
+        " and send it again")
+      let g = st.sessions[st.shownFile(k)].base
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[g], on: true)
+      doAssert st.settle(st.allWritten and busy(st, fe).len == 0)
+      let bound = rowAtDb(projectDb(config, job), receiver)
+      doAssert bound.isSome, "the gather edit did not bind its source"
+      let reply = command($(%*{"kind": "pick verdict", "trace": g, "verdict": "cannot judge",
+        "reason": "no signal"}))
+      doAssert not reply["isError"].getBool, "bound source refused " & $reply
+      doAssert st.settle(busy(st, fe).len == 0)
+      privateAccess(AppState)
+      let kept = st.records.ask(picksReadRequest(st.recordsStore, bound.get.id), WaitMs).picks
+      doAssert kept.len == 1 and kept[0].trace == 0 and kept[0].reason == "no signal", $kept
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == path and
         busy(st, fe).len == 0)
@@ -989,9 +1005,139 @@ proc firstVerdict(outcome: FirstVerdict) =
     readDb(dbPath, proc (db: Database) =
       doAssert not db.prepare("SELECT 1 FROM pick_mark").step(), "the dropped verdict was kept")
 
+proc gatherVerdicts() =
+  privateAccess(AppState)
+  privateAccess(Remembered)
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady)
+    let fe = Frontend()
+    st.useLiveAgentLevel(alKeep)
+    let path = fx.unevenShot()
+    let panel = st.addPanel()
+    st.apply Command(kind: ckShowFile, panel: panel, path: path)
+    doAssert st.settle(st.panel(panel).laidOut and st.recordState(path) == rsNew)
+    let r = st.rememberedAt(path)
+    let shot = st.sessions[st.shownFile(st.findPanel(panel))]
+    let gather = gatherSession(toSeq(0..<Traces))
+    gather.gatherPaths[3] = path
+    var looks: seq[SourceLook] = @[]
+    for name in gather.gatherSources:
+      looks.add SourceLook(path: name, standing: ssNothing, traces: Traces)
+    looks[3].identity = st.remembered[r].identity
+    let store = st.recordsStore
+    let made = st.records.ask(writeRequest(store, @[contentOp(100, 77, none(uint64),
+      Traces, 10)]), WaitMs)
+    doAssert made.kind == akOk
+    let remembered = made.results[0].id
+    looks[1].standing = ssRemembered
+    looks[1].content = remembered
+    looks[1].identity.size = 100
+    looks[1].identity.quick = 77
+    st.takeGathered(Msg(kind: mkGathered, gathered: gather, gatherLooks: looks))
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    for id in [panel, MainPanel]:
+      var display = st.panel(id).layers[0].display
+      display.firstBreaks = true
+      st.apply Command(kind: ckDisplay, panel: id, display: display)
+    doAssert st.settle(busy(st, fe).len == 0)
+    proc send(id: PanelId; trace: int; reason: string): JsonNode =
+      var applied = false
+      let request = %*{"kind": "pick verdict", "panel": int(id), "trace": trace,
+        "verdict": "cannot judge", "reason": reason}
+      result = parseJson(st.runCommand(fe, $request, applied))
+    proc submit(g: int; reason: string): JsonNode =
+      let reply = send(MainPanel, gather.base + g, reason)
+      doAssert not reply["isError"].getBool, reason & " refused " & $reply
+      result = parseJson(reply["content"][0]["text"].getStr)
+    proc refused(g: int; words: string) =
+      let reply = send(MainPanel, gather.base + g, "noise")
+      doAssert reply["isError"].getBool and words in $reply, words & " expected, got " & $reply
+      doAssert st.pickWritesOut.len == 0
+    proc marks(id: ContentId): seq[PickMark] =
+      result = st.records.ask(picksReadRequest(store, id), WaitMs).picks
+
+    block openSource:
+      let named = "trace " & $(gather.base + 3) & " (trace 5 of shot.sgy)"
+      let pick = st.shownBreaks(st.findPanel(MainPanel)).pickOf(3)
+      doAssert not pick.isNaN
+      let answer = submit(3, "on gather")
+      doAssert answer["handed"].getBool and named in $answer, $answer
+      let waiting = named & ": its pick verdict is waiting for the file's content"
+      doAssert st.pickWritesOut == @[waiting], $st.pickWritesOut
+      doAssert st.settle(st.recordState(path) == rsConfirmed and busy(st, fe).len == 0 and
+        st.replacedPick(panel, shot.base + 5).known)
+      let id = st.remembered[r].content
+      let kept = marks(id)
+      doAssert kept.len == 1 and kept[0].trace == 5 and kept[0].algorithmMs == some(pick), $kept
+      let reply = send(panel, shot.base + 5, "on shot")
+      let body = parseJson(reply["content"][0]["text"].getStr)
+      doAssert body{"replaced", "reason"}.getStr == "on gather", $body
+      doAssert not st.replacedPick(MainPanel, gather.base + 3).known
+      doAssert st.settle(busy(st, fe).len == 0 and st.replacedPick(panel, shot.base + 5).known)
+      let again = submit(3, "again")
+      doAssert again{"replaced", "reason"}.getStr == "on shot", $again
+      doAssert st.pickWritesOut == @[named & ": its pick verdict's write"], $st.pickWritesOut
+      doAssert st.settle(busy(st, fe).len == 0)
+      doAssert st.settle(st.replacedPick(MainPanel, gather.base + 3).known)
+      let latest = marks(id)
+      doAssert latest.len == 1 and latest[0].reason == "again", $latest
+      st.remembered[r].verifying = true
+      doAssert not st.replacedPick(MainPanel, gather.base + 3).known, "unconfirmed source mark"
+      refused(3, "shot.sgy is still being identified")
+      st.remembered[r].verifying = false
+      st.remembered[r].state = rsSession
+      refused(3, "nothing about shot.sgy is remembered in this run")
+      st.remembered[r].state = rsConfirmed
+      inc st.remembered[r].identity.quick
+      doAssert not st.replacedPick(MainPanel, gather.base + 3).known, "stale source mark"
+      refused(3, "shot.sgy has changed on disk since this gather read it: gather again")
+      dec st.remembered[r].identity.quick
+
+    block closedSource:
+      discard submit(1, "remembered")
+      doAssert st.settle(busy(st, fe).len == 0)
+      let first = marks(remembered)
+      doAssert first.len == 1 and first[0].trace == shotTrace(1), $first
+      st.useLiveAgentLevel(alChange)
+      st.apply Command(kind: ckEdit, origin: coAgent, panel: MainPanel, edit: teKilled,
+        edited: @[gather.base + 1], on: true)
+      st.useLiveAgentLevel(alKeep)
+      looks[1].standing = ssNothing
+      looks[1].content = ContentId(0)
+      st.gatherSources.bindGather(gather.path, looks)
+      doAssert st.settle(busy(st, fe).len == 0)
+      discard submit(1, "held")
+      doAssert st.settle(busy(st, fe).len == 0)
+      doAssert marks(remembered)[0].reason == "held"
+      var newer = looks[1]
+      inc newer.identity.quick
+      st.gatherEdits.seen([newer], st.edits, st.parked)
+      refused(1, "shot-02.sgy has changed on disk since this gather read it: gather again")
+
+    block unknownSource:
+      let lowTrace = send(MainPanel, low(int), "out of range")
+      doAssert lowTrace["isError"].getBool and "the source trace of trace" in $lowTrace
+      for standing in [ssUnconfirmed, ssChanged, ssNothing, ssUnread, ssNotLooked]:
+        looks[2].standing = standing
+        looks[2].why = "lookup failed"
+        st.gatherSources.bindGather(gather.path, looks)
+        case standing
+        of ssUnconfirmed:
+          refused(2, "shot-03.sgy is not yet known to be a remembered content: open it to " &
+            "check (command open file), call wait and send it again")
+        of ssChanged, ssNothing:
+          refused(2, "shot-03.sgy has no content in the records database yet: open it " &
+            "(command open file) and send it again")
+        else: refused(2, "what is remembered of shot-03.sgy is not known (lookup failed)")
+
 proc main*() =
   ## Checks refusals, the basis and stored marks, then drives the command on a
   ## project record through the tool, including database changes and an unreadable id.
+  gatherVerdicts()
   for outcome in FirstVerdict: firstVerdict(outcome)
   pendingMakes()
   basis()

@@ -214,6 +214,8 @@
 ## Omitting its set and clear each failed the corresponding change reply. Removing finite
 ## validation accepted a non-finite value, and allowing set and clear together failed its refusal.
 ## Skipping low SNR when writing the Map settings failed "low SNR filter preference did not round trip".
+## The blanket gather refusal hid an unknown source trace. Without the source trace check
+## the command tried to use a missing source.
 
 import std/[assertions, base64, importutils, json, math, monotimes, options, os, sequtils, sets,
   strutils, tables, times]
@@ -234,6 +236,9 @@ import viewSEG/core/records/[jobcountread, schema]
 import utils/[fixtures, jobcountfiles, noisefiles, shotinputs, sigfiles,
   waiting]
 from utils/breakfiles import arrivalMs, customShot
+from utils/gatherfiles import gatherSession
+from viewSEG/core/flows/geometry import takeGathered
+from viewSEG/core/inbox import Msg, mkGathered
 
 const OverviewBytes = 60_000
   ## What a `state` call for all parts may be, however many traces and stations there are.
@@ -637,6 +642,15 @@ proc main*() =
       let reply = st.runCommand(fe, $request, applied)
       doAssert reply.isError and "is not in the record" in reply, reply
       doAssert st.pickWritesOut.len == 0, "a verdict outside the record was handed"
+
+      let gather = gatherSession([0])
+      gather.asGathered("receiver", @["shot.sgy"], @[0'i32])
+      st.takeGathered(Msg(kind: mkGathered, gathered: gather))
+      request["trace"] = %gather.base
+      let missing = st.runCommand(fe, $request, applied)
+      doAssert missing.isError and "the source trace of trace " & $gather.base &
+        " is not known" in missing, missing
+      doAssert st.pickWritesOut.len == 0
 
   block lines:
     var b = initLineBuffer(10)

@@ -1916,7 +1916,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   left out of a read and logged, including a source or verdict with a noncanonical
   spelling. The content's other marks are still read.
   An agent keeps a mark with the `pick verdict` command (`core/app/pickstate`, at keep):
-  one trace of the record a panel shows. If the file has no content yet, the verdict waits
+  one trace of the record a panel shows. For a receiver gather, `core/flows/records`
+  resolves the source file trace and content from the matching open file or the gather's
+  edits and source lookup. If an open file has no content yet, the verdict waits
   by path for `makeContent` and is handed on only when that request can bind the file
   to the made content. A failed make, a change of content, Forget or a project switch
   drops the waiting verdict and says why in Messages. Rechecking a file on reopen

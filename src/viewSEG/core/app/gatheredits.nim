@@ -164,6 +164,15 @@ func current(ge: GatherEdits; look: SourceLook): bool =
   let id = ge.looked.getOrDefault(look.path, look.identity)
   id.size == look.identity.size and id.quick == look.identity.quick and ge.holds(look)
 
+func contentFor*(ge: GatherEdits; look: SourceLook): Option[ContentId] =
+  ## The content of a source that is not open. A newer look at different content gives
+  ## none. A current source with no binding, held content or confirmed look gives zero.
+  if not ge.current(look): return none(ContentId)
+  var content = ge.binds.getOrDefault(look.path).content
+  if int64(content) == 0: content = ge.held.getOrDefault(look.path).content
+  if int64(content) == 0 and look.standing == ssRemembered: content = look.content
+  result = some(content)
+
 proc flight(ge: GatherEdits): HashSet[string] =
   ## Paths of gather writes still in flight. One set, so a regather does not scan the step per
   ## source.

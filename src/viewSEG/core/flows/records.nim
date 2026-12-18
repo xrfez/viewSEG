@@ -27,6 +27,7 @@
 
 import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
+from ../firstbreaks import FirstBreaks
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
   log, panels, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
 from ../shotfollowtarget import drop
@@ -37,14 +38,14 @@ from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
   ewWritten, kcApart, Lookup, nsOf, OpenStamp, parseRecordKey, partValue, RecordKeyKind,
   sfDuplicate, timeOfNs, toEditLists, treatOf
-import ../app/[dbfind, gatheredits, jobcountpoll, jobcounttabs, listsync, mapcounts, mapfold,
-  pickstate, recordspage, rulechanges, shottable]
+import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, listsync, mapcounts,
+  mapfold, pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
 from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsAccess,
   recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import utcWords
-from ../reads/panels import moveDistanceWords
+from ../reads/panels import breaksIndex, moveDistanceWords, shownBreaks
 from ../reads/project import readRow, spared
 from ../reads/survey import stationMoves, stationWords
 from base import EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere, offer,
@@ -1021,6 +1022,90 @@ func pickReadTarget(state: AppState; panel: int; store: StoreId): PickReadTarget
     return PickReadTarget(whyNot: "the shown file has no confirmed content")
   result = PickReadTarget(content: state.remembered[r].content)
 
+type MarkSource = object
+  path: string
+  fileTrace: int = -1
+  remembered: int = -1
+  content: ContentId
+  standing: FileStanding = fsSession
+  why: string
+
+func openMarkSource(state: AppState; path: string): MarkSource =
+  let r = state.rememberedAt(path)
+  result = MarkSource(path: path, remembered: r)
+  if r >= 0:
+    let file {.cursor.} = state.remembered[r]
+    result.content = file.content
+    result.standing =
+      if file.verifying: fsIdentifying
+      else:
+        case file.state
+        of rsConfirmed: fsConfirmed
+        of rsNew: fsNew
+        of rsReading, rsLookingUp, rsChecking: fsIdentifying
+        of rsSession: fsSession
+
+func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource =
+  # Resolve only the named trace. The gather's source list can hold thousands of files.
+  let g = if trace < gather.base: -1 else: trace - gather.base
+  let f = gather.gatherSourceIndex(g)
+  let looks {.cursor.} = state.gatherSources.sourcesOf(gather.path)
+  let ft = gather.gatherSourceTrace(g)
+  if ft < 0 or f notin 0..<looks.len: return MarkSource()
+  let look {.cursor.} = looks[f]
+  result = state.openMarkSource(look.path)
+  result.fileTrace = ft
+  let name = look.path.extractFilename
+  let changed = name & " has changed on disk since this gather read it: gather again"
+  if result.remembered >= 0:
+    let file {.cursor.} = state.remembered[result.remembered]
+    if file.state != rsReading and not look.showsOpen(file.identity):
+      result.why = changed
+  else:
+    let content = state.gatherEdits.contentFor(look)
+    if content.isNone:
+      result.why = changed
+    elif content.get != NoContent:
+      result.standing = fsConfirmed
+      result.content = content.get
+    else:
+      result.why = case look.standing
+        of ssUnconfirmed:
+          name & " is not yet known to be a remembered content: open it to check " &
+            "(command open file), call wait and send it again"
+        of ssUnread, ssNotLooked:
+          "what is remembered of " & name & " is not known (" & look.why & ")"
+        of ssNothing, ssChanged, ssRemembered:
+          name & " has no content in the records database yet: open it (command open file) " &
+            "and send it again"
+
+proc pickVerdict*(state: var AppState; cmd: Command) =
+  ## Keep a verdict with the panel's picks on the source file trace. Only an open
+  ## source can start making its first content.
+  let k = state.findPanel(cmd.panel)
+  let i = if k < 0: -1 else: state.shownFile(k)
+  let file = if i < 0: nil else: state.sessions[i]
+  let source =
+    if file.isNil: MarkSource()
+    elif file.gathered: state.sourceMarkTarget(file, cmd.trace)
+    else: state.openMarkSource(file.path)
+  let target = markTarget(state.inProject, state.tableAccess.store, state.recordsState,
+    state.recordsWhy, cmd.panel, k >= 0, file, source.standing, source.content,
+    i >= 0 and state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,
+    (if i < 0: FirstBreaks() else: state.shownBreaks(k)), source.path, source.fileTrace, source.why)
+  let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
+  if why.len > 0:
+    state.ignore(cmd, why)
+  else:
+    if file.gathered:
+      let label = target.traceWords(cmd.trace)
+      state.log.add(sevInfo, "first breaks", "Pick verdict on " & label & ".")
+    if source.standing == fsNew:
+      let r = source.remembered
+      state.makeContent(r)
+      state.verdicts.awaitContent(source.path, state.keyOf(source.path), state.remembered[r].making,
+        state.log)
+
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
   ## The marks for the currently shown and confirmed content, or why they cannot be read.
   ## `pmReading` has empty rows. `panel` is its index in the panels, or -1 for no panel.
@@ -1031,18 +1116,25 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from
-  ## the marks as last read. It is unknown while an earlier write for the same content and
+  ## the marks last read for its source. It is unknown while a write for the same content and
   ## file trace is outstanding, or when the marks are being read or are unavailable.
   let k = state.findPanel(panel)
   let i = if k < 0: -1 else: state.shownFile(k)
   if i < 0: return Replaced()
-  let base = state.sessions[i].base
-  if trace < base: return Replaced()
-  let fileTrace = trace - base
+  let file = state.sessions[i]
+  if trace < file.base: return Replaced()
   let store = state.pickMarksStore()
-  let target = state.pickReadTarget(k, store)
-  if state.verdicts.waitsOn(target.content, fileTrace): return Replaced()
-  result = state.verdicts.agentMarkAt(store, target.content, fileTrace, fresh = true)
+  var fileTrace = trace - file.base
+  var content = NoContent
+  if file.gathered:
+    let source = state.sourceMarkTarget(file, trace)
+    if source.why.len > 0 or source.standing != fsConfirmed: return Replaced()
+    fileTrace = source.fileTrace
+    content = source.content
+  else:
+    content = state.pickReadTarget(k, store).content
+  if state.verdicts.waitsOn(content, fileTrace): return Replaced()
+  result = state.verdicts.agentMarkAt(store, content, fileTrace, fresh = true)
 
 proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.

@@ -4664,33 +4664,6 @@ proc redoTraceRules*(state: var AppState): bool {.inline.} =
   ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
   state.walkKeptHistory(false, true, listsEditProblem, restoreKept)
 
-proc pickVerdict(state: var AppState; cmd: Command) =
-  ## Glue for `ckPickVerdict`: the panel's record and how its file is remembered, for
-  ## `pickstate.verdict`.
-  let k = state.findPanel(cmd.panel)
-  let i = if k < 0: -1 else: state.shownFile(k)
-  let r = if i < 0: -1 else: state.rememberedAt(state.sessions[i].path)
-  let standing =
-    if r < 0: fsSession
-    elif state.remembered[r].verifying: fsIdentifying
-    else:
-      case state.remembered[r].state
-      of rsConfirmed: fsConfirmed
-      of rsNew: fsNew
-      of rsReading, rsLookingUp, rsChecking: fsIdentifying
-      of rsSession: fsSession
-  let target = markTarget(state.inProject, state.tableAccess.store, state.recordsState,
-    state.recordsWhy, cmd.panel, k >= 0, (if i < 0: nil else: state.sessions[i]), standing,
-    (if r < 0: NoContent else: state.remembered[r].content), i >= 0 and
-    state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,
-    (if i < 0: FirstBreaks() else: state.shownBreaks(k)))
-  let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
-  if why.len > 0: state.ignore(cmd, why)
-  elif standing == fsNew:
-    state.makeContent(r)
-    state.verdicts.awaitContent(state.remembered[r].path, state.keyOf(state.remembered[r].path),
-      state.remembered[r].making, state.log)
-
 func pickWritesOut*(state: AppState): seq[string] {.inline.} =
   ## The verdicts waiting for a file's content or for a write answer, one line each.
   state.verdicts.writesOut
@@ -4700,7 +4673,7 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
   flowRecords.shownPickMarks(state, panel)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced {.inline.} =
-  ## What a verdict on survey-wide `trace` of the record `panel` shows would replace.
+  ## What a verdict on survey-wide `trace` in `panel` would replace on its source file trace.
   flowRecords.replacedPick(state, panel, trace)
 
 proc keptListCommand(state: var AppState; cmd: Command) =
@@ -6525,7 +6498,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileAuxMark: state.fileAuxMark(cmd)
   of ckProjectAuxMark: state.projectAuxMark(cmd)
   of ckStationMove, ckTraceRule: state.keptListCommand(cmd)
-  of ckPickVerdict: state.pickVerdict(cmd)
+  of ckPickVerdict: flowRecords.pickVerdict(state, cmd)
   of ckTraceRulesAction: state.traceRulesAction(cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)
