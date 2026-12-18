@@ -1307,14 +1307,14 @@ proc watchLook*(state: AppState): Duration =
 func reopening*(state: AppState; panel: PanelId): tuple[path: string; waiting: bool] =
   ## The file `panel` lets go of because another program changed it, and
   ## shows again: `waiting` until the file stops changing, then while it
-  ## opens (in every panel that waits for that one open). ("", false) for none.
+  ## opens. ("", false) for none.
   for r in state.reopens:
     if r.panel == panel: return (r.path, true)
   let k = state.findPanel(panel)
   if k >= 0 and state.shownFile(k) < 0 and state.panels[k].layers.len > 0 and
       state.panels[k].layers[0].source.kind == lsRecord:
     for o in state.opening:
-      if not o.unwanted and (o.panel == panel or o.returning.anyIt(it.panel == panel)):
+      if not o.unwanted and o.panel == panel:
         return (o.path, false)
   ("", false)
 
@@ -4068,13 +4068,13 @@ proc retryPanel(state: var AppState; k: int) =
     if not o.unwanted and (o.panel == p.id or (o.panel == NoPanel and p.id == MainPanel)):
       at = j
   if at >= 0:
-    let (path, gather, follow, by, returning) = (state.opening[at].path,
+    let (path, gather, follow, by, returns) = (state.opening[at].path,
       state.opening[at].gather, state.opening[at].follow, state.opening[at].by,
-      state.opening[at].returning)
+      state.opening[at].returns)
     state.opening[at].unwanted = true
     discard state.jobs.cancel(state.opening[at].job)
     state.log.add(sevInfo, path.extractFilename, "Opening " & path.extractFilename & " again.")
-    if returning.len > 0: state.showReturning(path, returning, by) # each panel waiting for it
+    if returns: state.showReturning(path, p.id, gather, by) # still a return
     else: state.showPath(k, path, gather, follow, by) # the same open: whoever asked for it
     return
   let shown = state.shownFile(k)

@@ -431,8 +431,9 @@ proc reopen*(state: var AppState; i: int; now: bool)
   ## is opened again.
 
 proc showAgain*(state: var AppState; path: string)
-  ## Shows `path` again in each waiting panel, at the gather it showed before.
-  ## If the file needs to be opened, the requests stay with its open job.
+  ## Shows `path` again where it waits (`reopens`), at the gather shown before
+  ## (`showReturning`). Once a reopen with options took the file in, each
+  ## other panel that showed it shows it again at once.
 
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false)
@@ -452,28 +453,20 @@ proc openingFor(state: AppState; path: string): int =
       let info = state.jobs.info(o.job)
       if info.isNone or info.get.state != jsCancelled: result = i
 
-proc showReturning*(state: var AppState; path: string; waiting: seq[Reopen];
+proc showReturning*(state: var AppState; path: string; panel: PanelId; gather: int;
     by: CommandOrigin) =
-  ## Shows `path` again in each panel of `waiting` still there, each at its
-  ## own gather, through one open whose pending entry keeps the whole list
-  ## until it ends. An open of `path` already asked for in another panel keeps
-  ## that panel too.
-  var waiting = waiting
-  let asked = state.openingFor(path)
-  if asked >= 0:
-    let o = state.opening[asked]
-    waiting.add Reopen(path: path, panel: if o.panel == NoPanel: MainPanel else: o.panel,
-      gather: o.gather)
-  for i, r in waiting:
-    let k = state.findPanel(r.panel)
-    if k >= 0:
-      state.showPath(k, path, r.gather, by = by)
-      if state.originIndex(path) < 0:
-        let opening = state.openingFor(path)
-        if opening >= 0:
-          state.opening[opening].gather = r.gather
-          state.opening[opening].returning.add waiting.toOpenArray(i, waiting.high)
-          break
+  ## Shows `path` again in `panel`, if it is still there, at `gather`, the
+  ## gather it showed before the file changed on disk. The open it waits for
+  ## (one already asked for included) is a return: a file opened meanwhile
+  ## without a panel of its own takes its place (`supersedeReturn`).
+  let k = state.findPanel(panel)
+  if k >= 0:
+    state.showPath(k, path, gather, by = by)
+    if state.originIndex(path) < 0:
+      let o = state.openingFor(path)
+      if o >= 0:
+        state.opening[o].gather = gather
+        state.opening[o].returns = true
 
 proc carryOf(state: AppState; s: Session): Carry =
   ## What `s`, an open file about to be replaced by the same file opened
@@ -564,9 +557,7 @@ proc openAsItWas*(state: var AppState; o: Pending) =
   ## The file was let go of to be shown again, and the reopen did not take:
   ## open it with the choice in force, so it is not left closed.
   let panel = if o.panel == NoPanel: MainPanel else: o.panel
-  let waiting = if o.returning.len > 0: o.returning
-                else: @[Reopen(path: o.path, panel: panel, gather: o.gather)]
-  state.showReturning(o.path, waiting, o.by)
+  state.showReturning(o.path, panel, o.gather, o.by)
 
 proc reopenFailed(state: var AppState; o: Pending; s: Session; why: string) =
   ## A reopen with options whose file did not open with traces: the file is
@@ -779,39 +770,32 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   ## open job read (`Session.crs`); nothing is read or transformed here.
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
-func firstReturning(state: AppState; waiting: openArray[Reopen]): int =
-  for i, r in waiting:
-    if state.findPanel(r.panel) >= 0: return i
-  result = -1
+proc dropOpen(state: var AppState; o: var Pending) =
+  # An open no longer wanted: dropped if it comes all the same.
+  o.unwanted = true
+  discard state.jobs.cancel(o.job) # queued: never runs; running: asked to stop
 
-proc supersedeOpen(state: var AppState; panel: PanelId; path: string; returningOnly = false) =
-  # An open shown on adoption takes over the panel's watch request. Ordinary
-  # opens already queued for that panel keep their existing order.
+proc supersedeOpen(state: var AppState; panel: PanelId; path: string) =
+  # `path` asked for in `panel` withdraws the panel's wait for a changed file
+  # and its open of another file.
   state.reopens.keepItIf(it.panel != panel or it.path == path)
   for o in state.opening.mitems:
-    if o.path != path and not o.unwanted and (not returningOnly or o.returning.len > 0):
-      o.returning.keepItIf(it.panel != panel)
-      if o.panel == panel:
-        let next = state.firstReturning(o.returning)
-        if next >= 0:
-          (o.panel, o.gather) = (o.returning[next].panel, o.returning[next].gather)
-        else:
-          o.unwanted = true
-          discard state.jobs.cancel(o.job)
+    if o.panel == panel and o.path != path and not o.unwanted: state.dropOpen(o)
 
-proc restorePanels(state: var AppState; path: string; shown: PanelId; lastGather: int;
-    waiting: openArray[Reopen]; by: CommandOrigin) =
-  for r in waiting:
-    let k = state.findPanel(r.panel)
-    if r.panel != shown and k >= 0:
-      state.showPath(k, path, clamp(r.gather, min(0, lastGather), lastGather), by = by)
+proc supersedeReturn(state: var AppState; path: string) =
+  # `path`, opened without a panel of its own and shown in the Seismic window,
+  # takes the place of another file waiting to come back there. Opens the user
+  # asked for in that window keep their order: the later one is shown last.
+  state.reopens.keepItIf(it.panel != MainPanel or it.path == path)
+  for o in state.opening.mitems:
+    if o.returns and o.panel == MainPanel and o.path != path and not o.unwanted:
+      state.dropOpen(o)
 
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
   ## or keep the original open for correlation. Discard an unwanted result, a failed
   ## replacement or an incomplete record opened by "Follow the latest". Preserve the
-  ## previous view when a reopen with options fails. After a change on disk,
-  ## restore each panel still waiting at its own gather.
+  ## previous view when a reopen with options fails.
   var panel = MainPanel
   var replacing = false # `ckShowFile`: in place of the file the panel shows
   var gather = 0
@@ -819,7 +803,6 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   var by = coWindow
   var holdOpen = false # opened so a correlation can run again: not shown raw
   var reopened = -1 # `opening[reopened]`: a reopen with options
-  var returning: seq[Reopen] = @[]
   for j, p in state.opening:
     if p.job == job:
       if p.unwanted: # another file was chosen meanwhile
@@ -827,13 +810,6 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
         return
       if p.panel != NoPanel: (panel, replacing) = (p.panel, true)
       (gather, follow, by, holdOpen) = (p.gather, p.follow, p.by, p.hold)
-      returning = p.returning
-      if returning.len > 0 and replacing and state.findPanel(panel) < 0:
-        let next = state.firstReturning(returning)
-        if next < 0:
-          state.release(s)
-          return
-        (panel, gather) = (returning[next].panel, returning[next].gather)
       if p.reopened: reopened = j
   var carry = Carry()
   var swap = false
@@ -911,8 +887,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.log.add(sevInfo, s.name, plural(s.zeroKept, "trace") & " with field record number " &
       "0 " & (if s.zeroKept == 1: "was" else: "were") & " kept with the record before " &
       (if s.zeroKept == 1: "it" else: "them") & ".")
-  let lastGather = s.gathers.high
-  gather = if lastGather < 0: -1 else: clamp(gather, 0, lastGather)
+  gather = if s.gathers.len == 0: -1 else: clamp(gather, 0, s.gathers.high)
   if not s.derived:
     state.change(by, st):
       st.recentFiles.addRecent(s.path, MaxRecent)
@@ -946,7 +921,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.mark(path, short, seen = true)
   elif replacing and k >= 0: state.showReplacing(k, id, gather)
   else:
-    state.supersedeOpen(MainPanel, path, returningOnly = true)
+    state.supersedeReturn(path)
     state.show(MainPanel, id, gather)
   if not holdOpen and panel == MainPanel and state.correlateOn and
       not state.sessions[^1].isSignature:
@@ -960,7 +935,6 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   if swap:
     state.showAgain(path) # the other panels that showed the file
     state.carryOver(carry, state.sessions.high)
-  state.restorePanels(path, panel, lastGather, returning, by)
 
 proc adoptDerived*(state: var AppState; s: sink Session) =
   ## Shows a session already bound with `asDerived` in the main panel. The
@@ -1091,8 +1065,6 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
     if o >= 0:
       template pending: untyped = state.opening[o]
       pending.panel = panel
-      for r in pending.returning:
-        if r.panel == panel: pending.gather = r.gather
       if pending.reopened: pending.revived = true
       if not follow: pending.follow = false # the user's own choice: shown as it is
       if keeps(by): pending.by = by # the user asked for it too
@@ -1150,7 +1122,8 @@ proc showAgain*(state: var AppState; path: string) =
       if r.held: held = true
       else: waiting.add r
   state.reopens.keepItIf(it.path != path)
-  state.showReturning(path, waiting, state.openedBy.getOrDefault(path))
+  let by = state.openedBy.getOrDefault(path)
+  for r in waiting: state.showReturning(path, r.panel, r.gather, by)
   if held: state.openHeld(path)
 
 proc reopen*(state: var AppState; i: int; now: bool) =
