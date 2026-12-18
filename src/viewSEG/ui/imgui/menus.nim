@@ -419,7 +419,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   tip("Back up or import the records database, or list this computer's project databases")
   igSeparator()
   item(maImportSurvey, res)
-  tip("A survey's files (SPS, SEG P1, a CSV table of stations) matched to an open file's " &
+  tip("A survey's files (SPS or SEG P1) matched to an open file's " &
     "traces, so they have their sources' and receivers' coordinates; in memory only, the " &
     "file is not changed")
   item(maImportShotLog, res)

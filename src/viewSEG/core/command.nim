@@ -3,7 +3,7 @@
 ## A `Command` is the only way the UI or an agent changes the state (`apply` in
 ## `core/state`); `CommandKind` names each one and `CommandOrigin` says who gave it.
 
-import std/options
+import std/[options, strutils]
 from processSEG/qc/amplitude import AmplitudeParams
 from mapkinds import ColourBy, TemplateShape
 import agentlevels, analysis, compare, components, crsdef, cutgather, displaypresets, edits,
@@ -13,6 +13,20 @@ import agentlevels, analysis, compare, components, crsdef, cutgather, displaypre
       settings,
   shotlayout, shotlog, shotlogsps, spectra, survey, tracerules, tracetable, underlays, vibprofile,
   viewport, windowbook
+
+const
+  CsvSurveyRefusal* =
+    "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
+      ## The refusal for a CSV table submitted as a survey file.
+
+func csvSurveyPath*(path: string): bool =
+  ## Whether the path ends in the CSV extension, regardless of case.
+  path.toLowerAscii.endsWith(".csv")
+
+func hasCsvSurveyFile*(files: seq[JoinFile]): bool =
+  ## Whether any request entry names a CSV file or explicitly chooses the CSV table reader.
+  for f in files:
+    if f.path.csvSurveyPath or f.kind == jkCsv: return true
 
 type
   SurveyRefusal* = enum ## Why a new survey operation must wait.
@@ -621,7 +635,7 @@ type
     of ckJoin:
       joinFile*: SessionId
         ## the open file the survey is matched to; none: the map only
-      joinFiles*: seq[JoinFile] ## SPS, SEG P1 files and CSV tables
+      joinFiles*: seq[JoinFile] ## SPS and SEG P1 files. A CSV entry refuses the request.
       joinOptions*: JoinOptions
         ## the join's options: line names, components, the headers' coordinates
       joinUnits*: JoinUnits ## the units the user confirmed
@@ -639,7 +653,7 @@ type
     of ckSurveyUnits:
       unitsOf*: seq[JoinFile]
         ## survey files whose headers are read (from their first bytes, on a
-        ## job each) for their coordinates' unit, cached by path and table choice
+        ## job each) for their coordinates' unit, cached by path. A CSV entry refuses the request.
     of ckInspect:
       inspect*: set[InspectPart]
         ## the parts of the Headers window on screen, which its reader reads

@@ -30,6 +30,8 @@
 ## Without `d.close()` at the end of heldPointsAndRollback, the database stayed open until
 ## `main` returned (`fill` captures it, so it lives in main's closure environment), and on
 ## Windows the final removeDir failed with a sharing violation on held-survey.vsdb.
+## Without the join refusal, "a CSV join request started work"; without the units
+## refusal, "a CSV units request started work".
 
 import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -183,22 +185,18 @@ proc said(st: AppState; text: string): bool =
 const
   PrecheckSource = "precheck.s"
   PrecheckOther = "precheck-other.s"
-  PrecheckCsv = "precheck.csv"
   PrecheckUnread = "precheck-unread.r"
 
 var
-  sourceReads, readsBeforeSniff, csvReads: Atomic[int]
+  sourceReads, readsBeforeSniff: Atomic[int]
   otherRead: Atomic[bool]
 
 proc watchSurveyReads(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   let name = path.extractFilename
   if op == foOpen and name == PrecheckUnread:
     raiseOSError(OSErrorCode(13), path)
-  if op == foRead:
-    case name
-    of PrecheckOther: otherRead.store(true)
-    of PrecheckCsv: discard csvReads.fetchAdd(1)
-    else: discard
+  if op == foRead and name == PrecheckOther:
+    otherRead.store(true)
 
 proc countSurveyParses(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
   if phase == "Reading " & PrecheckSource or phase.startsWith("reading " & PrecheckSource & " ("):
@@ -250,27 +248,46 @@ proc checkSurveyPreflight(root: string) =
     discard st.shutdown()
   doAssert failures.len == 0, failures.join("; ")
 
-  block tableAndMissingFile:
+  block csvRequests:
     var st = start(root / "config-precheck-table")
     st.show()
-    let table = root / PrecheckCsv
+    doAssert st.settle(st.jobs.active.len == 0), "the open file jobs did not finish"
+    let table = root / "stations.CSV"
+    writeFile(table, "kind,line,point,x,y,z\nS,2001,101,2002585,499560,828\n")
+    const refusal = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
+    for csv in [JoinFile(path: table, kind: jkSps), JoinFile(path: root / "table.txt", kind: jkCsv)]:
+      let files = sps(source) & @[csv]
+      let before = st.log.nextSerial
+      let jobs = st.jobs.list.len
+      let join = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
+      doAssert st.jobs.list.len == jobs and st.joinReport.serial == join and
+        st.joinUnderWay.job == NoJob,
+        "a CSV join request started work"
+      var messages: seq[string]
+      for entry in st.log.since(before): messages.add entry.text
+      doAssert messages == @[refusal], $messages
+      let unitsAt = st.log.nextSerial
+      st.apply Command(kind: ckSurveyUnits, unitsOf: files)
+      doAssert st.jobs.list.len == jobs and st.heads.len == 0, "a CSV units request started work"
+      messages.setLen 0
+      for entry in st.log.since(unitsAt): messages.add entry.text
+      doAssert messages == @[refusal], $messages
+    discard st.shutdown()
+
+  block missingAndUnreadableFiles:
+    var st = start(root / "config-precheck-files")
+    st.show()
     let gone = root / "precheck-gone.r"
     let unread = root / PrecheckUnread
-    writeFile(table, "kind,line,point,x,y,z\nS,2001,101,2002585,499560,828\n")
-    copyFile(Land & ".r", gone)
     copyFile(Land & ".r", unread)
-    let files = @[JoinFile(path: table, kind: jkCsv, role: crColumn)] & sps(gone, unread)
-    removeFile(gone)
-    csvReads.store(0)
     setFsHook(watchSurveyReads)
     try:
-      st.joinAt(Shots, files)
+      st.joinAt(Shots, sps(source, gone, unread))
     finally:
       setFsHook(nil)
     doAssert st.said("there is no file " & gone), st.joinReport.words.join(" ")
     doAssert st.said(PrecheckUnread & " cannot be read"), st.joinReport.words.join(" ")
-    doAssert csvReads.load() == 1, "the CSV table was sniffed or read again"
-    doAssert st.joins[0].survey.csvRows == 1
     discard st.shutdown()
 
   block chosenFormat:

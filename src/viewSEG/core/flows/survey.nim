@@ -1272,7 +1272,11 @@ proc applyCmdJoin*(state: var AppState; cmd: Command) =
   ## `ckJoin`: the survey files `cmd` names are imported for open file `cmd.joinFile`, or put
   ## on the map only when it names no file (`startJoin`). A derived view stands for the file
   ## on disk it was made from. Ignored, with its line in the log, while a job-count commit
-  ## runs, when the file named is not open, or when no survey file is named.
+  ## runs, when the file named is not open, when no survey file is named, or when a CSV
+  ## table is named.
+  if cmd.joinFiles.hasCsvSurveyFile:
+    state.log.add(sevWarning, "commands", CsvSurveyRefusal)
+    return
   if state.busyJobCounts(cmd): return
   var i = state.findSession(cmd.joinFile)
   var blocked = false
@@ -1292,7 +1296,7 @@ proc applyCmdJoin*(state: var AppState; cmd: Command) =
 
 proc applyCmdSurveyUnits*(state: var AppState; cmd: Command) =
   ## `ckSurveyUnits`: the units named in the headers of each survey file `cmd` names are
-  ## read, one short job a file (`crsstate.applyCmdSurveyUnits`).
+  ## read, one short job a file (`crsstate.applyCmdSurveyUnits`). A CSV entry refuses the request.
   state.crs.applyCmdSurveyUnits(cmd, state.jobs, state.inbox, state.log)
 
 proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =

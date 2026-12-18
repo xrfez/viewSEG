@@ -1375,10 +1375,11 @@ geometry by `planWork`.
 Map loads still produce their own layer without a database write. Session-only joins
 use the direct load and match path. Compatible relation layers can be reused there
 (`joinReadWork` and `Joining.reused`), and the join works on trace keys in memory.
-Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`, CSV tables of
-stations with `addCsv`) are joined to an open file's trace keys in memory: the file is
-never changed, and a file opened again is as it is on disk. Two jobs, so that the plot
-stops reading the file only for the moment its keys change:
+Survey files (SPS S, R and X with parseSEG's `addSps`, SEG P1 with `addP1`) are joined
+to an open file's trace keys in memory. The join and units commands refuse CSV requests
+before submitting any work. The internal join reader still has its table path (`addCsv`).
+A file opened again has its original keys. The plot stops reading the file only while its
+in-memory keys change, so the join runs in two jobs:
 
 **Clear survey** (`ckClearSurvey`, `clearSurvey` in `core/state`; the confirmation is `ui/imgui/clearsurvey`,
 asked from the File menu, the Import survey window and the Project window). The keys of an open

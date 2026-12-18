@@ -395,12 +395,14 @@ proc needCrsCatalog*(crs: var CrsState; jobs: var Jobs; inbox: var Inbox) =
 proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
     inbox: var Inbox; log: var MessageLog) =
   ## `ckSurveyUnits`: reads the units named in each survey file's headers, one short
-  ## job a file. An empty name is ignored.
+  ## job a file. An empty name is ignored. A CSV entry refuses the whole request.
+  if cmd.unitsOf.hasCsvSurveyFile:
+    log.add(sevWarning, "commands", CsvSurveyRefusal)
+    return
   template ignore(cmd: Command; why: string) =
     log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
   for f in cmd.unitsOf:
-    let table = f.kind == jkCsv
-    let i = crs.surveyHead(f.path, table)
+    let i = crs.surveyHead(f.path)
     if f.path.len == 0: ignore(cmd, "a file name was empty")
     elif i < 0 or crs.heads[i].problem.len > 0:
       # A short job each, on a lane of their own: one file on a drive that
@@ -411,7 +413,7 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
         surveyHeadWork(f, inbox.poster))
       if i >= 0: crs.heads[i] = SurveyHead(file: f)
       else: crs.heads.add SurveyHead(file: f)
-      crs.headJobs.add HeadJob(job: job, path: f.path, table: table)
+      crs.headJobs.add HeadJob(job: job, path: f.path)
 
 proc endListJob*(crs: var CrsState; job: JobInfo): bool =
   ## Whether `job` was the catalog's or a header read's; then it is let go of. One that ended

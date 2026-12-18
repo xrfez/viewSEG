@@ -20,7 +20,8 @@
 ##   linked to its traces both ways (before the join, none), and its records
 ##   checked against the joined relation records (the Records window's
 ##   "missing");
-## - a CSV table of stations, with a header row and without;
+## - the internal table reader with a header row and without, and refusal of a CSV join;
+##   Removing the CSV refusal starts a join job for the table.
 ## - a join that matches nothing says so and why (line numbers 100 times the
 ##   headers', line names that are text, which the trailing digits then
 ##   match), and changes nothing;
@@ -379,23 +380,23 @@ proc main*() =
       problems.setLen 0
       doAssert h.addCsv("line,point,x,y\n1,2,3,4\n", "k.csv", crColumn, problems, skipped) == 0
       doAssert problems.len == 1 and "choose its role" in problems[0], $problems
-      # Joined to a record whose headers name stations.
+      # A CSV join request is refused before it can change any trace keys.
       let path = fx.stationsSegd()
-      var csv = "kind,line,point,x,y,z\nS," & $SrcLine & "," & $FirstSrcPoint & "," & $srcX(0) &
-        "," & $OriginY & ",100\n"
-      for c in 1 .. SegdChannels:
-        csv.add "R," & $RcvLine & "," & $(FirstRcvPoint + float64(c - 1)) & "," & $rcvX(c) & "," &
-          $OriginY & ",100\n"
-      writeFile(fx.dir / "stations.csv", csv)
+      let table = fx.dir / "stations.csv"
+      writeFile(table, text)
       var st = initAppState()
       st.opened(path)
-      st.join(@[JoinFile(path: fx.dir / "stations.csv", kind: jkCsv, role: crColumn)])
-      doAssert st.joinReport.outcome == joJoined, st.words
-      doAssert st.joinReport.heldAtJoin == 0
-      doAssert st.joins[0].plan.matched == SegdChannels and st.joins[0].survey.csvRows == 13
-      for t in 1 .. SegdChannels:
-        doAssert near(st.keysOf(t).rcvX, rcvX(t)) and near(st.keysOf(t).srcX, srcX(0))
-      echo "tjoin: CSV: ", st.words
+      let before = st.joinReport.serial
+      let fromLog = st.log.nextSerial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: table, kind: jkCsv)])
+      doAssert st.joinUnderWay.job == NoJob and st.joinReport.serial == before,
+        "a CSV join request started work"
+      doAssert st.sessions[0].file.keysRevision == 0, "a CSV request changed trace keys"
+      var messages: seq[string]
+      for entry in st.log.since(fromLog): messages.add entry.text
+      doAssert messages == @["A survey must use SPS or SEG P1 files, " &
+        "so CSV tables cannot be read as a survey."], $messages
 
   block nothingMatched:
     withFixtures fx:

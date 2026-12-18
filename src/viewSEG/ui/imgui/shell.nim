@@ -50,7 +50,7 @@ type
     dkExportLog = "Export messages"            ## a text file to write (a save dialog)
     dkImportEdits = "Import trace edits"       ## a CSV or NIF list to read
     dkExportEdits = "Export trace edits"       ## a CSV or NIF list to write
-    dkJoinFiles = "Add survey files"           ## survey files to import: SPS, SEG P1, CSV tables
+    dkJoinFiles = "Add survey files"           ## survey files to import: SPS or SEG P1
     dkOpenProject = "Open project"             ## a project's folder
     dkProjectPlace = "Place of the project"    ## the folder a new project is made in
     dkProjectData = "Add a data folder"        ## a data folder of a project
@@ -323,11 +323,10 @@ let nifFilters = [
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
 let joinFilters = [
-  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1, CSV)",
-    pattern: "sps;rps;xps;ops;s;r;x;p1;p190;csv;txt;tsv"),
+  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)",
+    pattern: "sps;rps;xps;ops;s;r;x;p1;p190"),
   SDL_DialogFileFilter(name: "SPS (*.sps, *.rps, *.xps)", pattern: "sps;rps;xps;ops;s;r;x"),
   SDL_DialogFileFilter(name: "SEG P1 (*.p1)", pattern: "p1;p190"),
-  SDL_DialogFileFilter(name: "Tables of stations (*.csv, *.txt)", pattern: "csv;txt;tsv"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
 let editsFilters = [

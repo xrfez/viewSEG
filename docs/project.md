@@ -215,7 +215,7 @@ An X file replaces the X template as a whole. Its generated O follows it, and th
 import may supply an explicit O file alongside it.
 
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
-project is open, and is off each time Import survey opens. A CSV table disables it.
+project is open, and is off each time Import survey opens.
 Turn it on to replace all held points, relations and generated O in one transaction.
 Before you press Import the window names what the records database holds, counted with
 its list of held files: receiver and source stations (placed or not) and X and O
@@ -284,8 +284,8 @@ rows the reader proposes (the lines above the first data line). The proposal is 
 applied: a new file is read with no header rows, so a title above the data is shown as
 Import reads it. When some of the proposed rows are not H records the window says how
 many ("2 lines above the data are not header records").
-A file added as a CSV table stays a table, whatever it contains: CSV tables have no
-preview. For a held original, the window labels its saved header count, forced kind or
+Import survey accepts SPS and SEG P1 files. Adding a CSV shows a refusal.
+For a held original, the window labels its saved header count, forced kind or
 revision when those choices apply. These settings are read-only and the preview leaves the
 file untouched.
 
@@ -727,8 +727,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
 The background job checks the format of the selected survey files before reading
 any records. A file that fails the check stops a project import. A join for the
-current session leaves that file out and reads the rest. CSV tables go directly
-to the table reader. The project then reads each original in order and
+current session leaves that file out and reads the rest. A request that names a CSV
+is refused before any file is read. The project then reads each original in order and
 holds its path, identity and hash, headers, and the choices for reading and placing
 its records. SPS points and named SEG P1 shots retain their original station fields,
 coordinates and order within the supplying file. SPS points also retain their codes.

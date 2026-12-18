@@ -44,25 +44,19 @@
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
 ## unselected S and X stay. Without resetting on open, the notice remains on reopening.
 ## With the box drawn when no project is open, "overwrite is offered with no project".
-## With a CSV table leaving it enabled, "a CSV table left overwrite enabled".
 ## With the empty survey still counted as a replacement, the preview still said
 ## "Replaces the whole survey (R 0 stations, S 0 stations, X 0 records, O 0 records)". With the relations clause on
 ## that empty sentence, the preview said "then holds". Without the Import tooltip
 ## naming the replacement, the hover found no "replace the project's whole survey".
-## With the box left enabled for a CSV table (its igBeginDisabled removed), a click on it with a
-## CSV table chosen took the tick off: "a click on the box with a CSV table chosen took the tick
-## off". With `inProject` removed from `sendsOverwrite`, "overwrite was sent with no project".
-## With overwrite still sent for a CSV table, that tooltip still named a replacement.
-## With the preview still drawn for a CSV table, "a CSV table still previewed an
-## overwrite".
+## With `inProject` removed from `sendsOverwrite`, "overwrite was sent with no project".
+## Without the Add refusal, "Add accepted a CSV survey".
 ##
 ## With 60 header cards the longer reads said P1 for a file Import refused as unknown.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
-## A units lookup by path alone relabelled a CSV table as SEG P1 before Import.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
-##   reader's counts and proposed header rows, a P1 named .dat shown as P1, a P1 added
-##   as a CSV table left a table, no preview for a CSV table, and why a missing file has none.
+##   reader's counts and proposed header rows, P1 shown as P1 under .dat and .txt names,
+##   and why a missing file has no preview.
 ## Blanking either gutter sign broke the check for that sign. Without scrolling,
 ## the bad easting on line 8 fell below the visible part of the preview.
 ## Preview guards, each removed alone: with no line dimmed, "the header row is not
@@ -70,11 +64,9 @@
 ## with the settings or the counts drawn for a P1, "the P1 under a .dat name drew an SPS
 ## reading"; without the warned mark, "a warned station is not marked warned"; with only
 ## unread lines underlined, "the warned field is not underlined"; without the unread mark,
-## "the bad line lacks its ! mark"; with the header job telling the kind of a file
-## added as a CSV table, "the row no longer says CSV table"; without the failure text, "a
-## file that is gone says why did not happen"; without the request on a new selection,
-## "the first file is previewed ... did not happen"; without the CSV branch, "a CSV table has
-## no preview did not happen"; with the failed job's error ignored, "a file that is gone says
+## "the bad line lacks its ! mark"; without the failure text, "a file that is gone says why
+## did not happen"; without the request on a new selection, "the first file is previewed ...
+## did not happen".
 ## why". Drawing the previous preview on a request frame shows the previous file's lines.
 ## Omitting refresh of the selected row leaves its previous failure after restoring the file.
 ## `followsReader` holds every line in view to the reader's verdict and the sentences to
@@ -585,7 +577,7 @@ proc landSurvey(dir: string) =
 
 proc overwriteWhereItActs() =
   ## The overwrite box is a project import of SPS or SEG P1. With no project it is
-  ## absent. A CSV table disables it. An empty project says it holds no survey yet.
+  ## absent. An empty project says it holds no survey yet.
   ## Import's tooltip names the replacement only when the box will be sent.
   withFixtures fx:
     let sps = fx.surveySps()
@@ -641,53 +633,29 @@ proc overwriteWhereItActs() =
         doAssert "replace the project's whole survey" in n, n
         return true
       result = false)
-    proc addCsv(f: FrameInfo) =
+    steps.add Step(name: "Add refuses a CSV survey",
+      act: proc (f: FrameInfo) =
       want = @[csv]
-      f.moveMouse(vec2(4, 4))
-      f.click(f.markOf("join.add").centre)
-    steps.add Step(name: "add a CSV table", act: addCsv,
+      f.click(f.markOf("join.add").centre),
       done: proc (f: FrameInfo): bool =
-      f.markOf("join.added " & csv.extractFilename).size.x > 0)
-    steps.add Step(name: "a CSV table disables overwrite",
-      act: proc (f: FrameInfo) = f.moveMouse(f.markOf("join.run").centre),
-      done: proc (f: FrameInfo): bool =
-      doAssert f.markOf("join.overwrite").size.x > 0, "the box vanished instead of explaining"
-      doAssert f.markOf("join.overwrite.off").size.x > 0, "a CSV table left overwrite enabled"
-      var why = ""
-      for n in f.markNames("join.overwrite.why:"):
-        why = n["join.overwrite.why:".len .. ^1]
-      doAssert why == "Overwrite requires a project import of SPS or SEG P1 files.", why
-      doAssert f.markOf("join.replacement").size.x == 0,
-        "a CSV table still previewed an overwrite"
-      let prefix = "join.run.tip:"
-      for n in f.markNames(prefix):
-        doAssert "replace the project's whole survey" notin n, n
-        return true
-      result = false)
-    steps.add Step(name: "a click on the disabled box ticks nothing",
-      act: clickMark("join.overwrite"),
-      done: proc (f: FrameInfo): bool = f.markOf("join.overwrite").size.x > 0)
-    steps.add Step(name: "leave the CSV table out",
-      act: clickMark("join.leave " & csv.extractFilename),
-      done: proc (f: FrameInfo): bool = f.markOf("join.added " & csv.extractFilename).size.x == 0)
-    steps.add Step(name: "the box is still ticked once the CSV table is gone",
-      act: clearHover,
-      done: proc (f: FrameInfo): bool =
-      doAssert f.markOf("join.replacement").size.x > 0,
-        "a click on the box with a CSV table chosen took the tick off"
-      result = true)
+      doAssert f.markOf("join.added " & csv.extractFilename).size.x == 0,
+        "Add accepted a CSV survey"
+      const notice = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
+      result = f.markNames("join.add refusal:") == @["join.add refusal:" & notice]
+      if result:
+        doAssert f.core.surveyHead(csv) < 0 and f.core.surveyHead(csv, table = true) < 0,
+          "Add looked up CSV units"
+        doAssert f.markOf("join.replacement").size.x > 0,
+          "the refused CSV changed the overwrite selection")
     createDir(fx.dir / "held")
     drive(steps, @[], fx.dir / "held", dialogs = answer, persist = true)
 
 proc overwriteIsSentOnlyInAProject() =
-  ## The box's tick is sent only while a project is open and no CSV table is chosen; the
+  ## The box's tick is sent only while a project is open; the
   ## window cannot show no project after the tick (a closed project opens the default one).
-  let sps = JoinFile(path: "a.sps", kind: jkSps)
-  let csv = JoinFile(path: "a.csv", kind: jkCsv)
-  doAssert sendsOverwrite(true, true, [sps]), "a ticked box in a project was not sent"
-  doAssert not sendsOverwrite(true, false, [sps]), "overwrite was sent with no project"
-  doAssert not sendsOverwrite(true, true, [sps, csv]), "overwrite was sent with a CSV table"
-  doAssert not sendsOverwrite(false, true, [sps]), "an unticked box was sent"
+  doAssert sendsOverwrite(true, true), "a ticked box in a project was not sent"
+  doAssert not sendsOverwrite(true, false), "overwrite was sent with no project"
+  doAssert not sendsOverwrite(false, true), "an unticked box was sent"
 
 proc kindAtImport(name, text, label: string; expected: FileKind; match = false) =
   withFixtures fx:
@@ -738,37 +706,6 @@ proc importKinds() =
   kindAtImport("land.x", relations, "SPS X", fkSpsRelation)
   kindAtImport("line.x01", headers & relations, "SPS X", fkSpsRelation)
 
-proc tableAfterLookup() =
-  withFixtures fx:
-    let path = fx.dir / "land.txt"
-    copyFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1", path)
-    let answer = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkJoinFiles: @[path] else: @[]
-    var steps: seq[Step]
-    steps.add Step(name: "read the survey units first", act: proc (f: FrameInfo) =
-      f.apply(Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path, kind: jkSps)])),
-          done: proc (f: FrameInfo): bool =
-      f.panel.laidOut and f.core.heads.len == 1 and f.core.heads[0].done)
-    steps.add openImport()
-    steps.add Step(name: "add the same path as a table", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
-      if f.markOf("join.selected land.txt").size.x > 0:
-        doAssert f.markOf("join.kind land.txt CSV table").size.x > 0, "cached kind replaced CSV"
-        doAssert f.markOf("join.preview.csv").size.x > 0, "a table got a survey preview"
-        result = f.core.heads.len == 2 and f.core.heads[1].done
-        if result:
-          doAssert f.core.heads[0].kind == fkP1 and f.core.heads[1].kind == fkUnknown,
-            "a CSV row was sniffed"
-          doAssert f.core.heads[0].file.kind == jkP1 and f.core.heads[1].file.kind == jkCsv
-          f.shot("preview-csv.png"))
-    steps.add Step(name: "import the table", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
-      result = f.core.joinReport.serial > 0 and not f.core.importing
-      if result:
-        doAssert f.core.log.anyIt("land.txt line 1" in it.text and
-          "the row is passed by" in it.text), "Import did not read CSV")
-    drive(steps, @[fx.stationsSegd()], fx.dir, dialogs = answer)
-
 proc previewDrawn() =
   ## The selected file's preview under the file rows: bands for a point line, a header
   ## row dimmed, an unread line marked and its field underlined, no bands for a P1 file,
@@ -779,8 +716,6 @@ proc previewDrawn() =
     let good = fx.dir / "good.s"
     let bad = fx.dir / "bad.s"
     let gone = fx.dir / "gone.s"
-    let table = fx.dir / "stations.csv"
-    writeFile(table, "line,point,x,y\n1,1,100.5,200.5\n")
     writeFile(good, readFile(samples / "land.s"))
     var rows = readFile(samples / "land.s").splitLines
     rows[7][46 ..< 55] = "4X1234.5 " # line 8: its easting does not read
@@ -806,7 +741,7 @@ proc previewDrawn() =
     writeFile(named, "H00 SPS format version num.     SPS 1.0;\n" &
       validRelation & "\n" & missingName & "\n")
     let answer = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkJoinFiles: @[good, bad, p1, p1Txt, titled, named, gone, table] else: @[]
+      if kind == dkJoinFiles: @[good, bad, p1, p1Txt, titled, named, gone] else: @[]
     var steps: seq[Step]
     var p1Selector = ""
     proc selector(f: FrameInfo; name: string): string =
@@ -838,7 +773,7 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
-      f.has("join.select stations.csv"))
+      f.has("join.select gone.s"))
     steps.add Step(name: "the first file is previewed with bands, its header row dimmed",
       act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 7")
@@ -851,8 +786,7 @@ proc previewDrawn() =
         doAssert f.has("join.preview.ruler") and f.has("join.preview.kind:SPS S") and
           f.markNames("join.preview.settings:").len == 1
         f.followsReader()
-        for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s",
-            "stations.csv"]:
+        for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s"]:
           doAssert f.selector(name).len > 0, "a row has no visible selector: " & name
         doAssert f.has("join.selected good.s"), "the first ticked row is not highlighted"
         p1Selector = f.selector("land.dat")
@@ -899,17 +833,12 @@ proc previewDrawn() =
         doAssert f.markNames("join.preview.gutter ! ").len == 0 and
             f.markNames("join.preview.dim ").len == 0, "a P1 line carries an SPS verdict"
         f.shot("preview-p1-dat.png"))
-    steps.add Step(name: "a P1 added as a CSV table stays a table", act: proc (f: FrameInfo) =
+    steps.add Step(name: "a P1 named .txt has a P1 preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select land.txt").centre), done: proc (f: FrameInfo): bool =
-      let (head, dat) = (f.core.surveyHead(p1Txt, table = true), f.core.surveyHead(p1))
-      result = head >= 0 and f.core.heads[head].done and dat >= 0 and f.core.heads[dat].done and
-        f.has("join.selected land.txt")
+      result = f.has("join.selected land.txt") and f.has("join.preview.line 3")
       if result:
-        doAssert f.has("join.kind land.txt CSV table"), "the row no longer says CSV table"
-        doAssert f.has("join.preview.csv") and not f.has("join.preview.line 1"),
-          "a file added as a CSV table is previewed as something else"
-        doAssert f.previewJob("land.txt") == NoJob, "a CSV table submitted a preview job"
-        doAssert f.has("join.kind land.dat SEG P1"), "the .dat row does not say SEG P1")
+        doAssert f.has("join.kind land.txt SEG P1"), "Add did not identify the P1 named .txt"
+        doAssert f.has("join.preview.kind:SEG P1"), "the .txt P1 did not get a P1 preview")
     steps.add Step(name: "a title and a warned station", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select titled.s").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 4") and not f.has("join.preview.line 5")
@@ -939,12 +868,6 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.gutter ! 2"), "the relation with names is marked unread"
         doAssert f.has("join.preview.gutter ! 3"), "the relation with a missing name reads"
         f.followsReader())
-    steps.add Step(name: "a CSV table has no preview", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.select stations.csv").centre), done: proc (f: FrameInfo): bool =
-      result = f.has("join.preview.csv")
-      if result:
-        doAssert not f.has("join.preview.head") and not f.has("join.preview.line 1")
-        doAssert f.previewJob("stations.csv") == NoJob, "a CSV table submitted a preview job")
     steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
       removeFile(gone)
       f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
@@ -1019,12 +942,11 @@ proc previewHeldChoices() =
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =
+  overwriteWhereItActs()
   importKinds()
-  tableAfterLookup()
   previewDrawn()
   previewHeldChoices()
   overwriteIsSentOnlyInAProject()
-  overwriteWhereItActs()
   overwriteSurvey()
   joinWindow()
   importAdded()

@@ -4,8 +4,8 @@
 ## the join); with no file open, put on the map only.
 ##
 ## In the order of the work: the survey files, the loaded ones ticked,
-## others added with "Add files..." (SPS, SEG P1, CSV tables, a CSV table's
-## role), with the units their headers give; the seismic file whose traces
+## others added with "Add files..." (SPS, SEG P1), with the units their
+## headers give; the seismic file whose traces
 ## they are matched to (the one the plot shows, or another open file), with
 ## the units its headers give its coordinates in and its CRS as the file
 ## gives it; the options (the trailing digits of line names, line names
@@ -13,8 +13,7 @@
 ## coordinates kept or replaced, how the records are checked against the
 ## relation records); Import; then what the import did, in plain words,
 ## with "Select unmatched traces". The window opens in merge mode. While a
-## project is open it offers overwrite, except when a CSV table is chosen, and
-## previews what that overwrite would replace.
+## project is open it offers overwrite and previews what that overwrite would replace.
 ## **Units and the CRS come from the headers first:** each dropdown starts at
 ## what the headers say, and the user only confirms or corrects. The import's units
 ## label the map and the status bar. A survey file's headers are read as soon
@@ -41,7 +40,7 @@
 import std/[options, os, strutils]
 import imguin/cimgui
 import parseSEG
-import ../../core/[coordreport, filekinds, geometry, ofile, state]
+import ../../core/[coordreport, filekinds, geometry, state]
 import ../../view/theme
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
@@ -55,6 +54,7 @@ type
     overwrite: bool             ## "Overwrite the whole survey": off at each opening
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
     added: seq[JoinFile]        ## the files added with "Add files..."
+    addRefusal: string          ## why a file was refused by the latest Add
     unticked: seq[string]       ## loaded survey files left out (their paths)
     drawn: JoinUnits            ## the units the window showed last
     drawnNote: string           ## and the dim line under the seismic file's
@@ -76,26 +76,20 @@ type
     clearSurvey*: bool ## Clear survey was clicked: ask for its confirmation
     stopImport*: bool  ## Ask the current import to stop
 
-func kindByName*(path: string): JoinFileKind =
-  ## The table choice for an added file, or an initial guess for Import while
-  ## the units lookup identifies the survey file.
+func kindByName(path: string): JoinFileKind =
+  # An initial kind while the units lookup identifies the survey file.
   case path.splitFile.ext.toLowerAscii
-  of ".csv", ".txt", ".tsv": jkCsv
   of ".p1", ".p190", ".ukooa": jkP1
   else: jkSps
 
-func hasCsv(files: openArray[JoinFile]): bool =
-  for f in files:
-    if f.kind == jkCsv: return true
-
-func sendsOverwrite*(ticked, inProject: bool; files: openArray[JoinFile]): bool =
-  ## Whether Import sends the overwrite: the box is ticked, a project is open and no CSV table
-  ## is chosen.
-  ticked and inProject and not hasCsv(files)
+func sendsOverwrite*(ticked, inProject: bool): bool =
+  ## Whether Import sends the overwrite flag for a ticked box in a project.
+  ticked and inProject
 
 proc open*(ui: var JoinUi) =
   ## Shows the window in front with merge selected.
   ui.overwrite = false
+  ui.addRefusal = ""
   ui.selected = ""
   ui.previewed = ""
   ui.previewJob = NoJob
@@ -119,13 +113,17 @@ proc placeAgain*(ui: var JoinUi) =
   ui.placeAgain = true
 
 proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
-  ## Adds `paths` (from the file dialog) to the survey files to import.
+  ## Adds paths from the survey file dialog and remembers the refusal if any end in .csv.
+  ui.addRefusal = ""
   for given in paths:
-    let p = canonical(given) # as the map's layers name them
-    var known = false
-    for f in ui.added:
-      if f.path == p: known = true
-    if not known: ui.added.add JoinFile(path: p, kind: kindByName(p))
+    if given.csvSurveyPath:
+      ui.addRefusal = CsvSurveyRefusal
+    else:
+      let p = canonical(given) # as the map's layers name them
+      var known = false
+      for f in ui.added:
+        if f.path == p: known = true
+      if not known: ui.added.add JoinFile(path: p, kind: kindByName(p))
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -307,17 +305,9 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     if target >= 0: ui.learn(st, target)
     let key = if target >= 0: st.sessions[target].path else: ""
     if st.inProject:
-      let csv = hasCsv(ui.added)
-      const why = "Overwrite requires a project import of SPS or SEG P1 files."
-      if csv: igBeginDisabled(true)
       discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
-      if csv: igEndDisabled()
       marks.marked("join.overwrite")
-      if csv:
-        marks.mark("join.overwrite.off")
-        marks.mark("join.overwrite.why:" & why)
-        tip(why)
-      elif ui.overwrite:
+      if ui.overwrite:
         let words = overwriteSurveyWords(st.project.doc)
         var preview = words
         if words.startsWith("Replaces"):
@@ -348,7 +338,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       igSameLine(0, -1)
     var ask: seq[JoinFile] # files whose headers are not read yet
     template headOf(f: JoinFile) =
-      let h = st.surveyHead(f.path, f.kind == jkCsv)
+      let h = st.surveyHead(f.path)
       if h >= 0: heads.add st.heads[h]
       else:
         heads.add SurveyHead(file: f)
@@ -401,34 +391,27 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       let row = heads[^1]
       rows.add row
       ui.added[a].kind = row.file.kind
-      let label = if row.file.kind == jkCsv: $jkCsv
-                  elif row.done: row.kind.surveyKindLabel
-                  else: "reading..."
+      let label = if row.done: row.kind.surveyKindLabel else: "reading..."
       selectRow(ui.added[a].path, ui.added[a].path.extractFilename)
       igTextUnformatted((ui.added[a].path.extractFilename & "  (" & label &
         ")").cstring, nil)
       marks.mark("join.added " & ui.added[a].path.extractFilename)
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
-      if ui.added[a].kind == jkCsv:
-        igSameLine(0, -1)
-        var role = ui.added[a].role
-        if enumCombo("##role", role, igGetFontSize() * 13): ui.added[a].role = role
-        tip("Which stations its rows are: as its kind column says (S or R), or all " &
-          "sources, or all receivers")
       igPopID()
       files.add ui.added[a]
     if drop >= 0: ui.added.delete(drop)
     if ask.len > 0: result.commands.add Command(kind: ckSurveyUnits, unitsOf: ask)
     let said = surveyUnitsSaid(heads)
     if loaded == 0 and ui.added.len == 0:
-      dim("Choose the survey's files: its S, R, X and O files (SPS), SEG P1 files or a CSV " &
-        "table of stations.", t)
+      dim("Choose the survey's SPS (S, R, X and O) or SEG P1 files.", t)
     if igButton((IconOpenFile & "  Add files...").cstring, ImVec2_c(x: 0, y: 0)):
       result.addFiles = true
     marks.marked("join.add")
-    tip("SPS (S, R, X, O), SEG P1 files, or a CSV table of stations: line, point, x, y " &
-      "(and index, elevation, kind) columns")
+    tip("SPS (S, R, X and O) or SEG P1 files")
+    if ui.addRefusal.len > 0:
+      dim(ui.addRefusal, t)
+      marks.mark("join.add refusal:" & ui.addRefusal)
     # -- the preview of the selected row, else of the first ticked file
     var shownRow = -1
     for r in 0 ..< rows.len:
@@ -436,7 +419,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     if shownRow < 0 and files.len > 0:
       for r in 0 ..< rows.len:
         if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
-    let wanted = if shownRow >= 0 and rows[shownRow].done and rows[shownRow].file.kind != jkCsv:
+    let wanted = if shownRow >= 0 and rows[shownRow].done:
         rows[shownRow].file.path
       else: ""
     if wanted != ui.previewed:
@@ -450,10 +433,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
       marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
-      if row.file.kind == jkCsv:
-        dim("A CSV table has no fixed columns to preview.", t)
-        marks.mark("join.preview.csv")
-      elif ui.previewJob == st.latestSurveyPreviewJob:
+      if ui.previewJob == st.latestSurveyPreviewJob:
         drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
           st.latestSurveyPreviewOptions, fonts, t, marks)
@@ -605,7 +585,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     # -- import
     igSeparator()
     let can = not busy and files.len > 0
-    let sendOverwrite = sendsOverwrite(ui.overwrite, st.inProject, files)
+    let sendOverwrite = sendsOverwrite(ui.overwrite, st.inProject)
     igBeginDisabled(not can)
     if igButton((IconSurvey & "  Import").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and
         can:

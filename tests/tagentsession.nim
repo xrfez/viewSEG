@@ -57,6 +57,7 @@
 ## Seen to fail: with `ignore` always appending a stop, the trace quality reply was
 ## "Ignored \"run trace quality\": Choose a folder first..". With the stop left off a
 ## reason that has none, the clear-shot-log reply had no stop.
+## Removing either survey refusal returns a successful reply for that CSV request.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -626,6 +627,20 @@ proc main*() =
           system.code == "EPSG:4267", "the agent's choice of a system was not kept"
       st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "byHand": false}})
       doAssert not st.crsChoices.chosenFor(sps.s, system), "the choice was not taken back"
+      block csvSurveyRequests:
+        let csv = fx.dir / "stations.csv"
+        writeFile(csv, "line,point,x,y\n1,1,100,200\n")
+        const refusal = "A survey must use SPS or SEG P1 files, so CSV tables cannot be read as a survey."
+        for (name, field) in [("join geometry", "joinFiles"), ("read survey units", "unitsOf")]:
+          var request = %*{"kind": name}
+          request[field] = %*[{"path": sps.s, "kind": "SPS"}, {"path": csv, "kind": "CSV table"}]
+          var applied = false
+          let reply = parseJson(st.runCommand(fe, $request, applied))
+          doAssert applied and reply["isError"].getBool, name & " accepted a CSV survey"
+          let answer = parseJson(reply["content"][0]["text"].getStr)
+          doAssert answer["messages"].len == 1 and
+            answer["messages"][0]["text"].getStr == refusal, $answer
+          doAssert st.jobs.active.len == 0 and st.joinUnderWay.job == NoJob, name & " started a job"
       st.agent(%*{"kind": "join geometry", "joinFiles": [{"path": sps.s, "kind": "SPS"},
         {"path": sps.r, "kind": "SPS"}, {"path": sps.x, "kind": "SPS"}]})
       st.agent(%*{"kind": "select unmatched"})

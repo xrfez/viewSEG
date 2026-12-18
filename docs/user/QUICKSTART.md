@@ -1884,16 +1884,12 @@ seismic file's traces, so that each trace has its source's and receiver's coordi
 changed**. The **Import survey** window goes in the order of the work:
 
 - **Survey files**: those loaded, ticked (untick one to leave it out); **Add files...**
-  adds SPS files (S, R, X, O), SEG P1 files, or a **CSV table** of stations, with columns
-  line, point (or station), x (or easting), y (or northing), and index, elevation and a
-  kind column (S or R) where you have them; a table without a kind column is all sources
-  or all receivers, as you choose beside it. Below, the units the survey's coordinates are
-  in, as the files' headers say: read as soon as a file is chosen (added, dropped on the
-  window, or loaded already), from its first 64 KiB only, so a file on a slow drive holds
-  nothing up. SPS: H20 and H201 (`feet` with 0.3048006096 m a unit is US survey feet,
-  0.3048 international feet); SEG P1: H2000; a CSV table: a comment before its first row
-  (`# units: US survey feet`) or a unit in brackets in a column's name (`x (ftUS)`,
-  `Easting [m]`). "The SPS headers say ..." is written under the box; files that say
+  adds SPS files (S, R, X, O) and SEG P1 files. If you choose a CSV file through
+  **All files**, the window refuses it. Below, the units the survey's coordinates
+  are in come from the files' headers. The first 64 KiB are read on a background
+  job when a file is chosen. SPS gives the unit in H20 and H201 (`feet` with
+  0.3048006096 m a unit is US survey feet, 0.3048 international feet). SEG P1 gives
+  it in H2000. "The SPS headers say ..." is written under the box. Files that say
   different units are named in a warning, and the first is taken. For an SPS file already
   kept in the project, Import uses its saved reading choices when no new choices are given.
   Update merges the changed original with its latest saved choices. Stations the original
@@ -1958,8 +1954,8 @@ and how the Records window matches a record and its traces to the X records (aut
 default).
 
 The **Overwrite the whole survey** box is a project import. It is shown only while a
-project is open, and it is off each time the window opens. A CSV table disables it:
-overwrite needs SPS or SEG P1 files. With the box off, Import merges receiver and source
+project is open, and it is off each time the window opens. With the box off, Import
+merges receiver and source
 stations and replaces any relation domain the import supplies. No source is removed.
 Each SEG P1 shot that names a line or point merges like an SPS source. A blank reshoot
 uses index 1. A file with only angles uses longitude and latitude. In a file with grid
@@ -1986,9 +1982,8 @@ A map that showed all it had shows the whole survey then. A map you zoomed in st
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves
 the file and the map as they were. With no seismic file open, Import puts the survey on the map only
-(open a file and import again to match its traces). A CSV table's stations are matched,
-not drawn on the map yet. The window then says what the import did, in plain words, and
-Messages keeps it:
+(open a file and import again to match its traces). The window then says what the
+import did, and Messages keeps it:
 
 - how many **source and receiver points** are on the map, from which files;
 - how many seismic traces **matched** the survey (their source and receiver stations are
