@@ -74,7 +74,10 @@ in use (or an empty one).
 - **Save** keeps the template in the project and uses it. **Save as new** does the same for
   a name not kept yet. **Delete** removes the template of that name. **Cancel**, Esc and the
   close button leave the project as it was. Ctrl+Enter saves. While the template has a problem
-  Save is dim, its tooltip gives the reason, and the reason is under the preview.
+  Save is dim, its tooltip gives the reason, and the reason is under the preview. With 32
+  templates already kept, a valid draft with a new name dims **Save** and **Save as new**
+  and blocks Ctrl+Enter. The tooltip asks you to delete a template first, and the draft
+  stays open. **Save** can still replace a kept template.
 
 If a template cannot be filled in for a file, Output writes the viewSEG default text header and
 says why in the result; a slice by shot log writes its own header. Each other file in a batch is

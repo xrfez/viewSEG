@@ -105,8 +105,9 @@ active and the picks for the current guide are ready.
 **Write it out.** [Output](docs/user/QUICKSTART.md#output) writes a folder's files as SEG-Y
 or SEG-D with your edits and trace rules applied, and
 [correlates vibroseis records](docs/user/correlate.md) when asked. SEG-Y output supports
-[text header templates with a preview](docs/user/text-header.md). The default provenance header
-records when the trace headers store positions from the project's survey.
+[text header templates with a preview](docs/user/text-header.md) and
+[binary header sets](docs/user/binary-header.md). The default provenance header records when
+the trace headers store positions from the project's survey.
 
 **Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window
 of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, f-k,

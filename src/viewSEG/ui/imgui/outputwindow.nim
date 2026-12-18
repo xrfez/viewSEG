@@ -1534,6 +1534,7 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
   ## A window of its own: name, character set, the lines, tokens, a preview
   ## for the file shown, problems, and Save, Save as new, Delete and Cancel.
   ## A change is a `ckOutputText` command.
+  ## At the catalog limit, only a kept name can be saved.
   if not ui.textOpen: return
   let vp = igGetMainViewport()
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + igGetFontSize() * 6,
@@ -1647,7 +1648,11 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
         for tp in st.outputTextsInEffect: n.add tp.name
       n
     let taken = matchingName(names, ui.textEdit.name)
-    let saveWhy = if why.len > 0: why else: problem
+    let saveWhy =
+      if why.len > 0: why
+      elif problem.len > 0: problem
+      elif not taken and names.len >= MaxOutputTexts: outputTextCap()
+      else: ""
     igBeginDisabled(saveWhy.len > 0)
     if igButton((SaveButton & "##text").cstring, ImVec2_c(x: 0, y: 0)): save = true
     igEndDisabled()
@@ -1661,6 +1666,7 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
     igEndDisabled()
     marks.mark("output.text.savenew")
     tip(if newWhy.len > 0: newWhy else: SaveNewTip)
+    if newWhy.len > 0: marks.mark("output.text.savenew.dim " & newWhy)
     igSameLine(0, -1)
     let dropWhy = if why.len > 0: why elif not taken: NothingToDelete else: ""
     igBeginDisabled(dropWhy.len > 0)

@@ -9,6 +9,9 @@
 ## kept the source's first card ("the first card is ..."). The cursor position of
 ## a token is tested in toutputtextedit; here the cursor is at the end.
 ##
+## Seen to fail with the catalog limit left out of the save controls:
+## "Save closed the full text catalog draft".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With the keep-own note hidden, "the live source position has no keep-own note".
 ##
@@ -262,6 +265,80 @@ proc main*() =
     proc rowChosen(f: FrameInfo): bool = f.markOf("output.text Survey").size.x > 0
     step("the row names Survey", noop, rowChosen)
 
+    proc fillCatalog(f: FrameInfo): bool =
+      for i in 1..<MaxOutputTexts:
+        f.apply Command(kind: ckOutputText, textAction: otaSave,
+          textTemplate: OutputText(name: "Kept " & $i, lines: @["C 1 KEPT"]))
+      result = true
+    step("the catalog reaches its limit", fillCatalog, proc (f: FrameInfo): bool =
+      f.core.project.doc.outputTexts.len == MaxOutputTexts)
+    step("the kept draft opens", edit, named)
+    step("the kept template's lines have the keyboard", focusLines, typingNow)
+    step("the draft line is changed", proc (f: FrameInfo): bool =
+      discard endOfLine(f)
+      f.typeText(" REVISED")
+      result = true,
+      proc (f: FrameInfo): bool =
+        f.markOf("output.text.preview 0 C 1 FROM shots REVISED").size.x > 0)
+    step("the kept name has the keyboard", focusName, typingNow)
+    proc rename(f: FrameInfo): bool =
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      f.typeText("X")
+      result = true
+    proc newName(f: FrameInfo): bool =
+      f.markOf("output.text.name SurveyX").size.x > 0
+    step("the draft is named SurveyX", rename, newName)
+
+    var beforeSave = 0
+    proc draftStays(f: FrameInfo; action: string): bool =
+      doAssert newName(f), action & " closed the full text catalog draft"
+      doAssert f.core.project.doc.outputTexts.len == MaxOutputTexts
+      doAssert f.core.project.doc.outputText == "Survey"
+      for entry in f.core.log.since(beforeSave):
+        doAssert entry.source != "commands", action & " sent a command: " & entry.text
+      result = true
+    proc clickSave(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      result = save(f)
+    step("Save keeps the draft open at the limit", clickSave,
+      proc (f: FrameInfo): bool = draftStays(f, "Save"))
+    proc saveShortcut(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.pressKey(skEnter, true, {smCtrl})
+      f.pressKey(skEnter, false, {smCtrl})
+      f.pressKey(skCtrl, false)
+      result = true
+    step("Ctrl+Enter keeps the draft open at the limit", saveShortcut,
+      proc (f: FrameInfo): bool = draftStays(f, "Ctrl+Enter"))
+    proc clickSaveNew(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      result = clickWhen(f, "output.text.savenew")
+    proc saveNewBlocked(f: FrameInfo): bool =
+      discard draftStays(f, "Save as new")
+      let limit = outputTextCap()
+      doAssert f.markOf("output.text.save.dim " & limit).size.x > 0,
+        "Save does not give the catalog limit"
+      doAssert f.markOf("output.text.savenew.dim " & limit).size.x > 0,
+        "Save as new does not give the catalog limit"
+      result = true
+    step("Save as new keeps the draft open at the limit", clickSaveNew, saveNewBlocked)
+
+    step("the new name has the keyboard", focusName, typingNow)
+    proc restoreName(f: FrameInfo): bool =
+      discard endOfLine(f)
+      f.pressKey(skBackspace, true)
+      f.pressKey(skBackspace, false)
+      result = true
+    step("the name matches a kept entry", restoreName, named)
+    proc replacedAtLimit(f: FrameInfo): bool =
+      let d = f.core.project.doc
+      d.outputTexts.len == MaxOutputTexts and d.outputTexts[0].name == "Survey" and
+        d.outputText == "Survey" and f.markOf("output.text.window").size.x == 0 and
+        d.outputTexts[0].lines == @["C 1 FROM {stem} REVISED"]
+    step("Save replaces a kept entry at the limit", save, replacedAtLimit)
+
     proc tickAll(f: FrameInfo): bool =
       if f.markOf("output.file shots.sgy on").size.x > 0: return true
       clickWhen(f, "output.all")
@@ -340,7 +417,7 @@ proc main*() =
     var back = openSeismic(dest / "shots.sgy", keys = false)
     let cards = back.textHeader.split('\n')
     back.close()
-    doAssert cards[0] == padded("C 1 FROM shots"), "the first card is " & cards[0]
+    doAssert cards[0] == padded("C 1 FROM shots REVISED"), "the first card is " & cards[0]
     doAssert "END TEXTUAL HEADER" in cards[39]
     var generated = openSeismic(defaultDest / "shots.sgy", keys = false)
     doAssert generated.textHeader.startsWith("C 1 SOURCE: shots.sgy"), generated.textHeader

@@ -9,10 +9,13 @@
 ## file kept the source's Job ID ("the job id is ..."); with Save left enabled
 ## for a problem, "Save is not dim for a problem".
 ##
+## Seen to fail with the catalog limit left out of the save controls:
+## "Save closed the full binary catalog draft".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With VIEWSEG_SCREENSHOTS set, the row and the editor are saved as PNG files there.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os]
 import parseSEG
 import viewSEG/core/[geometry, outputbinary, state]
 import viewSEG/ui/imgui/app
@@ -210,6 +213,81 @@ proc main*() =
       true
     step("the row names Survey", noop, rowChosen)
 
+    proc fillCatalog(f: FrameInfo): bool =
+      for i in 1..<MaxOutputBinaries:
+        f.apply Command(kind: ckOutputBinary, binaryAction: obaSave,
+          binarySet: OutputBinary(name: "Kept " & $i, entries: @[BinaryEntry(field: "jobId", value: "1")]))
+      result = true
+    step("the catalog reaches its limit", fillCatalog, proc (f: FrameInfo): bool =
+      f.core.project.doc.outputBinaries.len == MaxOutputBinaries)
+    step("the kept draft opens", edit, named)
+    step("the kept set's Job ID has the keyboard", focusJob, typingNow)
+    step("the draft Job ID is changed", proc (f: FrameInfo): bool =
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      f.typeText("8")
+      result = true, noop)
+    step("the kept name has the keyboard", focusName, typingNow)
+    proc rename(f: FrameInfo): bool =
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      f.typeText("X")
+      result = true
+    proc newName(f: FrameInfo): bool =
+      f.markOf("output.binary.name SurveyX").size.x > 0
+    step("the draft is named SurveyX", rename, newName)
+
+    var beforeSave = 0
+    proc draftStays(f: FrameInfo; action: string): bool =
+      doAssert newName(f), action & " closed the full binary catalog draft"
+      doAssert f.core.project.doc.outputBinaries.len == MaxOutputBinaries
+      doAssert f.core.project.doc.outputBinary == "Survey"
+      for entry in f.core.log.since(beforeSave):
+        doAssert entry.source != "commands", action & " sent a command: " & entry.text
+      result = true
+    proc clickSave(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      result = save(f)
+    step("Save keeps the draft open at the limit", clickSave,
+      proc (f: FrameInfo): bool = draftStays(f, "Save"))
+    proc saveShortcut(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.pressKey(skEnter, true, {smCtrl})
+      f.pressKey(skEnter, false, {smCtrl})
+      f.pressKey(skCtrl, false)
+      result = true
+    step("Ctrl+Enter keeps the draft open at the limit", saveShortcut,
+      proc (f: FrameInfo): bool = draftStays(f, "Ctrl+Enter"))
+    proc clickSaveNew(f: FrameInfo): bool =
+      beforeSave = f.core.log.nextSerial
+      result = clickWhen(f, "output.binary.savenew")
+    proc saveNewBlocked(f: FrameInfo): bool =
+      discard draftStays(f, "Save as new")
+      let limit = outputBinaryCap()
+      doAssert f.markOf("output.binary.save.dim " & limit).size.x > 0,
+        "Save does not give the catalog limit"
+      doAssert f.markOf("output.binary.savenew.dim " & limit).size.x > 0,
+        "Save as new does not give the catalog limit"
+      result = true
+    step("Save as new keeps the draft open at the limit", clickSaveNew, saveNewBlocked)
+
+    step("the new name has the keyboard", focusName, typingNow)
+    proc restoreName(f: FrameInfo): bool =
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      f.pressKey(skBackspace, true)
+      f.pressKey(skBackspace, false)
+      result = true
+    step("the name matches a kept entry", restoreName, named)
+    proc replacedAtLimit(f: FrameInfo): bool =
+      let d = f.core.project.doc
+      d.outputBinaries.len == MaxOutputBinaries and d.outputBinaries[0].name == "Survey" and
+        d.outputBinary == "Survey" and f.markOf("output.binary.window").size.x == 0 and
+        d.outputBinaries[0].entries == @[BinaryEntry(field: "jobId", value: "78"),
+          BinaryEntry(field: "ensembleFold", value: "4")]
+    step("Save replaces a kept entry at the limit", save, replacedAtLimit)
+
     proc tickAll(f: FrameInfo): bool =
       if f.markOf("output.file shots.sgy on").size.x > 0: return true
       clickWhen(f, "output.all")
@@ -281,7 +359,7 @@ proc main*() =
     let jobId = back.fileField("binary.jobId").toFloat
     let fold = back.fileField("binary.ensembleFold").toFloat
     back.close()
-    doAssert jobId == 7, "the job id is " & $jobId
+    doAssert jobId == 78, "the job id is " & $jobId
     doAssert fold == 4, "the ensemble fold is " & $fold
     echo "tguioutputbinary: ", steps.len, " steps"
 

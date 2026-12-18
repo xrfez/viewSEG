@@ -37,8 +37,11 @@ project, the row is dim and its tooltip says so.
 - **Save** keeps the set in the project and uses it. **Save as new** does the same for a name
   not kept yet. **Delete** removes the set of that name. **Cancel**, Esc and the close button
   leave the project as it was. Ctrl+Enter saves. While the set has a problem Save is dim, its
-  tooltip gives the reason, and the reason is under the table. The line under the table counts
-  the fields set.
+  tooltip gives the reason, and the reason is under the table. With 32 sets already kept,
+  a valid draft with a new name dims **Save** and **Save as new** and blocks Ctrl+Enter.
+  The tooltip asks you to delete a set first, and the draft stays open. **Save** can still
+  replace a kept set.
+  The line under the table counts the fields set.
 
 ## What is written, and what is not
 

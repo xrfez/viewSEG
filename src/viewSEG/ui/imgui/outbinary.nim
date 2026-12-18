@@ -134,6 +134,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
   ## A window of its own: name, a table of every field that can be set with
   ## a value box, the shown file's value and a note, a filter, and Save, Save
   ## as new, Delete and Cancel. A change is a `ckOutputBinary` command.
+  ## At the catalog limit, only a kept name can be saved.
   if not ui.binOpen: return
   let vp = igGetMainViewport()
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + igGetFontSize() * 6,
@@ -239,7 +240,11 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
         for b in st.outputBinariesInEffect: n.add b.name
       n
     let taken = matchingSet(names, ui.binEdit.name)
-    let saveWhy = if why.len > 0: why else: problem
+    let saveWhy =
+      if why.len > 0: why
+      elif problem.len > 0: problem
+      elif not taken and names.len >= MaxOutputBinaries: outputBinaryCap()
+      else: ""
     igBeginDisabled(saveWhy.len > 0)
     if igButton((SaveButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): save = true
     igEndDisabled()
@@ -253,6 +258,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     igEndDisabled()
     marks.mark("output.binary.savenew")
     tip(if newWhy.len > 0: newWhy else: BinSaveNewTip)
+    if newWhy.len > 0: marks.mark("output.binary.savenew.dim " & newWhy)
     igSameLine(0, -1)
     let dropWhy = if why.len > 0: why elif not taken: BinNothingToDelete else: ""
     igBeginDisabled(dropWhy.len > 0)
