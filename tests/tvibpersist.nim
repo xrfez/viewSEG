@@ -22,7 +22,7 @@
 ## the plot options `plotOptions.vibrator.*` (settings); the typed top
 ## frequency `plotOptions.vibrator.tops` (settings) and `vibTop` (project).
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import viewSEG/core/[analysis, persist, settings, state]
 import utils/[fixtures, vibfiles, waiting]
 
@@ -89,12 +89,10 @@ proc main*() =
       let w = st.open(fx.vibFourSegy())
       st.reverse(w, coAgent)
       doAssert st.plots[w].params.roles.groundForcePolarity == poReversed # for this run
-      doAssert st.settings.vibRoles.len == 0 and st.project.doc.vibRoles.len == 0,
-        "an agent's polarity was kept"
+      doAssert st.project.doc.vibRoles.len == 0, "an agent's polarity was kept"
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject)
       discard st.shutdown()
-      doAssert loadSettings(dir / "settings.nif").settings.vibRoles.len == 0
       var back = started(dir)
       back.apply Command(kind: ckOpenProject, projectPath: proj)
       doAssert back.settle(back.inProject)

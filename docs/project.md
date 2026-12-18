@@ -413,8 +413,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   log imported again takes it over its own columns. Absent is the default layout; a
   second `layout` is said and the first counts; a field inside it that this version does
   not know is kept and written back. A layout set by an agent below keep lasts the run.
-- **Use** in References saves your selection in the project. The project remembers
-  vibrator roles and polarity for each file layout. An agent's choices are temporary
+- **Use** in References saves your selection in the project. Renaming a reference
+  preserves its id. Deleting one clears its id from the selection, even when an agent
+  requested the deletion. The project remembers vibrator roles and polarity for each
+  file layout. An agent's choices are temporary
   and expire when the level drops below change or the project closes. A new project
   starts with no reference selected and no saved roles. Folder QC uses the current
   reference, falling back to the profile's reference when none is selected.

@@ -13,12 +13,12 @@
 ##   the layout opens with the swapped roles ("remembered for this file layout"); the
 ##   other layouts keep the codes' roles;
 ## - "Roles from the codes" forgets it: a later file of the layout has the codes' roles;
-## - a command from an agent is not kept (`keeps`).
+## - a command from an agent is temporary.
 ##
 ## Seen to fail: with the choice kept nowhere (`rememberRoles` not called), the file of the
 ## same layout opened with the codes' roles ("remembered" not found).
 
-import std/[os, strutils]
+import std/[assertions, os, strutils]
 import viewSEG/core/[analysis, settings, state]
 import utils/[fixtures, vibfiles, waiting]
 
@@ -130,12 +130,13 @@ proc main*() =
       createDir(dir3)
       var st = initAppState()
       st.keepSettingsIn(dir3, loadSettings(dir3 / "settings.nif"))
+      st.apply Command(kind: ckOpenProject, projectPath: proj)
+      doAssert st.settle(st.inProject)
       let w = st.open(fx.vibFourSegy())
       st.swap(w, coAgent)
       doAssert st.plots[w].params.roles.source == rsHand # for this run
+      doAssert st.project.doc.vibRoles.len == 0, "an agent's choice was saved"
       discard st.shutdown()
-      doAssert loadSettings(dir3 / "settings.nif").settings.vibRoles.len == 0,
-        "an agent's choice was saved"
   echo "tvibswap: ok"
 
 when isMainModule:

@@ -44,6 +44,9 @@
 ## "look kept the override".
 ## Treating a role edit as a keep failed "temporary roles saved". Skipping the override
 ## update for a window selection failed "window left an override".
+## Clearing only the live id on deletion failed "deleted reference survived restart".
+## Clearing every saved id on deletion failed "unrelated choice lost". Clearing the live
+## selection unconditionally failed "deleted id hidden by a temporary selection".
 
 import std/[assertions, json, options, os, sequtils, strutils]
 import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
@@ -339,9 +342,61 @@ proc main*() =
       st.doorRefusesKeep(fe, %*{"kind": "delete reference", "refId": id})
       doAssert st.chosenReference == id, "a refused delete cleared the live choice"
       doAssert st.project.doc.referenceId == id, "a refused delete cleared the kept choice"
+      st.apply Command(kind: ckRenameReference, refId: id, refNewName: "renamed")
+      doAssert st.settle(st.references.entries.anyIt(it.id == id and it.name == "renamed"))
+      doAssert st.chosenReference == id and st.project.doc.referenceId == id
       st.apply Command(kind: ckDeleteReference, refId: id)
       doAssert st.settle(st.chosenReference.len == 0)
       doAssert st.project.doc.referenceId.len == 0, "a window's delete left the kept choice"
+      st.shutdown()
+
+    block archiveEdits:
+      for level in [alKeep, alWrite]:
+        let dir = cfg / ("archive-" & $level)
+        let job = fx.dir / ("archive-" & $level)
+        var st = appIn(dir)
+        st.openJob(job)
+        doAssert st.settle(st.referencesLoaded)
+        let id = st.generate("saved")
+        st.apply Command(kind: ckSelectReference, refId: id)
+        st.useLiveAgentLevel(alChange)
+        let rename = %*{"kind": "rename reference", "refId": id, "refNewName": "renamed"}
+        st.doorRefusesKeep(fe, rename)
+        st.useLiveAgentLevel(level)
+        discard st.agent(fe, rename)
+        doAssert st.references.entries.anyIt(it.id == id and it.name == "renamed")
+        doAssert st.chosenReference == id and st.project.doc.referenceId == id
+        st.flushFiles()
+        discard st.agent(fe, %*{"kind": "delete reference", "refId": id})
+        doAssert st.chosenReference.len == 0, "deleted reference still selected"
+        st.shutdown()
+        var back = appIn(dir)
+        back.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert back.settle(back.inProject and back.referencesLoaded)
+        doAssert back.chosenReference.len == 0 and back.project.doc.referenceId.len == 0,
+          "deleted reference survived restart"
+        back.shutdown()
+
+    block independentSelections:
+      var st = appIn(cfg / "independent")
+      st.openJob(fx.dir / "independent")
+      doAssert st.settle(st.referencesLoaded)
+      let saved = st.generate("saved")
+      let other = st.generate("other")
+      st.apply Command(kind: ckSelectReference, refId: saved)
+      st.useLiveAgentLevel(alKeep)
+      discard st.agent(fe, %*{"kind": "select reference", "refId": other})
+      discard st.agent(fe, %*{"kind": "delete reference", "refId": other})
+      doAssert st.chosenReference.len == 0 and st.project.doc.referenceId == saved,
+        "unrelated choice lost"
+      let live = st.generate("temporary")
+      discard st.agent(fe, %*{"kind": "select reference", "refId": live})
+      st.apply Command(kind: ckDeleteReference, refId: saved)
+      doAssert st.settle(st.references.findId(saved) < 0)
+      doAssert st.chosenReference == live and st.project.doc.referenceId.len == 0,
+        "deleted id hidden by a temporary selection"
+      st.useLiveAgentLevel(alLook)
+      doAssert st.chosenReference.len == 0
       st.shutdown()
 
     block windowAddDoesNotSaveTheAgentsMove:

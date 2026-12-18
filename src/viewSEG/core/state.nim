@@ -6781,7 +6781,6 @@ proc deleteReference(state: var AppState; cmd: Command) =
   if cmd.refId.len == 0:
     state.ignore(cmd, "no reference was named")
     return
-  state.deleteBy[cmd.refId] = cmd.origin
   discard state.jobs.submit(JobSpec(title: "Delete a reference", lane: jlInteractive),
     deleteWork(state.refsHome, cmd.refId, state.inbox.poster))
 
@@ -6912,15 +6911,18 @@ proc copyReference(state: var AppState; cmd: Command) =
     lane: jlInteractive, userWrite: true), copyWork(state.mainRefsHome, state.refsHome, cmd.refId,
     state.inbox.poster))
 
-proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
-  ## The chosen reference was deleted by `by`: the choice goes back to none.
-  ## What a save writes follows `by`, not the window. An open correlation that
-  ## is not frozen says the name and draws nothing. The log says to choose one
-  ## in References: a correlation does not use the file's pilot. A vibrator
-  ## signature does, and its note says so.
-  if state.chosenReference.len == 0: return
+proc clearGoneChoice(state: var AppState; id, name: string): bool =
+  # A temporary selection can hide the saved id. Clear each only if it was deleted.
+  let live = state.chosenReference
+  if state.project.doc.referenceId == id:
+    state.project.doc.referenceId = ""
+    state.projectChanged()
+  result = live == id
+  if not result:
+    state.project.vib.choose(state.project.doc.referenceId, live)
+    return
+  state.project.vib.choose(state.project.doc.referenceId, "")
   let sentence = referenceGone(name)
-  state.keepChoice(by, "")
   state.log.add(sevInfo, "references", sentence & " " & NoReferenceChosen)
   for w in 0 ..< state.plots.len:
     if state.plots[w].view == avCorrelation and not state.plots[w].frozen:
@@ -6996,13 +6998,8 @@ proc takeReferences(state: var AppState; m: sink Msg) =
         w.gone = true
         w.name = n.name
         w.note = "The reference \"" & n.name & "\" was deleted."
-    let by = state.deleteBy.getOrDefault(n.id, coWindow)
-    state.deleteBy.del(n.id)
-    if state.chosenReference == n.id:
-      state.clearGoneChoice(n.name, by)
-      clearedChoice = true
+    clearedChoice = state.clearGoneChoice(n.id, n.name)
   if n.act == raFailed or (n.act == raListed and n.failure.len > 0):
-    if n.id.len > 0: state.deleteBy.del(n.id)
     if n.failure.len > 0:
       state.log.add(sevWarning, "references", n.failure & ".")
   elif n.act == raStored:

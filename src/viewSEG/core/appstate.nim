@@ -383,7 +383,6 @@ type
     of kuRoles:
       roleLive0, roleLive1: seq[string]
       roleKept0, roleKept1: seq[string]
-      roleInProject: bool
 
   AppState* = object
     ## Everything the views show. Move-only.
@@ -660,15 +659,9 @@ type
     mainRefsHome: string ## the program's own archive
     refs: ReferenceIndex ## the archive in force, as last read
     mainRefs: ReferenceIndex ## the program's own, listed beside a project's
-    chosenRef: string
-      ## the reference the plots use; "" is none (a vibrator signature then
-      ## uses the recorded reference, or the aux reference; a correlation draws nothing)
     lastFolderTried: (string, string)
       ## a project opened on the folder listed last (the first), and the data folder to list
       ## instead should that listing fail
-    vibLayouts: seq[string]
-      ## the vibrator signature's roles chosen by hand, per file layout, in force (the
-      ## project's, else the settings'; `choiceText`)
     sessionHundreds: VibQcProfile
       ## without a project: the one 100 % force given in this run, kept as a project's profile
       ## keeps it (only its 100 % force fields are used); never saved
@@ -773,8 +766,6 @@ type
       ## the vibrator QC profile in effect when `on`
     vibWeightsOverlay: Overlay[VibJobWeights]
       ## the vibrator weights in effect when `on`
-    deleteBy: Table[string, CommandOrigin]
-      ## who asked to delete each reference, until the job reports
     notKept: bool
       ## the command just applied was a keep or a write not copied into a save
     keptUndo, keptRedo: seq[KeptStep]

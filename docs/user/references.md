@@ -255,7 +255,8 @@ another sample interval is not used (the window says so); a shorter or longer on
 zero-padded, as for the correlation.
 One reference at most is selected.
 The project remembers your choice across restarts.
-Opening or closing a project switches the archive and the choice. A plot whose reference
+Renaming a reference keeps it selected. Deleting it clears its selection in the project,
+even while an agent has temporarily selected a different reference. A plot whose reference
 was deleted says the reference's name, and the choice goes back to None. The log says
 "No reference is chosen. Choose one in References." An
 open cross-correlation that is not frozen says that name and does not draw.

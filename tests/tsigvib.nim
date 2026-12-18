@@ -39,7 +39,7 @@
 ## Not mutated: that an agent's polarity is never saved (it is the existing `keeps` rule); the
 ## words of the three kinds of polarity beyond "opposite", "in phase" and "unclear".
 
-import std/[importutils, json, math, monotimes, os, sequtils, strutils, times]
+import std/[assertions, importutils, json, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
 import parseSSDAT
 import parseSSVIB
@@ -253,8 +253,7 @@ proc main*() =
         var p = st.plots[w].params
         p.roles.groundForcePolarity = poReversed
         st.change(w, p)
-        doAssert st.project.doc.vibRoles.len == 1 and st.settings.vibRoles.len == 0,
-          $(st.project.doc.vibRoles, st.settings.vibRoles)
+        doAssert st.project.doc.vibRoles.len == 1, $st.project.doc.vibRoles
         st.apply Command(kind: ckCloseProject)
         doAssert st.settle(not st.inProject)
         discard st.shutdown()
@@ -270,14 +269,15 @@ proc main*() =
         let dir2 = fx.dir / "config-b"
         createDir(dir2)
         var agent = started(dir2)
+        agent.apply Command(kind: ckNewProject, projectPath: fx.dir / "temporary")
+        doAssert agent.settle(agent.inProject)
         let a = agent.window(datFile(fx.dir, "c.dat", datOf(-1)))
         var q = agent.plots[a].params
         q.roles.groundForcePolarity = poReversed
         agent.change(a, q, coAgent)
         doAssert agent.plots[a].params.roles.groundForcePolarity == poReversed
+        doAssert agent.project.doc.vibRoles.len == 0, "an agent's polarity was kept"
         discard agent.shutdown()
-        doAssert loadSettings(dir2 / "settings.nif").settings.vibRoles.len == 0,
-          "an agent's polarity was kept"
 
   block project_profile_note:
     privateAccess(AppState)
@@ -337,7 +337,7 @@ proc main*() =
         let w = st.window(path)
         doAssert st.plots[w].traces.len == 4 and st.plots[w].params.accelSet == asB
         let peakB = st.plots[w].result.cell("GF", "Max peak").parseFloat
-        let before = st.settings.vibRoles
+        let before = st.vibRoleChoices
         var p = st.plots[w].params
         p.accelSet = asA
         st.change(w, p)
@@ -353,8 +353,8 @@ proc main*() =
         doAssert abs(peakB / peakA - 2.0) < 0.05, "set A is half set B here: " & $(peakA, peakB)
         doAssert "accelerometer set A, by your choice" in st.vibRolesLine(st.plots[w], long = true)
         doAssert "following" notin r.controllerNote
-        # not remembered: neither the settings nor the next window hold it
-        doAssert st.settings.vibRoles == before, $st.settings.vibRoles
+        # The set stays out of the remembered roles and the next window.
+        doAssert st.vibRoleChoices == before, $st.vibRoleChoices
         let v = st.window(path)
         doAssert st.plots[v].params.accelSet == asB and st.plots[v].traces.len == 4 and
           st.plots[v].traces[1] == base + 1, $st.plots[v].traces
