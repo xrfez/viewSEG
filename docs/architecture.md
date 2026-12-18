@@ -236,8 +236,8 @@ reopens the open files without their keys, so both go with the code that opens f
 match made again when a file is opened again (`carryOver`, which calls `startJoin`); and the call of
 `endJoin` when a join's job ends (`onFinished`). The station-move job, with the readers it
 pauses and resumes, is not the join's and stays there as well.
-`core/flows/project.nim` holds the project open cycle and the project's saves, above `base` and
-`survey`, which it imports.
+`core/flows/project.nim` holds the project open cycle, the project's saves and its leave
+routine, above `base`, `survey`, `records`, `geometry` and `plots`.
 It opens or makes a project (`openProject`, `newProject`), opens or makes the default
 (`openDefault`), says why an open failed (`openFailed`), and starts the project a run
 opens (`openStartupProject`). It sets the folder the default lives in (`keepDefaultProjectIn`)
@@ -247,8 +247,13 @@ it as `flowProject` and passes on only `askBeforeLeaving`, `keepDefaultProjectIn
 named. The saves hand the settings, the window layout and the project's document to the disk
 thread (`saveSettings`, `saveArrangement`, `saveProject`) and take the outcome of each
 (`takeSaved`, retried after `SaveRetry`); the folder copy offer (`askFolderCopy`,
-`takeFolderCopy`) and the window book taken at a start or an open (`takeWindows`) are there too. While no project is open and one is
-being opened, `apply` waits for every command. A window command waits and runs once that
+`takeFolderCopy`) and the window book taken at a start or an open (`takeWindows`) are there too.
+`leaveProject` cancels shot-log writes, queues the saves, clears the session, hands over
+pending edits and queues the lock release. It then restores the user state and adopts the
+user records store when requested. `core/state` supplies the join cleanup and reference
+archive reload that the leave uses.
+While no project is open and one is being opened, `apply` waits for every command.
+A window command waits and runs once that
 open is answered; an agent is answered "the project is opening" and is not queued. A
 cancel or a remove still runs, so the open can be stopped.
 

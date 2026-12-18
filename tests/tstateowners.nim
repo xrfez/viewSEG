@@ -163,6 +163,11 @@ const
     ("core/flows/project", "core/flows/base"),
     # a project open adopts the map layers the survey loaded, by `adoptMapFile`
     ("core/flows/project", "core/flows/survey"),
+    # leaving drops underlays and hands pending edits over to the records store;
+    # dropping session rules and moves can refresh the plots and file positions
+    ("core/flows/project", "core/flows/geometry"),
+    ("core/flows/project", "core/flows/plots"),
+    ("core/flows/project", "core/flows/records"),
     # the FFT and analysis windows and a panel's view call the shared writers below them (a
     # panel shown, its reader, the log line of a refused command, an edit and the settings
     # kept, the close of a file a following window let go)

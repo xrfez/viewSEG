@@ -1,14 +1,17 @@
 ## The project open cycle: opening or making a project, the default opened when
 ## none is, a failure that falls back to it, and the question asked before leaving
-## while ordered writing work runs; the saves of the settings, the window layout and the
-## project's document, and the folder copy offer. Where the default project is, and which
+## while ordered writing work runs. This flow closes a project and hands over its edits.
+## It also saves settings, the window layout and the project document, and offers a
+## folder copy. Where the default project is, and which
 ## project a start opens, is set here. The carry-out of an open that has finished
 ## stays in `core/state`.
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
-import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, threads]
-import ../app/lifecycle
-from ../reads/files import canonical
+import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
+  survey, threads, vibprofile]
+import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, shotimport, shottable,
+  surveycount, surveystate, vibchoices]
+from ../reads/files import canonical, shownTraces
 from ../reads/project import livePresets, liveProcessing, writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
 from ../diskio import replace, statCopies
@@ -17,15 +20,24 @@ from ../records/travelnames import FolderCopyName
 from ../writeest import sizeWords
 from ../projectnif import projectDocumentChecked
 from ../settingsnif import settingsDocument
-from ../survey import layers
+from ../filesystem import FileLock
+from ../references import ReferenceIndex, referencesFolder
+from ../shotfollowtarget import dropAll
+from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
 from ../windowbook import WindowBook
 import base
-from survey as flowSurvey import adoptMapFile
+from geometry import dropUnderlays, queueOpenMoves
+from plots import resample
+from records as flowRecords import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory
+from survey as flowSurvey import adoptMapFile, resetDerived
 
 privateAccess(AppState)
 privateAccess(ProjectState)
 privateAccess(SaveTrack)
+privateAccess(ShotLogWork)
+privateAccess(Pending)
+privateAccess(Overlay)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
 
@@ -341,3 +353,162 @@ proc takeFolderCopy*(state: var AppState; text: string) =
   state.folderCopyAt = copy.at
   state.folderCopySize = copy.size
   state.localAt = local.at
+
+proc stopShotTraces*(state: var AppState) =
+  ## Clears the shot-to-trace map and cancels its job.
+  if state.stJob != NoJob: discard state.jobs.cancel(state.stJob)
+  state.stJob = NoJob
+  state.stSink = nil
+  state.stHave = false
+  state.stMap = ShotTraceMap()
+  state.stWant = -1
+  state.stRemoved.setLen 0
+
+proc dropShotLayers(state: var AppState) =
+  # Takes every shot log's layer off the map.
+  var ids: seq[SurveyLayerId] = @[]
+  for i in 0 ..< state.survey.layers.layers.len:
+    if state.survey.layers.layers[i].origin == loShotLog: ids.add state.survey.layers.layers[i].id
+  for id in ids: discard state.survey.layers.remove(id)
+
+proc dropShotLogs*(state: var AppState) =
+  ## Cancels shot-log reads, removes their map layers and drops a table held for this run.
+  state.shotImport.drop(state.jobs)
+  for w in state.shotWork:
+    if w.job != NoJob: discard state.jobs.cancel(w.job)
+  state.shotWork.setLen 0
+  state.follow.dropAll()
+  state.stopShotTraces()
+  state.dropShotLayers()
+  if state.shotTable.session: state.dropShotTableView()
+  inc state.shotLogsRev
+
+proc cancelShotStores(state: var AppState) =
+  # Stops every shot-log store or drop still listed, before the project is forgotten.
+  # One already past its cancel check still asks the store captured at submit.
+  for id in state.shotStoreJobs: discard state.jobs.cancel(id)
+  state.shotStoreJobs.setLen(0)
+
+proc clearSession(state: var AppState) =
+  # Every open file closed, the survey files taken off the map, an import
+  # under way cancelled: a project begins, or ends, with nothing of before.
+  state.dropShotLogs()
+  if state.survey.joining.job != NoJob: discard state.jobs.cancel(state.survey.joining.job, force = true)
+  if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)
+  if state.leapJob != NoJob: discard state.jobs.cancel(state.leapJob)
+  if state.cutJob != NoJob: discard state.jobs.cancel(state.cutJob)
+  if state.spsJob != NoJob: discard state.jobs.cancel(state.spsJob)
+  if state.recJob != NoJob: discard state.jobs.cancel(state.recJob)
+  state.recJob = NoJob
+  state.stopShotTraces()
+  state.recHave = false
+  state.recWhy = ""
+  if state.vfJob != NoJob: discard state.jobs.cancel(state.vfJob)
+  state.vfJob = NoJob
+  state.vfLists.setLen 0
+  state.moveQueue.setLen 0
+  state.leapQueue.setLen 0
+  state.moveBases.setLen 0
+  for x in state.survey.loading:
+    if x.session == NoSession:
+      discard state.jobs.cancel(x.job, force = true)
+      state.survey.droppedLoads.add x.job
+  for o in state.opening.mitems: o.unwanted = true
+  state.reopens.setLen 0 # a file cut short is not shown again in the next project
+  state.watchOpen()
+  while state.sessions.len > 0: state.closeSession(state.sessions.high, quiet = true)
+  state.dropUnderlays()
+  var ids: seq[SurveyLayerId] = @[]
+  for i in 0 ..< state.survey.layers.layers.len:
+    if state.survey.layers.layers[i].origin == loSurveyFile: ids.add state.survey.layers.layers[i].id
+  for id in ids: discard state.survey.layers.remove(id)
+  state.followMap()
+  state.survey.surveyCount.forget()
+
+proc releaseLock(state: var AppState) =
+  # Lets the project's lock go, on a job (a close on a share may wait).
+  if state.project.lock.locked:
+    discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+      cancellable: false), unlockWork(stageRelease(state.project.dir, state.project.lock)))
+    state.project.lock = FileLock()
+
+proc dropHeld*(state: var AppState; follow = true) =
+  ## Restores the document's reference, roles and other values held for this run.
+  ## With `follow`, refreshes files affected by dropped trace rules or station moves.
+  state.project.vib.dropOverrides()
+  state.shotTable.dropRunLayout()
+  let moves = state.moveOverlay.on
+  let rules = state.ruleOverlay.on
+  state.moveOverlay.on = false
+  reset state.ruleOverlay
+  state.subfolderOverlay.on = false
+  state.patternOverlay.on = false
+  state.textOverlay.on = false
+  state.binaryOverlay.on = false
+  state.auxOverlay.on = false
+  state.sensorOverlay.on = false
+  state.vibProfileOverlay.on = false
+  state.vibWeightsOverlay.on = false
+  state.keptUndo.setLen 0
+  state.keptRedo.setLen 0
+  if not follow: return
+  if rules:
+    inc state.rulesRevision
+    for j in 0 ..< state.panels.len:
+      if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
+  if moves: state.queueOpenMoves()
+
+proc leaveProject*(state: var AppState; dropOldJoins: DropOldJoins;
+    loadReferences: proc (state: var AppState; folder: string) {.nimcall.};
+    switchRecords = true) =
+  ## Saves the open project, clears its session and hands over pending edits before
+  ## releasing its lock. Restores the default window book and reloads the user archive
+  ## through `loadReferences`. Adopts the user records store when `switchRecords` is true.
+  ## The records hand-over and store adoption call `dropOldJoins` when needed.
+  template p: untyped = state.project
+  if p.dir.len == 0: return
+  state.cancelShotStores()
+  state.saveProject()
+  if state.layoutSaved != state.layoutRev: state.saveArrangement()
+  state.crs.voidCrsAsks()
+  state.jobCounts.leavePreview(state.jobs)
+  state.clearSession()
+  state.forgetFileMemory(dropOldJoins)
+  state.resetDerived()
+  state.profileNoteAt = MonoTime()
+  state.profileNoteBase = VibQcProfile()
+  for job in [p.surveyJob, p.lookJob, p.originalsJob]:
+    if job != NoJob: discard state.jobs.cancel(job, force = true)
+  state.survey.dropHeldAsk() # a leave does not wait for its answer
+  state.dbFind.drop()
+  state.releaseLock()
+  # With no project (tests only) the config folder's archive is the one in force, read again.
+  # With no records home there is none: the archive stays empty and writes nothing.
+  state.refsHome = if state.recordsHome.len > 0: referencesFolder(state.recordsHome) else: ""
+  state.refs = ReferenceIndex()
+  state.refsLoaded = false
+  inc state.refsRev
+  state.loadReferences(state.refsHome)
+  if state.windows != WindowBook() or state.keptWindows != WindowBook():
+    state.windows = WindowBook()
+    state.keptWindows = WindowBook()
+    inc state.windowsRev
+  state.layoutSaved = state.layoutRev
+  state.layoutOnDisk = false
+  # the project's sizes do not linger after it closes. Not a layout save.
+  state.clearMapLayerChoices()
+  state.adoptLoadedMap()
+  let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
+  state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
+    lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  state.dropHeld(follow = false)
+  state.forgetSaves()
+  inc state.rulesRevision # (none now)
+  state.importReopenOnClose = false
+  inc state.folderCopySerial # a look still on its way for the closed project is dropped
+  state.folderCopyState = ""
+  state.folderCopyPending = false
+  state.folderCopyAt = ""
+  state.folderCopySize = ""
+  state.localAt = ""
+  if switchRecords: state.adoptRecords(dropOldJoins)
