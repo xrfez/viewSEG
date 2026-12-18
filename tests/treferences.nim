@@ -28,12 +28,14 @@
 ## said "1 reference file is not in the index". With `copyInto` calling `findId`
 ## before the version check, "copy_from_a_newer_index_says_why" said
 ## "there is no reference \"r1\" in the main archive".
+## With the origin check removed from `storedSpan`, choosing a generated sweep with a
+## Vibrator plot open raised FieldDefect on `origin.fileName`.
 
-import std/[algorithm, math, os, strutils]
+import std/[algorithm, assertions, math, os, strutils]
 import parseSEG
 import processSEG/vibroseis/[sweep, taper]
-import viewSEG/core/[filesystem, references]
-import utils/faultyfs
+import viewSEG/core/[analysis, filesystem, references, state, vibfolderconf]
+import utils/[chosenref, faultyfs, fixtures, sigfiles, waiting]
 
 proc tempDir(): string =
   result = getTempDir() / "viewSEG-treferences-" & $getCurrentProcessId()
@@ -656,6 +658,50 @@ proc main*() =
     doAssert "at most 120 bytes" in over, "61 Cyrillic letters are 122 bytes: " & over
     let why = nameProblem(index, "a".repeat(121))
     doAssert "at most 120 bytes" in why, why
+
+  # App state marks this thread as UI, so run this after the archive writes.
+  block vibrator_reference_choices:
+    withFixtures fx:
+      let path = vibFile(fx.dir, "sweep.vib")
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: discard st.shutdown()
+      st.readyArchive(fx.dir / "config")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let trace = st.sessions[0].base
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[trace])
+      doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting and
+        st.plots[0].result.gen > 0)
+      let stored = st.chooseStored(fx.dir / "config", trace, "Stored sweep")
+      doAssert st.settle(not st.plots[0].waiting)
+      doAssert st.plots[0].reference == "Stored sweep (archive)"
+      let file = referenceChoice(true, st.references, st.referencesHome, stored)
+      doAssert file.state == rfStored and file.reference.where == "sweep.vib, trace 1"
+
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(
+        name: "Each record", trace: 1, startMs: 0, spanMs: 100))
+      doAssert st.settle(st.references.entries.len == 2)
+      let pilot = st.references.entries[st.references.findName("Each record")].id
+      let before = st.plots[0].result.gen
+      st.apply Command(kind: ckSelectReference, refId: pilot)
+      doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.gen > before)
+      doAssert "Each record is a trace of each record" in st.plots[0].result.note
+      let recorded = referenceChoice(true, st.references, st.referencesHome, pilot)
+      doAssert recorded.state == rfRecorded and recorded.reference.recorded
+      doAssert recorded.reference.name == "Each record"
+
+      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Generated sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 200,
+        dtMs: 0.5, amplitude: 1))
+      doAssert st.settle(st.references.entries.len == 3)
+      let e = st.references.entries[st.references.findName("Generated sweep")]
+      let beforeGenerated = st.plots[0].result.gen
+      st.apply Command(kind: ckSelectReference, refId: e.id)
+      doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.gen > beforeGenerated)
+      doAssert st.plots[0].reference == "Generated sweep (archive)"
+      let generated = referenceChoice(true, st.references, st.referencesHome, e.id)
+      doAssert generated.state == rfStored and generated.reference.where == e.name
+      doAssert generated.reference.startMs == 0 and generated.reference.toMs == 199.5
 
   echo "treferences: ok"
 

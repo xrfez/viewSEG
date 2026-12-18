@@ -42,17 +42,21 @@ func timeStart*(e: ReferenceEntry): float64 =
   else: 0.0
 
 func storedSpan*(e: ReferenceEntry): tuple[fromMs, toMs: float64; where: string] =
-  ## The file and trace a stored reference came from, and the time of its own first and
-  ## last samples. A pilot rule, no samples, or no sample interval has no range (both times
-  ## NaN). The times are the reference's own length, not a cut of another record: the first
-  ## sample sits at `timeStart`, and the last is that plus `(samples - 1) × dt`.
-  let where = if e.origin.fileName.len > 0: e.origin.fileName & ", trace " & $e.origin.trace
-              else: e.name
+  ## The reference's source and the times of its first and last samples. The source is
+  ## the original file and trace when available, or the reference name for a generated
+  ## sweep or an entry without a source file. A pilot rule, no samples, or no sample
+  ## interval has no range (both times NaN). The first sample sits at `timeStart` and the
+  ## last is that plus `(samples - 1) × dt`.
+  let where =
+    if not e.origin.generated and e.origin.fileName.len > 0:
+      e.origin.fileName & ", trace " & $e.origin.trace
+    else:
+      e.name
   if e.isPilot or e.samples <= 0 or not (e.intervalUs > 0 and e.intervalUs < Inf):
     return (NaN, NaN, where)
   let start = timeStart(e)
   let dt = e.intervalUs / 1000.0
-  (start, start + float64(e.samples - 1) * dt, where)
+  result = (start, start + float64(e.samples - 1) * dt, where)
 
 func indexedSpan*(f: ptr SeismicFile; trace: int): tuple[samples: int; intervalUs,
     sweepMs: float64] =

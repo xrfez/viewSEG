@@ -292,8 +292,9 @@ share one value (same unit, same curve).
   the file's recorded reference is measured against it after the same alignment and judged with the
   same two phase limits as the ground force. The recorded reference must also be the project's
   reference: cut to the reference's own times (its start through its last sample), the same
-  number of samples in that range and the same sample rate, each count and rate named with its
-  file and line. A generated sweep and a stored file are cut the same way, by their own
+  number of samples in that range and the same sample rate. Each count and rate identifies its
+  source by file and trace for a stored sweep or by reference name for a generated sweep.
+  A generated sweep and a stored file are cut the same way, by their own
   length. A listen time stored with the reference is part of that length, so a recorded reference that ends
   before it fails. They must also be nearly the same signal: amplitudes are matched first, so a
   louder or quieter recorded reference of the same sweep passes, and the RMS of what remains is at most 1 %

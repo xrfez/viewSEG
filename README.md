@@ -53,7 +53,7 @@ with tables you can sort and CSV files for the daily report. Their counts can be
 project and used to colour the stations on the map.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
-sweep the project planned and not only against the reference the vibrator recorded. A wrong
+sweep the project planned (generated or stored), or against each file's recorded reference. A wrong
 band, a late start or reversed polarity fails, and the verdict says which. A signal that
 stops while the sweep still runs is a warning: the file passes on the part recorded, or is
 not judged when under half.
