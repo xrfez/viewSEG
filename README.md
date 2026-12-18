@@ -126,7 +126,7 @@ See [agent control](docs/agent-control.md).
 - **Land and node surveys with a relation file.** Templates are respected everywhere, so
   a report counts the traces the survey asked for and names the ones it left out.
 - **Mixed and awkward files.** Header maps for several recording systems ship with it,
-  and you can [add and reload your own](docs/user/vendor-maps.md) without rebuilding.
+  and you can [add, edit and reload your own](docs/user/vendor-maps.md) while viewSEG is running.
 - **Honest numbers.** Raw amplitudes read in counts, volts or physical units from your
   sensor's data sheet, and a value viewSEG cannot stand behind is marked as unknown.
 

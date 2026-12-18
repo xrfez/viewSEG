@@ -214,7 +214,8 @@ export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks,
   mapstate, panels, persist, pick, outputnames, recordqc, references, selection, session,
     settings,
   shots, spectra, spread, survey, threads, tiles, traceids, underlays, underlaystate,
-  vendorfieldlist, vendormaps, zoom
+  vendorfieldlist, zoom
+export vendormaps except sameMaps
 export project except choicesFor, joinFile, localProjectPath, relocateDataFolder
 export CutOptions, CutOrder, CutStandard, initCutOptions
 export InspectPart, ChosenBy, Chosen, Inspection, MaxInspected, MaxInspectedValues, MaxTableRows
@@ -4707,21 +4708,13 @@ proc refetchVendorLines(state: var AppState) =
     elif state.panels[k].shownFields.anyIt(it.field == hfVendor):
       state.refetch(k, keepTiles = true)
 
-func sameMaps(a, b: seq[VendorMapInfo]): bool =
-  ## Whether two loads hold the same maps: the same files, names and targets, in order.
-  result = a.len == b.len
-  if result:
-    for i in 0 ..< a.len:
-      if a[i].name != b[i].name or a[i].file != b[i].file or a[i].appliesTo != b[i].appliesTo:
-        return false
-
 proc takeVendor(state: var AppState; m: sink Msg) =
-  ## A load of the vendor maps: made the registry in force under the project's
-  ## rule, and said in a line of Messages each (what it loaded, what it left
-  ## out, and why).
+  # Installs the registry under the project's rule and reports the load.
+  # Changed map content gets a layout reminder while files are open.
   if m.vendorGen < state.vendor.asked: return # a newer load is on its way
   state.vendor.job = NoJob
-  let mapsChanged = not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
+  let remindLayout = state.sessions.len > 0 and
+    not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
   state.vendor.load = move m.vendorLoad
   inc state.vendor.gen
   template load: untyped = state.vendor.load
@@ -4734,7 +4727,7 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")
-  if state.sessions.len > 0 and mapsChanged:
+  if remindLayout:
     var ending = "."
     if state.sessions.allIt(not it.gathered):
       ending = " until they are reopened (File > Reopen with options...)."
@@ -4746,7 +4739,7 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   if state.missingMap: said.add (sevWarning, state.missingWords, "")
   var signature = ""
   for (_, text, _) in said: signature.add text & "\n"
-  if state.vendor.loud or signature != state.vendor.lastSaid:
+  if remindLayout or state.vendor.loud or signature != state.vendor.lastSaid:
     for (severity, text, file) in said:
       # (no map anywhere is said once, however many loads find none)
       if text.startsWith("No vendor header maps found") and state.vendor.saidNone: continue

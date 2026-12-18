@@ -25,7 +25,7 @@
 
 import std/[algorithm, locks, os, strutils]
 import parseSEG
-import filesystem
+import ./[filesystem, identity]
 
 const
   VendorFolderName* = "vendormaps"
@@ -82,10 +82,11 @@ type
   VendorMapInfo* = object
     ## One map that loaded.
     name*: string
-    file*: string      ## the map's file
+    file*: string       ## the map's file
     folder*: string
     origin*: VendorOrigin
-    appliesTo*: string ## its `match` and its targets, in words
+    appliesTo*: string  ## its `match` and its targets, in words
+    fingerprint: uint64 # Hash of the bytes parsed by the worker.
 
   VendorProblem* = object
     ## Something the loading found wrong with a map, or that left one out.
@@ -266,7 +267,8 @@ proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
           if fs.getFileSize(file) > MaxVendorMapBytes:
             raise newException(ValueError, "the file is larger than " & $MaxVendorMapBytes &
               " bytes, which parseSEG refuses")
-          var m = loadVendorMap(fs.readFile(file), file)
+          let text = fs.readFile(file)
+          let m = loadVendorMap(text, file)
           var at = -1
           for i, (name, _) in seen:
             if name == m.name: at = i
@@ -278,12 +280,20 @@ proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
               result.problems.add VendorProblem(file: file, text: note, loaded: true)
             seen.add (m.name, file)
             result.maps.add VendorMapInfo(name: m.name, file: file, folder: fo.dir,
-              origin: fo.origin, appliesTo: m.appliesTo)
+              origin: fo.origin, appliesTo: m.appliesTo, fingerprint: xxh64(text))
             result.registry.addMap m
             inc info.loaded
         except CatchableError as e:
           result.problems.add VendorProblem(file: file, text: e.msg.splitLines()[0])
     result.folders.add info
+
+func sameMaps*(a, b: seq[VendorMapInfo]): bool =
+  ## Compares the loaded map files and their content fingerprints in preference order.
+  result = a.len == b.len
+  if result:
+    for i in 0..<a.len:
+      if a[i].file != b[i].file or a[i].fingerprint != b[i].fingerprint:
+        return false
 
 func fromWhere(load: VendorLoad): string =
   ## "2 from the project, 1 beside the program".

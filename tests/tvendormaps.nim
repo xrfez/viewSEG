@@ -33,6 +33,9 @@
 ## With the layout reminder nested under a nonempty map load, it vanished after
 ## the last map was removed. Suggesting reopen for every session also covered
 ## gathers, which cannot use that command.
+## Comparing only map names, paths and target summaries missed a field offset
+## edited in place while a SEG-Y file was open.
+## Suppressing a repeated message signature hid a second edit on a quiet reload.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[receivergather, state, vendormaps]
@@ -43,13 +46,14 @@ const
   Intervals = 17   ## byte of the binary header holding the sample interval (1-based)
   SampleCount = 21 ## and the samples per trace
 
-proc map(name, interval: string; match = "(format segy)"; extra = ""): string =
+proc map(name, interval: string; match = "(format segy)"; extra = "";
+    intervalOffset = Intervals): string =
   ## A map of the SEG-Y binary header with the field of the sample interval
   ## named `interval`, applying to the files `match` says.
   "(.nif27)\n(vendormap \"" & name & "\" (version 1) (match " & match & ")\n" &
     "  (doc \"a map for the test\")\n" &
     "  (target (kind binaryHeaderBytes) (name binaryInfo)\n    (field " & interval & " (at " &
-    $Intervals & ") (enc u16) (unit \"us\"))\n    (field samples (at " & $SampleCount &
+    $intervalOffset & ") (enc u16) (unit \"us\"))\n    (field samples (at " & $SampleCount &
     ") (enc u16))" & extra & "))\n"
 
 proc put(dir, name, text: string) =
@@ -171,12 +175,32 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
 
+      const Reminder = "The open files keep the layout they were opened with"
+      const Reopen = "File > Reopen with options..."
+      writeFile(mapFile, map("last", "interval", intervalOffset = Intervals + 2))
+      let beforeEdit = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 1)
+      doAssert st.lines[beforeEdit .. ^1].countIt(Reminder in it and Reopen in it) == 1,
+        "editing only a map's field offset lost the layout reminder or reopen suggestion"
+
+      writeFile(mapFile, map("last", "interval", intervalOffset = Intervals))
+      let beforeQuietEdit = st.lines.len
+      st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
+      doAssert st.settle(st.vendorGen == 3 and st.vendorLoad.maps.len == 1)
+      doAssert st.lines[beforeQuietEdit .. ^1].countIt(Reminder in it and Reopen in it) == 1,
+        "a second field offset edit on a quiet reload lost the layout reminder"
+
+      let beforeUnchanged = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 4)
+      doAssert not st.lines[beforeUnchanged .. ^1].anyIt(Reminder in it),
+        "reloading an unchanged map said the layout reminder"
+
       removeFile(mapFile)
       let beforeRemoval = st.lines.len
       st.reload()
-      doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 0)
-      const Reminder = "The open files keep the layout they were opened with"
-      const Reopen = "File > Reopen with options..."
+      doAssert st.settle(st.vendorGen == 5 and st.vendorLoad.maps.len == 0)
       let removed = st.lines[beforeRemoval .. ^1]
 
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
@@ -193,7 +217,7 @@ proc main*() =
         st.log[st.log.len - 1].text
       let beforeGather = st.lines.len
       st.reload()
-      doAssert st.settle(st.vendorGen == 3 and st.vendorLoad.maps.len == 1)
+      doAssert st.settle(st.vendorGen == 6 and st.vendorLoad.maps.len == 1)
       let gathered = st.lines[beforeGather .. ^1]
 
       var problems: seq[string] = @[]
@@ -206,10 +230,10 @@ proc main*() =
       # a quiet reload: no map before, none after, a file open: nothing to say
       removeFile(mapFile)
       st.reload()
-      doAssert st.settle(st.vendorGen == 4 and st.vendorLoad.maps.len == 0)
+      doAssert st.settle(st.vendorGen == 7 and st.vendorLoad.maps.len == 0)
       let quietFrom = st.lines.len
-      st.reload()
-      doAssert st.settle(st.vendorGen == 5)
+      st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
+      doAssert st.settle(st.vendorGen == 8)
       doAssert not st.lines[quietFrom .. ^1].anyIt(Reminder in it),
         "a reload that changed no map said the layout reminder"
 
