@@ -366,8 +366,9 @@ export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitin
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog, flowGeometry.GatherRunning,
   flowGeometry.GatherNoSensor, flowGeometry.GatherSurveyLoading,
   flowGeometry.GatherSurveyUpdating, flowGeometry.GatherNoFiles
-# The station moves and trace rules lists; `setStationMoves` and `setTraceRules` pass on.
+# Records writes and project edit lists.
 import flows/records as flowRecords
+from flows/records {.all.} import link, linkSame
 export flowRecords.setStationMoves, flowRecords.setTraceRules
 from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
@@ -910,107 +911,6 @@ proc turnCountTab*(state: var AppState; report: CountReport; forward: bool) =
   ## The next or previous page of a report's Database tab.
   state.jobCounts.tabs[report].turn(forward)
 
-func showTreat(state: AppState; e: var FileEntry) =
-  e.treat = state.shownTreat(e.path)
-  e.treatPending = state.pendingParts(e.path)
-
-proc loadTreat(state: var AppState; path: string; t: TreatAs; pending = false) =
-  ## What the store keeps of what the user forced for the file at `path`, as its document was
-  ## read: by the kinds of a listing (`takeKinds`), or with the document an open takes
-  ## (`applyRecord`). A choice made by a command this session stays.
-  let own = state.treatsOwn.getOrDefault(path)
-  if pending:
-    # (only the parts no command of this session set)
-    let rest = t.merged(TreatAs(), own)
-    if rest.isSet: state.treatsPending[path] = rest else: state.treatsPending.del path
-    if path notin state.treatsTouched:
-      state.treats.del path
-      state.treatsKept.del path
-  else:
-    state.treatsPending.del path
-    # (the commands' parts stay over what the document says)
-    let now = t.merged(state.treats.getOrDefault(path), own)
-    let kept = t.merged(state.treatsKept.getOrDefault(path),
-      state.treatsOwnKept.getOrDefault(path))
-    if now.isSet: state.treats[path] = now else: state.treats.del path
-    if kept.isSet: state.treatsKept[path] = kept else: state.treatsKept.del path
-  let i = state.files.find(path)
-  if i >= 0:
-    let shown = state.shownTreat(path)
-    if state.files.entries[i].treat != shown or
-        state.files.entries[i].treatPending != state.pendingParts(path):
-      state.showTreat(state.files.entries[i])
-      state.files.changedAt(i)
-
-proc makeContent(state: var AppState; i: int) =
-  ## Makes the content of `remembered[i]`'s file (no remembered one is its own, `rsNew`) at
-  ## its first kept edit or choice, seen at its path, with its edits in the same write (one
-  ## transaction: a content is never left made without them): the files that share its
-  ## edits are bound to it once it is made (`takeMade`). Without its full hash it is never
-  ## taken for another content of its size and ends (`makeContentAt`).
-  template r: untyped = state.remembered[i]
-  if r.state != rsNew or r.making != NoRequest or r.content != NoContent: return
-  var traces = 0
-  for s in state.sessions:
-    if not s.derived and s.diskPath == r.path: traces = s.len
-  let full = if r.identity.fullKnown: some(r.identity.full) else: none(uint64)
-  let key = state.keyOf(r.path)
-  let kept = if key in state.edits: state.edits[key].kept else: EditLists()
-  let sentRev = if key in state.edits: state.edits[key].keptRevision else: 0
-  let now = nsOf(getTime())
-  let op = if kept.isEmpty: makeOp(r.identity.size, r.identity.quick, full, traces, now,
-      r.path, r.path.extractFilename, nsOf(r.modified))
-    else: makeOp(r.identity.size, r.identity.quick, full, traces, now, r.path,
-      r.path.extractFilename, nsOf(r.modified), kept)
-  let id = state.records.send(writeRequest(state.storeFor(r.path), @[op]))
-  if id != NoRequest:
-    state.recRequests[uint64(id)] = RecWrite(kind: rwMake, path: r.path, sent: kept,
-      sentRev: if kept.isEmpty: -2 else: sentRev)
-  for x in state.remembered.mitems:
-    if x.state == rsNew and x.content == NoContent and state.keyOf(x.path) == key:
-      x.making = id
-
-proc writeEdits(state: var AppState; c: ContentId; e: FileEdits; path: string) =
-  ## Hands the store thread content `c`'s edits as `e` keeps them now, when they changed since
-  ## they were last written: one write in flight at a time, the next once its answer came (a
-  ## write handed over before the answer would be taken over another program's write,
-  ## `queries.writeEdits`); never one of a row this version cannot read, nor of a content
-  ## being joined into another.
-  template b: untyped = state.bound[int64(c)]
-  if b.unreadable or b.joining or b.writing != NoRequest:
-    discard
-  elif b.revision == 0 and e.kept.isEmpty:
-    b.savedRev = e.keptRevision # (no row, and nothing to keep: none is made)
-  elif e.keptRevision != b.savedRev:
-    let id = state.sendRecords(@[editsOp(c, b.revision, e.kept, nsOf(getTime()), b.extra)],
-      rwEdits, c, path) # (made into a row on the store thread)
-    if id != NoRequest:
-      (b.writing, b.sent, b.sentRev) = (id, e.kept, e.keptRevision)
-
-proc storeEdits(state: var AppState) =
-  ## Hands the store thread the edits of every file open this run whose kept edits changed
-  ## since they were last written (`writeEdits`, one write a content), and of the contents
-  ## parked when their file was rewritten (what they kept is written too); a file no
-  ## remembered content is its own has its content made first (`makeContent`). Called once a
-  ## frame, so a crash loses at most a frame's edits. A run that remembers nothing keeps them
-  ## for the session.
-  if state.importHold or not state.recordsOn: return
-  var done = initHashSet[int64]()
-  for i in 0 ..< state.remembered.len:
-    let key = state.keyOf(state.remembered[i].path)
-    let c = state.remembered[i].content
-    if key in state.edits:
-      case state.remembered[i].state
-      of rsNew:
-        if c == NoContent and not state.edits[key].kept.isEmpty: state.makeContent(i)
-      of rsConfirmed:
-        if int64(c) notin done and int64(c) in state.bound:
-          done.incl int64(c)
-          state.writeEdits(c, state.edits[key], state.remembered[i].path)
-      else: discard
-  for c, e in state.parked:
-    if c notin done and c in state.bound: state.writeEdits(ContentId(c), e, "")
-
 proc takeRecords(state: var AppState; m: sink Msg)
 proc dropOldJoins(state: var AppState)
 proc takeGatherWritten(state: var AppState; ans: Answer)
@@ -1047,18 +947,6 @@ proc handOverRecords(state: var AppState; wait: Duration): seq[string] =
         state.takeRecords(move m)
       else: state.heldMail.add move m
   result = state.unwritten
-
-proc sayUnwritten(state: var AppState; names: seq[string]; whenWords: string;
-    stderrToo: bool) =
-  ## Says that the edits of `names` are not known to be written (`handOverRecords`).
-  if names.len > 0:
-    let text = "The edits of " & $names.len & (if names.len == 1: " file (" else: " files (") &
-      names.join(", ") &
-      ") were not confirmed written to what is remembered " & whenWords &
-      ": they may be lost."
-    state.log.add(sevWarning, "file memory", text)
-    if stderrToo:
-      writeDiagnostic(text)
 
 proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
   ## Tells the Messages window, once and in words, what changed in the project's
@@ -2419,60 +2307,6 @@ proc followLookups(state: var AppState) =
         "in " & $lookupWait.inMilliseconds & " ms: asked again; its edits wait meanwhile.")
       state.askLookup(i)
 
-proc link(state: var AppState; i, j: int) =
-  ## `remembered[i]`'s file is `remembered[j]`'s, opened under another path
-  ## (a copy, a link): from now on their paths share one `FileEdits`, the
-  ## edits of both kept (`merge`), and one content.
-  let key = state.keyOf(state.remembered[j].path)
-  let was = state.keyOf(state.remembered[i].path)
-  if key == was: return
-  var moved = @[was]
-  for p, k in state.editKey:
-    if k == was: moved.add p
-  var mine: FileEdits
-  inc state.editsMoved
-  if state.edits.pop(was, mine) and (mine.steps != (0, 0) or not mine.kept.isEmpty):
-    state.edits.mgetOrPut(key, FileEdits()).merge(move mine)
-  for p in moved: state.editKey[p] = key
-  state.editKey.del key
-  let c = if state.remembered[j].content != NoContent: state.remembered[j].content
-          else: state.remembered[i].content
-  if c != NoContent:
-    let now = nsOf(getTime())
-    var seen: seq[WriteOp] = @[]
-    for x in state.remembered.mitems:
-      if state.keyOf(x.path) == key and x.state in {rsNew, rsConfirmed}:
-        if x.content != c: # bound now: seen here, so its stamp confirms it next time
-          seen.add sightingOp(c, x.path, x.path.extractFilename, nsOf(x.modified), now)
-        (x.content, x.state) = (c, rsConfirmed)
-    if seen.len > 0 and state.recordsOn: discard state.sendRecords(seen, rwOther, c)
-  let (a, b) = (state.remembered[j].path.extractFilename,
-    state.remembered[i].path.extractFilename)
-  state.log.add(sevInfo, b, b & " holds what " & a & " holds (a copy or a link of it, " &
-    "opened under two paths): they share their kills and polarity reversals now, and " &
-    "they are remembered once, for both.")
-  state.editsChanged(state.remembered[j].path)
-
-proc linkSame(state: var AppState; i: int) =
-  ## Links `remembered[i]`'s file to another path opened this run that holds the same
-  ## content (`link`): bound to the same content, or of the same hash of every byte. Two of
-  ## one size and ends whose content is not known to be one (neither bound to it) are hashed
-  ## to tell: their size, ends and time agreeing is not enough to give one's edits to the
-  ## other. Two files bound to two contents are never linked.
-  template r: untyped = state.remembered[i]
-  if r.state notin {rsNew, rsConfirmed}: return
-  for j in 0 ..< state.remembered.len:
-    template o: untyped = state.remembered[j]
-    if j != i and o.state in {rsNew, rsConfirmed} and o.identity.size == r.identity.size and
-        o.identity.quick == r.identity.quick and state.keyOf(o.path) != state.keyOf(r.path):
-      let one = r.content == NoContent or o.content == NoContent or r.content == o.content
-      let same = (r.content != NoContent and r.content == o.content) or
-        (r.identity.fullKnown and o.identity.fullKnown and r.identity.full == o.identity.full)
-      if one and same: state.link(i, j)
-      elif one and not (r.identity.fullKnown and o.identity.fullKnown):
-        state.hashFile(i)
-        state.hashFile(j)
-
 func replaceCounts*(state: AppState; path: string; l: EditLists): tuple[given, takenOff: int] =
   ## What making the edits of open file `path` those of `l` does: how many
   ## edits it gives and how many it takes off (`FileEdits.setTo`).
@@ -2485,8 +2319,6 @@ proc refusesEdits(state: var AppState; cmd: Command; path: string): bool =
   let words = state.checkingWords(path)
   result = words.len > 0
   if result: state.ignore(cmd, "its edits wait: " & words)
-
-proc storeTreat(state: var AppState; c: ContentId; path: string)
 
 proc confirm(state: var AppState; i: int; row: ContentRow) =
   ## `remembered[i]`'s file is the content of `row`: bound to it, its edits and what it is
@@ -6943,19 +6775,6 @@ proc submitTreat(state: var AppState; path: string; hashing: bool) =
     treatWork(path, state.recordsAccess, hashing, state.inbox.poster))
   state.treatJobs[path] = job
   state.memoryWork.add job
-
-proc storeTreat(state: var AppState; c: ContentId; path: string) =
-  ## Hands the store thread the parts of the user's choice for the file at `path` changed
-  ## since they were last handed over (`treatParts`), as they are now, for content `c`: each
-  ## part a write of its own, so another program's choice of another part stays.
-  var parts: set[TreatPart] = {}
-  discard state.treatParts.pop(path, parts)
-  if parts == {} or not state.recordsOn: return
-  let t = state.treatsKept.getOrDefault(path)
-  let now = nsOf(getTime())
-  var ops: seq[WriteOp] = @[]
-  for p in parts: ops.add treatOp(c, p, partValue(t, p), now)
-  discard state.sendRecords(ops, rwTreat, c, path)
 
 proc rememberTreat(state: var AppState; path: string) =
   ## Has the user's choice for the file at `path` kept with its content: at once for an open

@@ -303,6 +303,11 @@ imported (`listsEditProblem`), the two calls that replace a list (`setStationMov
 overlay edit and the history, `geometry` to queue the open files' moves, `plots` to resample
 and `survey` to mark the project changed. `core/state` imports it as `flowRecords`, dispatches the two commands to it and passes
 on `setStationMoves` and `setTraceRules`. `utcWords` (a time in words) is in `reads/helpers`.
+The records flow applies remembered Treat as choices to file entries and queues writes for
+the parts changed by a kept choice. It queues changed kept trace edits, creating content with
+its first edits when needed, and links open paths that share content so they share their
+edits. It uses the files flow to queue hashes for possible matches and refresh changed edits.
+The state module calls the records flow to report edits whose writes could not be confirmed.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the

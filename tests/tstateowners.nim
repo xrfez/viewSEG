@@ -193,6 +193,8 @@ const
     ("core/flows/records", "core/flows/geometry"),
     ("core/flows/records", "core/flows/plots"),
     ("core/flows/records", "core/flows/survey"),
+    # Matching content queues file hashes and refreshes edits shared by open paths.
+    ("core/flows/records", "core/flows/files"),
   ]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
