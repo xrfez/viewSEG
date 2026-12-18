@@ -142,7 +142,6 @@ import app/comparestate
 import app/leaveask
 import app/jobcountsstate
 import app/reportruns
-import app/shotcalls
 import app/shottable
 import app/defaultproject
 import app/messagefile
@@ -323,8 +322,8 @@ export isMadePath
 import flows/base except folderWatch
 export base.report, base.holdGeometry, base.holdRef
 # The survey's load side and its join, by an alias: `survey` and `reads/survey` have its name.
-# No name of it is passed on: each was private to this module, so no window, agent or view
-# code named one.
+# Three names are passed on, as state exported them before they moved: keepJoin,
+# qualityJoin and holdSurvey; every other name of it stays inside core.
 import flows/survey as flowSurvey
 export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # The project open cycle, by an alias: `core/project` and `reads/project` have its name.
