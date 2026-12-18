@@ -33,6 +33,9 @@
 ## Without `kindFromOpen` in `takeKinds`, "the row listed after the read has no kind".
 ## Copying a known late probe's order to the row or cache in `takeKinds` failed the
 ## corresponding order check with a forced kind.
+## The shown file changes on disk by its time alone (its bytes stay the same): Windows refuses
+## to replace a file while viewSEG maps it, and writing it anew there failed with "cannot move
+## the output into place: Access denied".
 
 import std/[assertions, importutils, options, os, sequtils, strutils, times]
 import parseSEG
@@ -227,12 +230,12 @@ proc main*() =
       doAssert st.kindOf(sliced) == some(rkReceiverSliced)
 
     block aProbeEndingAfterTheReopenKeepsTheOpensFacts:
-      # the shown file changes on disk: the watch marks its row unread and starts a probe, the
+      # the shown file changes on disk (its time; the session maps it, which Windows does not
+      # let another program replace): the watch marks its row unread and starts a probe, the
       # file is opened anew and read whole; the probe ends after that read (its answer posted
       # then, a "?" as for a file above the whole-open limit). The open's facts stay, in the
       # row and in the cache; a kind the user chose wins over both (D280).
       let path = canonical(sliced)
-      discard writeSpecs(dir, "b", [spec(0, 0), spec(0, 1000), spec(0, 2150), spec(0, 3150)])
       setLastModificationTime(sliced, getLastModificationTime(sliced) + initDuration(seconds = 7))
       let info = getFileInfo(sliced)
       st.mailbox.post Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[WatchedFile(
