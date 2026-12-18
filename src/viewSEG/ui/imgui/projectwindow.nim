@@ -229,16 +229,15 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     let made = (if c.opened == Time(): "an earlier day" else:
       c.opened.local.format("yyyy-MM-dd HH:mm"))
     let on = if c.name.len > 0: c.name else: s.name
-    var marksKept = ""
-    var applyNote = ""
-    if c.marks > 0:
-      marksKept = ". " & keptWords(EditLists(), c.marks) & " kept."
-      applyNote = ". Its pick marks stay with the old content."
+    let marksKept =
+      if c.marks > 0: ". " & keptWords(EditLists(), c.marks) & " kept." else: ""
+    let applyNote =
+      if c.marks > 0: ". Its pick marks stay with the old content." else: ""
     let rowText = if c.unconfirmed:
       "Edits you made on " & on & " on " & made & ", not confirmed as made " &
         "on this content: " & keptWords(c.edits) & marksKept
     else:
-      "Edits: " & keptWords(c.edits, c.marks) & lastOpened(c)
+      "Edits: " & keptWords(c.edits) & marksKept & lastOpened(c)
     igPushTextWrapPos(0)
     igTextUnformatted(rowText.cstring, nil)
     igPopTextWrapPos()

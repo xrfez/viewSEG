@@ -44,6 +44,7 @@
 ## Without the notice the Project window did not offer Import again.
 ## Replacing any Forget count case changes the tooltip for that many marks. Without the
 ## Apply note or separate row wording, the pick marks read as edits that Apply copies.
+## Without the confirmed row's marks wording, its pick marks read as edits in the same list.
 import std/[assertions, math, monotimes, options, os, strutils, times]
 import imguin/cimgui
 from viewSEG/core/project import ProjectFileName, documentOf
@@ -195,6 +196,12 @@ proc earlierTooltips(fx: Fixtures) =
     let row = f.markNames("project.earlier.text." & $rows[2] & " ")
     doAssert row.len == 1 and row[0].endsWith("on this content: 2 killed. 2 pick marks kept."),
       "unconfirmed earlier output: " & $row
+    result = true)
+  steps.add Step(name: "the confirmed pick marks are worded as the unconfirmed ones",
+    act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+    let row = f.markNames("project.earlier.text." & $rows[1] & " ")
+    doAssert row.len == 1 and row[0].contains("Edits: 2 killed. 1 pick mark kept."),
+      "confirmed earlier output: " & $row
     result = true)
   runSteps(steps, RunOptions(project: some(project), openPaths: @[path],
     windowSize: (1400, 900), theme: forceDark,
