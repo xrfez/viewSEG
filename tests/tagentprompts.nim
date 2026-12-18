@@ -7,8 +7,9 @@
 ## clear the survey on its own".
 ## With the receiver guide stopping when the filter is on while the check is computing,
 ## "the guide stops while the check is computing".
+## Without the stored-marks wording, the picks part's description failed the catalogue check.
 
-import std/[json, options, sets, strutils]
+import std/[assertions, json, options, sets, strutils]
 import viewSEG/core/command
 import viewSEG/remote/[prompts, tools]
 
@@ -29,6 +30,9 @@ proc main*() =
   doAssert firstBreaks.description ==
     "Check first-break picks against the model on the displayed record."
   doAssert firstBreaks.body == FirstBreakGuide, "prompt body differs from its Markdown"
+  for part in StatePartList:
+    if part.name == "picks":
+      doAssert "stored marks" in part.about, "the picks part omits stored marks"
   doAssert findPrompt("CHECK-FIRST-BREAKS").isNone, "lookup must reject a nonmatching name"
   let receiver = findPrompt("check-receiver-positions").get
   doAssert receiver.body == ReceiverGuide, "prompt body differs from its Markdown"

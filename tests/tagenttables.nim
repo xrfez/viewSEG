@@ -191,6 +191,8 @@
 ## Headers: putting the named part in the overview fails "the named read appeared in the
 ## overview". The old rows fail the pair command, held Graph and Find, replacement arrays,
 ## Copy actions, sort row, gather refusal and absent paging checks.
+## Removing the overlay check for stored marks made the picks table give the wrong reason.
+
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils, tables, times]
 import parseSEG
@@ -2793,6 +2795,11 @@ proc main*() =
       for part in ["picks", "geometry"]:
         doAssert not a[part]["available"].getBool and "no record is shown" in
           a[part]["why"].getStr, $a[part]
+      doAssert a{"picks", "marks", "whyNot"}.getStr == "no record is shown",
+        "stored marks did not say the panel had no record"
+      let missingPanel = st.stateReport(Frontend(), """{"parts":["picks"],"panel":50}""").body
+      doAssert missingPanel{"picks", "marks", "whyNot"}.getStr == "there is no such panel",
+        "stored marks did not say the panel was missing"
       let path = fx.customShot("shot.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
         if i == 7: k.status = tsAuxiliary
         arrivalMs(offsetOf(i)) + (if i == PlantedTrace: PlantedMs else: 0.0))
@@ -2801,6 +2808,9 @@ proc main*() =
         st.jobs.active.len == 0)
       a = st.stateReport(Frontend(), """{"parts":["picks"]}""").body
       doAssert "overlay is off" in a["picks"]["why"].getStr, $a["picks"]
+      doAssert a{"picks", "marks", "state"}.getStr == "whyNot" and
+        "overlay is off" in a{"picks", "marks", "whyNot"}.getStr,
+        "marks did not say why they are unavailable with the overlay off"
       let examples = FirstBreakGuide.split("```json")
       doAssert examples.len == 6
       let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))

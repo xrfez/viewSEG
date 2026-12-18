@@ -240,7 +240,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `vibratorQc` | yes | The Vibrator QC window's run: listing, running, done, cancelled or failed, and its table of files, paged. | `rows`, `offset` |
-| `picks` | yes | The first-break picks of a panel's record, a row per trace. | `panel`, `only`, `rows`, `offset` |
+| `picks` | yes | The first-break picks and stored marks of a panel's record, a row per trace. | `panel`, `only`, `rows`, `offset` |
 | `geometry` | yes | The stations, positions and offsets of a panel's record, a row per trace. | `panel`, `only`, `rows`, `offset` |
 | `flaggedStations` | yes | The stations the last Import survey report flags, a row per station line. | `rows`, `offset` |
 | `traceRules` | yes | The project's trace rules, a row per rule, and whether the list is kept. | `rows`, `offset` |
@@ -739,7 +739,7 @@ without `parts`, and when `picks` or `geometry` is named and the choice is not o
   the panel, null when the trace filter hides it: every trace of the record has a row, in file
   order), the source and receiver stations, `offset` (the offset the model used), `pickMs`,
   `modelMs`, `residualMs` (pick less model), `alignMs`, `editShiftMs`, `drawnPickMs`,
-  `drawnModelMs`, `confidence`, `flags` and `why`.
+  `drawnModelMs`, `confidence`, `flags`, `why` and `marks`.
 - `geometry`: `trace`, `position`, `status` (`live`, `dead`, `auxiliary`), the source and the
   receiver (line, point, index, position as the program holds it: the survey's when the file is
   joined to one, else the headers'; `positionsFrom` says which), `offset` as the headers give it,
@@ -762,6 +762,19 @@ source's position changes from row to row and the receiver's is the same on ever
 `positionsFrom` says the positions are the shot files' (the survey's where they were joined to
 it). The position check of the map's filter does not run on a gather: `positionError` is null
 and `positionCheck` says why. A correlated view still has no picks.
+
+Each trace's `marks` cell is an array of stored first-break judgments and overrides from
+the project's records database. It has at most one object per `source` (`user` or `agent`).
+Each object gives `verdict`, the override `pickMs`, `reason`, `judgedPickMs`, `judgedModelMs`,
+`residualMs`, `madeAt` (Unix nanoseconds) and `stale`. Times in ms are in file time, and
+missing numbers are null. The ordinary pick columns continue to show the program's live
+picks. `stale` is null for a current mark or gives the reason when the pick settings or live
+pick changed since it was judged. The mark stays stored with its original evidence.
+
+At table level, `marks.state` is `ready` after the read, `reading` while it is due or in flight,
+or `whyNot` with the reason in `marks.whyNot`. An empty cell in a ready table means the trace
+has no marks. Only confirmed content is read, so a changed file has no marks from the
+previous content. Stored marks are available for records as recorded.
 
 **Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. The plot draws a
 pick moved by its trace's header alignment (`alignMs`) and edit shift (`editShiftMs`), at
@@ -813,10 +826,12 @@ limit, returned, next, hardCap, unit, nulls, notes}`. `rows` are arrays in the o
 number the program does not have is `null`, never 0, and the row's `why` says which are missing
 and why (`nulls` says what each column's `null` means). Numbers are not rounded. A page is `rows`
 rows (200; at most 2000, the `hardCap`) from `offset` of the `total` rows `only` keeps (`picks`:
-`all`, `picked`, `unpicked`, `skipped`, `offModel`, `offNeighbours`, `flagged`; `geometry`:
+`all`, `picked`, `unpicked`, `skipped`, `offModel`, `offNeighbours`, `flagged`, `marked`;
+`geometry`:
 `all`, `disagree`, `noPosition`, `notJudged`); `next` is the offset of the next page, `null` when
 none follows. `revision` changes when any value of the table does (a model, an edit, a record,
-new picks): compare it between pages to know they are of one table. With no row to give the
+new picks or stored marks): compare it between pages to know they are of one table. `marked`
+keeps rows with at least one stored mark, including stale ones. With no row to give the
 answer says why in `why` (`available` false): no record shown, the overlay off, the first
 breaks being made or failed, no model for a judgement, a position check that did not run, a job
 that has the file to itself (a join changes its keys on a job: call `wait`). Trace ids are the
@@ -836,7 +851,8 @@ reads `summary` (say 47 of 48 traces picked, 2 off the model), then
 ```
 
 pages the off-model rows (`columns` then `rows`; a row such as `[1020, 20, null, null, null, null,
-1100.0, 98.5, 61.0, 37.5, 0.0, 0.0, 98.5, 61.0, 0.92, ["offModel"], null]` is a trace whose pick
+null, null, null, 1100.0, 98.5, 61.0, 37.5, 0.0, 0.0, 98.5, 61.0, 0.92, ["offModel"], null, []]`
+is a trace whose pick
 is 37.5 ms later than the model), and
 
 ```json

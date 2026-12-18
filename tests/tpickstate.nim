@@ -30,6 +30,15 @@
 ## allowlist removed it refused a valid trace. Decoding after the check listed an
 ## unknown field twice. Both records restart paths originally lost the unconfirmed
 ## write without a warning.
+## Without stored reads, the first confirmed content never had ready marks. Removing the
+## write refresh lost a kept verdict. Allowing reads before confirmation or during verification
+## offered marks without a confirmed content. Removing eviction or the request check let a
+## late answer reach a reopened file. Without the outstanding and due checks, reads repeated.
+## Removing the change checks refreshed unrelated contents. A superseded answer became visible
+## without its dirty check. Removing the stale checks lost the basis or live-pick reason.
+## Without the mark hashes a new source changed no revision, and without the marked filter
+## the read included unmarked traces.
+## Reading the first content for another record exposed the earlier marks.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
@@ -50,7 +59,7 @@ from viewSEG/core/flows/records import adoptRecords
 from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
 import viewSEG/core/store/db
-from viewSEG/remote/tools import Frontend, busy, runCommand
+from viewSEG/remote/tools import Frontend, busy, runCommand, stateReport
 import utils/[breakfiles, fixtures, records, waiting]
 
 privateAccess(Session)
@@ -134,6 +143,13 @@ proc doneAnswers(th: StoreThread; box: Inbox; store: StoreId): seq[Answer] =
   for m in mail:
     if m.kind == mkRecordsDone: result.add m.recAnswer
 
+proc readAnswers(th: StoreThread; box: Inbox; store: StoreId): seq[Answer] =
+  doAssert th.ask(fenceRequest(store), WaitMs).kind == akOk
+  var mail: seq[Msg] = @[]
+  box.drainInto(mail)
+  for m in mail:
+    if m.kind == mkRecordsPage: result.add m.recAnswer
+
 proc take(p: var PickState; answers: seq[Answer]; log: var MessageLog): int =
   ## How many of `answers` `p` took.
   for a in answers:
@@ -213,6 +229,63 @@ proc kept(dir: string; shot: Session) =
     doAssert again.len == 2 and again[1].verdict == pvBad and again[1].pickMs.isNone,
       "a second verdict did not replace the first: " & $again
 
+  block oneReadAndLateAnswer:
+    var cache = PickState()
+    cache.followMarks(th, store, @[content, content])
+    cache.followMarks(th, store, @[content])
+    let reads = th.readAnswers(box, store)
+    doAssert reads.len == 1, "the two panels asked for more than one read"
+    let read = reads[0]
+    doAssert cache.readContent(read) == content
+    doAssert cache.readContent(Answer(store: NoStore, request: read.request)) == ContentId(0),
+      "a reply from another store matched a read"
+    cache.followMarks(th, store, @[])
+    cache.takeRead(content, read)
+    cache.followMarks(th, store, @[content])
+    cache.takeRead(content, read)
+    doAssert cache.marksFor(store, content).isNil, "a late answer reached a reopened content"
+    let reopened = th.readAnswers(box, store)
+    doAssert reopened.len == 1, "a reopened content did not get its own read"
+    cache.takeRead(content, reopened[0])
+    doAssert cache.marksFor(store, content).rows.len == 2
+    doAssert cache.marksFor(NoStore, content).isNil, "marks crossed databases"
+    cache.changed(StoreChange(store: NoStore, ids: @[content]))
+    cache.changed(StoreChange(store: store, ids: @[ContentId(0)]))
+    let unchanged = cache.marksFor(store, content)
+    doAssert not unchanged.isNil and unchanged.rows.len == 2, "an unrelated change cleared marks"
+    cache.followMarks(th, store, @[content])
+    doAssert th.readAnswers(box, store).len == 0, "an unchanged content was read again"
+    cache.changed(StoreChange(store: store, ids: @[content]))
+    cache.followMarks(th, store, @[content])
+    doAssert cache.marksFor(store, content).isNil, "a changed content did not start reading"
+    cache.changed(StoreChange(store: store, overflow: true))
+    cache.followMarks(th, store, @[content])
+    let changed = th.readAnswers(box, store)
+    doAssert changed.len == 1, "two reads were in flight for the same content"
+    cache.takeRead(content, changed[0])
+    doAssert cache.marksFor(store, content).isNil, "a superseded read became visible"
+    cache.followMarks(th, store, @[content])
+    let refreshed = th.readAnswers(box, store)
+    doAssert refreshed.len == 1, "the change during a read was lost"
+    cache.takeRead(content, refreshed[0])
+    doAssert cache.marksFor(store, content).rows.len == 2
+    doAssert cache.readContent(Answer(store: store)) == ContentId(0),
+      "an answer without a request matched a completed read"
+    let other = StoreId(9999)
+    cache.followMarks(th, other, @[content])
+    let failed = th.readAnswers(box, store)
+    doAssert failed.len == 1 and failed[0].kind == akUnavailable,
+      "a store switch did not ask the new store"
+    cache.takeRead(content, failed[0])
+    doAssert cache.marksFor(other, content).whyNot == failed[0].why,
+      "the marks did not give the read failure's reason"
+
+  block stoppedRead:
+    var cache = PickState()
+    cache.followMarks(StoreThread(), store, @[content])
+    doAssert "thread has stopped" in cache.marksFor(store, content).whyNot,
+      "a read that could not be queued still said reading"
+
   block failedWriteSaid:
     var q = PickState()
     doAssert q.verdict(th, ask(), aim(store = store, content = ContentId(999)), 80) == ""
@@ -271,6 +344,12 @@ proc projectDb(config, job: string): string =
   let doc = readProject(readFile(documentOf(job)), ProjectFileName, problems)
   doAssert isProjectId(doc.id), $doc.id & " " & $problems
   localDir(config, projectKey(doc.id, canonicalFolder(job))) / WorkingName
+
+proc picks(st: AppState; only = "all"): JsonNode =
+  let request = %*{"parts": ["picks"], "only": only}
+  let answer = parseJson(st.stateReport(Frontend(), $request))
+  doAssert not answer["isError"].getBool, $answer
+  result = parseJson(answer["content"][0]["text"].getStr)["picks"]
 
 proc unevenShot(fx: Fixtures): string =
   # Trace 6 runs from 50 to 249 ms. The others run from 0 to 1998 ms.
@@ -333,6 +412,8 @@ proc throughTheTool(malformed = false) =
     var display = st.panel(MainPanel).layers[0].display
     display.firstBreaks = true
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+    if not malformed:
+      doAssert st.picks(){"marks", "state"}.getStr == "reading", "marks did not say reading"
     doAssert st.settle(busy(st, fe).len == 0)
     let b = st.shownBreaks(st.findPanel(MainPanel))
     doAssert b.state == bkDone and not b.pickOf(5).isNaN
@@ -347,8 +428,12 @@ proc throughTheTool(malformed = false) =
 
     if malformed:
       doAssert st.project.doc.id.len == 0 and st.recordsFile == recordsFileIn(config)
+      doAssert st.picks(){"marks", "state"}.getStr == "whyNot",
+        "stored marks were offered from the user's database"
       expectRefusal(parseJson(verdictJson(base + 5)), "the project's id cannot be read")
       return
+    doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready")
+    let unmarkedRevision = st.picks()["revision"].getInt
 
     block hoverFields:
       let valid = command($(%*{"kind": "hover", "trace": base + 5}))
@@ -382,6 +467,8 @@ proc throughTheTool(malformed = false) =
     block verifying:
       st.identify(st.sessions[0])
       doAssert st.editsChecking(path) and st.recordState(path) == rsConfirmed
+      doAssert st.picks(){"marks", "state"}.getStr == "whyNot",
+        "marks were offered while the shown content was being verified"
       expectRefusal(parseJson(verdictJson(base + 5)), "still being identified")
       doAssert st.settle(not st.editsChecking(path))
     block sessionOnly:
@@ -410,9 +497,58 @@ proc throughTheTool(malformed = false) =
     doAssert busy(st, fe) == @["trace " & $(base + 5) & " of shot.sgy: its pick verdict's write"],
       $busy(st, fe)
     doAssert st.settle(st.pickWritesOut.len == 0 and busy(st, fe).len == 0)
+    block readKeptVerdict:
+      let table = st.picks()
+      doAssert table{"columns"}[^1].getStr == "marks", "the kept verdict has no marks column"
+      doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready")
+      let marked = st.picks("marked")
+      doAssert marked["total"].getInt == 1, "the kept verdict is missing: " & $marked
+      doAssert marked["revision"].getInt != unmarkedRevision, "a kept mark changed no revision"
+      let row = marked["rows"][0]
+      let mark = row[^1][0]
+      doAssert row[0].getInt == base + 5 and mark["source"].getStr == "agent" and
+        mark["verdict"].getStr == "good" and mark["reason"].getStr == "a clear break" and
+        mark["judgedPickMs"].getFloat == b.pickOf(5) and mark["madeAt"].getBiggestInt > 0 and
+        mark["pickMs"].kind == JNull and mark["stale"].kind == JNull, $row
+      privateAccess(AppState)
+      let k = st.findPanel(MainPanel)
+      let bi = st.breaksIndex(k)
+      let saved = st.breaks[bi]
+      block movedPick:
+        st.breaks[bi].pickMs[5 - b.first] += 1
+        inc st.breaks[bi].revision
+        let moved = st.picks("marked")["rows"][0][^1][0]
+        doAssert "pick" in moved["stale"].getStr, "a moved pick did not say stale: " & $moved
+        st.breaks[bi] = saved
+      block changedBasis:
+        st.breaks[bi].pickWindowMs += 1
+        inc st.breaks[bi].revision
+        let changed = st.picks("marked")["rows"][0][^1][0]
+        doAssert "settings" in changed["stale"].getStr, "a changed basis did not say stale: " &
+          $changed
+        st.breaks[bi] = saved
+      block otherSource:
+        var db = open(projectDb(config, job), RecordsAppId, Migrations, dmReadWrite)
+        defer: db.close()
+        let content = ContentId(st.remembering(path).content)
+        let savedMark = PickMark(trace: 5, source: psUser, pickMs: some(25.0), reason: "break",
+          algorithmMs: some(b.pickOf(5)), modelMs: some(20.0), residualMs: some(5.0),
+          basis: basisOf(b), madeAt: 81)
+        db.writePicks(content, @[savedMark])
+        doAssert st.settle(st.picks("marked")["rows"].len == 1 and
+          st.picks("marked")["rows"][0][^1].len == 2),
+          "a records change did not refresh the stored marks"
+        let updated = st.picks("marked")
+        let both = updated["rows"][0][^1]
+        doAssert updated["total"].getInt == 1 and both[0]["source"].getStr == "user" and
+          both[1] == mark and both[0]["pickMs"].getFloat == 25.0 and
+          both[0]["judgedModelMs"].getFloat == 20.0 and both[0]["residualMs"].getFloat == 5.0,
+          $updated
+        doAssert updated["revision"].getInt != marked["revision"].getInt,
+          "another source changed no revision"
     var rows: seq[(int64, string, float64)] = @[]
     readDb(projectDb(config, job), proc (db: Database) =
-      let q = db.prepare("SELECT trace, verdict, algorithm_ms FROM pick_mark")
+      let q = db.prepare("SELECT trace, verdict, algorithm_ms FROM pick_mark WHERE source='agent'")
       while q.step(): rows.add (q.columnInt(0), q.columnText(1), q.columnFloat(2)))
     doAssert rows == @[(5'i64, "good", b.pickOf(5))], $rows
     for ms in [50.0, 249.0]:
@@ -455,11 +591,21 @@ proc throughTheTool(malformed = false) =
       # A record with mixed sample intervals cannot be correlated.
       var samples = newSeq[float32](200)
       samples.addRicker(2, 40, 30, 1)
-      let uniform = fx.tracesSegy("uniform.sgy", @[samples, samples], dtMs = 2)
+      # Include the trace ordinals marked on the first record.
+      let uniform = fx.tracesSegy("uniform.sgy", newSeqWith(8, samples), dtMs = 2)
       let k = st.findPanel(MainPanel)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: uniform)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].path == uniform and
         st.panel(MainPanel).laidOut and st.decided(uniform))
+      doAssert st.picks(){"marks", "state"}.getStr == "whyNot",
+        "marks were offered on another file without confirmed content"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[st.shownFile(k)].base + 1], on: true)
+      doAssert st.settle(st.recordState(uniform) == rsConfirmed and
+        st.picks(){"marks", "state"}.getStr == "ready" and st.picks()["available"].getBool),
+        "the new confirmed content did not get a read"
+      doAssert st.picks("marked")["total"].getInt == 0,
+        "another content showed the first record's marks"
       doAssert st.settle(st.referencesLoaded), "the reference archive was not read"
       st.apply Command(kind: ckStoreReference,
         refStore: StoredReference(name: "sweep", trace: st.sessions[st.shownFile(k)].base,
@@ -470,6 +616,8 @@ proc throughTheTool(malformed = false) =
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].derived),
         "the correlated record was not shown"
+      doAssert "as recorded" in st.picks(){"marks", "whyNot"}.getStr,
+        "the correlated view did not say why stored marks are unavailable"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
         "shows a correlated record")
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
@@ -493,6 +641,8 @@ proc throughTheTool(malformed = false) =
       let k = st.findPanel(MainPanel)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].gathered),
         "the receiver gather was not shown"
+      doAssert "as recorded" in st.picks(){"marks", "whyNot"}.getStr,
+        "the receiver gather did not say why stored marks are unavailable"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
         "shows a receiver gather")
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -600,6 +750,9 @@ proc firstVerdict(outcome: FirstVerdict) =
       doAssert marks[0].trace == 5 and marks[0].verdict == pvBad and
         marks[0].algorithmMs == some(pick) and marks[0].reason == "a clear break", $marks
       doAssert marks[1].trace == 6 and marks[1].verdict == pvCannotJudge, $marks
+      doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready"),
+        "marks of the first confirmed content did not become ready"
+      doAssert st.picks("marked")["total"].getInt == 2, "first kept verdicts were not read"
       return
     let why =
       case outcome

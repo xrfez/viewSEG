@@ -123,7 +123,7 @@ const
       about: "The Vibrator QC window's run: listing, running, done, cancelled or failed, " &
         "and its table of files, paged.", table: true),
     StatePart(name: "picks",
-      about: "The first-break picks of a panel's record, a row per trace.",
+      about: "The first-break picks and stored marks of a panel's record, a row per trace.",
       args: @["panel", "only"], table: true),
     StatePart(name: "geometry",
       about: "The stations, positions and offsets of a panel's record, a row per trace.",

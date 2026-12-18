@@ -4694,6 +4694,10 @@ func pickWritesOut*(state: AppState): seq[string] {.inline.} =
   ## The verdicts waiting for a file's content or for a write answer, one line each.
   state.verdicts.writesOut
 
+proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
+  ## The cached marks or refusal for the shown record of panel index `panel`; nil while reading.
+  flowRecords.shownPickMarks(state, panel)
+
 proc keptListCommand(state: var AppState; cmd: Command) =
   let why = state.listsEditProblem()
   if why.len > 0: state.ignore(cmd, why)
@@ -6885,7 +6889,7 @@ proc drainInbox*(state: var AppState): bool =
   state.followMemoryLook()
   state.followLookups()
   state.followGatherSources()
-  state.storeEdits() # (the edits the last frame's commands made, one write a content)
+  flowRecords.followRecords(state)
   state.followProject()
   state.noteScales()
   state.followMoves()

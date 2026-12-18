@@ -28,7 +28,7 @@
 import std/[importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
-  log, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
+  log, panels, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
 from ../shotfollowtarget import drop
 from ../shotselect import ShotRows
 from ../survey import findShotLog, layers, remove
@@ -993,6 +993,78 @@ type DropOldJoins* = proc (state: var AppState) {.nimcall.}
   ## own keys.
 
 proc takeRecords*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins)
+
+proc pickMarksStore(state: AppState): StoreId =
+  if state.recordsState in {ssReady, ssReadOnly} and state.project.dir.len > 0 and
+      state.recordsPath != state.userRecordsPath and state.recordsPath == state.recordsWanted:
+    result = state.recordsStore
+
+type PickReadTarget = object
+  content: ContentId
+  whyNot: string
+
+func pickReadTarget(state: AppState; panel: int; store: StoreId): PickReadTarget =
+  if panel < 0:
+    return PickReadTarget(whyNot: "there is no such panel")
+  let i = state.shownFile(panel)
+  if i < 0:
+    return PickReadTarget(whyNot: "no record is shown")
+  if not state.panels[panel].layers[0].display.firstBreaks:
+    return PickReadTarget(whyNot: "the first-break overlay is off")
+  let file = state.sessions[i]
+  if file.derived:
+    return PickReadTarget(whyNot: "stored marks are read on a record as recorded")
+  if store == NoStore:
+    return PickReadTarget(whyNot: "the project's records database is not available")
+  let r = state.rememberedAt(file.path)
+  if r < 0 or state.remembered[r].state != rsConfirmed or state.remembered[r].verifying:
+    return PickReadTarget(whyNot: "the shown file has no confirmed content")
+  result = PickReadTarget(content: state.remembered[r].content)
+
+proc shownPickMarks*(state: AppState; panel: int): PickMarks =
+  ## The marks for the currently shown and confirmed content, or why they cannot be read.
+  ## Nil means reading. `panel` is its index in the panels, or -1 for no panel.
+  let store = state.pickMarksStore()
+  let target = state.pickReadTarget(panel, store)
+  result = if target.whyNot.len > 0: unavailableMarks(target.whyNot)
+           else: state.verdicts.marksFor(store, target.content)
+
+proc followPickMarks(state: var AppState) =
+  ## Follow confirmed contents in panels with the first-break overlay on.
+  let store = state.pickMarksStore()
+  var shown: seq[ContentId] = @[]
+  for panel in 0..<state.panels.len:
+    let target = state.pickReadTarget(panel, store)
+    if target.content != NoContent: shown.add target.content
+  state.verdicts.followMarks(state.records, store, shown)
+
+proc followRecords*(state: var AppState) =
+  ## Reconcile the shown marks and hand over the frame's accumulated edits.
+  state.followPickMarks()
+  state.storeEdits()
+
+proc takePickAnswer(state: var AppState; m: var Msg): bool =
+  case m.kind
+  of mkRecordsDone: result = state.verdicts.written(m.recAnswer, state.log)
+  of mkRecordsPage:
+    let content = state.verdicts.readContent(m.recAnswer)
+    if content != NoContent:
+      state.followPickMarks()
+      state.verdicts.takeRead(content, move m.recAnswer)
+      result = true
+  else: discard
+
+proc takeStoreChange(state: var AppState; ch: StoreChange) =
+  state.verdicts.changed(ch)
+  if not state.mapCounts.isNil: state.mapCounts.noteChanged(ch.store)
+  if not state.mapFold.isNil: state.mapFold.noteChanged(ch.store)
+  if ch.store == state.recordsStore and state.recordsOn:
+    var ids: seq[ContentId] = @[]
+    for c in state.bound.keys:
+      if ch.overflow or ContentId(c) in ch.ids: ids.add ContentId(c)
+    if ids.len > 0:
+      let id = state.records.send(contentsRequest(state.recordsStore, ids))
+      if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwChanged)
   ## Apply store status, read and write replies, and changes made by another program.
   ## An empty held-survey answer calls `dropOldJoins` to clear stale file joins.
 
@@ -1130,7 +1202,7 @@ proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
     if m.kind == mkRecordsDone and state.recordsPage.takeCompacted(state.jobs,
         state.inbox.poster, state.log, state.recordsAccess, m.recAnswer, state.spared): return
-    if m.kind == mkRecordsDone and state.verdicts.written(m.recAnswer, state.log): return
+    if state.takePickAnswer(m): return
     if m.kind == mkRecordsPage and not state.mapCounts.isNil:
       discard state.mapCounts.take(m.recAnswer)
     if m.kind == mkRecordsPage and not state.mapFold.isNil:
@@ -1149,14 +1221,5 @@ proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
       if failed.len == 0 and r.failed.len > 0: failed = r.failed
     state.takeWriteAnswer(w, m.recAnswer, failed)
   of mkRecordsChanged:
-    let ch = m.recChange
-    if not state.mapCounts.isNil: state.mapCounts.noteChanged(ch.store)
-    if not state.mapFold.isNil: state.mapFold.noteChanged(ch.store)
-    if ch.store == state.recordsStore and state.recordsOn:
-      var ids: seq[ContentId] = @[]
-      for c in state.bound.keys:
-        if ch.overflow or ContentId(c) in ch.ids: ids.add ContentId(c)
-      if ids.len > 0:
-        let id = state.records.send(contentsRequest(state.recordsStore, ids))
-        if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwChanged)
+    state.takeStoreChange(m.recChange)
   else: discard

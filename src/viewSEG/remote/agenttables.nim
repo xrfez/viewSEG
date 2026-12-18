@@ -40,8 +40,10 @@ import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
+from ../core/app/pickstate import basisOf, PickMarks, rows, whyNot
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
+from ../core/records/pickstore import PickMark
 
 const
   DefaultRows* = 200   ## the rows a page has unless asked
@@ -49,12 +51,13 @@ const
   PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
     "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
     "editShiftMs", "drawnPickMs", "drawnModelMs",
-    "confidence", "flags", "why"]
+    "confidence", "flags", "why", "marks"]
   GeometryColumns* = ["trace", "position", "status", "srcLine", "srcPoint", "srcIndex", "srcX",
     "srcY",
     "rcvLine", "rcvPoint", "rcvIndex", "rcvX", "rcvY", "sourceFile", "sourceTrace", "shotTime",
     "offset", "offsetFromPositions", "positionError", "exceedsTolerance", "why"]
-  PickRows* = ["all", "picked", "unpicked", "skipped", "offModel", "offNeighbours", "flagged"]
+  PickRows* = ["all", "picked", "unpicked", "skipped", "offModel", "offNeighbours", "flagged",
+    "marked"]
   GeometryRows* = ["all", "disagree", "noPosition", "notJudged"]
   SpreadOfMad = 1.4826 ## a normal distribution's standard deviation over its MAD
 
@@ -301,6 +304,7 @@ type
       ## per trace of the record, its place in the panel (-1 when the trace filter hides it);
       ## empty: not known
     ruleKilled*: seq[int] ## the traces a project rule kills, ascending (as the plot reads them)
+    marks: PickMarks
 
 func skipOf(b: FirstBreaks; i: int): Skip =
   ## Why the picker left trace `i` of the record out, as the picking job recorded it; `srNone`
@@ -350,12 +354,39 @@ func flagsOf(b: FirstBreaks; skip: Skip; i: int): JsonNode =
   if b.rule.beyond.at(i): result.add %"beyondRange"
   if not b.pickOf(b.first + i).isNaN and b.faintOf(b.first + i): result.add %"faint"
 
+func firstMark(marks: seq[PickMark]; trace: int): int {.inline.} =
+  marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
+
+func staleWords(mark: PickMark; basis: uint64; live: float64): string =
+  if mark.basis != basis:
+    "the pick settings changed"
+  elif mark.algorithmMs != (if live.isNaN: none(float64) else: some(live)):
+    "the live pick changed"
+  else: ""
+
+proc marksOf(marks: seq[PickMark]; trace: int; basis: uint64; live: float64): JsonNode =
+  result = newJArray()
+  var i = marks.firstMark(trace)
+  while i < marks.len and marks[i].trace == trace:
+    let m = marks[i]
+    let stale = m.staleWords(basis, live)
+    result.add %*{"source": $m.source, "verdict": $m.verdict, "pickMs": num(m.pickMs.get(NaN)),
+      "reason": m.reason, "judgedPickMs": num(m.algorithmMs.get(NaN)),
+      "judgedModelMs": num(m.modelMs.get(NaN)), "residualMs": num(m.residualMs.get(NaN)),
+      "madeAt": m.madeAt, "stale": (if stale.len == 0: newJNull() else: %stale)}
+    inc i
+
+proc marksStanding(marks: PickMarks): JsonNode =
+  if marks.isNil: %*{"state": "reading"}
+  elif marks.whyNot.len > 0: %*{"state": "whyNot", "whyNot": marks.whyNot}
+  else: %*{"state": "ready"}
+
 proc shiftsOf(b: FirstBreaks; e: FileEdits; c: PickContext; i: int): tuple[align, edit: float64] =
   let t = b.first + i
   (b.shiftOf(t), displayShiftMs(e, t, c.dtMs, c.ruleKilled.binarySearch(t) >= 0))
 
 proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickContext;
-    skip: Skip; i: int): JsonNode =
+    skip: Skip; i: int; marks: seq[PickMark]; basis: uint64): JsonNode =
   let t = b.first + i
   let k = keyAt(keys, t)
   let (pick, model) = (b.pickOf(t), b.modelOf(t))
@@ -375,11 +406,12 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
     num(edit), (if pick.isNaN: newJNull() else: num(pick + align + edit)),
     (if model.isNaN: newJNull() else: num(model + align)),
     (if pick.isNaN: newJNull() else: num(b.confidenceOf(t))), flagsOf(b, skip, i),
-    (if why.len > 0: %why.join("; ") else: newJNull())]
+    (if why.len > 0: %why.join("; ") else: newJNull()), marksOf(marks, t, basis, pick)]
 
-proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
+proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
+    marks: seq[PickMark]; basis: uint64): int =
   ## A number that changes when any value or flag of the table does (the picks, the model's
-  ## times, the flags, what the plot adds to a time, the guide, the file and record).
+  ## times, the flags, what the plot adds to a time, the guide, the file, record and marks).
   var h: Hash = 0
   h = h !& hash(c.file.id) !& hash(c.file.record) !& hash(b.first) !& hash(b.revision) !&
     hash(ord(b.guided)) !& hash(b.pickMs) !& hash(b.modelMs) !& hash(b.flagged) !&
@@ -388,6 +420,15 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
     h = h !& hash(a) !& hash(s)
+  h = h !& hash(c.marks.isNil) !& hash(c.marks.whyNot) !& hash(basis)
+  var i = marks.firstMark(b.first)
+  while i < marks.len and marks[i].trace < b.first + b.pickMs.len:
+    let m = marks[i]
+    h = h !& hash((m.trace, ord(m.source), ord(m.verdict), m.reason, m.madeAt, m.basis))
+    for value in [m.pickMs, m.algorithmMs, m.modelMs, m.residualMs]:
+      h = h !& hash(value.isSome)
+      if value.isSome: h = h !& hash(value.get)
+    inc i
   result = int(!$h)
 
 func countSkips(skips: openArray[Skip]): JsonNode =
@@ -443,6 +484,8 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   ## edit) are what the plot adds to a time: `drawnPickMs` and `drawnModelMs` are plot time. The
   ## flags are `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange` and
   ## `faint` (a pick not compared with the model); when a number is `null`, `why` says why.
+  ## `marks` lists the stored judgments and overrides for each trace, with a stale reason
+  ## when the settings or judged pick changed.
   ## Only the rows `only` keeps (`PickRows`) are given, `page` of them. Without a result that is
   ## done, or with no model for a filter that needs one, a sentence says so instead.
   case b.state
@@ -457,14 +500,27 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
     return unavailable("no trace can be off the model: " & b.modelNote)
   var skips = newSeq[Skip](b.pickMs.len)
   var kept: seq[int] = @[]
+  let marks {.cursor.} = if ctx.marks.isNil: default(seq[PickMark]) else: ctx.marks.rows
   for i in 0 ..< b.pickMs.len:
     skips[i] = b.skipOf(i)
-    if b.matchesPick(skips[i], i, only): kept.add i
+    if only != "marked" and b.matchesPick(skips[i], i, only): kept.add i
+  if only == "marked":
+    var i = marks.firstMark(b.first)
+    while i < marks.len and marks[i].trace < b.first + b.pickMs.len:
+      let trace = marks[i].trace
+      kept.add int(trace) - b.first
+      inc i
+      if i < marks.len and marks[i].trace == trace: inc i
   let rows = pageOf(kept.len, page)
+  let basis = if marks.len == 0: 0'u64 else: basisOf(b)
   var list = newJArray()
-  for r in rows: list.add pickRow(b, keys, edits, ctx, skips[kept[r]], kept[r])
+  for r in rows: list.add pickRow(b, keys, edits, ctx, skips[kept[r]], kept[r], marks, basis)
   var notes: seq[string] = @[]
-  if kept.len == 0: notes.add "no trace of the record matches \"" & only & "\""
+  if only == "marked" and ctx.marks.isNil:
+    notes.add "stored marks are being read"
+  elif only == "marked" and ctx.marks.whyNot.len > 0:
+    notes.add ctx.marks.whyNot
+  elif kept.len == 0: notes.add "no trace of the record matches \"" & only & "\""
   elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
   elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
     $kept.len & " rows)"
@@ -481,7 +537,7 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
     "only": (if only.len == 0: "all" else: only), "columns": PickColumns, "rows": list,
     "summary": picksSummary(b, skips), "model": (if b.isGiven: "given" else: "fitted"),
     "hasModel": b.hasModel, "picksGuided": guidedWords(b), "guideNote": b.guideNote,
-    "revision": revisionOf(b, edits, ctx), "notes": notes,
+    "revision": revisionOf(b, edits, ctx, marks, basis), "notes": notes,
     "nulls": {"pickMs": "no pick: the picker found none, or the trace was left out (`why`)",
       "modelMs": "no model time: the trace has no offset, or the record's model could not " &
       "be fitted", "residualMs": "needs both a pick and a model time",
@@ -509,8 +565,10 @@ proc fileFacts(state: AppState; i, record: int): RecordFile =
       result.sourceTraces[t] = s.gatherSourceTrace(t)
 
 proc picksPart*(state: AppState; ask: TableAsk): JsonNode =
-  ## `state`'s `picks`: the first breaks of the record panel `ask.panel` shows.
+  ## `state`'s `picks`: the first breaks and stored marks of the record panel `ask.panel` shows.
   let k = state.findPanel(PanelId(ask.panel))
+  let marks = state.shownPickMarks(k)
+  defer: result["marks"] = marksStanding(marks)
   if k < 0:
     return unavailable("there is no panel " & $ask.panel)
   let i = state.shownFile(k)
@@ -532,7 +590,7 @@ proc picksPart*(state: AppState; ask: TableAsk): JsonNode =
   let b = state.shownBreaks(k) # one copy
   var ctx = PickContext(file: state.fileFacts(i, state.panels[k].layers[0].source.gather),
     offsetUnit: $state.breakOffsetUnit(k, b), dtMs: state.panels[k].layout.dtMs,
-    ruleKilled: state.cachedEffective(k).killed)
+    ruleKilled: state.cachedEffective(k).killed, marks: marks)
   ctx.positions = positionsOf(state.panels[k].shown, b.first, b.pickMs.len)
   result = picksTable(b, state.sessions[i].filePtr[].index.keys, state.editsOf(k), ctx,
     ask.only, ask.page)

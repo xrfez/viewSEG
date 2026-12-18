@@ -11,6 +11,8 @@
 ##   verdict on a trace replaces the first.
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
+## - Stored marks are read for confirmed contents shown with the overlay on. Reads share
+##   one cache per content, refreshed after writes and changes to those contents.
 
 import std/[math, options, os, strutils, tables]
 from parseSEG import index
@@ -47,6 +49,7 @@ type
     id: RequestId
     trace: int   ## the survey-wide trace id the verdict named
     file: string ## the file's name
+    content: ContentId
 
   PendingMark = object
     trace: int ## the survey-wide trace id
@@ -57,11 +60,84 @@ type
     key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
 
-  PickState* = object       ## Verdicts waiting for a file's content or for a write answer.
+  PickMarks* = ref object ## A completed read of a content's marks, or its refusal.
+    rows: seq[PickMark]
+    whyNot: string
+
+  MarkRead = object
+    request: RequestId
+    dirty: bool
+    snapshot: PickMarks
+
+  PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
     pending: OrderedTable[string, PendingFile]
     handed: seq[HandedMark] ## oldest first
+    readStore: StoreId
+    reads: Table[int64, MarkRead]
 
 const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
+
+func unavailableMarks*(why: string): PickMarks =
+  ## A reason why the request cannot show stored marks.
+  PickMarks(whyNot: why)
+
+func whyNot*(marks: PickMarks): string {.inline.} =
+  ## Why the marks are unavailable, or empty after a successful read or while reading.
+  if marks.isNil: "" else: marks.whyNot
+
+func rows*(marks: PickMarks): lent seq[PickMark] {.inline.} =
+  ## The stored marks in a completed snapshot, in file order, user before agent.
+  marks.rows
+
+func marksFor*(p: PickState; store: StoreId; content: ContentId): PickMarks =
+  ## The visible content's completed read, or nil while a read is due or in flight.
+  if p.readStore == store and int64(content) in p.reads:
+    result = p.reads[int64(content)].snapshot
+
+proc refresh(p: var PickState; content: int64) =
+  p.reads[content].dirty = true
+  p.reads[content].snapshot = nil
+
+proc changed*(p: var PickState; change: StoreChange) =
+  ## Refresh visible contents named in a change from their own database.
+  if p.readStore == change.store:
+    for id in p.reads.keys:
+      if change.overflow or ContentId(id) in change.ids: p.refresh(id)
+
+proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
+    shown: seq[ContentId]) =
+  ## Keep only the confirmed contents still shown, and send each due read once.
+  if p.readStore != store:
+    p.reads.clear()
+    p.readStore = store
+  var hidden: seq[int64] = @[]
+  for id in p.reads.keys:
+    if ContentId(id) notin shown: hidden.add id
+  for id in hidden: p.reads.del(id)
+  for content in shown:
+    discard p.reads.mgetOrPut(int64(content), MarkRead(dirty: true))
+  for id, read in p.reads.mpairs:
+    if read.dirty and read.request == NoRequest:
+      read.request = th.send(picksReadRequest(store, ContentId(id)))
+      read.dirty = false
+      if read.request == NoRequest:
+        read.snapshot = unavailableMarks("the records database's thread has stopped")
+
+func readContent*(p: PickState; ans: Answer): ContentId =
+  ## The content whose outstanding read got this answer, or zero when it is another reply.
+  if ans.store == p.readStore and ans.request != NoRequest:
+    for id, read in p.reads.pairs:
+      if read.request == ans.request: return ContentId(id)
+
+proc takeRead*(p: var PickState; content: ContentId; ans: sink Answer) =
+  ## Take a matching read answer after reconciling which contents are still shown.
+  let id = int64(content)
+  if id in p.reads and p.reads[id].request == ans.request:
+    template read: untyped = p.reads[id]
+    read.request = NoRequest
+    if not read.dirty:
+      read.snapshot = if ans.kind == akOk: PickMarks(rows: ans.picks)
+                      else: unavailableMarks(ans.why)
 
 func markTarget*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
     panel: PanelId; panelFound: bool; file: Session; standing: FileStanding;
@@ -206,7 +282,7 @@ proc hand(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
   let id = th.send(picksWriteRequest(store, content, @[mark.mark]))
   if id == NoRequest:
     return "the records database's thread has stopped"
-  p.handed.add HandedMark(id: id, trace: mark.trace, file: name)
+  p.handed.add HandedMark(id: id, trace: mark.trace, file: name, content: content)
   result = ""
 
 proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
@@ -278,15 +354,19 @@ proc restart*(p: var PickState; log: var MessageLog) =
     log.add(sevWarning, "first breaks", "The pick verdict on trace " & $h.trace &
       " of " & h.file & " may not have been kept before the records database changed.")
   p.handed.setLen(0)
+  p.reads.clear()
+  p.readStore = NoStore
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
   ## Takes the answer of a verdict's write: true when `ans` is one still out. A failed write
-  ## is said in Messages; a kept one is not.
+  ## is said in Messages. A kept mark refreshes the read of its content when shown.
   var i = 0
   while i < p.handed.len and p.handed[i].id != ans.request: inc i
   if i == p.handed.len: return false
   if ans.kind != akOk:
     log.notKept(p.handed[i].trace, p.handed[i].file, ans.why)
+  elif ans.store == p.readStore and int64(p.handed[i].content) in p.reads:
+    p.refresh(int64(p.handed[i].content))
   p.handed.delete(i)
   true
 
