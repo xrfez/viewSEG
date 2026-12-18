@@ -21,7 +21,7 @@ from ../reads/files import surveyLoaded
 from ../reads/panels import joinedOf, layerUnit, surveyLoading, surveyMatchable
 from ../reads/settings import keeps, stores
 from ../reads/survey import copyKept, crsLocked, differingUnits, fileCrsLockedWords, gridFolders,
-    importing, keptPatched, mapCrs, moveBasesOf,
+  importing, keptPatched, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
 from base import enqueueMoves, followMap, ignore, newSource, putMoveBases, refuseBelowKeep
 from files import refuseSurveyWork
@@ -411,16 +411,17 @@ func waitingForCrs*(state: AppState): seq[string] =
 
 proc chooseWaitingCrs*(state: var AppState; code: string) =
   ## Choose system...'s OK in the Files window: `code` is chosen for every file of
-  ## `waitingForCrs`, one system for all (D331); they load together once it is looked up.
+  ## `waitingForCrs`, one system for all (D331); they load together once it is looked up
+  ## and survey work is admitted (they keep waiting while other survey work runs).
   state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
 proc projectCrs*(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
   ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
   ## A project's system is not changed while the project has a survey (set or taken away
-  ## alike; the lock starts when the survey is in, so a system asked for before it is not
-  ## refused). Taking the system away makes a look-up still to be answered stale, whether or
-  ## not a system is set.
+  ## alike: the lock is checked when the system is asked for and again when its look-up
+  ## answers, so an answer that lands after the survey came in is refused). Taking the
+  ## system away makes a look-up still to be answered stale, whether or not a system is set.
   template p: untyped = state.project
   if state.refuseBelowKeep(cmd): discard
   else:

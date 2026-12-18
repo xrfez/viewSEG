@@ -355,7 +355,7 @@ import flows/files as flowFiles
 export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.surveyInEffect,
     flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
-# The station moves, by an alias apart from core/geometry's types. No name of it is passed on.
+# The station moves, units and systems, by an alias apart from core/geometry's types.
 import flows/geometry as flowGeometry
 export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitingForCrs,
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog
@@ -377,8 +377,6 @@ privateAccess(LiveKey)
 privateAccess(Remembered)
 privateAccess(Bound)
 privateAccess(RecWrite)
-privateAccess(AroundCache)
-privateAccess(BreakFilterFind)
 privateAccess(ShotLogWork)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
