@@ -52,7 +52,7 @@ const
   GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
     "when it is on the map" ## A receiver gather must wait for the survey to finish loading.
   GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
-    "receiver gather again when it is done" ## The survey is being imported into the project.
+    "receiver gather again when it is done"                       ## The survey is being imported into the project.
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from" ## The Files window lists no seismic file to gather from.
 
