@@ -162,7 +162,7 @@ const Reached = {
   "spectrum.live.phase": "spectrum display", "spectrum.live.scale": "spectrum display",
   "spectrum.live.logFrequency": "spectrum display", "spectrum.live.time": "spectrum display",
   "spectrum.live.raw": "spectrum display", "spectrum.live.processed": "spectrum display",
-  "referenceId": "select reference", "vibRoles": "plot display",
+  "referenceId": "", "vibRoles": "",
   # a signature file's force scale: set in the Vibrator window's Setup, no agent command
   "forceScale.datCountsPerLbf": "", "forceScale.vibAccMvPerCount": ""}.toTable
   # `plotOptions.<kind>.<field>`, each New plot kind's remembered options: all
@@ -543,7 +543,7 @@ proc main*() =
         st.firstTrace + 3]})
       st.agent(%*{"kind": "plot display", "plot": st.plots[^1].id,
         "plotParams": {"roles": {"mass": 3, "baseplate": 2}}})
-      doAssert st.plots[^1].params.roles.mass == 3 and st.settings.vibRoles.len == 1
+      doAssert st.plots[^1].params.roles.mass == 3
       for w in st.plots: st.agent(%*{"kind": "close plot", "plot": w.id})
       st.agent(%*{"kind": "open plot", "plotView": "spectrogram"})
       doAssert st.plots[0].params.windowMs == 64, "a new window opens with the agent's options"

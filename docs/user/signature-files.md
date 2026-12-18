@@ -369,7 +369,7 @@ share one value (same unit, same curve).
   take the ground force the other way round, choose **reversed** in the GF polarity (the one
   place to reverse a polarity; M's choice carries B with it): it affects the analysis only (the
   samples and the file stay as recorded), is remembered for
-  this file layout (in the project when one is open, else in your settings), and is said in the
+  this file layout in the project, and is said in the
   roles' notes ("GF reversed for the analysis: your choice") and in the polarity line. The
   folder QC judges every file of that layout the same way, and its row's polarity line says so
   too. **as recorded** takes it back. Automatic polarity is not offered for a signature file. For a `.dat`

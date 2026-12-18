@@ -1199,9 +1199,8 @@ right of that line's first row. A change works it out again.
     trace 2 — from the trace identification codes"; its tooltip has the codes' words),
     **Swap mass and baseplate** (beside B) puts them right in one click and **Roles from
     the codes** (beside Ref) goes back. A hand choice is remembered per **file layout**
-    (the record's trace count and its code sequence): in the project when one is open
-    (`vibRole` entries in `project.nif`), else in the user settings, and every later
-    file of that layout opens with it; another layout is not affected. Opened on the
+    (the record's trace count and its code sequence) in the project's `vibRole`
+    entries in `project.nif`. Every later file with that layout opens with your choice. Opened on the
     recorded reference of a record that has the vibrator codes, the window takes every trace of the
     record (16 at most), and each role's list shows "trace 7 · code 30 (not in the
     standard)", so any trace can be picked for any role (the codes outside the standard
@@ -1235,9 +1234,9 @@ right of that line's first row. A change works it out again.
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
     (the baseplate moves against the mass: one reversed alone would make their force a
     difference); automatic needs both and both masses. Ref is the phase origin.
-    A polarity chosen by hand is remembered with the roles for the file layout (in the
-    project when one is open, else in the user settings), so a later file of that layout
-    opens with it, also after a restart; a choice made by an agent is for the session only.
+    The project remembers your polarity choice with the roles for that file layout.
+    Later files of that layout open with it, even after a restart. An agent's choices
+    last until the level drops below change or the project closes.
     The other boxes (masses, harmonics, the six limits, the window, **100 % force =**, the
     target, **Details**) are plot options kept in the user
     settings; the top frequency is kept with its reference in the project as well, so it
@@ -1281,8 +1280,9 @@ right of that line's first row. A change works it out again.
     100 %"). The **Ground force** switch (**In the record**, or **Made from mass and
     baseplate**: the masses typed, the converter's weights, a `.dat`'s plain sum, a `.vib`'s
     header weights; docs/user/signature-files.md) is offered for every file with a ground
-    force, M and B, and says which the window uses (plots, verdict and table); it is named in the verdict line, remembered with the roles and the polarity for the file layout (project, else
-    settings; an agent's change is for the session) and in the agent state (`judged`,
+    force, M and B, and says which the window uses (plots, verdict and table); the verdict line names it.
+    The project remembers it with the roles and polarity for that layout. An agent's
+    change is temporary. The agent state reports it too (`judged`,
     `bothSignals`, `canMake`, `madeNote`, `judgeWarning`, `roles.judge`). The recorded GF is the weighted sum the
     recorder wrote with its own masses; the other is the same sum formed here. When the
     recorded one does not match (the level ratio between the two varies by more than 3 dB

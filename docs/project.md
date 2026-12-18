@@ -413,6 +413,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   log imported again takes it over its own columns. Absent is the default layout; a
   second `layout` is said and the first counts; a field inside it that this version does
   not know is kept and written back. A layout set by an agent below keep lasts the run.
+- **Use** in References saves your selection in the project. The project remembers
+  vibrator roles and polarity for each file layout. An agent's choices are temporary
+  and expire when the level drops below change or the project closes. A new project
+  starts with no reference selected and no saved roles. Folder QC uses the current
+  reference, falling back to the profile's reference when none is selected.
 - The project document also holds the job's vibrator QC profile (`vibProfile`), when one
   was taken from a Vibrator window: the six limits, the statistics window, the harmonics,
    the accelerometer set, the force scale, the project's one 100 % force
@@ -794,7 +799,7 @@ The Trace rules window lists the project's rules by receiver, component, edit an
 Click a column header to sort by it, or click it again to reverse the order.
 
 viewSEG keeps the last 32 undo steps in memory across trace rules, station moves and plot
-roles, including with no project open. A changed rule edit is one step, including an edit
+roles. A changed rule edit is one step, including an edit
 made through the agent's `trace rule` command. The Trace rules window command treats
 removing a selection or setting it on or off as one step. Each rule step keeps a short
 description of what changed and who did it. Group descriptions give the number of rules

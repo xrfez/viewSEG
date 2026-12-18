@@ -22,7 +22,7 @@ import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gathered
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
   messagefile, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
-  rulechanges, surveypreview, surveystate]
+  rulechanges, surveypreview, surveystate, vibchoices]
 
 type
   Notice* = object
@@ -126,6 +126,7 @@ type
     refusedRev: int               ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     choices: PlotChoices
+    vib: VibChoices
     by: CommandOrigin             ## who opened it
 
   Asked* = object

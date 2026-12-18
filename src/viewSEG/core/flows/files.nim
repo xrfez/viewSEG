@@ -20,9 +20,9 @@ import ../app/[crsstate, gathersources, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
 from ../settingsnif import MaxRecent
-from ../reads/files import canonical, editsAt, gatherOf, importRunning, keyOf, killedInTraces,
-  pilotOfRecord, recordsAccess, recordsOn, rememberedAt, reversedOwnOrRule, shownTraces, showsOpen,
-  storeFor, traceRules
+from ../reads/files import canonical, chosenReference, editsAt, gatherOf, importRunning, keyOf,
+  killedInTraces, pilotOfRecord, recordsAccess, recordsOn, rememberedAt, reversedOwnOrRule,
+  shownTraces, showsOpen, storeFor, traceRules
 from ../reads/helpers import plural
 from ../reads/panels import fileTrace, findSpectrum, joinedOf, surveyMatchable
 from ../reads/project import preparedCurrent
@@ -633,15 +633,15 @@ proc planReferenceOf*(state: AppState; i: int): RefPlan =
   result.marked = picked.marked
   result.notes = picked.notes
   result.load.pilotTrace = -1
-  if state.chosenRef.len == 0:
+  if state.chosenReference.len == 0:
     result.why = NoReferenceChosen
     return
   if not state.refsLoaded:
     result.why = "The reference archive has not been read"
     return
-  let e = state.refs.findId(state.chosenRef)
+  let e = state.refs.findId(state.chosenReference)
   if e < 0:
-    result.why = referenceGone(state.chosenRef)
+    result.why = referenceGone(state.chosenReference)
     return
   let entry = state.refs.entries[e]
   result.refId = entry.id

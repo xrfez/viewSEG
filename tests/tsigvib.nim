@@ -4,10 +4,10 @@
 ## - the ground force against the reference is reported in words ("opposite", mean phase near
 ##   180 degrees; "in phase"; "unclear" for a weak or absent drive) and the data is unchanged;
 ## - the explicit choice "Reverse the ground force for the analysis" is remembered for the file
-##   layout (in the project when one is open, else in the settings), is said in the roles line
+##   layout in the project, is said in the roles line
 ##   and the polarity line, and "As recorded" takes it back; Automatic is not honoured;
 ## - a `.vib` judged on set A takes traces 5 to 7 of its record, and the choice is the
-##   window's own: the next window, and the settings, do not hold it;
+##   window's own: the next window and the remembered roles do not hold it;
 ## - the user's force scale (a `.dat`: counts per lbf; a `.vib`: the accelerometer constant)
 ##   turns the ground force into newtons for the display and the verdict, as the library's
 ##   `scaleOf` gives it for a `.vib`; the 100 % force comes from the controller's target force
@@ -24,8 +24,7 @@
 ## changed); set A's traces not taken (`setA`); the force scale ignored (`scale`); the hold-down
 ## weight not used for 100 % (`hundred`); the controller's rows left out (`controller`); no weak
 ## limit on the phase consistency (`weak` found the noise sweep not unclear); the weights grouped
-## by file instead of by vibrator (`fleet`); the reversed choice not remembered (`reversedAsRecorded`
-## found no choice in the settings) and not read back for the next window (the same test).
+## by file instead of by vibrator (`fleet`).
 ## Also seen to fail: Reset options keeping the typed drive level and 100 % force
 ## (`resetKeepsNothing`); a signature window opening with the built-in 100 as if typed (`hundred`);
 ## its drive level remembered for the kind (`driveLevelNotTyped`); a window followed from a SEG-Y
@@ -222,8 +221,6 @@ proc main*() =
           "the analysis did not turn the ground force over"
         let roles = st.vibRolesLine(st.plots[w], long = true)
         doAssert "GF reversed for the analysis: your choice" in roles, roles
-        doAssert st.settings.vibRoles.len == 1 and st.settings.vibRoles[0].endsWith(" r.a"),
-          $st.settings.vibRoles
         # a later window of that layout opens with it
         let v = st.window(vibFile(fx.dir, "0008.VIB", sweepOf(-1, 0.3)))
         doAssert st.plots[v].params.roles.groundForcePolarity == poReversed
@@ -235,8 +232,6 @@ proc main*() =
         st.change(v, q)
         doAssert not st.plots[v].result.polarity.reversed
         doAssert "reversed" notin st.plots[v].result.polarity.line
-        doAssert st.settings.vibRoles.len == 1 and not st.settings.vibRoles[0].contains(" r"),
-          $st.settings.vibRoles
         doAssert "GF reversed" notin st.vibRolesLine(st.plots[v], long = true)
         discard st.shutdown()
         var back = started(dir)
@@ -245,7 +240,7 @@ proc main*() =
         discard back.shutdown()
 
   block remembered:
-    # in a project, and in the settings of a restart
+    # in the project after a restart
     block:
       withFixtures fx:
         let dir = fx.dir / "config-a"

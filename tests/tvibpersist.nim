@@ -1,9 +1,9 @@
-## What is set by hand in the Vibrator signature window survives a restart, with a project
-## open and with none (temporary config folders, never the real one), headless, on the
+## What is set by hand in the Vibrator signature window survives a restart, in a project
+## (temporary config folders, never the real one), headless, on the
 ## synthetic four-trace files of `utils/vibfiles` (codes 21, 19, 18, 20):
 ##
 ## - the polarity of GF and of M and B, chosen by hand, is remembered with the roles for the
-##   file layout: in the project when one is open, else in the settings; a later file of
+##   file layout: in the project. A later file of
 ##   that layout opens with it ("remembered for this file layout"), after a restart;
 ## - a choice kept before polarities were (no polarity in its text) loads as recorded;
 ## - a polarity set through the agent is for the session: nothing is saved (settings file
@@ -15,11 +15,11 @@
 ##   project: it is there).
 ##
 ## Seen to fail: with `rememberRoles` storing the places only (polarity dropped), "the polarity
-## did not come back" in both the project and the settings; with a polarity-only change not
+## did not come back" in the project; with a polarity-only change not
 ## remembered (the places unchanged), the same.
 ##
-## Which store holds what: the roles and polarity per layout `vibRole` (project) or
-## `vibRoles` (settings); the plot options `plotOptions.vibrator.*` (settings); the typed top
+## Which store holds what: the roles and polarity per layout `vibRole` (project),
+## the plot options `plotOptions.vibrator.*` (settings); the typed top
 ## frequency `plotOptions.vibrator.tops` (settings) and `vibTop` (project).
 
 import std/[math, os, strutils]
@@ -77,24 +77,6 @@ proc main*() =
         r.judge == joWeighted and r.source == rsRemembered,
         "the polarity and the judged signal did not come back: " & $r
       back.apply Command(kind: ckCloseProject)
-      discard back.shutdown()
-
-    block with_no_project:
-      let dir = fx.dir / "config-b"
-      createDir(dir)
-      var st = started(dir)
-      let w = st.open(fx.vibFourSegy())
-      st.reverse(w)
-      doAssert st.settings.vibRoles.len == 1, $st.settings.vibRoles
-      discard st.shutdown()
-      var back = started(dir)
-      let v = back.open(fx.vibFourAgainSegy())
-      let r = back.plots[v].params.roles
-      doAssert r.groundForcePolarity == poReversed and r.massPolarity == poReversed and
-        r.source == rsRemembered, "the polarity did not come back: " & $r
-      # (another layout is not affected)
-      let o = back.open(fx.vibOtherFourSegy())
-      doAssert back.plots[o].params.roles.groundForcePolarity == poAsRecorded
       discard back.shutdown()
 
     block an_agents_polarity_is_for_the_session:

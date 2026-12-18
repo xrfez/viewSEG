@@ -32,14 +32,14 @@
 ## Trace identification codes and sample intervals come from the index's cached
 ## keys. Only the spectrum, analysis and panel readers read the file, on their threads.
 
-import std/[algorithm, hashes, importutils, math, monotimes, os, sequtils, sets, strutils, tables,
-  times]
+import std/[algorithm, hashes, importutils, math, monotimes, options, os, sequtils, sets, strutils,
+  tables, times]
 import parseSEG
 import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, coordreport,
   correlateread, edits, filelist, filesystem, firstbreaks, inbox, jobs, join, log, mapstate, panels,
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
-import ../app/[messagefile, surveystate]
+import ../app/[messagefile, surveystate, vibchoices]
 from ../reads/files import chosenReference, editsAt, effectiveKey, gatherOf, keyOf, pilotOfRecord,
   recordText, reversedOwnOrRule, shownTraces, traceKilled, traceRules
 from ../reads/panels import findSpectrum, gatherKind, joinedOf, shownBreaks, slowDrive, viewOfPanel
@@ -50,6 +50,7 @@ import base
 from survey as flowSurvey import projectChanged
 
 privateAccess(AppState)
+privateAccess(ProjectState)
 privateAccess(LiveKey)
 privateAccess(BreakView)
 privateAccess(AroundCache)
@@ -858,8 +859,8 @@ proc pilotFollowKey(state: AppState; w: int): string =
   var rule = PilotRule()
   if pw.params.fileReference: rule.trace = -1 # the record's own
   else:
-    if state.chosenRef.len == 0 or not state.refsLoaded: return ""
-    let at = state.refs.findId(state.chosenRef)
+    if state.chosenReference.len == 0 or not state.refsLoaded: return ""
+    let at = state.refs.findId(state.chosenReference)
     if at < 0 or not state.refs.entries[at].isPilot: return ""
     rule = pilotRuleOf(state.refs.entries[at])
   let i = state.findTrace(pw.traces[0])
@@ -884,7 +885,7 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
   pw.result = AnalysisResult(view: avCorrelation, gen: state.plotGen, id: pw.id,
     problem: problem)
   pw.reference = name
-  pw.archiveSeen = state.chosenRef
+  pw.archiveSeen = state.chosenReference
   pw.archiveRev = state.refsRev
   pw.pilotKey = state.pilotFollowKey(w)
   pw.since = state.plotGen
@@ -895,13 +896,13 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
 proc correlationBlock(state: AppState; dtMs: float64): tuple[problem, name: string] =
   ## Why a correlation cannot use the chosen reference, and that reference's
   ## name when it has one. `problem` "" : it can, and `name` is it.
-  if state.chosenRef.len == 0:
+  if state.chosenReference.len == 0:
     return (NoReferenceChosen, "")
   if not state.refsLoaded:
-    return ("the reference archive is still being read", state.chosenRef)
-  let at = state.refs.findId(state.chosenRef)
+    return ("the reference archive is still being read", state.chosenReference)
+  let at = state.refs.findId(state.chosenReference)
   if at < 0:
-    return (referenceGone(state.chosenRef), state.chosenRef)
+    return (referenceGone(state.chosenReference), state.chosenReference)
   let e = state.refs.entries[at]
   if e.missing or e.blocked:
     return (referenceGone(e.name), e.name)
@@ -946,7 +947,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     return ("", fileName)
   let blocked = state.correlationBlock(dtMs)
   if blocked.problem.len > 0: return blocked
-  let e = state.refs.entries[state.refs.findId(state.chosenRef)]
+  let e = state.refs.entries[state.refs.findId(state.chosenReference)]
   if e.isPilot:
     # a trace of the record this window is of, by the rule: each record has
     # its own pilot, found from the keys already held
@@ -998,10 +999,10 @@ func vibTopKey*(state: AppState; pw: AnalysisWindow): string =
       let g = s.gatherOf(pw.traces[0] - s.base)
       if g in 0 ..< s.gathers.len:
         result = recordedTopKey(s.recordCodes(g), s.gathers[g].traces.len)
-  if pw.params.projectReference and state.chosenRef.len > 0 and
+  if pw.params.projectReference and state.chosenReference.len > 0 and
       state.refsLoaded:
-    let at = state.refs.findId(state.chosenRef)
-    if at >= 0 and not state.refs.entries[at].isPilot: result = state.chosenRef
+    let at = state.refs.findId(state.chosenReference)
+    if at >= 0 and not state.refs.entries[at].isPilot: result = state.chosenReference
 
 func vibTyped*(state: AppState; pw: AnalysisWindow): float64 =
   ## The top frequency typed for window `pw`'s reference: the window's own, else the one
@@ -1162,7 +1163,7 @@ proc askPlot*(state: var AppState; w: int): bool =
     # the reader would keep, not a killed or dead traces[0].
     let dtMs = keptIntervalMs(s, traces, killed)
     var blocked: tuple[problem, name: string] = ("", "")
-    if pw.view == avCorrelation or state.chosenRef.len > 0 or pw.params.fileReference:
+    if pw.view == avCorrelation or state.chosenReference.len > 0 or pw.params.fileReference:
       blocked = state.chosenReferenceFor(w, s, dtMs, edits, a)
     if pw.view == avCorrelation and blocked.problem.len > 0:
       state.showCorrelationProblem(w, blocked.problem, blocked.name)
@@ -1170,27 +1171,27 @@ proc askPlot*(state: var AppState; w: int): bool =
     if pw.view == avEnvelope:
       a.notUsed = blocked.problem
       pw.reference = if blocked.problem.len > 0: "" else: blocked.name
-  elif pw.view == avVibrator and not (pw.params.projectReference and state.chosenRef.len > 0):
+  elif pw.view == avVibrator and not (pw.params.projectReference and state.chosenReference.len > 0):
     # the Ref role's recorded trace is the reference, and the window says why
-    a.vibWhy = if state.chosenRef.len == 0: "no project's reference is chosen"
+    a.vibWhy = if state.chosenReference.len == 0: "no project's reference is chosen"
                else: "the project's reference is not used"
-  elif pw.view == avVibrator and state.chosenRef.len > 0 and
-      state.refsLoaded and state.refs.findId(state.chosenRef) >= 0 and
-      state.refs.entries[state.refs.findId(state.chosenRef)].isPilot:
+  elif pw.view == avVibrator and state.chosenReference.len > 0 and
+      state.refsLoaded and state.refs.findId(state.chosenReference) >= 0 and
+      state.refs.entries[state.refs.findId(state.chosenReference)].isPilot:
     a.extraNote = ProjectReferencePrefix &
-      state.refs.entries[state.refs.findId(state.chosenRef)].name &
+      state.refs.entries[state.refs.findId(state.chosenReference)].name &
       " is a trace of each record, so " & refWords(a.aux) & " is used."
-  elif pw.view == avVibrator and state.chosenRef.len > 0:
+  elif pw.view == avVibrator and state.chosenReference.len > 0:
     # an archive reference stands in for the reference the record holds
     if not state.refsLoaded:
       a.archiveGone = "the reference archive is still being read"
-      a.archiveName = state.chosenRef
+      a.archiveName = state.chosenReference
     else:
-      let at = state.refs.findId(state.chosenRef)
+      let at = state.refs.findId(state.chosenReference)
       if at < 0:
-        a.archiveGone = "the reference \"" & state.chosenRef &
+        a.archiveGone = "the reference \"" & state.chosenReference &
           "\" is no longer in the archive"
-        a.archiveName = state.chosenRef
+        a.archiveName = state.chosenReference
       elif state.refs.entries[at].missing:
         a.archiveGone = "the reference \"" & state.refs.entries[at].name &
           "\" is no longer in the archive (its file is missing)"
@@ -1237,7 +1238,7 @@ proc askPlot*(state: var AppState; w: int): bool =
   inc pw.revision
   state.analysisReaderFor(s.path).ask a
   if pw.view in {avCorrelation, avEnvelope, avVibrator}:
-    pw.archiveSeen = state.chosenRef
+    pw.archiveSeen = state.chosenReference
     pw.archiveRev = state.refsRev
   pw.pilotKey = state.pilotFollowKey(w)
   true
@@ -1370,6 +1371,13 @@ proc accelSetTraces(s: Session; traces: seq[int]; accelSet: AccelSet): seq[int] 
         VibSetABaseplateCode, VibSetAGroundForceCode]: found.add t
   if found.len == 4: result = found
 
+func vibRoleChoices*(state: AppState): lent seq[string] {.inline.} =
+  ## Borrows the temporary vibrator roles or the project's choices per file layout.
+  if state.project.vib.roleOverride.isSome:
+    result = state.project.vib.roleOverride.get
+  else:
+    result = state.project.doc.vibRoles
+
 proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: VibRoles;
     file: string; accelSet = asB): VibRoles =
   ## `roles` of a vibrator signature on `fileTraces` (indices in `s`'s file, the
@@ -1391,7 +1399,7 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
       let g = s.gatherOf(fileTraces[0])
       var places: array[4, int]
       var polarity = Recorded
-      if g in 0 ..< s.gathers.len and state.vibLayouts.choiceFor(
+      if g in 0 ..< s.gathers.len and state.vibRoleChoices.choiceFor(
           layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places, polarity):
         result.groundForcePolarity = polarity.gf
         result.judge = polarity.judge
@@ -1403,7 +1411,7 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
   let key = layoutKey(s.recordCodes(g), s.gathers[g].traces.len)
   var places: array[4, int]
   var polarity = Recorded
-  if state.vibLayouts.choiceFor(key, places, polarity):
+  if state.vibRoleChoices.choiceFor(key, places, polarity):
     let first = s.gathers[g].traces.a
     var mapped: array[4, int]
     var reachable = true
@@ -1425,10 +1433,6 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
     # what another file's codes or another layout's choice gave does not carry over
     (result.reference, result.groundForce, result.mass, result.baseplate) = (0, 1, 2, 3)
     result.source = rsPosition
-
-func vibRoleChoices*(state: AppState): seq[string] =
-  ## The vibrator signature's roles chosen by hand per file layout, in force (`choiceText`).
-  state.vibLayouts
 
 proc vibWindowFile(state: AppState; w: int): int =
   ## The index of the open file window `plots[w]` is of; -1 when none.
@@ -1454,33 +1458,24 @@ proc editRoleLists(state: var AppState; origin: CommandOrigin;
     edit: proc(value: var seq[string]): KeptFit): EditKept =
   ## Applies `edit` to the roles in effect, and again to what a save writes
   ## when `stores`. The saved list is never a copy of the one in effect.
-  let live0 = state.vibLayouts
-  let inProject = state.inProject
-  let kept0 = if inProject: state.project.doc.vibRoles else: state.kept.vibRoles
-  if inProject:
-    result = state.applyEdit(origin, knChange, state.vibLayouts, state.project.doc.vibRoles,
-      true, edit)
-    if result.stored: state.projectChanged()
-  else:
-    var live = state.settings
-    var saved = state.kept
-    result = state.applyEdit(origin, knChange, live.vibRoles, saved.vibRoles, true, edit)
-    state.vibLayouts = live.vibRoles
-    state.takeSettings(live)
-    if result.stored: state.keepSettings(saved)
+  let live0 = state.vibRoleChoices
+  let kept0 = state.project.doc.vibRoles
+  var live = live0
+  result = state.applyEdit(origin, knChange, live, state.project.doc.vibRoles, true, edit)
+  state.project.vib.setRoles(state.project.doc.vibRoles, live)
+  if result.stored: state.projectChanged()
   if result.agentEntry:
     state.log.add(sevInfo, "vibrator signature", AgentEntryWords & ".")
   if origin == coWindow and result.fit != kfSame:
-    let kept1 = if inProject: state.project.doc.vibRoles else: state.kept.vibRoles
     state.pushKept(KeptStep(kind: kuRoles, agentEntry: result.agentEntry,
-      touchedKept: result.stored, roleLive0: live0, roleLive1: state.vibLayouts,
-      roleKept0: kept0, roleKept1: kept1, roleInProject: inProject))
+      touchedKept: result.stored, roleLive0: live0, roleLive1: live,
+      roleKept0: kept0, roleKept1: state.project.doc.vibRoles))
 
 proc chooseLayout(state: var AppState; origin: CommandOrigin; key: string;
     places: array[4, int]; polarity: ChosenPolarity) =
   ## Remembers the choice for `key`. An edit of a choice that is only in effect
   ## is not written.
-  let inLive = holdsChoice(state.vibLayouts, key)
+  let inLive = holdsChoice(state.vibRoleChoices, key)
   discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
     if inLive and not holdsChoice(value, key): return kfAbsent
     let next = value.withChoice(key, places, polarity)
@@ -1490,7 +1485,7 @@ proc chooseLayout(state: var AppState; origin: CommandOrigin; key: string;
 
 proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: CommandOrigin) =
   ## The roles of window `plots[w]`, chosen by hand, are remembered for the layout of its
-  ## record: in the project, else the settings, for every later file of that layout.
+  ## record in the project, for every later file of that layout.
   let i = state.vibWindowFile(w)
   if i < 0: return
   let s = state.sessions[i]
@@ -1508,7 +1503,7 @@ proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: Command
 proc rememberSigPolarity(state: var AppState; w: int; polarity: Polarity; judge: JudgeOn;
     origin: CommandOrigin) =
   ## The ground force's polarity and the ground force switch chosen on a signature file's
-  ## window are remembered for its layout (in the project, else the settings): the places are the codes' own, so the
+  ## window are remembered in the project for its layout. The places follow the codes, so the
   ## record's trace of Ref, GF, M and B is the one with code 21, 20, 18 and 19.
   let i = state.vibWindowFile(w)
   if i < 0: return
@@ -1535,7 +1530,7 @@ proc forgetRoles(state: var AppState; w: int; origin: CommandOrigin) =
   let g = s.gatherOf(state.plots[w].traces[0] - s.base)
   if g notin 0 ..< s.gathers.len: return
   let key = layoutKey(s.recordCodes(g), s.gathers[g].traces.len)
-  if not holdsChoice(state.vibLayouts, key): return
+  if not holdsChoice(state.vibRoleChoices, key): return
   discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
     if not holdsChoice(value, key): return kfAbsent
     let next = value.withoutChoice(key)
@@ -1571,7 +1566,7 @@ proc rememberedNotUsed(state: AppState; w: AnalysisWindow): bool =
   let g = s.gatherOf(w.traces[0] - s.base)
   if g notin 0 ..< s.gathers.len: return false
   var places: array[4, int]
-  state.vibLayouts.choiceFor(layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places)
+  state.vibRoleChoices.choiceFor(layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places)
 
 proc vibForceNote*(state: AppState; w: int): string =
   ## For a vibrator window of a signature file (plot `w`): what its ground force and masses
@@ -2492,7 +2487,7 @@ proc followPlots*(state: var AppState) =
     template pw: untyped = state.plots[w]
     if not pw.frozen:
       if pw.view in {avCorrelation, avEnvelope, avVibrator} and
-          (pw.archiveSeen != state.chosenRef or pw.archiveRev != state.refsRev):
+          (pw.archiveSeen != state.chosenReference or pw.archiveRev != state.refsRev):
         # The file may already be closed: `askPlot` then cannot replace the
         # picture, and the old curves must not remain.
         if not state.askPlot(w) and pw.view == avCorrelation and not pw.result.awaiting and

@@ -1,6 +1,6 @@
 ## A vibrator signature's roles chosen by hand (the swap of mass and baseplate, say)
 ## are remembered per file layout (the record's trace count and its code sequence): in
-## the project when one is open, else in the user's settings, and applied to every later
+## the project, and applied to every later
 ## file of that layout without touching the window again; a different layout is not
 ## affected. "Roles from the codes" puts the codes' roles back and forgets the choice.
 ##
@@ -12,7 +12,6 @@
 ## - in a project: swap, close the project, a new app state reopens it, another file of
 ##   the layout opens with the swapped roles ("remembered for this file layout"); the
 ##   other layouts keep the codes' roles;
-## - with no project: the same through the settings file;
 ## - "Roles from the codes" forgets it: a later file of the layout has the codes' roles;
 ## - a command from an agent is not kept (`keeps`).
 ##
@@ -125,22 +124,6 @@ proc main*() =
       doAssert st.plots[w].params.roles.source == rsCodes, "the choice was not forgotten"
       st.apply Command(kind: ckCloseProject)
       discard st.shutdown()
-
-    block inTheSettings:
-      let dir2 = fx.dir / "config2"
-      createDir(dir2)
-      var st = initAppState()
-      st.keepSettingsIn(dir2, loadSettings(dir2 / "settings.nif"))
-      let w = st.open(fx.vibFourSegy())
-      st.swap(w)
-      doAssert st.settings.vibRoles.len == 1, $st.settings.vibRoles
-      discard st.shutdown()
-      var back = initAppState()
-      back.keepSettingsIn(dir2, loadSettings(dir2 / "settings.nif"))
-      let v = back.open(fx.vibFourAgainSegy())
-      doAssert back.plots[v].params.roles.places == (0, 3, 2, 1) and
-        back.plots[v].params.roles.source == rsRemembered, $back.plots[v].params.roles
-      discard back.shutdown()
 
     block anAgentsChoiceIsNotKept:
       let dir3 = fx.dir / "config3"

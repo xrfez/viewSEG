@@ -2525,8 +2525,7 @@ The codes are not always right (two converters put the mass and the baseplate th
 way round): a line above the roles table says who is who, **Swap mass and baseplate** fixes it
 in one click, and **Roles from the codes** goes back. Your choice is remembered for files of
 the same layout (the same trace count and code sequence), and changing one layout does not
-replace the others a save writes, in the project when one is open,
-else in your settings, so the next file of that kind needs no click. Every trace of such a
+replace the others saved in the project. The next file of that kind needs no click. Every trace of such a
 record can be picked for a role; a code outside the standard is shown as "code 30 (not in the
 standard)", nothing more.
 Two curves: **raw**, the trace with its own filter (without the strip's filters), and

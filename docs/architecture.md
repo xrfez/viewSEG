@@ -1754,9 +1754,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   read) and those kept (`keptSettings`, what is saved and exported). A command's edit of
   the settings goes through `change`, which makes it on those in effect, and on those kept
   when `keeps` says so; it is written as what changes (a file put first among the recent
-  ones), so it can be made on each. Opening or leaving a project, a role list outside a
-  project, an undone or redone role list and a reference chosen with no project install a whole
-  value through `takeSettings` instead. A window's `ckSettings` and `ckDisplay` send whole
+  ones), so it can be made on each. Opening or leaving a project can install
+  a whole value through `takeSettings`. A window's `ckSettings` and `ckDisplay` send whole
   values built on what is in effect, which holds what an agent changed: only what the
   command changed is
   kept (`settings.carried`: a new plot's display field by field, every other setting
@@ -2016,6 +2015,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   groups. A fresh Seismic layer takes `core/reads/project.liveBreakModel`, the temporary
   model in `PlotChoices` or the model in the document. A window's `ckDisplay` saves a
   changed model only for Seismic. Replacing the project clears the temporary choices.
+  The project document holds the selected reference and vibrator roles per layout.
+  `core/app/vibchoices` holds only temporary differences. `chosenReference` and
+  `vibRoleChoices` read the choices in effect, including an empty selection or list.
+  A window selection replaces the saved reference. Each window role edit is replayed
+  on the document for that layout. Undo and redo restore both lists. Dropping below
+  change discards both temporary choices.
   `saveArrangement` writes the arrangement and the windows' job settings to the
   project's `layout.nif`. An in-process close (`leaveProject`) keeps the arrangement and resets both
   the live and saved window books to their defaults. In the program a project change, with a

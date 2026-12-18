@@ -4,11 +4,8 @@
 ## a station move and a trace rule are in effect and the document stays clean: the
 ## log says "for this run only". At keep, the same move given through the door is
 ## in the document and the project needs a save.
-## Subfolders at change are listed and not written. An agent's deletion of the chosen
-## reference, with no project open, is refused at the door (it is a write), so the
-## kept choice stays; a window's delete clears it. With a project open a delete is
-## keep (tagentdoor). Closing the project, or
-## dropping below change, drops what was in effect only.
+## Subfolders at change are listed and not written. Deleting a reference requires keep.
+## Closing the project or dropping below change drops the temporary choices.
 ##
 ## A name pattern, a text or binary header, a project's auxiliary mark and a
 ## sensor follow that: at change the door refuses them, and applied as an agent
@@ -21,8 +18,7 @@
 ## and an overlay would disagree with files then read from disk. A vibrator QC
 ## profile or its weights at change are in effect and not stored; at keep they
 ## are stored in the project document, as a window's are. Dropping below change
-## puts plot roles back and drops these overlays. An agent's deletion of a
-## reference, with no project open, is refused at the door, so the kept choice stays.
+## restores the project's reference and plot roles and drops these overlays.
 ##
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep
@@ -42,11 +38,18 @@
 ## instead of held, `hasVibProfileInEffect` (the profile was not in effect). With
 ## `applyEdit` not marking an edit that is absent from what a save writes, "a save
 ## of an overlay-only pattern at keep was not marked".
+##
+## Keeping equal choices failed "redundant override". Ignoring temporary roles failed
+## "temporary roles missing". Leaving the reference in place below change failed
+## "look kept the override".
+## Treating a role edit as a keep failed "temporary roles saved". Skipping the override
+## update for a window selection failed "window left an override".
 
-import std/[json, os, sequtils, strutils]
+import std/[assertions, json, options, os, sequtils, strutils]
 import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
   persist, project, references, shotlayout, state, stationmoves, tracerules,
-  vibprofile]
+  vibfolderconf, vibprofile]
+import viewSEG/core/app/vibchoices
 import viewSEG/core/records/liststore
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, vibfiles, waiting]
@@ -174,6 +177,14 @@ func fileHasLayout(text, key: string): bool =
   for line in text.splitLines:
     if "vibRole" in line and (key & " ") in line: return true
 
+proc generate(st: var AppState; name: string): string =
+  let made = GeneratedReference(name: name, law: rlLinear, f1Hz: 8, f2Hz: 40,
+    durationMs: 200, dtMs: 2, amplitude: 1)
+  st.apply Command(kind: ckGenerateReference, refGenerate: made)
+  doAssert st.settle(st.references.entries.anyIt(it.name == name)), st.log[st.log.len - 1].text
+  for entry in st.references.entries:
+    if entry.name == name: return entry.id
+
 proc main*() =
   withFixtures fx:
     let fe = Frontend()
@@ -257,40 +268,80 @@ proc main*() =
       doAssert readListsAt(db).moves.len == 0,
         "dropping below change left a move in the records database"
 
-    block agentDeleteLeavesTheKeptChoice:
+    block matchingChoices:
+      var choices = VibChoices()
+      choices.choose("first", "first")
+      choices.setRoles(@["layout"], @["layout"])
+      doAssert choices.effectiveReference("second") == "second" and
+        choices.roleOverride.isNone, "redundant override"
+
+    block temporaryChoices:
+      let job = fx.dir / "choices"
+      let dir = cfg / "choices"
+      var st = appIn(dir)
+      st.openJob(job)
+      doAssert st.settle(st.referencesLoaded)
+      let first = st.generate("first")
+      let second = st.generate("second")
+      st.apply Command(kind: ckSelectReference, refId: first)
+      st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(referenceId: first))
+      let w = st.openVib(fx.vibFourSegy())
+      for level in [alChange, alKeep, alWrite]:
+        st.useLiveAgentLevel(level)
+        discard st.agent(fe, %*{"kind": "select reference", "refId": second})
+        st.swapRoles(w, coAgent)
+        doAssert st.chosenReference == second, "temporary reference missing"
+        doAssert st.project.doc.referenceId == first, "temporary reference saved"
+        doAssert st.vibRoleChoices.len == 1, "temporary roles missing"
+        doAssert st.project.doc.vibRoles.len == 0, "temporary roles saved"
+        let folder = st.vibQcConfig
+        doAssert folder.ask.referenceId == second and folder.ask.layouts == st.vibRoleChoices
+        if level == alChange:
+          st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+        else:
+          st.useLiveAgentLevel(alLook)
+        doAssert st.chosenReference == first, "look kept the override"
+        doAssert st.vibRoleChoices.len == 0, "look kept the roles"
+      st.useLiveAgentLevel(alKeep)
+      st.swapRoles(w, coAgent)
+      discard st.agent(fe, %*{"kind": "select reference", "refId": ""})
+      doAssert st.chosenReference.len == 0 and st.project.doc.referenceId == first
+      doAssert st.vibQcConfig.profile.referenceId == first
+      st.apply Command(kind: ckSelectReference, refId: second)
+      doAssert st.chosenReference == second, "window left an override"
+      doAssert st.vibRoleChoices.len == 1, "reference choice reset the roles"
+      st.shutdown()
+      var back = appIn(dir)
+      back.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert back.settle(back.inProject)
+      doAssert back.chosenReference == second, "window choice lost on restart"
+      doAssert back.vibRoleChoices.len == 0, "temporary roles survived restart"
+      let v = back.openVib(fx.vibFourSegy())
+      back.swapRoles(v)
+      back.useLiveAgentLevel(alWrite)
+      back.rolesFromCodes(v, coAgent)
+      doAssert back.vibRoleChoices.len == 0 and back.project.doc.vibRoles.len == 1
+      back.useLiveAgentLevel(alLook)
+      doAssert back.vibRoleChoices.len == 1
+      let fresh = fx.dir / "fresh"
+      back.apply Command(kind: ckNewProject, projectPath: fresh)
+      doAssert back.settle(back.project.dir == fresh)
+      doAssert back.chosenReference.len == 0 and back.vibRoleChoices.len == 0
+      back.shutdown()
+
+    block refusedDeleteLeavesTheKeptChoice:
       var st = appIn(cfg / "refs")
-      doAssert st.settle(st.referencesLoaded), "the archive was not read"
-      var made = GeneratedReference(name: "agent", law: rlLinear, f1Hz: 8, f2Hz: 40,
-        durationMs: 200, dtMs: 2, amplitude: 1)
-      st.apply Command(kind: ckGenerateReference, refGenerate: made)
-      doAssert st.settle(st.references.entries.len >= 1), st.log[st.log.len - 1].text
-      var id = ""
-      for e in st.references.entries:
-        if e.name == "agent": id = e.id
-      doAssert id.len > 0
+      st.openJob(fx.dir / "refs")
+      doAssert st.settle(st.referencesLoaded)
+      let id = st.generate("chosen")
       st.apply Command(kind: ckSelectReference, refId: id)
-      doAssert st.keptSettings.referenceId == id, "the window's choice was not kept"
       st.agentLevel = alChange
-      var applied = false
-      let raw = st.runCommand(fe, $ %*{"kind": "delete reference", "refId": id}, applied)
-      doAssert not applied, raw
-      doAssert "needs write" in raw and "asking step" notin raw, raw
+      st.doorRefusesKeep(fe, %*{"kind": "delete reference", "refId": id})
       doAssert st.chosenReference == id, "a refused delete cleared the live choice"
-      doAssert st.keptSettings.referenceId == id, "a refused delete cleared the kept choice"
-      made.name = "window"
-      st.apply Command(kind: ckGenerateReference, refGenerate: made)
-      doAssert st.settle(st.references.entries.anyIt(it.name == "window")),
-        st.log[st.log.len - 1].text
-      var other = ""
-      for e in st.references.entries:
-        if e.name == "window": other = e.id
-      doAssert other.len > 0
-      st.apply Command(kind: ckSelectReference, refId: other)
-      doAssert st.keptSettings.referenceId == other
-      st.apply Command(kind: ckDeleteReference, refId: other)
+      doAssert st.project.doc.referenceId == id, "a refused delete cleared the kept choice"
+      st.apply Command(kind: ckDeleteReference, refId: id)
       doAssert st.settle(st.chosenReference.len == 0)
-      doAssert st.keptSettings.referenceId.len == 0,
-        "a window's delete did not clear the kept choice"
+      doAssert st.project.doc.referenceId.len == 0, "a window's delete left the kept choice"
       st.shutdown()
 
     block windowAddDoesNotSaveTheAgentsMove:

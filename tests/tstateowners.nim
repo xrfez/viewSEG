@@ -192,7 +192,7 @@ const
     ("shutdown", 101),
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
-    ("takeOpened", 151),
+    ("takeOpened", 149),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),

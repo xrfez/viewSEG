@@ -149,7 +149,7 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[gathersources, gatheredits, layoutreads, plotchoices]
+import app/[gathersources, gatheredits, layoutreads, plotchoices, vibchoices]
 import app/[dbfind, joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
   surveypreview, surveyrequest, surveywork]
 import app/refindexask
@@ -536,7 +536,6 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.jobs.setItemThreads(state.settings.itemThreads)
   state.kept = state.settings
   state.agentLevel = state.settings.agent.level
-  if state.project.dir.len == 0: state.vibLayouts = state.settings.vibRoles
   state.defaults = cleaned(loaded.defaults)[0]
   state.configDir = dir
   state.keepsSettings = loaded.saveable
@@ -546,18 +545,10 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.changedAt = getMonoTime()
   discard state.diskIo
 
-proc dropHeld(state: var AppState; follow = true; roles = false) =
-  ## Drops every session overlay. With `follow`, open files take the document
-  ## again. A quit passes false: it must not start a job. With `roles`, plot
-  ## roles in effect go back to what a save writes: the document's while a
-  ## project is open, the settings' otherwise. A level drop asks for that.
-  ## Closing a project does not: a choice remembered for the session stays.
-  ## That restore is not itself a settings write.
-  if roles:
-    if state.project.dir.len > 0: state.vibLayouts = state.project.doc.vibRoles
-    else:
-      state.vibLayouts = state.kept.vibRoles
-      state.settings.vibRoles = state.kept.vibRoles
+proc dropHeld(state: var AppState; follow = true) =
+  # Restore the document's reference and roles along with the other overlays.
+  # A quit passes false to avoid starting jobs for open files.
+  state.project.vib.dropOverrides()
   state.shotTable.dropRunLayout()
   let moves = state.moveOverlay.on
   let rules = state.ruleOverlay.on
@@ -582,9 +573,10 @@ proc dropHeld(state: var AppState; follow = true; roles = false) =
 
 proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
   ## The level for this run, from the command line. What a save writes is
-  ## left as it is. Below change, a session overlay is dropped.
+  ## left as it is. Below change, the project's reference and
+  ## vibrator roles take effect again along with the other saved values.
   assertUiThread()
-  if level < alChange: state.dropHeld(roles = true)
+  if level < alChange: state.dropHeld()
   state.agentLevel = level
 
 proc saveNamed(state: var AppState; name, imgui: string) =
@@ -799,8 +791,6 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
   state.mainRefsHome = referencesFolder(dir)
   if state.project.dir.len == 0:
     state.refsHome = state.mainRefsHome
-    state.chosenRef = state.settings.referenceId
-    state.vibLayouts = state.settings.vibRoles
     state.loadReferences(state.mainRefsHome, main = true)
 
 proc setCorrelateLimit*(state: var AppState; bytes: int64) =
@@ -4255,8 +4245,6 @@ proc leaveProject(state: var AppState; switchRecords = true) =
   state.refsHome = state.mainRefsHome
   state.refs = state.mainRefs
   state.refsLoaded = state.mainRefsLoaded
-  state.chosenRef = state.settings.referenceId
-  state.vibLayouts = state.settings.vibRoles
   inc state.refsRev
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()
@@ -4463,8 +4451,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.refsHome = referencesFolder(dir)
   state.refs = ReferenceIndex()
   state.refsLoaded = false
-  state.chosenRef = p.doc.referenceId
-  state.vibLayouts = p.doc.vibRoles
   inc state.refsRev
   state.loadReferences(state.refsHome, main = false)
   if not isDefault: # what is opened when nothing else is remembered
@@ -6278,21 +6264,10 @@ proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
   of kuRoles:
     let live = if back: step.roleLive0 else: step.roleLive1
     let kept = if back: step.roleKept0 else: step.roleKept1
-    state.vibLayouts = live
-    if step.roleInProject:
-      if step.touchedKept:
-        let was = state.project.doc.vibRoles
-        state.project.doc.vibRoles = kept
-        if was != kept and state.project.dir.len > 0:
-          state.projectChanged()
-    else:
-      var shown = state.settings
-      shown.vibRoles = live
-      state.takeSettings(shown)
-      if step.touchedKept:
-        var saved = state.kept
-        saved.vibRoles = kept
-        state.keepSettings(saved)
+    if step.touchedKept:
+      state.project.doc.vibRoles = kept
+      state.projectChanged()
+    state.project.vib.setRoles(state.project.doc.vibRoles, live)
 
 proc undoKeptEdit*(state: var AppState): bool {.inline.} =
   ## Restores the previous live and kept copies of the last move, rule or plot-role edit
@@ -6635,24 +6610,13 @@ proc loadReferences(state: var AppState; folder: string; main: bool) =
     listWork(folder, main, state.inbox.poster))
 
 proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
-  ## The plots use reference `id` ("" : none). What a save writes changes
-  ## only when `stores`: a change, so only a window's choice is kept. With no
-  ## project, the settings in effect still change.
+  # Only a window selection changes the saved id.
   state.commitKept(origin, knChange):
-    state.chosenRef = id
     inc state.refsRev
-    if not state.inProject:
-      var live = state.settings
-      live.referenceId = id
-      state.takeSettings(live)
   do:
-    if state.inProject:
-      state.project.doc.referenceId = id
-      state.projectChanged()
-    else:
-      var saved = state.kept
-      saved.referenceId = id
-      state.keepSettings(saved)
+    state.project.doc.referenceId = id
+    state.projectChanged()
+  state.project.vib.choose(state.project.doc.referenceId, id)
 
 proc storeReference(state: var AppState; cmd: Command) =
   let why = state.refsWritable
@@ -6954,7 +6918,7 @@ proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
   ## is not frozen says the name and draws nothing. The log says to choose one
   ## in References: a correlation does not use the file's pilot. A vibrator
   ## signature does, and its note says so.
-  if state.chosenRef.len == 0: return
+  if state.chosenReference.len == 0: return
   let sentence = referenceGone(name)
   state.keepChoice(by, "")
   state.log.add(sevInfo, "references", sentence & " " & NoReferenceChosen)
@@ -7034,7 +6998,7 @@ proc takeReferences(state: var AppState; m: sink Msg) =
         w.note = "The reference \"" & n.name & "\" was deleted."
     let by = state.deleteBy.getOrDefault(n.id, coWindow)
     state.deleteBy.del(n.id)
-    if state.chosenRef == n.id:
+    if state.chosenReference == n.id:
       state.clearGoneChoice(n.name, by)
       clearedChoice = true
   if n.act == raFailed or (n.act == raListed and n.failure.len > 0):
@@ -8344,7 +8308,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
     else:
-      if cmd.agentLevel < alChange: state.dropHeld(roles = true)
+      if cmd.agentLevel < alChange: state.dropHeld()
       state.agentLevel = cmd.agentLevel
       state.change(cmd.origin, s): s.agent.level = cmd.agentLevel
 

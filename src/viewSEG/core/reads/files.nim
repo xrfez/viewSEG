@@ -18,7 +18,7 @@ import ../[command, edits, filelist, filememory, identity, jobs, pathlist, proje
   recordingkind, references, session, survey, treatas, watch]
 import ../records/[storeprotocol, storethread]
 import ../records/queries except JoinOutcome
-import ../app/[listsync, refindexask]
+import ../app/[listsync, refindexask, vibchoices]
 import ../appstate
 import ../join
 import ../app/gathersources
@@ -36,6 +36,7 @@ from ../references import PilotRule
 import ../tracerules
 from ../mapkinds import mfAuxiliary, mfUnlisted, fsDone
 privateAccess(AppState)
+privateAccess(ProjectState)
 privateAccess(Overlay)
 privateAccess(Pending)
 privateAccess(CorrelateHold)
@@ -65,8 +66,8 @@ func mainReferences*(state: AppState): lent ReferenceIndex {.inline.} =
   state.mainRefs
 
 func chosenReference*(state: AppState): string {.inline.} =
-  ## The reference the plots use; "" is none.
-  state.chosenRef
+  ## The temporary reference or the project's choice. An empty id means none.
+  state.project.vib.effectiveReference(state.project.doc.referenceId)
 
 func correlateOn*(state: AppState): bool {.inline.} =
   ## Whether the Seismic window is set to show the correlated record.
