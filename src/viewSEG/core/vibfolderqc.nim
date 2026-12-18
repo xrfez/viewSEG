@@ -4,7 +4,8 @@
 ## are `view/vibfolderwords`.
 
 import std/[algorithm, math, options, os, strutils, tables]
-from sigtypes import SignatureKind, SweepInfo, VibWeights, groupDigits, judgedWeightText
+from sigtypes import SignatureKind, SweepInfo, VibWeights, groupDigits, judgedWeightText,
+  usableWeight
 import shotfollow, shotfollowtarget, shotlog, sigjudge, units, vibjudge
 
 const
@@ -163,14 +164,19 @@ func weightBit(name: string; headerLb, jobKg: float64): string =
 func weightFindings*(header: VibWeights; holdDownKg, baseplateKg,
     reactionKg: float64): seq[string] =
   ## Where a `.vib` header's weights are not the job's. Words only: nothing
-  ## is corrected or rescaled. Empty when the header states none, or the job
-  ## set none, or they agree.
-  ## An unusable weight in a reported mismatch reads "unavailable".
-  if header.holdDownLb.isNaN and header.baseplateLb.isNaN and header.massLb.isNaN:
-    return
+  ## is corrected or rescaled. Empty when the job set none, or they agree.
+  ## With a hold-down job weight typed, a header hold-down weight that is
+  ## unusable (NaN, infinite or above 1,000,000 lb) is its own finding,
+  ## "hold-down weight unavailable (job: ... kg)", even when the header states
+  ## no weight at all. An unusable weight in a reported mismatch reads
+  ## "unavailable".
   var bits: seq[string] = @[]
-  for bit in [weightBit("hold-down", header.holdDownLb, holdDownKg),
-      weightBit("baseplate", header.baseplateLb, baseplateKg),
+  if not holdDownKg.isNaN and not usableWeight(header.holdDownLb):
+    result.add "hold-down weight unavailable (job: " & sensible(holdDownKg) & " kg)"
+  else:
+    let bit = weightBit("hold-down", header.holdDownLb, holdDownKg)
+    if bit.len > 0: bits.add bit
+  for bit in [weightBit("baseplate", header.baseplateLb, baseplateKg),
       weightBit("reaction mass", header.massLb, reactionKg)]:
     if bit.len > 0: bits.add bit
   if bits.len == 0: return

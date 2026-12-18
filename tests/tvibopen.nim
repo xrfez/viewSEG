@@ -511,7 +511,10 @@ proc main*() =
           var job = [NaN, NaN, NaN]
           job[field] = 10000
           let qc = weightFindings(listed.weights, job[0], job[1], job[2])
-          if qcShowsWeight:
+          if field == 0 and grouped == "unavailable":
+            # an unusable hold-down weight is a finding with a job weight typed
+            doAssert qc == @["hold-down weight unavailable (job: 10000 kg)"], $qc
+          elif qcShowsWeight:
             doAssert qc.len == 1 and name & " " & grouped & ", the job's" in qc[0], $qc
           else:
             doAssert qc.len == 0, context & ": " & $qc

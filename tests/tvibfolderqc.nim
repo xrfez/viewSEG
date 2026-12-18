@@ -81,7 +81,23 @@ proc main*() =
     doAssert found.len == 1, $found
     doAssert "differ" in found[0] and "hold-down" in found[0], found[0]
     doAssert "Nothing is corrected or rescaled" in found[0], found[0]
-    doAssert weightFindings(VibWeights(), 10000, 10000, 10000).len == 0
+    doAssert weightFindings(VibWeights(), NaN, 10000, 10000).len == 0
+
+  block unusableHoldDownIsFinding:
+    ## With a hold-down job weight typed, an unusable header hold-down weight
+    ## (NaN, infinite, above 1,000,000 lb) is a finding. Seen to fail when
+    ## the finding was removed (NaN, +Inf and 2,000,000 lb counted as close
+    ## or hidden by the all-NaN early return).
+    let jobKg = 10000.0
+    let words = "hold-down weight unavailable (job: " & sensible(jobKg) & " kg)"
+    for bad in [NaN, Inf, 2_000_000.0]:
+      let header = VibWeights(holdDownLb: bad, baseplateLb: 6000, massLb: 4000)
+      doAssert weightFindings(header, jobKg, NaN, NaN) == @[words], $bad
+    let allNan = weightFindings(VibWeights(), jobKg, NaN, NaN)
+    doAssert allNan == @[words], $allNan
+    let usable = VibWeights(holdDownLb: 40000, baseplateLb: 6000, massLb: 4000)
+    doAssert weightFindings(usable, 40000.0 * KgPerLb, NaN, NaN).len == 0
+    doAssert weightFindings(VibWeights(holdDownLb: NaN), NaN, NaN, NaN).len == 0
 
   block pairKeepsOwnVerdict:
     ## A paired `.vib` that fails keeps that verdict, sentence and measures,
