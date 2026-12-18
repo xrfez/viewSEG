@@ -126,7 +126,8 @@ jobs:
       # The GUI tests open windows: tests/tester.nim starts an Xvfb server (Mesa
       # llvmpipe) for each test it runs, several at a time.
       - name: Run test suite (headless)
-        run: nim test
+        # GUI probes build during the test run and can exceed the default budget.
+        run: nim c -r --hints:off tests/tester.nim --timeout:900
 
       # The package's tests also run inside `nim test`; this is its own entry point,
       # so a break in how it runs alone (its folder, its config) shows up here.
