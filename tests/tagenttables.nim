@@ -1280,6 +1280,7 @@ proc main*() =
           st.apply Command(kind: ckCloseProject)
           doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
             "the Output project stayed open"
+          st.flushFiles()
       doAssert st.settle(st.inProject), "no Output project"
       send(%*{"kind": "window settings", "window": "output",
         "windowPatch": {"output": {"format": "segy"}}})
