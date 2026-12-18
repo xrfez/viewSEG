@@ -43,10 +43,12 @@ viewSEG checks the offered database again and confirms that its recorded folder 
 gone. It also checks the destination again. If the take is refused, Messages gives the
 reason and the project opens its own database as usual. If both the move and the attempt
 to put the empty database back fail, Messages gives both reasons and the path to the
-database set aside. If an earlier move left a folder ending in `.before-take`,
-**Use it here** clears it only after verifying it contains
-an empty working database and no other files except its WAL and SHM. Otherwise the move
-stops and Messages names the folder. A database whose folder is still there (a copy of
+database set aside. If the destination folder exists and an earlier move left a folder
+ending in `.before-take` beside it, viewSEG asks only when that folder holds an empty
+working database and nothing else except its WAL and SHM, and **Use it here** clears it
+before setting the destination aside. If that folder changes after the question, the move
+stops and Messages names the folder. Without a destination folder the move is a plain
+rename and leaves a `.before-take` folder alone. A database whose folder is still there (a copy of
 the project), or one whose folder does not answer, is not
 offered; a project with no id asks nothing. An agent sees the question in the `project`
 part (`recordsQuestion`) and cannot answer it: taking a database is the user's click only.

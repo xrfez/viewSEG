@@ -39,6 +39,9 @@
 ## Checking only the working file at open offered a take that an archive would block.
 ## Removing only files listed before the row check left the SHM created by a WAL read.
 ## Raising only the restore error lost the original rename failure in Messages.
+## Checking only the destination at open asked over an aside Yes refused (rows, another file,
+## an unreadable database). Clearing the aside before a plain rename refused a take with no
+## destination.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -275,6 +278,45 @@ proc main*() =
         doAssert fileExists(target / WorkingName), "linked database removed"
         removeFile(aside)
 
+    block asideCheckedAsYes:
+      let own = dbOf(config, renamed)
+      let aside = own.parentDir & ".before-take"
+      let main = aside / WorkingName
+      createDir(aside)
+      copyFile(oldDb, main)
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an aside with rows"
+      st = start(config)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "asked though Yes cannot clear the aside"
+      doAssert st.recordsFile == own and fileExists(oldDb)
+      st.shutdown()
+      doAssert readFile(main) == readFile(oldDb), "the open changed the aside"
+      copyFile(own, main)
+      writeFile(aside / "notes.txt", "kept")
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an aside with a file"
+      removeFile(aside / "notes.txt")
+      writeFile(main, "not a database")
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an unreadable aside"
+      removeDir(aside)
+      doAssert findGoneDb(config, id, renamed).gone == 1, "not offered without the aside"
+
+    block asideWithoutDestination:
+      let privateConfig = fx.dir / "no destination"
+      let source = localDir(privateConfig, offered.key)
+      let aside = dbOf(privateConfig, renamed).parentDir & ".before-take"
+      createDir(source)
+      copyFile(oldDb, source / WorkingName)
+      createDir(aside)
+      writeFile(aside / "notes.txt", "kept")
+      doAssert findGoneDb(privateConfig, id, renamed).gone == 1, "not offered"
+      st = start(privateConfig)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking, "not asked though Yes is a plain rename"
+      st.answer(yes = true)
+      doAssert st.project.surveyHeld and not dirExists(source), "the aside refused the rename"
+      doAssert readFile(aside / "notes.txt") == "kept", "the rename touched the aside"
+      st.shutdown()
+
     block stoppedBetweenRenames:
       let privateConfig = fx.dir / "stopped"
       let source = localDir(privateConfig, offered.key)
@@ -283,6 +325,8 @@ proc main*() =
       copyFile(oldDb, source / WorkingName)
       createDir(aside)
       copyFile(dbOf(config, renamed), aside / WorkingName)
+      createDir(dbOf(privateConfig, renamed).parentDir)
+      copyFile(dbOf(config, renamed), dbOf(privateConfig, renamed))
       refusedPath = aside
       setFsHook(moveFault)
       try:

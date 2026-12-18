@@ -1465,16 +1465,26 @@ proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] 
   # A read of the WAL can create the SHM. Removal of an absent side file is harmless.
   result = @allowed
 
+proc asideOf(dest: string): string {.inline.} = dest & ".before-take"
+
+proc checkedAside(aside, name: string; holdsRecords: RecordsCheck): seq[string] =
+  try:
+    result = checkedDbFiles(aside, name, holdsRecords)
+  except OSError, IOError:
+    raise newException(IOError, "cannot clear " & aside & ": " & getCurrentExceptionMsg())
+
 proc checkDbDestination*(_: FileSystem; dest, workingName: string;
-    holdsRecords: RecordsCheck) {.inline.} =
+    holdsRecords: RecordsCheck) =
   ## Checks the destination as `moveDbFolder` does before replacing it. Raises if the
   ## folder exists and does not contain just an empty working database and its optional
-  ## WAL and SHM, or cannot be checked. Leaves any previous take's aside alone.
-  discard checkedDbFiles(dest, workingName, holdsRecords)
+  ## WAL and SHM, or cannot be checked. When the folder exists, a previous take's
+  ## `.before-take` folder must pass the same checks. Removes and renames nothing.
+  if checkedDbFiles(dest, workingName, holdsRecords).len > 0:
+    discard checkedAside(asideOf(dest), workingName, holdsRecords)
 
 proc clearStaleAside(aside, name: string; holdsRecords: RecordsCheck) =
+  let files = checkedAside(aside, name, holdsRecords)
   try:
-    let files = checkedDbFiles(aside, name, holdsRecords)
     for file in files:
       fs.removeClosedDb(aside / file)
     if files.len > 0 and not fs.tryRemoveEmptyDir(aside):
@@ -1489,7 +1499,8 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
   ## fails. Returns false if the destination exists at the rename.
   ##
   ## Only a working database and its WAL and SHM may be replaced in the destination or
-  ## cleared from a previous take's `.before-take` folder. Neither folder may be a link.
+  ## cleared from a previous take's `.before-take` folder, which is looked at only when
+  ## the destination exists to be set aside. Neither folder may be a link.
   ## `holdsRecords` checks the main file with its WAL if present and must return true
   ## for a missing or unreadable database. A failed take restores the previous folder
   ## or keeps it aside and reports both failures if it cannot be put back.
@@ -1499,12 +1510,12 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
     if kind != pcFile: raise newException(IOError, path & " is not a plain file")
     if hasDbName(path): requireClosed(path, false)
   let files = checkedDbFiles(dest, workingName, holdsRecords)
-  let aside = dest & ".before-take"
-  clearStaleAside(aside, workingName, holdsRecords)
   if files.len == 0:
     enter(foWrite, dest)
     result = renameDbDir(dir, dest)
   else:
+    let aside = asideOf(dest)
+    clearStaleAside(aside, workingName, holdsRecords)
     enter(foWrite, aside)
     if not renameDbDir(dest, aside):
       raise newException(IOError, aside & " exists already")
