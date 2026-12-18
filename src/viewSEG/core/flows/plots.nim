@@ -1125,7 +1125,7 @@ proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
 proc askPlot*(state: var AppState; w: int): bool =
   ## Requests the filtered traces for `plots[w]`. The reference check uses the
   ## first usable cached interval among traces the reader would keep. Returns
-  ## false for a closed file or one that cannot be held yet (retried later).
+  ## false when the file is closed or an exclusive job prevents a reader's hold.
   template pw: untyped = state.plots[w]
   let i = state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1)
   if i < 0: return false
@@ -1242,6 +1242,20 @@ proc askPlot*(state: var AppState; w: int): bool =
     pw.archiveRev = state.refsRev
   pw.pilotKey = state.pilotFollowKey(w)
   true
+
+func waitsToAsk(w: AnalysisWindow): bool =
+  # The next answers belong to the replacement file, and none has been requested yet.
+  w.waiting and w.asked < w.since
+
+proc setFrozen(w: var AnalysisWindow; frozen: bool) =
+  w.frozen = frozen
+  if frozen and w.waitsToAsk: w.waiting = false
+
+proc askReopenedPlot*(state: var AppState; w: int) =
+  ## Marks an unfrozen window to be asked in `followPlots`. Its old answer stays
+  ## visible while an exclusive close prevents a read of the replacement file.
+  state.plots[w].since = state.plotGen + 1
+  state.plots[w].waiting = true
 
 proc stampPick(state: var AppState; w, k, i: int) =
   ## Remembers what chose window `plots[w]`'s traces, so a later change of
@@ -2027,7 +2041,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
       state.settings.plotOptions.applied(pw.view, remembered) != remembered:
     state.change(cmd.origin, x):
       x.plotOptions.remember(pw.view, remembered)
-  pw.frozen = cmd.plotFrozen # unfrozen, `followPlots` asks again if the plot changed
+  pw.setFrozen(cmd.plotFrozen) # unfrozen, `followPlots` asks again if the plot changed
   inc pw.revision
   if changed and not state.askPlot(w):
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
@@ -2485,10 +2499,15 @@ proc followPlots*(state: var AppState) =
   ## the file it had. Filters and kills of the traces it shows are followed
   ## too, unless a repick already asked. A file followed away from is closed
   ## by the caller (`releaseFollowed`), once both have followed.
+  ## A carried window that still needs a request retries while the old file closes.
   state.followSpectra()
   for w in 0 ..< state.plots.len:
     template pw: untyped = state.plots[w]
-    if not pw.frozen:
+    let k = state.findPanel(pw.panel)
+    let orderReady = k < 0 or
+      (state.panels[k].laidOut and state.panels[k].shown.len == state.panels[k].layout.traces)
+    # The fallback gather order could cause a second ask once the panel's order arrives.
+    if not pw.frozen and (not pw.waitsToAsk or orderReady):
       if pw.view in {avCorrelation, avEnvelope, avVibrator} and
           (pw.archiveSeen != state.chosenReference or pw.archiveRev != state.refsRev):
         # The file may already be closed: `askPlot` then cannot replace the
@@ -2497,7 +2516,6 @@ proc followPlots*(state: var AppState) =
             state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
           let blocked = state.correlationBlock(0.0)
           state.showCorrelationProblem(w, blocked.problem, blocked.name)
-      let k = state.findPanel(pw.panel)
       if k >= 0 and state.panels[k].layers.len > 0:
         let i = state.shownFile(k)
         if i >= 0:
@@ -2505,3 +2523,4 @@ proc followPlots*(state: var AppState) =
             if not state.repick(w, k, i): state.followFilters(w, k)
           else:
             state.followFilters(w, k)
+      if pw.waitsToAsk: discard state.askPlot(w)

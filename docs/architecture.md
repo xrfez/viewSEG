@@ -1662,7 +1662,9 @@ given to every open job of that file (`openFileWork`, `openWork`: `openOptions`)
 is opened again with the choice by an open job while the open one stays shown. Only when
 that open has traces does it take the open one's place (`adoptOpened`), in every panel that
 showed it, each at the record it showed, with the selection, the analysis windows and the
-survey join carried over; when it fails, or has no traces, the file stays as it was and
+survey join carried over. Unfrozen analysis windows refresh once the previous session's
+exclusive close allows the replacement to be read. A following window also waits for its
+panel's trace order. When the open fails or has no traces, the file stays as it was and
 the choice is not kept. The choice is written to `openChoices` only at that swap. A choice
 that changes how the index is made neither reads nor writes the index cache (the cache is
 the default reading's), and a file with a choice is never prepared in the background with

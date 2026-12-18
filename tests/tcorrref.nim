@@ -35,9 +35,13 @@
 ## recorded reference, "the deletion log still claims the recorded reference". With
 ## the none sentence still "No reference is chosen.", "none does not say to
 ## choose one". With `carryOver` asking a frozen correlation again, "a frozen
-## correlation was asked again". With the unfrozen ask removed from
-## `carryOver`, "reopen did not ask the unfrozen correlation again". With
-## the literal "the pilot is gone" in `core/reads/files.nim` and that folder
+## correlation was asked again". With `carryOver` dropping an ask when the old
+## file's close was queued, "reopen did not ask the unfrozen correlation again".
+## With unconditional retries, "the correlation was asked twice when opened".
+## Without cancelling the deferred ask at freeze, "a frozen correlation was still
+## waiting for the close". With the carry-over using the provisional trace order,
+## "the following correlation was not asked exactly once".
+## With the literal "the pilot is gone" in `core/reads/files.nim` and that folder
 ## not walked, the scan stays quiet;
 ## walking `core/reads/` names the file. The same with the literal in
 ## `core/flows/base.nim`: only walking `core/flows/` names it.
@@ -45,7 +49,7 @@
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, references, state]
-import viewSEG/core/jobs {.all.}
+import viewSEG/core/jobs
 import viewSEG/remote/schema
 import utils/[chosenref, fixtures, waiting]
 
@@ -105,6 +109,7 @@ proc delayed(fx: Fixtures): string =
 proc openCorr(st: var AppState; traces: seq[int]): int =
   st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: traces)
   result = st.plots.high
+  doAssert st.plots[result].asks <= 1, "the correlation was asked twice when opened"
   doAssert st.settle(st.answered(result)), "no answer: " & st.plots[result].result.problem
 
 proc stringLiterals(path: string): seq[string] =
@@ -479,7 +484,9 @@ proc main*() =
       var st = initAppState()
       let path = fx.delayed()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.settle(st.sessions.len == 1)
+      st.apply Command(kind: ckFilter, panel: MainPanel, filter: TraceFilter(seismic: true))
+      doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(MainPanel).shown.len == 4)
       let base = st.sessions[0].base
       discard st.chooseStored(fx.dir / "refs", base, "the pilot")
       let free = st.openCorr(@[base + 2])
@@ -488,25 +495,46 @@ proc main*() =
       let held = st.openCorr(@[base + 1])
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[held].id,
         plotParams: st.plots[held].params, plotFrozen: true)
+      let freezing = st.openCorr(@[base + 2])
+      st.plots[freezing].panel = NoPanel
+      let following = st.openCorr(@[base + 1, base + 2, base + 3, base + 4])
       doAssert st.settle(not st.plots[held].waiting and st.plots[held].result.plots.len > 0 and
         st.plots[free].result.plots.len > 0)
       let heldCurve = st.plots[held].result.plots[0].curves[0].ys
       let heldAsks = st.plots[held].asks
       let heldGen = st.plots[held].result.gen
       let freeAsks = st.plots[free].asks
-      st.apply Command(kind: ckReopen, reopenPath: path,
-        openChoice: OpenChoice(verifyAll: true))
-      # Let the old session's exclusive close finish before carryOver asks.
-      afterSubmit = proc (jobs: Jobs; id: JobId) {.nimcall, gcsafe, raises: [].} =
-        if jobs.info(id).get.spec.exclusive.len > 0:
-          doAssert waitUntil(jobs.info(id).get.state == jsDone), "the old session did not close"
+      let freeGen = st.plots[free].result.gen
+      let freezingAsks = st.plots[freezing].asks
+      let followingAsks = st.plots[following].asks
+      # A reader's hold keeps the old close queued through adoption and carry-over.
+      doAssert st.jobs.hold(path), "could not hold the open file"
       try:
-        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].base != base and
-          not st.plots[held].waiting and not st.plots[free].waiting), "not reopened"
+        st.apply Command(kind: ckReopen, reopenPath: path,
+          openChoice: OpenChoice(verifyAll: true))
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].base != base), "not reopened"
+        doAssert st.jobs.list.anyIt(it.state == jsQueued and path in it.spec.exclusive),
+          "the old close was not queued during carry-over"
+        doAssert st.plots[free].asks == freeAsks, "the plot read through the queued close"
+        doAssert not st.plots[held].waiting, "a frozen correlation was marked for another ask"
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[freezing].id,
+          plotParams: st.plots[freezing].params, plotFrozen: true)
+        doAssert not st.plots[freezing].waiting,
+          "a frozen correlation was still waiting for the close"
       finally:
-        afterSubmit = nil
-      doAssert st.plots[free].asks > freeAsks, "reopen did not ask the unfrozen correlation again"
+        doAssert st.jobs.release(path), "the test lost its reader's hold"
+      doAssert st.settle(st.closing.len == 0 and not st.plots[free].waiting and
+        not st.plots[following].waiting and
+        st.panel(MainPanel).laidOut and st.panel(MainPanel).shown.len == 4),
+        "the reopened file did not settle"
+      doAssert st.plots[free].asks == freeAsks + 1,
+        "reopen did not ask the unfrozen correlation again"
+      doAssert st.plots[free].result.gen > freeGen and st.plots[free].result.plots.len > 0,
+        "the unfrozen correlation did not draw the reopened file"
       doAssert st.plots[free].traces == @[st.sessions[0].base + 2]
+      doAssert st.plots[following].asks == followingAsks + 1,
+        "the following correlation was not asked exactly once"
+      doAssert st.plots[freezing].asks == freezingAsks, "a frozen correlation was asked again"
       doAssert st.plots[held].frozen
       doAssert st.plots[held].asks == heldAsks, "a frozen correlation was asked again"
       doAssert st.plots[held].result.gen == heldGen, "a frozen correlation was answered again"

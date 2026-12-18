@@ -32,7 +32,7 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
-from plots import askAgain, askPlot, findPlot, plotsUse, resample
+from plots import askAgain, askReopenedPlot, findPlot, plotsUse, resample
 from survey as flowSurvey import checkRecords, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)
@@ -513,7 +513,7 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
             if t in old: t += shift
           inc state.plots[w].revision
           # Frozen: the picture it had stays. Asking again would recompute it.
-          if not state.plots[w].frozen: discard state.askPlot(w)
+          if not state.plots[w].frozen: state.askReopenedPlot(w)
       for id in c.spectra:
         let w = state.findSpectrum(id)
         if w >= 0:
