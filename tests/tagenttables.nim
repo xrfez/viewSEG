@@ -142,7 +142,9 @@
 ## With Set from this sweep naming forceHundredPct while judging the made force,
 ## "the made force was given forceHundredPct".
 ## With Reset still saying targetPct 100 on a signature file, "a signature reset kept a target".
-## With Judge set still saying it is not remembered, "Judge set said it is not remembered".
+## With Judge set describing agent levels, "Judge set should explain project storage in field
+## terms". With the units row always following the masses, ".vib kg | lb row should follow
+## job.reaction".
 ## With the settings row omitting the wheel's findings, "the settings row omitted the finding".
 ## With the Ref row adding the tips of the combo's entries, "the Ref row said more than its
 ## name cell".
@@ -1076,6 +1078,15 @@ proc main*() =
       doAssert not st.stateReport(fe, "{}").body.hasKey("fkOptions"),
         "the overview includes F-K options"
 
+  proc checkVibratorUnits(st: AppState; after, kind: string) =
+    let rows = st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}""").body[
+      "vibratorOptions"]["options"]
+    let ids = rows.elems.mapIt(it["id"].getStr)
+    let prefix = "vibrator." & $st.plots[0].id & "."
+    let at = ids.find(prefix & after)
+    doAssert at >= 0 and ids.find(prefix & "units") == at + 1 and
+      ids.count(prefix & "units") == 1, kind & " kg | lb row should follow " & after
+
   block vibratorOptionsNamed:
     withFixtures fx:
       var st = initAppState()
@@ -1101,6 +1112,7 @@ proc main*() =
         "job.holddown", "job.baseplate", "job.reaction", "set", "set.b", "set.a", "reset",
         "limit.avgphase", "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion",
         "limit.avgforce", "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
+      st.checkVibratorUnits("baseplate", "SEG-Y")
       let id = st.plots[0].id
       proc rowsOf(): JsonNode =
         st.stateReport(fe, part).body["vibratorOptions"]["options"]
@@ -1221,6 +1233,7 @@ proc main*() =
       doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting), "no answer"
       let rows = st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}""").body[
         "vibratorOptions"]["options"]
+      st.checkVibratorUnits("job.reaction", ".vib")
       var seen: seq[string]
       for row in rows:
         let id = row["id"].getStr
@@ -1251,9 +1264,8 @@ proc main*() =
     ## M polarity still offered, "signature mass polarity was offered"; with Set from this
     ## sweep naming forceHundredPct while judging the made force, "the made force was given
     ## forceHundredPct"; with Reset still saying targetPct 100 on a signature file, "a
-    ## signature reset kept a target"; with Judge set still saying it is not remembered,
-    ## "Judge set said it is not remembered"; with the settings row omitting the wheel's
-    ## findings, "the settings row omitted the finding".
+    ## signature reset kept a target"; with the settings row omitting the wheel's findings,
+    ## "the settings row omitted the finding".
     proc row(st: AppState; suffix: string): JsonNode =
       let id = st.plots[0].id
       let rows = st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}""").body[
@@ -1361,9 +1373,12 @@ proc main*() =
           "harmonics 5" in reset["refused"].getStr,
           "a signature reset kept a target: " & reset["refused"].getStr
         let judge = st.row("set")
-        doAssert "not remembered" notin judge["explain"].getStr and
-          "stores" in judge["explain"].getStr, "Judge set said it is not remembered: " &
-          judge["explain"].getStr
+        let judgeTip = "Which of the two accelerometer sets the window judges: M, B and the " &
+          "ground force computed from them. Set B is the default. A writable project stores " &
+          "this choice on the vibrator QC profile, and the next .vib opens with it. With no " &
+          "project it is not stored."
+        doAssert judge["explain"].getStr == judgeTip,
+          "Judge set should explain project storage in field terms: " & judge["explain"].getStr
         let findings = st.vibFindingLines(st.plots[0], st.findPlot(st.plots[0].id),
           st.vibWeightFindings())
         doAssert findings.len > 0 and findings[0] == st.plots[0].result.hundredProblem
@@ -1482,6 +1497,7 @@ proc main*() =
         var st = initAppState()
         defer: st.shutdown()
         st.openVib(datFile(fx.dir, "a.dat"))
+        st.checkVibratorUnits("job.reaction", ".dat")
         let scale = st.row("forcescale")
         doAssert scale["available"].getBool and "datCountsPerLbf" in scale["refused"].getStr and
           "vibAccMvPerCount" notin scale["refused"].getStr and

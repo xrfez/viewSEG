@@ -401,9 +401,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,
   Roles from the codes, GF and its polarity, M and its polarity, B, Swap mass and baseplate),
   the settings wheel (Ground force, Harmonics to, Phase, Top frequency, Reaction mass,
-  baseplate, kg and lb, 100 % force, Set from this sweep, Target force, Advanced, the force
-  scale, Hold-down, Baseplate, Reaction mass, Judge set and its B and A, Reset options) and
-  the limits (the six verdict limits, Same sweep, Delay, QC window). Each includes its current
+  baseplate, 100 % force, Set from this sweep, Target force, Advanced, the force scale,
+  Hold-down, Baseplate, Reaction mass, Judge set and its B and A, Reset options) and the
+  limits (the six verdict limits, Same sweep, Delay, QC window). The kg | lb row follows
+  the masses on SEG-Y and Job weights on a .dat or .vib. Each row includes its current
   value and its tooltip as `explain`; the tooltips that name the file, the unit or the sweep
   are the ones the window draws. The row for Roles in window 7 has ID `vibrator.7.roles`. Set
   them with `plot display`: `plotParams` fields `roles` (`reference`, `groundForce`, `mass`,

@@ -257,7 +257,7 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
     result.whyNot = w.result.problem
 
 type
-  VibSetting* = enum ## A control of a Vibrator window's settings, in draw order.
+  VibSetting* = enum ## Vibrator settings controls in SEG-Y draw order.
     vsJudge          ## which ground force is judged
     vsHarmonics      ## the highest harmonic tracked
     vsPhase          ## how the phase is shown
@@ -327,8 +327,7 @@ const
       explain: "Which of the two accelerometer sets the window judges: M, B and the ground " &
         "force computed from them. Set B is the default. A writable project stores this " &
         "choice on the vibrator QC profile, and the next .vib opens with it. With no " &
-        "project it is not stored. A change held for this run only is not stored; below " &
-        "that it is not taken"),
+        "project it is not stored."),
     vsJudgeSetB: OptionDoc(id: "set.b", label: "B",
       explain: "B: the set the .dat file records (the default)"),
     vsJudgeSetA: OptionDoc(id: "set.a", label: "A",
@@ -697,10 +696,16 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
       result.whyNot = "Only a .vib has two accelerometer sets"
 
 proc vibratorDocs*(st: AppState): seq[OptionDoc] =
-  ## The controls of each open Vibrator window, in window order.
+  ## The controls of each open Vibrator window, in draw order for its file kind.
+  ## The kg | lb toggle follows the masses on SEG-Y and Job weights on a signature file.
   for w in st.plots:
     if w.view == avVibrator:
       for option in VibOption:
         result.add st.vibRow(w, option)
-      for setting in VibSetting:
+      let beforeUnits =
+        if st.vibSignature(st.findPlot(w.id)) == sgNone: vsBaseplateMass else: vsJobReaction
+      for setting in {low(VibSetting)..beforeUnits} - {vsUnits}:
+        result.add st.vibSettingRow(w, setting)
+      result.add st.vibSettingRow(w, vsUnits)
+      for setting in {succ(beforeUnits)..high(VibSetting)} - {vsUnits}:
         result.add st.vibSettingRow(w, setting)

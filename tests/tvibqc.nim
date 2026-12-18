@@ -29,12 +29,13 @@
 ## block's unaligned half (the stored reference as it comes) shows what the shift cures: the
 ## recorded reference measures over 45 degrees to it. With the early exit left out, a 2050 ms
 ## lead-in still failed on average phase (93.5°) and said "the last 2.0 s ... lie past the end"
-## after the no-match sentence.
+## after the no-match sentence. Restoring the old accelerometer wording failed with "the
+## accelerometer paragraph should explain project storage and reuse on the next .vib".
 ##
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
 
-import std/[math, os, random, strutils]
+import std/[assertions, math, os, random, strutils]
 import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
   vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/core/signatures except QcLimit
@@ -1548,6 +1549,19 @@ proc theDelayGatesTheJudgment() =
     doAssert "`sweepDelaySamples`" in page
     doAssert "`delayFails`" in page and "`delay`" in page
     doAssert "no clear match" in page
+  block the_accelerometer_paragraph_explains_persistence:
+    let root = currentSourcePath().parentDir.parentDir
+    let doc = readFile(root / "docs" / "user" / "signature-files.md")
+    const heading = "- **Accelerometer set (a `.vib`).**"
+    let start = doc.find(heading)
+    doAssert start >= 0, "the accelerometer paragraph is missing"
+    let stop = doc.find("\n- **", start + heading.len)
+    doAssert stop >= 0, "the end of the accelerometer paragraph is missing"
+    let accel = doc[start..<stop].splitWhitespace().join(" ")
+    doAssert "A writable project stores the choice on the vibrator QC profile" in accel and
+      "the next `.vib` opens with it" in accel,
+      "the accelerometer paragraph should explain project storage and reuse on the next .vib"
+
 
 proc theDelayThreshold() =
   ## One delay threshold for every file, default 0. A measured delay is always said. Below

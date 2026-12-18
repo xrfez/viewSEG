@@ -278,7 +278,8 @@ and it differs from the target you typed by more than 10 percentage points when 
 this sweep, the value is set all the same and a line under the box (and Messages) says what a
 sweep at the target would then read. The force in pounds (the force scale) is under **Advanced:
 force in pounds**, closed at first: only for those who know the electronics' calibration.
-The mass and weight boxes show kg or lb, as the Units setting says (one choice for the window).
+The mass and weight boxes show kg or lb, as the Units setting says. The kg | lb toggle follows
+the masses on SEG-Y and Job weights on a .dat or .vib.
 
 **The 100 % force.** The force limits are percent of a 100 % force in the unit of the signal
 judged: the recorded ground force's in counts (or newtons with your scale), the made one's in
