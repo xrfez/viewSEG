@@ -54,6 +54,7 @@
 ## Ignoring content or file trace matched an unrelated write. Clearing a completed
 ## snapshot during refresh changed the marked table. Ignoring a due or in-flight read
 ## exposed a previous mark, and keeping the old refusal hid the next read.
+## The direct cached agent-mark lookup returned unknown for a ready mark.
 ## Forcing the previous override's `pickMs` to null lost its 120 ms time.
 
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
@@ -269,6 +270,15 @@ proc kept(dir: string; shot: Session) =
     doAssert reopened.len == 1, "a reopened content did not get its own read"
     cache.takeRead(content, reopened[0])
     doAssert cache.marksFor(store, content).rows.len == 2
+    doAssert cache.agentMarkAt(store, content, 3).known and
+      cache.agentMarkAt(store, content, 3).mark.get.trace == 3,
+      "the cached agent-mark lookup missed a ready mark"
+    doAssert cache.agentMarkAt(store, content, 99).known and
+      cache.agentMarkAt(store, content, 99).mark.isNone,
+      "the cached agent-mark lookup matched another trace"
+    doAssert not cache.agentMarkAt(NoStore, content, 3).known and
+      not cache.agentMarkAt(store, ContentId(999), 3).known,
+      "the cached agent-mark lookup crossed a store or content"
     doAssert cache.marksFor(NoStore, content).standing == pmReading, "marks crossed databases"
     cache.changed(StoreChange(store: NoStore, ids: @[content]))
     cache.changed(StoreChange(store: store, ids: @[ContentId(0)]))
@@ -280,6 +290,8 @@ proc kept(dir: string; shot: Session) =
     cache.changed(StoreChange(store: store, ids: @[content]))
     doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
       "a refresh due supplied a replacement snapshot"
+    doAssert not cache.agentMarkAt(store, content, 3, fresh = true).known,
+      "the direct lookup supplied a stale mark during refresh"
     cache.followMarks(th, store, @[content])
     doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
       "a refresh in flight supplied a replacement snapshot"

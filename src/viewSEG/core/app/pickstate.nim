@@ -133,6 +133,18 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
     if fresh and (read.dirty or read.request != NoRequest): return PickMarks()
     result = read.snapshot
 
+func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
+    fresh = false): Replaced =
+  ## The agent's mark on file trace `trace` in the cached content, or its read standing.
+  if p.readStore == store and int64(content) in p.reads:
+    let read {.cursor.} = p.reads[int64(content)]
+    if fresh and (read.dirty or read.request != NoRequest): return Replaced()
+    result = Replaced(standing: read.snapshot.standing)
+    if result.standing == pmReady:
+      for mark in read.snapshot.rows:
+        if mark.trace == trace and mark.source == psAgent:
+          return Replaced(standing: pmReady, mark: some(mark))
+
 proc refresh(p: var PickState; content: int64) =
   template read: untyped = p.reads[content]
   read.dirty = true

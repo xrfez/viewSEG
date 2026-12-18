@@ -1042,7 +1042,7 @@ proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(k, store)
   if state.verdicts.waitsOn(target.content, fileTrace): return Replaced()
-  result = state.verdicts.marksFor(store, target.content, fresh = true).agentMarkAt(fileTrace)
+  result = state.verdicts.agentMarkAt(store, target.content, fileTrace, fresh = true)
 
 proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.
