@@ -14,6 +14,7 @@
 ## "without relation records" failed; with the layer id made from the name alone, "two
 ## files of one name" failed; with Run's `change` left empty, "run names its command" failed;
 ## with the old figures label, "figures row must describe its hover help" failed.
+## The old unavailable-filter list failed when Low SNR began requiring a project minimum.
 
 import std/[os, sets, strutils]
 import viewSEG/core/[optiondocs, reportdocs, state]
@@ -151,11 +152,13 @@ proc main*() =
         lacking.incl d.id
     doAssert lacking == ["map.filter.first-break-off-the-model",
       "map.filter.first-break-off-its-neighbours", "map.filter.missing-from-the-template",
-      "map.filter.not-in-the-template", "map.filter.recorded-twice"].toHashSet,
-      "without a record or a relation file: " & $lacking
+      "map.filter.not-in-the-template", "map.filter.recorded-twice",
+      "map.filter.low-snr"].toHashSet,
+      "without a record, a relation file or a minimum SNR: " & $lacking
     for d in st.filterDocs:
       if "first-break" in d.id: doAssert "record" in d.whyNot, $d
       if d.id == "map.filter.recorded-twice": doAssert "relation file" in d.whyNot, $d
+      if d.id == "map.filter.low-snr": doAssert "Minimum SNR (dB)" in d.whyNot, $d
 
   echo "treportdocs: ok"
 

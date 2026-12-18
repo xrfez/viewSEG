@@ -11,10 +11,11 @@
 ## `shotColumnsDocs` the Columns window of a shot-log import, and
 ## `componentColourDocs` the component colours in their state part.
 
-import std/[math, strutils]
+import std/[math, options, strutils]
 import firstbreaks, geometry, mapkinds, mapstate, noisearea, shotlog, state, survey
 from settingsnif import colourText
 from app/shotimport import MapOffer
+from qclimits import SnrLimitNeeded, snrLimitOf
 from shotlayout import sortColumns
 
 type
@@ -83,9 +84,10 @@ const filterTips: array[MapFilter, string] = [
   "Traces whose first-break pick differs from those of the traces beside it on its receiver" &
     " line by more than the record's scatter allows: a wrong station, even where the breaks" &
     " bend away from a straight model. The first-break overlay's flags, as for \"off the" &
-    " model\". " & ClearCase]
+    " model\". " & ClearCase,
+  "Traces whose measured signal-to-noise ratio is below the project's Minimum SNR (dB)"]
 
-const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak, mfNotJudged,
+const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak, mfNotJudged, mfLowSnr,
   mfClipped, mfSpiky, mfConstant, mfDcOffset, mfAllZero, mfNotANumber, mfMissing, mfUnlisted,
   mfDuplicate, mfAuxiliary, mfNoPosition, mfReversed, mfSpreadDiffers, mfPositionOff,
   mfBreakOffModel, mfBreakOffNeighbours]
@@ -159,7 +161,9 @@ func lacks(st: AppState; f: MapFilter): string =
   let g = st.selection.activeGather
   let i = st.findSession(g.file)
   let recordShown = i >= 0 and g.gather in 0 ..< st.sessions[i].gathers.len
-  if f in BreakFilters:
+  if f == mfLowSnr and snrLimitOf(st.inProject, st.project.doc.qcLimits).isNone:
+    result = SnrLimitNeeded
+  elif f in BreakFilters:
     if not recordShown:
       result = "needs a record shown: the first breaks are found in one record"
     elif st.sessions[i].isSignature: result = "does not apply to a signature file"

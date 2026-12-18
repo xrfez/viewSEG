@@ -336,6 +336,11 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
     tip(hint)
   let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
   for f in FilterOrder:
+    if f == mfLowSnr and snrLimitOf(st.inProject, st.project.doc.qcLimits).isNone:
+      p.filterLabels[f] = ""
+      igTextWrapped(("To use Low SNR, " & SnrLimitNeeded & ".").cstring)
+      marks.mark("map.filter low SNR unavailable")
+      continue
     igPushID_Int(cint(ord(f) + 1000))
     # its mark, as the map draws it: a shape of its own, the colour of its kind
     glyphIcon(filterInk(t, f, ink.background), ink.background, f.shapeOf, FilterMarks[f].symbol,

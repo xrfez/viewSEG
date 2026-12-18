@@ -18,6 +18,8 @@ export amplitude.AmplitudeParams
 const
   LimitsKeepCounts* = "Changing a limit leaves stored job counts and earlier reports as they were."
     ## Said by the Project window's QC limits, and to an agent whose command changed them.
+  SnrLimitNeeded* = "set Minimum SNR (dB) in Project > Project..., under QC limits"
+    ## Why the shown record's low SNR filter is unavailable without a limit.
   ClipRunLo* = 2
   ClipRunHi* = 1_000_000
   MaxAmplitude* = 1e9 ## the largest amplitude limit a project stores

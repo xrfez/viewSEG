@@ -279,9 +279,9 @@ proc endBreaksWork*(state: var AppState; job: JobInfo): bool =
         b.revision = state.nextBreakRevision
       return true
 
-const SignatureNoFilters = NoiseFilters + BreakFilters + {mfMissing, mfUnlisted}
+const SignatureNoFilters = NoiseFilters + BreakFilters + {mfMissing, mfUnlisted, mfLowSnr}
   ## the filters a signature file has no receivers for: the noise test, the first breaks and
-  ## the template's
+  ## their SNR, and the template's
 
 func withoutSignatureFilters*(filters: set[MapFilter]): set[MapFilter] {.inline.} =
   ## The enabled filters that apply to a signature file.
@@ -320,6 +320,7 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   ## their source); and the shots whose listed spread is not the template's.
   ## With no record shown, each enabled record filter is `fsNotChecked` with
   ## the note "no record is shown"; the survey-wide spread check still applies.
+  ## An enabled low SNR filter without a limit says where to set one.
   let on = state.settings.map.filters
   for f in TraceFilters * on: result[f] = state.recordQc.hits[f]
   if mfBreakOffModel in on: result[mfBreakOffModel] = state.breakFilters.hits.offModel
@@ -374,6 +375,8 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   if i < 0:
     for f in on - {mfSpreadDiffers}:
       result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
+  if mfLowSnr in on and snrLimitOf(state.inProject, state.project.doc.qcLimits).isNone:
+    result[mfLowSnr] = FilterHits(state: fsNotChecked, note: SnrLimitNeeded)
   if mfSpreadDiffers in on:
     template sp: untyped = state.spreads
     result[mfSpreadDiffers] = if snCompare notin sp.inputs.needs:
@@ -550,9 +553,11 @@ proc followRecordQc(state: var AppState) =
   let i = state.findSession(g.file)
   let shown = i >= 0 and g.gather in 0 ..< state.sessions[i].gathers.len
   var filters = state.settings.map.filters * TraceFilters
+  let snr = snrLimitOf(state.inProject, state.project.doc.qcLimits)
+  if snr.isNone: filters.excl mfLowSnr
   var box = state.settings.map.templateBox or state.wantsTemplate
   if shown and state.sessions[i].isSignature:
-    # no receivers: no noise test and no template check (`filterHits` says so)
+    # no receivers for these checks (`filterHits` says so)
     filters = filters.withoutSignatureFilters
     box = false
   if (filters == {} and not box) or not shown:
@@ -574,11 +579,14 @@ proc followRecordQc(state: var AppState) =
   let own = state.ownOfTraces(i, gatherTraces)
   let reversed = state.reversedOf(i, gatherTraces)
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
+  let minSnrDb = if mfLowSnr in filters: snr else: none(float64)
   var work = NoiseWork(on: samples and filters * NoiseFilters != {},
     gather: state.sessions[i].gathered, unitOff: state.sessions[i].gatherUnitOff)
   var share = 0
   if work.on:
     work.settings = state.noiseInEffect.bounded
+  let wantBreaks = work.on or minSnrDb.isSome
+  if wantBreaks:
     work.key = state.breakKeyFor(i, g.gather)
     # (the record's check uses the picks guided by the record's fit, `FirstBreaks.picks`: any
     # guide's result has them; a done one first)
@@ -596,7 +604,7 @@ proc followRecordQc(state: var AppState) =
   let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
     domain, state.settings.join.traceMatch, placed, samples,
     ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
-    share, ask, state.amplitudeInEffect)
+    share, ask, state.amplitudeInEffect, minSnrDb)
   if key == q.key: return
   if q.job != NoJob:
     discard state.jobs.cancel(q.job)
@@ -607,7 +615,7 @@ proc followRecordQc(state: var AppState) =
   q.records = @[]
   q.noise = NoiseSummary()
   q.geometry = GeometrySummary()
-  q.picks = work.on and share == 0
+  q.picks = wantBreaks and share == 0
   q.pickKey = work.key
   q.job = NoJob
   inc q.revision
@@ -619,7 +627,7 @@ proc followRecordQc(state: var AppState) =
     g.gather, s.gathers[g.gather].traces, domain, (if rel.isNil: nil else: addr rel[]), against,
     state.settings.join.traceMatch, placed, samples,
     own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask, cached,
-    amplitude = state.amplitudeInEffect))
+    amplitude = state.amplitudeInEffect, minSnrDb = minSnrDb))
   if not rel.isNil: state.survey.holdRecordQc(q.job, rel)
   if not stations.isNil: state.survey.holdRecordQc(q.job, stations)
 

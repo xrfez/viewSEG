@@ -25,6 +25,7 @@
 ## Colour by widget's text changed to "Wrong label", its row comparison failed.
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
 ## "Noisy" and "Killed" labels instead of "not checked".
+## Always offering the low SNR checkbox failed "no minimum SNR must hide the filter toggle".
 
 import std/[math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
@@ -107,13 +108,25 @@ proc runMain() =
       step("ticked " & $f, filterTick(f), ticked(f))
 
     step("loaded", noop, proc (f: FrameInfo): bool =
-      result = f.core.survey.layers.len == 4 and f.core.sessions.len == 1 and
+      result = f.core.inProject and f.core.survey.layers.len == 4 and f.core.sessions.len == 1 and
         f.mapWindow.mapShown.isSet and wait > 8 and f.core.jobs.active.len == 0
       if result: ink = mapInk(f.theme, pcPaper))
     step("the Layers popover", proc (f: FrameInfo) =
       f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
       result = wait > 3 and f.markOf("map.filter " & $mfDead).size.x > 0
       if result: f.shot("map-filters-opened.png"))
+    step("low SNR explains why it is unavailable", noop, proc (f: FrameInfo): bool =
+      doAssert f.markOf("map.filter low SNR unavailable").size.x > 0 and
+        f.markOf("map.filter low SNR").size.x == 0, "no minimum SNR must hide the filter toggle"
+      true)
+    proc setSnr(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 3)
+    proc clearSnr(f: FrameInfo) = f.apply Command(kind: ckQcLimits, qcClearSnr: true)
+    step("low SNR is offered with a limit", setSnr, proc (f: FrameInfo): bool =
+      f.markOf("map.filter low SNR").size.x > 0)
+    step("clearing the limit removes the toggle", clearSnr, proc (f: FrameInfo): bool =
+      f.markOf("map.filter low SNR unavailable").size.x > 0 and
+        f.markOf("map.filter low SNR").size.x == 0)
     # (noisy last: its result puts a line of words above the list, moving every row below it)
     tickWhenSteady(mfDead)
     # (the list is longer than the popover now that the Underlays group stands in it: it scrolls)
@@ -205,6 +218,7 @@ proc runMain() =
           f.stop()
     let code = run(RunOptions(openPaths: @[sps.s, sps.r, fx.mapXps, shotPath],
       windowSize: (1400, 1100), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      persist: true, configDir: some(fx.dir / "config"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed

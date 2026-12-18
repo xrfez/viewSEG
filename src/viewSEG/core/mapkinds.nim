@@ -27,6 +27,7 @@
 ## traces without a position, reversed traces, the shots whose listed
 ## spread differs from the template (processSEG's `compareRelations`), the
 ## traces whose own header position is not the survey's (`core/geometryqc`),
+## traces whose measured SNR is below the project's minimum,
 ## and the first-break overlay's flags: a pick off the record's model, or off
 ## its neighbours on its receiver line (`core/firstbreaks`, the overlay's own
 ## result, so the map and the plot never disagree). What
@@ -111,6 +112,7 @@ type
       ## allows, or whose break was found far off it (the overlay's "far off the model")
     mfBreakOffNeighbours = "first break off its neighbours"
       ## traces whose pick differs from those beside it on its receiver line
+    mfLowSnr = "low SNR" ## traces whose measured SNR is below the project's minimum
 
   FlagFamily* = enum
     ## What kind of finding a filter's mark says, in its colour.
@@ -170,7 +172,7 @@ const
     (ffAmplitude, syPlus), (ffFailed, syRing), (ffFailed, syCross), (ffSpread, syNone),
     (ffSpread, syPlus), (ffSpread, syRing), (ffSpread, syBar), (ffSpread, syUpright),
     (ffEdited, syNone), (ffSpread, syCross), (ffAmplitude, syDot), (ffAmplitude, syDash),
-    (ffSpread, syBackslash), (ffSpread, syDot), (ffSpread, syDash)]
+    (ffSpread, syBackslash), (ffSpread, syDot), (ffSpread, syDash), (ffAmplitude, syBackslash)]
     ## each filter's mark, in `MapFilter`'s order: no two alike, and the
     ## filters most used plain outlines (dead a square, noisy a circle,
     ## missing from the template a triangle, reversed a diamond; killed an X
@@ -178,7 +180,7 @@ const
     ## position are counted, not marked
   TraceFilters* = {mfDead, mfUndecodable, mfNoisy, mfClipped, mfSpiky, mfConstant, mfWeak,
     mfDcOffset, mfAllZero, mfNotANumber, mfMissing, mfUnlisted, mfDuplicate, mfAuxiliary,
-    mfLouder, mfNotJudged, mfPositionOff}
+    mfLouder, mfNotJudged, mfPositionOff, mfLowSnr}
     ## the filters found by reading the record shown on a job (`core/recordqc`)
   GeometryFilters* = {mfPositionOff}
     ## those found from the trace keys and the file's own headers (`core/geometryqc`)

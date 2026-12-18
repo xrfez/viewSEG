@@ -213,6 +213,7 @@
 ## Omitting the SNR command fields made its set a refusal.
 ## Omitting its set and clear each failed the corresponding change reply. Removing finite
 ## validation accepted a non-finite value, and allowing set and clear together failed its refusal.
+## Skipping low SNR when writing the Map settings failed "low SNR filter preference did not round trip".
 
 import std/[assertions, base64, importutils, json, math, monotimes, options, os, sequtils, sets,
   strutils, tables, times]
@@ -1135,7 +1136,8 @@ proc main*() =
       doAssert not st.runCommand(fe, command, applied).isError
       let schema = commandSchema()["properties"]
       doAssert %"map filters" in schema["kind"]["enum"]
-      doAssert schema["mapFilters"]["items"]["enum"].len == 23
+      doAssert schema["mapFilters"]["items"]["enum"].len == 24
+      doAssert %"low SNR" in schema["mapFilters"]["items"]["enum"]
       for level in [alChange, alLook]:
         st.useLiveAgentLevel(level)
         applied = false
@@ -1149,6 +1151,11 @@ proc main*() =
       st.useLiveAgentLevel(alKeep)
       let unchanged = st.runCommand(fe, """{"kind":"map filters"}""", applied)
       doAssert applied and not unchanged.isError and unchanged.body["filters"] == filters
+      let snr = st.runCommand(fe, """{"kind":"map filters","mapFilters":["low SNR"]}""", applied)
+      doAssert not snr.isError and "Minimum SNR" in snr.body["filters"]["low SNR"]["note"].getStr
+      st.flushFiles()
+      doAssert loadSettings(path).settings.map.filters == {mfLowSnr},
+        "low SNR filter preference did not round trip"
       let cleared = st.runCommand(fe, """{"kind":"map filters","mapFilters":[]}""", applied)
       doAssert applied and not cleared.isError and cleared.body["filters"].len == 0
       doAssert not st.stateReport(fe, """{"parts":["map"]}""").body["map"].hasKey("filters")
@@ -1230,9 +1237,10 @@ proc main*() =
       let replyFilters = answer.body["filters"]
       let mapFilters = st.stateReport(fe, """{"parts":["map"]}""").body["map"]["filters"]
       for name in recordFilters:
+        let note = if name == $mfLowSnr: "set Minimum SNR (dB)" else: "no record is shown"
         for filters in [replyFilters, mapFilters]:
-          doAssert filters[name]["state"] == %"not checked" and
-            "no record is shown" in filters[name]["note"].getStr,
+          doAssert filters[name]["state"] == %"not checked" and note in filters[name][
+              "note"].getStr,
             name & " without a gather: " & $filters[name]
       doAssert st.filterHits[mfDead].state == fsOff,
         "a disabled record filter must stay off"

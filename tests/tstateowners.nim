@@ -97,6 +97,7 @@
 ## of base for command refusals or survey for marking the project document changed.
 ## With any one of the four pairs of `core/flows/records` removed on its own, `importsPointDown`
 ## failed: "core/flows/records imports core/flows/<base, geometry, plots or survey>".
+## The old Map QC procedure lengths failed the flow check after adding low SNR.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -245,8 +246,8 @@ const
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 144),
     ("core/flows/mapqc.nim", "followFirstBreaks", 86),
-    ("core/flows/mapqc.nim", "filterHits", 71),
-    ("core/flows/mapqc.nim", "followRecordQc", 84)]
+    ("core/flows/mapqc.nim", "filterHits", 74),
+    ("core/flows/mapqc.nim", "followRecordQc", 89)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

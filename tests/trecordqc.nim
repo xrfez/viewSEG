@@ -17,10 +17,17 @@
 ## (`dup.len div 2` of the first traces), "recorded twice" counted 0 sources;
 ## with the headers' stations taken as they are (not keyed to 1/100), the
 ## binary fraction was "not in the template".
+## Omitting low SNR from the record QC filters failed "record QC needs a low SNR filter".
+## Skipping first breaks for low SNR or including a value equal to the limit failed
+## "low SNR must flag exactly the three measured traces below the limit". Removing the
+## limit check tried to read a missing limit.
 
-import std/[algorithm, sets]
+import std/[algorithm, options, sets]
 import parseSEG
-import viewSEG/core/[recordqc, relationcheck]
+from processSEG/qc/record import tmAuto
+from viewSEG/core/filejobs import openSession
+import viewSEG/core/[firstbreaks, inbox, jobs, mapkinds, recordqc, relationcheck, session]
+import utils/[fixtures, noisefiles, waiting]
 
 proc keysOf(stations: openArray[(float64, float64)]; receiver: bool): seq[TraceKeys] =
   ## A trace per station: its source (`receiver`: a receiver gather) or
@@ -43,6 +50,35 @@ func relation(kind: char; record: int64; fixed: (float64, float64); line, first,
     channelIncrement: 1, rcvLine: line, fromReceiver: first, toReceiver: last, rcvIndex: 1)
 
 proc main*() =
+  block lowSnr:
+    doAssert mfLowSnr in TraceFilters, "record QC needs a low SNR filter"
+    withFixtures fx:
+      let path = fx.noisyShot("measured.sgy", leadingDead = 2)
+      let s = openSession(path)
+      defer: discard s.close()
+      let jobs = initJobs()
+      defer: jobs.stop()
+      let box = initInbox()
+      let sid = SessionId(1)
+      let placed = default(Placed)
+      let shared = FirstBreaks(state: bkDone, first: 2, pickMs: newSeq[float64](6),
+        snrDb: @[-4.0, -2.0, -3.0, 0.0, NaN, 2.0])
+      proc check(limit: Option[float64]): FilterHits =
+        let id = jobs.submit(JobSpec(title: "map", lane: jlBackground, reads: @[path]),
+          recordQcWork(s.filePtr, path, sid, 100, 0, 2..7, rdSource, nil, "", tmAuto, placed,
+            false, @[], @[], @[], NoiseWork(shared: shared), box.poster, minSnrDb = limit))
+        doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+        var msgs: seq[Msg]
+        box.drainInto(msgs)
+        for m in msgs:
+          if m.kind == mkRecordQc and m.job == id and not m.qcGeometryOnly:
+            return m.qcHits[mfLowSnr]
+        doAssert false, "no record check"
+      let hits = check(some(0.0))
+      doAssert hits.state == fsDone and hits.count == 3 and hits.traces == @[102, 103, 104],
+        "low SNR must flag exactly the three measured traces below the limit: " & $hits.traces
+      let cleared = check(none(float64))
+      doAssert cleared.count == 0 and cleared.traces.len == 0, "unset minimum SNR flagged traces"
 
   block receiverGather:
     # O record 7 of receiver 500/7: sources 101 .. 110 of source line 20.

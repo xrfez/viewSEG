@@ -445,7 +445,7 @@ proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
 
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
-  ## The QC limits in effect, including the optional minimum SNR.
+  ## The QC limits in effect, including the optional minimum SNR for the Map filter.
   ## Every change is a `ckQcLimits` command.
   ## A group this project keeps has "Use the program's", which gives that group back.
   let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
@@ -572,7 +572,8 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let snr = own.minSnrDb
   if ui.qcNumber(31, "Minimum SNR (dB)", "project.qc.minSnrDb",
       (if snr.isSome: "%.6g" else: ""),
-      "Keep a minimum signal-to-noise ratio in the project.", snr.get(NaN), marks, typed, 12):
+      "Set a minimum signal-to-noise ratio for the Map's low SNR filter. " &
+      "The filter is available once you set a limit.", snr.get(NaN), marks, typed, 12):
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: typed))
   if snr.isSome:
     igSameLine(0, -1)

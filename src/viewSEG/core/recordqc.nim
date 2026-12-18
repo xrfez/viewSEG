@@ -21,6 +21,8 @@
 ##   (`core/firstbreakjobs`) finds them, and this job takes them from it
 ##   (`NoiseWork.shared`) or, when none is there, finds them itself and
 ##   posts them for the overlay, so a record is picked once.
+## - **Low SNR:** the record's measured SNR values below the project limit, using the
+##   same first-break result as the noisy-trace test.
 ## - **Against the template** (the relation records of the record's domain:
 ##   a shot's X record, found by its source station (`core/relationcheck`), or
 ##   a receiver gather's O records, found by its receiver station and checked
@@ -48,7 +50,7 @@
 ## without a position, shots whose spread differs) is the state's own
 ## (`core/state`'s `filterHits`).
 
-import std/[algorithm, math, sets, tables]
+import std/[algorithm, math, options, sets, tables]
 import parseSEG
 import processSEG/core/[rows, types, workspace]
 import processSEG/pipeline
@@ -73,9 +75,9 @@ type
     key*: tuple[file: SessionId; gather, keys: int; relations: pointer; domain: RelationDomain;
         traceMatch: TraceMatch; placed: Placed; samples: bool;
         own: string; noise: NoiseSettings; breaks: BreakKey; share: int;
-        geometry: GeometryAsk; amplitude: AmplitudeParams]
-      ## what the job, or `hits`, were made from (`noise`, `breaks` and `share` only when the
-      ## noisy-trace test runs: `share` 0 finds the first breaks itself, 1 waits for the
+        geometry: GeometryAsk; amplitude: AmplitudeParams; minSnrDb: Option[float64]]
+      ## what the job, or `hits`, were made from (`breaks` and `share` only when noise or low SNR
+      ## needs first breaks: `share` 0 finds the first breaks itself, 1 waits for the
       ## overlay's job to end, 2 takes the overlay's result)
     hits*: array[MapFilter, FilterHits] ## of the filters in `TraceFilters`
     record*: int64 = -1
@@ -107,10 +109,10 @@ const
     mfConstant, mfClipped, mfSpiky, mfDcOffset, mfWeak, mfNoisy]
   SampleFilters* = {mfUndecodable, mfNoisy, mfClipped, mfSpiky, mfConstant, mfWeak,
     mfDcOffset, mfAllZero, mfNotANumber, mfLouder, mfNotJudged}
-    ## the filters of `TraceFilters` that read the record's samples
+    ## the filters of `TraceFilters` that need the amplitude pass over the record's samples
 
 type NoiseWork* = object
-  ## What the noisy-trace test of a record's job is given.
+  ## The noisy-trace test's settings and the first-break inputs shared with low SNR.
   on*: bool          ## run it (a filter of `NoiseFilters` is on)
   settings*: NoiseSettings
   key*: BreakKey     ## the first breaks it needs: the record, its keys, its killed traces
@@ -436,7 +438,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
     geometry = GeometryAsk(); cachedOwn = OwnHeaders();
-    amplitude = AmplitudeParams()): JobWork {.jobMaker.} =
+    amplitude = AmplitudeParams(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
   ## posts what the filters in `TraceFilters` find in it (`mkRecordQc`):
@@ -452,8 +454,9 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## amplitude flags. With `noise.on` it also runs the noisy-trace test
   ## (`noise.settings`), on the first breaks `noise.shared` holds or, when it
   ## holds none, on those it finds itself and posts with the result. A shot's
-  ## template-only noise check uses the same winning X channel relations as Quality. Submitted
-  ## with the file in `reads`; `relations` is read in place, never copied.
+  ## template-only noise check uses the same winning X channel relations as Quality.
+  ## With `minSnrDb` set it marks traces whose measured SNR is below the given dB limit.
+  ## Submit with the file in `reads`; `relations` is read in place, never copied.
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
   ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
@@ -496,15 +499,17 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
         qcOwn: (if fresh: move ownHeaders else: OwnHeaders()))
       try:
         let n = traces.len
-        var amps = newSeq[TraceAmplitude](n)
+        var amps = newSeq[TraceAmplitude](if samples: n else: 0)
         var ws = initWorkspace()
-        let cols = if view == nil: max(1, f.maxSamples(traces)) else: view.listenSamples
+        let cols = if not samples: 0
+                   elif view == nil: max(1, f.maxSamples(traces))
+                   else: view.listenSamples
         if cols > 0: ws.reserve(traceAmplitudeWorkspace(cols))
         var viewWs: CorrelateWorkspace
-        if view != nil: viewWs = newWorkspace(view)
+        if samples and view != nil: viewWs = newWorkspace(view)
         let wantNoise = samples and noise.on
         var br = FirstBreaks()
-        if wantNoise:
+        if wantNoise or minSnrDb.isSome:
           if noise.shared.state == bkDone: br = noise.shared
           else:
             ctx.setPhase "picking the first breaks"
@@ -520,7 +525,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
         var unreadRows: seq[int] # rows of the record whose samples could not be read
         ctx.setPhase "reading the record"
         discard f.cutShort # parseSEG's guard: stale cached bytes are not read past a cut
-        var first = if samples and cols > 0: traces.a else: traces.b + 1
+        var first = if cols > 0: traces.a else: traces.b + 1
         while first <= traces.b:
           let part = first .. min(traces.b, first + QcChunk - 1)
           var samples: Tensor[float32]
@@ -579,6 +584,12 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
           else:
             seismic.add i
             if k.status == tsDead: hits[mfDead].traces.add base + traces.a + i
+        if minSnrDb.isSome:
+          let limit = minSnrDb.get
+          for i in seismic:
+            let trace = traces.a + i
+            if br.snrOf(trace) < limit:
+              hits[mfLowSnr].traces.add base + trace
         if relations.isNil:
           for m in [mfMissing, mfUnlisted, mfDuplicate]:
             (hits[m].state, hits[m].note) = (fsNotChecked, "no relation file is loaded, and " &

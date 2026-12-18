@@ -1763,6 +1763,11 @@ Reopen the file to use a new layout. If a read fails, the next check tries again
 whose station the survey does not have is not judged. The list says how many ("12 traces'
 stations are not in the survey: not judged") and leaves them unmarked.
 
+**Low SNR** marks and counts traces in the record shown whose measured signal-to-noise
+ratio is below **Minimum SNR (dB)** under **Project > Project... > QC limits**. The filter
+is available once you set a minimum. A trace without an SNR measurement keeps its reason
+in the first-break readout and stays unmarked by this filter.
+
 The first-break overlay's flags are filters too: **first break off the model** (the pick is
 farther from the record's model than the record's own scatter allows, or the break was found
 far off it) and **first break off its neighbours** (the pick differs from those of the traces

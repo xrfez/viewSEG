@@ -1009,6 +1009,11 @@ they were." A refusal and a command that changed nothing have none.
 Set the project's minimum SNR with `qcSetSnr: true` and a finite `qcMinSnrDb` in dB.
 Use `qcClearSnr: true` to clear it.
 
+With a minimum SNR set, include `"low SNR"` in `map filters` to mark traces in the record
+shown whose measured SNR is below that limit. The result has the same count and trace IDs
+as `state`'s `map.filters`. Without a minimum, `mapOptions` gives the reason the filter is
+unavailable. An enabled filter reports that reason as `not checked`.
+
 At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
 its records database: the receiver stations or the shots with the figures the Missing traces
 and Trace quality reports read (planned, expected, loaded and missing; traces, unusable, the

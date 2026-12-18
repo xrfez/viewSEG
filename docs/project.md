@@ -982,6 +982,10 @@ The Folder tab clears its result. Press **Run** to scan the folder again. Previo
 reports keep their original results. The section says "Changing a limit leaves stored job
 counts and earlier reports as they were."
 
+The Map's **Low SNR** filter marks and counts traces in the record shown whose measured
+SNR is below the project's minimum. Traces without a measurement keep their reason in the
+first-break readout. Changing the minimum updates the Map filter.
+
 ### The project's job counts
 
 The **Project** window's collapsed **Job counts** section (only with a project open) says
