@@ -1,9 +1,9 @@
 ## The main-thread inbox: how workers hand results to the UI thread.
 ##
 ## Workers `post` messages through a `Poster`; the UI thread takes them all
-## once per frame with `drainInto`, which holds the lock only to swap two
-## buffers, so it never waits for a worker. Whatever a message holds (a
-## session, later a tile) is moved, never shared: the worker gives it up.
+## once per frame with `drainInto`, which swaps the message buffer under its
+## lock. The worker gives up ownership of every payload it posts, including
+## sessions and tiles.
 ##
 ## `Inbox` is the UI thread's end; `Poster` is a copyable handle for workers.
 ## Both share one buffer, freed when the last of them goes, so a job that is
@@ -17,6 +17,7 @@ import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbre
       underlayplace,
   vendorfieldlist, vendormaps
 import app/gathersources
+from filesystem import fs, unlock
 import records/[projectdbfiles, queries, storeprotocol]
 
 type
@@ -467,6 +468,7 @@ type
   InboxObj = object
     lock: Lock
     items: seq[Msg]
+    unlockOpenReplies: bool
     refs: int ## the `Inbox` and every `Poster`; changed atomically
 
   Inbox* = object
@@ -522,7 +524,13 @@ proc poster*(b: Inbox): Poster =
 
 proc post*(p: Poster; msg: sink Msg) {.raises: [].} =
   ## Hands `msg` to the UI thread. Any thread.
+  ## During shutdown, releases a project-open reply's lock before queueing it.
   assert p.p != nil, "a Poster made with poster(inbox)"
+  withLock p.p.lock:
+    if not (p.p.unlockOpenReplies and msg.kind == mkProject and msg.news.kind == pnOpened):
+      p.p.items.add msg
+      return
+  fs.unlock(msg.news.lock) # closing a file must leave the inbox available to other threads
   withLock p.p.lock:
     p.p.items.add msg
 
@@ -532,10 +540,17 @@ proc hasMail*(b: Inbox): bool =
   withLock b.p.lock:
     result = b.p.items.len > 0
 
-proc drainInto*(b: Inbox; dest: var seq[Msg]) =
-  ## Replaces `dest` with every message posted since the last call, oldest
-  ## first.
+proc drainInto*(b: Inbox; dest: var seq[Msg]; releaseProjectLocks: bool) =
+  ## Replaces `dest` with messages in posting order. If `releaseProjectLocks`,
+  ## project-open replies posted from now on release their locks before queueing.
+  ## Repost any drained open replies to release their locks too.
   assert b.p != nil, "an Inbox made with initInbox"
   dest.setLen 0
   withLock b.p.lock:
+    if releaseProjectLocks:
+      b.p.unlockOpenReplies = true
     swap(dest, b.p.items)
+
+proc drainInto*(b: Inbox; dest: var seq[Msg]) {.inline.} =
+  ## Replaces `dest` with every message posted since the last call, oldest first.
+  b.drainInto(dest, releaseProjectLocks = false)

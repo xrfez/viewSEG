@@ -805,10 +805,11 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## (the thread's own last write is done), and to the original stderr if available,
   ## a line each. What else was posted goes back to the inbox. What
   ## the quit's hand-over of records held back (`heldMail`) comes first, in its order.
-  ## Releases any project lock held by an unread open reply before returning it.
+  ## The drain arms release for project locks in every open reply posted from then on,
+  ## including unread replies returned to the inbox.
   var late = move state.heldMail
   var more: seq[Msg] = @[]
-  state.inbox.drainInto(more)
+  state.inbox.drainInto(more, releaseProjectLocks = true)
   for m in more.mitems: late.add move m
   var told: seq[LogEntry] = @[]
   for m in late.mitems:
@@ -816,8 +817,6 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
       state.log.add(m.entry)
       told.add m.entry
     else:
-      if m.kind == mkProject and m.news.kind == pnOpened:
-        fs.unlock(m.news.lock)
       state.inbox.poster.post(move m)
   if told.len == 0: return
   state.logged = state.log.nextSerial # these are written here, not by the thread
@@ -848,7 +847,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## Returns whether all ended. Survey work runs to completion. For other workers
   ## and each write the limit is `wait`, for all writes `diskLimit`, and for the file
   ## closer `CloseWait`.
-  ## Releases project locks, including those in unread open replies.
+  ## Releases project locks in unread open replies, including replies posted after it returns.
   ## Stragglers keep what they can read. Unwritten saves are logged and sent
   ## to stderr if available. `tick` draws while waiting. Destroying the state does this too.
   assertUiThread()

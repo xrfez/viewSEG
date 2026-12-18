@@ -1,5 +1,9 @@
 ## Without releasing the unread project reply at shutdown, "the default project could not
 ## reopen after shutdown" fails.
+## With shutdown only draining mail already present, "the project stayed locked after its
+## late open reply" fails. The worker is held with the lock until shutdown has returned.
+## Releasing locks on a normal drain fails "the open reply gave up its lock before shutdown".
+## Accessing a lock on a late inspection or log message raises FieldDefect.
 ##
 ## Without Import again in the survey check it gave no reason to wait.
 ## During the database check, Load survey, Open, Browse and a drop give its reason.
@@ -163,6 +167,12 @@ proc armRestoreHold() =
 proc dropRestoreHold() =
   restoreHold.store(false)
   setJobHook(nil)
+
+var releaseOpen: Gate
+
+proc holdOpenReply(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  if phase == "looking at its folders":
+    discard waitUntil(releaseOpen.isOpen)
 
 template settleRefusal(st: var AppState; before: int; afterDrain: untyped = (discard)): bool =
   # An inspection can finish while its result is still in the inbox. A drop can also
@@ -826,7 +836,12 @@ proc main*() =
       st.keepDefaultProjectIn(config)
       let defaultDir = st.defaultProjectDir
       let projectDir = canonical(pendingOpen.dir / "project")
+      discard st.drainInbox()
       st.apply Command(kind: ckNewProject, projectPath: projectDir)
+      doAssert waitUntil(st.jobs.active.len == 0), "the first project open job did not finish"
+      let firstLock = fs.probeLockFile(projectDir / LockName)
+      doAssert not firstLock.available and firstLock.failure.len == 0,
+        "the open reply gave up its lock before shutdown"
       doAssert st.settle(st.project.dir == projectDir and not st.jobBusy),
         "the project did not open before Close"
 
@@ -846,6 +861,49 @@ proc main*() =
       doAssert again.settle(again.projectOpening.len == 0), "the default open did not finish"
       doAssert again.project.dir == defaultDir,
         "the default project could not reopen after shutdown"
+
+    block quitWithLateOpen:
+      privateAccess(AppState)
+      let config = pendingOpen.dir / "config-late"
+      let projectDir = canonical(pendingOpen.dir / "late-project")
+      let lockPath = projectDir / LockName
+      var st = start(config)
+      defer: discard st.shutdown()
+      releaseOpen.close()
+      setJobHook(holdOpenReply)
+      defer:
+        releaseOpen.open()
+        setJobHook(nil)
+
+      st.apply Command(kind: ckNewProject, projectPath: projectDir)
+      let opening = st.jobs.active[^1].id
+      doAssert waitUntil(st.jobs.info(opening).get.progress.phase == "looking at its folders"),
+        "the project open did not reach the gate"
+      let held = fs.probeLockFile(lockPath)
+      doAssert not held.available and held.failure.len == 0, "the open did not hold the lock"
+      doAssert not st.shutdown(wait = initDuration(milliseconds = 25)),
+        "shutdown did not leave the held worker"
+      doAssert st.jobs.info(opening).get.state == jsRunning, "the open already returned"
+      releaseOpen.open()
+      doAssert waitUntil(st.jobs.info(opening).get.state == jsDone), "the open did not post"
+      doAssert fs.probeLockFile(lockPath).available,
+        "the project stayed locked after its late open reply"
+
+      st.mailbox.post Msg(kind: mkProject, news: ProjectNews(kind: pnInspected))
+      st.mailbox.post Msg(kind: mkLog, entry: LogEntry(text: "late note"))
+      var late: seq[Msg] = @[]
+      st.inbox.drainInto(late)
+      doAssert late.anyIt(it.kind == mkProject and it.news.kind == pnOpened and
+        it.job == opening and not it.news.lock.locked), "the late reply lost its unlocked result"
+      doAssert late.anyIt(it.kind == mkProject and it.news.kind == pnInspected),
+        "the late inspection reply was lost"
+      doAssert late.anyIt(it.kind == mkLog and it.entry.text == "late note"), "the late log was lost"
+
+      var again = start(config)
+      defer: discard again.shutdown()
+      again.apply Command(kind: ckOpenProject, projectPath: projectDir)
+      doAssert again.settle(again.projectOpening.len == 0), "the next open did not finish"
+      doAssert again.project.dir == projectDir, "the project could not reopen after the late reply"
 
   withFixtures fx:
     checkConcurrentNew(canonical(fx.dir))

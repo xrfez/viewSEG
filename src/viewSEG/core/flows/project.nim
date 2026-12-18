@@ -11,7 +11,7 @@ import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjob
 import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport, shottable,
   surveycount, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
-from ../reads/survey import addFolderRefusal, marksKey, originIndex, vendorFolders
+from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
 from ../reads/project import lastFolderAfterRemove, lastFolderStart, livePresets, liveProcessing,
   writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
@@ -34,7 +34,7 @@ from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
 from ../windowbook import WindowBook
 import base
-from files import askCorrelateAgain, planReferenceOf, RefPlan, startListing, surveyWorkRuns
+from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
 from plots import resample
 from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory, writeLists
@@ -48,7 +48,6 @@ privateAccess(SaveTrack)
 privateAccess(ShotLogWork)
 privateAccess(Pending)
 privateAccess(Overlay)
-privateAccess(RefPlan)
 
 proc openDefault*(state: var AppState; by: CommandOrigin)
 
@@ -621,6 +620,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## cannot be written is not adopted: the previous project stays, as when the
   ## document is missing, and the log and the status line say why. Startup has already
   ## handled any fallback on its job.
+  ## `dropOldJoins` supplies the join cleanup for project leave and records handover.
   template p: untyped = state.project
   template news: untyped = m.news
   if m.job != p.job:
@@ -634,7 +634,6 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   p.job = NoJob
   let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
   let by = p.jobBy
-  let useSurvey = p.useSurvey
   let dir = news.dir
   let isDefault = state.projectGap.isDefault(dir)
   state.projectGap.answered()
@@ -661,7 +660,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   var wasMarks: seq[(string, string)] = @[]
   for j, s in state.sessions:
     if not s.derived:
-      wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
+      wasMarks.add (s.diskPath, state.marksKeyOf(j))
   if wasIn: state.leaveProject(dropOldJoins, switchRecords = false)
   elif not news.created:
     state.saveProject()
@@ -759,7 +758,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   # correlated view was made with is asked for again, as a mark changed by hand.
   for (path, was) in wasMarks:
     let oi = state.originIndex(path)
-    if oi >= 0 and marksKey(state.planReferenceOf(oi).marked) != was:
+    if oi >= 0 and state.marksKeyOf(oi) != was:
       state.askCorrelateAgain(path)
   state.loadProjectUnderlays()
 

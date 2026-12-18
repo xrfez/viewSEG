@@ -676,6 +676,10 @@ proc planReferenceOf*(state: AppState; i: int): RefPlan =
     return
   result.load = CorrelateLoad(refPath: state.refsHome / entry.file, pilotTrace: -1)
 
+proc marksKeyOf*(state: AppState; i: int): string {.inline.} =
+  ## The correlation marks of open file `i`, encoded as the key compared on project changes.
+  marksKey(state.planReferenceOf(i).marked)
+
 proc planReference(state: AppState; i: int): RefPlan =
   ## `planReferenceOf`, its `refId` also naming the marks, so a change of a mark is a new
   ## correlation.
