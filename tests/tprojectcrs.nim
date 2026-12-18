@@ -69,8 +69,11 @@
 ## said; with the identity not compared, "another size" kept the system.
 
 ## When retirement was disabled, the project still listed a CSV original. Without the
-## open warning, the log or status line did not name both originals. Without marking
-## the project changed, its next save still listed the retired files.
+## open warning, the log did not name both originals. Without marking the project
+## changed, its next save still listed the retired files. With the survey section written
+## only for file entries, a survey of CSV entries alone lost its line names, units, notes and
+## imported time at the save the open schedules. With the warning held in `openRefusal`,
+## it stayed on the status line after Close.
 
 import std/[importutils, options, os, sequtils, strutils, times, unicode]
 import parseSEG
@@ -204,10 +207,13 @@ proc main*() =
       doAssert st.project.doc.survey[0].original == held.original and
         st.project.doc.store.receivers == receivers and st.project.doc.store.sources == sources,
         "opening the legacy document changed the held survey"
-      let sentence = st.openRefusal
-      doAssert st.openRefusals == 1 and sentence.count("receivers.csv") == 1 and
+      let sentence = st.log.toSeq.filterIt(it.text.startsWith("Dropped CSV survey files"))
+        .mapIt(it.text).join("\n")
+      doAssert sentence.count("receivers.csv") == 1 and
         sentence.count("stations-é.txt") == 1 and "Import the survey as SPS or SEG P1" in sentence,
-        "the status line missed the CSV warning"
+        "the log missed the CSV warning"
+      doAssert st.openRefusals == 0 and st.openRefusal.len == 0,
+        "the CSV warning was kept as a refusal to open"
       doAssert "marine.p1" notin sentence and held.original.displayName notin sentence,
         "the warning named a retained survey file"
       doAssert st.log.toSeq.countIt(it.text == sentence and it.severity == sevWarning) == 1,
@@ -224,8 +230,39 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
         st.jobs.active.len == 0), "the saved project did not reopen"
-      doAssert st.openRefusals == 0 and not st.said("Dropped CSV survey files"),
+      doAssert not st.said("Dropped CSV survey files"),
         "the saved project opened with a retired CSV warning"
+
+  block csvOnlyKeepsSettings:
+    withFixtures fx:
+      let job = fx.dir / "Csv project"
+      let config = fx.dir / "config"
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project was not made"
+      discard st.shutdown()
+      let path = documentOf(job)
+      var problems: seq[string] = @[]
+      var d = readProject(readFile(path), "project.nif", problems)
+      d.survey = @[SurveyEntry(kind: jkSps, original: ProjectPath(path: "old.csv"))]
+      d.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
+        line: 4960)])
+      d.units = JoinUnits(survey: suUsFeet, surveyFromHeaders: true)
+      d.notes = @["Datum: local"]
+      d.imported = initTime(1_763_240_400, 0)
+      writeFile(path, projectDocument(d).replace("(kind sps)", "(kind csv)"))
+      st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
+      doAssert st.said("Dropped CSV survey files"), "the log missed the CSV warning"
+      doAssert st.project.doc.options.lineNames.len == 1 and st.project.doc.units.survey ==
+        suUsFeet, "opening dropped the settings of a CSV-only survey"
+      discard st.shutdown()
+      let back = readProject(readFile(path), "project.nif", problems)
+      doAssert back.options == d.options and back.units == d.units and
+        back.notes == d.notes and back.imported == d.imported,
+        "the save after the open lost the settings of a CSV-only survey"
+      doAssert "old.csv" notin readFile(path), "the save kept the retired file"
 
   block project_forms:
     var d = sample()

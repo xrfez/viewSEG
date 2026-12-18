@@ -311,6 +311,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           why & ")")
         let nodes = parseNif(text, ProjectFileName)
         result.doc = readProject(nodes, ProjectFileName, result.problems)
+        result.retiredCsv = move(result.doc.retiredCsv)
         # Use the same first project tree as readProject. An unreadable id is still present.
         for node in nodes:
           if node.isTree("project"):

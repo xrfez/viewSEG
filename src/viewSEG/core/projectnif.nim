@@ -626,7 +626,9 @@ proc writeProject(d: ProjectDoc): NifWriter =
   w.close
   let files = toSeq(d.listedFiles).filterIt(it.kind != jkCsv)
   let importing = d.importing.filterIt(it.kind != jkCsv)
-  if files.len > 0 or importing.len > 0:
+  # the section also holds the join options, units, notes and time: they outlive the files
+  if files.len > 0 or importing.len > 0 or d.options != JoinOptions() or
+      d.units != JoinUnits() or d.notes.len > 0 or d.imported != Time():
     w.open "survey"
     for f in files:
       w.open "file"

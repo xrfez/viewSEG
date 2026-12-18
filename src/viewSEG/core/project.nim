@@ -139,7 +139,7 @@ type
     survey*: seq[SurveyEntry]           ## the files confirmed by the records database
     unheld*: seq[SurveyEntry]           ## document entries the local database has yet to confirm
     importing*: seq[ImportFile]         ## entries of an interrupted import, checked on reopen
-    retiredCsv*: string                 ## open warning for omitted CSV survey entries, never saved
+    retiredCsv*: string                 ## `readProject` names the omitted CSV survey entries; never saved
     options*: JoinOptions               ## the import's options
     units*: JoinUnits                   ## its units, as the user confirmed them or the headers said
     notes*: seq[string]                 ## Datum and unit notes from the survey files' headers.
@@ -308,6 +308,7 @@ type
       startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
       doc*: ProjectDoc
       failure*: string                   ## why it could not be opened or made; "" when it was
+      retiredCsv*: string                ## the warning for CSV survey entries the open omitted; "" for none
       refusal*: string                   ## why a project whose document was read cannot be used
       lock*: FileLock                    ## taken: this program writes the project
       owner*: Owner                      ## who holds the lock, when it was not taken

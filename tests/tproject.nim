@@ -121,6 +121,20 @@ proc main*() =
     doAssert "legacy.csv" notin saved, "the writer saved a retired original"
     doAssert "(survey" notin saved and "(importing" notin saved,
       "the writer kept an empty section for retired entries"
+    # a CSV-only survey keeps its settings for the next SPS or P1 import
+    var kept = d
+    kept.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
+      line: 4960)])
+    kept.units = JoinUnits(survey: suUsFeet, surveyFromHeaders: true)
+    kept.notes = @["Datum: local"]
+    kept.imported = initTime(1_763_240_400, 0)
+    let keptText = projectDocument(kept)
+    doAssert "legacy.csv" notin keptText, "the writer saved a retired original"
+    var keptProblems: seq[string] = @[]
+    let back = readProject(keptText, "project.nif", keptProblems)
+    doAssert back.options == kept.options and back.units == kept.units and
+      back.notes == kept.notes and back.imported == kept.imported,
+      "a survey of CSV entries only lost its options, units, notes or time"
     var problems: seq[string] = @[]
     doAssert readProject(saved, "project.nif", problems).retiredCsv.len == 0,
       "a saved project still warned about CSV entries"
