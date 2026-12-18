@@ -42,12 +42,18 @@
 
 ## Without a mark the original listed as unimported was invisible to a pick.
 ## Without the notice the Project window did not offer Import again.
+## Replacing any Forget count case changes the tooltip for that many marks. Without the
+## Apply note or separate row wording, the pick marks read as edits that Apply copies.
 import std/[assertions, math, monotimes, options, os, strutils, times]
 import imguin/cimgui
 from viewSEG/core/projectnif import projectDocument
 import parseSEG
 import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
+from viewSEG/core/edits import EditLists, teKilled
+from viewSEG/core/identity import quickIdentity
 import viewSEG/core/app/listsync
+from viewSEG/core/records/pickstore import PickMark, psUser, writePicks
+from viewSEG/core/records/schema import RecordsAppId, Migrations
 import viewSEG/core/records/storethread
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, projectwindow]
@@ -112,6 +118,80 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
+proc earlierTooltips(fx: Fixtures) =
+  const Traces = 4
+  const Seen = 1_700_000_000'i64 * 1_000_000_000
+  const ForgetText = "Remove what is remembered about the earlier output"
+  const ForgetSuffixes = ["", ", including its pick mark", ", including its 2 pick marks"]
+  const ApplyNote = "Its pick marks stay with the old content."
+  let path = fx.manyTracesSegy(Traces)
+  setLastModificationTime(path, fromUnix(1_700_000_100))
+  var modified: Time
+  let stamp = quickIdentity(path, modified)
+  let config = fx.dir / "config"
+  let project = fx.dir / "project"
+  makeIdless(project, fx.dir / "maker")
+  createDir(recordsFileIn(config).parentDir)
+  var db = open(recordsFileIn(config), RecordsAppId, Migrations)
+  var edits = EditLists()
+  edits.lists[teKilled] = @[1, 2]
+  for count in 0..2:
+    # The two-mark content has the same size and quick hash but no matching time or full hash.
+    let size = stamp.size + (2 - count) * 4096
+    var id: ContentId
+    db.writing(ch):
+      id = db.upsertContent(ch, size, stamp.quick, none(uint64), Traces, Seen)
+      doAssert db.upsertSighting(ch, id, path, path.extractFilename, Seen, Seen)
+      doAssert db.writeEdits(ch, id, 0, edits.toEditsRow(Seen)).outcome == ewWritten
+    var picks: seq[PickMark] = @[]
+    for trace in 0..<count:
+      picks.add PickMark(trace: trace, source: psUser, pickMs: some(0.0), madeAt: Seen)
+    db.writePicks(id, picks)
+  db.close()
+
+  var steps: seq[Step] = @[]
+  var rows: array[3, int]
+  steps.add Step(name: "the earlier outputs are shown", act: proc (f: FrameInfo) = discard,
+    done: proc (f: FrameInfo): bool =
+    let offers = f.core.earlierOf(path)
+    if offers.len != rows.len or f.markOf("project.earlier.forget.2").size.x == 0:
+      return false
+    for i, offer in offers:
+      rows[offer.marks] = i
+      doAssert offer.unconfirmed == (offer.marks == 2)
+    result = true)
+  proc hover(button: string; count: int) =
+    let name = "project.earlier." & button & "."
+    steps.add Step(name: button & " tooltip for " & $count & " marks",
+      act: proc (f: FrameInfo) = f.moveMouse(f.markOf(name & $rows[count]).centre),
+      done: proc (f: FrameInfo): bool =
+      let prefix = name & $rows[count] & ".tip:"
+      for mark in f.markNames(prefix):
+        let text = mark[prefix.len..^1]
+        if button == "forget":
+          doAssert text == ForgetText & ForgetSuffixes[count] & " (said in Messages)",
+            "Forget tooltip for " & $count & " marks: " & text
+        else:
+          doAssert (ApplyNote in text) == (count > 0),
+            "Apply tooltip for " & $count & " marks: " & text
+        return true
+      result = false)
+  for count in 0..2:
+    hover("forget", count)
+  for count in 0..2:
+    hover("apply", count)
+  steps.add Step(name: "the unconfirmed edits and pick marks are worded separately",
+    act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+    let row = f.markNames("project.earlier.text." & $rows[2] & " ")
+    doAssert row.len == 1 and row[0].endsWith("on this content: 2 killed. 2 pick marks kept."),
+      "unconfirmed earlier output: " & $row
+    result = true)
+  runSteps(steps, RunOptions(project: some(project), openPaths: @[path],
+    windowSize: (1400, 900), theme: forceDark,
+    persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
+    indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+    assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
+
 proc listMarks(fx: Fixtures) =
   ## The Project window draws no station moves (they are listed in the Trace rules window),
   ## with a move in force and with the project's file having no id, in a run of its own.
@@ -162,6 +242,9 @@ proc listMarks(fx: Fixtures) =
     assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
 
 proc main*() =
+
+  withFixtures outputsFx:
+    earlierTooltips(outputsFx)
 
   withFixtures fx:
     let field = fx.dir / "field"

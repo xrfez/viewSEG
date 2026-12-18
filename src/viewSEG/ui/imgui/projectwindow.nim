@@ -229,24 +229,34 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     let made = (if c.opened == Time(): "an earlier day" else:
       c.opened.local.format("yyyy-MM-dd HH:mm"))
     let on = if c.name.len > 0: c.name else: s.name
+    var marksKept = ""
+    var applyNote = ""
+    if c.marks > 0:
+      marksKept = ". " & keptWords(EditLists(), c.marks) & " kept."
+      applyNote = ". Its pick marks stay with the old content."
+    let rowText = if c.unconfirmed:
+      "Edits you made on " & on & " on " & made & ", not confirmed as made " &
+        "on this content: " & keptWords(c.edits) & marksKept
+    else:
+      "Edits: " & keptWords(c.edits, c.marks) & lastOpened(c)
     igPushTextWrapPos(0)
-    if c.unconfirmed:
-      igTextUnformatted(("Edits you made on " & on & " on " & made & ", not confirmed as made " &
-        "on this content: " & keptWords(c.edits, c.marks)).cstring, nil)
-    else: igTextUnformatted(("Edits: " & keptWords(c.edits, c.marks) & lastOpened(c)).cstring, nil)
+    igTextUnformatted(rowText.cstring, nil)
     igPopTextWrapPos()
     marks.mark("project.earlier." & $i)
+    marks.mark("project.earlier.text." & $i & " " & rowText)
     let fits = c.traces > 0 and c.traces == s.len
     let (given, takenOff) = st.replaceCounts(s.path, c.edits)
+    let applyHelp =
+      if fits and c.unconfirmed: "This file's edits become these: " & $given & " given, " &
+        $takenOff & " taken off. One step: Edit > Undo takes it back"
+      elif fits: "Apply the earlier output's edits to " & s.name & " by trace number, as " &
+        "one step: Edit > Undo takes it back"
+      elif c.traces == 0: "Not offered: how many traces the earlier output had is not " &
+        "known, so its trace numbers may not be these"
+      else: "Not offered: the earlier output had " & $c.traces & " traces, this file has " &
+        $s.len & ", so its trace numbers are not these"
     if button("Apply them to this file", "project.earlier.apply." & $i,
-        (if fits and c.unconfirmed: "This file's edits become these: " & $given & " given, " &
-          $takenOff & " taken off. One step: Edit > Undo takes it back"
-        elif fits: "Apply the earlier output's edits to " & s.name & " by trace number, as " &
-          "one step: Edit > Undo takes it back"
-        elif c.traces == 0: "Not offered: how many traces the earlier output had is not " &
-          "known, so its trace numbers may not be these"
-        else: "Not offered: the earlier output had " & $c.traces & " traces, this file has " &
-          $s.len & ", so its trace numbers are not these"), fits and checking.len == 0,
+        applyHelp & applyNote, fits and checking.len == 0,
         marks) and ui.focusProject.acts:
       res.commands.add Command(kind: ckImportEdits, panel: MainPanel, listPath: c.doc,
         replaceEdits: c.unconfirmed)

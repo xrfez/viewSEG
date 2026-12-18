@@ -803,10 +803,11 @@ second.
 - **An earlier output is said, kept and listed.** When a file has changed content or
   the saved edits cannot be confirmed as its own, the Project window lists the earlier
   output under the shown file and Messages warns once per output. The row, the warning
-  and the agent's `earlierOutputs` give the pick mark count beside the edits
-  ("2 killed, 2 pick marks"). Reopening refreshes the counts in the Project window and
-  `earlierOutputs`. **Apply them to this file** copies only the edits in one step that
-  Edit > Undo takes back. Apply requires the same number of traces in both files.
+  and the agent's `earlierOutputs` give the pick mark count beside the edits. For unconfirmed
+  edits, the Project row lists them separately ("2 killed. 2 pick marks kept."). Reopening
+  refreshes the counts in the Project window and `earlierOutputs`. **Apply them to this file**
+  copies only the edits in one step that Edit > Undo takes back. Its tooltip says that any
+  pick marks stay with the old content. Apply requires the same number of traces in both files.
   When Apply is unavailable, its tooltip explains why. **Forget them** removes the
   earlier output's edits and any pick marks. Its tooltip gives the count when there are
   pick marks.
