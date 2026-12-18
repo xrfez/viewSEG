@@ -107,8 +107,14 @@ proc main*() =
     proc reloadMaps(f: FrameInfo): bool =
       beforeReload = f.core.vendorGen
       reloadFrom = f.core.log.nextSerial
+      # a map dropped into the project's folder: the reload changes the maps
+      createDir(job / "vendormaps")
+      writeFile(job / "vendormaps" / "late.nif", "(.nif27)\n(vendormap \"late\" (version 1) " &
+        "(match (format segy))\n  (doc \"a map for the test\")\n  (target (kind " &
+        "binaryHeaderBytes) (name binaryInfo)\n    (field lateInterval (at 17) (enc u16))))\n")
       clickWhen(f, "menu.Reload vendor maps")
     proc vendorReminder(f: FrameInfo): bool =
+      result = false
       if f.core.vendorGen <= beforeReload: return false
       for entry in f.core.log.since(reloadFrom):
         if entry.source == "vendor maps" and "keep the layout they were opened with" in entry.text:

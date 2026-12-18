@@ -4707,12 +4707,21 @@ proc refetchVendorLines(state: var AppState) =
     elif state.panels[k].shownFields.anyIt(it.field == hfVendor):
       state.refetch(k, keepTiles = true)
 
+func sameMaps(a, b: seq[VendorMapInfo]): bool =
+  ## Whether two loads hold the same maps: the same files, names and targets, in order.
+  result = a.len == b.len
+  if result:
+    for i in 0 ..< a.len:
+      if a[i].name != b[i].name or a[i].file != b[i].file or a[i].appliesTo != b[i].appliesTo:
+        return false
+
 proc takeVendor(state: var AppState; m: sink Msg) =
   ## A load of the vendor maps: made the registry in force under the project's
   ## rule, and said in a line of Messages each (what it loaded, what it left
   ## out, and why).
   if m.vendorGen < state.vendor.asked: return # a newer load is on its way
   state.vendor.job = NoJob
+  let mapsChanged = not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
   state.vendor.load = move m.vendorLoad
   inc state.vendor.gen
   template load: untyped = state.vendor.load
@@ -4725,9 +4734,12 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")
-  if state.sessions.len > 0:
-    let ending = if state.sessions.anyIt(not it.gathered):
-      " until they are reopened (File > Reopen with options...)." else: "."
+  if state.sessions.len > 0 and mapsChanged:
+    var ending = "."
+    if state.sessions.allIt(not it.gathered):
+      ending = " until they are reopened (File > Reopen with options...)."
+    elif state.sessions.anyIt(not it.gathered):
+      ending = "; a file opened from disk can be reopened (File > Reopen with options...)."
     said.add (sevInfo, "The open files keep the layout they were opened with" & ending, "")
   for p in load.problems: said.add (sevWarning, p.problemLine, p.file)
   for line in load.shadowed: said.add (sevInfo, "The vendor header map " & line & ".", "")

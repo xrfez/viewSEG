@@ -203,6 +203,16 @@ proc main*() =
         problems.add "a gather alone needs one layout reminder and no reopen suggestion"
       doAssert problems.len == 0, problems.join("\n")
 
+      # a quiet reload: no map before, none after, a file open: nothing to say
+      removeFile(mapFile)
+      st.reload()
+      doAssert st.settle(st.vendorGen == 4 and st.vendorLoad.maps.len == 0)
+      let quietFrom = st.lines.len
+      st.reload()
+      doAssert st.settle(st.vendorGen == 5)
+      doAssert not st.lines[quietFrom .. ^1].anyIt(Reminder in it),
+        "a reload that changed no map said the layout reminder"
+
     block aProjectsMapsComeFirst:
       var st = initAppState()
       st.setVendorFolders(folders[1 .. ^1])
