@@ -364,6 +364,9 @@ export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitin
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog, flowGeometry.GatherRunning,
   flowGeometry.GatherNoSensor, flowGeometry.GatherSurveyLoading,
   flowGeometry.GatherSurveyUpdating, flowGeometry.GatherNoFiles
+# The station moves and trace rules lists; `setStationMoves` and `setTraceRules` pass on.
+import flows/records as flowRecords
+export flowRecords.setStationMoves, flowRecords.setTraceRules
 from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters
@@ -1009,8 +1012,6 @@ proc storeEdits(state: var AppState) =
 proc takeRecords(state: var AppState; m: sink Msg)
 proc dropOldJoins(state: var AppState)
 proc takeGatherWritten(state: var AppState; ans: Answer)
-proc followMoves(state: var AppState; docChanged: bool)
-proc writeLists(state: var AppState; parts: set[ListPart])
 proc reopenIfImportClosed(state: var AppState; store: StoreId)
 
 const HandOverWait* = initDuration(seconds = 2)
@@ -2403,49 +2404,12 @@ proc selectShotRows(state: var AppState; wanted: seq[int]; traces: bool;
     state.stSelRev = state.selection.selectedRevision
     state.stShown = state.shownGather(k)
 
-proc followRules(state: var AppState; docChanged: bool) =
-  if docChanged and state.project.dir.len > 0:
-    state.projectChanged()
-    state.writeLists({lpRules})
-  else:
-    inc state.project.revision
-  inc state.rulesRevision
-  for j in 0 ..< state.panels.len:
-    if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
-
-proc listsEditProblem(state: AppState): string =
-  if state.importRunning:
-    result = "a records database import is running"
-  elif state.dbFind.waits(state.project.dir):
-    result = "the project is waiting for its records database"
-  elif state.lists.opening or (not state.inProject and state.project.job != NoJob):
-    result = StillOpeningWords
-
 proc adoptRuleBaseline(state: var AppState; rules: TraceRules) =
   state.keptUndo.keepItIf(it.kind != kuRules)
   state.keptRedo.keepItIf(it.kind != kuRules)
   reset state.ruleOverlay
   state.project.doc.traceRules = rules
   state.followRules(false)
-
-proc rememberRuleEdit(state: var AppState; step: sink RuleStep; origin: CommandOrigin) =
-  let stored = step.stored
-  if origin == coAgent and (step.agentEntry or not stores(origin, knKeep, state.agentLevel)):
-    state.notKept = true
-  state.pushKept(KeptStep(kind: kuRules, agentEntry: step.agentEntry, touchedKept: stored,
-    ruleStep: step))
-  state.followRules(stored)
-
-proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
-  ## Replaces the live list with `rules`. With keep authority, replaces the kept list too.
-  ## A changed pair makes one history step and has the panels read their records again.
-  ## Leaves both copies alone while the lists are opening or the database is being imported.
-  assertUiThread()
-  if state.listsEditProblem().len > 0: return
-  var step = replaceTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
-    state.ruleOverlay.on, rules,
-    stores(origin, knKeep, state.agentLevel), origin)
-  if step.isSome: state.rememberRuleEdit(move step.get, origin)
 
 var lookupWait* = initDuration(seconds = 10)
   ## how long a lookup the program asked for itself is waited for before it is asked again
@@ -3716,13 +3680,6 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
     by: CommandOrigin)
 
-proc writeLists(state: var AppState; parts: set[ListPart]) =
-  ## The lists, owed when `parts` change. Not on every document write (that races the open-read).
-  if state.project.dir.len == 0: return
-  let id = state.lists.write(state.records, state.project.doc.stationMoves,
-    state.project.doc.traceRules, parts)
-  if id != NoRequest: state.recRequests[uint64(id)] = RecWrite(kind: rwLists)
-
 proc forgetFileMemory(state: var AppState) =
   ## What is remembered about the files opened this run, handed to the store thread and
   ## waited for (`handOverRecords`, at most `HandOverWait`; what is not confirmed written is
@@ -4597,39 +4554,6 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
       state.log.add(sevWarning, "project", "The survey's original files could not be looked " &
         "at: " & job.error & ".")
   else: result = false
-
-proc followMoves(state: var AppState; docChanged: bool) =
-  if docChanged and state.project.dir.len > 0:
-    state.projectChanged()
-    state.writeLists({lpMoves})
-  inc state.project.revision
-  state.queueOpenMoves()
-
-proc applyMoveEdit(state: var AppState; origin: CommandOrigin;
-    edit: proc(value: var StationMoves): KeptFit): EditKept =
-  ## Applies `edit` to the moves in effect, and again to the document when
-  ## `stores`. The document is never assigned the list in effect.
-  let live0 = state.stationMoves
-  let kept0 = state.project.doc.stationMoves
-  let on0 = state.moveOverlay.on
-  result = state.editOverlay(origin, knKeep, state.moveOverlay, state.project.doc.stationMoves,
-    edit)
-  if result.fit != kfSame: state.followMoves(result.stored)
-  if origin == coWindow and result.fit != kfSame:
-    state.pushKept(KeptStep(kind: kuMoves, agentEntry: result.agentEntry,
-      touchedKept: result.stored, moveLive0: live0, moveLive1: state.stationMoves,
-      moveKept0: kept0, moveKept1: state.project.doc.stationMoves, moveOn0: on0,
-      moveOn1: state.moveOverlay.on))
-
-proc setStationMoves*(state: var AppState; moves: StationMoves; origin: CommandOrigin) =
-  ## Replaces the station moves with `moves` (the list the caller means to keep,
-  ## not a copy of what is in effect) and has every open file take them.
-  ## What a save writes changes only when `stores`. Never reads a file on this thread.
-  assertUiThread()
-  discard state.applyMoveEdit(origin, proc(value: var StationMoves): KeptFit =
-    if value == moves: return kfSame
-    value = moves
-    kfApplied)
 
 proc noteScales(state: var AppState) =
   ## While the amplitude is read in physical units: one Messages line for the shown record,

@@ -95,6 +95,8 @@
 ## resample panels when the first-break model changes.
 ## With either QC storage pair removed on its own, importsPointDown named mapqc's import
 ## of base for command refusals or survey for marking the project document changed.
+## With any one of the four pairs of `core/flows/records` removed on its own, `importsPointDown`
+## failed: "core/flows/records imports core/flows/<base, geometry, plots or survey>".
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -185,6 +187,12 @@ const
     # file when showing a shot record or a receiver gather, words the gather, mirrors its edits,
     # notes its source files and keeps the index cache.
     ("core/flows/geometry", "core/flows/files"),
+    # A changed list of station moves or trace rules queues the open files' moves, resamples the
+    # panels, marks the project document changed and is edited through the shared overlay.
+    ("core/flows/records", "core/flows/base"),
+    ("core/flows/records", "core/flows/geometry"),
+    ("core/flows/records", "core/flows/plots"),
+    ("core/flows/records", "core/flows/survey"),
   ]
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
