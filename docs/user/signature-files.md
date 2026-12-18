@@ -375,8 +375,9 @@ share one value (same unit, same curve).
   and, when the ground force is opposite and that peak is negative, that the controller counts the
   same relation as in phase.
 - **Accelerometer set (a `.vib`).** Set B is the default: the set the `.dat` file records. Set A
-  (traces 5 to 7) is the set the controller's QC report follows, probably. The choice is this
-  window's only; it is not remembered for the next file.
+  (traces 5 to 7) is the set the controller's QC report follows, probably. A writable project
+  stores the choice on the vibrator QC profile, and the next `.vib` opens with it. With no
+  project it is not stored.
 - **Force units.** The ground force is in counts (a `.dat`) or pound-counts (a `.vib`) until you
   give a scale in the settings wheel (Force): counts per lbf for a `.dat`, the accelerometer constant for
   a `.vib` (with the header's sensitivity of the set judged). The force then reads in newtons
