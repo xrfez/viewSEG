@@ -3,10 +3,10 @@
 ##
 ## - `inspectProjectWork` checks the document, lock and writability before a restart.
 ##   It leaves the new copy to open the project and keep its lock.
-## - `openProjectWork` (interactive lane) reads the project document, takes
-##   the lock between programs, gives a document with no id (made by 0.5.1 and earlier)
-##   one, saved before its records database is looked up, reads the project's window
-##   arrangement, and looks at the data folders. With a
+## - `openProjectWork` (interactive lane) takes the lock between programs and reads
+##   the project document under that lock. It saves an id when the id field is absent,
+##   then looks up the records database, reads the project's window arrangement, and
+##   looks at the data folders. With a
 ##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
 ## - Project imports and updates write to the records database in `projectjobs/surveyimport`.
@@ -25,11 +25,11 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, options, os, sets, strutils, sysrand, times]
+import std/[locks, options, os, sequtils, sets, strutils, sysrand, times]
 when not defined(windows):
   from std/posix import ENOENT, ENOTDIR
 from command import coAgent, coWindow
-import diskio, displaypresets, filesystem, identity, inbox, jobs, layouts, persist, processing,
+import diskio, displaypresets, filesystem, identity, inbox, jobs, layouts, nif, persist, processing,
   project, projectnif, vendormaps
 import app/[defaultproject, relaunch]
 import projectjobs/[dbtransfer, jobpost, surveyrestore]
@@ -265,7 +265,9 @@ proc giveId(path: string; d: var ProjectDoc) =
   ## it there whole: its records database is found by the id. A failed save raises `IOError`.
   d.id = newProjectId()
   try:
-    writeWhole(path, projectDocument(d))
+    let (text, problem) = projectDocumentChecked(d)
+    if problem.len > 0: raise newException(IOError, problem)
+    writeWhole(path, text)
   except CatchableError:
     raise newException(IOError, "the project could not be given an id (" &
       getCurrentExceptionMsg().splitLines()[0] & ")")
@@ -293,19 +295,25 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         if fs.dirExists(dir): checkFolderFree(dir) # before the lock: a refusal leaves no lock
         else: makeProjectDir(dir, made)
         made.rootDirs = made.dirs.len
-      else:
+      var check: LockProbe
+      if not probe:
+        letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
+        result.lock = fs.lockFile(lockPath, initDuration(), trackCreation = result.created)
+        check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
+      var idMissing = false
+      if not result.created:
         var text = ""
         let why = readDocument(doc, text)
         if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
           why & ")")
-        result.doc = readProject(text, ProjectFileName, result.problems)
-      var check: LockProbe
-      if probe:
-        check = fs.probeLockFile(lockPath)
-      else:
-        letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
-        result.lock = fs.lockFile(lockPath, initDuration(), trackCreation = result.created)
-        check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
+        let nodes = parseNif(text, ProjectFileName)
+        result.doc = readProject(nodes, ProjectFileName, result.problems)
+        # Use the same first project tree as readProject. An unreadable id is still present.
+        for node in nodes:
+          if node.isTree("project"):
+            idMissing = not node.kids.anyIt(it.isTree("id"))
+            break
+      if probe: check = fs.probeLockFile(lockPath)
       if not check.available:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
         except CatchableError: discard
@@ -326,7 +334,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         ctx.setPhase(result.refusal)
         return
       if probe: return
-      if result.doc.id.len == 0: giveId(doc, result.doc)
+      if idMissing: giveId(doc, result.doc)
       prepareVendorFolder(dir)
       try:
         writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
@@ -369,8 +377,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## and only removes a lock file it made.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
-  ## A document with no id is given one and saved before the records database is looked up;
-  ## a failed save fails the open and lets the lock go.
+  ## An existing document is read under the project lock. If its id field is absent, a new id
+  ## is saved before the records database is looked up. A failed save fails the open and lets
+  ## the lock go.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
   ## With `records` (the configuration folder of the records databases), a project opened
   ## with no records database there notes the one of its id whose folder is gone

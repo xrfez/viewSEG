@@ -1,6 +1,6 @@
 ## A writable project's records database is its own, under the configuration folder
 ## (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty when it is
-## not there. Nothing is written to or read from the project folder.
+## not there. The working database lives outside the project folder.
 ##
 ## - records made in project A are not seen in project B or with no project, and are there
 ##   again when A is opened again;
@@ -14,6 +14,10 @@
 ##   reopen keeps the id and the database. A failed save of the id is said, opens nothing,
 ##   leaves the file as it was and lets the lock go. A held project and a folder that cannot
 ##   be written are refused as before and their file is not given an id.
+## - a startup and an overlapping open keep the first saved id and use the same database.
+## - an id field that cannot be read is left as it was.
+## - an id that would make the document too large is refused, with the original file
+##   intact and the lock released.
 ## - a kill made with no project is not copied into a new project: the plot shows none, the
 ##   project's database has no row, a reopen still has none, and closing the project shows
 ##   the kill again from the user's database. `bringMemory` brings nothing, true or false.
@@ -25,15 +29,20 @@
 ## before the folder's check, "a project in a folder that cannot be written was given an id";
 ## with the save's error not translated, "the failed save was not said"; with the lock kept
 ## after a failed open, "a failed save kept the lock".
+## With the document from before the lock, "the delayed opener replaced the id".
+## With an unreadable id treated as missing, "a malformed id was changed".
+## With the checked save bypassed, "an oversized id save opened the project".
+## With an id assigned at every open, "the id changed at a reopen".
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
 
 import parseSEG
 from viewSEG/core/flows/survey import submitSurveyFill, submitSurveyClear
 from viewSEG/core/records/jobqueries import SurveyPreplot
-import std/[assertions, os, sequtils, strutils, times]
+import std/[assertions, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/dbfind import asking
+from viewSEG/core/nif import MaxNifBytes
 import viewSEG/core/[project, projectnif]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
 import viewSEG/core/filesystem
@@ -103,6 +112,7 @@ proc main*() =
     block isolated:
       var st = start(config)
       st.newProject(job, field)
+      let id = st.project.doc.id
       let db = st.recordsFile
       doAssert db == projectDb(config, job), db
       doAssert countsOf(db).contents == 0, "a new project's database was not empty"
@@ -125,6 +135,7 @@ proc main*() =
       st2.shutdown()
       var back = start(config)
       back.openProject(job)
+      doAssert back.project.doc.id == id, "the id changed at a reopen"
       back.showFile(a)
       doAssert back.editsOf(0).has(teKilled, 5), "not there when the project is opened again"
       doAssert back.recordsFile == db
@@ -274,6 +285,72 @@ proc main*() =
       third.showFile(a)
       doAssert third.editsOf(0).has(teKilled, 4), "the kill was not kept at a reopen"
       third.shutdown()
+
+    block overlappingOpens:
+      let dir = fx.dir / "Overlapping"
+      let doc = documentOf(dir)
+      createDir(dir)
+      writeFile(doc, projectDocument(ProjectDoc(name: "Overlapping")))
+      var delayed = start(config)
+      delayed.agentLevel = alKeep
+      delayed.keepDefaultProjectIn(config)
+      let lockPath = dir / LockName
+      install()
+      fault(lockPath, fkHang, {foOpen})
+      defer:
+        release(lockPath)
+        setFsHook(nil)
+        delayed.shutdown()
+      delayed.openStartupProject(some(dir), coAgent, @[])
+      doAssert waitUntil(hung() == 1), "the first opener did not reach the lock"
+      # The hook already waiting keeps its fault while the other opener runs.
+      setFsHook(nil)
+      var first = start(config)
+      first.openProject(dir)
+      doAssert first.settle(first.recordsReady)
+      let id = first.project.doc.id
+      let db = first.recordsFile
+      doAssert isProjectId(id), id
+      first.shutdown()
+      release(lockPath)
+      doAssert delayed.settle(delayed.inProject and delayed.projectOpening.len == 0 and
+        delayed.recordsReady), "the delayed opener did not open the project"
+      doAssert delayed.project.doc.id == id, "the delayed opener replaced the id"
+      doAssert delayed.recordsFile == db and delayed.recordsFile == projectDb(config, dir),
+        delayed.recordsFile
+
+    block malformedId:
+      for field in ["(id \"ABCDEF0123456789ABCDEF0123456789\")", "(id 1)"]:
+        let dir = fx.dir / "Malformed"
+        createDir(dir)
+        let doc = documentOf(dir)
+        let text = "(project (version " & $ProjectVersion & ") (name \"Malformed\") " & field & ")"
+        writeFile(doc, text)
+        var st = start(config)
+        defer: st.shutdown()
+        st.openProject(dir)
+        doAssert readFile(doc) == text, "a malformed id was changed"
+        doAssert st.project.doc.id.len == 0, "a malformed id was replaced in memory"
+
+    block oversizedId:
+      let dir = fx.dir / "Large"
+      let doc = documentOf(dir)
+      createDir(dir)
+      let prefix = "(project (version " & $ProjectVersion & ") (name \"Large\") (extra \""
+      let suffix = "\"))"
+      let text = prefix & repeat('x', MaxNifBytes - prefix.len - suffix.len) & suffix
+      writeFile(doc, text)
+      var st = start(config)
+      defer: st.shutdown()
+      st.apply Command(kind: ckOpenProject, projectPath: dir)
+      doAssert st.settle(st.projectOpening.len == 0 and st.jobs.active.len == 0)
+      doAssert st.project.dir != dir, "an oversized id save opened the project"
+      doAssert st.log.anyIt("could not be given an id" in it.text and
+        "larger than 4 MB" in it.text), "the oversized id save was not said"
+      doAssert readFile(doc) == text, "an oversized id save changed the file"
+      var lock = fs.lockFile(dir / LockName, initDuration())
+      doAssert lock.locked, "an oversized id save kept the lock: " & lock.failure
+      fs.unlock(lock)
 
     block notCarried:
       # a kill made with no project stays in the user's database; a new project shows none

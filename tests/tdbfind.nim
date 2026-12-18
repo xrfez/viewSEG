@@ -13,7 +13,7 @@
 ## - leaving drops the question, and a take whose project was left is not waited for.
 ## - an answer with nothing asked does nothing; the database open now is not offered; a take
 ##   into a folder whose database holds records moves nothing.
-## - a project without an id: no question.
+## - a project given an id at open uses its own empty database without a question.
 ##
 ## Seen to fail first (today's open, before the question): the renamed project opened a new
 ## empty database, "the renamed project's survey is gone". Each guard removed alone failed:
@@ -45,6 +45,8 @@
 ## The refusals said "this project folder's records directory" of the aside, and the No message
 ## promised the offer while the project's database holds no records; the check type was
 ## private and the move had no raises list (takeChecked did not compile).
+## Ignoring which tree is the project changed its id ("the renamed project's survey is gone").
+## Without assigning an absent id, "Plain did not get an id".
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
@@ -591,7 +593,9 @@ proc main*() =
       st = start(config)
       st.openProject(plain)
       doAssert not st.dbFind.asking
-      doAssert st.recordsFile == recordsFileIn(config), st.recordsFile
+      doAssert st.settle(st.recordsReady)
+      doAssert isProjectId(idOf(plain)), "Plain did not get an id"
+      doAssert st.recordsFile == dbOf(config, plain), st.recordsFile
       st.answerDbFind(yes = true)
       doAssert st.jobs.active.len == 0, "an answer with nothing asked started a take"
       st.shutdown()

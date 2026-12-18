@@ -12,15 +12,15 @@ remembered about each file (its kills, reversals and the like, keyed by the file
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
 uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`: the project's
-working database, on this computer. A project whose `project.nif` has no id (made by 0.5.1
-and earlier) is given one when it opens: after its lock and folder checks, and before its
-database is looked up, the new id is written into `project.nif` whole, so the project has its
-own database from then on, empty at first; its survey is imported again (Import again). A
-project that is refused (another program has it open, its folder cannot be written) or only
-inspected before a restart is not given one; an id that cannot be saved is said, the project
-is not opened and its lock is let go. Every open of the project (from the window, by an agent,
-at a start, the default project) records in it the project's name, its folder and the time
-of the open. Edit > File memory... names it and its path, lists the
+working database, on this computer. viewSEG reads `project.nif` while holding the project
+lock. If the file lacks an id field (as in 0.5.1 and earlier), viewSEG saves a new id before
+looking up the project's database. The database starts empty. A malformed id field stays
+as it was on disk at open, and Messages gives the reading problem. Projects that pass only
+the inspection before restart receive their id when they open. If the project cannot be
+written or the save would put the document over its limits, Messages gives the reason and
+viewSEG refuses the open and releases any lock it took. Every open of the project (from the
+window, by an agent, at a start, the default project) records in it the project's name, its
+folder and the time of the open. Edit > File memory... names it and its path, lists the
 files it remembers, says what it holds (its files, edits, job rows, size on disk and the
 free part later writes reuse) and what removing old records would take (the files not seen
 for the age limit, a setting of 365 days to begin with, and those that keep nothing).

@@ -114,9 +114,9 @@ moves on the same computer, viewSEG offers to reuse its database only if the des
 can accept it. You confirm the move, and Messages explains any failure.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
-for locating moved data folders across Linux and Windows, merging or replacing surveys,
-updating changed originals, importing a missing survey again (including older SEG P1 files),
-and maintaining the database.
+for opening older projects, locating moved data folders across Linux and Windows, merging or
+replacing surveys, updating changed originals, importing a missing survey again (including
+older SEG P1 files), and maintaining the database.
 On startup, named files wait for the project's database and survey checks, including any
 question about reusing its database.
 
