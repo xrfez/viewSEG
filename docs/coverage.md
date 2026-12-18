@@ -39,7 +39,7 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.25.0: capabilities | names | processSEG 0.15.0: capabilities | names |
+| Status | parseSEG 0.25.1: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 73 (31 in part) | 257 | 57 (33 in part) | 331 |
 | `internal` | 25 | 77 | 10 | 94 |
@@ -460,10 +460,10 @@ name, so these are building blocks for code that works on raw headers.
 
 ## In the next library release
 
-None at present: parseSEG 0.23.1 and processSEG 0.15.0, the releases this repository pins,
+None at present: parseSEG 0.25.1 and processSEG 0.15.0, the releases this repository pins,
 are in the tables above. While a release is being prepared, a working tree of it can be
 linked at `deps/next/parseSEG` or `deps/next/processSEG`; the check then reads its committed
-`HEAD` and holds the tables of this section, `### parseSEG (after 0.23.1)` and
+`HEAD` and holds the tables of this section, `### parseSEG (after 0.25.1)` and
 `### processSEG (after 0.15.0)`, to the names it adds.
 
 ## Not exposed
