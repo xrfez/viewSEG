@@ -549,6 +549,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     if kind == ckQcLimits and state.project.doc.qcLimits != limits:
       done["sentence"] = %LimitsKeepCounts
     if kind == ckMapFilters: done["filters"] = state.mapFilterResults(DefaultListed)
+    if kind == ckPickVerdict and not ignored: done["handed"] = %true
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
       done["restarting"] = %restartingAnswer(state.relaunchProject)
@@ -798,6 +799,7 @@ proc busy*(state: AppState; fe: Frontend): seq[string] =
   for w in state.spectra:
     if w.waiting: result.add w.title & ": its spectrum"
   if state.compareWaiting: result.add "a compare slot: its copy"
+  for w in state.pickWritesOut: result.add w
   for title in state.plotsWaiting: result.add title & ": its numbers"
   for k in 0 ..< state.panels.len:
     if state.panels[k].role == prAux and not state.auxOpen: continue

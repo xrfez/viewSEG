@@ -6,6 +6,7 @@
 import std/[options, strutils]
 from processSEG/qc/amplitude import AmplitudeParams
 from mapkinds import ColourBy, TemplateShape
+from records/pickstore import PickVerdict
 import agentlevels, analysis, compare, components, crsdef, cutgather, displaypresets, edits,
   inspector, jobs,
   join, mapstate, mapview, noisearea, openchoice, outputbinary, outputnames, outputtext, panels,
@@ -370,6 +371,11 @@ type
     ckOwnPosition = "own position"
       ## read the position a trace's own header gives its receiver, as the file has it on disk,
       ## off the UI thread, for the station move's choice; changes nothing
+    ckPickVerdict = "pick verdict"
+      ## keep an agent's verdict on the program's first-break pick of one trace of the record a
+      ## panel shows, or its own pick (an override), with the reason; the program adds its
+      ## own numbers. Kept in the project's records database; a second verdict on the trace
+      ## replaces the first
     ckReceiverGather = "receiver gather"
       ## collect one receiver station's trace from every listed seismic file into one record
       ## held in memory, for looking at; read-only, nothing is written, on a job
@@ -484,7 +490,7 @@ type
     of ckGather, ckView, ckDisplay, ckHeader, ckSort, ckReverseAll, ckBack, ckShowFile,
         ckShowTrace, ckEdit, ckUndoEdit, ckRedoEdit, ckClearEdits, ckExportEdits, ckImportEdits,
         ckFilter, ckRetry, ckStopReading, ckPrepare, ckProcessing, ckDisplayPreset, ckOwnFilter,
-        ckTimeShift, ckOpenPair, ckCorrelate:
+        ckTimeShift, ckOpenPair, ckCorrelate, ckHover, ckPickVerdict:
       panel*: PanelId ## the panel's id (1: the Seismic window; 0 retries the folder)
       gather*: int ## ckGather: index into the file's gathers
       path*: string
@@ -533,7 +539,19 @@ type
       correlate*: bool
         ## ckCorrelate: true shows the correlated record of the file the Seismic
         ## window shows; false shows the raw record and closes the derived view
-    of ckHover: trace*: int ## survey-wide trace id; -1 for none
+      trace*: int
+        ## ckHover: survey-wide trace id; -1 for none; ckPickVerdict: the survey-wide id of
+        ## the trace judged (the `trace` of the `picks` part), in the record the panel shows
+      verdict*: PickVerdict
+        ## ckPickVerdict: `good` or `bad` (of the program's pick), `cannot judge`, or `none`
+        ## (an override alone)
+      pickMs*: Option[float64]
+        ## ckPickVerdict: the trace's break as the agent picks it (an override), in file time
+        ## (ms, as the `pick` column; never with the plot's shifts); absent for none. A
+        ## verdict without it takes an earlier override away
+      reason*: string
+        ## ckPickVerdict: what the trace shows that the verdict or override rests on (cut to
+        ## 256 bytes); an override's thresholds are said here
     of ckSelect:
       traces*: seq[int] ## survey-wide trace ids
       mode*: SelectMode ## how they change the selection

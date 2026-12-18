@@ -151,8 +151,8 @@ import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
 import app/[gathersources, gatheredits, layoutreads, plotchoices, vibchoices]
-import app/[dbfind, joinreports, listsync, projectdbs, recordspage, surveycount, surveygrids,
-  surveypreview, surveyrequest, surveywork]
+import app/[dbfind, joinreports, listsync, pickstate, projectdbs, recordspage, surveycount,
+  surveygrids, surveypreview, surveyrequest, surveywork]
 import app/refindexask
 import app/rulechanges
 import app/relaunch
@@ -4663,6 +4663,33 @@ proc redoTraceRules*(state: var AppState): bool {.inline.} =
   ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
   state.walkKeptHistory(false, true, listsEditProblem, restoreKept)
 
+proc pickVerdict(state: var AppState; cmd: Command) =
+  ## Glue for `ckPickVerdict`: the panel's record and how its file is remembered, for
+  ## `pickstate.verdict`.
+  let k = state.findPanel(cmd.panel)
+  let i = if k < 0: -1 else: state.shownFile(k)
+  let r = if i < 0: -1 else: state.rememberedAt(state.sessions[i].path)
+  let standing =
+    if r < 0: fsSession
+    else:
+      case state.remembered[r].state
+      of rsConfirmed: fsConfirmed
+      of rsNew: fsNew
+      of rsReading, rsLookingUp, rsChecking: fsIdentifying
+      of rsSession: fsSession
+  let target = markTarget(state.inProject, state.recordsStore, state.recordsState,
+    state.recordsWhy, cmd.panel, k >= 0, (if i < 0: nil else: state.sessions[i]), standing,
+    (if r < 0: NoContent else: state.remembered[r].content), i >= 0 and
+    state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,
+    (if i < 0: FirstBreaks() else: state.shownBreaks(k)),
+    (if i < 0: PanelLayout() else: state.panels[k].layout))
+  let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
+  if why.len > 0: state.ignore(cmd, why)
+
+func pickWritesOut*(state: AppState): seq[string] {.inline.} =
+  ## The pick verdicts handed to the records database and not answered, one line each.
+  state.verdicts.writesOut
+
 proc keptListCommand(state: var AppState; cmd: Command) =
   let why = state.listsEditProblem()
   if why.len > 0: state.ignore(cmd, why)
@@ -6485,6 +6512,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFileAuxMark: state.fileAuxMark(cmd)
   of ckProjectAuxMark: state.projectAuxMark(cmd)
   of ckStationMove, ckTraceRule: state.keptListCommand(cmd)
+  of ckPickVerdict: state.pickVerdict(cmd)
   of ckTraceRulesAction: state.traceRulesAction(cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)

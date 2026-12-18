@@ -38,7 +38,7 @@ from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConfl
   ewWritten, kcApart, Lookup, nsOf, OpenStamp, parseRecordKey, partValue, RecordKeyKind,
   sfDuplicate, timeOfNs, toEditLists, treatOf
 import ../app/[dbfind, gatheredits, jobcountpoll, jobcounttabs, listsync, mapcounts, mapfold,
-  recordspage, rulechanges, shottable]
+  pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
 from ../reads/files import boundPath, editsAt, importRunning, keyOf, pendingParts, recordsAccess,
   recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
@@ -1041,12 +1041,14 @@ proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = fals
     (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =
       (NoStore, ssClosed, "", false)
     state.lists.restart(NoStore, false)
+    state.verdicts.restart()
     return
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
     OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
     at: nsOf(getTime())))
   state.lists.restart(state.recordsStore, kind == skProject)
+  state.verdicts.restart()
   if state.recordsStore == NoStore:
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
   if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
@@ -1099,6 +1101,7 @@ proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
     if m.kind == mkRecordsDone and state.recordsPage.takeCompacted(state.jobs,
         state.inbox.poster, state.log, state.recordsAccess, m.recAnswer, state.spared): return
+    if m.kind == mkRecordsDone and state.verdicts.written(m.recAnswer, state.log): return
     if m.kind == mkRecordsPage and not state.mapCounts.isNil:
       discard state.mapCounts.take(m.recAnswer)
     if m.kind == mkRecordsPage and not state.mapFold.isNil:

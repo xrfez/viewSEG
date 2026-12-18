@@ -845,6 +845,12 @@ proc main*() =
       st.agent(%*{"kind": "sensor", "sensorComponent": 2, "sensorForget": true})
       doAssert st.project.doc.sensors.len == 0
       st.agent(%*{"kind": "own position", "ownTrace": 0})
+      # a pick verdict is kept in the records database, not the settings: refused here, where
+      # the panel shows no record
+      st.agent(%*{"kind": "pick verdict", "panel": 1, "trace": 0, "verdict": "good",
+        "reason": "a clear break"})
+      doAssert "Ignored \"pick verdict\": no record is shown" in st.log[st.log.len - 1].text,
+        st.log[st.log.len - 1].text
       st.agent(%*{"kind": "vendor map", "vendorMap": "none"})
       st.agent(%*{"kind": "vendor map", "vendorMap": "automatic"})
       st.agent(%*{"kind": "name pattern", "patternAction": "choose",

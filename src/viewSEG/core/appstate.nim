@@ -20,7 +20,7 @@ from writeest import sizeWords
 import command
 import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
-  messagefile, plotchoices,
+  messagefile, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveypreview, surveystate, vibchoices]
 
@@ -629,6 +629,7 @@ type
     recordsStore: StoreId ## the records database open now (`storeFor`)
     recordsState: StoreState ## where it stands; `ssClosed` until it is started
     lists: ListSync ## the station moves and trace rules with the database (`app/listsync`)
+    verdicts: PickState ## an agent's pick verdicts with the database (`app/pickstate`)
     recordsWhy: string ## `ssUnavailable`: why
     recordsPath: string ## its file
     recordsHome: string ## the configuration folder `rememberFilesIn` was given

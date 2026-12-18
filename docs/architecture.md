@@ -1915,6 +1915,16 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   answer; nothing is kept in memory instead. A stored row that is not a valid mark is
   left out of a read and logged, including a source or verdict with a noncanonical
   spelling. The content's other marks are still read.
+  An agent keeps a mark with the `pick verdict` command (`core/app/pickstate`, at keep):
+  one trace of the record a panel shows, of a file whose content the project's records
+  database holds. `state` finds the panel, its file and how that file stands and hands
+  them over; pickstate refuses with the reason, or fills the program's own numbers from
+  the panel's live picks (the pick judged, the model's time, the residual against the
+  model, a basis hashed from what the picks were made with: what they were picked on,
+  the high cut, the picker's window, the second pass and its guide model, and the
+  picker's constants) and sends one `rqPicksWrite`. The answer is taken in
+  `core/flows/records` by its request id; a failed write is said in Messages, `wait`
+  names a write still out, and a switch of the database drops the writes still out.
   A step-5 database made before `pick_mark` gains the table on its first writable
   open, in place (no version change, nothing set aside); a read-only open or a
   folder copy's check uses it without the table. Its pick reads find no marks and
@@ -2688,6 +2698,8 @@ type
     records: StoreThread     # the records database of now: a writable project's own, or the user's
     lists: ListSync          # core/app/listsync: the project's station moves and trace rules
                              # with that database: read yet (edits wait), a write owed
+    verdicts: PickState      # core/app/pickstate: an agent's pick verdicts handed to that
+                             # database and not answered
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field

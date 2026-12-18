@@ -57,8 +57,8 @@ const
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
-    ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportAgain,
-    ckImportShotLog,
+    ckOwnPosition, ckPickVerdict, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey,
+    ckImportAgain, ckImportShotLog,
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
     ckRenameReference, ckAddJobCounts, ckClearJobCounts,
     ckJobSwitches, ckRunMissing, ckRunQuality, ckRunVibratorQc}
@@ -134,7 +134,7 @@ proc main*() =
         ckOutputText,
         ckOutputBinary,
         ckProjectAuxMark,
-        ckStationMove,
+        ckStationMove, ckPickVerdict,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
         ckImportDatabase,
         ckProjectFolder, ckProjectCrs,
@@ -161,7 +161,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 10 and counts[nKeep] == 41 and counts[nWrite] == 6 and
+    doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
       counts[nNever] == 19 and counts[nChange] == 75, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

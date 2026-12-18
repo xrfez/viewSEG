@@ -70,6 +70,8 @@ const
     ## filtered from a record on), which takes effect on the plots and what leaves killed
     ## traces out;
     ## a sensor (`ckSensor`) is kept in the same way and only changes the readout;
+    ## an agent's pick verdict (`ckPickVerdict`) is kept in the project's records database,
+    ## never in a seismic file, and changes nothing shown;
     ## `ckOwnPosition` only reads. A receiver gather (`ckReceiverGather`) is made in memory
     ## from the listed files, read-only, and writes nothing. An underlay (`ckUnderlay`): below
     ## keep an agent cannot change an underlay the project keeps and its own underlays last the

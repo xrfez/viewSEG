@@ -161,6 +161,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckTraceRulesAction: nNever,
     ckSensor: nKeep,
     ckOwnPosition: nLook,
+    ckPickVerdict: nKeep,
     ckReceiverGather: nChange,
     ckImportShotLog: nKeep,
     ckAnswerShotImport: nNever,
