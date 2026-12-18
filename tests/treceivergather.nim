@@ -70,11 +70,10 @@
 ## `editTraces` taken out, "an edit is refused" failed on the first edit; with the sort by record
 ## time left out, trace 0 was the first file's, not the earliest shot's; with the listed files
 ## back in the job's reads, "stepAway" ended with a cancelled gather; with the broad "gather"
-## text match in `lastSaid`, a later file message displaced the station result; with the shift
-## taken out, "a later start was not shifted"; with no survey given, no trace was found; with
-## the look for files
-## listed twice taken out, 3 traces came, not 2; with the reopen refusal taken out, "a reopen was
-## not refused"; with the gather skipped again where
+## text match in `lastSaid`, an injected late "Opened" message displaced the station result;
+## with the shift taken out, "a later start was not shifted"; with no survey given, no trace
+## was found; with the look for files listed twice taken out, 3 traces came, not 2; with the
+## reopen refusal taken out, "a reopen was not refused"; with the gather skipped again where
 ## open files take moves (either of the two places), or matched to the survey like a file (either
 ## place), "the gather did not take the move"; with a gather's earlier positions not remembered,
 ## "the move was not taken back"; with no moves queued for an arriving gather, "the move made
@@ -241,7 +240,7 @@ proc sayings(st: AppState; word: string): int =
     if e.text.contains(word): inc result
 
 proc lastSaid(log: MessageLog): string =
-  ## The newest sentence about a gather.
+  # The newest message from the receiver gather.
   for i in countdown(log.len - 1, 0):
     if log[i].source == "receiver gather": return log[i].text
 
@@ -334,11 +333,6 @@ proc moveStation(st: var AppState; x, y: float64; fromTime = NaN; forget = false
     moveFrom: (if fromTime.isNaN: 0.0 else: fromTime), moveForget: forget)
 
 proc main*() =
-  block lastSaidIgnoresFileMessages:
-    var log = initMessageLog()
-    log.add(sevInfo, "receiver gather", "Gathered 1 trace of receiver station 100/105.")
-    log.add(sevInfo, "open", "Opened a-plain.sgy: 30 traces in 1 gather")
-    doAssert log.lastSaid == "Gathered 1 trace of receiver station 100/105."
   sensorRules()
   mainThread = getThreadId()
   initLock touchLock
@@ -380,7 +374,9 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
         st.sessions[0].gathered), "no gather came: " & st.lastSaid
       let s = st.sessions[0]
-      let said = st.lastSaid
+      var log = st.log
+      log.add(sevInfo, "open", "Opened a-shot1.sgy: 30 traces in 1 gather")
+      let said = log.lastSaid
       doAssert s.name == "Receiver gather 100/105", s.name
       doAssert s.path notin paths and s.diskPath notin paths
       # time order c, b, a (the files' order reversed), then the late f and g
