@@ -27,6 +27,9 @@
 ## join parse the preceding S file twice and a project import parse it before refusing.
 ## Checking CSV as survey data dropped the table. Ignoring an open failure reported
 ## the wrong reason. Ignoring the chosen SPS kind dropped a readable project original.
+## Without `d.close()` at the end of heldPointsAndRollback, the database stayed open until
+## `main` returned (`fill` captures it, so it lives in main's closure environment), and on
+## Windows the final removeDir failed with a sharing violation on held-survey.vsdb.
 
 import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -1368,7 +1371,7 @@ proc main*() =
 
   block heldPointsAndRollback:
     let path = root / "held-survey.vsdb"
-    let d = open(path, RecordsAppId, Migrations)
+    var d = open(path, RecordsAppId, Migrations)
     proc row(point, easting: float64; fileName: string; code = "";
         lineName = "1001"; n = 1): PreplotStation =
       PreplotStation(line: 12, point: point, easting: some(9000.0), fileName: fileName,
@@ -1416,6 +1419,7 @@ END;
     d.clearSurveyRows()
     doAssert d.surveyPointPage(spReceiver, 10).len == 0
     doAssert cell(path, "SELECT count(*) FROM survey_file") == 0, "clear left survey files"
+    d.close() # `fill` keeps `d` alive until main returns: Windows cannot remove an open file
 
   block fill:
     let config = root / "config-fill"
