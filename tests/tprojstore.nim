@@ -34,8 +34,7 @@
 ## With the checked save bypassed, "an oversized id save opened the project".
 ## With an id assigned at every open, "the id changed at a reopen".
 ## With Import database refusing with "the project has no id", "Import database did not refuse
-## with the unreadable-id words"; with the notice not said (NoIdKept off), "a malformed id was not
-## said at open".
+## with the unreadable-id words".
 ## With the old id refusal, "Import again did not report that there was no missing survey".
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
