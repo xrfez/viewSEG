@@ -28,8 +28,8 @@
 ## With the Ref row's explain adding the tips of the combo's entries, "Vibrator role.ref
 ## tooltip matches the named read did not happen".
 ## A synthetic .dat/.vib pair exercises the signature controls in a writable project.
-## Changing the forcescale read's words in vibdocs while keeping the drawn tooltip
-## fails with "Vibrator forcescale tooltip matches the named read did not happen".
+## Changing any word of the forcescale read in vibdocs, the last ones too, while keeping the drawn
+## tooltip fails the named-read comparison (see the "tooltip cut" lines below).
 ## Adding " extra" to the forcescale read's words (vibdocs forceScaleTip use in the read) or
 ## to the judge read's words fails with "tooltip cut: ... glyph vertices drawn of ... expected".
 ## Removing the wrap position of plotoutput's tip() fails the same way (a long tip runs off the
@@ -654,8 +654,11 @@ proc main*() =
         proc (f: FrameInfo): bool =
           if f.core.plots.len == 0 or f.core.plots[0].waiting: return false
           let answer = f.core.plots[0].result
-          doAssert answer.vibJudged and answer.polarity.kind == pkOpposite, signature
-          doAssert "the .dat of this sweep" in answer.controllerNote, dat
+          doAssert answer.vibJudged, "the paired signature is not judged: " & signature
+          doAssert answer.polarity.kind == pkOpposite,
+            "the paired signature's polarity is not opposite: " & signature
+          doAssert "the .dat of this sweep" in answer.controllerNote,
+            "the controller note does not name the .dat: " & dat
           result = true)
       vibOptionTip("roles.link", "reverse")
       click("new plot 1.wheel")
@@ -664,11 +667,19 @@ proc main*() =
       click("new plot 1.advanced")
       var expected = ""
       step("Vibrator advanced note matches the named read", proc (f: FrameInfo) =
-        let note = f.markOf("new plot 1.advanced note")
-        expected = f.vibOptionExplain("advanced")
-        doAssert expected.len > 0, "no explanation for advanced"
-        f.moveMouse(note.centre),
+        let words = f.vibOptionExplain("advanced")
+        doAssert words.len > 0, "no explanation for advanced"
+        expected = words,
         proc (f: FrameInfo): bool = f.drawsAdvancedNote(expected))
+      step("the job weight boxes are enabled", noop, proc (f: FrameInfo): bool =
+        let reply = f.report("""{"parts":["vibratorOptions"]}""")
+        for row in reply["vibratorOptions"]["options"]:
+          if row["id"].getStr == "vibrator.1.job.holddown":
+            doAssert row["available"].getBool, "the job weight rows are not available"
+            doAssert row["explain"].getStr != NeedProjectWeights,
+              "the job weight rows ask for a project: the signature project is not writable"
+            return true
+        doAssert false, "the read has no job.holddown row")
       for (id, mark) in [("forcescale", "force scale"), ("job.holddown", "job weight Hold-down"),
           ("job.baseplate", "job weight Baseplate"), ("job.reaction", "job weight Reaction mass"),
           ("set", "set label"), ("set.b", "set B"), ("set.a", "set A")]:
