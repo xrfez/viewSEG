@@ -248,7 +248,6 @@ func importRefusal(state: AppState; path: string): string =
   let orCancel = if state.inProject and not state.survey.joining.carried: "" else: " or cancel it"
   var first = ""
   for f in state.survey.joining.files:
-    if f.kind == jkCsv: continue
     let theirs = state.contentsListed(f.path)
     if first.len == 0: first = f.path.extractFilename
     if f.path == path or kinds == {} or theirs == {} or kinds * theirs != {}:
@@ -743,10 +742,7 @@ proc fileReads(state: AppState; files: var openArray[JoinFile];
   var specs: seq[SurveyFileSpec] = @[]
   for k, f in files.mpairs:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
-    let kind = case f.kind
-      of jkSps: fkSps
-      of jkP1: fkP1
-      of jkCsv: fkUnknown
+    let kind = if f.kind == jkP1: fkP1 else: fkSps
     let choices = importChoices(f.choices, state.keptChoices(f.path))
     f.choices = some(choices)
     specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
@@ -937,8 +933,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   if problem.len > 0:
     state.log.add(sevWarning, "commands", problem)
     return
-  let keep = not carried and state.inProject and stores(cmd.origin, knKeep, state.agentLevel) and
-    files.allIt(it.kind != jkCsv)
+  let keep = not carried and state.inProject and stores(cmd.origin, knKeep, state.agentLevel)
   if cmd.overwrite and not keep:
     state.ignore(cmd, "overwrite requires a project import of SPS or SEG P1 files")
     return
@@ -985,7 +980,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     let place = state.placeOfSurvey(f.path)
     places[k] = place
     let l = if carried: state.currentLayer(f.path, cmd.joinOptions, place) else: -1
-    if f.kind != jkCsv and l < 0 and not state.surveyLoading(f.path):
+    if l < 0 and not state.surveyLoading(f.path):
       if i >= 0:
         layers[k] = true
         inc state.survey.loadSerial
@@ -1010,7 +1005,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     if loads.len == 0: state.finishImport()
   else:
     for f in files:
-      if f.kind != jkCsv and state.knownDatumless(f.path):
+      if state.knownDatumless(f.path):
         let name = f.path.extractFilename
         let sentence = onMapDatumWords(name)
         let s = state.sessions[i]
@@ -1207,13 +1202,12 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
     let s = state.sessions[i]
     state.moveQueue.keepItIf(it != j.session)
     state.pauseReaders(s.path)
-    let tableOnly = j.files.allIt(it.kind == jkCsv)
     let relations = if j.relations.isNil: nil else: addr j.relations[]
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
           j.carried), cancellable: j.auto or j.carried or not state.inProject,
           userWrite: not (j.auto or j.carried)),
-      joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace, tableOnly,
+      joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace,
         state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
     j.step = jpJoining
 

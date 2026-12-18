@@ -272,7 +272,7 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.panels, readPanels.auxOpen, readPanels.auxIndex, readPanels.sessions, readPanels.jobs,
   readPanels.fileList, readPanels.survey, readPanels.map, readPanels.surveyLoading,
   readPanels.notices, readPanels.project, readPanels.surveyMissingGrids, readPanels.projectSurvey,
-  readPanels.projectSurveyLoading, readPanels.projectTableOnly, readPanels.keptJoin,
+  readPanels.projectSurveyLoading, readPanels.keptJoin,
   readPanels.amplitudeInEffect, readPanels.noiseInEffect, readPanels.positionToleranceSetting,
   readPanels.databaseBackupLine, readPanels.projectDir, readPanels.shotImportQuestion,
   readPanels.shotImportMapping, readPanels.shotTableListed, readPanels.shotLogsRevision,

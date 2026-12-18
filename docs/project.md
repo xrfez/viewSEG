@@ -240,8 +240,9 @@ import. On open, Messages names the entries removed from both lists in one warni
 once. The next save omits them. The original files stay on disk, and the project keeps its
 SPS and SEG P1 entries, its records database and the rest of its survey section: join
 options, confirmed units, header notes and imported time, even when only CSV entries were
-listed, so they apply to the next SPS or SEG P1 import. CSV stations were held only for the
-import session. Import the survey as SPS or SEG P1 to load those stations again.
+listed. A fresh SPS or SEG P1 import uses the options and units chosen in the Import survey
+dialog. CSV stations were held only for the import session. Import the survey as SPS or SEG
+P1 to load those stations again.
 
 Older projects stored SEG P1 shots in packed file records. On writable open, the
 database removes those obsolete parts in one transaction. Files that still supply

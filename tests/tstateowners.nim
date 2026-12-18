@@ -233,7 +233,7 @@ const
     ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 138),
     ("core/flows/survey.nim", "finishImport", 75),
-    ("core/flows/survey.nim", "startJoin", 118),
+    ("core/flows/survey.nim", "startJoin", 117),
     ("core/flows/survey.nim", "endJoin", 88),
     ("core/flows/plots.nim", "requestView", 102),
     ("core/flows/plots.nim", "openSpectrum", 70),

@@ -1428,9 +1428,9 @@ active.
    shows the file to let go of it (`pauseReaders`: its reader is shown nothing, ends its
    hold; the panel keeps its tiles, layout and view); the job starts once no job reads
    the file and no reader holds it, checks that no hold is left (`HoldRelease.held`;
-   it refuses to join otherwise), and runs `applySurvey(f, g, stats, overwrite)` (or
-   `applyGeometry` for CSV tables alone), which bumps `keysRevision`; a cancel that comes
-   before it joins stops it. When it ends, done or not, the panels read the file again
+   it refuses to join otherwise), and runs `applySurvey(f, g, stats, overwrite)`, which
+   bumps `keysRevision`. A cancel that comes before it joins stops it. When it ends,
+   done or not, the panels read the file again
    (`resumeReaders`: the same gather at the same scales; the tiles from before are drawn
    until the first new one comes, through `samplesGen`), so new prefetchers and `rowsOf`
    views see the joined keys. A panel shown the file meanwhile waits for the join quietly.
@@ -2449,9 +2449,9 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 |---|---|---|
 | `openSeismic`, `saveIndex`, `summary`, `channelSets`, `gathers`, `crsText` | interactive job | A move-only `SeismicFile`, kept in the `Session`; owned copies |
 | `close` | UI, once a job holding the file exclusively has ended | Unmaps the file |
-| `ensureKeys`, `applySurvey`, `applyGeometry` | job, exclusive | Bump `keysRevision` |
+| `ensureKeys`, `applySurvey` | job, exclusive | Bump `keysRevision` |
 | `parseSps` (a chunk at a time), `addSps` (its relations), `parseP1`; `traceKeysInto` (an open file's positions, while the job reads the file) | interactive job | A `SurveyLayer`, moved to the UI thread (`mkSurvey`) |
-| `addSps` (a chunk at a time), `parseP1` and `addP1`, `addCsv`; `traceKeysInto`, then `joinStations` and `applySurvey` on copies of the keys (`planJoin`) | interactive job (a join's first) | A `SurveyGeometry` and a `JoinPlan`, moved to the UI thread (`mkJoining`) |
+| `addSps` (a chunk at a time), `parseP1` and `addP1`; `traceKeysInto`, then `joinStations` and `applySurvey` on copies of the keys (`planJoin`) | interactive job (a join's first) | A `SurveyGeometry` and a `JoinPlan`, moved to the UI thread (`mkJoining`) |
 | `joinStations` (a copy of a hovered trace's keys) | UI | Fills the copy's stations from a loaded relation file |
 | `newPrefetcher`, `seek`, `nextInto`, `tryNextInto`, `recycle`, `close` | panel reader (the thread that made it) | `PrefetchChunk.samples` is the caller's until recycled |
 | `rowsOf`, `traceKeys`, `maxSamples`, `isSeismic` (the index in memory) | panel reader, while it holds the file | Views and copies of keys; nothing changes the index while the file is held |
@@ -2478,7 +2478,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 - **One thread at a time:** every other call on a `SeismicFile`, and every `HeaderEditor`,
   `SeismicWriter` and `SurveyGeometry`. The open job makes these calls before it publishes
   the file; after that, only the UI thread does.
-- **Exclusive:** `ensureKeys`, `applySurvey`, `applyGeometry`, `openEditor` and `close`.
+- **Exclusive:** `ensureKeys`, `applySurvey`, `openEditor` and `close`.
   The session first cancels its jobs, closes its prefetchers and waits, without blocking
   the UI thread: the call runs in (or, for `close`, after) a job that names the file in
   `JobSpec.exclusive`, which starts only once no job reads the file and no reader holds

@@ -211,11 +211,6 @@ func projectSurveyLoading*(state: AppState): bool =
   state.survey.askingHeld or state.project.survey == srLoading or
     (state.project.surveyHeld and state.project.survey != srFailed and state.project.geometry.isNil)
 
-func projectTableOnly*(state: AppState): bool =
-  ## Whether the project's survey is CSV tables only, which a file joins with
-  ## the table alone (`applyGeometry`), as the session decides it.
-  state.project.surveyHeld and state.project.doc.survey.allIt(it.kind == jkCsv)
-
 func surveyFilesAre*(s: Survey; ids: openArray[int]): bool =
   ## Whether the survey files' layers of `s` are those of `ids`, in order.
   var k = 0

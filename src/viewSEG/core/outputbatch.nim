@@ -99,8 +99,6 @@ type
     survey*: ptr SurveyGeometry
     options*: JoinOptions
     moves*: StationMoves
-    tableOnly*: bool
-      ## the survey is CSV tables: joined by the table alone, as the session does
     loading*: bool
       ## the project has a survey that was not ready when the batch began
 
@@ -582,7 +580,7 @@ proc joinOpened(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFact
   let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not ctx.cancelled
   var did: OwnJoin
   {.cast(gcsafe).}:
-    did = joinOwnFile(file, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
+    did = joinOwnFile(file, pr.survey, pr.options, pr.moves, progress)
   if not ask.options.writeSessionPositions: result.add BatchOwnPositions
   elif did.changed > 0 and did.moved > 0: result.add BatchJoinedBoth
   elif did.changed > 0: result.add BatchJoinedSurvey

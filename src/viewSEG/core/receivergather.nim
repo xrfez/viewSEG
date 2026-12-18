@@ -370,7 +370,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
       else:
         let file = s.filePtr
         let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not it.cancelled
-        let bases = joinOwnFile(file, a.survey, ask.options, ask.moves, false, progress).bases
+        let bases = joinOwnFile(file, a.survey, ask.options, ask.moves, progress).bases
         let coordUnit = coordinateUnitOf(s.crs).unit
         let n = file[].len
         var keys = newSeq[TraceKeys](min(n, KeysChunk))

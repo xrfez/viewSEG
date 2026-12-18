@@ -601,7 +601,6 @@ proc projectJoin(st: AppState): BatchProject =
   result.survey = st.projectSurvey
   if not result.survey.isNil:
     result.options = st.project.doc.options
-    result.tableOnly = st.projectTableOnly
   result.loading = st.projectSurveyLoading
 
 proc chosenPattern(st: AppState): OutputPattern =

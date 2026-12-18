@@ -39,13 +39,13 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.25.0: capabilities | names | processSEG 0.15.0: capabilities | names |
+| Status | parseSEG 0.25.1: capabilities | names | processSEG 0.15.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 74 (31 in part) | 260 | 57 (33 in part) | 331 |
-| `internal` | 24 | 75 | 10 | 94 |
+| `built` | 73 (31 in part) | 257 | 57 (33 in part) | 331 |
+| `internal` | 25 | 77 | 10 | 94 |
 | `planned` | 31 | 211 | 36 | 316 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 22 | 337 | 7 | 71 |
+| `not applicable` | 22 | 338 | 7 | 71 |
 | all | 153 | 891 | 111 | 817 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
@@ -184,7 +184,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Join options: line names, trailing digits, multi-component, one tape | `mapLine`, `trailingDigits`, `multiComponent`, `tape` | Import survey window, Options (remembered): line names as numbers, trailing digits, several channels per station; one tape, to come | built (but `tape`); to plan (priority 2: one tape as an option) |
 | Relation lookups (the spread of a shot, the shots of a receiver) | `relation`, `relations`, `records`, `expectedChannels`, `recordsAt`, `channelOf`, `relationRuns`, `relationsDisjoint` | Map: the point under the pointer names a source's field records (`recordsAt`); the record on show is marked by the stations its relation runs plan (`relationRuns`) when its headers name none; the template box round the spread planned for the record on show and the shot under the pointer (X), or a receiver's planned shots (O); a hovered survey receiver's traces through `channelOf` (headers without stations), to come | built (a source's records, the record on show's planned spread, the template box, a receiver's planned shots); planned (a receiver's traces before the join) |
 | Grid unit from the SPS header | `gridUnit`, `GridUnit`, `measurementSystem` | The map's units: the status bar's coordinates, the scale bar, the ruler, a point's coordinates (`m`, `ft`, `ftUS`, named exactly; "units" when nothing says; lengths in another of them on request, converted exactly); Import survey: the units the SPS headers give, read as soon as a file is chosen (its header records, `parseSps` and `gridUnit`), confirmed or corrected (and then the map's), the seismic file's unit following them where its headers say nothing or only feet; File properties | built (map, join); planned (File properties) |
-| Coordinates from the user's own table | `GeometryTable`, `addSource`, `addReceiver`, `applyGeometry` | Import survey from a CSV table of stations (`core/join.addCsv`: a header row naming the columns, or line, point, x, y, z; S / R per row or one role for the table), joined with `applyGeometry` | built; not applicable (`GeometryTable`: the survey's `table`, never named) |
+| Add stations to survey geometry | `GeometryTable`, `addSource`, `addReceiver`, `applyGeometry` | Rebuild source positions from held survey data and assemble station geometry for receiver gathers | internal (`addSource`, `addReceiver`); not applicable (`GeometryTable`, `applyGeometry`) |
 | Write SPS and P1 (1.0 ↔ 2.1, byte-exact) | `writeSps`, `spsText`, `encodeSps`, `writeP1`, `p1Text`, `encodeP1`, `SurveyText`, `SpsWriteOptions`, `P1WriteOptions` | Shot log window > Export SPS...: a log's source points as an SPS file, revision 1.0 or 2.1 (`spsText`, `SpsFile`); export of survey files (corrected, or in another SPS revision) to come | built (shot log source points); planned (survey files, P1) |
 | Shot log source points as an SPS file | `spsText` | internal: a shot log's source points written as SPS S records by `core/shotlogsps.nim`, until a menu exists | internal |
 | Receiver-domain relations | `receiverRelations` | The map's template box for a file of receiver gathers when only X records are loaded (made on a job); export .ops (receiver gathers) | built (the map); planned (the export) |

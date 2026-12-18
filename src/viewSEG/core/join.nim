@@ -4,18 +4,14 @@
 ## stations only (or record and channel numbers only) get their sources'
 ## and receivers' coordinates. **In memory only:** the file is never
 ## changed; what the join gives lives in the keys parseSEG holds
-## (`applySurvey`, `applyGeometry`), and goes when the file is closed.
+## (`applySurvey`), and goes when the file is closed.
 ##
 ## What can be joined (`JoinFile`):
 ##
 ## - **SPS** S, R and X (or O) files, read with parseSEG (`addSps`): the
 ##   stations' coordinates, and the relations that give a trace without
 ##   stations its stations from its record and channel (`joinStations`);
-## - **SEG P1** files (`addP1`): shotpoints, as sources;
-## - **a CSV table** of stations (`addCsv`): a line, a point, an easting and
-##   a northing per row (and an index and an elevation where given), with a
-##   column saying which are sources and which receivers, or one role for
-##   the whole table; joined by station (`applyGeometry`).
+## - **SEG P1** files (`addP1`): shotpoints, as sources.
 ##
 ## The options (`JoinOptions`) are parseSEG's: a map of line names to
 ## numbers (`mapLine`), the trailing digits of line names that are not

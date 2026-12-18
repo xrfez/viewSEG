@@ -121,7 +121,7 @@ proc main*() =
     doAssert "legacy.csv" notin saved, "the writer saved a retired original"
     doAssert "(survey" notin saved and "(importing" notin saved,
       "the writer kept an empty section for retired entries"
-    # a CSV-only survey keeps its settings for the next SPS or P1 import
+    # The document keeps survey settings after omitting the CSV entries.
     var kept = d
     kept.options = JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
       line: 4960)])

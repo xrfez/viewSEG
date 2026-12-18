@@ -23,6 +23,7 @@
 ## Seen to fail: with `BatchAsk.project` ignored, the batch files kept the
 ## header easting 1 (`a batch file kept the header easting 1`) and said the
 ## batch wrote the file's own positions.
+## Passing no survey to the batch join failed "the batch did not write the SEG P1 source position".
 ##
 ## Synthetic files only, from the join fixtures' survey.
 ## Without the survey positions card after close, the single joined write failed with
@@ -729,6 +730,30 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
     fx.close()
     fy.close()
 
+  block p1Positions:
+    var shot = initP1Record()
+    shot.lineName = $int(SrcLine)
+    shot.point = FirstSrcPoint
+    shot.easting = srcX(0)
+    shot.northing = OriginY
+    let logical = PLogicalFile(format: pfP1, records: @[shot])
+    var p1 = initSurveyGeometry()
+    p1.addP1(P1File(files: @[logical]))
+    let record = fx.stationsSegd()
+    let dest = outDir / "batch-p1"
+    let one = BatchAsk(root: fx.dir, destRoot: dest,
+      items: @[BatchItem(source: record, relative: record.extractFilename)],
+      options: OutputOptions(format: ofSegy, writeSessionPositions: true),
+      project: BatchProject(survey: addr p1, options: JoinOptions(coordinates: hcReplace)))
+    let wrote = runIt(one)
+    doAssert wrote.written == 1, $wrote
+    var back = openSeismic(dest / "stations-only.sgy", keys = true)
+    defer: back.close()
+    let key = back.traceKeys(1)
+    doAssert near(key.srcX, srcX(0)) and near(key.srcY, OriginY),
+      "the batch did not write the SEG P1 source position"
+    doAssert says(wrote.items[0].lines, BatchJoinedSurvey), $wrote.items[0].lines
+
   let ask = BatchAsk(root: inDir, items: items("a.sgy", "b.sgy", "c.sgy"),
     destRoot: outDir / "batch-out", options: OutputOptions(format: ofSegy,
     writeSessionPositions: true), mirrorFolders: true, project: withProject)
@@ -798,40 +823,6 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
     let loading = linesOf(BatchProject(loading: true), "loading")
     doAssert says(loading, BatchSurveyLoading) and not says(loading, BatchOwnPositions),
       $loading
-  # A survey of CSV tables only joins by the table, as the open file does,
-  # the auxiliary trace's source position included.
-  block csvOnly:
-    let record = fx.stationsSegd()
-    var csv = "kind,line,point,x,y,z\nS," & $SrcLine & "," & $FirstSrcPoint & "," & $srcX(0) &
-      "," & $OriginY & ",100\n"
-    for ch in 1 .. SegdChannels:
-      csv.add "R," & $RcvLine & "," & $(FirstRcvPoint + float64(ch - 1)) & "," & $rcvX(ch) &
-        "," & $OriginY & ",100\n"
-    var table = initSurveyGeometry()
-    var problems: seq[string] = @[]
-    var skipped = 0
-    doAssert table.addCsv(csv, "stations.csv", crColumn, problems, skipped) > 0, $problems
-    createDir(outDir / "csv-in")
-    copyFile(record, outDir / "csv-in" / "rec.sgd")
-    var f = openSeismic(record, keys = true)
-    doAssert f.applyGeometry(table.table, true) > 0, "the table changed nothing"
-    let reference = outDir / "csv-alone.sgy"
-    let wrote = runWrite(f, record, reference, OutputOptions(format: ofSegy))
-    doAssert wrote.st == jsDone, wrote.error
-    f.close()
-    var one = ask
-    one.root = outDir / "csv-in"
-    one.items = @[BatchItem(source: outDir / "csv-in" / "rec.sgd", relative: "rec.sgd")]
-    one.destRoot = outDir / "csv-out"
-    one.project = BatchProject(survey: addr table, options: JoinOptions(coordinates: hcReplace),
-      tableOnly: true)
-    let r = runIt(one)
-    doAssert r.written == 1, $r
-    sameBytes(outDir / "csv-out" / "rec.sgy", reference)
-    var aux = openSeismic(outDir / "csv-out" / "rec.sgy", keys = true)
-    doAssert near(aux.traceKeys(0).srcX, srcX(0)), "the auxiliary trace has no source position: " &
-      $aux.traceKeys(0).srcX
-    aux.close()
   # Nothing set: the old line, and the file's own positions.
   var bare = ask
   bare.project = BatchProject()

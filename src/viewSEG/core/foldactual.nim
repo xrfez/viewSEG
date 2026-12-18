@@ -182,7 +182,7 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
       else:
         let file = s.filePtr
         let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not it.cancelled
-        discard joinOwnFile(file, a.survey, a.inp.options, a.inp.moves, false, progress)
+        discard joinOwnFile(file, a.survey, a.inp.options, a.inp.moves, progress)
         let n = file[].len
         var keys = newSeq[TraceKeys](min(n, KeysChunk))
         var bins = newSeqOfCap[int32](n)

@@ -1389,12 +1389,13 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           return
         ctx.checkCancelled()
 
-proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace,
-    tableOnly: bool; moves: StationMoves; bases: seq[ReceiverBase]; stats: var JoinStats;
+proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace: bool;
+    moves: StationMoves; bases: seq[ReceiverBase]; stats: var JoinStats;
     posted: var seq[ReceiverBase]): tuple[changed, moved: int] =
   ## Joins `g` (its relation records those of `relations` when given) to
   ## `file`'s keys in memory, replacing the headers' coordinates when
-  ## `replace`, then applies `moves` over that. `bases` are put back first. With `g` nil only the moves apply.
+  ## `replace`, then applies `moves` over that. `bases` are put back first.
+  ## With `g` nil only the moves apply.
   ## `posted` gets the receiver fields the moves replaced. The one step the
   ## join's job (`joinApplyWork`) and a batch write (`joinOwnFile`) share;
   ## it never writes the file.
@@ -1402,7 +1403,6 @@ proc applyJoin*(file: ptr SeismicFile; g, relations: ptr SurveyGeometry; replace
     var scratch: seq[ReceiverBase] = bases
     result.moved = file[].applyFileMoves(StationMoves(), scratch)
   result.changed = if g.isNil: 0
-                   elif tableOnly: file[].applyGeometry(g[].table, replace)
                    elif relations.isNil: file[].applySurvey(g[], stats, replace)
                    else:
                      when SharedRelations: file[].applySurvey(g[], relations[], stats, replace)
@@ -1421,7 +1421,7 @@ type OwnJoin* = object
   bases*: seq[ReceiverBase] ## the receiver fields the moves replaced, by trace
 
 proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOptions;
-    moves: StationMoves; tableOnly: bool; progress: proc (done, total: int): bool): OwnJoin =
+    moves: StationMoves; progress: proc (done, total: int): bool): OwnJoin =
   ## Joins the project's survey `g` (nil: none) to `file`, which this thread
   ## holds alone, as the project's own join does for an open file (`planJoin`
   ## for what to replace, then `applyJoin`), and applies `moves`; the join is
@@ -1438,17 +1438,16 @@ proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOption
     if plan.changes == 0 and moves.len == 0: return
   elif moves.len == 0: return
   var stats: JoinStats
-  (result.changed, result.moved) = file.applyJoin(g, nil, replace, tableOnly, moves, @[], stats,
+  (result.changed, result.moved) = file.applyJoin(g, nil, replace, moves, @[], stats,
     result.bases)
 
 proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
-    g: ptr SurveyGeometry; replace, tableOnly: bool; holds: HoldRelease; to: Poster;
+    g: ptr SurveyGeometry; replace: bool; holds: HoldRelease; to: Poster;
     relations: ptr SurveyGeometry = nil; moves: StationMoves = StationMoves();
     bases: seq[ReceiverBase] = @[]): JobWork {.jobMaker.} =
   ## The work of the second job of a join: joins `g` (its relation records
   ## those of `relations` when given: `SharedRelations`) to open file
-  ## `session` (`file`, at `path`) in memory (parseSEG's `applySurvey`, or
-  ## `applyGeometry` of `g`'s table alone when no SPS or P1 file is in it),
+  ## `session` (`file`, at `path`) in memory with parseSEG's `applySurvey`,
   ## replacing the headers' coordinates when `replace`, then applies `moves`
   ## over that (`applyFileMoves`), and posts what it did (`mkJoined`).
   ## `bases` are receiver fields a previous move replaced; they are put back
@@ -1473,7 +1472,7 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     var moveChanged = 0
     var postedBases: seq[ReceiverBase] = @[]
     {.cast(gcsafe).}:
-      (changed, moveChanged) = file.applyJoin(g, relations, replace, tableOnly, moves, bases,
+      (changed, moveChanged) = file.applyJoin(g, relations, replace, moves, bases,
         stats, postedBases)
       revision = file[].keysRevision
     discard ctx.progress(1, 1)

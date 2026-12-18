@@ -66,7 +66,7 @@ proc main*() =
       relative: "held.sgd")], destRoot: fx.dir / "held-out", mirrorFolders: true,
       options: OutputOptions(format: ofSegy, writeSessionPositions: true),
       project: BatchProject(survey: st.projectSurvey, options: st.project.doc.options,
-      moves: st.project.doc.stationMoves, tableOnly: st.projectTableOnly))
+      moves: st.project.doc.stationMoves))
     doAssert not ask.project.survey.isNil, "the project has no survey to join from"
     gate.close()
     reached.store(false)

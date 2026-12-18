@@ -646,8 +646,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
         # a record whose headers name no station finds its template by the survey's
         let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not it.cancelled
         {.cast(gcsafe).}:
-          discard joinOwnFile(s.filePtr, a.survey, a.join.options, a.join.moves, false,
-            progress)
+          discard joinOwnFile(s.filePtr, a.survey, a.join.options, a.join.moves, progress)
       let isForced = a.files[i].forced
       let kind =
         if isForced: some(a.files[i].forcedKind)
