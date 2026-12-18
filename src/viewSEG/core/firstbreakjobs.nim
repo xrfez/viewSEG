@@ -167,8 +167,8 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   ## Measures the signal-to-noise ratio (`core/snrwindows`) of each trace of `b` that has a model
   ## time and no reason set yet (`snrStart`), the record read once more a chunk at a time, only
   ## the columns the chunk's windows span (a view's listen traces whole), on the samples as
-  ## loaded. An unrotated node's components (`rotated`) get one value; one killed or not
-  ## measured, or one the node lacks (`incompleteOf`), leaves the node without a value.
+  ## loaded. A complete unrotated node, including one of three unnamed components
+  ## (`incompleteOf`), gets one value from its summed powers. Each component must be measured.
   ## Returns the file's words when it is found cut short ("" otherwise); raises
   ## `JobCancelledError` when `progress` says stop.
   template f: untyped = file[]

@@ -559,7 +559,8 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
       "position": "the panel's trace filter hides the trace",
       "snrDb": "not measured: `why` says why (killed, dead, no model time, no room before " &
       "the break, constant samples before the first break, constant samples after the first " &
-      "break, its node's components name no axis, ...)"}}
+      "break, another component of its node is not measured, its node is not three " &
+      "components, one on each axis, its node's components name no axis, ...)"}}
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 func positionsOf(shown: openArray[int]; first, count: int): seq[int] =

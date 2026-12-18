@@ -26,14 +26,12 @@
 ## with the pick choice left out of the key, "0 jobs in 200 frames" for the choice (the picks
 ## were not made again on the samples as recorded); with the readout's signal-to-noise words left
 ## out, the planted trace's "SNR" check.
-## Without the unnamed-node reason, three component ordinals gave "its node is not three
-## components, one on each axis". Ignoring the axis check measured all 47 traces. Omitting
-## the component count or dropping the node's reason failed "only two components at the last
-## station".
+## The axis-only rule measured none of a joined record's nodes of three unnamed components.
+## With the unnamed-node reason restricted to three rows, the last station with two components
+## gave "its node is not three components, one on each axis".
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
-from parseSEG/model/traceindex import mindex
 import processSEG/core/[types, workspace]
 import processSEG/qc/firstbreak
 import viewSEG/core/[breakmodel, cutfile, displaypresets, firstbreakjobs, firstbreaks, join]
@@ -538,27 +536,42 @@ proc main*() =
       let path = fx.customShot("ordinals.sgy", Traces - 1, proc (i: int;
           k: var TraceKeys): float64 =
         k.traceCode = 1
-        k.offset = offsetOf(i - i mod 3)
-        (k.srcX, k.srcY, k.rcvX, k.rcvY) = (1000.0, 500.0, 1000.0 + k.offset, 500.0)
-        result = arrivalMs(k.offset))
+        k.offset = NaN
+        result = arrivalMs(offsetOf(i - i mod 3)))
       var f = openSeismic(path, keys = true)
       defer: f.close()
-      for i, k in f.mindex.keys.mpairs:
-        doAssert k.traceCode == 1 and k.sensorType == 0
-        k.component = uint8(1 + i mod 3) # ordinals as supplied by a survey join
-      let b = breaksOfRecord(addr f, path, 0..<f.len, [])
-      doAssert b.hasModel and b.snr.measured == 0, $b.snr
-      doAssert b.snrWhyOf(f.len - 1) == snNodeAxes, "only two components at the last station"
+      var survey = initSurveyGeometry()
+      survey.multiComponent = true
+      survey.addSource(1, 1, 0, 1000, 500)
+      for i in 0 ..< Traces div 3:
+        survey.addReceiver(1, float64(i + 1), 0, 1000 + offsetOf(3 * i), 500)
+      survey.addSps(SpsFile(relations: @[SpsRelation(fieldRecord: 1, srcLine: 1, srcPoint: 1,
+        fromChannel: 1, toChannel: Traces - 2, channelIncrement: 3, rcvLine: 1,
+        fromReceiver: 1, toReceiver: Traces div 3)]))
+      doAssert f.applySurvey(survey) == f.len, "survey did not join all the traces"
+      for i, k in f.index.keys:
+        doAssert k.traceCode == 1 and k.sensorType == 0 and k.component == uint8(1 + i mod 3)
+      let b = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+      doAssert b.hasModel and b.source == bsSurvey
+      doAssert b.snr.measured == Traces - 3, "joined unnamed nodes measured " & $b.snr.measured
+      for i in countup(0, Traces - 4, 3):
+        let db = b.snrOf(i)
+        doAssert not db.isNaN and db == b.snrOf(i + 1) and db == b.snrOf(i + 2),
+          "joined station " & $(i div 3) & " lacks one shared SNR"
+      doAssert b.snrOf(9) != b.snrOf(12), "two stations share an SNR"
       const Reason = "its node's components name no axis"
-      for i in 9..11:
+      for i in f.len - 2 ..< f.len:
         doAssert b.snrOf(i).isNaN and $b.snrWhyOf(i) == Reason, $b.snrWhyOf(i)
         doAssert ("SNR not measured: " & Reason) in b.readoutText(i)
       let table = picksTable(b, f.index.keys, FileEdits(), PickContext(dtMs: b.dtMs),
-        "all", Page(offset: 9, limit: 3))
+        "all", Page(offset: f.len - 3, limit: 3))
       doAssert Reason in table["nulls"]["snrDb"].getStr
-      for row in table["rows"]:
-        doAssert row[PickColumns.find("snrDb")].kind == JNull and
-          ("no SNR: " & Reason) in row[PickColumns.find("why")].getStr
+      let snrCol = PickColumns.find("snrDb")
+      let rows = table["rows"]
+      doAssert rows.len == 3 and rows[0][snrCol].getFloat == b.snrOf(f.len - 3)
+      for i in 1..2:
+        doAssert rows[i][snrCol].kind == JNull and
+          ("no SNR: " & Reason) in rows[i][PickColumns.find("why")].getStr
 
   block nodesAreFittedFromOneSensor:
     # unrotated node components are never fitted together: the horizontals here arrive late

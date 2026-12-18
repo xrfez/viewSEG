@@ -30,13 +30,19 @@
 ## words left out, "SNR not measured: no room before the first break" not in the readout.
 ## With the default dB floor, the quiet and silent traces both read -40 dB and both counted
 ## in the median. Without the zero-signal check the silent trace read -inf dB.
+## The axis-only rule rejected three unnamed components with distinct ordinals.
+## Counting dead rows or ordinal zero rejected a complete unnamed node. Ignoring the trace code
+## or sensor type accepted a different kind of trace. Using the unnamed branch for all nodes
+## mislabeled missing crosslines. Restricting it to three rows mislabeled two unnamed traces.
+## Dropping the station count accepted four traces, dropping distinct ordinals accepted a
+## duplicate, and dropping the record count accepted four record ordinals.
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
 from parseSEG/model/traceindex import mindex
-import processSEG/core/pool
+import processSEG/core/[pool, types]
+import processSEG/qc/[exclusion, snr]
 import processSEG/synth
-import processSEG/qc/snr
 import viewSEG/core/[firstbreakjobs, firstbreaks, mapkinds, snrwindows]
 import viewSEG/core/state
 from viewSEG/core/edits import FileEdits
@@ -249,6 +255,39 @@ proc main*() =
 
       let extra = breaksOf(fx.snrShot("extra.sgy", nodes = true, fault = fExtraAxis))
       doAssert extra.snrWhy[9] == snNodeAxes, "four axes measured: " & $extra.snrWhy[9]
+
+  block unnamedNodesNeedThreeDistinctLiveOrdinals:
+    proc stationReason(ordinals: openArray[uint8]; extraOrdinal = 0'u8; extraStatus = tsLive;
+        traceCode = 1'i16; sensorType = 0'u8): SnrReason {.nimcall.} =
+      var keys: seq[TraceKeys] = @[]
+      var k = initTraceKeys()
+      (k.status, k.traceCode, k.rcvPoint) = (tsLive, 1'i16, 1.0)
+      for ordinal in ordinals:
+        k.component = ordinal
+        keys.add k
+      (keys[0].traceCode, keys[0].sensorType) = (traceCode, sensorType)
+      k.rcvPoint = 2
+      for ordinal in [1'u8, 2, 3]:
+        k.component = ordinal
+        keys.add k
+      (k.rcvPoint, k.component, k.status) = (3.0, extraOrdinal, extraStatus)
+      keys.add k
+      let counts = newSeq[int](keys.len)
+      let meta = initChunkMeta(rowsOf(keys, counts), Dt)
+      var roles = newSeq[TraceRole](keys.len)
+      traceRolesInto(meta, gdCommonSource, [], roles)
+      result = incompleteOf(unitsOf(roles), roles, keys)[0]
+
+    doAssert stationReason([1'u8, 2, 3]) == snMeasured, "three unnamed components rejected"
+    doAssert stationReason([1'u8, 2]) == snNodeUnnamed, "two ordinals lost the unnamed reason"
+    doAssert stationReason([1'u8, 2, 2]) == snNodeUnnamed, "duplicate unnamed ordinal measured"
+    doAssert stationReason([1'u8, 2, 3, 1]) == snNodeUnnamed, "four unnamed traces measured"
+    doAssert stationReason([1'u8, 2, 3], 4) == snNodeUnnamed, "four record ordinals measured"
+    doAssert stationReason([1'u8, 2, 3], 4, tsDead) == snMeasured, "dead ordinal counted"
+    doAssert stationReason([1'u8, 2, 3], traceCode = 10) == snNodeUnnamed,
+      "other trace code measured as unnamed"
+    doAssert stationReason([1'u8, 2, 3], sensorType = 9) == snNodeUnnamed,
+      "other sensor type measured as unnamed"
 
   block noiseIsSummedAcrossTheNode:
     withFixtures fx:

@@ -813,14 +813,18 @@ the 500 ms after the record's default first-break model time over that of up to 
 The gap between the windows is the model's guide window (`snrGapMs` in the summary). The
 default fit uses smoothed picks when available, whatever pick display is selected. Each window's
 mean is removed. Noise alone reads about 0 dB. Measured values have no dB floor. An unrotated
-node needs one live geophone on each of its three axes. They share one value when the total
-power is positive in both windows. A trace without a value has `null`. Its `why` gives
-"no SNR: " followed by the reason, such as killed, dead in the headers, no first-break model
+node with named axes needs one live geophone on each of its three axes. A node of three unnamed
+components can also be measured when the record has three component ordinals and the station
+has exactly one live trace of each (SEG-Y trace code 1, ordinals 1 to 3, sensor type 0). The three
+components share the ratio of their summed powers when both totals are positive. A trace without
+a value has `null`. Its `why` gives "no SNR: " followed by the reason, such as killed, dead in the
+headers, no first-break model
 time, no room before (or after) the first break, constant samples before the first break,
 constant samples after the first break, or samples that are not numbers. Node reasons include
 "another component of its node is not measured", "its node is not three components, one on each
-axis", "its node's components name no axis" and "an unrotated geophone whose node's station is
-not known". The summary's `snrMedianDb` is the median of the traces that have a value
+axis", "its node's components name no axis" (an unnamed node without the required three distinct
+live components or three record ordinals), and "an unrotated geophone whose node's station is not
+known". The summary's `snrMedianDb` is the median of the traces that have a value
 (`snrMeasuredTraces` of `traces`), and `snrMeaning` says what the number is. No limit applies.
 Nothing is flagged for it.
 
