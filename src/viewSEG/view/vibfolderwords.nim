@@ -5,7 +5,10 @@ import std/[math, os, strutils]
 from ../core/sigtypes import SignatureKind, sgDat, sgNone, sgVib, timeText
 from ../core/analysis import JudgeOn, joWeighted
 from ../core/openchoice import SignatureChoice
-import ../core/[project, settings, units, vibfolderconf, vibfolderqc, vibjudge, vibprofile]
+import ../core/[project, settings, units, vibfolderconf, vibfolderqc, vibjudge, vibprofile,
+  vibqcdocs]
+
+export vibqcdocs.NothingChosen, vibqcdocs.NoFiles, vibqcdocs.NoTicked, vibqcdocs.NoRows
 
 const
   ColFile* = "File"
@@ -244,12 +247,10 @@ const
     "vibrator QC configuration."
   SettingsChanged* = "The settings changed since this run."
   NoShotLog* = "No shot log is loaded: FFID and source point are not shown."
-  NothingChosen* = "Choose a folder or files."
-  FolderButton* = "Folder..."
-  FilesButton* = "Files..."
-  SubfoldersLabel* = "Include subfolders"
-  SubfoldersTip* = "Also run the files in the folders under the chosen folder. Off: " &
-    "only the files in the folder itself."
+  FolderButton* = vibQcWords(vqFolder).label
+  FilesButton* = vibQcWords(vqFiles).label
+  SubfoldersLabel* = vibQcWords(vqSubfolders).label
+  SubfoldersTip* = vibQcWords(vqSubfolders).explain
   ChosenFolder* = "Folder: "
   ChosenFiles* = "Files: "
   Ready* = "Ready."
@@ -258,20 +259,17 @@ const
   Stopped* = "The run was stopped."
   RunFailed* = "The run failed."
   CannotList* = CannotListFolder
-  NoFiles* = "No signature files in this folder."
-  NoTicked* = "Tick at least one file."
-  NoRows* = "No results yet. Choose a folder or files, tick them and choose Run."
-  RunButton* = "Run"
-  AllButton* = "All"
-  NoneButton* = "None"
-  CancelButton* = "Cancel"
-  CopyButton* = "Copy"
-  ExportButton* = "Export CSV..."
+  RunButton* = vibQcWords(vqRun).label
+  AllButton* = vibQcWords(vqAll).label
+  NoneButton* = vibQcWords(vqNone).label
+  CancelButton* = vibQcWords(vqCancel).label
+  CopyButton* = vibQcWords(vqCopy).label
+  ExportButton* = vibQcWords(vqExport).label
   Written* = "The CSV was written."
   ExportFailed* = "The CSV was not written."
-  FilesTab* = "Files"
-  ResultsTab* = "Results"
-  FilterHint* = "Filter the rows"
+  FilesTab* = vibQcWords(vqTabFiles).label
+  ResultsTab* = vibQcWords(vqTabResults).label
+  FilterHint* = vibQcWords(vqFilter).label
   CappedNote* = "The list stopped at the file limit; later files were not listed."
   SuggestedName* = "vibrator-qc.csv"
 

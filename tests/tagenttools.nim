@@ -719,6 +719,10 @@ proc main*() =
           doAssert part in t["description"].getStr, "State does not describe " & part
         let description = t["description"].getStr
         doAssert "fkOptions, only when named" in description, "State does not describe F-K options"
+        # Seen to fail: with vibratorQcOptions left out of the State tool text,
+        # "State does not describe Vibrator QC options".
+        doAssert "vibratorQcOptions, only when named" in description,
+          "State does not describe Vibrator QC options"
         # Seen to fail: with vibratorOptions left out of the State tool text,
         # "State does not describe Vibrator options".
         doAssert "vibratorOptions, only when named" in description,
@@ -1846,6 +1850,7 @@ proc main*() =
       # Seen to fail: with vibratorOptions included in the overview,
       # "the overview includes Vibrator options".
       doAssert not all.hasKey("vibratorOptions"), "the overview includes Vibrator options"
+      doAssert not all.hasKey("vibratorQcOptions"), "the overview includes Vibrator QC options"
       doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"
@@ -1975,7 +1980,7 @@ proc main*() =
       for part in StateParts:
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
             "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
-            "correlationOptions", "fkOptions", "vibratorOptions"]), part
+            "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

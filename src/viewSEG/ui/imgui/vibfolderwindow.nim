@@ -17,7 +17,8 @@
 
 import std/[os, strutils, tables]
 import imguin/cimgui
-import ../../core/[filesystem, jobs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc]
+import ../../core/[filesystem, jobs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc,
+  vibqcdocs]
 import ../../view/vibfolderwords
 import fittext, focus, icons, marks, overflow
 
@@ -383,15 +384,24 @@ proc startExport*(ui: var VibFolderUi; st: AppState; path: string) =
   ui.exportJob = st.jobs.submit(JobSpec(title: "Export vibrator QC",
     lane: jlBackground, reads: @[reads]), exportWork(dest, text))
 
-proc tip(text: string; allowDisabled = false) =
+proc tip(text: string; allowDisabled = false; marks: ptr Marks = nil; markName = "") =
+  ## The last item's tooltip. `markName`, when given, is marked while it is open, with
+  ## `.tip:` and the text after it.
   if text.len == 0: return
   var flags = ImGui_HoveredFlags_ForTooltip.cint
   if allowDisabled: flags = flags or ImGui_HoveredFlags_AllowWhenDisabled.cint
   if igIsItemHovered(flags) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
+    if marks != nil and markName.len > 0: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()
     igEndTooltip()
+
+proc optionTip(option: VibQcOption; marks: var Marks; text = ""; allowDisabled = false) =
+  ## The last item's tooltip from the options table, or `text` when the window holds a
+  ## reason instead (a greyed Run).
+  tip(if text.len > 0: text else: vibQcWords(option).explain, allowDisabled, addr marks,
+    "vibfolder." & $option)
 
 proc bufText(buf: openArray[char]): string =
   result = ""
@@ -544,14 +554,16 @@ proc drawChoice(ui: var VibFolderUi; marks: var Marks) =
   igBeginDisabled(busy)
   if igButton(FolderButton.cstring, ImVec2_c(x: 0, y: 0)): ui.askFolder = true
   marks.mark("vibfolder.folder")
+  optionTip(vqFolder, marks)
   igSameLine(0, 8)
   if igButton(FilesButton.cstring, ImVec2_c(x: 0, y: 0)): ui.askFiles = true
   marks.mark("vibfolder.files")
+  optionTip(vqFiles, marks)
   igSameLine(0, 8)
   var sub = ui.choice.subfolders
   if igCheckbox(SubfoldersLabel.cstring, addr sub): ui.setSubfolders(sub)
   marks.mark("vibfolder.subfolders " & (if ui.choice.subfolders: "on" else: "off"))
-  tip(SubfoldersTip)
+  optionTip(vqSubfolders, marks)
   igEndDisabled()
   let text = chosenText(ui.choice)
   igPushTextWrapPos(0)
@@ -567,9 +579,11 @@ proc drawFiles(ui: var VibFolderUi; marks: var Marks) =
   if ui.listed.len > 0:
     if igButton(AllButton.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(true)
     marks.mark("vibfolder.all")
+    optionTip(vqAll, marks)
     igSameLine(0, 8)
     if igButton(NoneButton.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(false)
     marks.mark("vibfolder.none")
+    optionTip(vqNone, marks)
     igSameLine(0, 8)
     let count = tickedCount(on, ui.listed.len)
     igTextUnformatted(count.cstring, nil)
@@ -588,6 +602,7 @@ proc drawFiles(ui: var VibFolderUi; marks: var Marks) =
           else: ui.unticked[item.path] = true
         igPopID()
         marks.mark("vibfolder.file " & name)
+        optionTip(vqSelection, marks)
         if on: marks.mark("vibfolder.tick " & name)
         else: marks.mark("vibfolder.untick " & name)
     igEndChild()
@@ -599,6 +614,7 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
     (IconFilter & "  " & FilterHint).cstring, cast[cstring](addr ui.filterBuf[0]),
     csize_t(ui.filterBuf.len), 0, nil, nil)
   marks.mark("vibfolder.filter")
+  optionTip(vqFilter, marks)
   if not ui.have:
     igTextDisabled(NoRows.cstring)
     return
@@ -641,6 +657,7 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
           ui.sortCol = col
           ui.sortDown = false
       marks.mark("vibfolder.header " & name)
+      if sorts: optionTip(vqSort, marks)
       if sorts and col == ui.sortCol:
         marks.mark("vibfolder.sort " & mark)
   let clipper = ImGuiListClipper_ImGuiListClipper()
@@ -682,12 +699,7 @@ proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
   ui.drawDetail(rows, marks)
 
 proc runWhy(ui: VibFolderUi; config: VibQcConfig; n: int): string =
-  if not config.configured: NotConfigured
-  elif config.blocked.len > 0: config.blocked
-  elif not ui.choice.hasChoice: NothingChosen
-  elif ui.listing or not ui.haveList: Listing
-  elif n == 0: NoTicked
-  else: ""
+  runWhyFor(config, ui.choice.hasChoice, ui.listing, ui.haveList, n)
 
 proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var Marks) =
   ## The configuration as read-only text: the one the shown results were made with
@@ -745,6 +757,7 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
       if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)) and ui.qcJob != NoJob:
         result.commands.add Command(kind: ckCancelJob, job: ui.qcJob)
       marks.mark("vibfolder.cancel")
+      optionTip(vqCancel, marks)
     else:
       let canRun = ui.haveList and not ui.listing and config.configured and config.blocked.len ==
           0 and
@@ -754,12 +767,13 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
       igEndDisabled()
       marks.mark("vibfolder.run")
       if not canRun: marks.mark("vibfolder.run.disabled")
-      tip(ui.runWhy(config, n), allowDisabled = true)
+      optionTip(vqRun, marks, ui.runWhy(config, n), allowDisabled = true)
       if ui.have:
         igSameLine(0, 8)
         if igButton(CopyButton.cstring, ImVec2_c(x: 0, y: 0)):
           igSetClipboardText(resultsText(ui.table).cstring)
         marks.mark("vibfolder.copy")
+        optionTip(vqCopy, marks)
         igSameLine(0, 8)
         if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):
           result.exportAsked = true
@@ -768,6 +782,7 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
             else: ""
           result.exportPath = if base.len > 0: base / SuggestedName else: SuggestedName
         marks.mark("vibfolder.export")
+        optionTip(vqExport, marks)
     if ui.have:
       let line = summaryLine(ui.table.totals)
       igPushTextWrapPos(0)
@@ -787,12 +802,14 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
         ui.tab = vtResults
       let filesOn = igBeginTabItem(FilesTab.cstring, nil, filesFlags)
       marks.mark("vibfolder.tab Files")
+      optionTip(vqTabFiles, marks)
       if filesOn:
         ui.tab = vtFiles
         ui.drawFiles(marks)
         igEndTabItem()
       let resultsOn = igBeginTabItem(ResultsTab.cstring, nil, resultsFlags)
       marks.mark("vibfolder.tab Results")
+      optionTip(vqTabResults, marks)
       if resultsOn:
         ui.tab = vtResults
         ui.drawResults(st, marks, result.commands)

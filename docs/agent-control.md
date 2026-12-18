@@ -212,6 +212,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `correlationOptions` | no | Each Correlation window's controls and their current values, only when named. |  |
 | `fkOptions` | no | Each F-K window's controls and their current values, only when named. |  |
 | `vibratorOptions` | no | Each Vibrator analysis window's controls and their current values, only when named. |  |
+| `vibratorQcOptions` | no | The Vibrator QC window's controls and their current values, only when named. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -396,6 +397,19 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the top-level `plotFrozen` for Freeze. Set a time to `null` to clear it. Reset options has
   `refused` with the built-in floor, colour map and Raw values. Reset keeps the time bounds and
   Freeze as set. The overview omits this part.
+- `vibratorQcOptions` gives the controls of the Vibrator QC window in draw order. Request it
+  with `{"parts":["vibratorQcOptions"]}`. The rows cover Run, Cancel, Copy, Export CSV..., the
+  Files tab, Folder..., Files..., Include subfolders, All, None, the file selection, the
+  Results tab, Filter the rows and the column headers; each has its tooltip as `explain` and
+  an ID such as `vibratorQc.subfolders`. `value` is the latest run's folder and subfolder
+  choice (what the user chose in the window and has not run is the window's own), and a
+  control that cannot be used says why in `whyNot`: the Run row gives the sentence a
+  `run vibrator qc` is refused with and the greyed button says (no configuration, a run
+  going), the selection rows say a folder is being listed or holds no signature file. `run
+  vibrator qc` (`vibFolder`, `vibSubfolders`) sets Folder... and Include subfolders and
+  starts the run; `cancel job` stops it. Files..., the ticks, All, None, the filter, the sort,
+  Copy, Export CSV... and the tabs have no command and say so in `refused`. The overview
+  omits this part.
 - `vibratorOptions` gives the controls of each open Vibrator analysis window in draw order.
   Request it with `{"parts":["vibratorOptions"]}`. The rows cover Roles... (the polarity line's
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,

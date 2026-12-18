@@ -8,7 +8,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   seismicdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
   state, traceorder,
-  tracerules, treatas, units, versions, vibdocs]
+  tracerules, treatas, units, versions, vibdocs, vibqcdocs]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
 from ../core/app/dbfind import question, taking
@@ -51,6 +51,8 @@ const
       about: "Each F-K window's controls and their current values, only when named."),
     StatePart(name: "vibratorOptions",
       about: "Each Vibrator analysis window's controls and their current values, only when named."),
+    StatePart(name: "vibratorQcOptions",
+      about: "The Vibrator QC window's controls and their current values, only when named."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1193,6 +1195,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["fkOptions"] = optionsJson(state.fkDocs)
   if parts != nil and "vibratorOptions" in wanted:
     r["vibratorOptions"] = optionsJson(state.vibratorDocs)
+  if parts != nil and "vibratorQcOptions" in wanted:
+    r["vibratorQcOptions"] = optionsJson(state.vibratorQcDocs)
   if "files" in wanted:
     var files = newJArray()
     for s in state.sessions:
@@ -1370,9 +1374,10 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
   ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K and
-  ## Vibrator analysis give their controls only when `reopenOptions`, `seismicOptions`,
+  ## Vibrator analysis and Vibrator QC give their controls only when `reopenOptions`, `seismicOptions`,
   ## `mapOptions`, `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
-  ## `correlationOptions`, `fkOptions` or `vibratorOptions` is named, respectively.
+  ## `correlationOptions`, `fkOptions`, `vibratorOptions` or `vibratorQcOptions` is named,
+  ## respectively.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

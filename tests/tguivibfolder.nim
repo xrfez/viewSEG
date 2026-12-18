@@ -30,15 +30,20 @@
 ## any stage unlike the shown one (not only a later one), the step holding the run's record
 ## behind its job's end fails with "a stale record ticked the file again: 3 of 3" on every run.
 ##
+## Every control's tooltip is the words the named read `vibratorQcOptions` gives it (Run, Cancel
+## excepted while greyed: a disabled Run says why). With the Filter tooltip a literal, "the filter
+## tooltip is the named read's did not happen".
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[json, math, monotimes, options, os, strutils]
 import parseSSDAT
 import viewSEG/core/app/reportruns
 import viewSEG/core/[analysis, filesystem, geometry, jobs, project, settings, sigdat,
   sigjudge, sigtypes, state, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
   vibprofile, watchdog]
 import viewSEG/ui/imgui/app
+import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
 import utils/[fixtures, sigfiles, waiting]
 
@@ -391,6 +396,29 @@ proc main*() =
       wait > 8
     step("nothing is listed until a choice is made", noop, stillNothing)
 
+    proc explainOf(f: FrameInfo; id: string): string =
+      ## The `explain` the named read gives the control `id`.
+      let reply = parseJson(parseJson(f.core.stateReport(f.frontend,
+        """{"parts":["vibratorQcOptions"]}"""))["content"][0]["text"].getStr)
+      for row in reply["vibratorQcOptions"]["options"]:
+        if row["id"].getStr == "vibratorQc." & id: result = row["explain"].getStr
+      doAssert result.len > 0, "the read has no row " & id
+    proc shownTip(f: FrameInfo; id: string): string =
+      ## The words of the tooltip open on the control `id`; "" when none is.
+      let prefix = "vibfolder." & id & ".tip:"
+      for n in f.markNames(prefix): return n[prefix.len .. ^1]
+    proc hoverTip(id, mark: string; words = "") =
+      ## The tooltip on `mark` shows the read's `explain` of `id`, or `words` where the window
+      ## holds a reason instead of the explanation.
+      var expected = ""
+      step("the " & id & " tooltip is the named read's", proc (f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        expected = if words.len > 0: words else: f.explainOf(id)
+        f.moveMouse(rect.centre),
+        proc (f: FrameInfo): bool = f.shownTip(id) == expected)
+
+    hoverTip("run", "vibfolder.run", NothingChosen)
     proc chooseFolder(f: FrameInfo) =
       asked.setLen 0
       answer = @[folder]
@@ -428,6 +456,12 @@ proc main*() =
         f.markOf("vibfolder.file deep.dat").size.x == 0 and
         f.markOf("vibfolder.ticked 3 of 3").size.x > 0
     step("Include subfolders off lists the folder only", untickSubfolders, subfoldersGone)
+    for (id, mark) in [("folder", "vibfolder.folder"), ("files", "vibfolder.files"),
+        ("subfolders", "vibfolder.subfolders off"), ("all", "vibfolder.all"),
+        ("none", "vibfolder.none"), ("selection", "vibfolder.file good.dat"),
+        ("run", "vibfolder.run"), ("tab.files", "vibfolder.tab Files"),
+        ("tab.results", "vibfolder.tab Results")]:
+      hoverTip(id, mark)
 
     proc chooseFiles(f: FrameInfo) =
       asked.setLen 0
@@ -517,6 +551,9 @@ proc main*() =
       doAssert f.savePng(resultsShot), "results shot was not written"
       true
     step("the identity columns fit at the docked width", noop, identityFits)
+    for (id, mark) in [("copy", "vibfolder.copy"), ("export", "vibfolder.export"),
+        ("filter", "vibfolder.filter"), ("sort", "vibfolder.header " & ColFile)]:
+      hoverTip(id, mark)
 
     proc seek(f: FrameInfo; name: string): bool =
       ## True once the header `name` is drawn; else the table is scrolled one notch

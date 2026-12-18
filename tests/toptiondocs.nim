@@ -63,12 +63,13 @@
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[filesdocs, foldjobs, mapdocs, mapkinds, optiondocs, reopendocs, seismicdocs,
   plotdocs, processing, sigtypes, spectrogramdocs, spectra, spectrumdocs, state, traceorder,
-  underlaystate, underlays, vibdocs, windowbook]
+  underlaystate, underlays, vibdocs, vibqcdocs, windowbook]
 from viewSEG/core/vibjudge import ProjectReferencePrefix
+from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
 from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
-import viewSEG/view/filetable
+import viewSEG/view/[filetable, vibfolderwords]
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
@@ -759,6 +760,37 @@ proc main*() =
     doAssert vibSettingWords(vsReset).explain == ResetTip and
       vibSettingWords(vsPhase).explain == PhaseShowTip
     doAssert vibWords(voFreeze).explain == FreezeTip and vibWords(voFreeze).label == FreezeLabel
+
+  block vibQcControlWords:
+    # Seen to fail: with the window's Include subfolders tip a literal again ("Also run the
+    # files below"), "the window's Include subfolders tip is the table's" failed; with Cancel's
+    # label given as "Stop", "the window's labels are the table's" failed; with a row's id
+    # repeated, "ids are unique" failed.
+    var ids: seq[string]
+    for option in VibQcOption:
+      let words = vibQcWords(option)
+      doAssert words.id == $option and words.label.len > 0 and words.explain.len > 0, $words
+      doAssert words.id notin ids, "ids are unique: " & words.id
+      ids.add words.id
+    doAssert SubfoldersTip == vibQcWords(vqSubfolders).explain,
+      "the window's Include subfolders tip is the table's"
+    doAssert [FolderButton, FilesButton, SubfoldersLabel, RunButton, AllButton, NoneButton,
+      CancelButton, CopyButton, ExportButton, FilesTab, ResultsTab, FilterHint] ==
+      [vibQcWords(vqFolder).label, vibQcWords(vqFiles).label, vibQcWords(vqSubfolders).label,
+      vibQcWords(vqRun).label, vibQcWords(vqAll).label, vibQcWords(vqNone).label,
+      vibQcWords(vqCancel).label, vibQcWords(vqCopy).label, vibQcWords(vqExport).label,
+      vibQcWords(vqTabFiles).label, vibQcWords(vqTabResults).label,
+      vibQcWords(vqFilter).label], "the window's labels are the table's"
+    # the window's greyed Run says what the shared rule says
+    let off = VibQcConfig()
+    let on = VibQcConfig(configured: true)
+    doAssert runWhyFor(off, true, false, true, 3) == NotConfigured
+    doAssert runWhyFor(VibQcConfig(configured: true, blocked: "x"), true, false, true, 3) == "x"
+    doAssert runWhyFor(on, false, false, false, 0) == NothingChosen
+    doAssert runWhyFor(on, true, true, false, 0) == Listing
+    doAssert runWhyFor(on, true, false, false, 0) == Listing
+    doAssert runWhyFor(on, true, false, true, 0) == NoTicked
+    doAssert runWhyFor(on, true, false, true, 2) == ""
 
   block sharedControlWords:
     # Seen to fail: with reopenIntervalText deleting ".0" again, "1000.05" read "10005"; with
