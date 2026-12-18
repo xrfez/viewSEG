@@ -175,6 +175,8 @@ const
     # Storing QC settings uses shared refusals and marks the project document changed.
     ("core/flows/mapqc", "core/flows/base"),
     ("core/flows/mapqc", "core/flows/survey"),
+    # The position check compares the file and survey in the units shown on the map.
+    ("core/flows/mapqc", "core/flows/geometry"),
     # Applying station moves pauses and resumes readers through the shared writers, and reads
     # a file's positions again when its keys moved.
     ("core/flows/geometry", "core/flows/base"),
@@ -191,7 +193,6 @@ const
     ("followInspect", 184), ("selectShotRows", 64), ("confirm", 63),
     ("endMemoryWork", 67), ("takeImported", 61), ("takeMade", 66), ("takeRecords", 87),
     ("takeOpened", 156),
-    ("followRecordQc", 84),
     ("onFinished", 186),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65), ("stationMove", 77),
@@ -223,7 +224,8 @@ const
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 155),
     ("core/flows/mapqc.nim", "followFirstBreaks", 86),
-    ("core/flows/mapqc.nim", "filterHits", 71)]
+    ("core/flows/mapqc.nim", "filterHits", 71),
+    ("core/flows/mapqc.nim", "followRecordQc", 84)]
   # (module.Type, its exported fields). Shrinks only.
   OpenFields = [
     ("appstate.Notice",

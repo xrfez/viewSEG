@@ -285,7 +285,9 @@ It also combines the record and survey reads for `templateView` and `filterHits`
 It handles commands to store the vibrator QC profile and weights and to set or clear
 project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
-`core/state` passes on `TemplateView`, `templateView` and `filterHits`.
+It runs the map's record checks using units from `geometry`, holds the survey inputs
+until the worker returns, and handles geometry replies separately from pick results.
+`core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
 `core/flows/geometry.nim` holds the station moves of the open files: every open file and
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the

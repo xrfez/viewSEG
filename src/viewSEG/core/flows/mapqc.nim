@@ -1,22 +1,30 @@
 ## Coordinates first-break picks shared by the overlay, the record check and the map filters.
+## Runs the map's record checks and keeps their inputs alive while jobs need them.
 ## Combines record and survey results for template views and map filter marks.
 ## Handles commands for the vibrator QC profile, weights and project QC limits.
 
-import std/[importutils, tables]
+import std/[importutils, sequtils, tables]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 import ../[agentlevels, appstate, breakmodel, command, edits, firstbreakjobs, firstbreaks, inbox,
   jobs, log, mapkinds, noisearea, panels, recordqc, selection, session, spread, survey,
   tracerules]
-import ../project, ../vibprofile
+import ../[project, vibprofile]
+from ../filesystem import fs, now
+from ../shots import RetryAfter
+from ../surveyunit import SurveyUnit, suNotGiven
 import ../qclimits except AmplitudeParams
-from ../reads/files import keyOf, shownKilled, templateTraces, traceRules
-from ../reads/panels import gatherKind, madeView, sameView, shownBreaks, viewOfPanel
+from ../reads/files import editsAt, keyOf, shownKilled, templateTraces, traceRules
+from ../reads/panels import amplitudeInEffect, bytesOf, gatherKind, geometryUnitsOf, joinedOf,
+  madeView, noiseInEffect, ownHeadersAt, positionToleranceSetting, sameView, shownBreaks,
+  stationsOf, viewOfPanel, wantsTemplate
 from ../reads/settings import stores
+from ../reads/spectra import ownKeyOf, shiftsOfTraces
 from ../reads/survey import derivedFailed, qcRelations, recordPanel, shownDomain,
-  surveyXSource, templateAvailable
+  shownPlace, stationMoves, surveyXSource, templateAvailable
 from base import ignore, refuseBelowKeep
-from plots import refreshAround, resample
+from geometry as flowGeometry import unitSources
+from plots import ownOfTraces, refreshAround, resample, reversedOf
 from survey as flowSurvey import projectChanged
 
 privateAccess(AppState)
@@ -488,3 +496,199 @@ proc storeQcLimits*(state: var AppState; cmd: Command) =
   if next != state.project.doc.qcLimits:
     state.project.doc.qcLimits = next
     state.projectChanged()
+
+const MaxOwnHeaderBytes* = 16 * 1024 * 1024
+  ## Byte budget for cached record header positions. The newest record is kept.
+
+func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
+    stations: ref SurveyGeometry; surveyUnit: SurveyUnit): GeometryAsk =
+  ## What the position filter of open file `sessions[i]` is given: its units, the stations it
+  ## was joined with (`stations`, from `stationsOf`), the survey's unit (its join's, else
+  ## `surveyUnit`, the map's), the position tolerance in it, the station moves, and whether
+  ## its own header positions are to be read (the filter is on).
+  let s = state.sessions[i]
+  let joined = state.joinedOf(s.id)
+  let units = state.geometryUnitsOf(i)
+  let position = mfPositionOff in filters
+  var unit = if joined >= 0: state.survey.joins[joined].units.survey else: suNotGiven
+  if unit == suNotGiven: unit = surveyUnit
+  if unit == suNotGiven: unit = units.unit
+  result = GeometryAsk(units: units, unit: unit,
+    survey: (if stations.isNil: nil else: addr stations[]),
+    projectSurvey: joined < 0 and not stations.isNil,
+    tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
+  if position: result.moves = state.stationMoves
+
+proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
+    read: sink OwnHeaders) =
+  ## Keeps the own header positions a record job read of record `traces` of open file
+  ## `session`; the oldest records go once all of them pass `MaxOwnHeaderBytes`. A read that
+  ## failed is tried again by the next job (a drive that failed may answer later).
+  if not state.sessions.anyIt(it.id == session): return # (closed meanwhile)
+  if read.rows.len != traces.len: return
+  let k = state.ownHeadersAt(session, traces)
+  if k >= 0: state.ownHeaders.delete(k)
+  state.ownHeaders.add (session, traces, OwnHeaders(rows: move read.rows))
+  var total = 0
+  for e in state.ownHeaders: total += bytesOf(e.own)
+  while total > MaxOwnHeaderBytes and state.ownHeaders.len > 1:
+    total -= bytesOf(state.ownHeaders[0].own)
+    state.ownHeaders.delete(0)
+
+proc followRecordQc*(state: var AppState) =
+  ## Reads the record shown on a job for the map's filters when one of
+  ## `TraceFilters` is on, or the template box (which draws the relation
+  ## record the check finds), and the record (its file, its keys, the
+  ## relation records it is checked against, how its traces are matched to
+  ## them, the station at its place) changed; what it found before goes.
+  ## The samples are read only for a filter that needs them.
+  template q: untyped = state.recordQc
+  let g = state.selection.activeGather
+  let i = state.findSession(g.file)
+  let shown = i >= 0 and g.gather in 0 ..< state.sessions[i].gathers.len
+  var filters = state.settings.map.filters * TraceFilters
+  var box = state.settings.map.templateBox or state.wantsTemplate
+  if shown and state.sessions[i].isSignature:
+    # no receivers: no noise test and no template check (`filterHits` says so)
+    filters = filters.withoutSignatureFilters
+    box = false
+  if (filters == {} and not box) or not shown:
+    if q.job != NoJob:
+      discard state.jobs.cancel(q.job)
+      q.replaced.add q.job
+    if q.job != NoJob or q.key.file != NoSession:
+      q = RecordQc(replaced: move q.replaced, revision: q.revision + 1)
+    return
+  let s = state.sessions[i]
+  let domain = state.shownDomain
+  let (rel, against) = state.qcRelations(domain)
+  let placed = state.shownPlace(s, g.gather, domain)
+  let stations = state.stationsOf(i)
+  let samples = filters * SampleFilters != {}
+  let tr = s.gathers[g.gather].traces
+  var gatherTraces = newSeq[int](tr.len)
+  for i in 0 ..< tr.len: gatherTraces[i] = tr.a + i
+  let own = state.ownOfTraces(i, gatherTraces)
+  let reversed = state.reversedOf(i, gatherTraces)
+  let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
+  var work = NoiseWork(on: samples and filters * NoiseFilters != {},
+    gather: state.sessions[i].gathered, unitOff: state.sessions[i].gatherUnitOff)
+  var share = 0
+  if work.on:
+    work.settings = state.noiseInEffect.bounded
+    work.key = state.breakKeyFor(i, g.gather)
+    # (the record's check uses the picks guided by the record's fit, `FirstBreaks.picks`: any
+    # guide's result has them; a done one first)
+    for b in state.breaks:
+      if b.key.sameRecord(work.key) and share != 2:
+        if b.state == bkDone: (work.shared, share) = (b, 2)
+        elif b.state == bkComputing: share = 1
+    if share == 0:
+      for b in state.breaks:
+        if b.key.sameRecord(work.key):
+          share = 2 # failed or stopped: a result too, the job does not ask again
+  let units = state.unitSources
+  let ask = state.geometryAskOf(i, filters, stations,
+    if units.len > 0: units[0].unit else: suNotGiven)
+  let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
+    domain, state.settings.join.traceMatch, placed, samples,
+    ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
+    share, ask, state.amplitudeInEffect)
+  if key == q.key: return
+  if q.job != NoJob:
+    discard state.jobs.cancel(q.job)
+    q.replaced.add q.job
+  q.key = key
+  for m in TraceFilters: q.hits[m] = FilterHits(state: fsComputing)
+  (q.record, q.byPlace, q.onStations) = (-1'i64, false, false)
+  q.records = @[]
+  q.noise = NoiseSummary()
+  q.geometry = GeometrySummary()
+  q.picks = work.on and share == 0
+  q.pickKey = work.key
+  q.job = NoJob
+  inc q.revision
+  if share == 1: return # the overlay's job is finding the first breaks: this one follows it
+  let at = state.ownHeadersAt(s.id, tr)
+  let cached = if at >= 0: state.ownHeaders[at].own else: OwnHeaders()
+  q.job = state.jobs.submit(JobSpec(title: "Check the record shown for the map's filters",
+    lane: jlBackground, auto: true, reads: @[s.path]), recordQcWork(s.filePtr, s.path, s.id, s.base,
+    g.gather, s.gathers[g.gather].traces, domain, (if rel.isNil: nil else: addr rel[]), against,
+    state.settings.join.traceMatch, placed, samples,
+    own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask, cached,
+    amplitude = state.amplitudeInEffect))
+  if not rel.isNil: state.survey.qcHeld.add (q.job, rel)
+  if not stations.isNil: state.survey.qcHeld.add (q.job, stations)
+
+proc takeRecordQc*(state: var AppState; m: sink Msg) =
+  ## What the filters' job found in the record it read, while that record,
+  ## as it is now, is the one shown.
+  template q: untyped = state.recordQc
+  if m.qcGeometryOnly and m.qcOwn.rows.len > 0:
+    state.keepOwnHeaders(m.qcSession, m.qcTraces, move m.qcOwn)
+  if m.job == q.job and m.qcSession == q.key.file and m.qcGather == q.key.gather and
+      m.qcKeys == q.key.keys and m.qcGeometryOnly:
+    for f in GeometryFilters: q.hits[f] = move m.qcHits[f]
+    q.geometry = move m.qcGeometry
+    inc q.revision
+  elif m.job == q.job and m.qcSession == q.key.file and m.qcGather == q.key.gather and
+      m.qcKeys == q.key.keys:
+    for f in TraceFilters - GeometryFilters: q.hits[f] = move m.qcHits[f]
+    (q.record, q.byPlace, q.onStations) = (m.qcRecord, m.qcByPlace, m.qcOnStations)
+    q.records = move m.qcRecords
+    q.fixed = m.qcFixed
+    q.noise = move m.qcNoise
+    q.picks = false
+    inc q.revision
+    if m.qcPicked:
+      state.keepBreaks(move m.qcBreaks)
+      q.key.share = 2 # the result it posted is the shared one now: no second job for it
+
+proc endMapWork*(state: var AppState; job: JobInfo): bool =
+  ## Finishes a record check, shot load or spread job and reports any failure.
+  ## Keeps abandoned checks' survey inputs alive and returns whether the job was handled.
+  if job.abandoned: # its work still runs, and reads them: kept until it is back
+    for c in state.survey.qcHeld:
+      if c.job == job.id: state.survey.leftChecks.add c
+  state.survey.qcHeld.keepItIf(it.job != job.id) # the relations it read
+  template q: untyped = state.recordQc
+  let gone = q.replaced.find(job.id)
+  if gone >= 0:
+    q.replaced.delete(gone)
+    return true
+  if job.id == q.job:
+    q.job = NoJob
+    if job.state in {jsFailed, jsCancelled}:
+      for f in TraceFilters:
+        if q.hits[f].state == fsComputing:
+          q.hits[f] = FilterHits(state: fsNotChecked, note: (if job.state == jsFailed:
+            "the record could not be read: " & job.error else: "the check was cancelled"))
+      inc q.revision
+    return true
+  template x: untyped = state.shots
+  let given = x.replaced.find(job.id)
+  if given >= 0:
+    x.replaced.delete(given)
+    return true
+  if job.id == x.job:
+    # Its files not answered (it failed, or was cancelled in the Jobs
+    # window): tried again later.
+    if job.abandoned: x.givenUp.add job.id # its work still hangs
+    x.job = NoJob
+    for path in x.jobPaths: x.later.add (path, fs.now() + RetryAfter)
+    x.jobPaths.setLen 0
+    if job.state == jsFailed:
+      state.log.add(sevWarning, "map", "The shots in the folder's files could not all be " &
+        "read: " & job.error & ". They are tried again in a minute.")
+    return true
+  let replaced = state.spreads.replaced.find(job.id)
+  if replaced >= 0:
+    state.spreads.replaced.delete(replaced)
+    return true
+  result = job.id == state.spreads.job
+  if result:
+    state.spreads.job = NoJob
+    if job.state == jsFailed:
+      state.spreads.words = @["The planned spreads could not be made: " & job.error & "."]
+      inc state.spreads.revision
+      state.log.add(sevWarning, "map", state.spreads.words[0])
