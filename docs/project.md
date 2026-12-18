@@ -806,9 +806,10 @@ second.
   and the agent's `earlierOutputs` give the pick mark count beside the edits. For unconfirmed
   edits, the Project row lists them separately ("2 killed. 2 pick marks kept."), and a
   confirmed row words its pick marks the same way. A fresh lookup on reopen refreshes the list
-  and counts in the Project window and `earlierOutputs` (a file unchanged since it was opened
-  in this run is not looked up again, so its earlier outputs are looked up again on reopening a
-  changed file or on the file's first open in a new run). Outputs removed from the records
+  and counts in the Project window and `earlierOutputs` (an ordinary reopen of a file unchanged since it
+  was opened in this run does not look it up again, so its earlier outputs are looked up again on
+  reopening a changed file or on the file's first open in a new run; importing or switching the
+  records database refreshes the earlier outputs of the open files). Outputs removed from the records
   database drop from both lists. **Apply them to this file**
   copies only the edits in one step that Edit > Undo takes back. Its tooltip says that any
   pick marks stay with the old content. Apply requires the same number of traces in both files.
