@@ -503,6 +503,11 @@ proc openStore(w: var Worker; q: Queued) =
         # it is opened only for a project whose folder lock this program holds: taken at
         # projectjobs.nim:306, an open refused at :233 without it, until the program ends.
         s.db.sweepSurveyParts()
+        try:
+          s.db.transaction:
+            s.db.exec DropOldP1Parts
+        except StoreError as e:
+          w.say("The obsolete SEG P1 parts could not be removed (" & e.msg & ").")
         let read = s.db.readLists()
         moves = read.moves
         rules = read.rules

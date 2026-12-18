@@ -1,5 +1,9 @@
 ## Without the cleanup on open, obsolete P1 parts stayed in the survey. Without
 ## the notice for missing P1 originals, a held SPS file hid Import again.
+## Deleting a P1 file that still owned source rows failed with FOREIGN KEY constraint failed.
+## With no cleanup transaction, a refused part deletion left the first file deleted.
+## Letting that refusal escape made the database unavailable. Listing the rolled-back
+## legacy-only file as held hid Import again.
 ## Without the loading check, matching did not wait for the held files.
 ## An import populates held survey rows and template counts. Reopen builds the map
 ## from the held survey and preserves edits in the database. Clear empties the survey
@@ -29,7 +33,7 @@ import parseSEG
 import viewSEG/core/[filesystem, inbox, jobsurvey, ofile]
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveyparts, surveypoints]
-from viewSEG/core/records/storethread import ask
+from viewSEG/core/records/storethread import ask, newStoreThread, openStore, stop
 import viewSEG/core/state {.all.}
 import viewSEG/core/surveyjobs {.all.}
 import viewSEG/core/store/db
@@ -907,9 +911,11 @@ proc main*() =
       again.checkSource(102, 500020, 1)
       again.checkGather(500010)
 
-    for withSps in [false, true]:
-      let job = root / ("OldShots" & $withSps)
-      let config = root / ("old-shots-" & $withSps)
+    for (withSps, keepP1Rows, refuseFirstCleanup) in [
+        (false, false, false), (true, false, false), (true, true, false), (true, true, true)]:
+      let suffix = $withSps & "-" & $keepP1Rows & "-" & $refuseFirstCleanup
+      let job = root / ("OldShots" & suffix)
+      let config = root / ("old-shots-" & suffix)
       var st = start(config)
       st.openNew(job)
       st.importFiles(p1, JoinFile(path: anglesPath, kind: jkP1))
@@ -917,38 +923,93 @@ proc main*() =
       st.flushFiles()
       let path = st.recordsFile
       discard st.shutdown()
+      proc reopen(st: var AppState) =
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.recordsStatus.state in {ssReady, ssUnavailable} and
+          st.jobs.active.len == 0 and (st.recordsStatus.state == ssUnavailable or
+              not st.surveyBusy)),
+          "the project did not finish opening"
+        doAssert st.recordsReady, st.recordsStatus.why
+
       block oldParts:
-        var db = open(path, RecordsAppId, Migrations)
-        try:
-          db.transaction:
+        let db = open(path, RecordsAppId, Migrations)
+        db.transaction:
+          if not keepP1Rows:
             db.exec "DELETE FROM preplot_source WHERE file IN " &
               "(SELECT id FROM survey_file WHERE kind='p1')"
-            db.exec "UPDATE survey_part SET kind='p1' WHERE kind='p1info'"
-            db.exec "INSERT INTO survey_part(file,n,kind,records,hash,data) " &
-              "SELECT file,n+1,'p1angles',records,0,X'' FROM survey_part WHERE kind='p1'"
-        finally:
-          db.close()
+          db.exec "UPDATE survey_part SET kind='p1' WHERE kind='p1info'"
+          db.exec "INSERT INTO survey_part(file,n,kind,records,hash,data) " &
+            "SELECT file,n+1,'p1angles',records,0,X'' FROM survey_part WHERE kind='p1'"
+      if keepP1Rows and not refuseFirstCleanup:
+        block readonlyOpen:
+          let box = initInbox()
+          let th = newStoreThread(box.poster())
+          defer: doAssert th.stop()
+          for _ in 1..2:
+            let id = th.openStore(path, skProject, dmReadOnly)
+            let reply = th.ask(Request(store: id, kind: rqHeldSurveyFiles), 10_000)
+            doAssert reply.kind == akOk and reply.surveyCounts.sources == 4, reply.why
+            doAssert cell(path, "SELECT count(*) FROM survey_part") == 4,
+              "a read-only open changed the obsolete parts"
+            doAssert cell(path, "SELECT count(*) FROM survey_file WHERE kind='p1'") == 2,
+              "a read-only open changed the P1 files"
+            doAssert th.ask(closeRequest(id), 10_000).kind == akOk
 
-      var back = start(config)
-      defer: discard back.shutdown()
-      back.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert back.settle(back.inProject and back.recordsReady and back.jobs.active.len == 0)
-      doAssert cell(path, "SELECT count(*) FROM survey_part") == 0, "obsolete P1 parts"
-      doAssert back.project.doc.unheld.len == 2 and
-        back.project.doc.unheld.allIt(it.kind == jkP1), "missing P1 originals"
-      doAssert back.project.doc.store.sources == (if withSps: 3 else: 0)
-      if withSps: back.checkSource(101, 500030)
-      let notice = back.surveyNotice
-      doAssert "SEG P1" in notice and notice.count("Import again") == 1, "missing P1 notice"
-      let serial = back.joinReport.serial
-      back.apply Command(kind: ckImportAgain)
-      back.waitImport(serial)
-      doAssert back.surveyNotice.len == 0 and back.project.doc.unheld.len == 0
-      doAssert back.project.doc.store.sources == (if withSps: 4 else: 3)
-      back.checkSource(101, 500010)
-      back.checkSource(102, 500020, 1)
-      if withSps: back.checkSource(103, 500040)
-      back.checkGather(500010)
+      if refuseFirstCleanup:
+        block refuseCleanup:
+          let db = open(path, RecordsAppId, Migrations)
+          db.exec """
+            CREATE TRIGGER refuse_p1_cleanup BEFORE DELETE ON survey_part
+            WHEN OLD.kind='p1angles' AND OLD.file IN
+              (SELECT id FROM survey_file WHERE name='angles.p1')
+            BEGIN
+              SELECT CASE WHEN EXISTS (SELECT 1 FROM survey_file WHERE name='grid.p1')
+                THEN RAISE(ABORT,'expected the legacy-only file to have been deleted') END;
+              SELECT RAISE(FAIL,'legacy P1 cleanup refused');
+            END;
+            """
+        block openWithRefusal:
+          var back = start(config)
+          defer: discard back.shutdown()
+          back.reopen()
+          doAssert back.said("legacy P1 cleanup refused"), "cleanup did not reach the failing write"
+          doAssert cell(path, "SELECT count(*) FROM survey_part") == 4,
+            "the failed cleanup changed the obsolete parts"
+          doAssert cell(path, "SELECT count(*) FROM survey_file WHERE kind='p1'") == 2,
+            "the failed cleanup changed the P1 files"
+          doAssert back.project.doc.store.sources == 4, "the failed cleanup hid held sources"
+          doAssert "Import again" in back.surveyNotice, "the failed cleanup hid Import again"
+        block allowCleanup:
+          let db = open(path, RecordsAppId, Migrations)
+          db.exec "DROP TRIGGER refuse_p1_cleanup"
+
+      for reopenAgain in [false, true]:
+        var back = start(config)
+        defer: discard back.shutdown()
+        back.reopen()
+        doAssert cell(path, "SELECT count(*) FROM survey_part") == 0, "obsolete P1 parts"
+        doAssert back.project.doc.unheld.len == (if keepP1Rows: 1 else: 2) and
+          back.project.doc.unheld.allIt(it.kind == jkP1), "missing P1 originals"
+        doAssert back.project.doc.store.sources == (if keepP1Rows: 4 elif withSps: 3 else: 0)
+        if withSps:
+          back.checkSource(101, 500030)
+          back.checkSource(103, 500040)
+        if keepP1Rows:
+          doAssert cell(path, "SELECT count(*) FROM preplot_source p JOIN survey_file f ON p.file=f.id " &
+            "WHERE f.name='angles.p1' AND p.point=104 AND p.easting=-110 AND p.northing=43") == 1,
+            "the cleanup lost or moved a held P1 source"
+        let notice = back.surveyNotice
+        doAssert "SEG P1" in notice and notice.count("Import again") == 1, "missing P1 notice"
+        if reopenAgain:
+          let serial = back.joinReport.serial
+          back.apply Command(kind: ckImportAgain)
+          back.waitImport(serial)
+          doAssert back.surveyNotice.len == 0 and back.project.doc.unheld.len == 0
+          doAssert back.project.doc.store.sources == (if withSps: 4 else: 3)
+          back.checkSource(101, 500010)
+          back.checkSource(102, 500020, 1)
+          if withSps: back.checkSource(103, 500040)
+          back.checkGather(500010)
 
   block mapOnly:
     let config = root / "config-map-import"

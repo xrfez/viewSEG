@@ -5,7 +5,7 @@ import std/[options, strutils]
 import parseSEG
 import ../identity
 import ../store/db
-from schema import DropOldP1Parts
+from schema import OldP1Only
 
 static: doAssert cpuEndian == littleEndian, "survey blocks are written little-endian"
 
@@ -353,10 +353,12 @@ type HeldSurveyFile* = object ## An imported file's provenance and headers.
 
 proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
   ## Lists the published survey files in import order, with their headers.
+  ## Files held only as obsolete P1 parts are offered for import again even if
+  ## those parts could not be removed on open.
   let rows = db.prepare("""
     SELECT id,kind,contents,made_from,name,path,size,modified,quick,full,
-      imported_at,revision,domain,choices,crs,head FROM survey_file WHERE state=1 ORDER BY id
-    """)
+      imported_at,revision,domain,choices,crs,head FROM survey_file
+    WHERE state=1 AND NOT (""" & OldP1Only & ") ORDER BY id")
   let headers = db.prepare("""
     SELECT code,description,data FROM survey_header WHERE file=? ORDER BY n
     """)
@@ -489,7 +491,6 @@ proc clearSurveyParts*(db: Database; kind: SurveyPartKind) =
   discard s.step()
 
 proc sweepSurveyParts*(db: Database) =
-  ## Removes abandoned imports and retires files that held P1 shots only as parts.
+  ## Removes abandoned imports and their staged parts.
   ## Called on writable project open before the survey listing is read.
   db.exec "DELETE FROM survey_file WHERE state=0"
-  db.exec DropOldP1Parts

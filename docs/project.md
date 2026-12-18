@@ -227,9 +227,12 @@ this computer”. Those entries contribute no layers or counts. The old loose su
 generated O files and binary survey stay on disk. Opening the project reads survey records from
 the database alone.
 
-Older projects stored SEG P1 shots only in packed file records. On the first writable
-open, the database drops those records and keeps the rest of the survey. The project
-still lists the P1 originals. Choose **Import again** to read them into source rows.
+Older projects stored SEG P1 shots in packed file records. On writable open, the
+database removes those obsolete parts in one transaction. Files that still supply
+source rows or other survey records keep them. For originals held only as obsolete
+parts, choose **Import again** to read them into source rows. If cleanup fails, the
+database opens with the rest of the survey available, Messages gives the reason, and
+the originals are still offered for import. A read-only open leaves the database as it is.
 
 When the database holds no survey or lacks listed SEG P1 files, the Project window
 opens once with a notice showing the missing file count and the import date in UTC

@@ -25,6 +25,9 @@
 ## `job_receiver`, "a removed receiver left its file links".
 ## Without the survey schema step, "survey_file is absent or not strict with the
 ## expected row storage".
+## Dropping the P1 reference checks lost current parts or hit a foreign key constraint.
+## Without the legacy-part check a header-only file was deleted, and without the
+## kind filter on the final deletion current parts were lost.
 
 import std/[assertions, options, os, strutils]
 import viewSEG/core/store/db
@@ -139,6 +142,41 @@ proc main*() =
       d.exec "DELETE FROM survey_file WHERE id=" & file
       doAssert d.scalar("SELECT count(*) FROM survey_header") == 0, "a deleted file kept its header"
       doAssert d.scalar("SELECT count(*) FROM survey_part") == 0, "a deleted file kept its part"
+    block oldP1Parts:
+      d.exec """
+        INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) VALUES
+          (1,'p1','R','receiver.p1','receiver.p1',0,''),
+          (1,'p1','S','source.p1','source.p1',0,''),
+          (1,'p1','S','details.p1','details.p1',0,''),
+          (1,'p1','S','untyped.p1','untyped.p1',0,''),
+          (1,'p1','S','legacy.p1','legacy.p1',0,''),
+          (1,'sps','','headers.sps','headers.sps',0,'');
+        INSERT INTO survey_header(file,n,data) SELECT id,1,'header' FROM survey_file;
+        INSERT INTO survey_part(file,n,kind,hash,data)
+          SELECT id,1,'p1',0,X'' FROM survey_file WHERE kind='p1' UNION ALL
+          SELECT id,2,'p1info',0,X'01' FROM survey_file WHERE name='details.p1' UNION ALL
+          SELECT id,2,NULL,0,X'02' FROM survey_file WHERE name='untyped.p1';
+        INSERT INTO preplot_receiver(line_key,point_key,idx,code,file)
+          SELECT '1','2',1,'',id FROM survey_file WHERE name='receiver.p1';
+        INSERT INTO preplot_source(line_key,point_key,idx,code,file)
+          SELECT '1','3',1,'',id FROM survey_file WHERE name='source.p1';
+        """
+      d.transaction:
+        d.exec DropOldP1Parts
+      doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1, "lost receiver row"
+      doAssert d.scalar("SELECT count(*) FROM preplot_source") == 1, "lost source row"
+      doAssert d.scalar("SELECT count(*) FROM survey_part WHERE kind IN ('p1','p1angles')") == 0,
+        "obsolete P1 parts remained"
+      doAssert d.scalar("SELECT count(*) FROM survey_part WHERE kind='p1info' AND data=X'01'") == 1,
+        "lost current P1 part"
+      doAssert d.scalar("SELECT count(*) FROM survey_part WHERE kind IS NULL AND data=X'02'") == 1,
+        "lost untyped part"
+      doAssert d.scalar("SELECT count(*) FROM survey_file WHERE name='legacy.p1'") == 0,
+        "obsolete P1 supplier remained"
+      doAssert d.scalar("SELECT count(*) FROM survey_file WHERE name='headers.sps'") == 1,
+        "lost an unrelated survey file"
+      doAssert d.scalar("SELECT count(*) FROM survey_header") == 5, "lost a retained file's header"
+      d.clearSurveyRows()
     block present:
       for table in ["job_source", "job_source_text", "shot_column", "job_receiver",
           "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta",

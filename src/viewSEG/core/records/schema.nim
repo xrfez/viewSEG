@@ -493,10 +493,17 @@ CREATE INDEX preplot_source_file ON preplot_source(file, n);
   ## the current step or missing a required table, column, index or trigger is
   ## set aside whole on its first writable open (`storethread`).
 
-const DropOldP1Parts* = """
-DELETE FROM survey_file
-WHERE id IN (SELECT file FROM survey_part WHERE kind IN ('p1','p1angles'));
-"""
-  ## Data cleanup within step 5 on writable project open. The old P1 file rows
-  ## own the parts by cascade. The document keeps the originals for Import again.
-  ## A new database version would set aside unrelated survey and job records too.
+const
+  OldP1Kind = "kind IN ('p1','p1angles')"
+  OldP1Only* =      ## SQL predicate on `survey_file` for originals held only as obsolete parts.
+    "EXISTS (SELECT 1 FROM survey_part WHERE file=survey_file.id AND " & OldP1Kind & ")\n" &
+    """
+AND NOT EXISTS (SELECT 1 FROM preplot_source WHERE file=survey_file.id)
+AND NOT EXISTS (SELECT 1 FROM preplot_receiver WHERE file=survey_file.id)
+AND NOT EXISTS (SELECT 1 FROM survey_part WHERE file=survey_file.id AND (""" &
+    OldP1Kind & ") IS NOT TRUE)"
+  DropOldP1Parts* = ## Within step 5, retire files held only as obsolete P1 parts, with their
+                    ## headers, then remove obsolete parts from the surviving files. Run in one
+                    ## transaction. The document keeps retired originals for Import again.
+    "DELETE FROM survey_file WHERE " & OldP1Only & ";\n" &
+    "DELETE FROM survey_part WHERE " & OldP1Kind & ";"
