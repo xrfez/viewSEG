@@ -179,7 +179,7 @@ and sets the counts unstarted. A commit read at an older generation is rejected 
 nothing. A clear can also set the project to count shot files or receiver files; a failure
 in that change rolls the clear back whole. Survey stations, the shot table and the preplots
 stay. The preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point records
-and SEG P1 source records with grid coordinates.
+and every SEG P1 shot that names a line or point.
 Import survey merges receiver and source stations independently. A station is identified
 by its line, point and index. Numeric spellings such as `1001` and `1001.0` identify the
 same line. Named lines use their trimmed text. An incoming station supplies its whole set
@@ -187,15 +187,21 @@ of codes. For a code repeated at the same station in one file, the first record 
 The import reports disagreements in easting, northing or elevation. Each point links to
 the `survey_file` row for its original.
 
-A SEG P1 file adds its grid positions to the same source rows as an SPS S file.
+A SEG P1 file updates the same source rows as an SPS S file.
 A P1 record's reshoot code is its index (`A` is 2, `B` is 3 and so on). A blank code is
 index 1, as for an SPS station that gives no index, so one shot from a P1 and an S file
 is one source row, which the later import updates.
 The first record for a repeated source in one P1 file supplies its position.
-Reshoot codes, angles, depths and shot times stay with the original P1 file.
-A P1 file with latitude and longitude alone keeps those details with the file.
-Preplot rows require easting and northing from P1. A header-only receiver file keeps
-its own provenance. Stations omitted by a later file or by Update stay in the survey.
+If the file gives any grid pairs, the rows use easting and northing. A shot missing
+either coordinate still counts as a station but has no position on the map. In a file
+with angles alone, the rows hold longitude and latitude. The map places them using
+the geographic coordinate system for that file. The original's packed details retain
+reshoot codes, angles, depths, shot times and any lone grid ordinate. These details
+supply no additional stations.
+
+A header-only receiver file keeps its own provenance. Unless you choose **Overwrite the
+whole survey**, an import never removes a source. Stations omitted by a later file or
+by Update stay in the survey.
 An X file replaces the X template as
 a whole. Its generated O follows it, and the import may supply an explicit O file
 alongside it.
@@ -662,7 +668,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
 Each SPS or SEG P1 original is read in order by a background job. The project holds
 its path, identity and hash, headers, and the choices for reading and placing its
-records. SPS points and SEG P1 grid positions retain their original station fields,
+records. SPS points and named SEG P1 shots retain their original station fields,
 coordinates and order within the supplying file. SPS points also retain their codes.
 X and O relations and SEG P1 shotpoint details are stored in packed parts, each with
 a hash that is checked when read.

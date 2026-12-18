@@ -8,13 +8,15 @@
 ## Using the receiver's actual index in jobReceiverRuns hid the X call at index 1
 ## from an index-2 lookup, while the stored station count still included both calls.
 ## With P1 grid positions held only in packed parts, the P1-only import left no source rows.
-## Including incomplete coordinates refused the import. Treating a blank reshoot as an index
-## lost its station. Packing an unnamed card added metadata, and skipping the payload-size
+## Packing an unnamed card added metadata, and skipping the payload-size
 ## check consumed the cursor before refusing the block. Treating an angular P1 as a grid P1
 ## lost its angular source count. Superseding an incoming draft or a file with retained points
 ## refused publication. Skipping placement for grid P1 rows lost the layer's placement report.
 ## Keying a blank reshoot 0, not the S file's default index 1, held one shot of a P1 and an
-## S file as two sources.
+## S file as two sources. Skipping gridless shots lost rows. Using angles for a mixed
+## file drew an extra shot. Accepting unnamed grid cards invented a station. Reading
+## other logical formats as P1 admitted a synthetic P2 shot. A lone ordinate in a row
+## gave it an incomplete position. Keeping grid pairs in parts duplicated positions.
 
 import std/[assertions, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -22,6 +24,7 @@ import viewSEG/core/[inbox, jobsurvey, ofile]
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveyparts, surveypoints]
 from viewSEG/core/records/storethread import ask
 import viewSEG/core/state {.all.}
+import viewSEG/core/surveyjobs {.all.}
 import viewSEG/core/store/db
 from viewSEG/core/flows/survey import lookAtOriginals, submitSurveyFill
 from viewSEG/core/relationcheck import jobReceiverSources
@@ -496,6 +499,18 @@ proc main*() =
     writeFile(p1Path, p1Text)
     (shot.point, shot.easting, shot.northing) = (104.0, NaN, NaN)
     writeFile(anglesPath, p1Head & encodeP1(shot) & "\n")
+    let mixedPath = root / "mixed.p1"
+    shot.point = 102
+    shot.easting = 500020
+    writeFile(mixedPath, p1Head & first & "\n" & encodeP1(shot) & "\n")
+    shot.easting = NaN
+    let overlapPath = root / "overlap.p1"
+    shot.point = 101
+    shot.reshoot = 'A'
+    writeFile(overlapPath, p1Head & encodeP1(shot) & "\n")
+    let emptyPath = root / "empty.p1"
+    (unnamed.easting, unnamed.northing) = (500099.0, 6000000.0)
+    writeFile(emptyPath, p1Head & encodeP1(unnamed) & "\n")
     var source = initSpsPoint(pkSource)
     (source.line, source.point, source.index) = (2001.0, 101.0, 2)
     (source.easting, source.northing) = (500030.0, 6000000.0)
@@ -558,6 +573,90 @@ proc main*() =
         $point & " AND idx=" & $index & " AND easting=" & $x & " AND northing=6000000") == 1,
         "held source row disagrees at " & $point
 
+    proc checkGather(st: var AppState; expected: float64) =
+      st.importFiles(JoinFile(path: xPath, kind: jkSps))
+      st.apply Command(kind: ckBrowse, paths: @[field])
+      doAssert st.settle(not st.fileList.scanning and st.fileList.folder == field)
+      st.apply Command(kind: ckReceiverGather, gatherLine: 10, gatherPoint: 20, gatherComponent: -1)
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.anyIt(it.gathered)),
+        "the mixed survey did not give a receiver gather"
+      let gather = st.sessions.filterIt(it.gathered)[0]
+      doAssert gather.file.index.keys.len == 1
+      let x = gather.file.index.keys[0].srcX
+      doAssert x == expected or (x.isNaN and expected.isNaN),
+        "receiver gather source " & $x & " expected " & $expected
+      st.apply Command(kind: ckClose, file: gather.id)
+      doAssert st.settle(st.jobs.active.len == 0 and not st.sessions.anyIt(it.gathered))
+
+    block logicalFormats:
+      var parsed = ParsedSurveyFile()
+      var details = 0
+      proc countPart(part: sink SurveyPart; relations: openArray[SpsRelation]) =
+        details += part.records
+      let foreign = PLogicalFile(format: pfP2, records: @[shot])
+      parsed.stageP1(P1File(files: @[foreign]), countPart)
+      doAssert parsed.points[spSource].len == 0 and details == 0, "accepted P2 card"
+
+      var line = initP1Record()
+      line.lineName = "only line"
+      var point = initP1Record()
+      point.pointName = "only point"
+      let named = PLogicalFile(format: pfP1, records: @[line, point, unnamed])
+      parsed.stageP1(P1File(files: @[named]), countPart)
+      doAssert parsed.points[spSource].len == 2 and details == 2, "wrong named shots"
+      doAssert parsed.points[spSource][1].pointName == point.pointName
+      var partial = shot
+      partial.northing = 12
+      parsed.stageP1(P1File(files: @[PLogicalFile(format: pfP1,
+        records: @[unnamed, partial])]), countPart)
+      doAssert parsed.points[spSource][^1].easting.isNone and
+        parsed.points[spSource][^1].northing.isNone, "incomplete grid position"
+
+    block sourceMerges:
+      var st = start(root / "config-source-merges")
+      defer: discard st.shutdown()
+      st.openNew(root / "SourceMerges")
+      for path in [mixedPath, emptyPath, overlapPath, anglesPath, p1Path]:
+        let file = JoinFile(path: path, kind: jkP1)
+        for p1First in [false, true]:
+          for overwrite in [false, true]:
+            let before = st.joinReport.serial
+            let firstFile = if p1First: file else: spsFile
+            let lastFile = if p1First: spsFile else: file
+            st.apply Command(kind: ckJoin, joinFiles: @[firstFile], overwrite: true)
+            st.waitImport(before)
+            let serial = st.joinReport.serial
+            st.apply Command(kind: ckJoin, joinFiles: @[lastFile], overwrite: overwrite)
+            st.waitImport(serial)
+            let onlyP1 = overwrite and not p1First
+            let expected =
+              if onlyP1:
+                if path == emptyPath: 0
+                elif path in [anglesPath, overlapPath]: 1
+                else: 2
+              elif not overwrite and path == anglesPath: 4
+              else: 3
+            let missing = ord(path == mixedPath and not p1First)
+            var given, drawn = 0
+            for layer in st.survey.layers:
+              if layer.origin == loSurveyFile:
+                given += layer.counts[prSource].given
+                drawn += layer.points[prSource].len
+            let db = st.recordsFile
+            let rows = cell(db, "SELECT count(*) FROM preplot_source")
+            let absent = cell(db, "SELECT count(*) FROM preplot_source " &
+              "WHERE easting IS NULL AND northing IS NULL")
+            let label = path.extractFilename & " first=" & $p1First & " overwrite=" & $overwrite
+            doAssert rows == expected and st.project.doc.store.sources == expected and
+              given == expected and drawn == expected - missing and absent == missing, label
+            let x =
+              if p1First: 500030.0
+              elif path in [mixedPath, p1Path]: 500010.0
+              elif path == overlapPath: -110.0
+              elif onlyP1: NaN
+              else: 500030.0
+            st.checkGather(x)
+
     block p1AloneAndUpdate:
       let job = root / "JobP1Survey"
       var st = start(root / "config-p1-survey")
@@ -575,7 +674,7 @@ proc main*() =
         let id = d.prepare("SELECT id FROM survey_file WHERE name='grid.p1'")
         doAssert id.step()
         let info = d.surveyPartPage(id.columnInt(0)).get.part
-        doAssert info.kind == spP1GridInfo and info.records == 3,
+        doAssert info.kind == spP1Info and info.records == 3,
           "P1 metadata included an unnamed record"
         var cursor = initBlockCursor(info.data)
         doAssertRaises DamagedPartError:
@@ -597,6 +696,16 @@ proc main*() =
       doAssert st.project.doc.store.sources == 2, "Update lost the omitted P1 source"
       st.checkSource(101, 500050)
       st.checkSource(102, 500020, 1)
+      writeFile(p1Path, readFile(mixedPath))
+      st.lookAtOriginals()
+      doAssert st.settle(st.project.offer)
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckUpdateSurvey)
+      st.waitImport(serial)
+      doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE point=102 AND " &
+        "easting IS NULL AND northing IS NULL") == 1, "Update retained a stale position"
+      st.checkSource(101, 500010)
+      st.checkGather(500010)
       writeFile(p1Path, p1Text)
 
     for p1First in [true, false]:
@@ -622,8 +731,10 @@ proc main*() =
         "WHERE f.name='grid.p1'") > 0, "mixing P1 and S lost the P1 parts"
 
       st.importFiles(JoinFile(path: anglesPath, kind: jkP1))
-      doAssert cell(db, "SELECT count(*) FROM preplot_source") == 3,
-        "angles-only P1 changed the grid source rows"
+      doAssert cell(db, "SELECT count(*) FROM preplot_source") == 4,
+        "angles-only P1 did not add a source row"
+      doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE point=104 AND " &
+        "idx=1 AND easting=-110 AND northing=43") == 1, "missing longitude and latitude"
       doAssert cell(db, "SELECT count(*) FROM survey_part p JOIN survey_file f ON p.file=f.id " &
         "WHERE f.name='angles.p1'") > 0, "angles-only P1 lost its parts"
       doAssert st.project.doc.store.sources == 4, "angles-only shotpoint was not counted once"
@@ -635,16 +746,7 @@ proc main*() =
       st.importFiles(JoinFile(path: anglesPath, kind: jkP1))
       doAssert st.project.doc.store.sources == 4, "reimport counted the same P1 original twice"
 
-      st.importFiles(JoinFile(path: xPath, kind: jkSps))
-      st.apply Command(kind: ckBrowse, paths: @[field])
-      doAssert st.settle(not st.fileList.scanning and st.fileList.folder == field)
-      st.apply Command(kind: ckReceiverGather, gatherLine: 10, gatherPoint: 20, gatherComponent: -1)
-      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.anyIt(it.gathered)),
-        "the mixed survey did not give a receiver gather"
-      let gather = st.sessions.filterIt(it.gathered)[0]
-      doAssert gather.file.index.keys.len == 1 and
-        gather.file.index.keys[0].srcX == (if p1First: 500030.0 else: 500010.0),
-        "the receiver gather disagrees with the held source position"
+      st.checkGather(if p1First: 500030.0 else: 500010.0)
 
       let before = st.joinReport.serial
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[p1], overwrite: true)
@@ -661,9 +763,10 @@ proc main*() =
       st.useLiveAgentLevel(alKeep)
       var applied = false
       let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
-        {"path": p1Path, "kind": "SEG P1"}]}), applied)
+        {"path": p1Path, "kind": "SEG P1"}, {"path": anglesPath, "kind": "SEG P1"}]}), applied)
       doAssert applied and not parseJson(reply)["isError"].getBool, reply
       st.waitImport(0)
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 3
       st.checkSource(101, 500010)
       st.flushFiles()
       discard st.shutdown()
@@ -676,9 +779,10 @@ proc main*() =
       let before = again.joinReport.serial
       again.apply Command(kind: ckImportAgain)
       again.waitImport(before)
-      doAssert again.project.doc.store.sources == 2, "Import again miscounted the P1 sources"
+      doAssert again.project.doc.store.sources == 3, "Import again miscounted the P1 sources"
       again.checkSource(101, 500010)
       again.checkSource(102, 500020, 1)
+      again.checkGather(500010)
 
   block mapOnly:
     let config = root / "config-map-import"

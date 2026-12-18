@@ -1,16 +1,19 @@
 ## Import keeps the format recognized from the records, including when the extension
 ## suggests another format. Reopen uses the held rows and parts after originals disappear.
-## Import preserves the angular SEG P1 parts and SPS source rows in either order.
+## Counting angular P1 parts separately doubled the same six SPS sources on the map.
+## Leaving angles out of the source rows lost their positions on reopen.
+## Reading P1 details during restore let a damaged part hide valid source rows.
 ## Re-importing an unread original leaves the previous held map and rows.
 ## Trusting the filename's format lost the sources of a SEG P1 file named renamed.s.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
 ## Superseding a different original lost its angular P1 parts. Superseding other formats
 ## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
 
-import std/[os, strutils]
+import std/[assertions, os, strutils]
 import parseSEG
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
+from viewSEG/core/records/schema import RecordsAppId, Migrations
 import utils/[fixtures, records, waiting]
 
 const Land = "samples/land/land"
@@ -43,9 +46,13 @@ proc importFile(st: var AppState; path: string; guess: JoinFileKind) =
   doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
 
 proc checkSources(st: AppState; p1: bool) =
-  doAssert st.mapCount(prSource) == 6
-  doAssert st.rows("SELECT count(*) FROM preplot_source") == (if p1: 0 else: 6)
-  doAssert st.rows("SELECT coalesce(sum(records),0) FROM survey_part WHERE kind='p1angular'") ==
+  doAssert st.mapCount(prSource) == 6, "missing map sources"
+  doAssert st.project.doc.store.sources == 6
+  doAssert st.rows("SELECT count(*) FROM preplot_source") == 6, "missing source rows"
+  if p1:
+    let layer = st.survey.findFile(st.project.doc.survey[0].original.absolute)
+    doAssert layer >= 0 and st.survey.layers[layer].headLatLon, "lost angular placement"
+  doAssert st.rows("SELECT coalesce(sum(records),0) FROM survey_part WHERE kind='p1info'") ==
     (if p1: 6 else: 0)
 
 proc main*() =
@@ -63,7 +70,14 @@ proc main*() =
       doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].kind == actual
       st.checkSources(p1)
       removeFile(path)
+      let database = st.recordsFile
       discard st.shutdown()
+      if p1:
+        var db = open(database, RecordsAppId, Migrations)
+        try:
+          db.exec "UPDATE survey_part SET hash=0 WHERE kind='p1info'"
+        finally:
+          db.close()
       st = openProject(config, project, reopen = true)
       doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].kind == actual
       st.checkSources(p1)
@@ -80,16 +94,18 @@ proc main*() =
       if p1:
         st.importFile(Land & ".s", jkSps)
         doAssert st.rows("SELECT count(*) FROM preplot_source") == 6
-        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 1
+        doAssert st.mapCount(prSource) == 6 and st.project.doc.store.sources == 6
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1info'") == 1
         st.importFile(Land & ".p1", jkP1)
         doAssert st.rows("SELECT count(*) FROM preplot_source") == 6
-        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 2
+        doAssert st.mapCount(prSource) == 6 and st.project.doc.store.sources == 6
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1info'") == 2
         doAssert st.mapCount(prReceiver) == 96
         doAssert st.rows("SELECT count(*) FROM preplot_receiver") == 96
         writeFile(path, readFile(Land & ".s"))
         st.importFile(path, jkSps)
         doAssert st.joinReport.outcome == joMapOnly
-        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1angular'") == 2,
+        doAssert st.rows("SELECT count(*) FROM survey_part WHERE kind='p1info'") == 2,
           "SPS replaced P1 details at the same path"
         writeFile(path, readFile(Land & ".r"))
         st.importFile(path, jkSps)

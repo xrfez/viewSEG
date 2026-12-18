@@ -371,7 +371,7 @@ func anglesOnly*(file: P1File): bool =
   for lf in file.files:
     if lf.format == pfP1:
       for r in lf.records:
-        if not (r.easting.isNaN or r.northing.isNaN): return false
+        if r.hasGridPair: return false
         if not (r.longitude.isNaN or r.latitude.isNaN): result = true
 
 proc applyHead(fp: FilePlace; kind: JoinFileKind; head: string; whole,
@@ -851,7 +851,6 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
 
 type
   ParsedSurveyFile* = object                          ## One original file parsed for a project import.
-    anglesOnly*: bool                                 ## P1 gives positions only in angles.
     draft*: SurveyFileDraft                           ## Original identity, headers and kinds actually supplied.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
     unread*: int                                      ## Lines without readable survey data.
@@ -886,11 +885,37 @@ func fitWords(c: SpsChoices): string =
   if c.relationColumns.isSome: needs.add relationFields
   result = needs.join(" or ")
 
+proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
+    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])) =
+  let angles = file.anglesOnly
+  parsed.draft.format = sfP1
+  parsed.draft.revision = if angles: "angles" else: "grid"
+  parsed.draft.contents = "S"
+  var ordinal = 0
+  for lf in file.files:
+    if lf.format == pfP1:
+      for r in lf.records:
+        inc ordinal
+        if r.namedShot:
+          var point = SurveyPoint(lineName: r.lineName, pointName: r.pointName,
+            line: readNumber(p1Number(r.lineName)), point: readNumber(r.point),
+            idx: int(p1Index(r.reshoot)), n: ordinal)
+          if angles:
+            point.easting = readNumber(r.longitude)
+            point.northing = readNumber(r.latitude)
+          elif r.hasGridPair:
+            point.easting = some(r.easting)
+            point.northing = some(r.northing)
+          parsed.points[spSource].add point
+      for start in countup(0, lf.records.high, PartRecords):
+        let stop = min(start + PartRecords, lf.records.len)
+        stage(packP1Info(lf.records.toOpenArray(start, stop - 1)), [])
+
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
   ## to `stage` as they are parsed and returns the original identities and points,
-  ## including the grid positions of P1 shotpoints in the file's coordinate system.
+  ## including each named P1 shot, even when it has no position in the file's system.
   ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
   ## A record that does not fit them is counted unread and not staged. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
@@ -934,22 +959,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       hashBytes(prefix.toOpenArray(offset.int, offset.int + got - 1))
     if offset == info.size:
       let p1 = spec.forCopy(kind).readSurvey(prefix).p1
-      parsed.anglesOnly = p1.anglesOnly
-      parsed.draft.format = sfP1
       parsed.draft.head = prefix.headOf
-      parsed.draft.contents = "S"
-      var ordinal = 0
-      for lf in p1.files:
-        for r in lf.records:
-          inc ordinal
-          if not (r.easting.isNaN or r.northing.isNaN):
-            parsed.points[spSource].add SurveyPoint(lineName: r.lineName, pointName: r.pointName,
-              line: readNumber(p1Number(r.lineName)), point: readNumber(r.point),
-              idx: int(p1Index(r.reshoot)), n: ordinal, easting: some(r.easting),
-              northing: some(r.northing))
-        for start in countup(0, lf.records.high, PartRecords):
-          let stop = min(start + PartRecords, lf.records.len)
-          stage(packP1Info(lf.records.toOpenArray(start, stop - 1), parsed.anglesOnly), [])
+      parsed.stageP1(p1, stage)
   elif kind in SpsKinds or selected:
     let domain = relationDomainOf(path)
     parsed.draft.domain = some(domain)

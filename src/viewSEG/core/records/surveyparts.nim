@@ -1,5 +1,5 @@
-## Packed survey records and their database storage. The loose survey store shares
-## the payload codec. Database operations run on the records connection's owner.
+## Packed survey records and their database storage. Database operations run
+## on the records connection's owner.
 
 import std/[options, strutils]
 import parseSEG
@@ -16,9 +16,7 @@ const
   # checked against them before anything is sized by it.
   PointMinBytes = 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 8
   RelationMinBytes = 1 + 4 + 8 + 4 + 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 8 + 4
-  P1MinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8
-  AngleMinBytes = 8 + 8
-  P1InfoMinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8 + 5 * 4
+  P1InfoMinBytes = 4 + 4 + 8 + 1 + 5 * 8 + 5 * 4
 
 proc raw*[T](s: var string; x: T) {.inline.} =
   ## Appends a fixed-width field in little-endian order.
@@ -35,9 +33,6 @@ type
   BlockCursor* = object ## Cursor over one packed survey block payload.
     s: string
     at: int
-
-  P1Angle* = object     ## Geographic coordinates paired with one P1 shotpoint.
-    lon*, lat*: float64 ## Longitude and latitude as read from the file.
 
   DamagedPartError* = object of IOError ## A packed payload does not decode.
                                         ## Its message is "survey part is damaged": the caller names the file and part.
@@ -132,37 +127,6 @@ proc putRelations*(buf: var string; rel: openArray[SpsRelation]) =
     buf.raw int32(r.rcvIndex)
 
 
-proc putP1*(buf: var string; lf: PLogicalFile): int =
-  ## Appends the logical file format and its shotpoint records. Returns their count.
-  buf.raw uint8(ord(lf.format))
-  var n = 0
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN: inc n
-  buf.raw uint32(n)
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN:
-      buf.str r.lineName
-      buf.str r.pointName
-      buf.raw r.point
-      buf.raw r.reshoot
-      buf.raw r.easting
-      buf.raw r.northing
-      buf.raw r.depthOrElevation
-  result = n
-
-
-proc putP1Angles*(buf: var string; lf: PLogicalFile): int =
-  ## Appends longitude and latitude in the order written by `putP1`.
-  var n = 0
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN: inc n
-  for r in lf.records:
-    if r.lineName.len > 0 or not r.point.isNaN:
-      buf.raw r.longitude
-      buf.raw r.latitude
-
-  result = n
-
 proc readPoints*(c: var BlockCursor; count: uint32): seq[SpsPoint] =
   ## Reads the legacy point payload. Raises `DamagedPartError` for damaged data.
   c.needRecords(count, PointMinBytes)
@@ -215,37 +179,6 @@ proc readRelations*(c: var BlockCursor; count: uint32): seq[SpsRelation] =
     x.rcvIndex = v
     result.add x
 
-proc readP1Angles*(c: var BlockCursor; count: uint32; angles: var seq[P1Angle]) =
-  ## Replaces the longitude and latitude list. Raises `DamagedPartError` for damaged data.
-  c.needRecords(count, AngleMinBytes)
-  angles.setLen 0
-  for i in 0 ..< int(count):
-    var lon, lat: float64
-    c.get lon
-    c.get lat
-    angles.add P1Angle(lon: lon, lat: lat)
-
-proc readP1Block*(c: var BlockCursor): PLogicalFile =
-  ## Reads a P1 logical file payload. Raises `DamagedPartError` for damaged data.
-  result = PLogicalFile()
-  result.format = c.read8(low(PFormat), high(PFormat))
-  var n = 0'u32
-  c.get n
-  c.needRecords(n, P1MinBytes)
-  result.records = newSeqOfCap[P1Record](int(n))
-  for i in 0 ..< int(n):
-    var x = P1Record()
-    x.longitude = NaN
-    x.latitude = NaN
-    x.lineName = c.getStr
-    x.pointName = c.getStr
-    c.get x.point
-    c.get x.reshoot
-    c.get x.easting
-    c.get x.northing
-    c.get x.depthOrElevation
-    result.records.add x
-
 type
   SurveyFileFormat* = enum ## Disk formats represented by survey provenance.
     sfSps = "sps"
@@ -259,19 +192,16 @@ type
     size*, modified*: Option[int64] ## Original size in bytes and modification time in Unix ns.
     quick*, full*: Option[uint64]   ## Quick identity and full hash of the original bytes.
     importedAt*: int64              ## Import time in Unix ns.
-    revision*: string               ## Survey format revision, when supplied.
+    revision*: string               ## SPS revision or P1 coordinate form (grid or angles).
     domain*: Option[RelationDomain] ## The domain of the relation records.
     choices*, crs*: string          ## Reading choices and coordinate system used at import.
     head*: string                   ## The original P1 file's leading text, when supplied.
     headers*: seq[SpsHeader]        ## The SPS H records in original order.
 
-  SurveyPartKind* = enum          ## The record codec and the kind to replace.
-    spX = "x"                     ## Source-domain SPS relations.
-    spO = "o"                     ## Receiver-domain SPS relations.
-    spP1 = "p1"                   ## Legacy SEG P1 shotpoints with grid coordinates.
-    spP1Angles = "p1angles"       ## Geographic coordinates paired with legacy SEG P1 shotpoints.
-    spP1GridInfo = "p1grid"       ## Shotpoint details for a P1 whose grid coordinates use source rows.
-    spP1AngularInfo = "p1angular" ## Shotpoint details for a P1 that supplies only angles.
+  SurveyPartKind* = enum ## The record codec and the kind to replace.
+    spX = "x"            ## Source-domain SPS relations.
+    spO = "o"            ## Receiver-domain SPS relations.
+    spP1Info = "p1info"  ## P1 details in file order. Source rows alone supply positions.
 
   SurveyPartCommit* = object      ## Packed changes made in the same transaction as the points.
     files*: seq[int64]            ## Incoming files to publish in order.
@@ -291,22 +221,20 @@ proc packRelations*(rel: openArray[SpsRelation]; domain: RelationDomain): Survey
   result = SurveyPart(kind: if domain == rdSource: spX else: spO, records: rel.len)
   result.data.putRelations(rel)
 
-proc packP1*(lf: PLogicalFile): SurveyPart =
-  ## Packs the logical file's shotpoints. Supply at most `PartRecords` per stored part.
-  result = SurveyPart(kind: spP1)
-  result.records = result.data.putP1(lf)
+func namedShot*(r: P1Record): bool {.inline.} =
+  ## Whether the P1 card names a line or a point.
+  r.lineName.len > 0 or r.pointName.len > 0 or not r.point.isNaN
 
-proc packP1Angles*(lf: PLogicalFile): SurveyPart =
-  ## Packs the coordinates paired with the shotpoints written by `packP1`.
-  result = SurveyPart(kind: spP1Angles)
-  result.records = result.data.putP1Angles(lf)
+func hasGridPair*(r: P1Record): bool {.inline.} =
+  ## Whether both grid coordinates are present.
+  not (r.easting.isNaN or r.northing.isNaN)
 
-proc packP1Info*(records: openArray[P1Record]; anglesOnly: bool): SurveyPart =
-  ## Packs the shotpoint identities, reshoot codes, angles, depths and times in file order.
-  ## The source rows hold the grid coordinates. Supply at most `PartRecords` records.
-  result = SurveyPart(kind: if anglesOnly: spP1AngularInfo else: spP1GridInfo)
+proc packP1Info*(records: openArray[P1Record]): SurveyPart =
+  ## Packs identities, reshoot codes, angles, depths, times and any lone grid ordinate.
+  ## The source rows hold complete grid pairs. Supply at most `PartRecords` records.
+  result = SurveyPart(kind: spP1Info)
   for r in records:
-    if r.lineName.len > 0 or not r.point.isNaN:
+    if r.namedShot:
       inc result.records
       result.data.str r.lineName
       result.data.str r.pointName
@@ -314,12 +242,15 @@ proc packP1Info*(records: openArray[P1Record]; anglesOnly: bool): SurveyPart =
       result.data.raw r.reshoot
       result.data.raw r.longitude
       result.data.raw r.latitude
+      let (east, north) = if r.hasGridPair: (NaN, NaN) else: (r.easting, r.northing)
+      result.data.raw east
+      result.data.raw north
       result.data.raw r.depthOrElevation
       for value in [r.year, r.dayOfYear, r.hour, r.minute, r.second]:
         result.data.raw int32(value)
 
 proc readP1Info*(c: var BlockCursor; count: uint32): PLogicalFile =
-  ## Reads the P1 shotpoint details with missing grid coordinates.
+  ## Reads the P1 details, including any incomplete grid pair.
   ## Raises `DamagedPartError` for damaged data.
   c.needRecords(count, P1InfoMinBytes)
   result = PLogicalFile(format: pfP1, records: newSeqOfCap[P1Record](int(count)))
@@ -331,6 +262,8 @@ proc readP1Info*(c: var BlockCursor; count: uint32): PLogicalFile =
     c.get r.reshoot
     c.get r.longitude
     c.get r.latitude
+    c.get r.easting
+    c.get r.northing
     c.get r.depthOrElevation
     var year, day, hour, minute, second: int32
     c.get year
@@ -473,8 +406,7 @@ proc heldSurveyCounts*(db: Database): HeldSurveyCounts =
     case parts.columnText(0)
     of $spX: result.xRecords = records
     of $spO: result.oRecords = records
-    of $spP1, $spP1AngularInfo: result.sources += records
-    else: discard # Grid P1 stations are counted in the source rows.
+    else: discard # All stations are counted in the point rows.
 
 proc dropSurveyDraft*(db: Database; id: int64) =
   ## Discards an unpublished file and its staged records.

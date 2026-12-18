@@ -1,12 +1,11 @@
 ## Restores the survey and map layers from the records database, and plans
 ## joins for newly opened files against the restored geometry.
 
-import std/[json, jsonutils, math, monotimes, options, strutils, times]
+import std/[json, jsonutils, monotimes, options, strutils, times]
 import parseSEG
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
 import ../[coords, crsdef, filekinds, inbox, jobs, join, project, session, survey, surveycrs,
-  surveyjobs,
-  surveyread]
+  surveyjobs, surveyread]
 import ../app/[surveygrids, surveyrequest]
 import ../records/[storeprotocol, storethread, surveyparts, surveypoints]
 from ../records/queries import timeOfNs
@@ -103,7 +102,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     layers: bool; ctx: JobContext;
     refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
-  ## Sources in the database are placed into the current project system here.
+  ## Places the held rows in the project system. P1 parts never supply map or match points.
   ## `refusePlacement` receives a file that cannot be placed (an SPS R or S file, a P1 file)
   ## before the reader skips it: its points and layer are left out, the other files' kept.
   ctx.setPhase "making the survey kept in the project"
@@ -137,66 +136,30 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     fp.name = draft.name
     fp.source = result.heldFiles[^1].crs
     var placing = Placing()
-    var placed = false
+    let placed = 'R' in draft.contents or 'S' in draft.contents
     var builder = initSurveyFileBuilder(path, kind, draft.size.get(0), modified, naming,
       opts.trailingDigits)
-    proc beginPlace(angles: bool) =
-      if not placed:
-        fp = headPlace(fp, fmt, header, fmt == jkSps or draft.head.len >= draft.size.get(0), angles)
-        placing = newPlacing(fp)
-        placed = true
     var sps = readHeaderRecords(headers)
     sps.name = draft.name
-    if fmt == jkSps and ('R' in draft.contents or 'S' in draft.contents):
+    if placed:
       try:
-        beginPlace(false)
+        fp = headPlace(fp, fmt, header, fmt == jkSps or draft.head.len >= draft.size.get(0),
+          draft.revision == "angles")
+        placing = newPlacing(fp)
       except CoordError as e:
         refusePlacement(path, e)
         continue
-    var gridP1 = false
-    var p1: PLogicalFile
-    var pf = P1File(name: draft.name)
-    for part in access.heldParts(held.id, ctx):
-      var cursor = initBlockCursor(part.data)
-      case part.kind
-      of spX, spO:
-        let domain = if part.kind == spX: rdSource else: rdReceiver
-        sps.relations = cursor.readRelations(uint32(part.records))
-        g[].addSps(sps, domain)
-        if layers: builder.addRelations(sps, domain)
-        sps.relations.setLen 0
-      of spP1:
-        p1 = cursor.readP1Block()
-      of spP1Angles:
-        var angles: seq[P1Angle] = @[]
-        cursor.readP1Angles(uint32(part.records), angles)
-        if angles.len != p1.records.len:
-          raise newException(IOError, draft.name & ": P1 positions and angles disagree")
-        for i, angle in angles:
-          p1.records[i].longitude = angle.lon
-          p1.records[i].latitude = angle.lat
-        pf.files.add move p1
-      of spP1AngularInfo:
-        pf.files.add cursor.readP1Info(uint32(part.records))
-      of spP1GridInfo:
-        gridP1 = true
-    if gridP1 or pf.files.len > 0:
-      try:
-        beginPlace(pf.anglesOnly)
-        placing.place(pf)
-      except CoordError as e:
-        refusePlacement(path, e)
-        continue
-      for lf in pf.files.mitems:
-        if lf.format == pfP1:
-          for r in lf.records.mitems:
-            if fp.latLon and fp.target.isNone:
-              if r.easting.isNaN: r.easting = r.longitude
-              if r.northing.isNaN: r.northing = r.latitude
-            if layers:
-              builder.addPoint(prSource, builder.lineOf(r.lineName, p1Number(r.lineName)),
-                r.point, p1Index(r.reshoot, 0), r.easting, r.northing, NaN)
-      g[].addP1(pf)
+    if fmt == jkSps:
+      for part in access.heldParts(held.id, ctx):
+        var cursor = initBlockCursor(part.data)
+        case part.kind
+        of spX, spO:
+          let domain = if part.kind == spX: rdSource else: rdReceiver
+          sps.relations = cursor.readRelations(uint32(part.records))
+          g[].addSps(sps, domain)
+          if layers: builder.addRelations(sps, domain)
+          sps.relations.setLen 0
+        of spP1Info: discard
     for role in SurveyPointKind:
       for page in access.heldPoints(role, held.id, ctx):
         sps.points = newSeqOfCap[SpsPoint](page.len)

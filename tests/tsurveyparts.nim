@@ -1,3 +1,4 @@
+## Discarding both grid fields lost the one ordinate on a partial P1 card.
 ## Packed X, O and P1 records retain their data and order. Incoming files
 ## become visible only after publication. The bounds, hash, paging and cleanup
 ## checks were removed individually and the corresponding assertions failed.
@@ -79,27 +80,25 @@ proc checkPackedParts(path: string) =
   let p1 = db.beginSurveyFile(SurveyFileDraft(format: sfP1, name: "test.p1", contents: "S"))
   let point = P1Record(lineName: "LINE-X", pointName: "15", point: 15, easting: 110,
     northing: 222, depthOrElevation: 33, longitude: 4.125, latitude: -68.25)
-  let logical = PLogicalFile(records: @[point])
-  db.stageSurveyPart(p1, 0, packP1Angles(logical))
-  db.stageSurveyPart(p1, 1, packP1(logical))
-  db.stageSurveyPart(p1, 2, packRelations([], rdSource))
+  var east = point
+  east.northing = NaN
+  var north = point
+  north.easting = NaN
+  db.stageSurveyPart(p1, 0, packP1Info([point, east, north]))
+  db.stageSurveyPart(p1, 1, packRelations([], rdSource))
   db.transaction:
     db.holdSurveyFile(p1)
   block p1Parts:
     let page = db.surveyPartPage(p1).get
     var c = initBlockCursor(page.part.data)
-    var angles: seq[P1Angle] = @[]
-    c.readP1Angles(page.part.records.uint32, angles)
-    doAssert page.part.kind == spP1Angles and angles == @[P1Angle(lon: 4.125, lat: -68.25)]
-    let next = db.surveyPartPage(p1, page.n).get
-    c = initBlockCursor(next.part.data)
-    let stored = c.readP1Block()
-    doAssert next.part.kind == spP1 and next.part.records == 1 and
-      stored.records[0].lineName == point.lineName and stored.records[0].point == point.point and
-      stored.records[0].easting == point.easting and stored.records[0].northing ==
-          point.northing and
-      stored.records[0].depthOrElevation == point.depthOrElevation
-    let empty = db.surveyPartPage(p1, next.n).get
+    let stored = c.readP1Info(page.part.records.uint32).records
+    doAssert stored.len == 3 and stored[0].lineName == point.lineName and
+      stored[0].point == point.point and stored[0].depthOrElevation == point.depthOrElevation
+    doAssert stored[0].longitude == point.longitude and stored[0].latitude == point.latitude
+    doAssert stored[0].easting.isNaN and stored[0].northing.isNaN, "duplicated grid pair"
+    doAssert stored[1].easting == point.easting and stored[1].northing.isNaN and
+      stored[2].easting.isNaN and stored[2].northing == point.northing, "lost lone ordinate"
+    let empty = db.surveyPartPage(p1, page.n).get
     doAssert empty.part.records == 0 and empty.part.data == ""
 
   block staging:
@@ -151,7 +150,7 @@ proc checkPackedParts(path: string) =
     doAssert db.rows("SELECT count(*) FROM survey_file WHERE state=0") == 0,
       "sweep left an incoming file"
     doAssert db.surveyPartPage(p1).isSome, "sweep removed a held file"
-    doAssert db.rows("SELECT count(*) FROM survey_part") == 5, "sweep left an incoming part"
+    doAssert db.rows("SELECT count(*) FROM survey_part") == 4, "sweep left an incoming part"
     doAssert db.rows("SELECT count(*) FROM survey_header") == 2, "sweep left an incoming header"
 
 

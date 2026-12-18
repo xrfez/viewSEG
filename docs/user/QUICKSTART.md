@@ -1957,7 +1957,11 @@ default).
 The **Overwrite the whole survey** box is a project import. It is shown only while a
 project is open, and it is off each time the window opens. A CSV table disables it:
 overwrite needs SPS or SEG P1 files. With the box off, Import merges receiver and source
-stations and replaces any relation domain the import supplies. Turn it on to replace the
+stations and replaces any relation domain the import supplies. No source is removed.
+Each SEG P1 shot that names a line or point merges like an SPS source. A blank reshoot
+uses index 1. A file with only angles uses longitude and latitude. In a file with grid
+positions, a shot missing either grid coordinate counts but stays off the map.
+Turn the box on to replace the
 entire project survey with the selected SPS or SEG P1 files. Before you press **Import**,
 the window names what it will replace: the receiver and source stations the project holds,
 on the map or not, and its X and O records. If the project holds no survey yet, it says so.

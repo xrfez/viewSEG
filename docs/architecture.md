@@ -1289,7 +1289,7 @@ million points), each time.
 
 **The survey import** (`ckJoin`, Project > Import survey, `ui/imgui/joindialog`).
 `core/projectjobs/surveyimport` reads the selected originals on a worker.
-SPS points and SEG P1 grid positions supply the held station rows in their original
+SPS points and named SEG P1 shots supply the held station rows in their original
 coordinate systems. Whole relation replacements and SEG P1 shotpoint details are
 staged in packed parts. The records thread commits the held survey and derived template
 results together. It then supplies
@@ -1805,8 +1805,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `job_meta.grid_id`, with the pre-plot fold's first inline and crossline, and a bin row
   names its inline and crossline numbers, so the map reads the stored fold on its own
   pre-plot grid; a later commit bins only on that stored grid. Clear leaves the grid.
-  The tables `preplot_receiver` and `preplot_source` hold SPS points and SEG P1 grid
-  positions keyed by canonical line, canonical point, index and code. Each record keeps the input
+  The tables `preplot_receiver` and `preplot_source` hold SPS points and named SEG P1
+  shots keyed by canonical line, canonical point, index and code. Each record keeps the input
   station fields, coordinates and ordinal and links to `survey_file`. At import those
   fields come from the parser. At restore the worker places them in the project system:
   it reads each held file's points a page at a time in the file's order (an index on
@@ -1835,8 +1835,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   merge replaces its set of codes and keeps the first record of each code. It stages the
   file's points in a temporary table; one statement writes them over the held records of
   the same keys and one removes the codes the file no longer supplies. Stations the
-  file omits stay, including when it has only a header. SEG P1 leaves both preplots in
-  place. A receiver CSV supplies receiver results even when it has only a header. Survey
+  file omits stay, including when it has only a header. SEG P1 shots merge with S stations
+  by the same rule. A receiver CSV supplies receiver results even when it has only a header. Survey
   writes use the database's exclusive job resource.
   Importing a shot log into a writable project with an id merges it into `job_source` by
   time through two store-thread requests: a plan that writes nothing (new times, the

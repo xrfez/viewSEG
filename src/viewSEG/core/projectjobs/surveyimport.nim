@@ -102,7 +102,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
               names[domain] = path
               geos[domain].addSps(SpsFile(name: name, relations: @relations), domain)
               commit.replace.incl part.kind
-            of spP1, spP1Angles, spP1GridInfo, spP1AngularInfo: discard
+            of spP1Info: discard
             discard access.surveyAnswer(stageSurveyPartRequest(access.store, id, partNumber, part))
             inc partNumber
           var parsed = readImportFile(input, ctx, to, stage)
@@ -115,7 +115,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             let head = if p1: parsed.draft.head else: headerText(parsed.draft.headers)
             let whole = not p1 or head.len == parsed.draft.size.get
             try:
-              discard newPlacing(headPlace(fp, kind, head, whole, parsed.anglesOnly))
+              discard newPlacing(headPlace(fp, kind, head, whole, parsed.draft.revision == "angles"))
             except CoordError as e:
               if refusedForCrs(e.msg, name):
                 news.missingDatum.add path
@@ -143,7 +143,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             let kind = if domain == rdSource: spX else: spO
             let letter = if domain == rdSource: 'X' else: 'O'
             if kind notin commit.replace and letter in file.draft.contents: needed.incl kind
-          if needed.card > 0 or file.draft.format == sfP1:
+          if needed.card > 0:
             for part in access.heldParts(file.id, ctx):
               if part.kind in needed:
                 let domain = if part.kind == spX: rdSource else: rdReceiver
