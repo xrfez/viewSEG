@@ -185,7 +185,7 @@ proc exportSpsAnswers() =
       doAssert refused{"isError"}.getBool, "a name in use was not refused: " & $refused
       let reply = parseJson(refused["content"][0]["text"].getStr)
       doAssert reply["ignored"].getBool and
-        "The SPS export failed: " & dest & " already exists" in $reply["messages"], $reply
+        "The SPS export failed: " & dest & " already exists." in $reply["messages"], $reply
     doAssert readFile(dir / "taken.sps") == "keep me\n" and dirExists(dir / "folder.sps")
     let wrote = ctl.ask(st, fe, c, "command", exportTo(dir / "new.sps"))
     doAssert not wrote{"isError"}.getBool and fileExists(dir / "new.sps"), $wrote

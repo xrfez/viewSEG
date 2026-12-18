@@ -996,7 +996,7 @@ kinds of class keep, follow the level.
 An `export SPS` that starts is answered when its job ends, and the last of the answer's
 `messages` says how it ended. A destination that already holds a file or a folder is not
 replaced: the answer is an error, `ignored` is true and the message is
-`The SPS export failed: <path> already exists`. An export that outlasts the call is answered
+`The SPS export failed: <path> already exists.` An export that outlasts the call is answered
 `viewSEG did not answer in time`; call `wait`, then read the messages, as after an allowed ask.
 The `remove job` command cancels and removes waiting project opens and grid counts.
 All other jobs can be removed once they finish. This limit applies with either value of

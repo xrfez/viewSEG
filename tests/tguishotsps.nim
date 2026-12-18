@@ -219,7 +219,7 @@ proc main*() =
         if f.core.spsRunning or not f.hasMark("shotlog.sps.outcome The SPS export failed"):
           return false
         doAssert readFile(late) == "keep me\n", "a file made after the check was replaced"
-        doAssert f.core.spsOutcome.endsWith("late.sps already exists"), f.core.spsOutcome
+        doAssert f.core.spsOutcome.endsWith("late.sps already exists."), f.core.spsOutcome
         true, 2000)
     step("another log, with a shot point", proc (f: FrameInfo) =
       nextLog = second

@@ -3298,7 +3298,7 @@ proc finishSps(state: var AppState; job: JobInfo) =
     let why = if res.error.len > 0: res.error
               elif job.error.len > 0: job.error
               else: "the export did not finish"
-    state.spsOutcome = "The SPS export failed: " & why
+    state.spsOutcome = "The SPS export failed: " & (if why.endsWith('.'): why else: why & ".")
     state.log.add(sevError, "export SPS", state.spsOutcome)
 
 proc kindFromOpen(state: var AppState) =

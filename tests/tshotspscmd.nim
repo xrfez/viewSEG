@@ -7,6 +7,8 @@
 ## project the import fills a table for this run: a cell edit is refused and said (the
 ## file is input only), and the export writes that table.
 ##
+## Seen to fail: with the failure sentence left without its final stop, the name-in-use
+## outcome was "... already exists" without the stop.
 ## Seen to fail: with the failure text numbering rows from 0, "row 0" is in it.
 ## Seen to fail: with the command doing nothing, "the export wrote no file". With
 ## the edit refused in silence, "the edit of the run's table was not refused".
@@ -159,7 +161,7 @@ proc main*() =
           spsDest: taken)
         doAssert st.settle(not st.spsRunning and st.spsOutcome.len > 0)
         doAssert readFile(dest) == before, "an existing file was replaced"
-        doAssert st.spsOutcome == "The SPS export failed: " & taken.canonical & " already exists",
+        doAssert st.spsOutcome == "The SPS export failed: " & taken.canonical & " already exists.",
           st.spsOutcome
         doAssert st.spsWritten.len == 0 and st.said(st.spsOutcome)
       doAssert uiCalls().len == 0, "the UI thread called the file system: " & $uiCalls()
