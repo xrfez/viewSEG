@@ -34,6 +34,8 @@
 ## failed; with the session stamp not compared in `showsOpen`, "a's kill shows after the
 ## rewrite"; with the changed mark not set, "the gather does not say the file changed".
 ## With an unavailable project database, the survey join timed out before the rewrite.
+## Rewriting a closed file before a frame took its close job's end, under wine (and on
+## Windows), was refused for good: "cannot move the output into place: Access denied".
 
 import std/[options, os, sequtils, strutils, times]
 import parseSEG
@@ -69,6 +71,15 @@ proc shotFile(path: string; record: int64; time: float64; extra = 0'f32) =
     for i in 0 ..< Samples: buf[i] = float32(int(record) * 1000 + ch * 10) + float32(i) + extra
     w.writeTrace(k, buf)
   doAssert w.close().len == 0, "shot file was not written: " & path
+
+proc rewriteShot(st: var AppState; path: string; record: int64; time: float64;
+    extra: float32) =
+  ## `shotFile` over a file this run had open and has closed. Its session leaves the list
+  ## at once, but the file is closed only once a frame takes the end of its close job
+  ## (`closeSession`); until then Windows refuses the move over it ("Access is denied").
+  doAssert st.settle(not st.sessions.anyIt(it.path == path) and st.jobs.active.len == 0),
+    "not closed: " & path
+  shotFile(path, record, time, extra)
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -242,8 +253,7 @@ proc main*() =
       st.openFile(b)
       doAssert st.editsAt(b).has(teReversed, AtStation)
       st.show(d)
-      doAssert st.settle(not st.sessions.anyIt(it.path == b))
-      shotFile(b, 2, Time0 + 200, extra = 0.5)
+      st.rewriteShot(b, 2, Time0 + 200, extra = 0.5)
       let g2 = st.gather(dir)
       doAssert st.lookOf(g2, "b-shot2.sgy").standing == ssChanged
       doAssert "Not shown: the edits of b-shot2.sgy, c-shot3.sgy, which have changed on disk " &
@@ -306,7 +316,7 @@ proc main*() =
       doAssert st.settle(not st.sessions.anyIt(it.path == a) and
         not st.sessions.anyIt(it.path == b))
       st.joinSurvey(fx)
-      shotFile(a, 1, Time0 + 300, extra = 0.5)
+      st.rewriteShot(a, 1, Time0 + 300, extra = 0.5)
       let g = st.gather(dir)
       let said = st.gatherSaid
       let shown = st.editsAt(g.path).shown
