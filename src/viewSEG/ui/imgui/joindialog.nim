@@ -30,7 +30,8 @@
 ## dropdown takes one back.
 ##
 ## **The preview:** a file row's `>` button selects it (the first ticked file when the window
-## opens). Selecting a row reads the file's first lines again on a background job.
+## opens). An added row gets its kind from the units lookup. The preview job
+## reads the selected file's first lines again with that kind.
 ## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
 ##
 ## A floating window like any other: Tab moves between its controls, and
@@ -55,7 +56,6 @@ type
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
     added: seq[JoinFile]        ## the files added with "Add files..."
     unticked: seq[string]       ## loaded survey files left out (their paths)
-    asked: seq[string]          ## survey files whose headers were asked for (`ckSurveyUnits`)
     drawn: JoinUnits            ## the units the window showed last
     drawnNote: string           ## and the dim line under the seismic file's
     lineText: array[4096, char] ## the line names, as typed
@@ -77,9 +77,8 @@ type
     stopImport*: bool  ## Ask the current import to stop
 
 func kindByName*(path: string): JoinFileKind =
-  ## What a file added to the import is, by its name (the import reads its
-  ## first bytes to be sure): a CSV table (`.csv`, `.txt`, `.tsv`), SEG P1,
-  ## or SPS.
+  ## The table choice for an added file, or an initial guess for Import while
+  ## the units lookup identifies the survey file.
   case path.splitFile.ext.toLowerAscii
   of ".csv", ".txt", ".tsv": jkCsv
   of ".p1", ".p190", ".ukooa": jkP1
@@ -334,13 +333,14 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     # -- the survey files
     igSeparatorText("Survey files")
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
-    var rows: seq[JoinFile] # every file row, ticked or not, in order
+    var rows: seq[SurveyHead] # every file row, ticked or not, in order
     var selectors: seq[(ImVec2_c, ImVec2_c)]
     template selectRow(path: string; name: string) =
       const label = ">"
       if igSelectable_Bool(label, false, 0, ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
         ui.selected = path
         ui.previewed = ""
+        ui.previewJob = NoJob
       selectors.add (igGetItemRectMin(), igGetItemRectMax())
       marks.marked("join.select " & name)
       marks.mark("join.selector " & name & " " & label & " " & $igGetItemID())
@@ -348,13 +348,11 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       igSameLine(0, -1)
     var ask: seq[JoinFile] # files whose headers are not read yet
     template headOf(f: JoinFile) =
-      let h = st.surveyHead(f.path)
+      let h = st.surveyHead(f.path, f.kind == jkCsv)
       if h >= 0: heads.add st.heads[h]
       else:
         heads.add SurveyHead(file: f)
-        if f.path notin ui.asked:
-          ui.asked.add f.path
-          ask.add f
+        ask.add f
     var loaded = 0
     for li in 0 ..< st.survey.layers.len:
       template l: untyped = st.survey.layers[li]
@@ -368,17 +366,17 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       elif l.origin == loSurveyFile:
         inc loaded
         igPushID_Str(l.path.cstring)
-        rows.add JoinFile(path: l.path, kind: (if l.kind == fkP1: jkP1 else: jkSps))
+        let f = JoinFile(path: l.path, kind: joinKindOf(l.kind, jkSps))
+        rows.add SurveyHead(file: f, kind: l.kind, done: true)
         selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
-        if igCheckbox((l.name & "  (" & $l.kind & ")").cstring, addr on):
+        if igCheckbox((l.name & "  (" & l.kind.surveyKindLabel & ")").cstring, addr on):
           if on: ui.unticked.delete(ui.unticked.find(l.path))
           else: ui.unticked.add l.path
         marks.marked("join.survey " & l.name)
         tip(l.path & "\n" & l.summary)
         igPopID()
         if on:
-          let f = JoinFile(path: l.path, kind: (if l.kind == fkP1: jkP1 else: jkSps))
           files.add f
           if l.kind != fkP1 and l.gridUnit.known: # read with the file
             heads.add SurveyHead(file: f, done: true, head: headUnitOf(l.gridUnit))
@@ -399,16 +397,18 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.marked("join.leave " & ui.added[a].path.extractFilename)
       tip("Leave it out")
       igSameLine(0, -1)
-      var row = ui.added[a]
-      let h = st.surveyHead(row.path)
-      if h >= 0:
-        row.kind = st.heads[h].file.kind
+      headOf(ui.added[a])
+      let row = heads[^1]
       rows.add row
+      ui.added[a].kind = row.file.kind
+      let label = if row.file.kind == jkCsv: $jkCsv
+                  elif row.done: row.kind.surveyKindLabel
+                  else: "reading..."
       selectRow(ui.added[a].path, ui.added[a].path.extractFilename)
-      igTextUnformatted((ui.added[a].path.extractFilename & "  (" & $row.kind &
+      igTextUnformatted((ui.added[a].path.extractFilename & "  (" & label &
         ")").cstring, nil)
       marks.mark("join.added " & ui.added[a].path.extractFilename)
-      marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & $row.kind)
+      marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
       if ui.added[a].kind == jkCsv:
         igSameLine(0, -1)
@@ -418,11 +418,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           "sources, or all receivers")
       igPopID()
       files.add ui.added[a]
-      headOf(ui.added[a])
-    if drop >= 0:
-      let gone = ui.asked.find(ui.added[drop].path)
-      if gone >= 0: ui.asked.delete(gone) # (asked again when added again: one that failed)
-      ui.added.delete(drop)
+    if drop >= 0: ui.added.delete(drop)
     if ask.len > 0: result.commands.add Command(kind: ckSurveyUnits, unitsOf: ask)
     let said = surveyUnitsSaid(heads)
     if loaded == 0 and ui.added.len == 0:
@@ -436,30 +432,33 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     # -- the preview of the selected row, else of the first ticked file
     var shownRow = -1
     for r in 0 ..< rows.len:
-      if rows[r].path == ui.selected: shownRow = r
+      if rows[r].file.path == ui.selected: shownRow = r
     if shownRow < 0 and files.len > 0:
       for r in 0 ..< rows.len:
-        if shownRow < 0 and rows[r].path == files[0].path: shownRow = r
-    let wanted = if shownRow >= 0 and rows[shownRow].kind != jkCsv: rows[shownRow].path else: ""
+        if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
+    let wanted = if shownRow >= 0 and rows[shownRow].done and rows[shownRow].file.kind != jkCsv:
+        rows[shownRow].file.path
+      else: ""
     if wanted != ui.previewed:
       ui.previewed = wanted
-      if wanted.len > 0: ui.previewJob = st.requestSurveyPreview(wanted)
+      ui.previewJob = if wanted.len > 0: st.requestSurveyPreview(wanted, rows[shownRow].kind)
+                      else: NoJob
     if shownRow >= 0:
       let row = rows[shownRow]
       # Draw the highlight after all selectors have handled clicks and the fallback is known.
       let (a, b) = selectors[shownRow]
       ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
-      marks.markRect("join.selected " & row.path.extractFilename, a, b)
-      if row.kind == jkCsv:
+      marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
+      if row.file.kind == jkCsv:
         dim("A CSV table has no fixed columns to preview.", t)
         marks.mark("join.preview.csv")
       elif ui.previewJob == st.latestSurveyPreviewJob:
-        drawSurveyPreview(row.path.extractFilename, st.latestSurveyPreviewKind,
+        drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
           st.latestSurveyPreviewOptions, fonts, t, marks)
       else:
-        drawSurveyPreview(row.path.extractFilename, fkUnknown, none(SpsPreview), "", "",
+        drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "", "",
           SpsOptions(), fonts, t, marks)
     igAlignTextToFramePadding()
     igTextUnformatted("Their coordinates are in", nil)

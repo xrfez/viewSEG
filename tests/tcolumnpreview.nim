@@ -1,4 +1,5 @@
 ## SPS preview jobs and their fixed-width ruler and field bands.
+## Treating a full 4096-byte prefix as whole let a project import its last P1 line.
 ## Seen to fail with empty bands, ruler or job result. Individual guard removals
 ## covered assigned columns, hit ranges, ruler tens, explicit and kept choices,
 ## regular files, open failure, empty buffers, the byte limit and record trimming,
@@ -9,12 +10,9 @@
 ## rewrite whose modification time was put back (`edited != first`).
 ## Looking in Jobs history loses a failed preview after its job is removed.
 ## Ignoring a cancelled ending leaves the current preview waiting for mail.
-## The kind (`verdictsAndKind`), each broken alone: with the SPS reading given to a P1,
-## "a P1 line was given the SPS reading"; with the kind not stored with the lines, "the
-## receiver file's kind is not told"; with the kind kept at a new request, "a new request
-## kept the previous kind"; with the P1 lines not counted against the limit, "the line
-## limit does not hold for a P1"; with the cut last line kept, "a P1 line cut by the byte
-## limit is shown".
+## The longer preview read retold an unknown 60-card head as P1. Giving a P1 the
+## SPS reading instead changes its raw lines. Ignoring either preview limit keeps
+## a partial last line or too many lines.
 import std/[assertions, importutils, options, os, strutils, tempfiles, times]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, jobs, join, project, state]
@@ -96,8 +94,36 @@ proc main*() =
   writeFile(copy, rows)
   var state = initAppState()
 
+  block longHead:
+    let path = dir / "long.dat"
+    let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1"
+    writeFile(path, repeat("H" & repeat(' ', 79) & "\n", 60) & readFile(sample))
+    state.apply Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path)])
+    doAssert state.settle(state.heads[0].done)
+    let kind = state.heads[0].kind
+    doAssert kind == fkUnknown, "units lookup read beyond the prefix"
+    let job = state.requestSurveyPreview(path, kind)
+    doAssert state.waitFor(job).state == jsDone
+    doAssert state.latestSurveyPreview.get.lines[0].kind == slHeader, "preview retold unknown as P1"
+
+  block fullPrefix:
+    let path = dir / "exact.dat"
+    let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1"
+    let last = readFile(sample).splitLines[2]
+    writeFile(path, "H" & repeat(' ', 4094 - last.len) & "\n" & last)
+    doAssert getFileSize(path) == 4096
+    var project = initAppState()
+    defer: project.shutdown()
+    project.rememberFilesIn(dir / "config")
+    project.apply Command(kind: ckNewProject, projectPath: dir / "survey")
+    doAssert project.settle(project.inProject and project.jobs.active.len == 0)
+    project.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[JoinFile(path: path)])
+    doAssert project.settle(project.joinReport.serial > 0 and not project.importing)
+    doAssert "not an SPS or SEG P1 file" in project.joinReport.words.join(" "),
+      "project treated a full prefix as whole: " & project.joinReport.words.join(" ")
+
   block previewCounts:
-    let job = state.requestSurveyPreview(original)
+    let job = state.requestSurveyPreview(original, fkSpsReceiver)
     let info = state.waitFor(job)
     doAssert info.state == jsDone, info.error
     doAssert info.spec.lane == jlPeeks and info.spec.reads == @[original]
@@ -113,11 +139,9 @@ proc main*() =
     doAssert findField(columnBands(preview.lines[1], 8), 47) == ord(pfEasting)
 
   block verdictsAndKind:
-    # The job tells the kind from the head it reads and posts it with the lines; a
-    # SEG P1's lines come as they are, whatever the file is called.
-    let job = state.requestSurveyPreview(original)
+    # The row supplies the kind, including when the preview sees only two headers.
+    let job = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert state.waitFor(job).state == jsDone
-    doAssert state.latestSurveyPreviewKind == fkSpsReceiver, "the receiver file's kind is not told"
     var verdicts: seq[SpsLineVerdict]
     for line in state.latestSurveyPreview.get.lines: verdicts.add line.verdict
     doAssert verdicts == @[lvNone, lvData, lvWarned, lvData, lvUnread],
@@ -125,10 +149,8 @@ proc main*() =
     let p1Text = readFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1")
     let p1 = dir / "land.dat"
     writeFile(p1, p1Text)
-    let p1Job = state.requestSurveyPreview(p1)
-    doAssert state.latestSurveyPreviewKind == fkUnknown, "a new request kept the previous kind"
+    let p1Job = state.requestSurveyPreview(p1, fkP1)
     doAssert state.waitFor(p1Job).state == jsDone
-    doAssert state.latestSurveyPreviewKind == fkP1, "a P1 named .dat is not told as P1"
     let raw = state.latestSurveyPreview.get
     let rows = p1Text.splitLines
     doAssert raw.lines.len > 2 and not raw.truncated
@@ -139,11 +161,11 @@ proc main*() =
     doAssert raw.dataLines == 0 and raw.unreadLines == 0 and raw.headerLines == 0,
       "a P1 preview carries SPS counts"
     let second = p1Text.find('\n', p1Text.find('\n') + 1)
-    let cut = state.requestSurveyPreview(p1, maxBytes = p1Text.find('\n', second + 1) + 6)
-    doAssert state.waitFor(cut).state == jsDone and state.latestSurveyPreviewKind == fkP1
+    let cut = state.requestSurveyPreview(p1, fkP1, maxBytes = p1Text.find('\n', second + 1) + 6)
+    doAssert state.waitFor(cut).state == jsDone
     doAssert state.latestSurveyPreview.get.truncated and
       state.latestSurveyPreview.get.lines.len == 3, "a P1 line cut by the byte limit is shown"
-    let few = state.requestSurveyPreview(p1, maxLines = 2)
+    let few = state.requestSurveyPreview(p1, fkP1, maxLines = 2)
     doAssert state.waitFor(few).state == jsDone
     doAssert state.latestSurveyPreview.get.truncated and
       state.latestSurveyPreview.get.lines.len == 2, "the line limit does not hold for a P1"
@@ -154,7 +176,7 @@ proc main*() =
     cols[pfElevation] = Columns()
     let choices = initSpsChoices(pointColumns = some(cols), headerLines = 1,
       readAs = sraReceivers)
-    let job = state.requestSurveyPreview(original, some(choices))
+    let job = state.requestSurveyPreview(original, fkSpsReceiver, some(choices))
     doAssert state.waitFor(job).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
     let edited = state.latestSurveyPreview.get
@@ -166,24 +188,24 @@ proc main*() =
     state.project.dir = dir
     state.project.doc.survey = @[SurveyEntry(kind: jkSps,
       original: ProjectPath(path: "survey.r", absolute: original), choices: choices)]
-    let keptJob = state.requestSurveyPreview(original)
+    let keptJob = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert state.waitFor(keptJob).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
     doAssert state.latestSurveyPreview.get.lines[1][pfEasting].problem == east.problem,
       "the preview starts with the project's kept choices"
-    let otherJob = state.requestSurveyPreview(copy)
+    let otherJob = state.requestSurveyPreview(copy, fkSpsReceiver)
     doAssert state.waitFor(otherJob).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
     doAssert state.latestSurveyPreview.get.dataLines == 3,
       "a same-content file at another path has its own choices"
 
-    let override = state.requestSurveyPreview(original, some(initSpsChoices()))
+    let override = state.requestSurveyPreview(original, fkSpsReceiver, some(initSpsChoices()))
     doAssert state.waitFor(override).state == jsDone
     doAssert state.latestSurveyPreview.get.dataLines == 3, "explicit choices replace the kept map"
 
     let other = dir / "other.r"
     writeFile(other, rows)
-    let newFile = state.requestSurveyPreview(other)
+    let newFile = state.requestSurveyPreview(other, fkSps)
     doAssert state.waitFor(newFile).state == jsDone
     doAssert state.latestSurveyPreview.get.dataLines == 3, "a new file uses the specification"
     state.project.dir = ""
@@ -194,7 +216,7 @@ proc main*() =
     # same-size rewrite whose modification time was put back.
     let path = dir / "rewritten.r"
     writeFile(path, rows)
-    let first = state.requestSurveyPreview(path)
+    let first = state.requestSurveyPreview(path, fkSps)
     doAssert state.waitFor(first).state == jsDone
     doAssert state.latestSurveyPreview.get.lines[1][pfEasting].value == 400000.5
     let changedRows = rows.replace("400000.5", "500000.5")
@@ -206,7 +228,8 @@ proc main*() =
       "the rewrite keeps the size and modification time the kept head would accept"
     var cols = specPointColumns(sps21)
     cols[pfWater] = Columns()
-    let edited = state.requestSurveyPreview(path, some(initSpsChoices(pointColumns = some(cols))))
+    let reading = initSpsChoices(pointColumns = some(cols))
+    let edited = state.requestSurveyPreview(path, fkSps, some(reading))
     doAssert edited != first, "an edit submits the preview job again"
     doAssert state.waitFor(edited).state == jsDone
     doAssert state.latestSurveyPreview.get.lines[1][pfEasting].value == 500000.5,
@@ -214,7 +237,7 @@ proc main*() =
 
     writeFile(path, changedRows & "\nR short")
     restoreMtime(path, before.lastWriteTime)
-    let grown = state.requestSurveyPreview(path, some(initSpsChoices(readAs = sraSources)))
+    let grown = state.requestSurveyPreview(path, fkSps, some(initSpsChoices(readAs = sraSources)))
     doAssert grown != edited, "an edit of Read as submits the preview job again"
     doAssert state.waitFor(grown).state == jsDone
     doAssert state.latestSurveyPreview.get.lines.len == 6,
@@ -226,16 +249,16 @@ proc main*() =
     var cols = specPointColumns(sps21)
     cols[pfEasting] = Columns()
     let invalid = some(initSpsChoices(pointColumns = some(cols)))
-    let first = state.requestSurveyPreview(path)
+    let first = state.requestSurveyPreview(path, fkSps)
     doAssert state.waitFor(first).state == jsDone
-    let cleared = state.requestSurveyPreview(path, invalid)
+    let cleared = state.requestSurveyPreview(path, fkSps, invalid)
     doAssert cleared != first, "clearing required columns submits a preview job"
     let clearedInfo = state.waitFor(cleared)
     doAssert clearedInfo.state == jsDone,
       "invalid columns are a preview problem, not a failed job: " & clearedInfo.error
     doAssert "easting" in state.latestSurveyPreviewProblem and state.latestSurveyPreview.isNone,
       "invalid columns report the missing easting"
-    let corrected = state.requestSurveyPreview(path)
+    let corrected = state.requestSurveyPreview(path, fkSps)
     doAssert corrected != cleared, "correcting the columns submits a preview job"
     doAssert state.waitFor(corrected).state == jsDone
     doAssert state.latestSurveyPreview.get.dataLines == 3
@@ -249,7 +272,7 @@ proc main*() =
     let path = dir / "forced.r"
     writeFile(path, "Survey title\n" & point)
     let opts = initSpsChoices(revision = sps21, headerLines = 1, readAs = sraReceivers)
-    let job = state.requestSurveyPreview(path, some(opts))
+    let job = state.requestSurveyPreview(path, fkSps, some(opts))
     doAssert state.waitFor(job).state == jsDone
     let preview = state.latestSurveyPreview.get
     doAssert preview.headerLines == 1 and preview.headerOthers == 1 and preview.dataLines == 1,
@@ -258,7 +281,7 @@ proc main*() =
   block bounded:
     let lf = rows.find('\n')
     let second = rows.find('\n', lf + 1)
-    let clipped = state.requestSurveyPreview(original, maxBytes = second + 5)
+    let clipped = state.requestSurveyPreview(original, fkSpsReceiver, maxBytes = second + 5)
     doAssert state.waitFor(clipped).state == jsDone
     let prefix = state.latestSurveyPreview.get
     doAssert prefix.truncated, "the byte limit leaves more file to preview"
@@ -266,17 +289,18 @@ proc main*() =
       "a receiver cut by the byte limit is left out"
 
     let choices = initSpsChoices(headerLines = 1, readAs = sraSources)
-    let edited = state.requestSurveyPreview(original, some(choices), maxBytes = second + 5)
+    let edited = state.requestSurveyPreview(original, fkSpsReceiver, some(choices),
+        maxBytes = second + 5)
     doAssert edited != clipped, "an edit of Read as submits the preview job again"
     doAssert state.waitFor(edited).state == jsDone
     let clippedEdit = state.latestSurveyPreview.get
     doAssert clippedEdit.lines[1].recordType == 'S'
     doAssert clippedEdit.truncated, "a Read as edit with the same byte cap still reports more"
 
-    let short = state.requestSurveyPreview(original, maxLines = 1)
+    let short = state.requestSurveyPreview(original, fkSpsReceiver, maxLines = 1)
     doAssert state.waitFor(short).state == jsDone
     doAssert state.latestSurveyPreview.get.truncated and state.latestSurveyPreview.get.dataLines == 0
-    let longer = state.requestSurveyPreview(original, maxLines = 10)
+    let longer = state.requestSurveyPreview(original, fkSpsReceiver, maxLines = 10)
     doAssert state.waitFor(longer).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
     doAssert state.latestSurveyPreview.get.dataLines == 3, "a longer preview reaches the data"
@@ -284,7 +308,7 @@ proc main*() =
     let cards = dir / "fixed.r"
     let card = rows[lf + 1..<second].alignLeft(CardWidth)
     writeFile(cards, card & card)
-    let fixed = state.requestSurveyPreview(cards, maxBytes = CardWidth + 3)
+    let fixed = state.requestSurveyPreview(cards, fkSps, maxBytes = CardWidth + 3)
     doAssert state.waitFor(fixed).state == jsDone
     doAssert state.latestSurveyPreview.get.lines.len == 1 and
         state.latestSurveyPreview.get.truncated,
@@ -292,21 +316,21 @@ proc main*() =
 
     let ebcdic = dir / "ebcdic.r"
     writeFile(ebcdic, repeat('A', 60) & repeat('\x40', 100))
-    let ebcdicJob = state.requestSurveyPreview(ebcdic, maxBytes = CardWidth + 3)
+    let ebcdicJob = state.requestSurveyPreview(ebcdic, fkSps, maxBytes = CardWidth + 3)
     doAssert state.waitFor(ebcdicJob).state == jsDone
     doAssert state.latestSurveyPreview.get.layout == tlEbcdic80,
       "a clipped head keeps the layout detected before trimming"
 
     let blank = dir / "empty.r"
     writeFile(blank, "")
-    let empty = state.requestSurveyPreview(blank)
+    let empty = state.requestSurveyPreview(blank, fkSps)
     doAssert state.waitFor(empty).state == jsDone and state.latestSurveyPreview.get.lines.len == 0,
       "an empty file gives an empty preview"
 
   block failures:
-    let older = state.requestSurveyPreview(original)
+    let older = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert waitUntil(state.jobs.info(older).get.state == jsDone), "old preview is in the inbox"
-    let current = state.requestSurveyPreview(dir)
+    let current = state.requestSurveyPreview(dir, fkSps)
     doAssert waitUntil(state.jobs.info(current).get.state == jsFailed)
     let info = state.jobs.info(current).get
     doAssert state.jobs.remove(current) == jrRemoved
@@ -317,22 +341,22 @@ proc main*() =
     doAssert "regular file" in state.latestSurveyPreviewFailure,
       "clearing finished jobs erased the preview failure"
 
-    let stale = state.requestSurveyPreview(dir)
+    let stale = state.requestSurveyPreview(dir, fkSps)
     doAssert state.latestSurveyPreviewFailure == "", "a fresh request kept the old failure"
     doAssert waitUntil(state.jobs.info(stale).get.state == jsFailed)
-    let fresh = state.requestSurveyPreview(original)
+    let fresh = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert state.waitFor(fresh).state == jsDone and state.latestSurveyPreview.isSome
     doAssert state.latestSurveyPreviewFailure == "", "a superseded job published its failure"
 
     var invalid = specPointColumns(sps21)
     invalid[pfEasting] = Columns()
-    let invalidJob = state.requestSurveyPreview(original,
+    let invalidJob = state.requestSurveyPreview(original, fkSpsReceiver,
       some(initSpsChoices(pointColumns = some(invalid))))
     doAssert state.waitFor(invalidJob).state == jsDone and
         "easting" in state.latestSurveyPreviewProblem and
         state.latestSurveyPreview.isNone,
       "a first read with invalid columns reports the field problem"
-    let corrected = state.requestSurveyPreview(original)
+    let corrected = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert corrected != invalidJob, "correcting columns submits a preview job"
     doAssert state.waitFor(corrected).state == jsDone
     doAssert state.latestSurveyPreview.get.dataLines == 3
@@ -345,14 +369,14 @@ proc main*() =
       setFsHook(nil)
       setIoHook(nil)
     fault(original, fkFail, {foOpen})
-    let unavailable = state.requestSurveyPreview(original)
+    let unavailable = state.requestSurveyPreview(original, fkSpsReceiver)
     let info = state.waitFor(unavailable)
     doAssert info.state == jsFailed and "Cannot open " in info.error,
       "a failed open is reported through the Jobs window"
     faultyfs.release(original)
 
     fault(original, fkHang, {foRead})
-    let job = state.requestSurveyPreview(original)
+    let job = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert waitUntil(hung() == 1 or state.jobs.info(job).get.state == jsFailed) and hung() == 1,
       "the preview job reached the filesystem seam"
     doAssert state.jobs.cancel(job)
@@ -362,10 +386,10 @@ proc main*() =
     doAssert "cancelled" in state.latestSurveyPreviewFailure,
       "the cancelled preview still says it is reading"
     fault(original, fkHang, {foRead})
-    let superseded = state.requestSurveyPreview(original)
+    let superseded = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert waitUntil(hung() == 1 or state.jobs.info(superseded).get.state == jsFailed) and
       hung() == 1, "the previous preview job reached the read"
-    let newJob = state.requestSurveyPreview(copy)
+    let newJob = state.requestSurveyPreview(copy, fkSpsReceiver)
     faultyfs.release(original)
     doAssert state.waitFor(superseded).state == jsCancelled, "a new selection cancels the old read"
     doAssert state.waitFor(newJob).state == jsDone and state.latestSurveyPreview.isSome

@@ -930,12 +930,8 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
     if trace in s: return i
   -1
 
-func latestSurveyPreviewKind*(state: AppState): FileKind {.inline.} =
-  ## What the head read for the latest preview says the file is; it arrives with the lines.
-  kind(state.surveyPreview)
-
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
-  ## The latest preview's lines: a SEG P1's (`latestSurveyPreviewKind`) as they are in the
+  ## The latest preview's lines: a SEG P1's as they are in the
   ## file, any other file's as the SPS reader takes them. See `latestSurveyPreviewFailure`
   ## for a failed read and `latestSurveyPreviewProblem` for invalid columns.
   result = preview(state.surveyPreview)

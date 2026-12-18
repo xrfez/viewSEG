@@ -199,7 +199,6 @@ type
       ## select the traces a join left unmatched
     ckSurveyUnits = "read survey units"
       ## read what survey files' headers say of their unit, for the import's window
-      ## read the head of a survey file again for the import window's preview
     ckChooseUnit = "choose unit"
       ## the unit of a survey's or a seismic file's coordinates, chosen by hand or taken back
     ckChooseCrs = "choose crs"
@@ -640,8 +639,7 @@ type
     of ckSurveyUnits:
       unitsOf*: seq[JoinFile]
         ## survey files whose headers are read (from their first bytes, on a
-        ## job each) for what they say of their coordinates' unit; a file
-        ## read once is not read again
+        ## job each) for their coordinates' unit, cached by path and table choice
     of ckInspect:
       inspect*: set[InspectPart]
         ## the parts of the Headers window on screen, which its reader reads

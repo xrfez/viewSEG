@@ -118,6 +118,7 @@ type
   SurveyHead* = object
     ## What one survey file's headers say, as read for the import's window.
     file*: JoinFile
+    kind*: FileKind  ## Kind found by the units lookup. CSV tables have no sniffed kind.
     done*: bool      ## read (or failed); false while its job runs
     head*: HeadUnit
     crs*: HeadCrs    ## the coordinate system they name (a proposal)

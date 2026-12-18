@@ -108,7 +108,7 @@ type
                 ## (`treatWork`)
     mkGridCounts ## the counts and read failures from listing the grid folders
     mkGridCreated ## the project grid folder's path and any failure to create it
-    mkSurveyPreview ## a preview of an SPS file's first lines for Import survey
+    mkSurveyPreview ## first lines of a survey file, raw for SEG P1 and read as SPS otherwise
 
   UnreadCause* = enum
     ## Why a panel's file is not read now (`mkUnread`): to the user, a drive
@@ -407,7 +407,6 @@ type
     of mkSurveyHead:
       surveyHead*: SurveyHead
     of mkSurveyPreview:
-      previewKind*: FileKind ## What the head the job read says the file is (`surveyKind`).
       spsPreview*: Option[SpsPreview]
         ## The lines when the choices are valid; a SEG P1's are as in the file, not read.
       spsProblem*: string ## Why the columns could not be used, or empty.

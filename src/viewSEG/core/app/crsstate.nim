@@ -8,13 +8,18 @@ import ../command, ../crsdef, ../crsjobs, ../crsrows, ../inbox, ../jobs, ../join
 import ../session, ../surveycrs, ../surveyjobs, ../surveyunit
 
 type
+  HeadJob = object
+    job: JobId
+    path: string
+    table: bool
+
   CrsState* = object
     ## The coordinate systems of this run: survey headers, the library's list,
     ## choices, and the look-ups still waiting.
     heads: seq[SurveyHead]
       ## what survey files' headers say of their unit, as read for the
-      ## import's window (`ckSurveyUnits`), by the path it named
-    headJobs: seq[tuple[job: JobId; path: string]]
+      ## import's window (`ckSurveyUnits`), by path and whether it is a table
+    headJobs: seq[HeadJob]
       ## the job reading each of `heads` that is not done
     catalog: CrsCatalog
       ## the coordinate systems the library lists, read once (`needCrsCatalog`)
@@ -72,10 +77,6 @@ func heads*(crs: CrsState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
   ## false while a file's job runs.
   crs.heads
-
-func headJobs*(crs: CrsState): lent seq[tuple[job: JobId; path: string]] {.inline.} =
-  ## The jobs still reading a survey file's headers, and the path each reads.
-  crs.headJobs
 
 func catalog*(crs: CrsState): lent CrsCatalog {.inline.} =
   ## The coordinate systems the library lists: `catIdle` until asked, then
@@ -158,12 +159,11 @@ proc takeChosen(crs: var CrsState; m: Msg; log: var MessageLog): CrsTail =
       if dropped.len > 0: forgetPastLimit(dropped, log)
     result.waited = files
 
-func surveyHead*(crs: CrsState; path: string): int =
-  ## The index in `heads` of what survey file `path`'s headers say; -1 when it
-  ## was never asked for.
-  for i in 0 ..< crs.heads.len:
-    if crs.heads[i].file.path == path: return i
-  -1
+func surveyHead*(crs: CrsState; path: string; table = false): int =
+  ## Index in `heads` for this path and table choice, or -1 if never requested.
+  for i, h in crs.heads:
+    if h.file.path == path and (h.file.kind == jkCsv) == table: return i
+  result = -1
 
 func fileAsk*(crs: CrsState; path: string): tuple[ask: int; store: bool; origin: CommandOrigin] =
   ## The look-up still waiting for survey file `path`. The default when none is.
@@ -399,18 +399,19 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
   template ignore(cmd: Command; why: string) =
     log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
   for f in cmd.unitsOf:
+    let table = f.kind == jkCsv
+    let i = crs.surveyHead(f.path, table)
     if f.path.len == 0: ignore(cmd, "a file name was empty")
-    elif crs.surveyHead(f.path) < 0 or crs.heads[crs.surveyHead(f.path)].problem.len > 0:
+    elif i < 0 or crs.heads[i].problem.len > 0:
       # A short job each, on a lane of their own: one file on a drive that
       # does not answer holds the lane until it is said not to answer
       # (`StallAfter`), and nothing else.
       let job = jobs.submit(JobSpec(title: "Read the units of " &
         f.path.extractFilename, lane: jlPeeks, reads: @[f.path]),
         surveyHeadWork(f, inbox.poster))
-      let i = crs.surveyHead(f.path)
       if i >= 0: crs.heads[i] = SurveyHead(file: f)
       else: crs.heads.add SurveyHead(file: f)
-      crs.headJobs.add (job, f.path)
+      crs.headJobs.add HeadJob(job: job, path: f.path, table: table)
 
 proc endListJob*(crs: var CrsState; job: JobInfo): bool =
   ## Whether `job` was the catalog's or a header read's; then it is let go of. One that ended
@@ -426,7 +427,7 @@ proc endListJob*(crs: var CrsState; job: JobInfo): bool =
     return true
   for k, h in crs.headJobs:
     if h.job == job.id:
-      let i = crs.surveyHead(h.path)
+      let i = crs.surveyHead(h.path, h.table)
       if i >= 0 and not crs.heads[i].done:
         crs.heads[i].done = true
         crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &

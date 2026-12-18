@@ -315,6 +315,12 @@ proc closeWork*(): JobWork {.jobMaker.} =
   result = proc (ctx: JobContext) {.gcsafe.} =
     discard
 
+func sniff*(path: string; head: openArray[byte]): FileKind =
+  ## Identify a file from bytes already read at its start. Only the first
+  ## `SniffBytes` count. A full prefix can end in a partial line even at EOF.
+  let size = min(head.len, SniffBytes)
+  fileKindOf(head.toOpenArray(0, size - 1), path.extractFilename, whole = size < SniffBytes)
+
 proc sniff*(path: string; opened: var bool): FileKind =
   ## What the file at `path` is, from its first `SniffBytes`
   ## (`filekinds.fileKindOf`: SEG-Y, SEG-D, SEG-2, SPS or P1); `fkUnknown`
@@ -337,7 +343,7 @@ proc sniff*(path: string; opened: var bool): FileKind =
     head.setLen 0
   finally:
     close(f)
-  fileKindOf(head, path.extractFilename, whole = head.len < SniffBytes)
+  sniff(path, head)
 
 proc sniff*(path: string): FileKind =
   ## What the file at `path` is (`sniff` above), whether it could be opened

@@ -53,17 +53,21 @@
 ## With the preview still drawn for a CSV table, "a CSV table still previewed an
 ## overwrite".
 ##
+## With 60 header cards the longer reads said P1 for a file Import refused as unknown.
+## Starting a preview before the header read used the SPS reader for a .dat P1.
+## A units lookup by path alone relabelled a CSV table as SEG P1 before Import.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
-##   reader's counts and proposed header rows, a P1 named .dat shown as P1 before the job
-##   that reads the units ends, a P1 added as a CSV table left a table, none for a CSV
-##   table, and why a file that is gone has none.
+##   reader's counts and proposed header rows, a P1 named .dat shown as P1, a P1 added
+##   as a CSV table left a table, no preview for a CSV table, and why a missing file has none.
+## Blanking either gutter sign broke the check for that sign. Without scrolling,
+## the bad easting on line 8 fell below the visible part of the preview.
 ## Preview guards, each removed alone: with no line dimmed, "the header row is not
 ## dimmed"; with a P1's lines dimmed as passed over, "a P1 line carries an SPS verdict";
 ## with the settings or the counts drawn for a P1, "the P1 under a .dat name drew an SPS
 ## reading"; without the warned mark, "a warned station is not marked warned"; with only
 ## unread lines underlined, "the warned field is not underlined"; without the unread mark,
-## "a file with a bad line did not happen"; with the header job telling the kind of a file
+## "the bad line lacks its ! mark"; with the header job telling the kind of a file
 ## added as a CSV table, "the row no longer says CSV table"; without the failure text, "a
 ## file that is gone says why did not happen"; without the request on a new selection,
 ## "the first file is previewed ... did not happen"; without the CSV branch, "a CSV table has
@@ -84,7 +88,7 @@
 
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[filekinds, geometry, state]
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
@@ -680,6 +684,83 @@ proc overwriteIsSentOnlyInAProject() =
   doAssert not sendsOverwrite(true, true, [sps, csv]), "overwrite was sent with a CSV table"
   doAssert not sendsOverwrite(false, true, [sps]), "an unticked box was sent"
 
+proc kindAtImport(name, text, label: string; expected: FileKind; match = false) =
+  withFixtures fx:
+    let path = fx.dir / name
+    writeFile(path, text)
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[path] else: @[]
+    var steps: seq[Step]
+    steps.add Step(name: "ready to import", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool = not match or f.panel.laidOut)
+    steps.add openImport()
+    steps.add Step(name: "preview " & name, act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.preview.head").size.x > 0
+      if result:
+        doAssert f.markOf("join.kind " & name & " " & label).size.x > 0, name & " row " & label
+        doAssert f.markOf("join.preview.kind:" & label).size.x > 0, name & " preview " & label
+        if expected == fkP1:
+          doAssert f.core.latestSurveyPreview.get.lines[0].kind == slOther,
+            "P1 preview read as SPS")
+    steps.add Step(name: "import " & name, act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > 0 and not f.core.importing
+      if result:
+        let layer = f.core.survey.findFile(path)
+        if expected == fkUnknown:
+          doAssert layer < 0 and f.core.log.anyIt("not an SPS or SEG P1 file" in it.text),
+            name & " should be refused: " & f.core.joinReport.words.join(" ")
+        else:
+          doAssert layer >= 0 and f.core.survey.layers[layer].kind == expected,
+            name & " imported as a different kind: " & f.core.joinReport.words.join(" "))
+    let paths = if match: @[fx.stationsSegd()] else: @[]
+    drive(steps, paths, fx.dir, dialogs = answer)
+
+proc importKinds() =
+  let samples = currentSourcePath().parentDir.parentDir / "samples" / "land"
+  let p1 = readFile(samples / "land.p1")
+  let long = repeat("H" & repeat(' ', 79) & "\n", 60) & p1
+  let last = p1.splitLines[2]
+  kindAtImport("exact.dat", "H" & repeat(' ', 4094 - last.len) & "\n" & last, "unknown", fkUnknown)
+  kindAtImport("long.dat", long, "unknown", fkUnknown)
+  kindAtImport("long.p190", long, "unknown", fkUnknown, match = true)
+  kindAtImport("land.dat", p1, "SEG P1", fkP1, match = true)
+  kindAtImport("land.s", readFile(samples / "land.s"), "SPS S", fkSpsSource)
+  kindAtImport("land.r", readFile(samples / "land.r"), "SPS R", fkSpsReceiver)
+  kindAtImport("land.x", readFile(samples / "land.x"), "SPS X", fkSpsRelation)
+
+proc tableAfterLookup() =
+  withFixtures fx:
+    let path = fx.dir / "land.txt"
+    copyFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1", path)
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[path] else: @[]
+    var steps: seq[Step]
+    steps.add Step(name: "read the survey units first", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path, kind: jkSps)])),
+          done: proc (f: FrameInfo): bool =
+      f.panel.laidOut and f.core.heads.len == 1 and f.core.heads[0].done)
+    steps.add openImport()
+    steps.add Step(name: "add the same path as a table", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      if f.markOf("join.selected land.txt").size.x > 0:
+        doAssert f.markOf("join.kind land.txt CSV table").size.x > 0, "cached kind replaced CSV"
+        doAssert f.markOf("join.preview.csv").size.x > 0, "a table got a survey preview"
+        result = f.core.heads.len == 2 and f.core.heads[1].done
+        if result:
+          doAssert f.core.heads[0].kind == fkP1 and f.core.heads[1].kind == fkUnknown,
+            "a CSV row was sniffed"
+          doAssert f.core.heads[0].file.kind == jkP1 and f.core.heads[1].file.kind == jkCsv
+          f.shot("preview-csv.png"))
+    steps.add Step(name: "import the table", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > 0 and not f.core.importing
+      if result:
+        doAssert f.core.log.anyIt("land.txt line 1" in it.text and
+          "the row is passed by" in it.text), "Import did not read CSV")
+    drive(steps, @[fx.stationsSegd()], fx.dir, dialogs = answer)
+
 proc previewDrawn() =
   ## The selected file's preview under the file rows: bands for a point line, a header
   ## row dimmed, an unread line marked and its field underlined, no bands for a P1 file,
@@ -729,17 +810,17 @@ proc previewDrawn() =
       for job in f.core.jobs.list:
         if job.spec.title == "Preview " & name: result = job.id
     proc followsReader(f: FrameInfo) =
-      ## Every previewed line in view carries the mark of the reader's verdict and no
-      ## other, and the counts under the box are the reader's.
+      # Every previewed line in view carries the mark of the reader's verdict and no
+      # other, and the counts under the box are the reader's.
       let p = f.core.latestSurveyPreview.get
       for line in p.lines:
         let n = $line.number
         if f.has("join.preview.line " & n):
           doAssert f.has("join.preview.dim " & n) == (line.verdict == lvNone),
             "line " & n & " is not dimmed as the reader's verdict says: " & $line.verdict
-          doAssert f.has("join.preview.warned " & n) == (line.verdict == lvWarned),
+          doAssert f.has("join.preview.gutter ? " & n) == (line.verdict == lvWarned),
             "line " & n & " is not marked warned as the reader's verdict says: " & $line.verdict
-          doAssert f.has("join.preview.unread " & n) == (line.verdict == lvUnread),
+          doAssert f.has("join.preview.gutter ! " & n) == (line.verdict == lvUnread),
             "line " & n & " is not marked unread as the reader's verdict says: " & $line.verdict
       doAssert f.has("join.preview.count:Data lines: " & $p.dataLines & ", with warnings (?): " &
         $p.warnedLines & ".   Unread lines (!): " & $p.unreadLines & "."),
@@ -758,7 +839,7 @@ proc previewDrawn() =
         doAssert f.has("join.preview.band 7 line"), "no band behind the line"
         doAssert f.has("join.preview.dim 1"), "the header row is not dimmed"
         doAssert not f.has("join.preview.dim 7"), "a point line is dimmed"
-        doAssert not f.has("join.preview.unread 7") and not f.has("join.preview.unread 8")
+        doAssert not f.has("join.preview.gutter ! 7") and not f.has("join.preview.gutter ! 8")
         doAssert f.has("join.preview.ruler") and f.has("join.preview.kind:SPS S") and
           f.markNames("join.preview.settings:").len == 1
         f.followsReader()
@@ -780,16 +861,24 @@ proc previewDrawn() =
             f.markOf("join.selected bad.s").centre == f.markOf("join.select bad.s").centre,
           "the row asking for the preview is not highlighted"
         requestedBad = true
-      result = f.has("join.preview.unread 8")
+      result = requestedBad and f.has("join.preview.line 8")
       if result:
+        doAssert f.has("join.preview.gutter ! 8"), "the bad line lacks its ! mark"
         doAssert f.has("join.preview.under 8 easting"), "the failing field is not underlined"
         doAssert not f.has("join.preview.under 8 line"), "a field that reads is underlined"
-        doAssert not f.has("join.preview.unread 7"), "a line that reads is marked"
-        f.followsReader()
-        f.shot("preview-bad-line.png"))
+        doAssert not f.has("join.preview.gutter ! 7"), "a line that reads is marked"
+        f.followsReader())
+    steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) =
+      let at = f.markOf("join.preview.line 4").centre
+      f.moveMouse(at)
+      f.scrollWheel(at, -1), done: proc (f: FrameInfo): bool =
+      let underline = f.markOf("join.preview.under 8 easting")
+      doAssert underline.pos.y + underline.size.y < f.markOf("join.run").pos.y,
+        "the bad easting is below the preview"
+      f.shot("preview-bad-line.png")
+      result = true)
     steps.add Step(name: "a P1 named .dat previews as P1", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select land.dat").centre), done: proc (f: FrameInfo): bool =
-      # The kind comes with the lines: nothing waits for the job that reads the units.
       result = f.has("join.preview.line 3")
       if result:
         doAssert f.has("join.preview.kind:SEG P1"), "the preview does not say SEG P1"
@@ -799,12 +888,12 @@ proc previewDrawn() =
             f.markNames("join.preview.settings:").len == 0 and
             f.markNames("join.preview.count:").len == 0,
           "the P1 under a .dat name drew an SPS reading"
-        doAssert f.markNames("join.preview.unread ").len == 0 and
+        doAssert f.markNames("join.preview.gutter ! ").len == 0 and
             f.markNames("join.preview.dim ").len == 0, "a P1 line carries an SPS verdict"
         f.shot("preview-p1-dat.png"))
     steps.add Step(name: "a P1 added as a CSV table stays a table", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select land.txt").centre), done: proc (f: FrameInfo): bool =
-      let (head, dat) = (f.core.surveyHead(p1Txt), f.core.surveyHead(p1))
+      let (head, dat) = (f.core.surveyHead(p1Txt, table = true), f.core.surveyHead(p1))
       result = head >= 0 and f.core.heads[head].done and dat >= 0 and f.core.heads[dat].done and
         f.has("join.selected land.txt")
       if result:
@@ -819,12 +908,12 @@ proc previewDrawn() =
       if result:
         # Read as Import reads it, with no header rows: the title is a station that does
         # not read, whatever header the reader proposes.
-        doAssert f.has("join.preview.unread 1"), "the title the reader does not read is not marked"
+        doAssert f.has("join.preview.gutter ! 1"), "the unread title is not marked"
         doAssert f.has("join.preview.dim 2"), "the H record is not dimmed"
-        doAssert f.has("join.preview.warned 3"), "a warned station is not marked warned"
+        doAssert f.has("join.preview.gutter ? 3"), "a warned station is not marked warned"
         doAssert f.has("join.preview.under 3 index"), "the warned field is not underlined"
-        doAssert not f.has("join.preview.unread 3"), "a warned station is marked unread"
-        doAssert f.has("join.preview.unread 4"), "a point without coordinates reads"
+        doAssert not f.has("join.preview.gutter ! 3"), "a warned station is marked unread"
+        doAssert f.has("join.preview.gutter ! 4"), "a point without coordinates reads"
         doAssert f.has("join.preview.settings:Header rows: 0   Read as: by the letter in " &
           "column 1. SPS 2.1 (says H00)."), "the settings are not the ones the lines were read with"
         doAssert f.has("join.preview.proposed:Proposed header rows: 2."),
@@ -839,8 +928,8 @@ proc previewDrawn() =
       f.click(f.markOf("join.select named.x").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 3") and not f.has("join.preview.line 4")
       if result:
-        doAssert not f.has("join.preview.unread 2"), "the relation with names is marked unread"
-        doAssert f.has("join.preview.unread 3"), "the relation with a missing name reads"
+        doAssert not f.has("join.preview.gutter ! 2"), "the relation with names is marked unread"
+        doAssert f.has("join.preview.gutter ! 3"), "the relation with a missing name reads"
         f.followsReader())
     steps.add Step(name: "a CSV table has no preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select stations.csv").centre), done: proc (f: FrameInfo): bool =
@@ -865,7 +954,7 @@ proc previewDrawn() =
         result = f.has("join.preview.line 7"))
     var otherJob = NoJob
     steps.add Step(name: "leave the selected row's result alone", act: proc (f: FrameInfo) =
-      otherJob = f.ui.core.requestSurveyPreview(bad), done: proc (f: FrameInfo): bool =
+      otherJob = f.ui.core.requestSurveyPreview(bad, fkSpsSource), done: proc (f: FrameInfo): bool =
       result = f.core.jobs.info(otherJob).get.state == jsDone and
         f.core.latestSurveyPreview.isSome
       if result:
@@ -877,7 +966,7 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "opening again previews the first file", act: proc (f: FrameInfo) =
       discard, done: proc (f: FrameInfo): bool =
-      f.has("join.preview.line 7") and not f.has("join.preview.unread 8"))
+      f.has("join.preview.line 7") and not f.has("join.preview.gutter ! 8"))
     steps.add Step(name: "the selector ID survives removing a preceding row",
       act: proc (f: FrameInfo) = f.click(f.markOf("join.leave bad.s").centre),
       done: proc (f: FrameInfo): bool =
@@ -922,6 +1011,8 @@ proc previewHeldChoices() =
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =
+  importKinds()
+  tableAfterLookup()
   previewDrawn()
   previewHeldChoices()
   overwriteIsSentOnlyInAProject()

@@ -1,7 +1,7 @@
 ## The preview of a survey file in the "Import survey" window: its first lines in
 ## the monospaced face under a column ruler, scrolling sideways past column 80, drawn
-## as the preview job returned them. The heading says the kind the job told from the
-## file's head. A SEG P1's lines are shown as they are. Any other file's lines are the
+## as the preview job returned them. The heading shows the kind from the selected
+## row. A SEG P1's lines are shown as they are. Any other file's lines are the
 ## SPS reader's, each drawn by its verdict: a line the reader passes over (a header, a
 ## comment, a blank) dimmed; a data line with a band behind each field
 ## (`view/columnbands`), one colour per field; a data line with a field warning marked
@@ -11,8 +11,8 @@
 ## read shows why in the preview's place.
 ##
 ## The drawn rows are marked for tests, only for the lines in view:
-## `join.preview.line N`, `join.preview.dim N` (passed over), `join.preview.warned N`,
-## `join.preview.unread N`, `join.preview.band N <field>` and `join.preview.under N <field>`.
+## `join.preview.line N`, `join.preview.dim N` (passed over), `join.preview.gutter <sign> N`,
+## `join.preview.band N <field>` and `join.preview.under N <field>`.
 ## The sentences are marked with their text: `join.preview.kind:`, `join.preview.settings:`,
 ## `join.preview.proposed:`, `join.preview.header note:` and `join.preview.count:`.
 
@@ -34,12 +34,11 @@ func shownText(line: SpsPreviewLine): string =
   ## The line as drawn: every tab is one cell, so the columns stay the reader's.
   result = line.text.replace("\t", TabMark)
 
-func said(kind: FileKind): string =
-  # The kind the preview job told from the file's head, in the window's words.
+func surveyKindLabel*(kind: FileKind): string =
+  ## The file kind shown on a survey row and its preview.
   case kind
   of fkP1: "SEG P1"
-  of fkSpsSource, fkSpsReceiver, fkSpsRelation, fkSps: $kind
-  else: "kind not told from its first lines"
+  else: $kind
 
 func cellsOf(line: SpsPreviewLine): int =
   ## The cells the line takes when drawn (a tab is one).
@@ -90,10 +89,7 @@ proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; cell, height: flo
     ImVec2_c(x: x0 + float32(line.cellsOf) * cell, y: pos.y + height))
   marks.markRect("join.preview.line " & $line.number, a, b)
   if dimmed: marks.markRect("join.preview.dim " & $line.number, a, b)
-  case line.verdict
-  of lvNone, lvData: discard
-  of lvWarned: marks.markRect("join.preview.warned " & $line.number, a, b)
-  of lvUnread: marks.markRect("join.preview.unread " & $line.number, a, b)
+  marks.markRect("join.preview.gutter " & number[0] & " " & $line.number, a, b)
 
 proc dimText(text: string; t: Theme) =
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -104,8 +100,8 @@ proc dimText(text: string; t: Theme) =
 
 proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview];
     problem, failure: string; opts: SpsOptions; fonts: Fonts; t: Theme; marks: var Marks) =
-  ## The preview block of file `name`, as its preview job returned it: `kind` is what
-  ## the job told from the file's head, `preview` its lines, `opts` the choices they were
+  ## The preview of file `name` with the selected row's `kind`, the lines returned
+  ## by the preview job in `preview` and the choices `opts` they were
   ## read with. `failure` (the file could not be read) or `problem` (its columns do not
   ## hold) take the place of the lines; with neither and no preview the read is under
   ## way. Lines, verdicts, counts and the proposed header rows are drawn as returned.
@@ -125,10 +121,10 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   else:
     let p = preview.get
     let read = kind.hasSpsReading
-    igTextUnformatted(("PREVIEW " & name & " (" & kind.said & "), " &
+    igTextUnformatted(("PREVIEW " & name & " (" & kind.surveyKindLabel & "), " &
       (if p.truncated: "first " else: "all ") & $p.lines.len & " lines").cstring, nil)
     marks.mark("join.preview.head")
-    marks.mark("join.preview.kind:" & kind.said)
+    marks.mark("join.preview.kind:" & kind.surveyKindLabel)
     if read:
       let headerOrigin = if opts.headerLines > 0: " (saved)" else: ""
       let readAs = if opts.readAs == sraLetter: "by the letter in column 1" else:

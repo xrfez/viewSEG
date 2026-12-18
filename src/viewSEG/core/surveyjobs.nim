@@ -605,30 +605,19 @@ proc surveyWork*(spec: SurveyFileSpec; to: Poster; lines = JoinOptions();
     to.post Msg(job: ctx.id, kind: mkSurvey, layer: move layer)
 
 proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
-  ## The work of a job that reads what survey file `file`'s headers say of
-  ## its coordinates' unit, from its first `HeadBytes` only (`headUnitOf`),
-  ## and posts it (`mkSurveyHead`): an SPS or SEG P1 file told from those
-  ## bytes, a CSV table by its kind. A file that cannot be read is posted
-  ## with the reason; nothing raises.
+  ## Read the unit and CRS from the first `HeadBytes` and post them with the
+  ## kind found by `sniff`. A CSV table keeps its chosen kind without sniffing.
+  ## A file that cannot be read is posted with the reason.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var h = SurveyHead(file: file, done: true)
-    var f: File
     try:
-      let info = checkedOpen(file.path, f)
-      var head = newString(int(min(info.size, HeadBytes)))
-      var got = 0
-      try:
-        if head.len > 0: got = fs.readBuffer(f, file.path, addr head[0], head.len)
-      finally:
-        close(f)
-      head.setLen got
+      let (head, whole) = startOfFile(file.path)
       if file.kind != jkCsv:
-        let kind = surveyKind(head, file.path.extractFilename, whole = got >= info.size)
-        if kind == fkP1: h.file.kind = jkP1
-        elif kind.isSurvey: h.file.kind = jkSps
+        h.kind = sniff(file.path, head.toOpenArrayByte(0, head.high))
+        h.file.kind = joinKindOf(h.kind, file.kind)
       {.cast(gcsafe).}:
-        h.head = headUnitOf(head, h.file.kind, whole = got >= info.size)
-        h.crs = headCrsOf(head, h.file.kind, whole = got >= info.size)
+        h.head = headUnitOf(head, h.file.kind, whole)
+        h.crs = headCrsOf(head, h.file.kind, whole)
     except CatchableError as e:
       h.problem = "its headers cannot be read (" & e.msg.splitLines()[0] & ")"
     discard ctx.progress(1, 1)
@@ -915,8 +904,7 @@ proc readImportPrefix(f: File; path: string; size: int64; prefix: var string): F
   prefix = newString(min(size, SniffBytes))
   if prefix.len > 0:
     prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
-  result = fileKindOf(prefix.toOpenArrayByte(0, prefix.high), path.extractFilename,
-    whole = prefix.len == size)
+  result = sniff(path, prefix.toOpenArrayByte(0, prefix.high))
 
 func hasSpsOverride(spec: SurveyFileSpec): bool =
   let choices = spec.choices

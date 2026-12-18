@@ -260,9 +260,16 @@ While the selected file is being read, the window says so. A read failure or can
 appears in the preview and stays there if you clear finished jobs.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
 A tab occupies one marked column.
-The heading says what the file's first lines are: SPS S, R or X, SEG P1, or that the kind is
-not told from them. The kind is read from the file's contents with the lines, whatever the
-file is called. A SEG P1 file shows its lines as they are, with no bands and no marks.
+The file row and preview heading show the same kind. For an added survey file, the
+units lookup identifies the kind from the first 4 KiB, just as Import does. A full
+4 KiB prefix can end mid-line. For files with line breaks, only complete lines
+ending within that prefix count. If the prefix contains only header cards, the
+reader uses the filename to tell the SPS record kind. An H00 declaration naming SPS
+is enough to identify SPS. Without it the reader needs at least three headers and
+an SPS filename ending, such as `.r` for receivers.
+If the kind is **unknown**, Import cannot identify the file as SPS or SEG P1 even if
+the longer preview shows data below the headers.
+A SEG P1 file shows its lines as they are, with no bands and no marks.
 Any other file shows its lines as the SPS reader takes them, with the choices Import reads
 it with: each field of a point or relation line has a band behind it, one colour per
 field, from the columns the reader uses. A line the reader passes over (an H record, a

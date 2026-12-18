@@ -239,7 +239,7 @@ export statewalk, latestSurveyPreviewProblem, latestSurveyPreviewFailure, latest
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
 export rulesUndoable, rulesRedoable, rulesUndoWords, rulesRedoWords
-export latestSurveyPreview, latestSurveyPreviewKind, latestSurveyPreviewOptions, RecordState,
+export latestSurveyPreview, latestSurveyPreviewOptions, RecordState,
   requestSurveyPreview, shownFile, surveyHeld, SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
@@ -1058,10 +1058,9 @@ proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
   if state.shotTable.view == nil: return true
   sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
-func surveyHead*(state: AppState; path: string): int {.inline.} =
-  ## The index in `heads` of what survey file `path`'s headers say (as `ckSurveyUnits` named
-  ## it); -1 when it was never asked for.
-  state.crs.surveyHead(path)
+func surveyHead*(state: AppState; path: string; table = false): int {.inline.} =
+  ## Index in `heads` for this path and table choice, or -1 if never requested.
+  state.crs.surveyHead(path, table)
 
 func hasPrepared*(state: AppState; path: string): bool =
   ## Whether the file `path` is prepared: decoded or opened in the background, not yet shown.
@@ -6801,7 +6800,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkSpectrum: state.takeSpectrum(move m)
     of mkAnalysis: state.takeAnalysis(move m)
     of mkSurveyHead:
-      let i = state.surveyHead(m.surveyHead.file.path)
+      let i = state.surveyHead(m.surveyHead.file.path, m.surveyHead.file.kind == jkCsv)
       if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
     of mkSurveyPreview: state.surveyPreview.store(m)
     of mkCrsCatalog:
