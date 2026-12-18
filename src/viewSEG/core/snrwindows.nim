@@ -12,18 +12,20 @@
 ## - **One value per node**: an unrotated node's motion components (processSEG's `TraceRole`:
 ##   motion, not rotated, one node) are one unit whose value comes from the sums of their powers
 ##   (`unitsOf`); every other trace, a hydrophone included, is a unit of its own. A node with a
-##   component not measured, or fewer components than the record's other nodes
-##   (`incompleteOf`), has no value; so has an unrotated geophone whose station is not known
+##   component not measured or without exactly one of each of the three axes
+##   (`incompleteOf`) has no value. Neither does an unrotated geophone with no known station
 ##   (`withoutNode`): one component alone is never compared.
 ## - **No value** (`SnrReason`): a trace killed or dead, one the picker left out, one with no
 ##   model time, no room for the noise window before the break or the signal window after it,
-##   constant samples before the break, or samples that are not numbers; a node's components
-##   when one of them has no value.
+##   zero total noise power or non-finite samples in either window. One flat noise window
+##   can contribute to a node whose other components carry noise.
 ## - **The record** (`snrSummary`): the median of the measured traces, with how many of the
 ##   record's traces are measured.
 
 import std/[algorithm, math, strutils]
+from parseSEG import TraceKeys
 import processSEG/qc/[exclusion, snr]
+import components
 
 const
   SnrSignalMs* = 500.0 ## the signal window: this long, from the model time on
@@ -73,11 +75,10 @@ func readSpan*(modelMs, t0Ms, dtMs, gapMs: float64; cols: int): Slice[int] =
   else: int(max(lo, 0)) .. int(min(hi, float64(cols - 1)))
 
 func reasonOf*(p: WindowPowers): SnrReason =
-  ## Why the powers of a measured trace give no value; `snMeasured` when they give one. A
-  ## window processSEG could not measure is too short (it is cut by the trace's live samples).
+  ## Which window lacks a power. Zero noise is valid for a component because the unit's
+  ## total noise determines whether it has a ratio.
   if p.noise.isNaN: snNoRoom
   elif p.signal.isNaN: snNoRoomAfter
-  elif not (p.noise > 0): snFlat
   else: snMeasured
 
 func inNode(r: TraceRole): bool {.inline.} =
@@ -104,16 +105,18 @@ func unitsOf*(roles: openArray[TraceRole]): seq[seq[int]] =
     else:
       result.add @[r]
 
-func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole]): seq[bool] =
-  ## For each unit of `unitsOf`, whether it is a node with fewer components than the record's
-  ## fullest node: one has no component to give (a SEG-Y trace dead in the headers has no
-  ## component code), so the node's sum would not be its whole motion.
-  var full = 0
-  for u in units:
-    if roles[u[0]].inNode: full = max(full, u.len)
+func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
+    keys: openArray[TraceKeys]): seq[bool] =
+  ## An unrotated node needs one live vertical, one inline and one crossline trace.
+  ## A dead SEG-Y trace loses its component code, even when the same axis is dead everywhere.
   result = newSeq[bool](units.len)
   for i, u in units:
-    result[i] = roles[u[0]].inNode and u.len < full
+    if roles[u[0]].inNode:
+      var axes: set[ComponentKind]
+      for r in u:
+        let k = keys[r]
+        axes.incl kindOf(if k.sensorType != 0: k.sensorType else: componentOf(k))
+      result[i] = u.len != 3 or axes != {ckVertical, ckInline, ckCrossline}
 
 func snrSummary*(snrDb: openArray[float64]): SnrSummary =
   ## The median of the values in `snrDb` that are not NaN, and how many there are of how many.

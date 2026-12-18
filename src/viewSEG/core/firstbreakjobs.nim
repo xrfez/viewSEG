@@ -218,15 +218,23 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
         refMs[r] = b.modelMs[i]
         if wanted[i] and r in failed:
           (wanted[i], b.snrWhy[i]) = (false, snUnreadable)
-        elif wanted[i] and samples.hasNonFinite(r, clamp(counts[r] - span.a, 0,
-            samples.shape[1])):
-          (wanted[i], b.snrWhy[i]) = (false, snNotFinite)
         if not wanted[i]: skip.add r
       let chunkMeta = initChunkMeta(rowsOf(chunkKeys, counts), b.dtMs, span.a, skip)
       var got = newSeq[WindowPowers](part.len)
       windowPowersInto(samples, chunkMeta, params, refMs, got)
       for r in 0 ..< part.len:
-        if wanted[part.a - traces.a + r]: powers[part.a - traces.a + r] = got[r]
+        let i = part.a - traces.a + r
+        if wanted[i]:
+          powers[i] = got[r]
+          if reasonOf(got[r]) != snMeasured:
+            # processSEG returns NaN for both a short window and a bad sample. Repeat only
+            # this row on finite data to distinguish them using the same window boundaries.
+            var clean: array[1, WindowPowers]
+            windowPowersInto(zeros[float32](1, samples.shape[1]), chunkMeta.sub(r..r),
+              params, [refMs[r]], clean)
+            if got[r].signal.isNaN != clean[0].signal.isNaN or
+                got[r].noise.isNaN != clean[0].noise.isNaN:
+              b.snrWhy[i] = snNotFinite
     first = part.b + 1
     if progress != nil and not progress(total, total):
       raise newException(JobCancelledError, "cancelled")
@@ -234,7 +242,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   var roles = newSeq[TraceRole](n)
   all.traceRolesInto(gatherDomainOf(all), rotated, roles)
   let units = unitsOf(roles)
-  let incomplete = incompleteOf(units, roles)
+  let incomplete = incompleteOf(units, roles, keys)
   for u, unit in units:
     var whole = not incomplete[u]
     if roles[unit[0]].withoutNode and b.snrWhy[unit[0]] == snMeasured:
@@ -243,7 +251,9 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
       if b.snrWhy[r] != snMeasured or reasonOf(powers[r]) != snMeasured: whole = false
     if whole:
       let db = unitSnrDb(powers, unit, params.estimator)
-      for r in unit: b.snrDb[r] = db
+      for r in unit:
+        b.snrDb[r] = db
+        if db.isNaN: b.snrWhy[r] = snFlat
     else:
       for r in unit:
         if b.snrWhy[r] == snMeasured:

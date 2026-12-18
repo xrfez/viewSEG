@@ -4,6 +4,10 @@
 ## no number and the reason, one value for an unrotated node's components, the record's median,
 ## and the same values whichever of the overlay, the record's check or the folder scan picks.
 ##
+## The fullest node rule measured 32 rows with all crosslines dead. Dropping the axis or
+## count check accepted a duplicate inline or four rows. Rejecting one flat axis lost the
+## node's value, omitting the zero-total check lost its reason. Checking the whole chunk
+## rejected a NaN outside both windows. Omitting the finite reference row gave "no room".
 ## Seen to fail: with the estimator `seExcess`, "noise alone: median -12.0 dB, expected 0 (not
 ## +3)"; with the reference 300 ms before the model time, "strong traces: median 16.2 dB, expected
 ## 20.0"; with the pick as the reference, "trace 14: no room before the first break" (a trace
@@ -17,7 +21,7 @@
 ## a pool is shared, "the scan's value of trace 0 differs: nan against 11.2"; with the readout's
 ## words left out, "SNR not measured: no room before the first break" not in the readout.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import parseSEG
 import processSEG/core/pool
 import processSEG/synth
@@ -37,9 +41,11 @@ const
   LateT0 = 1     ## its samples start at `LateStartMs`: no room before its break
   LateStartMs = 60.0
   Dead = 7       ## dead in the headers
-  NanTrace = 10  ## with `nan`, one sample after its break is not a number
+  NanTrace = 10  ## row for a non-finite sample at column `nanAt`
 
-type Kind = enum kStrong, kWeak, kNoise
+type
+  Kind = enum kStrong, kWeak, kNoise
+  Fault = enum fNone, fDeadAxis, fRepeatAxis, fExtraAxis, fFlatAxis, fFlatNode
 
 func kindOf(i: int): Kind = Kind(i mod 3)
 
@@ -47,7 +53,8 @@ func offsetOf(i: int): float64 = 100.0 + 50.0 * float64(i)
 
 func arrivalMs(x: float64): float64 = 20.0 + 0.4 * x
 
-proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true; nan = false): string =
+proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true;
+    nanAt = -1; fault = fNone): string =
   ## `Count` traces of white noise (`Sigma`), with a sine of `SignalHz` from the first break on:
   ## every third trace strong, the next weak, the next noise alone. With `nodes`, every three
   ## traces are an unrotated node's vertical, crossline and inline components at one station,
@@ -64,9 +71,11 @@ proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true; nan = f
     if nodes:
       k.traceCode = int16(12 + i mod 3)
       k.offset = offsetOf(i - i mod 3)
+      if fault == fExtraAxis and i == 13: k.offset = offsetOf(9)
       if stations:
         (k.srcX, k.srcY, k.rcvX, k.rcvY) = (1000.0, 500.0, 1000.0 + k.offset, 500.0)
-    if i == Dead: k.status = tsDead
+    if fault == fRepeatAxis and i == 10: k.traceCode = 14
+    if i == Dead or (fault == fDeadAxis and i mod 3 == 1): k.status = tsDead
     let ratio = case kindOf(i)
       of kStrong: Strong
       of kWeak: Weak
@@ -77,7 +86,9 @@ proc snrShot(fx: Fixtures; name: string; nodes = false; stations = true; nan = f
       let t = k.t0Ms + float64(j) * Dt
       buf[j] = if t >= at: float32(amp * sin(2 * PI * SignalHz * (t - at) / 1000)) else: 0
     buf.addNoise(Sigma, int64(i + 1))
-    if nan and i == NanTrace: buf[300] = NaN
+    if nanAt >= 0 and i == NanTrace: buf[nanAt] = NaN
+    if (fault == fFlatAxis and i == 10) or (fault == fFlatNode and i in 9..11):
+      for j in 0 ..< int(at / Dt): buf[j] = 0
     w.writeTrace(k, buf)
   let log = w.close()
   doAssert log.len == 0, $log
@@ -160,10 +171,41 @@ proc main*() =
 
   block samplesThatAreNotNumbers:
     withFixtures fx:
-      let b = breaksOf(fx.snrShot("nan.sgy", nan = true))
+      let b = breaksOf(fx.snrShot("nan.sgy", nanAt = 300))
       doAssert b.snrDb[NanTrace].isNaN and b.snrWhy[NanTrace] == snNotFinite,
         "trace " & $NanTrace & ": " & $b.snrWhy[NanTrace]
       doAssert b.snrWhy[NanTrace + 1] == snMeasured, "only the trace with the NaN"
+
+  block eachNodeNeedsAllThreeAxes:
+    withFixtures fx:
+      let dead = breaksOf(fx.snrShot("axis.sgy", nodes = true, fault = fDeadAxis))
+      doAssert dead.hasModel and dead.snrWhy[10] == snDead
+      doAssert dead.snr.measured == 0 and dead.snrWhy[9] == snNodePart and
+        dead.snrWhy[11] == snNodePart, "missing crosslines measured " & $dead.snr.measured
+      let repeated = breaksOf(fx.snrShot("repeat.sgy", nodes = true, fault = fRepeatAxis))
+      for i in 9..11:
+        doAssert repeated.snrDb[i].isNaN and repeated.snrWhy[i] == snNodePart,
+          "duplicate inline measured"
+
+      let extra = breaksOf(fx.snrShot("extra.sgy", nodes = true, fault = fExtraAxis))
+      doAssert extra.snrWhy[9] == snNodePart, "four axes measured"
+
+  block noiseIsSummedAcrossTheNode:
+    withFixtures fx:
+      let one = breaksOf(fx.snrShot("one.sgy", nodes = true, fault = fFlatAxis))
+      for i in 9..11:
+        doAssert abs(one.snrDb[i] - 16.74) < 0.1 and one.snrDb[i] == one.snrDb[9] and
+          one.snrWhy[i] == snMeasured, "one flat axis gave " & $one.snrDb[i]
+      let all = breaksOf(fx.snrShot("all.sgy", nodes = true, fault = fFlatNode))
+      for i in 9..11:
+        doAssert all.snrDb[i].isNaN and all.snrWhy[i] == snFlat, "flat node lost reason"
+
+  block onlyTheRowsOwnWindowsCount:
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("outside.sgy", nanAt = 700))
+      doAssert b.modelMs[NanTrace] + SnrSignalMs < 700 * Dt
+      doAssert abs(b.snrDb[NanTrace] - 3.12) < 0.1 and b.snrWhy[NanTrace] == snMeasured,
+        "outside NaN gave " & $b.snrDb[NanTrace]
 
   block anUnrotatedNodeHasOneValue:
     withFixtures fx:
@@ -229,7 +271,7 @@ proc main*() =
     doAssert readSpan(5000, 0, 2, 40, 1000).len == 0, "a model past the trace's end"
     doAssert reasonOf(WindowPowers(signal: 1, noise: NaN)) == snNoRoom
     doAssert reasonOf(WindowPowers(signal: NaN, noise: 1)) == snNoRoomAfter
-    doAssert reasonOf(WindowPowers(signal: 1, noise: 0)) == snFlat
+    doAssert reasonOf(WindowPowers(signal: 1, noise: 0)) == snMeasured
     doAssert reasonOf(WindowPowers(signal: 1, noise: 1)) == snMeasured
     let s = snrSummary([1.0, NaN, 3.0, 10.0, 2.0])
     doAssert s.medianDb == 2.5 and s.measured == 4 and s.traces == 5, $s

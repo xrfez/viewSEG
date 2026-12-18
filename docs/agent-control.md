@@ -809,7 +809,8 @@ residuals are those of another guide's picks.
 it ([plot window](plot-window.md#first-break-overlay)): (signal + noise) / noise, the mean power of
 the 500 ms after the record's first-break model time over that of up to 500 ms before it, the
 gap between them the model's guide window (`snrGapMs` in the summary), each window's mean removed;
-noise alone reads about 0 dB. An unrotated node's components share one value. A trace with none
+noise alone reads about 0 dB. An unrotated node needs one live geophone on each of its three
+axes. They share one value when the total noise power is positive. A trace with none
 has `null`, and `why` says "no SNR: " and the reason: killed, dead in the headers, no first-break
 model time, no room before (or after) the first break, constant samples before it, samples that are
 not numbers, another component of its node not measured, or an unrotated geophone whose station is
