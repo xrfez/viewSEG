@@ -23,6 +23,10 @@
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## An extra leading line used to pass: the check compared only the trailing glyphs and ignored y.
+## With the y bound 4 px whatever the text's lines, "Vibrator roles tooltip matches the named
+## read did not happen": that tooltip is drawn a line at a time, each the item spacing lower.
+## With the Ref row's explain adding the tips of the combo's entries, "Vibrator role.ref
+## tooltip matches the named read did not happen".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -63,7 +67,9 @@ proc tipOf(f: FrameInfo; mark: string): string =
 
 proc drawsTooltip(text: string): bool =
   # The tooltip's text is one draw command of the content clip. Compare that command's
-  # glyphs with the whole text. A fallback-font glyph may sit a few pixels off its line.
+  # glyphs with the whole text, laid out here as one text. A tooltip drawn a line at a time
+  # (chrome's) puts the item spacing between its lines, so a glyph may sit lower by that
+  # spacing for each line before it.
   {.emit: """_Static_assert(sizeof(ImDrawIdx) == 4, "ImDrawIdx is not 4 bytes");""".}
   for i in 0..3:
     let window = igFindWindowByName(("##Tooltip_0" & $i).cstring)
@@ -86,6 +92,7 @@ proc drawsTooltip(text: string): bool =
       if cmd.ClipRect != content or cmd.ElemCount == 0: continue
       let first = cmd.VtxOffset.int + indices[cmd.IdxOffset.int].int
       if draw.VtxBuffer.Size.int - first != expected.VtxBuffer.Size.int: return false
+      let spaced = text.count('\n').float32 * igGetStyle().ItemSpacing.y + 4
       var lineY = -1e30'f32
       var lineShift = 0'f32
       for j in 0..<expected.VtxBuffer.Size:
@@ -95,7 +102,7 @@ proc drawsTooltip(text: string): bool =
         if abs(need.pos.y - lineY) > 0.5:
           lineY = need.pos.y
           lineShift = got.pos.y - need.pos.y
-          if abs(lineShift) > 4: return false
+          if abs(lineShift) > spaced: return false
         elif abs((got.pos.y - need.pos.y) - lineShift) > 4: return false
       return true
   false
