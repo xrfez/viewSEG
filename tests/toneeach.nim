@@ -19,6 +19,8 @@
 ## Expecting a two-X import to keep the later file failed at `not imported`. With
 ## `startJoin`'s two-X check removed, `assertTwoXRefused` fails at `the two-X import
 ## was not refused`.
+## With a job submitted after `startJoin`'s two-X refusal, `assertTwoXRefused` fails at
+## `the two-X import started work`.
 ## Holding the project's reference archive and vendor map reads made the old active-job
 ## check fail at `the two-X import started work`.
 
