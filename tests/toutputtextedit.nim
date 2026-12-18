@@ -98,6 +98,8 @@ proc main*() =
     doAssert wantedParts(late) == {}
     late.text = "{sensorSerial}"
     doAssert npSensorSerial in wantedParts(late)
+    late.text = "{{sensorSerial}}"
+    doAssert wantedParts(late) == {}, "an escaped token asked for the serial read"
 
   block keepOwnPreview:
     let e = initTextEdit(OutputText(name: "Point", lines: @["POINT {srcPoint}"]))

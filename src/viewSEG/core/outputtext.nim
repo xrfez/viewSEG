@@ -377,17 +377,20 @@ func vendorFieldsOf*(t: OutputText): seq[string] =
         if s.token >= 0 and TextTokens[s.token].kind == ttVendor and s.field notin result:
           result.add s.field
 
-func hasPositionTokens*(t: OutputText): bool =
-  ## Whether any well-formed line contains a source or receiver position token.
+func usesParts*(t: OutputText; parts: set[NamePartKind]): bool =
+  ## Whether any well-formed line contains a token that reads one of `parts`.
   ## Doubled opening and closing braces render as literal braces.
   var segs: seq[Seg] = @[]
   for i, line in t.lines:
     if parseLine(line, i + 1, segs).len == 0:
       for s in segs:
-        if s.token >= 0 and TextTokens[s.token].part in
-            {npSrcLine, npSrcPoint, npSrcIndex, npRcvLine, npRcvPoint, npRcvIndex}:
+        if s.token >= 0 and TextTokens[s.token].part in parts:
           return true
   result = false
+
+func hasPositionTokens*(t: OutputText): bool =
+  ## Whether any well-formed line contains a source or receiver position token.
+  t.usesParts({npSrcLine, npSrcPoint, npSrcIndex, npRcvLine, npRcvPoint, npRcvIndex})
 
 func chosenText*(texts: openArray[OutputText]; name: string): Option[OutputText] =
   ## The template called `name`; none when `name` is "" or names none.

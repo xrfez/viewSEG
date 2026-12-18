@@ -150,8 +150,10 @@ proc nowUs*(): int64 =
 
 func wantedParts*(e: TextEdit): set[NamePartKind] =
   ## The parts the file's values must be read for: only the sensor serial is
-  ## read on request.
-  if "{sensorSerial" in e.text: result.incl npSensorSerial
+  ## read on request, and only by a well-formed `{sensorSerial}` token (an escaped
+  ## `{{sensorSerial}}` is literal text).
+  result = {}
+  if e.toTemplate.usesParts({npSensorSerial}): result.incl npSensorSerial
 
 proc previewOf*(e: TextEdit; values: TextValues; sample: bool; keepOwn = false): TextPreview =
   ## Fills the lines from `values` and reports any rendering problem. A live preview
