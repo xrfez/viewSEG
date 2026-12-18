@@ -64,7 +64,8 @@ vibrator roles and the [selected reference](docs/user/references.md) until you c
 delete it. A wrong band, a late start or reversed polarity fails, and the verdict says
 which. A signal that stops while the sweep still runs is a warning: the file passes on
 the part recorded, or is not judged when under half.
-See [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
+See the [plot controls](docs/plot-window.md#new-plot),
+[Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
 [vibrator signature files guide](docs/user/signature-files.md) for header weights and
 [sample interval options](docs/user/signature-files.md#reopen-with-options).

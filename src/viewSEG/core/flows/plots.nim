@@ -1473,11 +1473,9 @@ proc editRoleLists(state: var AppState; origin: CommandOrigin;
 
 proc chooseLayout(state: var AppState; origin: CommandOrigin; key: string;
     places: array[4, int]; polarity: ChosenPolarity) =
-  ## Remembers the choice for `key`. An edit of a choice that is only in effect
-  ## is not written.
-  let inLive = holdsChoice(state.vibRoleChoices, key)
+  # A window edit supplies the whole choice for this layout, even when only
+  # the temporary list had an entry for it.
   discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
-    if inLive and not holdsChoice(value, key): return kfAbsent
     let next = value.withChoice(key, places, polarity)
     if next == value: return kfSame
     value = next

@@ -23,9 +23,9 @@
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep
 ## stays out of the records database when the user adds another; forgetting one the
-## user kept does not take it out of the database. The same for a plot role, in the
-## project file. Editing or removing an entry that is only in effect says it was
-## not kept, because that entry is the agent's for this session. A project that
+## user kept does not take it out of the database. A window role or polarity edit
+## saves the displayed choice for that layout alone, even after a temporary swap.
+## Roles from the codes removes the choice for that layout. A project that
 ## cannot be written is not opened, so it shows no lists and takes no edits.
 ##
 ## Seen to fail: with `admitsKept` true for a change, "an agent's move at change was
@@ -44,6 +44,7 @@
 ## "look kept the override".
 ## Treating a role edit as a keep failed "temporary roles saved". Skipping the override
 ## update for a window selection failed "window left an override".
+## Refusing to save a layout found only in the temporary list lost the window swap.
 ## Clearing only the live id on deletion failed "deleted reference survived restart".
 ## Clearing every saved id on deletion failed "unrelated choice lost". Clearing the live
 ## selection unconditionally failed "deleted id hidden by a temporary selection".
@@ -558,24 +559,46 @@ proc main*() =
       doAssert hasLayout(st.vibRoleChoices, OtherLayout)
       st.shutdown()
 
-    block overlayOnlyRoleIsNotKept:
-      var st = appIn(cfg / "only-role")
-      st.openJob(fx.dir / "only-role")
-      st.agentLevel = alChange
-      let other = st.openVib(fx.vibOtherFourSegy())
-      st.swapRoles(other, coAgent)
-      var p = st.plots[other].params
-      p.roles.groundForcePolarity = poReversed
-      st.apply Command(kind: ckPlotDisplay, plot: st.plots[other].id, plotParams: p)
-      doAssert st.settle(not st.plots[other].waiting)
-      let file = st.savedFile(fx.dir / "only-role")
-      doAssert not fileHasLayout(file, OtherLayout), "an overlay-only role was saved"
-      doAssert hasLayout(st.vibRoleChoices, OtherLayout)
-      doAssert st.said("the entry is the agent's for this session")
-      doAssert st.undoKeptEdit()
-      doAssert not fileHasLayout(st.savedFile(fx.dir / "only-role"), OtherLayout)
-      doAssert st.said("Undone in what is in effect only")
-      st.shutdown()
+    block windowEditsTemporaryLayout:
+      type Edit = enum
+        weSwap, wePolarity, weCodes
+      for edit in Edit:
+        let dir = cfg / $edit
+        let job = fx.dir / $edit
+        var st = appIn(dir)
+        st.openJob(job)
+        st.useLiveAgentLevel(alChange)
+        let w = st.openVib(fx.vibOtherFourSegy())
+        st.swapRoles(w, coAgent)
+        let temporary = st.vibRoleChoices
+        doAssert hasLayout(temporary, OtherLayout) and st.project.doc.vibRoles.len == 0
+        case edit
+        of weSwap:
+          st.swapRoles(w)
+        of wePolarity:
+          var p = st.plots[w].params
+          p.roles.groundForcePolarity = poReversed
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p)
+          doAssert st.settle(not st.plots[w].waiting)
+        of weCodes:
+          st.rolesFromCodes(w)
+        let chosen = st.vibRoleChoices
+        let saved = st.project.doc.vibRoles
+        doAssert chosen != temporary
+        doAssert chosen.len == (if edit == weCodes: 0 else: 1)
+        doAssert st.undoKeptEdit()
+        doAssert st.vibRoleChoices == temporary and st.project.doc.vibRoles.len == 0
+        doAssert st.redoKeptEdit()
+        doAssert st.vibRoleChoices == chosen
+        st.useLiveAgentLevel(alLook)
+        let restored = st.vibRoleChoices
+        st.shutdown()
+        var back = appIn(dir)
+        back.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert back.settle(back.inProject)
+        doAssert back.project.doc.vibRoles == chosen, "window edit lost on restart: " & $edit
+        doAssert saved == chosen and restored == chosen, "window edit left an override: " & $edit
+        back.shutdown()
 
     block catalogAtChangeIsLiveOnly:
       var st = appIn(cfg / "catalog")

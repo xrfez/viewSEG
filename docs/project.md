@@ -416,10 +416,12 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 - **Use** in References saves your selection in the project. Renaming a reference
   preserves its id. Deleting one clears its id from the selection, even when an agent
   requested the deletion. The project remembers vibrator roles and polarity for each
-  file layout. An agent's choices are temporary
-  and expire when the level drops below change or the project closes. A new project
-  starts with no reference selected and no saved roles. Folder QC uses the current
-  reference, falling back to the profile's reference when none is selected.
+  file layout. Changing a role or polarity in the window saves the roles and polarity
+  shown for that layout, even after an agent changed them. **Roles from the codes**
+  removes that layout's saved choice. Other layouts keep their own choices.
+  An agent's temporary choices expire when the level drops below change or the project
+  closes. A new project starts with no reference selected and no saved roles. Folder QC
+  uses the current reference, falling back to the profile's when none is selected.
 - The project document also holds the job's vibrator QC profile (`vibProfile`), when one
   was taken from a Vibrator window: the six limits, the statistics window, the harmonics,
    the accelerometer set, the force scale, the project's one 100 % force
