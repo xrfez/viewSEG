@@ -85,9 +85,11 @@ open held until survey work ends
 out, keeps it waiting for the project being opened or refuses it (after the survey
 refusal, which comes first), and `closeDisposition` says what Close project does, which
 `core/flows/project`'s `closeProject` carries out once the leave question has let a
-leaving close go on. The project flow uses `openDisposition` to choose whether to inspect,
-make or open a project and how to handle each reply. It uses `failureDisposition` to
-decide whether to retain a refusal, open the default or keep a deferred reply pending.
+leaving close go on. The project flow uses `openRequest` to choose whether to inspect,
+make or open a project. `inspectionReply` and `startupReply` handle their respective replies.
+`openArrival` checks for stale or deferred replies before `openOutcome` selects how to settle
+the open. `openFailure` gives default fallback priority over retaining a refusal alone.
+`openJobEnd` keeps deferred replies pending and distinguishes failure from cancellation.
 For a local close or successful open, `switchDisposition` decides which session to clear,
 what to carry and whether to adopt the user records store. The decisions stay inside core.
 It imports no other `core/app` module. `core/app/relaunch`,

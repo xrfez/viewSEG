@@ -5,12 +5,14 @@
 ## default project, the survey wait, the new start; `ccDefer` dropped from `leaves`.
 ## For Open, the tables also fail with each request, arrival, outcome, inspection,
 ## startup, fallback or job-end condition removed in isolation.
+## Checking refusal before fallback and treating cancellation as a job failure
+## each failed the corresponding Open table.
 ## The switch table fails without each close, store, replacement or creation choice.
 
 import std/assertions
 from viewSEG/core/agentlevels import alKeep, alLook
 import viewSEG/core/command
-from viewSEG/core/jobs import JobState, jsFailed, jsDone
+from viewSEG/core/jobs import JobState, jsFailed
 import viewSEG/core/app/lifecycle
 
 proc main*() =
@@ -102,7 +104,7 @@ proc main*() =
         (coWindow, alKeep, false, true, true, true, false, odOpen),
         (coWindow, alKeep, false, false, false, true, false, odOpen),
         (coWindow, alKeep, false, false, true, false, true, odOpen)]:
-      let got = openDisposition(origin, level, busy, sameDir, make, inProject, restarts)
+      let got = openRequest(origin, level, busy, sameDir, make, inProject, restarts)
       doAssert got == want, "Open request: wanted " & $want & ", got " & $got
 
   block open_arrivals:
@@ -113,7 +115,7 @@ proc main*() =
         (true, true, true, false, true, oaSettle),
         (true, true, false, true, true, oaSettle),
         (true, true, false, false, false, oaSettle)]:
-      let got = openDisposition(current, locked, failed, refused, surveyBusy)
+      let got = openArrival(current, locked, failed, refused, surveyBusy)
       doAssert got == want, "Open arrival: wanted " & $want & ", got " & $got
 
   block open_outcomes:
@@ -124,13 +126,13 @@ proc main*() =
         ("", "", "verdict", true, true, ooUnlockAndRefuse),
         ("", "", "", true, true, ooRelaunch),
         ("", "", "", true, false, ooAdopt)]:
-      let got = openDisposition(failure, refusal, verdict, locked, made)
+      let got = openOutcome(failure, refusal, verdict, locked, made)
       doAssert got == want, "Open outcome: wanted " & $want & ", got " & $got
 
   block inspection_replies:
     for (current, problem, want) in [(false, "refused", idIgnore), (false, "", idIgnore),
         (true, "refused", idRefused), (true, "", idReady)]:
-      let got = openDisposition(current, problem)
+      let got = inspectionReply(current, problem)
       doAssert got == want, "Inspection reply: wanted " & $want & ", got " & $got
 
   block startup_replies:
@@ -140,26 +142,27 @@ proc main*() =
         (true, true, true, false, soFailed),
         (true, true, false, false, soEmpty),
         (true, true, false, true, soOpened)]:
-      let got = openDisposition(current, startup, failed, hasDir)
+      let got = startupReply(current, startup, failed, hasDir)
       doAssert got == want, "Startup reply: wanted " & $want & ", got " & $got
 
   block open_failures:
     for (inProject, hasDefault, tryDefault, refused, want) in [
         (false, true, true, false, fdFallback),
+        (false, true, true, true, fdFallback),
         (false, true, false, false, fdKeep),
         (true, true, true, false, fdLog),
         (false, false, true, false, fdLog),
         (true, true, true, true, fdKeep),
         (false, false, false, true, fdKeep)]:
-      let got = failureDisposition(inProject, hasDefault, tryDefault, refused)
+      let got = openFailure(inProject, hasDefault, tryDefault, refused)
       doAssert got == want, "Open failure: wanted " & $want & ", got " & $got
 
   block open_job_ends:
     for status in JobState:
-      doAssert failureDisposition(true, status) == oeDeferred,
+      doAssert openJobEnd(true, status) == oeDeferred,
         "Open job end: keep the deferred reply after " & $status
-    for (status, want) in [(jsFailed, oeFailed), (jsDone, oeCancelled)]:
-      let got = failureDisposition(false, status)
-      doAssert got == want, "Open job end: wanted " & $want & ", got " & $got
+      let want = if status == jsFailed: oeFailed else: oeCancelled
+      let got = openJobEnd(false, status)
+      doAssert got == want, "Open job end " & $status & " wanted " & $want & ", got " & $got
 
 when isMainModule: main()

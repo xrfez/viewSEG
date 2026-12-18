@@ -485,7 +485,7 @@ type
     oeFailed                 ## report the job's error
     oeCancelled              ## report that the open was cancelled
 
-func openDisposition*(origin: CommandOrigin; level: AgentLevel;
+func openRequest*(origin: CommandOrigin; level: AgentLevel;
     busy, sameDir, make, inProject, restarts: bool): OpenDisposition =
   ## Selects the request action before any leave question or job submission.
   ## New may make a project for the next start, while Open inspects it first.
@@ -497,15 +497,15 @@ func openDisposition*(origin: CommandOrigin; level: AgentLevel;
       if make: odMakeForRelaunch else: odInspect
     else: odOpen
 
-func openDisposition*(current, locked, failed, refused, surveyBusy: bool): OpenArrival =
-  ## Releases stale locks and defers a successful current reply during survey work.
+func openArrival*(current, locked, failed, refused, surveyBusy: bool): OpenArrival =
+  ## Selects stale locks for release and successful replies to defer during survey work.
   result =
     if not current:
       if locked: oaUnlock else: oaIgnore
     elif not failed and not refused and surveyBusy: oaDefer
     else: oaSettle
 
-func openDisposition*(failure, refusal, verdict: string; locked, made: bool): OpenOutcome =
+func openOutcome*(failure, refusal, verdict: string; locked, made: bool): OpenOutcome =
   ## Selects an outcome for a reply ready to settle. The worker's failure and
   ## refusal take precedence over the writability verdict from `refusedOpen`.
   result =
@@ -516,7 +516,7 @@ func openDisposition*(failure, refusal, verdict: string; locked, made: bool): Op
     elif made: ooRelaunch
     else: ooAdopt
 
-func openDisposition*(current: bool; problem: string): InspectionDisposition =
+func inspectionReply*(current: bool; problem: string): InspectionDisposition =
   ## Selects what an inspection reply does, given whether its job is current and
   ## the open problem it found, if any.
   result =
@@ -524,7 +524,7 @@ func openDisposition*(current: bool; problem: string): InspectionDisposition =
     elif problem.len > 0: idRefused
     else: idReady
 
-func openDisposition*(current, startup, failed, hasDir: bool): StartupOpenDisposition =
+func startupReply*(current, startup, failed, hasDir: bool): StartupOpenDisposition =
   ## Selects whether a current startup reply failed, opened a project or sent
   ## only browse data. Other replies enter the ordinary open handler directly.
   result =
@@ -533,16 +533,16 @@ func openDisposition*(current, startup, failed, hasDir: bool): StartupOpenDispos
     elif not hasDir: soEmpty
     else: soOpened
 
-func failureDisposition*(inProject, hasDefault, tryDefault, refused: bool): FailureDisposition =
-  ## Retains a refusal or a failure while waiting for the first project.
-  ## Fallback requires a configured default, permission to try it and no current project.
+func openFailure*(inProject, hasDefault, tryDefault, refused: bool): FailureDisposition =
+  ## Keep refusals and, with a default configured and no open project, any failure.
+  ## In that gap, `tryDefault` selects fallback even on refusal.
   result =
     if not inProject and hasDefault:
       if tryDefault: fdFallback else: fdKeep
     elif refused: fdKeep
     else: fdLog
 
-func failureDisposition*(deferred: bool; status: JobState): OpenEndDisposition =
+func openJobEnd*(deferred: bool; status: JobState): OpenEndDisposition =
   ## Keeps an open reply pending through job completion when survey work holds it.
   ## Otherwise reports the worker's error or the cancellation.
   result =

@@ -57,7 +57,7 @@ proc openFailed*(state: var AppState; sentence: string; tryDefault: bool; refuse
   ## default is configured, or when `refused`, keeps that sentence as the status
   ## line; with `tryDefault` then, opens the default project.
   state.log.add(sevError, "project", sentence)
-  let disposition = failureDisposition(state.inProject, state.projectGap.dir.len > 0,
+  let disposition = openFailure(state.inProject, state.projectGap.dir.len > 0,
     tryDefault, refused)
   case disposition
   of fdLog: discard
@@ -97,7 +97,7 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   ## it with `make`, or with `orMake` if the document is missing. `leaving` is the
   ## command that leaves the open project: it may be held or refused first.
   template p: untyped = state.project
-  let disposition = openDisposition(by, state.agentLevel, busy = p.job != NoJob,
+  let disposition = openRequest(by, state.agentLevel, busy = p.job != NoJob,
     sameDir = p.dir == dir, make = make, inProject = p.dir.len > 0, restarts = state.relaunch.on)
   case disposition
   of odBusy:
@@ -110,7 +110,7 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
     return
   of odDenied:
     let reason = needsKeepWords(state.agentLevel)
-    case failureDisposition(state.inProject, state.projectGap.dir.len > 0,
+    case openFailure(state.inProject, state.projectGap.dir.len > 0,
         tryDefault = true, refused = false)
     of fdFallback:
       state.openFailed("Cannot open the project " & dir & ": " & reason & ".", true)
@@ -816,7 +816,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   ## `dropOldJoins` supplies the join cleanup for project leave and records handover.
   template p: untyped = state.project
   template news: untyped = m.news
-  case openDisposition(current = m.job == p.job, locked = news.lock.locked,
+  case openArrival(current = m.job == p.job, locked = news.lock.locked,
       failed = news.failure.len > 0, refused = news.refusal.len > 0,
       surveyBusy = state.surveyWorkRuns)
   of oaIgnore: return
@@ -835,7 +835,7 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   state.projectGap.answered()
   if not isDefault: state.openRefusal = "" # the default opened instead keeps saying why
   let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
-  let outcome = openDisposition(news.failure, news.refusal, sentence, news.lock.locked, made)
+  let outcome = openOutcome(news.failure, news.refusal, sentence, news.lock.locked, made)
   case outcome
   of ooFailed:
     state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
@@ -861,7 +861,7 @@ proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) 
   ## `dropOldJoins` supplies the join cleanup for opening or restoring.
   case m.news.kind
   of pnInspected:
-    case openDisposition(current = m.job == state.project.job, problem = m.news.openProblem)
+    case inspectionReply(current = m.job == state.project.job, problem = m.news.openProblem)
     of idIgnore: discard
     of idRefused:
       state.project.job = NoJob
@@ -871,7 +871,7 @@ proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) 
       state.openRefusal = ""
       state.relaunch.inspected(m.job, m.news.dir, state.project.jobBy, state.log)
   of pnOpened:
-    let disposition = openDisposition(current = m.job == state.project.job,
+    let disposition = startupReply(current = m.job == state.project.job,
       startup = m.news.startup.isSome, failed = m.news.failure.len > 0, hasDir = m.news.dir.len > 0)
     case disposition
     of soOrdinary: discard
@@ -923,7 +923,7 @@ proc endProjectWork*(state: var AppState; job: JobInfo): bool =
   template p: untyped = state.project
   result = true
   if job.id == p.job:
-    let reason = case failureDisposition(state.survey.surveyLeave.hasOpen, job.state)
+    let reason = case openJobEnd(state.survey.surveyLeave.hasOpen, job.state)
       of oeDeferred: return
       of oeFailed: job.error
       of oeCancelled: "the open was cancelled"
