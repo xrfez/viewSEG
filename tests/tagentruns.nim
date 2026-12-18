@@ -27,6 +27,10 @@
 ## shown, the late stop stayed "Ready."; the wait for a job still stopping (`settled`),
 ## "the end was shown while the job was still stopping". On the window as it was, also
 ## "a pick while a run judges" and "a listing refused after it ended" (status "Ready.").
+## A Vibrator QC run's files are compared once every save is written (`filesOf`): the set-up's
+## settings are saved `SaveDelay` after they change, so a run slowed past it saw
+## config/settings.nif appear. Without the flush before the run, "running wrote a file"
+## (config/settings.nif), every time.
 
 import std/[json, options, os, sequtils, strutils]
 import parseSEG
@@ -88,6 +92,12 @@ proc ended(st: var AppState; name: string): bool =
 
 proc tree(dir: string): seq[string] =
   for f in walkDirRec(dir): result.add f.relativePath(dir)
+
+proc filesOf(st: var AppState; dir: string): seq[string] =
+  ## `tree(dir)` once every save `st` has due or waiting is written (`flushFiles`): a change
+  ## is saved `SaveDelay` after it, which a slow run would otherwise see land.
+  st.flushFiles()
+  tree(dir)
 
 proc writeTraceAt(w: var SeismicWriter; record, channel: int; line, point: float64;
     samples: openArray[float32]; srcPoint = 1.0) =
@@ -303,7 +313,7 @@ proc main*() =
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p)
       doAssert st.settle(not st.plots[w].waiting and vibQcConfig(st).configured and
         vibQcConfig(st).blocked.len == 0 and not st.fileList.scanning)
-      let before = tree(fx.dir)
+      let before = st.filesOf(fx.dir)
       let unnamed = st.command(%*{"kind": "run vibrator qc"})
       doAssert unnamed.isError and NeedVibFolderWhy in unnamed.body.texts, unnamed
 
@@ -321,7 +331,8 @@ proc main*() =
         let row = run["rows"][i]
         doAssert row[0] == %r.path.extractFilename and row[2] == %r.vibrator, $row
         doAssert row[columns.find("sentence")] == %r.sentence, $row
-      doAssert tree(fx.dir) == before, "running wrote a file: " & $tree(fx.dir)
+      let after = st.filesOf(fx.dir)
+      doAssert after == before, "running wrote a file: " & $after
       # a folder with no signature file: listed, then failed with the reason
       let empty = fx.dir / "empty"
       createDir(empty)
