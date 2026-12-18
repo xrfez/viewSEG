@@ -14,8 +14,7 @@
 ## - Stored marks are read for confirmed contents shown with the overlay on. Reads share
 ##   one cache per content, refreshed after writes and changes to those contents. A failed
 ##   read is asked again once before its reason is kept. `agentMarkAt` gives the mark a new
-##   verdict replaces, and `waitsOn` says when an earlier verdict on the trace is not in the
-##   marks yet.
+##   verdict replaces. `waitsOn` matches outstanding writes by content and file trace.
 
 import std/[math, options, os, strutils, tables]
 from parseSEG import index
@@ -50,9 +49,10 @@ type
   HandedMark = object
     ## A write handed to the records database and not answered.
     id: RequestId
-    trace: int   ## the survey-wide trace id the verdict named
-    file: string ## the file's name
+    trace: int     ## the survey-wide trace id the verdict named
+    file: string   ## the file's name
     content: ContentId
+    fileTrace: int ## the zero-based trace in that content
 
   PendingMark = object
     trace: int ## the survey-wide trace id
@@ -321,10 +321,12 @@ func markOf(t: MarkTarget; cmd: Command; trace: int; madeAt: int64): PickMark =
 
 proc hand(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
     name: string; mark: sink PendingMark): string =
+  let fileTrace = mark.mark.trace
   let id = th.send(picksWriteRequest(store, content, @[mark.mark]))
   if id == NoRequest:
     return "the records database's thread has stopped"
-  p.handed.add HandedMark(id: id, trace: mark.trace, file: name, content: content)
+  p.handed.add HandedMark(id: id, trace: mark.trace, file: name, content: content,
+    fileTrace: fileTrace)
   result = ""
 
 proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
@@ -416,14 +418,10 @@ func writesInFlight*(p: PickState): bool {.inline.} =
   ## Whether a verdict already handed to the database is waiting for its write answer.
   p.handed.len > 0
 
-func waitsOn*(p: PickState; trace: int): bool =
-  ## Whether a verdict on survey-wide `trace` still waits for content or a write answer, so
-  ## the marks last read may not hold it yet.
+func waitsOn*(p: PickState; content: ContentId; fileTrace: int): bool =
+  ## Whether a verdict on `fileTrace` of `content` still waits for a write answer.
   for h in p.handed:
-    if h.trace == trace: return true
-  for file in p.pending.values:
-    for m in file.marks:
-      if m.trace == trace: return true
+    if h.content == content and h.fileTrace == fileTrace: return true
 
 func writesOut*(p: PickState): seq[string] =
   ## What `wait` names of the verdicts waiting for content or a write answer.

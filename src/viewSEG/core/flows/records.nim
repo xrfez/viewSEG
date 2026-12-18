@@ -1031,12 +1031,18 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from
-  ## the marks as last read; not `known` when they were not read, also while an earlier
-  ## verdict on that trace has not been written.
+  ## the marks as last read. It is unknown while an earlier write for the same content and
+  ## file trace is outstanding, or when the marks are being read or are unavailable.
   let k = state.findPanel(panel)
   let i = if k < 0: -1 else: state.shownFile(k)
-  if i < 0 or state.verdicts.waitsOn(trace): result = Replaced()
-  else: result = state.shownPickMarks(k).agentMarkAt(trace - state.sessions[i].base)
+  if i < 0: return Replaced()
+  let base = state.sessions[i].base
+  if trace < base: return Replaced()
+  let fileTrace = trace - base
+  let store = state.pickMarksStore()
+  let target = state.pickReadTarget(k, store)
+  if state.verdicts.waitsOn(target.content, fileTrace): return Replaced()
+  result = state.verdicts.marksFor(store, target.content).agentMarkAt(fileTrace)
 
 proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.

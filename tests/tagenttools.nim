@@ -209,6 +209,7 @@
 ##
 ## QC limits, seen to fail: with the sentence in every `qc limits` reply, "a rejected
 ## value"; without it, "a set said nothing".
+## Removing the lower-bound check before looking up the previous pick verdict overflowed.
 
 import std/[assertions, base64, importutils, json, math, monotimes, options, os, sequtils, sets,
   strutils, tables, times]
@@ -580,6 +581,33 @@ proc alreadyOpenDoesNotRestart() =
 
 proc main*() =
   alreadyOpenDoesNotRestart()
+
+  block pickVerdictBelowFileBase:
+    withFixtures fx:
+      privateAccess(AppState)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.nextBase = 1000
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and
+        st.recordsStatus.state == ssReady)
+      let path = fx.customShot("shot.sgy", 12, proc (i: int; k: var TraceKeys): float64 =
+        arrivalMs(k.offset))
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      var display = st.panel(MainPanel).layers[0].display
+      display.firstBreaks = true
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+      let fe = Frontend()
+      doAssert st.settle(busy(st, fe).len == 0)
+      st.useLiveAgentLevel(alKeep)
+      var applied = false
+      let request = %*{"kind": "pick verdict", "trace": low(int),
+        "verdict": "cannot judge", "reason": "noise"}
+      let reply = st.runCommand(fe, $request, applied)
+      doAssert reply.isError and "is not in the record" in reply, reply
+      doAssert st.pickWritesOut.len == 0, "a verdict outside the record was handed"
 
   block lines:
     var b = initLineBuffer(10)

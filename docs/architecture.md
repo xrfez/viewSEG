@@ -1921,6 +1921,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   to the made content. A failed make, a change of content, Forget or a project switch
   drops the waiting verdict and says why in Messages. Rechecking a file on reopen
   suspends new verdicts even when the size and modification time still match.
+  Outstanding writes are matched to the previous mark by content and file trace
+  across panels.
   An override must lie within that trace's sample
   times, read from the in-memory index built when the file opened.
   `state` supplies the project's own store id only when that database is active.

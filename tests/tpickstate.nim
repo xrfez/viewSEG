@@ -51,6 +51,9 @@
 ## hover offered fields it refuses; with the standing in the revision a read in progress
 ## changed it; without the source check a user's mark was named as replaced.
 
+## Matching only survey-wide trace IDs missed an outstanding verdict in another panel.
+## Ignoring content or file trace matched an unrelated write.
+
 import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
 import parseSEG
@@ -217,6 +220,9 @@ proc kept(dir: string; shot: Session) =
   block keptAndReadBack:
     doAssert p.verdict(th, ask(), aim(store = store, content = content), 77) == ""
     doAssert p.writesOut.len == 1 and "trace 1000 of shot.sgy" in p.writesOut[0], $p.writesOut
+    doAssert not p.waitsOn(ContentId(int64(content) + 1), 0),
+      "an outstanding verdict matched another content"
+    doAssert not p.waitsOn(content, 1), "an outstanding verdict matched another file trace"
     doAssert p.take(th.doneAnswers(box, store), log) == 1, "the write's answer was not taken"
     doAssert p.writesOut.len == 0 and log.len == 0
     let marks = th.ask(picksReadRequest(store, content), WaitMs).picks
@@ -614,6 +620,38 @@ proc throughTheTool(malformed = false) =
       doAssert other["replaced"].kind == JNull, "another trace's mark was named: " & $other
       doAssert st.settle(st.pickWritesOut.len == 0 and
         st.picks(){"marks", "state"}.getStr == "ready")
+
+    block verdictAcrossPanels:
+      let copy = fx.dir / "copy.sgy"
+      copyFile(path, copy)
+      setLastModificationTime(copy, getLastModificationTime(path))
+      let panel = st.addPanel()
+      let k = st.findPanel(panel)
+      st.apply Command(kind: ckShowFile, panel: panel, path: copy)
+      doAssert st.settle(st.shownFile(k) >= 0 and st.panel(panel).laidOut and st.decided(copy))
+      let file = st.sessions[st.shownFile(k)]
+      st.apply Command(kind: ckDisplay, panel: panel, display: display)
+      st.apply Command(kind: ckEdit, panel: panel, edit: teKilled, edited: @[file.base + 3],
+        on: true)
+      doAssert st.settle(st.allWritten and st.recordState(copy) == rsConfirmed and
+        busy(st, fe).len == 0 and st.replacedPick(MainPanel, base + 7).known),
+        "the second copy was not ready"
+      doAssert file.base != base and
+        st.remembering(copy).content == st.remembering(path).content
+      let first = command($(%*{"kind": "pick verdict", "trace": base + 7,
+        "verdict": "cannot judge", "reason": "noise"}))
+      doAssert not first["isError"].getBool and st.pickWritesOut.len == 1, $first
+      doAssert parseJson(first["content"][0]["text"].getStr)["replaced"].kind == JNull,
+        "the first verdict did not have a current read"
+      let second = command($(%*{"kind": "pick verdict", "panel": int(panel),
+        "trace": file.base + 7, "verdict": "cannot judge", "reason": "second look"}))
+      doAssert not second["isError"].getBool, $second
+      let replaced = parseJson(second["content"][0]["text"].getStr)["replaced"]
+      doAssert replaced == %"unknown", "an outstanding verdict in the other panel was missed"
+      doAssert st.settle(st.pickWritesOut.len == 0 and st.picks("marked")["rows"].elems.anyIt(
+        it[0] == %(base + 7) and it[^1][0]["reason"] == %"second look")),
+        "the second panel's verdict did not replace the first"
+      st.apply Command(kind: ckClose, file: file.id)
 
     block changingGuide:
       display.breakModel = BreakModel(source: bmGiven, v1: 2000, interceptMs: 20)
