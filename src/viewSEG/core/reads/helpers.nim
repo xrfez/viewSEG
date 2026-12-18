@@ -1,9 +1,9 @@
-## How many of a word, whether a number is finite and above zero, and what of
-## the survey files named to a join is on the map. Writers stay in `core/state`.
+## How many of a word, whether a number is finite and above zero, a time in words, and what
+## of the survey files named to a join is on the map. Writers stay in `core/state`.
 
 import std/importutils
-import std/[math, os, strutils]
-import ../[appstate, join, survey]
+import std/[math, os, strutils, times]
+import ../[appstate, join, stationindex, survey]
 
 privateAccess(AppState)
 func plural*(n: int; word: string): string =
@@ -14,6 +14,14 @@ func usable*(x: float64): bool {.inline.} =
   ## Whether `x` is finite and above zero.
   x > 0 and x < Inf
 
+const FirstCalendarSecond = -62_135_596_800.0 ## 0001-01-01 00:00:00 UTC
+
+proc utcWords*(t: float64): string {.raises: [].} =
+  ## A POSIX time as "2026-03-01 12:00:00 UTC". A time before the year 1, beyond
+  ## `MaxKeptTime` or not a number is said in seconds ("1e+300 s, not a calendar time").
+  if t >= FirstCalendarSecond and t <= MaxKeptTime:
+    fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+  else: $t & " s, not a calendar time"
 
 proc onTheMap*(state: AppState; files: openArray[JoinFile]): string =
   ## What of the survey files `files` is on the map now, in a sentence.

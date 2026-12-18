@@ -125,7 +125,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       shotfollowtarget, shotlayout, shotlog, shotsort,
   shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
-  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveyjobs,
+  spectrumreader, spread, stationmoves, stationzoom, survey, surveyjobs,
       threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
@@ -161,7 +161,8 @@ import reads/settings as readSettings
 import reads/files as readFiles
 import reads/panels as readPanels
 import reads/survey as readSurvey
-from reads/helpers import onTheMap, plural, usable
+from reads/helpers import onTheMap, plural, usable, utcWords
+export utcWords
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
   checkingWords, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
   gatherEditsWait, nextRefView, openTells, pendingShotEdit, recordsWanted, seismicAt,
@@ -1727,15 +1728,6 @@ proc listingWait*(state: AppState; now = fs.now()): Waiting =
   if look >= StallAfter:
     result = Waiting(kind: wkWatching, path: title, silent: look, job: NoJob)
 
-
-const FirstCalendarSecond = -62_135_596_800.0 ## 0001-01-01 00:00:00 UTC
-
-proc utcWords*(t: float64): string {.raises: [].} =
-  ## A POSIX time as "2026-03-01 12:00:00 UTC". A time before the year 1, beyond
-  ## `MaxKeptTime` or not a number is said in seconds ("1e+300 s, not a calendar time").
-  if t >= FirstCalendarSecond and t <= MaxKeptTime:
-    fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
-  else: $t & " s, not a calendar time"
 
 func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
@@ -6084,8 +6076,6 @@ proc keysHeld*(state: AppState; trace: int): tuple[keys: Option[TraceKeys]; busy
   result.keys = state.keysInMemory(trace)
   discard state.jobs.release(path)
 
-const MaxMovePosition = 1e9 ## the largest x, y or elevation of a move, in the survey's units
-
 proc setSensors*(state: var AppState; table: SensorTable; origin = coWindow) =
   ## Replaces the sensors in effect. A window writes the document. An agent below
   ## keep holds the table for this run only. Reads no file.
@@ -6210,100 +6200,11 @@ proc redoTraceRules*(state: var AppState): bool {.inline.} =
   ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
   state.walkKeptHistory(false, true, listsEditProblem, restoreKept)
 
-proc stationMove(state: var AppState; cmd: Command) =
-  ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
-  ## move is taken away. Kept in the project, or for this run when none is open, and said
-  ## so; the open files take it at once (`setStationMoves`).
-  func finite(x: float64): bool = x == x and abs(x) < Inf
-  if not (finite(cmd.moveLine) and finite(cmd.movePoint)) or cmd.moveIndex notin 0 .. 32767:
-    state.ignore(cmd, "a receiver station is a line, a point and an index from 0")
-    return
-  if abs(cmd.moveLine) >= MaxStationNumber or abs(cmd.movePoint) >= MaxStationNumber:
-    state.ignore(cmd, "a line or point is below " & $int64(MaxStationNumber) &
-      " (a survey file's number has eight digits and two decimals)")
-    return
-  if cmd.moveHasFrom and not finite(cmd.moveFrom):
-    state.ignore(cmd, "the time a move holds from is not a number")
-    return
-  if cmd.moveHasFrom and not keptTime(cmd.moveFrom):
-    state.ignore(cmd, KeptTimeWords)
-    return
-  if not cmd.moveForget:
-    if not (finite(cmd.moveX) and finite(cmd.moveY) and
-        (not cmd.moveHasElev or finite(cmd.moveElev))):
-      state.ignore(cmd, "the position of a station is a number for x and y, and for the " &
-        "elevation when given")
-      return
-    if abs(cmd.moveX) > MaxMovePosition or abs(cmd.moveY) > MaxMovePosition or
-        (cmd.moveHasElev and abs(cmd.moveElev) > MaxMovePosition):
-      state.ignore(cmd, "a position is within " & $int64(MaxMovePosition) & " units of the origin")
-      return
-  let key = stationKey(cmd.moveLine, cmd.movePoint, int16(cmd.moveIndex))
-  let whenFrom = if cmd.moveHasFrom: some(cmd.moveFrom) else: none(float64)
-  func holds(moves: StationMoves): bool =
-    for m in moves:
-      if m.station == key and m.fromTime == whenFrom: return true
-  let present = holds(state.stationMoves)
-  let station = "receiver " & stationWords(key)
-  let fromWords = if cmd.moveHasFrom: " from " & utcWords(cmd.moveFrom) & " on" else: ""
-  let forgetting = cmd.moveForget
-  if forgetting and not present:
-    state.ignore(cmd, "no move of " & station & fromWords & " is kept")
-    return
-  if not forgetting and not state.stationMoves.fits(key, whenFrom):
-    state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
-    return
-  let move = StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
-    elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
-    note: cleanNote(cmd.moveNote))
-  if not forgetting and not present and stores(cmd.origin, knKeep, state.agentLevel):
-    if not state.project.doc.stationMoves.fits(key, whenFrom):
-      state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
-      return
-  let dated = not forgetting and not cmd.moveHasFrom and
-    state.stationMoves.anyIt(it.station == key and it.fromTime.isSome)
-  let outcome = state.applyMoveEdit(cmd.origin, proc(value: var StationMoves): KeptFit =
-    if forgetting or present:
-      if not holds(value): return kfAbsent
-      if forgetting: discard value.remove(key, whenFrom)
-      else: value.add move
-      return kfApplied
-    value.add move
-    kfApplied)
-  let keptIn = state.keptWhere(cmd.origin, outcome)
-  if cmd.moveForget:
-    state.log.add(sevInfo, "project", "The move of " & station & fromWords & " is removed " &
-      keptIn & ": its position comes from the survey or the headers again.")
-  else:
-    let target = "(" & formatFloat(cmd.moveX, ffDecimal, 2) & ", " &
-      formatFloat(cmd.moveY, ffDecimal, 2) & ")"
-    let how =
-      if cmd.moveHasWas:
-        let d = hypot(cmd.moveX - cmd.moveWasX, cmd.moveY - cmd.moveWasY)
-        " is moved " & state.moveDistanceWords(d) & ": (" &
-          formatFloat(cmd.moveWasX, ffDecimal, 2) & ", " &
-          formatFloat(cmd.moveWasY, ffDecimal, 2) & ") → " & target
-      else: " is moved to " & target
-    state.log.add(sevInfo, "project", station.capitalizeAscii & how & fromWords & ", " &
-      keptIn & "." & (if dated: " A move of this station from a time on is kept: the traces " &
-      "from that time on keep its position." else: ""))
-
-proc traceRuleCommand(state: var AppState; cmd: Command) =
-  var edit = editTraceRule(state.ruleOverlay.value, state.project.doc.traceRules,
-    state.ruleOverlay.on, cmd, stores(cmd.origin, knKeep, state.agentLevel), utcWords, stationWords)
-  var step = edit.takeStep()
-  if edit.problem.len > 0:
-    state.ignore(cmd, edit.problem)
-  elif step.isSome:
-    let keptIn = state.keptWhere(cmd.origin, EditKept(agentEntry: step.get.agentEntry))
-    state.log.add(sevInfo, "project", edit.words & ", " & keptIn & ".")
-    state.rememberRuleEdit(move step.get, cmd.origin)
-
 proc keptListCommand(state: var AppState; cmd: Command) =
   let why = state.listsEditProblem()
   if why.len > 0: state.ignore(cmd, why)
-  elif cmd.kind == ckStationMove: state.stationMove(cmd)
-  else: state.traceRuleCommand(cmd)
+  elif cmd.kind == ckStationMove: flowRecords.stationMove(state, cmd)
+  else: flowRecords.traceRuleCommand(state, cmd)
 
 proc traceRulesAction(state: var AppState; cmd: Command) =
   let why = state.listsEditProblem()
