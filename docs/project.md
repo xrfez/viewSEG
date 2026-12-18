@@ -28,10 +28,10 @@ A file with only first-break judgements or overrides shows its pick count. Forge
 the file removes those marks. A mark counts as a sighting at the time it was made.
 An agent's verdict on a first-break pick, or its own pick, is kept here with its reason
 and the program's own numbers at the time (the pick it judged, the model's time, the
-residual and what the picks were made with), on a file whose content the database
-already holds. If the project's id cannot be read, the user's database is active and
-cannot keep these marks. A second verdict on the trace replaces the first
-([agent-control](agent-control.md), `pick verdict`).
+residual and what the picks were made with). A first verdict makes the file's content
+if the project database has none for it yet. If the project's id cannot be read, the
+user's database is active and cannot keep these marks. A second verdict on the trace
+replaces the first ([agent-control](agent-control.md), `pick verdict`).
 When you confirm Remove old records, viewSEG checks the plan again and spares a file
 marked since the preview. The database keeps its size and reuses the space. It stays off while a file open now is still being identified
 (docs/plot-window.md). A project's records start empty. Records made with the project open in an earlier version are in the

@@ -1916,9 +1916,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   left out of a read and logged, including a source or verdict with a noncanonical
   spelling. The content's other marks are still read.
   An agent keeps a mark with the `pick verdict` command (`core/app/pickstate`, at keep):
-  one trace of the record a panel shows, of a file whose content the project's records
-  database holds. Rechecking a file on reopen suspends verdicts even when the size
-  and modification time still match. An override must lie within that trace's sample
+  one trace of the record a panel shows. If the file has no content yet, the verdict waits
+  by path for `makeContent` and is handed on only when that request can bind the file
+  to the made content. A failed make, a change of content, Forget or a project switch
+  drops the waiting verdict and says why in Messages. Rechecking a file on reopen
+  suspends new verdicts even when the size and modification time still match.
+  An override must lie within that trace's sample
   times, read from the in-memory index built when the file opened.
   `state` supplies the project's own store id only when that database is active.
   Picks left visible while a new guide runs or after it fails cannot be judged.
@@ -1929,7 +1932,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   component switches and fitted component, the killed traces and the picker's
   constants) and sends one `rqPicksWrite`. The answer is taken in
   `core/flows/records` by its request id; a failed write is said in Messages, `wait`
-  names a write still out, and a switch of the database drops the writes still out.
+  names a verdict waiting for content or a write answer. A switch of the database
+  stops tracking writes already handed to it.
   A step-5 database made before `pick_mark` gains the table on its first writable
   open, in place (no version change, nothing set aside); a read-only open or a
   folder copy's check uses it without the table. Its pick reads find no marks and
@@ -2703,8 +2707,8 @@ type
     records: StoreThread     # the records database of now: a writable project's own, or the user's
     lists: ListSync          # core/app/listsync: the project's station moves and trace rules
                              # with that database: read yet (edits wait), a write owed
-    verdicts: PickState      # core/app/pickstate: an agent's pick verdicts handed to that
-                             # database and not answered
+    verdicts: PickState      # core/app/pickstate: verdicts waiting for a file's content
+                             # or for a confirmation from the database
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field

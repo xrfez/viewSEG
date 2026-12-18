@@ -285,8 +285,8 @@ proc loadTreat*(state: var AppState; path: string; t: TreatAs; pending = false) 
 
 proc makeContent*(state: var AppState; i: int) =
   ## Queues the creation of a new content for the file at `remembered[i]` on its first
-  ## kept edit or choice. The same transaction writes any kept edits, so a content is never
-  ## left made without them; the files that share its edits are bound to it once it is made
+  ## kept edit, choice or pick verdict. The transaction includes any kept edits. The files
+  ## that share its edits are bound to it once it is made
   ## (`takeMade`). A file of unknown full hash is created without using its size and quick
   ## hash to match another content.
   template r: untyped = state.remembered[i]
@@ -496,9 +496,10 @@ proc confirm(state: var AppState; i: int; row: ContentRow) =
 
 proc becomeNew(state: var AppState; i: int) =
   # No content remembered is `remembered[i]`'s file's: it may be edited, nothing it is
-  # treated as comes from what is remembered, and its content is made at its first kept edit
-  # or choice (`makeContent`).
+  # treated as comes from what is remembered, and its content is made at its first kept edit,
+  # choice or pick verdict (`makeContent`).
   template r: untyped = state.remembered[i]
+  state.verdicts.dropPending(r.path, "the file was identified again", state.log)
   (r.state, r.content, r.hashWhy) = (rsNew, NoContent, "")
   r.candidates.setLen 0
   state.loadTreat(r.path, TreatAs())
@@ -621,7 +622,7 @@ proc forgetFiles*(state: var AppState; cmd: Command) =
   ## database along with any pick marks. The log names each entry and its kept marks.
   ## Forgetting an open file clears its trace edits and
   ## history while its active treat-as choice stays. Its content is made again at its next
-  ## kept edit.
+  ## kept edit or pick verdict.
   if not keeps(cmd.origin):
     state.ignore(cmd, "what is remembered about files is the user's: an agent cannot remove it")
     return
@@ -651,6 +652,7 @@ proc forgetFiles*(state: var AppState; cmd: Command) =
         for i in 0 ..< state.remembered.len:
           template r: untyped = state.remembered[i]
           if r.content == c:
+            state.verdicts.dropPending(r.path, "the file was forgotten", state.log)
             (r.content, r.state) = (NoContent, rsNew)
             if state.keyOf(r.path) in state.edits:
               state.edits[state.keyOf(r.path)].forget()
@@ -760,12 +762,31 @@ proc takeEditsWritten(state: var AppState; w: RecWrite; ans: Answer; failed: str
         state.recRequests[uint64(id)] = RecWrite(kind: rwRemake, content: w.content,
           path: r.path, sent: e.kept, sentRev: e.keptRevision)
 
-proc takeMade(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
+func awaitsContent(r: Remembered): bool {.inline.} =
+  r.state == rsNew and r.content == NoContent
+
+proc finishPickMake(state: var AppState; ans: Answer; failed, key: string): bool =
+  # Use the same binding rule as takeMade, including the make request for this path.
+  result = failed.len > 0 or ans.results.len == 0
+  for path in state.verdicts.makingPaths(ans.request, key):
+    let i = state.rememberedAt(path)
+    if result:
+      let why = if failed.len > 0: failed else: "no answer"
+      state.verdicts.dropPending(path, "the file's content could not be made (" & why & ")",
+        state.log)
+    elif state.remembered[i].making != ans.request or
+        not state.remembered[i].awaitsContent:
+      state.verdicts.dropPending(path, "the file changed before its verdict could be written",
+        state.log)
+    else:
+      state.verdicts.made(path, state.records, ans.store, ans.results[0].id, state.log)
+
+proc takeMade(state: var AppState; w: RecWrite; ans: Answer; failed: string; key = "") =
   ## A content made for a file with its first edits (`makeContent`), or made again after
   ## another program removed it: the files waiting for it are bound to it, its hash of every
   ## byte given or taken, the choice of what it is treated as handed over; a content that had
   ## edits already (another program's) is merged as a conflict is.
-  if failed.len > 0 or ans.results.len == 0:
+  if state.finishPickMake(ans, failed, key):
     for i in 0 ..< state.remembered.len:
       if state.remembered[i].making == ans.request:
         state.remembered[i].making = NoRequest
@@ -789,7 +810,7 @@ proc takeMade(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
       template r: untyped = state.remembered[i]
       if r.making == ans.request:
         r.making = NoRequest
-        if r.state == rsNew and r.content == NoContent:
+        if r.awaitsContent:
           (r.state, r.content) = (rsConfirmed, id)
           made.add i
     if made.len == 0: return
@@ -906,15 +927,20 @@ proc takeGatherWritten(state: var AppState; ans: Answer) =
       state.remembered[i].making = if state.keyOf(state.remembered[i].path) == e.key and
         state.remembered[i].making in [ans.request, NoRequest]: ans.request else: NoRequest
     if e.opened and failed == NotWhole:
+      discard state.finishPickMake(one, failed, e.key)
       for x in state.remembered.mitems:
         if x.making == ans.request: x.making = NoRequest
       if int64(e.content) in state.bound: state.bound[int64(e.content)].writing = NoRequest
     elif e.opened and e.make:
       state.takeMade(RecWrite(kind: rwMake, path: e.path, sent: e.sent, sentRev: e.sentRev), one,
-        failed)
+        failed, e.key)
     elif e.opened: state.takeEditsWritten(RecWrite(kind: rwEdits, content: e.content,
       path: e.path), one, failed)
     state.editsChanged(e.path)
+  # Paths can leave their file group while the batch is in flight.
+  for path in state.verdicts.makingPaths(ans.request, ""):
+    state.verdicts.dropPending(path, "the file changed before its verdict could be written",
+      state.log)
 
 proc takeWriteAnswer(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
   # Dispatches a matched store answer using the saved request kind. Updates bindings and
@@ -974,12 +1000,14 @@ const HandOverWait* = initDuration(seconds = 2)
   ## The longest wait to hand over pending edits when the project or records database changes.
 
 proc handOverRecords*(state: var AppState; wait: Duration;
-    dropOldJoins: DropOldJoins): seq[string] =
+    dropOldJoins: DropOldJoins; projectChanging = false): seq[string] =
   ## Queue pending edits and return the file names whose writes remain unconfirmed.
   ## With no active store, return immediately with no names. On quit or a project switch,
   ## all retries share one deadline (`HandOverWait` for a project switch). Process store
   ## replies as usual, including merges and retries. Keep other mail in `heldMail` for
   ## the next `drainInbox`. Poll the inbox on the UI thread, sleeping 1 ms when empty.
+  ## When the project changes, report verdicts still waiting for a file's content.
+  if projectChanging: state.verdicts.dropPending("the project changed", state.log)
   if not state.recordsOn: return
   let deadline = getMonoTime() + wait
   var got: seq[Msg] = @[]
@@ -1003,7 +1031,7 @@ proc handOverRecords*(state: var AppState; wait: Duration;
 proc forgetFileMemory*(state: var AppState; dropOldJoins: DropOldJoins) =
   ## Hand pending edits to the store, waiting at most `HandOverWait`, report unconfirmed writes,
   ## then clear local edits and bindings so the next project looks up its files afresh.
-  state.sayUnwritten(state.handOverRecords(HandOverWait, dropOldJoins),
+  state.sayUnwritten(state.handOverRecords(HandOverWait, dropOldJoins, projectChanging = true),
     "before the project changed", stderrToo = false)
   state.edits.clear()
   state.editKey.clear()
@@ -1042,14 +1070,14 @@ proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = fals
     (state.recordsStore, state.recordsState, state.recordsWhy, state.recordsSaid) =
       (NoStore, ssClosed, "", false)
     state.lists.restart(NoStore, false)
-    state.verdicts.restart()
+    state.verdicts.restart(state.log)
     return
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(path, kind, stamp = if kind == skUser:
     OpenStamp() else: OpenStamp(folder: state.project.dir, name: state.project.doc.name,
     at: nsOf(getTime())))
   state.lists.restart(state.recordsStore, kind == skProject)
-  state.verdicts.restart()
+  state.verdicts.restart(state.log)
   if state.recordsStore == NoStore:
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
   if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()

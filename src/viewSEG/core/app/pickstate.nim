@@ -6,14 +6,13 @@
 ##   pick judged (`algorithmMs`), the model's time (`modelMs`), the residual of the override
 ##   (when one is given, else of the pick judged) against the model, the basis (`basisOf`)
 ##   and the time of the mark. A refused verdict sends nothing; its reason is returned.
-## - The write goes to the records database open now and the command returns at once: the
-##   write is handed until its answer comes (`written`), and `wait` names each one still out
-##   (`writesOut`). A failed write is said once in Messages. A second verdict on a trace
-##   replaces the first.
-## - At a switch of the records database (`restart`) the writes still out are forgotten:
-##   their answers are dropped.
+## - A verdict is handed to the open records database, or held by path until the file's
+##   first content is made. `wait` names each pending verdict (`writesOut`). A second
+##   verdict on a trace replaces the first.
+## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
+##   A database switch stops tracking writes already handed to the database.
 
-import std/[math, options, os, strutils]
+import std/[math, options, os, strutils, tables]
 from parseSEG import index
 from ../stationmoves import cleanNote
 import ../[breakmodel, command, firstbreaks, log, panels, session]
@@ -23,7 +22,7 @@ type
   FileStanding* = enum
     ## How far the file a panel shows is known in the records database.
     fsConfirmed   ## its content is a remembered one: a verdict can be kept on it
-    fsNew         ## no remembered content is its own
+    fsNew         ## the verdict waits while the file's content is made
     fsIdentifying ## it is being read, looked up or checked
     fsSession     ## nothing is remembered in this run
 
@@ -49,8 +48,17 @@ type
     trace: int   ## the survey-wide trace id the verdict named
     file: string ## the file's name
 
-  PickState* = object
-    ## The verdict writes still out.
+  PendingMark = object
+    trace: int ## the survey-wide trace id
+    mark: PickMark
+
+  PendingFile = object
+    request: RequestId ## the make that must bind the file before any mark is written
+    key: string        ## the file group in a make shared by several groups
+    marks: seq[PendingMark]
+
+  PickState* = object       ## Verdicts waiting for a file's content or for a write answer.
+    pending: OrderedTable[string, PendingFile]
     handed: seq[HandedMark] ## oldest first
 
 const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
@@ -112,14 +120,11 @@ func storeWords(t: MarkTarget): string =
 func standingWords(t: MarkTarget): string =
   let which = "the file " & $t.panel & " shows"
   case t.standing
-  of fsConfirmed: ""
+  of fsConfirmed, fsNew: ""
   of fsIdentifying:
     which & " is still being identified in the records database: call wait and send it again"
   of fsSession:
     "nothing about " & which & " is remembered in this run, so a verdict cannot be kept"
-  of fsNew:
-    which & " has no content in the project's records database (one is made at its first " &
-      "kept edit), so a verdict cannot be kept"
 
 func breaksWords(t: MarkTarget): string =
   if not t.overlay:
@@ -196,25 +201,79 @@ func markOf(t: MarkTarget; cmd: Command; trace: int; madeAt: int64): PickMark =
     reason: cmd.reason, residualMs: known(judged - model), algorithmMs: known(pick),
     modelMs: known(model), basis: basisOf(t.breaks), madeAt: madeAt)
 
-proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
-    madeAt: int64): string =
-  ## Hands `cmd`'s verdict (`ckPickVerdict`) on its trace of the record `t` is about to the
-  ## records database, made at `madeAt` (Unix nanoseconds). "" when it was handed; otherwise
-  ## why it is refused, and nothing is sent. An override must fall between the first
-  ## and last samples of that trace in file time. The picks must belong to the guide
-  ## shown and the database to the open project. The reason must still contain
-  ## text after cleaning and truncation to the stored length.
-  result = t.refusal(cmd)
-  if result.len > 0: return
-  let trace = cmd.trace - t.file.base
-  let id = th.send(picksWriteRequest(t.store, t.content, @[t.markOf(cmd, trace, madeAt)]))
+proc hand(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
+    name: string; mark: sink PendingMark): string =
+  let id = th.send(picksWriteRequest(store, content, @[mark.mark]))
   if id == NoRequest:
     return "the records database's thread has stopped"
-  p.handed.add HandedMark(id: id, trace: cmd.trace, file: t.file.path.extractFilename)
+  p.handed.add HandedMark(id: id, trace: mark.trace, file: name)
+  result = ""
 
-proc restart*(p: var PickState) =
-  ## The records database open has changed: the writes still out are forgotten, and their
-  ## answers dropped.
+proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
+    madeAt: int64): string =
+  ## Takes a verdict with the program's evidence at `madeAt` (Unix nanoseconds). Returns
+  ## "" after handing the write over or queuing it for the file's first content. Otherwise
+  ## returns the refusal and sends nothing. An override must be within the trace's samples
+  ## in file time. The picks must belong to the current guide and the database to the
+  ## open project. The reason must contain text after cleaning and truncation.
+  result = t.refusal(cmd)
+  if result.len > 0: return
+  let mark = PendingMark(trace: cmd.trace,
+    mark: t.markOf(cmd, cmd.trace - t.file.base, madeAt))
+  if t.standing == fsNew:
+    p.pending.mgetOrPut(t.file.path, PendingFile()).marks.add mark
+  else:
+    result = p.hand(th, t.store, t.content, t.file.path.extractFilename, mark)
+
+proc notKept(log: var MessageLog; trace: int; name, why: string) =
+  var reason = why
+  reason.removeSuffix('.')
+  log.add(sevWarning, "first breaks", "The pick verdict on trace " & $trace &
+    " of " & name & " was not kept: " & reason & ".")
+
+proc dropPending*(p: var PickState; path, why: string; log: var MessageLog) =
+  ## Stop waiting for content at `path` and say why each verdict was lost.
+  var file = PendingFile()
+  discard p.pending.pop(path, file)
+  let name = path.extractFilename
+  for m in file.marks: log.notKept(m.trace, name, why)
+
+proc dropPending*(p: var PickState; why: string; log: var MessageLog) =
+  ## Say why the verdicts waiting for content were lost and clear them.
+  for path, file in p.pending.pairs:
+    let name = path.extractFilename
+    for m in file.marks: log.notKept(m.trace, name, why)
+  p.pending.clear()
+
+proc awaitContent*(p: var PickState; path, key: string; request: RequestId;
+    log: var MessageLog) =
+  ## Associate the queued verdicts at `path` with their make, or report a make that could
+  ## not be queued. `key` identifies the file group when a request is shared.
+  ## Call after accepting a verdict that needs a content.
+  if request == NoRequest:
+    p.dropPending(path, "the records database's thread has stopped", log)
+  else:
+    (p.pending[path].request, p.pending[path].key) = (request, key)
+
+func makingPaths*(p: PickState; request: RequestId; key: string): seq[string] =
+  ## Paths waiting for this make, limited to one file group when `key` is given.
+  for path, file in p.pending.pairs:
+    if file.request == request and (key.len == 0 or file.key == key): result.add path
+
+proc made*(p: var PickState; path: string; th: StoreThread; store: StoreId;
+    content: ContentId; log: var MessageLog) =
+  ## Hand off the verdicts at `path` after their make binds that file to `content`.
+  var file = PendingFile()
+  discard p.pending.pop(path, file)
+  let name = path.extractFilename
+  for m in file.marks:
+    let why = p.hand(th, store, content, name, m)
+    if why.len > 0: log.notKept(m.trace, name, why)
+
+proc restart*(p: var PickState; log: var MessageLog) =
+  ## Drop pending verdicts when the open records database changes. Ignore any later
+  ## replies to writes already handed to the previous store.
+  p.dropPending("the records database changed", log)
   p.handed.setLen(0)
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
@@ -224,14 +283,16 @@ proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
   while i < p.handed.len and p.handed[i].id != ans.request: inc i
   if i == p.handed.len: return false
   if ans.kind != akOk:
-    var why = ans.why
-    why.removeSuffix('.')
-    log.add(sevWarning, "first breaks", "The pick verdict on trace " & $p.handed[i].trace &
-      " of " & p.handed[i].file & " was not kept: " & why & ".")
+    log.notKept(p.handed[i].trace, p.handed[i].file, ans.why)
   p.handed.delete(i)
   true
 
 func writesOut*(p: PickState): seq[string] =
-  ## What `wait` names of the writes still out: one line for each.
+  ## What `wait` names of the verdicts waiting for content or a write answer.
+  for path, file in p.pending.pairs:
+    let name = path.extractFilename
+    for m in file.marks:
+      result.add "trace " & $m.trace & " of " & name &
+        ": its pick verdict is waiting for the file's content"
   for h in p.handed:
     result.add "trace " & $h.trace & " of " & h.file & ": its pick verdict's write"

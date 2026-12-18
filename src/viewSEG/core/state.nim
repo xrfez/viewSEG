@@ -877,8 +877,8 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   state.saveProject(first = true, again = state.saves[sdProject].inFlight)
   # every edit handed to the store thread, and the answers of those in flight waited for (a
   # conflict merged): what is not confirmed written in `wait` is said, never written over
-  state.sayUnwritten(state.handOverRecords(wait, dropOldJoins), "before the quit",
-    stderrToo = true)
+  state.sayUnwritten(state.handOverRecords(wait, dropOldJoins, state.relaunchWanted),
+    "before the quit", stderrToo = true)
   for path in toSeq(state.treatJobs.keys): # a choice whose look-up had not ended
     let name = path.extractFilename
     state.log.add(sevWarning, name, "The choice for " & name & " is kept for this session " &
@@ -4685,9 +4685,13 @@ proc pickVerdict(state: var AppState; cmd: Command) =
     (if i < 0: FirstBreaks() else: state.shownBreaks(k)))
   let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
   if why.len > 0: state.ignore(cmd, why)
+  elif standing == fsNew:
+    state.makeContent(r)
+    state.verdicts.awaitContent(state.remembered[r].path, state.keyOf(state.remembered[r].path),
+      state.remembered[r].making, state.log)
 
 func pickWritesOut*(state: AppState): seq[string] {.inline.} =
-  ## The pick verdicts handed to the records database and not answered, one line each.
+  ## The verdicts waiting for a file's content or for a write answer, one line each.
   state.verdicts.writesOut
 
 proc keptListCommand(state: var AppState; cmd: Command) =

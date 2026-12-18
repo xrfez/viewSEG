@@ -21,15 +21,24 @@
 ## Checking the original reason accepted a blank stored note. Subtracting the file
 ## base first overflowed on the lowest id. Removing the stopped-thread check handed
 ## a write. Removing either database restart left a verdict in the wait list.
+## Before the content make was wired, the first verdict was refused and the make
+## failure, file change, new lookup, Forget and project close had no "was not kept" message.
+## Removing either gather cleanup left a verdict in wait without a warning. With the project departure check removed, a restart lost its warning.
+## Taking away the request or file-state check handed a verdict after the file changed.
 
-import std/[assertions, json, math, options, os, sequtils, strutils, times]
+import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
 from std/importutils import privateAccess
 import parseSEG
 from processSEG/synth import addNoise, addRicker
-import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project, projectnif]
+import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project,
+  projectnif]
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/[dbfind, pickstate]
+from viewSEG/core/app/gatheredits import WriteEntry, noteSent
+from viewSEG/core/appstate import RecWrite, Remembered, rwGather
+from viewSEG/core/pathlist import `[]`
+from viewSEG/core/reads/files import rememberedAt
 from viewSEG/core/flows/files import identify
 from viewSEG/core/flows/records import adoptRecords
 from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
@@ -93,7 +102,6 @@ proc refusals(th: StoreThread; shot: Session) =
     p.refused(th, aim(breaks = breaks), ask(), "could not be made: stopped")
   p.refused(th, aim(standing = fsIdentifying), ask(), "still being identified")
   p.refused(th, aim(standing = fsSession), ask(), "is remembered in this run")
-  p.refused(th, aim(standing = fsNew), ask(), "has no content in the project's records database")
   p.refused(th, aim(overlay = false), ask(), "the first-break overlay is off in panel 1")
   p.refused(th, aim(made = false), ask(), "are not being made")
   p.refused(th, aim(breaks = FirstBreaks(state: bkComputing)), ask(), "are being made")
@@ -212,12 +220,43 @@ proc kept(dir: string; shot: Session) =
   block oldStoreDropped:
     var q = PickState()
     doAssert q.verdict(th, ask(), aim(store = store, content = ContentId(998)), 81) == ""
-    q.restart()
+    q.restart(log)
     doAssert q.writesOut.len == 0, "a write of the database left is still named"
     let answers = th.doneAnswers(box, store)
     doAssert answers.len >= 1 and answers.anyIt(it.kind != akOk), "the failed write's answer"
     doAssert q.take(answers, log) == 0 and log.len == 1,
       "the failed answer of a database no longer open was said"
+
+proc pendingMakes() =
+  var p = PickState()
+  var log = initMessageLog()
+  let th = StoreThread()
+  let first = aim(standing = fsNew)
+  let otherPath = "/data/other.sgy"
+  let other = aim(standing = fsNew, file = Session(path: otherPath, base: Base))
+  let path = "/data/shot.sgy"
+  block stoppedMake:
+    doAssert p.verdict(th, ask(), first, 77) == ""
+    p.awaitContent(path, path, NoRequest, log)
+    doAssert p.writesOut.len == 0 and log.len == 1 and
+      "was not kept: the records database's thread has stopped" in log[0].text,
+      "a make that could not be sent was left waiting"
+
+  block makeInAnotherGroup:
+    let id = RequestId(1)
+    doAssert p.verdict(th, ask(), first, 78) == ""
+    p.awaitContent(path, path, id, log)
+    doAssert p.verdict(th, ask(), other, 79) == ""
+    p.awaitContent(otherPath, otherPath, id, log)
+    doAssert p.makingPaths(id, path) == @[path], "an answer named another file group's verdict"
+    doAssert p.makingPaths(id, "") == @[path, otherPath], "a plain make lost its paths"
+    doAssert p.makingPaths(RequestId(2), "").len == 0, "an old reply took a newer verdict"
+
+  block stoppedWriteAfterMake:
+    p.made(path, th, StoreId(1), ContentId(1), log)
+    doAssert p.writesOut.len == 1 and log.len == 2 and
+      "was not kept: the records database's thread has stopped" in log[1].text,
+      "the verdict could not be handed on but no failure was recorded"
 
 proc projectDb(config, job: string): string =
   ## The records database of the writable project in `job`.
@@ -277,9 +316,6 @@ proc throughTheTool(malformed = false) =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
       st.decided(path))
     let base = st.sessions[0].base
-    if not malformed:
-      answer = command(verdictJson(base + 5))
-      doAssert answer["isError"].getBool and "has no content" in $answer, $answer
     st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 3],
       on: true)
     doAssert st.settle(st.allWritten and st.recordState(path) == rsConfirmed),
@@ -372,9 +408,156 @@ proc throughTheTool(malformed = false) =
       doAssert st.recordsFile.len == 0
       doAssert st.pickWritesOut.len == 0, "waiting for a database left a verdict pending"
 
+type FirstVerdict = enum
+  fvKept, fvMakeFailed, fvChanged, fvBoundElsewhere, fvNewAgain, fvForgotten, fvProjectClosed,
+  fvProjectRestart, fvStoreReopened, fvGatherKept, fvGatherRefused, fvGatherChangedGroup
+
+proc firstVerdict(outcome: FirstVerdict) =
+  privateAccess(AppState)
+  privateAccess(Remembered)
+  privateAccess(RecWrite)
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let job = fx.dir / "project"
+    var st = initAppState()
+    var shut = false
+    defer:
+      if not shut: st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady)
+    let path = fx.unevenShot()
+    setLastModificationTime(path, initTime(getTime().toUnix - 3600, 0))
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+      st.recordState(path) == rsNew)
+    var display = st.panel(MainPanel).layers[0].display
+    display.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+    let fe = Frontend()
+    doAssert st.settle(busy(st, fe).len == 0)
+    let base = st.sessions[0].base
+    let pick = st.shownBreaks(st.findPanel(MainPanel)).pickOf(5)
+    doAssert not pick.isNaN
+    let dbPath = projectDb(config, job)
+    let r = st.rememberedAt(path)
+    let store = st.recordsStore
+    if outcome == fvMakeFailed:
+      # Close the worker's store in queue order, ahead of the make. The UI has
+      # not seen the close yet when it accepts the verdict.
+      doAssert st.records.closeStore(store) != NoRequest
+    if outcome in {fvGatherKept, fvGatherRefused, fvGatherChangedGroup}:
+      # Start the kind of batch a kept gather edit sends before issuing a verdict
+      # from the source file's panel. Do not drain the batch's reply yet.
+      let identity = st.remembered[r].identity
+      let modified = nsOf(st.remembered[r].modified)
+      var edits = EditLists()
+      edits.lists[teKilled] = @[3]
+      var ops = @[makeOp(identity.size, identity.quick, none(uint64), Traces,
+        modified, path, path.extractFilename, modified, edits)]
+      if outcome == fvGatherRefused:
+        ops.add editsOp(ContentId(9999), 1, edits, modified)
+      let id = st.records.send(writeRequest(store, ops, whole = true))
+      st.gatherEdits.noteSent(id, @[WriteEntry(path: path, key: path, opened: true,
+        make: true, sent: edits)])
+      st.recRequests[uint64(id)] = RecWrite(kind: rwGather)
+      st.remembered[r].making = id
+      if outcome == fvGatherChangedGroup:
+        st.editKey[path] = fx.dir / "new-group.sgy"
+    st.useLiveAgentLevel(alKeep)
+    proc submit(trace: int; verdict: string): JsonNode =
+      var applied = false
+      parseJson(st.runCommand(fe, $(%*{"kind": "pick verdict", "trace": base + trace,
+        "verdict": verdict, "reason": "a clear break"}), applied))
+    let answer = submit(5, "good")
+    if outcome in {fvKept, fvGatherKept}:
+      doAssert not answer["isError"].getBool, "first verdict was refused: " & $answer
+      let reply = parseJson(answer["content"][0]["text"].getStr)
+      doAssert reply["handed"].getBool and not reply["ignored"].getBool, $reply
+      doAssert busy(st, fe) == @["trace " & $(base + 5) &
+        " of shot.sgy: its pick verdict is waiting for the file's content"], $busy(st, fe)
+      doAssert not submit(6, "cannot judge")["isError"].getBool
+      doAssert not submit(5, "bad")["isError"].getBool
+      doAssert st.settle(st.recordState(path) == rsConfirmed and busy(st, fe).len == 0),
+        "the first verdict never reached the records database"
+      let id = ContentId(st.remembering(path).content)
+      let marks = st.records.ask(picksReadRequest(store, id), WaitMs).picks
+      doAssert marks.len == 2, $marks
+      doAssert marks[0].trace == 5 and marks[0].verdict == pvBad and
+        marks[0].algorithmMs == some(pick) and marks[0].reason == "a clear break", $marks
+      doAssert marks[1].trace == 6 and marks[1].verdict == pvCannotJudge, $marks
+      return
+    let why =
+      case outcome
+      of fvKept, fvGatherKept: ""
+      of fvGatherRefused:
+        doAssert st.settle(st.allWritten)
+        "the file's content could not be made"
+      of fvGatherChangedGroup:
+        doAssert st.settle(st.allWritten)
+        "the file changed"
+      of fvMakeFailed:
+        doAssert st.settle(st.recordsStatus.state == ssClosed and st.allWritten)
+        "the file's content could not be made"
+      of fvChanged:
+        # Reopening a file of a different size detaches it before the old make is taken.
+        let old = st.sessions[0]
+        let request = st.remembered[r].making
+        st.identify(Session(path: path, size: old.size + 1, modified: old.modified))
+        # The replacement may itself be new when the first make's answer arrives.
+        st.remembered[r].state = rsNew
+        st.takeRecords(Msg(kind: mkRecordsWritten, recAnswer: Answer(store: store,
+          request: request, kind: akOk, results: @[WriteResult(id: ContentId(1))])))
+        "the file changed"
+      of fvNewAgain:
+        # Deliver a fresh lookup before the queued make comes back.
+        let lookup = RequestId(high(uint64))
+        st.remembered[r].lookup = lookup
+        st.takeRecords(Msg(kind: mkRecordsLookedUp, recAnswer: Answer(
+          store: store, request: lookup, kind: akOk, lookups: @[Lookup()])))
+        "the file was identified again"
+      of fvBoundElsewhere, fvForgotten:
+        # The file can bind to an existing copy while its make is outstanding.
+        # Supply that binding without racing a hash job against the store reply.
+        let made = st.records.ask(writeRequest(store, @[contentOp(999, 7, some(1'u64),
+          0, 10, "copy.sgy", fx.dir / "copy.sgy", 10)]), WaitMs)
+        let id = made.results[0].id
+        (st.remembered[r].content, st.remembered[r].state) = (id, rsConfirmed)
+        if outcome == fvForgotten:
+          st.apply Command(kind: ckForgetFiles, forget: @[recordKey(id)])
+          "the file was forgotten"
+        else:
+          doAssert st.settle(st.allWritten)
+          "the file changed"
+      of fvProjectClosed:
+        st.apply Command(kind: ckCloseProject)
+        "the project changed"
+      of fvProjectRestart:
+        st.relaunchOnProjectChange(true)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.relaunchWanted, "the project close did not request a restart"
+        doAssert st.shutdown()
+        shut = true
+        "the project changed"
+      of fvStoreReopened:
+        st.adoptRecords(dropOldJoins, force = true)
+        "the records database changed"
+    var warnings: seq[string] = @[]
+    for entry in st.log:
+      if entry.severity == sevWarning and "pick verdict" in entry.text:
+        warnings.add entry.text
+    doAssert warnings.len == 1 and "was not kept" in warnings[0] and why in warnings[0],
+      $outcome & " expected one 'was not kept' message for " & why & ", got " & $warnings
+    doAssert st.pickWritesOut.len == 0, "wait still names the dropped verdict"
+    if not shut: doAssert st.settle(st.allWritten)
+    readDb(dbPath, proc (db: Database) =
+      doAssert not db.prepare("SELECT 1 FROM pick_mark").step(), "the dropped verdict was kept")
+
 proc main*() =
   ## Checks refusals, the basis and stored marks, then drives the command on a
   ## project record through the tool, including database changes and an unreadable id.
+  for outcome in FirstVerdict: firstVerdict(outcome)
+  pendingMakes()
   basis()
   withFixtures fx:
     let box = initInbox()
