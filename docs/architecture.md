@@ -156,7 +156,8 @@ and the join and survey import reports.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
 position, and whether the project can be written. It also reads shot-log SPS export
-status and results, and whether recording facts or vendor fields are being read.
+status and results, the slice by shot log's status (`cutRunning`, `cutOutcome`, `cutWritten`),
+and whether recording facts or vendor fields are being read.
 Plot and vibrator reads of a file's map are in `core/flows/plots.nim`, not in `core/reads/`:
 `core/reads/` and `core/flows/` are scanned as UI-thread code, and that scan forbids a map
 read but the ones it lists (`MapReadsOnUi` in `tests/tfilesystem.nim`). A `traceKeys` of one

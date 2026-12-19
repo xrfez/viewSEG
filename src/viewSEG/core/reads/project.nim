@@ -1,7 +1,8 @@
 ## What a project window reads of the open project and of how this run was
 ## started: the records page, relaunch, grid folders, output catalogs, own
 ## position, and whether the project can be written. Shot-log SPS export status
-## and status of the recording facts and vendor field reads are here too.
+## and the status of the slice by shot log (`cutRunning`, `cutOutcome`, `cutWritten`), the
+## recording facts and the vendor field reads are here too.
 
 import std/importutils
 import ../appstate
