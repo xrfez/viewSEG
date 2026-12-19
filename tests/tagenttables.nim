@@ -7,6 +7,9 @@
 ## failed. Omitting the revision's unknown ordinals hid a source becoming known with no
 ## marks. Without the name cap, the note named the sixth source instead of counting it.
 ##
+## Compare: without the named part, "the named Compare read was refused".
+## Removing either half of the named-only check exposes the rows in the wrong read.
+## Leaving every Compare row unavailable fails "Compare swap unavailable with no traces".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -1630,6 +1633,96 @@ proc main*() =
       doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
         "adds the template" notin full.row("save")["change"].getStr,
         "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
+
+  block compareOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let fe = Frontend()
+      proc send(args: JsonNode) =
+        var applied = false
+        let reply = st.runCommand(fe, $args, applied)
+        doAssert applied and not reply.isError, reply
+      proc readOptions(): JsonNode =
+        let reply = st.stateReport(fe, """{"parts":["compareOptions"]}""")
+        doAssert not reply.isError, "the named Compare read was refused"
+        result = reply.body["compareOptions"]
+      proc checkRows(slots: string) =
+        let part = readOptions()
+        let ids = ["swap", "clear.a", "clear.b", "clear.both", "difference", "shift.peak",
+          "shift.typed", "shift.ms", "match.rms", "flip", "from", "to", "whole", "phase",
+          "phase.unwrapped", "phase.magnitude", "phase.signed", "phase.delay.removed"]
+        doAssert part["options"].len == ids.len, "the Compare read dropped a row"
+        for i, id in ids:
+          let row = part["options"][i]
+          doAssert row["id"].getStr == "compare." & id, $row
+          doAssert row["available"].getBool and not row.hasKey("whyNot"),
+            "Compare " & id & " unavailable with " & slots
+          doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+          doAssert row.hasKey("change") and not row.hasKey("refused"), $row
+        let compare = st.stateReport(fe, """{"parts":["compare"]}""").body["compare"]
+        doAssert part["compareShow"] == compare["options"], "the display arguments differ"
+
+      checkRows("no traces")
+      doAssert not st.stateReport(fe, "{}").body.hasKey("compareOptions"),
+        "the overview includes Compare options"
+      doAssert not st.stateReport(fe, """{"parts":["compare"]}""").body.hasKey("compareOptions"),
+        "an unrelated read includes Compare options"
+      doAssert "compareOptions" in toolList(), "the Compare part is missing from the tool list"
+      st.agentLevel = alChange
+      let path = fx.spectrumSegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let trace = st.sessions[0].base
+      send(%*{"kind": "set compare", "compareSlot": "A", "compareTrace": trace})
+      doAssert st.settle(st.compareA.filled)
+      checkRows("A only")
+      send(%*{"kind": "swap compare"})
+      doAssert not st.compareA.filled and st.compareB.filled
+      checkRows("B only")
+      send(%*{"kind": "set compare", "compareSlot": "A", "compareTrace": trace + 1})
+      doAssert st.settle(st.compareA.filled)
+      checkRows("both traces")
+
+      var options = readOptions()["compareShow"]
+      options["difference"] = %true
+      options["shiftPeak"] = %true
+      options["shiftMs"] = %4.0
+      options["matchRms"] = %true
+      options["flip"] = %true
+      options["fromMs"] = %10.0
+      options["toMs"] = %100.0
+      options["phasePicture"] = %"Signed +-180"
+      send(%*{"kind": "compare display", "compareShow": options})
+      doAssert st.settle(st.jobs.active.len == 0)
+      let changed = readOptions()
+      doAssert changed["compareShow"] == options
+      let rows = changed["options"]
+      let values = [("difference", "on"), ("shift.peak", "on"), ("shift.typed", "on"),
+        ("shift.ms", "4.0"), ("match.rms", "on"), ("flip", "on"), ("from", "10.0"),
+        ("to", "100.0"), ("whole", "off"), ("phase", "Signed +-180"), ("phase.signed", "on")]
+      for (id, value) in values:
+        var found = false
+        for row in rows:
+          if row["id"].getStr == "compare." & id:
+            doAssert row["value"].getStr == value, $row
+            found = true
+        doAssert found, "missing Compare row " & id
+      options["fromMs"] = newJNull()
+      options["toMs"] = newJNull()
+      options["shiftMs"] = newJNull()
+      send(%*{"kind": "compare display", "compareShow": options})
+      doAssert readOptions()["compareShow"] == options
+
+      send(%*{"kind": "clear compare", "compareSlot": "A"})
+      doAssert not st.compareA.filled and st.compareB.filled
+      send(%*{"kind": "set compare", "compareSlot": "A", "compareTrace": trace})
+      doAssert st.settle(st.compareA.filled)
+      send(%*{"kind": "clear compare", "compareSlot": "B"})
+      doAssert st.compareA.filled and not st.compareB.filled
+      send(%*{"kind": "clear compare", "compareSlot": "both"})
+      doAssert not (st.compareA.filled or st.compareB.filled)
+      checkRows("cleared traces")
 
   block outputBinaryOptionsNamed:
     ## Seen to fail: removing the `row.whyNot = st.binaryWhy` line of `binaryDocs`

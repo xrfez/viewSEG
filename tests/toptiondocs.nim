@@ -70,8 +70,8 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[agentlevel, command, filesdocs, foldjobs, headersdocs, mapdocs, mapkinds,
-  optiondocs, outputdocs,
+import viewSEG/core/[agentlevel, command, comparedocs, filesdocs, foldjobs, headersdocs, mapdocs,
+  mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
   spectrumdocs, state,
@@ -168,6 +168,26 @@ proc main*() =
     for id in ["outputBinary.save", "outputBinary.save.new"]:
       doAssert "project.binaryHeaders.items" in rows.rowOf(id).change,
         id & " does not name the whole set's location"
+
+  block compareWindowOptions:
+    # Formatting unset times as numbers fails the checks for off and span defaults.
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.compareDocs
+    doAssert rows.len == ord(high(CompareOption)) + 1
+    for option in CompareOption:
+      let row = rows[ord(option)]
+      doAssert row.id == "compare." & $option, $row
+      doAssert row.label == option.compareLabel and row.explain == option.compareTip, $row
+      doAssert row.change.offeredKind and row.refused.len == 0, $row
+      if option >= cpoDifference:
+        doAssert "compareOptions.compareShow" in row.change, $row
+    doAssert rows.rowOf("compare.shift.ms").unit == "ms"
+    doAssert rows.rowOf("compare.shift.ms").value == "off", "the unset shift is not off"
+    doAssert rows.rowOf("compare.from").value == "start of span"
+    doAssert rows.rowOf("compare.to").value == "end of span"
+    doAssert rows.rowOf("compare.shift.typed").value == "off"
+    doAssert rows.rowOf("compare.whole").value == "on"
 
   block headersWindowOptions:
     var st = initAppState()

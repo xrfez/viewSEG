@@ -5,7 +5,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
-import ../../core/[explain, phasepicture, state]
+import ../../core/[comparedocs, explain, phasepicture, state]
 import ../../view/[compareview, curveplot, theme]
 import curveplot as curves, explainmenu, icons, marks, placement, style
 
@@ -64,82 +64,99 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
     igTextDisabled("%s", ("A, " & st.compareA.shiftWords).cstring)
   if st.compareB.shiftWords.len > 0:
     igTextDisabled("%s", ("B, " & st.compareB.shiftWords).cstring)
-  if igSmallButton("Swap"):
+  if igSmallButton(cpoSwap.compareLabel.cstring):
     result.add Command(kind: ckSwapCompare)
   marks.mark("compare.swap")
+  tip(cpoSwap.compareTip, marks)
   igSameLine(0, -1)
-  if igSmallButton("Clear A"):
+  if igSmallButton(cpoClearA.compareLabel.cstring):
     result.add Command(kind: ckClearCompare, compareSlot: cwA)
   marks.mark("compare.clearA")
+  tip(cpoClearA.compareTip, marks)
   igSameLine(0, -1)
-  if igSmallButton("Clear B"):
+  if igSmallButton(cpoClearB.compareLabel.cstring):
     result.add Command(kind: ckClearCompare, compareSlot: cwB)
   marks.mark("compare.clearB")
+  tip(cpoClearB.compareTip, marks)
   igSameLine(0, -1)
-  if igSmallButton("Clear both"):
+  if igSmallButton(cpoClearBoth.compareLabel.cstring):
     result.add Command(kind: ckClearCompare, compareSlot: cwBoth)
   marks.mark("compare.clear")
+  tip(cpoClearBoth.compareTip, marks)
   if pic.note.len > 0:
     igTextWrapped("%s", pic.note.cstring)
   var opt = st.compareOptions
   var changed = false
-  if igCheckbox("Difference (B − A)", addr opt.difference): changed = true
+  if igCheckbox(cpoDifference.compareLabel.cstring, addr opt.difference): changed = true
   marks.mark("compare.difference")
+  tip(cpoDifference.compareTip, marks)
   igSameLine(0, -1)
-  if igCheckbox("Shift B by the correlation peak", addr opt.shiftPeak): changed = true
+  if igCheckbox(cpoShiftPeak.compareLabel.cstring, addr opt.shiftPeak): changed = true
   marks.mark("compare.shiftPeak")
+  tip(cpoShiftPeak.compareTip, marks)
   if ui.synced != st.compareRevision:
     ui.fromMs = pic.usedFromMs
     ui.toMs = pic.usedToMs
     ui.shiftMs = shiftBoxMs(opt.shiftMs, pic.appliedShiftMs, st.compareB.dtMs)
     ui.typedShift = not opt.shiftMs.isNaN
     ui.synced = st.compareRevision
-  if igCheckbox("Shift B by", addr ui.typedShift):
+  if igCheckbox(cpoTyped.compareLabel.cstring, addr ui.typedShift):
     if ui.typedShift: ui.shiftMs = appliedShiftMs(ui.shiftMs, st.compareB.dtMs)
     opt.shiftMs = if ui.typedShift: ui.shiftMs else: NaN
     changed = true
+  marks.mark("compare.shiftTyped")
+  tip(cpoTyped.compareTip, marks)
   igSameLine(0, -1)
   igSetNextItemWidth(90)
-  if igInputDouble("ms##compare.shift", addr ui.shiftMs, 0, 0, "%.1f", 0) and ui.typedShift:
+  if igInputDouble((cpoShiftMs.compareLabel & "##compare.shift").cstring, addr ui.shiftMs, 0, 0,
+      "%.1f", 0) and ui.typedShift:
     ui.shiftMs = appliedShiftMs(ui.shiftMs, st.compareB.dtMs)
     opt.shiftMs = ui.shiftMs
     changed = true
   marks.mark("compare.shiftMs")
-  tip("A positive shift moves B earlier, a negative one later (whole samples)", marks)
-  if igCheckbox("Match amplitudes (RMS)", addr opt.matchRms): changed = true
+  tip(cpoShiftMs.compareTip, marks)
+  if igCheckbox(cpoMatch.compareLabel.cstring, addr opt.matchRms): changed = true
   marks.mark("compare.match")
+  marks.mark("compare.matchRms")
+  tip(cpoMatch.compareTip, marks)
   igSameLine(0, -1)
-  if igCheckbox("Flip B's polarity", addr opt.flip): changed = true
+  if igCheckbox(cpoFlip.compareLabel.cstring, addr opt.flip): changed = true
   marks.mark("compare.flip")
+  tip(cpoFlip.compareTip, marks)
   igSetNextItemWidth(90)
-  if igInputDouble("From ms##compare.from", addr ui.fromMs, 0, 0, "%.1f", 0):
+  if igInputDouble((cpoFrom.compareLabel & "##compare.from").cstring, addr ui.fromMs, 0, 0,
+      "%.1f", 0):
     opt.fromMs = ui.fromMs
     changed = true
   marks.mark("compare.from")
+  tip(cpoFrom.compareTip, marks)
   igSameLine(0, -1)
   igSetNextItemWidth(90)
-  if igInputDouble("To ms##compare.to", addr ui.toMs, 0, 0, "%.1f", 0):
+  if igInputDouble((cpoTo.compareLabel & "##compare.to").cstring, addr ui.toMs, 0, 0, "%.1f", 0):
     opt.toMs = ui.toMs
     changed = true
   marks.mark("compare.to")
+  tip(cpoTo.compareTip, marks)
   igSameLine(0, -1)
-  if igSmallButton("Whole"):
+  if igSmallButton(cpoWhole.compareLabel.cstring):
     opt.fromMs = NaN
     opt.toMs = NaN
     changed = true
   marks.mark("compare.whole")
+  tip(cpoWhole.compareTip, marks)
   igSetNextItemWidth(160)
-  if igBeginCombo("##compare.phasePicture", ($opt.phasePicture).cstring, 0):
+  if igBeginCombo("##compare.phasePicture", opt.phasePicture.compareOption.compareLabel.cstring, 0):
     for v in PhasePicture:
-      if igSelectable_Bool(($v).cstring, v == opt.phasePicture, 0, ImVec2_c(x: 0, y: 0)) and
-          v != opt.phasePicture:
+      let option = v.compareOption
+      if igSelectable_Bool(option.compareLabel.cstring, v == opt.phasePicture, 0,
+          ImVec2_c()) and v != opt.phasePicture:
         opt.phasePicture = v
         changed = true
       marks.mark("compare.phase.entry " & $v)
-      tip(PhaseMeaning[v], marks)
+      tip(option.compareTip, marks)
     igEndCombo()
   marks.mark("compare.phasePicture")
-  tip(phasePictureTip(opt.phasePicture), marks)
+  tip(cpoPhase.compareTip(opt.phasePicture), marks)
   if changed:
     result.add Command(kind: ckCompareDisplay, compareShow: opt)
   if pic.refusal.len > 0:

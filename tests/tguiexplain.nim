@@ -19,6 +19,8 @@
 ## the trace under it did not happen" (the icon took the click).
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ## Removing the Map plot check gives "a closed Map has an explanation".
+## Editing the Compare Difference row's explanation while drawing its old tooltip fails
+## "Compare difference tooltip cut".
 ## Replacing the drawn F-K From tooltip with "First time" fails the named-read comparison.
 ## Replacing the drawn Vibrator Details tooltip with "More" fails the same comparison.
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
@@ -700,6 +702,24 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.core.compareA.filled and f.core.compareB.filled and f.core.compareOpen and
           f.markOf("compare.explain 4").size.x > 0)
+    proc compareTips() =
+      for (id, mark) in [("swap", "swap"), ("clear.a", "clearA"), ("clear.b", "clearB"),
+          ("clear.both", "clear"), ("difference", "difference"), ("shift.peak", "shiftPeak"),
+          ("shift.typed", "shiftTyped"), ("shift.ms", "shiftMs"), ("match.rms", "matchRms"),
+          ("flip", "flip"), ("from", "from"), ("to", "to"), ("whole", "whole"),
+          ("phase", "phasePicture")]:
+        reportTip("Compare", "compare", id, "compare." & mark)
+    proc comparePhaseTips() =
+      click("compare.phasePicture")
+      for (id, label) in [("unwrapped", "Unwrapped"), ("magnitude", "Magnitude 0-180"),
+          ("signed", "Signed +-180"), ("delay.removed", "Delay removed")]:
+        reportTip("Compare", "compare", "phase." & id, "compare.phase.entry " & label)
+      click("compare.phase.entry Signed +-180")
+    compareTips()
+    comparePhaseTips()
+    step("the signed picture is chosen", noop, proc (f: FrameInfo): bool =
+      $f.core.compareOptions.phasePicture == "Signed +-180")
+    reportTip("Compare", "compare", "phase", "compare.phasePicture")
     proc comparePlot(mark: string; kind: PlotKind) =
       hover(mark, proc (f: FrameInfo): string = f.core.explainCompare(kind))
     step("Compare panes in state", noop, proc (f: FrameInfo): bool =
@@ -712,6 +732,16 @@ proc main*() =
     comparePlot("compare.explain 2", pkCompareSpectrum)
     comparePlot("compare.explain 3", pkComparePhase)
     comparePlot("compare.explain 4", pkCompareCorrelation)
+    click("compare.clearB")
+    step("only A remains", noop, proc (f: FrameInfo): bool =
+      f.core.compareA.filled and not f.core.compareB.filled)
+    compareTips()
+    comparePhaseTips()
+    click("compare.clear")
+    step("the Compare slots are empty", noop, proc (f: FrameInfo): bool =
+      not (f.core.compareA.filled or f.core.compareB.filled))
+    compareTips()
+    comparePhaseTips()
     step("Compare closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCompareWindow, compareOpen: false)),
       proc (f: FrameInfo): bool = not f.core.compareOpen)

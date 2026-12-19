@@ -238,6 +238,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `projectDatabases` | no | The last list from Project databases: name, project folder, last opened, size with side files, state and the database read error if any, and the list's status. |  |
 | `properties` | no | The properties of the file the Seismic window shows. |  |
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
+| `compareOptions` | no | The Compare two traces controls and display settings, only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -579,8 +580,15 @@ Generate has `generate.signal.explain` and `generate.spectrum.explain` for the p
 currently drawn. Each open reference window appears by `id` and `name` in `references`, with
 `signal.explain` and `spectrum.explain` for the plots it drew.
 The `compare` part has an `explain` field for each pane it drew (`signal`, `spectrum`,
-`phase` or `correlation`).
-The text comes from each plot’s Explain menu.
+`phase` or `correlation`). The text comes from each plot’s Explain menu.
+
+Request `{"parts":["compareOptions"]}` for the Compare two traces controls and their
+tooltips (ids `compare.*`, in draw order). The controls are available even with empty
+slots. The slot buttons use `swap compare` and `clear compare`. For the display controls,
+read `compareOptions.compareShow`, change the fields the row names, and send it as
+`compareShow` with `compare display`. A null `shiftMs` clears the typed shift. Whole
+sets both `fromMs` and `toMs` to null. The `compare` part still gives the result and
+any reason a comparison could not be drawn.
 
 ### Commands
 

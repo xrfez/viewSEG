@@ -3,8 +3,8 @@
 
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs, outputdocs,
+import ../core/[agentask, agentlevel, comparedocs, explain, firstbreaks, gainlabel, geometry,
+  join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs, outputdocs,
   outputtextdocs, plotdocs, properties, reopendocs,
   reportdocs,
   seismicdocs,
@@ -117,6 +117,8 @@ const
       about: "The properties of the file the Seismic window shows."),
     StatePart(name: "compare",
       about: "The compare window: slots A and B, the correlation table and the Explain texts."),
+    StatePart(name: "compareOptions",
+      about: "The Compare two traces controls and display settings, only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1347,6 +1349,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "generate" in wanted: r["generate"] = fe.generateJson
   if "references" in wanted: r["references"] = state.referencesJson(fe)
   if "compare" in wanted: r["compare"] = state.compareJson(fe)
+  if parts != nil and "compareOptions" in wanted:
+    let part = optionsJson(state.compareDocs)
+    part["compareShow"] = toJson(state.compareOptions)
+    r["compareOptions"] = part
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1440,7 +1446,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
   ## `qualityOptions`, `missingOptions`, `headersOptions`, `outputOptions`,
   ## `outputTextOptions` and `outputBinaryOptions` give each window's controls when named,
-  ## independently of the frontend.
+  ## independently of the frontend. `compareOptions` gives the Compare controls and
+  ## its `compareShow` object in the form the display command takes, only when named.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.
