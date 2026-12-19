@@ -413,7 +413,6 @@ export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits, mapqc.MaxOwnHea
 import std/importutils
 
 privateAccess(AppState)
-privateAccess(RefPlan)
 privateAccess(ProjectState)
 privateAccess(VendorState)
 privateAccess(Pending)

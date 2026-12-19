@@ -686,7 +686,8 @@ func traceFileEdits*(state: AppState; trace: int): set[TraceEdit] =
   ## what a click on the trace's menu gives or takes away; none for a trace no open file has.
   let i = state.findTrace(trace)
   if i >= 0 and state.keyOf(state.sessions[i].path) in state.edits:
-    result = state.edits[state.keyOf(state.sessions[i].path)].editsOf(trace - state.sessions[i].base)
+    result = state.edits[state.keyOf(state.sessions[i].path)].editsOf(
+      trace - state.sessions[i].base)
 
 func traceEdits*(state: AppState; trace: int): set[TraceEdit] =
   ## The edits of survey-wide trace `trace` now, the file's own and the project's rules'
@@ -702,10 +703,9 @@ proc editsRevision*(state: AppState): int =
 
 type
   EditsSnapshot* = object
-    ## A copy of the per-file edits, for a worker. `byKey` is `edits`;
-    ## `alias` is `editKey` (a path opened under another name, to the key).
-    byKey*: Table[string, FileEdits]
-    alias*: Table[string, string]
+    ## A copy of the per-file edits, for a worker.
+    byKey*: Table[string, FileEdits] ## the file edits keyed by path
+    alias*: Table[string, string]    ## maps an alternate opened path to its edits key
 
 proc editsSnapshot*(state: AppState): EditsSnapshot =
   ## Copies the edits and their path aliases. The UI thread takes this
