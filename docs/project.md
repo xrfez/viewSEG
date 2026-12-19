@@ -289,11 +289,14 @@ has a selector and the active selector is outlined. Selecting a row again reread
 While the selected file is being read, the window says so. A read failure or cancellation
 appears in the preview and stays there if you clear finished jobs.
 Import survey checks file stamps when it opens, you add files, you start an import, and
-again when the import's layer arrives. It reuses a successful read while the file's size and
-modification time match. When the file watch reports a change, the window refreshes that
-file's header units and its preview if selected. Headers that could not be read are retried
-after a change or when you open Import survey again. A rewrite that keeps the file's size and
-modification time is not noticed until you reopen the project or add the file again.
+again when the import's report arrives. With seismic open the import's layers come first, so
+a row may show its old units until the match publishes its report. The check reuses a
+successful read while the file's size and modification time match. When the file watch
+reports a change, the window refreshes that file's header units and its preview if selected.
+Headers that could not be read are retried after a change or when you open Import survey
+again. A rewrite that keeps the file's size and modification time is not noticed until you
+reopen the project: Add can miss it too. Changing the file's modification time and adding
+the file again reads its header.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
 A tab occupies one marked column.
 The file row and preview heading show the same kind. For an added survey file, the

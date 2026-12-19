@@ -19,8 +19,9 @@
 ## label the map and the status bar. A survey file's headers are read as soon
 ## as it is chosen (its first bytes, on a job: `ckSurveyUnits`), so the
 ## survey's box shows what they say, and the files that disagree are named;
-## sending Import checks their stamps again so a loaded row uses the header
-## at the stamp Import read;
+## sending Import checks their stamps again, and again when its report arrives:
+## a cached header whose stamp differs is read again, so a loaded row uses the
+## header at the stamp Import read;
 ## the seismic file's box follows the survey's where its own headers say
 ## nothing, or only "feet" (SEG-Y cannot tell the US survey foot from the
 ## international), so the user enters a unit once at most; a metres-against-
@@ -581,7 +582,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     # -- what the last import did
     let r {.cursor.} = st.joinReport
     if r.serial != ui.importSerial:
-      # the import's layer has arrived: its file may have changed since Import's own read
+      # the import's report has arrived, after its layers: its file may have changed since
+      # Import's own read
       ui.importSerial = r.serial
       ui.checkHeads = true
     let id = if target >= 0: st.sessions[target].id else: NoSession

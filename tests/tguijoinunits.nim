@@ -39,7 +39,10 @@
 ## Importing after an out-of-folder rewrite used the older cached head for the
 ## loaded row instead of the stamp from the file Import just read.
 ## Without the recheck when the import's layer arrives, a rewrite after the import job's
-## read left the loaded row on the older cached head.
+## read left the loaded row on the older cached head. The loaded row is first checked for
+## the metres of an import's read, and the rewrite back to feet comes only with a second
+## import (a new serial), so a row that never left feet cannot pass the final check
+## by being already at feet. Removing the recheck at joindialog.nim:586 fails the final check.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -270,10 +273,22 @@ proc rewrittenUnits() =
     steps.add Step(name: "rewrite outside the watched folder", act: proc (f: FrameInfo) =
       rewrite(metres)
       f.moveMouse(vec2(4, 4)), done: proc (f: FrameInfo): bool = f.joinWindow.units.survey == suUsFeet)
-    var rewroteAfter = false
     steps.add Step(name: "Import reads the rewritten file", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
-      if f.core.joinReport.serial > 0 and not f.core.importing and not rewroteAfter:
+      f.core.joinReport.serial > 0 and not f.core.importing and
+        f.markOf("join.report").size.x > 0)
+    # the loaded row must show the metres of that import before the file goes back to feet
+    steps.add Step(name: "the loaded row shows the metres Import read",
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      f.markOf("join.survey rewrite.s").size.x > 0 and
+        f.joinWindow.units.survey == suMetres and f.core.joinReport.outcome == joMapOnly)
+    # a second import, a new serial: its layer arrives after its read, and the file changes then
+    var seenSerial = 0
+    var rewroteAfter = false
+    steps.add Step(name: "Import again after the rewrite", act: proc (f: FrameInfo) =
+      seenSerial = f.core.joinReport.serial
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      if f.core.joinReport.serial > seenSerial and not f.core.importing and not rewroteAfter:
         # the layer has just arrived: the file changes after Import's read
         rewroteAfter = true
         rewrite(original)
