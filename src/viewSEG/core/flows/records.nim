@@ -1057,8 +1057,8 @@ proc importEdits*(state: var AppState; cmd: Command) =
     state.editImports.add (job, path, cmd.origin, cmd.replaceEdits, "")
 
 proc takeImported*(state: var AppState; m: sink Msg) =
-  ## Applies a list read by an edit-import job to its target file. Adds or replaces
-  ## edits in one undo step.
+  ## Applies imported edits to the target file in one undo step, adding or replacing edits.
+  ## Nothing is applied when the read failed, the file is closed or its edits wait for a check.
   var w = -1
   for j, x in state.editImports:
     if x.job == m.job: w = j
