@@ -13,11 +13,14 @@ from std/os import extractFilename
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 from ../shotfollow import ShotQuery
-import ../[compare, coordreport, filelist, filesystem, firstbreaks, inbox, inspector, jobs, join,
+import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join,
   log, mapstate, panels, pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
-  survey, tiles, tracerules, watch]
-from ../reader import PanelReader, silentFor
+  survey, tracerules, watch]
+from ../filesystem import fs, now
+from ../inbox import UnreadCause
+from ../reader import silentFor
+from ../tiles import Tile
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
@@ -39,7 +42,7 @@ type
 
   WaitKind* = enum
     ## What does not answer (`waiting`, `listingWait`).
-    wkNone = "none"
+    wkNone = "none"             ## nothing waits
     wkOpening = "opening"       ## the open of the file a panel is to show
     wkReading = "reading"       ## a panel's read of the file it shows
     wkUnreadable = "unreadable" ## the file a panel shows cannot be read now (its drive went away)
@@ -49,9 +52,9 @@ type
       ## the Headers window's read of a file's headers or samples
 
   Waiting* = object
-    ## Something the user waits for that the drive does not answer: what the
-    ## plot and the Files window say, with Cancel and Retry.
-    kind*: WaitKind
+    ## What the plot, Files window or Headers window waits for when a drive
+    ## stops answering.
+    kind*: WaitKind ## `wkNone` when nothing waits
     path*: string ## the file or the folder
     silent*: Duration ## how long it has not answered (on `fs.now`)
     job*: JobId = NoJob ## the job Cancel stops (an open, a listing); `NoJob` for none
@@ -851,7 +854,7 @@ func windowTitle*(state: AppState; id: PanelId): string =
   let k = state.findPanel(id)
   if k < 0: "Seismic" else: windowTitle(state.panels, k)
 
-proc watchLook*(state: AppState): Duration =
+proc watchLook*(state: AppState): Duration {.inline.} =
   ## How long the folder's watch took for its last look (it runs on its own
   ## thread); zero before the first.
   state.watch.lookTime
@@ -895,8 +898,8 @@ proc waiting*(state: AppState; panelIndex: int; now = fs.now()): Waiting =
         cause: u.cause)
 
 func words*(w: Waiting): string =
-  ## What the plot or the Files window says of `w`, in plain words; "" for
-  ## none.
+  ## The wait message for the plot, Files window or Headers window. Returns
+  ## an empty string when nothing waits.
   let name = w.path.extractFilename
   let silent = "not answering for " & $max(1, w.silent.inSeconds) & " s"
   case w.kind
