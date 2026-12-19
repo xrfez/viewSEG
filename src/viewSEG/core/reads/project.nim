@@ -5,7 +5,7 @@
 
 import std/importutils
 import ../appstate
-from ../app/shottable import view
+from ../app/shottable import listed
 from ../panels import MainPanel
 import ../app/[plotchoices, recordspage]
 import std/sequtils
@@ -356,7 +356,6 @@ func noOutputBinary*(name: string): string =
   "no binary header set is named \"" & name & "\""
 
 
-
 const
   CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
   CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
@@ -367,15 +366,10 @@ const
   CutSignature* = "A signature file is not a recording that can be sliced."
   CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
 
-func shotTableListed(state: AppState): bool =
-  # Slicing needs a nonempty shot table.
-  let table = state.shotTable.view
-  table != nil and table.view.rows.len > 0
-
 func cutMenuProblem*(state: AppState): string =
   ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
   ## window needs a shot log, not a file: the file is chosen in the window.
-  if not state.shotTableListed: CutNeedLog
+  if not state.shotTable.listed: CutNeedLog
   elif state.cutJob != NoJob: CutRunning
   else: ""
 
@@ -383,7 +377,7 @@ func cutProblem*(state: AppState): string =
   ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
   let shown = state.shownFile(state.findPanel(MainPanel))
   let haveFile = shown >= 0
-  let haveLog = state.shotTableListed
+  let haveLog = state.shotTable.listed
   if not haveFile and not haveLog: CutNeedBoth
   elif not haveFile: CutNeedFile
   elif not haveLog: CutNeedLog

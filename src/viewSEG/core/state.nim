@@ -234,7 +234,7 @@ export jobcountsstate except JobCountRun
 export reportruns
 export jobcounttabs, recordspage
 export ShotQuestion
-export shottable
+export shottable except listed
 export crsstate except placeOf
 
 import appstate, statewalk, flows/previewrequest
