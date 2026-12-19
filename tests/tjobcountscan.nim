@@ -198,8 +198,11 @@ proc writeSnrShot(path: string; time: float64) =
 
 var tappedShot: Atomic[int64] ## the time of the shot whose row `tapSnr` reads
 
-var tappedRows: array[SnrTraces + 1, tuple[all, own: (float64, int64)]]
-  ## per receiver point: its All and hydrophone SNR tallies; [0]: the shot's All
+type TappedRow = object
+  all, own: (float64, int64)
+
+# Per receiver point, with the shot's All tally at index 0.
+var tappedRows: array[SnrTraces + 1, TappedRow]
 
 proc tapSnr(rows: JobCountRows) {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
@@ -207,7 +210,7 @@ proc tapSnr(rows: JobCountRows) {.nimcall, gcsafe.} =
       let key = stationKey(10, float64(p), 0)
       if key in rows.receivers:
         let r = rows.receivers[key]
-        tappedRows[p] = (all: (r.all.snrSum, r.all.snrCount),
+        tappedRows[p] = TappedRow(all: (r.all.snrSum, r.all.snrCount),
           own: (r.components[ckHydrophone].snrSum, r.components[ckHydrophone].snrCount))
     let shot = tappedShot.load
     if shot in rows.sources:

@@ -317,7 +317,7 @@ func snrCarryOf*(b: FirstBreaks; trace: int): SnrCarry =
   ## What the value of file trace `trace` adds to its station's mean SNR (`SnrCarry`);
   ## `scNone` when the record has no result for it.
   let i = b.place(trace)
-  if i >= 0 and i < b.snrCarry.len: b.snrCarry[i] else: scNone
+  result = if i >= 0 and i < b.snrCarry.len: b.snrCarry[i] else: scNone
 
 func setRule*(b: var FirstBreaks) =
   ## Applies the rule (`applyRule`) to the picks and the model times of `b`, and sets

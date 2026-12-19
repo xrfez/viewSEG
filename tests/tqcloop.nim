@@ -188,7 +188,8 @@ proc main*() =
             st.frames(25)
             doAssert st.queued == queuedBefore + 1,
               "a record whose pick failed must have exactly one " & $filter & " check"
-            doAssert st.firstBreaks.anyIt(it.state == bkFailed), $filter & " dropped the failed pick"
+            doAssert st.firstBreaks.anyIt(it.state == bkFailed),
+              $filter & " dropped the failed pick"
             st.setFilters({})
             doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
               "a failed pick stayed after " & $filter & " was disabled"

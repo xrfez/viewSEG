@@ -1018,7 +1018,8 @@ proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = f
     if receiver:
       let ops = opened.dir / "data" / "door.o"
       let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
-      doAssert writeSps(SpsFile(headers: @[header], relations: x[].receiverRelations()), ops).len == 0
+      doAssert writeSps(SpsFile(headers: @[header],
+        relations: x[].receiverRelations()), ops).len == 0
       st.apply Command(kind: ckLoadSurvey, paths: @[ops])
       doAssert st.settled(st.jobs.active.len == 0 and st.qcRelations(rdReceiver)[0] != nil),
         "the O records did not load"
@@ -1032,8 +1033,8 @@ proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = f
         st.requestJobCountPreview(consumer, inputs, "snr", folder = folder)
       else:
         st.requestJobCountPreview(consumer, inputs, "snr", @[path])
-    doAssert st.settled(st.jobCounts.previewStatus(consumer) == psReady and st.jobs.active.len == 0),
-      label & " preview did not finish"
+    doAssert st.settled(st.jobCounts.previewStatus(consumer) == psReady and
+      st.jobs.active.len == 0), label & " preview did not finish"
     let sides = sink.result.sides
     doAssert (sides.shots, sides.receivers) == (ord(not receiver), ord(receiver)),
       label & " preview used the wrong gather direction: " & $sides
