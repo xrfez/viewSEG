@@ -405,11 +405,12 @@ or the new one it becomes (`becomeNew`), the hash of every byte that decides bet
 candidates (`takeHashed`, `reidentify`) and the contents the user asks to forget
 (`forgetFiles`). The message and command handlers in `core/state` call the records flow for
 these operations. It also retries unanswered lookups (`followLookups`), refuses edits while
-a file is being checked (`refusesEdits`), and handles file-memory job completion
-(`endMemoryWork`). It lists remembered files on a job (`listMemory`, `takeMemoryList`) and
-checks their locations by folder (`takeLooked`, `followMemoryLook`). The records flow
-exports kept edits to a file (`exportEdits`, `takeEditsList`) and applies imported lists
-or earlier edit offers to the open file in one undo step (`importEdits`, `takeImported`).
+a file is being checked (`refusesEdits`), and handles completion of file-memory, edit-import
+and edit-export jobs (`endMemoryWork`). It lists remembered files on a job (`listMemory`,
+`takeMemoryList`) and checks their locations by folder (`takeLooked`, `followMemoryLook`).
+The records flow exports kept edits to a file (`exportEdits`, `takeEditsList`) and applies
+imported lists or earlier offers to the open file in one undo step (`importEdits`,
+`takeImported`).
 The flow matches store replies to requests in `takeRecords` and sends write results to
 `takeWriteAnswer`.
 The write handlers update the kept edits' revision and merge

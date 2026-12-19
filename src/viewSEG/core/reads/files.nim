@@ -160,6 +160,12 @@ func editsAt*(state: AppState; path: string): lent FileEdits =
     return state.edits[state.keyOf(path)]
   state.noEdits
 
+func replaceCounts*(state: AppState; path: string; l: EditLists): tuple[given, takenOff: int] =
+  ## What making the edits of open file `path` those of `l` does: how many
+  ## edits it gives and how many it takes off (`FileEdits.setTo`).
+  (l.minus(state.editsAt(path).shown).count,
+    state.editsAt(path).shown.minus(l).count)
+
 const ImportReplaces* = ## What Import's confirmation says is replaced, after the
                         ## copy's date and size (`importQuestion`).
   "This computer's edits, kills and marks, Treat as choices, shot table, job counts, " &

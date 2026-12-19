@@ -28,7 +28,8 @@
 ## replies during the wait, keep other mail for the inbox, and rebind open files when the
 ## database changes. A late close after an import can reopen the same project's store.
 
-import std/[algorithm, importutils, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, importutils, math, monotimes, options, os, sequtils, sets, strutils,
+  tables, times]
 import parseSEG
 from ../firstbreaks import FirstBreaks
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
@@ -47,8 +48,8 @@ import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, l
   mapfold, pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
 from ../reads/files import boundPath, checkingWords, editsAt, importRunning, keyOf, pendingParts,
-    recordsAccess,
-  recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
+  recordsAccess, recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor,
+  tableAccess, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
 from ../reads/panels import breaksIndex, moveDistanceWords, shownBreaks
@@ -695,12 +696,6 @@ proc followLookups*(state: var AppState) =
         "in " & $lookupWait.inMilliseconds & " ms: asked again; its edits wait meanwhile.")
       state.askLookup(i)
 
-func replaceCounts*(state: AppState; path: string; l: EditLists): tuple[given, takenOff: int] =
-  ## What making the edits of open file `path` those of `l` does: how many
-  ## edits it gives and how many it takes off (`FileEdits.setTo`).
-  (l.minus(state.editsAt(path).shown).count,
-    state.editsAt(path).shown.minus(l).count)
-
 proc refusesEdits*(state: var AppState; cmd: Command; path: string): bool =
   ## Refuses, with words, an edit of the open file at `path` while what is remembered of it is
   ## not decided (`editsChecking`): an edit made on a base that may still change is never right.
@@ -709,8 +704,8 @@ proc refusesEdits*(state: var AppState; cmd: Command; path: string): bool =
   if result: state.ignore(cmd, "its edits wait: " & words)
 
 proc endMemoryWork*(state: var AppState; job: JobInfo): bool =
-  ## Says how a job of what is remembered ended (quietly when it did);
-  ## true when `job` was one.
+  ## Handles completion of a file-memory, edit-import or edit-export job.
+  ## Returns whether `job` was handled.
   let w = state.memoryWork.find(job.id)
   if w >= 0: state.memoryWork.delete(w)
   var ended = ""

@@ -326,7 +326,7 @@ export readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRev
   readProject.spsWritten, readProject.recordingWhy, readProject.vendorFieldsBusy,
   readProject.recordingBusy, readProject.cutRunning, readProject.cutOutcome,
   readProject.cutWritten
-export readFiles.recordingFacts
+export readFiles.recordingFacts, readFiles.replaceCounts
 # What does not answer, and the reads of it: moved to reads/panels, passed on whole.
 export readPanels.WaitKind, readPanels.Waiting, readPanels.tiles, readPanels.sorting,
   readPanels.windowTitle, readPanels.watchLook, readPanels.reopening, readPanels.waiting,
@@ -416,7 +416,7 @@ from flows/records import adoptRecords, adoptRuleBaseline, exportEdits, followLo
   refusesEdits, reopenIfImportClosed, takeEditsList, takeHashed, takeIdentified, takeImported,
   takeLooked
 export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTraceRules
-export flowRecords.lookupWait, flowRecords.replaceCounts, flowRecords.GatherReadOnly
+export flowRecords.lookupWait, flowRecords.GatherReadOnly
 from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters

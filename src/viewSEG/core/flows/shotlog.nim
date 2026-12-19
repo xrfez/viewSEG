@@ -280,9 +280,9 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
     headers: headerNamesOf(log, map), mapLater: kept.mapLater, later: kept.later))
   state.projectChanged()
 
-proc holdShotWrites*(state: AppState) =
-  ## The edit and any staged import just asked: their workers read the calls source by
-  ## address, so it stays until each job's work is back.
+proc holdShotWrites(state: AppState) =
+  # The edit and any staged import just asked: their workers read the calls source by
+  # address, so it stays until each job's work is back.
   let edit = state.shotTable.pendingEdit
   state.holdShotCalls(edit.job, edit.calls)
   for held in state.shotImport.pendingImports:
