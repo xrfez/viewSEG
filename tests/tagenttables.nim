@@ -36,7 +36,9 @@
 ## the lock error hid the assertion. Seen to fail: with the deferred close removed,
 ## a forced miss of the first row check reported output project/.lock (sharing
 ## violation) instead of the row assertion. The close and settle now run on the way
-## out while the project is still open. seismicOptionsNamed left its survey file
+## out while the project is still open. The same teardown applies to the Text header
+## and Binary header project blocks, including when an assertion fails.
+## seismicOptionsNamed left its survey file
 ## open, so removing that fixture folder failed once the project lock was gone.
 ##
 ## Adding the SNR sort choices made the old row numbers miss the Database controls.
@@ -274,6 +276,18 @@ from viewSEG/remote/schema import toJson
 import utils/[breakfiles, chosenref, fixtures, listprojects, sigfiles, vibfiles, waiting]
 from utils/gatherfiles import gatherSession, shotTrace
 from utils/records import recordsReady
+
+template withFixtureProject(st: var AppState; path: string; body: untyped) =
+  block:
+    defer:
+      if st.inProject:
+        st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
+        "the fixture project stayed open"
+      st.flushFiles()
+    st.apply Command(kind: ckNewProject, projectPath: path)
+    doAssert st.settle(st.inProject), "the fixture project was not made"
+    body
 
 const
   FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
@@ -1210,6 +1224,14 @@ proc gatherPickRows() =
       "the session-only source lost its reason"
 
 proc main*() =
+  let source = readFile(currentSourcePath())
+  for name in ["outputOptionsNamed", "outputTextOptionsNamed", "outputBinaryOptionsNamed"]:
+    let start = source.find("block " & name & ":")
+    doAssert start >= 0, "missing project options block " & name
+    let finish = source.find("\n  block ", start + 1)
+    let section = source[start ..< (if finish < 0: source.len else: finish)]
+    doAssert "withFixtureProject(st," in section and "Command(kind: ckNewProject" notin section,
+      name & " must make its fixture project with withFixtureProject"
   gatherPickRows()
   block traceQualityOptions:
     var st = initAppState()
@@ -1538,33 +1560,27 @@ proc main*() =
     doAssert "Rev 3.0" in changed.row("revision")["explain"].getStr
 
     withFixtures fx:
-      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "output project")
-      defer:
-        if st.inProject:
-          st.apply Command(kind: ckCloseProject)
-          doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
-            "the Output project stayed open"
-          st.flushFiles()
-      doAssert st.settle(st.inProject), "no Output project"
-      send(%*{"kind": "window settings", "window": "output",
-        "windowPatch": {"output": {"format": "segy"}}})
-      send(%*{"kind": "name pattern", "patternAction": "save",
-        "namePattern": toJson(OutputPattern(name: "Source stem", separator: nsDot,
-          parts: @[NamePart(kind: npStem)]))})
-      send(%*{"kind": "name pattern", "patternAction": "choose",
-        "namePattern": {"name": "Source stem"}})
-      send(%*{"kind": "output text", "textAction": "save",
-        "textTemplate": toJson(OutputText(name: "Field", encoding: teAscii, lines: @[
-            "C01 FIELD"]))})
-      send(%*{"kind": "output text", "textAction": "choose", "textTemplate": {"name": "Field"}})
-      send(%*{"kind": "output binary", "binaryAction": "save",
-        "binarySet": toJson(OutputBinary(name: "Set",
-          entries: @[BinaryEntry(field: "jobId", value: "3")]))})
-      send(%*{"kind": "output binary", "binaryAction": "choose", "binarySet": {"name": "Set"}})
-      let selected = readOptions()
-      for (id, value) in [("names", "Source stem"), ("text", "Field"), ("binary", "Set")]:
-        let item = selected.row(id)
-        doAssert item["available"].getBool and item["value"] == %value, $item
+      withFixtureProject(st, fx.dir / "output project"):
+        doAssert st.settle(st.inProject), "no Output project"
+        send(%*{"kind": "window settings", "window": "output",
+          "windowPatch": {"output": {"format": "segy"}}})
+        send(%*{"kind": "name pattern", "patternAction": "save",
+          "namePattern": toJson(OutputPattern(name: "Source stem", separator: nsDot,
+            parts: @[NamePart(kind: npStem)]))})
+        send(%*{"kind": "name pattern", "patternAction": "choose",
+          "namePattern": {"name": "Source stem"}})
+        send(%*{"kind": "output text", "textAction": "save",
+          "textTemplate": toJson(OutputText(name: "Field", encoding: teAscii, lines: @[
+              "C01 FIELD"]))})
+        send(%*{"kind": "output text", "textAction": "choose", "textTemplate": {"name": "Field"}})
+        send(%*{"kind": "output binary", "binaryAction": "save",
+          "binarySet": toJson(OutputBinary(name: "Set",
+            entries: @[BinaryEntry(field: "jobId", value: "3")]))})
+        send(%*{"kind": "output binary", "binaryAction": "choose", "binarySet": {"name": "Set"}})
+        let selected = readOptions()
+        for (id, value) in [("names", "Source stem"), ("text", "Field"), ("binary", "Set")]:
+          let item = selected.row(id)
+          doAssert item["available"].getBool and item["value"] == %value, $item
 
   block outputTextOptionsNamed:
     ## Seen to fail: removing the `row.whyNot = st.textWhy` line of `textDocs`
@@ -1609,34 +1625,34 @@ proc main*() =
       "the Text header read appeared in an unrelated named read"
     doAssert "outputTextOptions" in toolList(), "the Text header read is missing from the tool list"
     withFixtures fx:
-      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "text project")
-      doAssert st.settle(st.inProject), "no Text header project"
-      let emptyDelete = readRows().row("delete")
-      doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
-        emptyDelete{"whyNot"}.getStr == NothingToDelete,
-        "Delete was offered with an empty catalog"
-      st.apply Command(kind: ckOutputText, textAction: otaSave,
-        textTemplate: OutputText(name: "Field", encoding: teAscii, lines: @["C01 FIELD"]))
-      doAssert st.settle(st.outputTextsInEffect.len == 1), "the template was not kept"
-      for id in ["save", "save.new", "delete"]:
-        let item = readRows().row(id)
-        doAssert item["available"].getBool and not item.hasKey("whyNot") and
-          item["value"] == %"1 kept", $item
-      doAssert "adds the template" in readRows().row("save")["change"].getStr,
-        "Save below the cap no longer offers a new name"
-      for i in 1 ..< MaxOutputTexts:
+      withFixtureProject(st, fx.dir / "text project"):
+        doAssert st.settle(st.inProject), "no Text header project"
+        let emptyDelete = readRows().row("delete")
+        doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
+          emptyDelete{"whyNot"}.getStr == NothingToDelete,
+          "Delete was offered with an empty catalog"
         st.apply Command(kind: ckOutputText, textAction: otaSave,
-          textTemplate: OutputText(name: "Field " & $i, encoding: teAscii, lines: @["C01 FIELD"]))
-      doAssert st.settle(st.outputTextsInEffect.len == MaxOutputTexts), "the catalog is not full"
-      let full = readRows()
-      let saveNew = full.row("save.new")
-      doAssert saveNew["value"] == %($MaxOutputTexts & " kept") and
-        not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputTextCap(),
-        "Save as new was offered at the template limit"
-      doAssert full.row("save")["available"].getBool, "Save cannot replace a kept template"
-      doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
-        "adds the template" notin full.row("save")["change"].getStr,
-        "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
+          textTemplate: OutputText(name: "Field", encoding: teAscii, lines: @["C01 FIELD"]))
+        doAssert st.settle(st.outputTextsInEffect.len == 1), "the template was not kept"
+        for id in ["save", "save.new", "delete"]:
+          let item = readRows().row(id)
+          doAssert item["available"].getBool and not item.hasKey("whyNot") and
+            item["value"] == %"1 kept", $item
+        doAssert "adds the template" in readRows().row("save")["change"].getStr,
+          "Save below the cap no longer offers a new name"
+        for i in 1 ..< MaxOutputTexts:
+          st.apply Command(kind: ckOutputText, textAction: otaSave,
+            textTemplate: OutputText(name: "Field " & $i, encoding: teAscii, lines: @["C01 FIELD"]))
+        doAssert st.settle(st.outputTextsInEffect.len == MaxOutputTexts), "the catalog is not full"
+        let full = readRows()
+        let saveNew = full.row("save.new")
+        doAssert saveNew["value"] == %($MaxOutputTexts & " kept") and
+          not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputTextCap(),
+          "Save as new was offered at the template limit"
+        doAssert full.row("save")["available"].getBool, "Save cannot replace a kept template"
+        doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
+          "adds the template" notin full.row("save")["change"].getStr,
+          "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
 
   block settingsOptionsNamed:
     withFixtures fx:
@@ -1833,42 +1849,42 @@ proc main*() =
     doAssert "outputBinaryOptions" in toolList(),
       "the Binary header read is missing from the tool list"
     withFixtures fx:
-      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "binary project")
-      doAssert st.settle(st.inProject), "no Binary header project"
-      let emptyDelete = readRows().row("delete")
-      doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
-        emptyDelete{"whyNot"}.getStr == BinNothingToDelete,
-        "Delete was offered with an empty catalog"
-      proc keep(name: string; origin = coWindow) =
-        st.apply Command(kind: ckOutputBinary, origin: origin, binaryAction: obaSave,
-          binarySet: OutputBinary(name: name,
-            entries: @[BinaryEntry(field: "jobId", value: "3")]))
-      keep("Field")
-      doAssert st.settle(st.outputBinariesInEffect.len == 1), "the set was not kept"
-      for level in [alKeep, alChange]:
-        st.agentLevel = level
-        for id in ["save", "save.new", "delete"]:
-          let item = readRows().row(id)
-          doAssert item["available"].getBool and not item.hasKey("whyNot") and
-            item["value"] == %"1 kept", $level & ": " & $item
-        doAssert "adds the set" in readRows().row("save")["change"].getStr,
-          "Save below the cap no longer offers a new name"
-      st.agentLevel = alChange
-      for i in 1 ..< MaxOutputBinaries: keep("Field " & $i, coAgent)
-      doAssert st.settle(st.outputBinariesInEffect.len == MaxOutputBinaries),
-        "the catalog is not full"
-      doAssert st.project.doc.outputBinaries.len == 1, "held sets were stored in the project"
-      for level in [alKeep, alChange]:
-        st.agentLevel = level
-        let full = readRows()
-        let saveNew = full.row("save.new")
-        doAssert saveNew["value"] == %($MaxOutputBinaries & " kept") and
-          not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputBinaryCap(),
-          "Save as new was offered at the set limit"
-        doAssert full.row("save")["available"].getBool, "Save cannot replace a kept set"
-        doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
-          "adds the set" notin full.row("save")["change"].getStr,
-          "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
+      withFixtureProject(st, fx.dir / "binary project"):
+        doAssert st.settle(st.inProject), "no Binary header project"
+        let emptyDelete = readRows().row("delete")
+        doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
+          emptyDelete{"whyNot"}.getStr == BinNothingToDelete,
+          "Delete was offered with an empty catalog"
+        proc keep(name: string; origin = coWindow) =
+          st.apply Command(kind: ckOutputBinary, origin: origin, binaryAction: obaSave,
+            binarySet: OutputBinary(name: name,
+              entries: @[BinaryEntry(field: "jobId", value: "3")]))
+        keep("Field")
+        doAssert st.settle(st.outputBinariesInEffect.len == 1), "the set was not kept"
+        for level in [alKeep, alChange]:
+          st.agentLevel = level
+          for id in ["save", "save.new", "delete"]:
+            let item = readRows().row(id)
+            doAssert item["available"].getBool and not item.hasKey("whyNot") and
+              item["value"] == %"1 kept", $level & ": " & $item
+          doAssert "adds the set" in readRows().row("save")["change"].getStr,
+            "Save below the cap no longer offers a new name"
+        st.agentLevel = alChange
+        for i in 1 ..< MaxOutputBinaries: keep("Field " & $i, coAgent)
+        doAssert st.settle(st.outputBinariesInEffect.len == MaxOutputBinaries),
+          "the catalog is not full"
+        doAssert st.project.doc.outputBinaries.len == 1, "held sets were stored in the project"
+        for level in [alKeep, alChange]:
+          st.agentLevel = level
+          let full = readRows()
+          let saveNew = full.row("save.new")
+          doAssert saveNew["value"] == %($MaxOutputBinaries & " kept") and
+            not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputBinaryCap(),
+            "Save as new was offered at the set limit"
+          doAssert full.row("save")["available"].getBool, "Save cannot replace a kept set"
+          doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
+            "adds the set" notin full.row("save")["change"].getStr,
+            "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
 
   block seismicOptionsNamed:
     var st = initAppState()
