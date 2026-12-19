@@ -1860,9 +1860,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   frame loop. The append queues behind the tasks already waiting on the disk thread;
   the UI pumps events for up to 200 ms for those writes and this batch, enough for an
   ordinary local append without holding up the shutdown saves on a stalled drive. A
-  timeout leaves the batch queued. The writer counts append batches in order, including
-  a merged batch only once. The wait ends when that batch has flushed or failed, even if
-  other work remains. Without a session log it is skipped.
+  timeout leaves the batch queued, or running if it is already under way, and nothing
+  is cancelled. The writer counts append batches in order, including a merged batch
+  only once. The wait ends when that batch has flushed or failed, even if other work
+  remains. Without a session log it is skipped.
   The in-memory limit of 10,000 entries does not cap the file size.
   The frontend echoes the log to stdout
   only when it is a terminal. Tests do not write one unless they ask

@@ -124,7 +124,7 @@ type
       ## the view the map shows, with the plot's size last frame
     jumps: int             ## the map's `jumps` last followed
     drag: MapDrag
-    ruler: MapRuler        ## The ruler button state and line when one is drawn.
+    ruler: MapRuler        ## the ruler: its button on or off, and its line when one is drawn
     gesture: MapGesture
     gestureAt: float64
     focus: FocusClicks
@@ -250,9 +250,9 @@ proc mapOptions*(mu: MapUi; st: AppState): seq[OptionDoc] =
 func foldLayerLine*(mu: MapUi): lent string {.inline.} = mu.folds.foldLayerLine
   ## The pre-plot fold layer's line in the Layers popover as drawn last (for tests).
 
-func foldLayerLine*(
-    mu: MapUi; kind: FoldKind): lent string {.inline.} = mu.folds.foldLayerLine(kind)
+func foldLayerLine*(mu: MapUi; kind: FoldKind): lent string {.inline.} =
   ## The line of fold layer `kind` as drawn last (for tests).
+  mu.folds.foldLayerLine(kind)
 
 func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.folds.foldStatus
   ## The status of the survey and file fold follower.
