@@ -695,8 +695,9 @@ and not the called pairs again, on the owner and on the rows it calls. A receive
 called shots, four in one file and six in another, expects ten, and each of those shots
 expects it once.
 
-Replacing a void shot updates its own row and file links. Its receivers and bins have
-no share to debit, whether it was void at the first add or was voided later.
+A void shot's file can update its own row and file links. It leaves receiver rows and
+fold unchanged on both the first add and a replacement. Even under Overwrite, its calls
+do not mark a receiver as reached.
 For other replacements the old file's share comes off the appended rows and fold
 bins in full, not clamped to what a row holds: exactly where the totals determine it,
 otherwise as whole units spread over the calls it is given, so those calls add back to the

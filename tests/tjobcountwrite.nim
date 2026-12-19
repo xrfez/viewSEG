@@ -34,6 +34,7 @@
 ## readRow's SQL, "unclassified source counts hydrophone.nonKilled": the round trip gives
 ## every stored figure and error of its rows a value of its own.
 ## Keeping the mixed-append mark through Clear left a removed file's RMS on its receiver.
+## Restricting the void check to replacements let a first Overwrite erase a receiver.
 ## Debiting every replacement took a void shot's RMS off a receiver that held none of it.
 
 import std/[assertions, options, os, sets, strutils, tables]
@@ -603,6 +604,39 @@ proc main*() =
       file.token = 4
       doAssert d.commitJobFile(file).status == jfsApplied
       doAssert d.readRow(1, id) == original, "re-adding after Clear changed the first add's figures"
+      d.close()
+
+    block overwriteVoid:
+      var d = open(dir / "overwrite-void.vsdb", RecordsAppId, Migrations)
+      d.shot(1000)
+      d.shot(2000)
+      d.exec "UPDATE job_source SET valid = 0 WHERE time_utc_us = 2000"
+      d.station(3, 4)
+      let id = d.lastInsertRowId
+      let counts = figures(1, 1, 1, 2, 1)
+      let seed = fileOf(1, 0, 1, d.content(1), 0, @[JobKeyedRow(shot: 1000, counts: counts)],
+        @[JobKeyedRow(line: 3, point: 4, counts: counts)], @[])
+      doAssert d.commitJobFile(seed).status == jfsApplied
+      let before = d.readRow(1, id)
+      doAssert before.row.counts.all.rmsSum == 2
+      let switches = JobSwitches(sources: jswOverwrite, receivers: jswOverwrite)
+      var file = fileOf(2, 0, 1, d.content(2), 0, @[JobKeyedRow(shot: 2000, counts: counts)],
+        @[JobKeyedRow(line: 3, point: 4)], @[], switches)
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == before, "a void shot's first Overwrite erased its receiver"
+      file.token = 3
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == before, "a repeated void file reset its receiver"
+      file.token = 4
+      file.content = d.content(3)
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == before, "replacing a void file reset its receiver"
+      file.token = 5
+      file.content = d.content(4)
+      file.switches.sources = jswAppend
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == before, "appending a void file reset its receiver"
+      doAssert d.isNull("SELECT reset_rev FROM job_receiver")
       d.close()
 
     block replaceVoid:

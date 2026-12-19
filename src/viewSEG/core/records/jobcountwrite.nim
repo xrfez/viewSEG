@@ -13,8 +13,8 @@
 ##
 ## A replaced owner's old share comes from that owner's row, including the aggregate
 ## non-killed count, and is spread over its own calls. Its old bins come off under
-## either switch of the other side. A void shot has no share on receivers or bins
-## to replace. A NULL figure is unmeasured. A write stores a
+## either switch of the other side. A void shot's file leaves receiver rows and fold
+## unchanged. A NULL figure is unmeasured. A write stores a
 ## measured figure, a measured zero included, and leaves a figure this action did
 ## not measure NULL. A charge or a subtract measures only the figures it changes, so a
 ## change of 0 leaves a figure and its error NULL.
@@ -831,8 +831,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
     let earlier = db.earlierOf(file.token, adding, file.content)
     var decision = decide(file.kind, file.switches, storedIds, adding, file.content,
       earlier, file.freshFold)
-    if file.kind == jgkShot and decision.class == jfcReplace and db.flagOf(side, id, "valid") == 0:
-      # The shot was void when counted or its share came off when it was voided.
+    if file.kind == jgkShot and db.flagOf(side, id, "valid") == 0:
+      # Even an empty call would reset its receiver under Overwrite.
       decision.destinations = false
       decision.fold = jfaSkip
     let read = db.readRow(side, id)
@@ -909,7 +909,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
   ## Commits `file` in one transaction. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
-  ## count twice. Replacing a void shot updates only its own row and file links.
+  ## count twice. A void shot's file can update its own row and file links
+  ## but leaves receiver rows and fold unchanged under both Append and Overwrite.
   ## A file of the other gather kind than the project counts, or read
   ## against another revision of the shot table, or read at another generation of
   ## the job counts, is rejected. Not called from inside a transaction.
