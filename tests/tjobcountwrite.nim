@@ -10,7 +10,8 @@
 ## reached keys last only through their selection.
 ##
 ## Seen to fail: without Clear forgetting owner links, "the same receiver file added
-## after Clear did not count"; with the commit answered and not applied, "rows, errors, reaches
+## after Clear did not count"; without Clear dropping the SNR columns, "the same
+## shot file added after Clear doubled its receiver's SNR"; with the commit answered and not applied, "rows, errors, reaches
 ## and bins disagree". Without the transaction, "a failure after the owner side
 ## left rows". With destination rows credited whatever their owner decided, "the
 ## same shot file added again credited its receiver"; with bins added the same way,
@@ -810,6 +811,33 @@ proc main*() =
           doAssert row.counts.expected == 2 and row.counts.loaded == 2
           doAssert row.counts.all.rmsSum == 8 and row.errors.all.rmsSum == 8
         d.close()
+
+    block clearShotSnrAgain:
+      # A shot file appends to its receiver; Clear drops that receiver's SNR with
+      # its other figures, so the same file added again, after the shot log is
+      # imported again, gives the first totals.
+      let d = open(dir / "clear-snr.vsdb", RecordsAppId, Migrations)
+      let g = d.grid()
+      let a = d.content(1)
+      d.shot(1000)
+      d.station(3.0, 4.0)
+      var measured = figures(1, 1, 1)
+      measured.all.snrSum = -4.5
+      measured.all.snrCount = 3
+      let one = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))],
+        @[JobKeyedRow(line: 3.0, point: 4.0, counts: measured, bin: 1)], @[])
+      doAssert d.commitJobFile(one).status == jfsApplied
+      doAssert d.flt("SELECT snr_sum FROM job_receiver") == -4.5
+      d.clearShotTable()
+      d.shot(1000)
+      var again = one
+      again.token = 2
+      again.shotRevision = d.scalar("SELECT shot_revision FROM job_meta WHERE id = 1")
+      doAssert d.commitJobFile(again).status == jfsApplied
+      doAssert d.flt("SELECT snr_sum FROM job_receiver") == -4.5 and
+        d.scalar("SELECT snr_count FROM job_receiver") == 3,
+        "the same shot file added after Clear doubled its receiver's SNR"
+      discard d
 
     block skippedCreditsNothing:
       # A file decide skips credits no row on the other side and no bin.

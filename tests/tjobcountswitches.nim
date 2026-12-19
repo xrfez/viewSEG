@@ -20,7 +20,9 @@
 ## written; a call with no bin was
 ## dropped from the fold;
 ## a fold change was not netted or listed nothing; a sum
-## was divided by no traces; an uncertain aggregate was rebuilt from its parts.
+## was divided by no traces; an uncertain aggregate was rebuilt from its parts;
+## the SNR sum's error charged from the signed sum alone ("a cancelling SNR sum
+## was charged 0.0").
 
 import std/[algorithm, assertions, options, os, tables]
 from parseSEG import SurveyGeometry, SpsFile, SpsRelation, StationKey, TraceKeys, tsLive, addSps,
@@ -444,20 +446,40 @@ proc main*() =
       let axis = share.counts.components[ckVertical]
       doAssert axis.snrCount == i and axis.snrSum == -2.5 * i.float64,
         "a component lost the SNR weight"
-      doAssert share.errors.components[ckVertical].snrSum == 0.625
+      # Each measured unit exposes at least 10 dB: 1 unit over 4 opportunities, 3 units.
+      doAssert share.errors.components[ckVertical].snrSum == 2.5
       doAssert share.counts.all.snrCount == i + 1 and
         share.counts.all.snrSum == -2.5 * (i + 1).float64, "All lost node SNR"
-      doAssert share.errors.all.snrCount == 0.75 and share.errors.all.snrSum == 1.875
+      doAssert share.errors.all.snrCount == 0.75 and share.errors.all.snrSum == 7.5
     owner.errors.all.snrSum = 0.5
     owner.errors.all.snrCount = 0.125
     let charged = oldShare(owner, 2, 1)
-    doAssert charged.errors.all.snrSum == 2 and charged.errors.all.snrCount == 0.78125
+    doAssert charged.errors.all.snrSum == 7.625 and charged.errors.all.snrCount == 0.78125
     var single = cleanRow(row(1, 1))
     single.counts.all.snrSum = -2.5
     single.counts.all.snrCount = 1
     let exact = oldShare(single, 1, 0)
     doAssert exact.counts == single.counts and exact.errors == JobRowErrors(),
       "one measured node did not come off exactly"
+
+  block cancellingSnrIsCharged:
+    # Receivers at +10 and -10 dB sum to 0 over 2 measured units; at +10 and
+    # -9.8 dB to 0.2. Each call's real share is off by about 10 dB, so each is
+    # charged from the count, not from the signed sum.
+    for sum in [0.0, 0.2]:
+      var owner = cleanRow(row(2, 2))
+      owner.counts.all.snrSum = sum
+      owner.counts.all.snrCount = 2
+      for position in 0..1:
+        let share = oldShare(owner, 2, position)
+        doAssert share.counts.all.snrSum == sum / 2 and share.counts.all.snrCount == 1
+        doAssert share.errors.all.snrSum == 10, "a cancelling SNR sum was charged " &
+          $share.errors.all.snrSum
+    var negative = cleanRow(row(2, 2))
+    negative.counts.all.snrSum = -50
+    negative.counts.all.snrCount = 2
+    doAssert oldShare(negative, 2, 0).errors.all.snrSum == 25,
+      "a sum past the count's exposure was not charged whole"
 
   block sharesSumToTheOwner:
     # The calls it is given add back to the owner, not the expected slots.

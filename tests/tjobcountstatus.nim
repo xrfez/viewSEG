@@ -29,7 +29,9 @@
 ## credit check, "a repeated void moved the counts again"; without the station check, "calls
 ## found at another station were taken"; without the never-credited skip, "a receiver never
 ## credited gave a shot back"; without the clamp, "a count went below zero or lost its
-## deficit"; without the grid check, "calls on another grid moved the fold".
+## deficit"; without the grid check, "calls on another grid moved the fold"; without
+## Clear dropping the SNR columns (`SnrFigures` in `dropShotCredit`), "Clear left the
+## receivers' SNR totals".
 ## Omitting the ownership reset left a receiver marked as a mixed append after Clear.
 
 import std/[assertions, atomics, math, options, os, times]
@@ -420,6 +422,8 @@ proc main*() =
       var (d, g) = seeded(path)
       d.exec "UPDATE job_receiver SET template_sources = 3, owned = 1, mixed_append = 1, " &
         "content_id = (SELECT id FROM content), contribution_rev = 2, reset_rev = 1"
+      d.exec "UPDATE job_receiver SET snr_sum = -4.5, snr_count = 3, error_snr_sum = 0.5, " &
+        "error_snr_count = 0.25 WHERE point = 1"
       let before = d.everything
       d.close()
       d = open(path, RecordsAppId, Migrations)
@@ -432,6 +436,9 @@ proc main*() =
       doAssert d.num("SELECT count(*) FROM job_receiver WHERE expected_sources IS NOT NULL " &
         "OR loaded_sources IS NOT NULL OR traces IS NOT NULL OR error_clipped IS NOT NULL") == 0,
         "Clear left the receivers' shot counts"
+      doAssert d.num("SELECT count(*) FROM job_receiver WHERE snr_sum IS NOT NULL OR " &
+        "snr_count IS NOT NULL OR error_snr_sum IS NOT NULL OR " &
+        "error_snr_count IS NOT NULL") == 0, "Clear left the receivers' SNR totals"
       doAssert d.num("SELECT count(*) FROM job_bin") == 0, "Clear left the fold"
       doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 0,
         "Clear kept the files a receiver row lists"

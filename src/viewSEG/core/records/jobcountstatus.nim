@@ -119,6 +119,9 @@ const
     Moved(s: "fault_non_finite", r: "fault_non_finite", err: "error_non_finite"),
     Moved(s: "rms_sum", r: "rms_sum", err: "error_rms_sum", real: true),
     Moved(s: "rms_count", r: "rms_count", err: "error_rms_count")]
+  SnrFigures = ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]
+    ## The SNR totals and their errors. A status change does not move them, so
+    ## they are not in `MovedFigures`; a shot table clear drops them with the rest.
   Traces = 0 ## `MovedFigures` index of traces
   NonKilled = 2 ## of non_killed
   FirstComponent = 3 ## of comp_hydrophone; four in a row
@@ -593,13 +596,14 @@ const
 
 proc dropShotCredit*(db: Database) =
   ## Every shot leaves the table: the R rows' figures, which count valid shots only,
-  ## become unmeasured with their errors, and the fold bins go. The plans
-  ## (`template_sources`) stay. Each receiver loses its file links and mixed-append
+  ## SNR totals included, become unmeasured with their errors, and the fold bins go.
+  ## The plans (`template_sources`) stay. Each receiver loses its file links and mixed-append
   ## history, so a new add starts fresh. Moves the count revision. Caller
   ## holds the transaction.
   var sql = "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
     "error_expected = NULL, error_loaded = NULL, " & ResetOwnershipSql
   for m in MovedFigures: sql.add ", " & m.r & " = NULL, " & m.err & " = NULL"
+  for c in SnrFigures: sql.add ", " & c & " = NULL"
   db.exec sql
   db.exec "DELETE FROM job_receiver_part"
   db.exec "DELETE FROM job_bin"
