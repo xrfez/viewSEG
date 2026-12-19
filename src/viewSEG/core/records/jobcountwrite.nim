@@ -833,6 +833,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
       earlier, file.freshFold)
     if file.kind == jgkShot and db.flagOf(side, id, "valid") == 0:
       # Even an empty call would reset its receiver under Overwrite.
+      # Voiding a credited shot already took off expected and the known loaded share.
+      # Traces, RMS, faults and component parts that cannot be split stay with their errors.
       decision.destinations = false
       decision.fold = jfaSkip
     let read = db.readRow(side, id)

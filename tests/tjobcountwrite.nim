@@ -35,6 +35,7 @@
 ## every stored figure and error of its rows a value of its own.
 ## Keeping the mixed-append mark through Clear left a removed file's RMS on its receiver.
 ## Restricting the void check to replacements let a first Overwrite erase a receiver.
+## Checking only single calls let a replacement debit a void two-call shot a second time.
 ## Debiting every replacement took a void shot's RMS off a receiver that held none of it.
 
 import std/[assertions, options, os, sets, strutils, tables]
@@ -678,6 +679,65 @@ proc main*() =
         doAssert d.scalar("SELECT content_id FROM job_source") == int64(b)
         doAssert d.readRow(1, id) == before, "replacing a void shot changed its receiver"
         doAssert d.scalar("SELECT count(*) FROM job_bin") == 0
+        d.close()
+
+      block twoCalls:
+        # Different components at the two stations leave the split unknown.
+        const Kinds = [ComponentKind.ckVertical, ckInline]
+        proc pairFile(token, time: int64; content: ContentId; rms: float64): JobFileCommit =
+          var owner = figures(2, 2, 2, 2 * rms, 2)
+          owner.all.faults[qfClipped] = 2
+          var rows: seq[JobKeyedRow] = @[]
+          for i, kind in Kinds:
+            var counts = figures(1, 1, 1, rms, 1)
+            counts.components[kind] = counts.all
+            owner.components[kind] = counts.all
+            rows.add JobKeyedRow(line: 3, point: float64(4 + i), counts: counts)
+          result = fileOf(token, 0, 1, content, 0, @[JobKeyedRow(shot: time, counts: owner)],
+            rows, @[])
+
+        var d = open(dir / "void-pair.vsdb", RecordsAppId, Migrations)
+        d.shot(1000)
+        d.shot(2000)
+        let shotId = d.lastInsertRowId
+        d.exec "UPDATE job_source SET source_line = 10, shot_point = 1 WHERE time_utc_us = 2000"
+        d.station(3, 4)
+        let first = d.lastInsertRowId
+        d.station(3, 5)
+        let ids = [first, d.lastInsertRowId]
+        let calls = ShotCallSet(shots: @[ShotCalls(time: 2000, line: 10, point: 1,
+          viaX: @[CalledStation(line: 3, point: 4), CalledStation(line: 3, point: 5)])])
+        let seed = pairFile(1, 1000, d.content(1), 2)
+        let a = pairFile(2, 2000, d.content(2), 6)
+        doAssert d.commitJobFile(seed).status == jfsApplied
+        doAssert d.commitJobFile(a).status == jfsApplied
+        let voidShot = ShotEdit(shot: shotId, column: ShotColumn(role: "status"), value: "0",
+          fields: {sfStatus}, typed: ShotRow(statusText: "0", valid: 0))
+        doAssert d.editShotCell(voidShot, calls).done
+        let before = [d.readRow(1, ids[0]), d.readRow(1, ids[1])]
+        for i, kind in Kinds:
+          let row = before[i].row
+          doAssert row.counts.expected == 1 and row.counts.loaded == 1
+          doAssert row.counts.all.traces == 2 and row.errors.all.traces == 1
+          doAssert row.counts.all.faults[qfClipped] == 2 and row.errors.all.faults[qfClipped] == 1
+          doAssert row.counts.all.rmsSum == 8 and row.errors.all.rmsSum == 4
+          doAssert row.counts.components[kind].rmsSum == 8
+          doAssert row.errors.components[kind].rmsSum == 4
+        var b = pairFile(3, 2000, d.content(3), 10)
+        b.shotRevision = d.scalar("SELECT shot_revision FROM job_meta")
+        for row in b.destinations.mitems:
+          row.counts = JobCountRow()
+        doAssert d.commitJobFile(b).status == jfsApplied
+        doAssert d.readRow(0, shotId).row.counts.all.rmsSum == 20
+        for i, id in ids:
+          doAssert d.readRow(1, id) == before[i], "replacement debited a void two-call shot"
+        let restore = ShotEdit(shot: shotId, column: ShotColumn(role: "status"), value: "1",
+          fields: {sfStatus}, typed: ShotRow(statusText: "1", valid: 1))
+        doAssert d.editShotCell(restore, calls).done
+        for id in ids:
+          let row = d.readRow(1, id).row
+          doAssert row.counts.expected == 2 and row.counts.loaded == 2
+          doAssert row.counts.all.rmsSum == 8 and row.errors.all.rmsSum == 8
         d.close()
 
     block skippedCreditsNothing:

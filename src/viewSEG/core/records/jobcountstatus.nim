@@ -588,7 +588,8 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
 
 const
   ResetOwnershipSql* = "content_id = NULL, owned = 0, mixed_append = 0, " &
-    "contribution_rev = NULL, reset_rev = NULL" ## Clear a row's ownership with its file links.
+    "contribution_rev = NULL, reset_rev = NULL" ## Clears a row's ownership columns.
+                                                ## The caller drops its `job_owner_file` links.
 
 proc dropShotCredit*(db: Database) =
   ## Every shot leaves the table: the R rows' figures, which count valid shots only,

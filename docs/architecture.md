@@ -697,7 +697,11 @@ expects it once.
 
 A void shot's file can update its own row and file links. It leaves receiver rows and
 fold unchanged on both the first add and a replacement. Even under Overwrite, its calls
-do not mark a receiver as reached.
+do not mark a receiver as reached. If the shot was counted before it was voided, the
+status change already removed one expected shot per call and one loaded shot per call
+where the shot was known to be present. With multiple calls, traces, RMS, faults and
+component parts that cannot be split exactly stay on the receivers. Each receiver
+carries its estimated share in the corresponding error (D323).
 For other replacements the old file's share comes off the appended rows and fold
 bins in full, not clamped to what a row holds: exactly where the totals determine it,
 otherwise as whole units spread over the calls it is given, so those calls add back to the
