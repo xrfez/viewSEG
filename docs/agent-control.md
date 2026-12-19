@@ -541,7 +541,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   whole template (see `project.textHeaders.items`). Delete is its `delete`
   action. The read works with the editor open, closed or never opened.
 - Request `{"parts":["outputBinaryOptions"]}` for the Binary header set editor's controls
-  and tooltips (ids `outputBinary.*`). Save, Save as new and Delete hold how many sets the
+  and tooltips (ids `outputBinary.*`). The `outputBinary.value` label is the editor's **Value**
+  column header. Save, Save as new and Delete hold how many sets the
   project keeps and say why they are unavailable without a writable project. Delete is
   unavailable when the catalog is empty. At 32 kept sets, Save as new is unavailable and
   Save can still replace a kept set. The name, the filter, Only fields that are set, the

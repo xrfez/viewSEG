@@ -24,6 +24,8 @@
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
+## Changing the Binary header table's boValue label to "Edited value" while drawing the old
+## Value header fails "Binary header Value label differs from the named read".
 ## Replacing the drawn Binary header Filter tooltip with "Find" fails the named-read comparison.
 ## With BinShownTip omitted, "the shown binary value draws its tooltip did not happen".
 ## Shortening the Results header, Undo import or enabled Delete tooltip fails the
@@ -77,6 +79,7 @@ from viewSEG/ui/imgui/explainmenu import TipWidth
 from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/maplayers
+from viewSEG/view/outputbinaryedit import BinaryWindowTitle
 import utils/[fixtures, jobseed, sigfiles, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -1092,6 +1095,20 @@ proc main*() =
     click("output.binary.edit")
     step("the binary editor shows a value", noop, proc (f: FrameInfo): bool =
       f.markNames("output.binary.shown jobId ").len == 1)
+    step("the Value column matches the named read", proc (f: FrameInfo) =
+      let window = igFindWindowByName(BinaryWindowTitle.cstring)
+      doAssert window != nil, "the Binary header editor is not shown"
+      let table = igTableFindByID(window.ImGuiWindow_GetID_Str("##binary.table", nil))
+      doAssert table != nil, "the Binary header table is not shown"
+      let label = $igTableGetColumnName_TablePtr(table, 2)
+      let options = f.report("""{"parts":["outputBinaryOptions"]}""")[
+        "outputBinaryOptions"]["options"]
+      for row in options:
+        if row["id"].getStr == "outputBinary.value":
+          doAssert label == row["label"].getStr,
+            "Binary header Value label differs from the named read: " & label
+          return
+      doAssert(false, "the named read has no Binary header Value row"), after(2))
     block:
       var cutFrames = 0
       step("the shown binary value draws its tooltip", proc (f: FrameInfo) =

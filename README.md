@@ -107,7 +107,7 @@ active and the picks for the current guide are ready.
 or SEG-D with your edits and trace rules applied, and
 [correlates vibroseis records](docs/user/correlate.md) when asked. SEG-Y output supports
 [text header templates with a preview](docs/user/text-header.md) and
-[binary header sets](docs/user/binary-header.md). The default provenance header records when
+[reusable binary header sets](docs/user/binary-header.md). The default provenance header records when
 the trace headers store positions from the project's survey.
 
 **Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window

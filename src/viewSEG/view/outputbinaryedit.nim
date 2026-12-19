@@ -15,7 +15,6 @@ const
   BinaryWindowTitle* = "Binary header set###output.binary"
   BinColField* = "Field"
   BinColBytes* = "Bytes"
-  BinColValue* = "Value"
   BinColShown* = "In the shown file"
   BinColNote* = "Note"
   BinShownReading* = "The shown file's values are being read."

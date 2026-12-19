@@ -132,7 +132,7 @@ proc refreshShown(ui: var BinaryEditorUi; st: AppState) =
 proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: var Marks;
     outp: var OutputOutput) =
   ## A window of its own: name, a table of every field that can be set with
-  ## a value box, the shown file's value and a note, a filter, and Save, Save
+  ## a Value column for edits, the shown file's value and a note, a filter, and Save, Save
   ## as new, Delete and Cancel. A change is a `ckOutputBinary` command.
   ## At the catalog limit, only a kept name can be saved.
   if not ui.binOpen: return
@@ -182,7 +182,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
         ImGuiID(0))
       igTableSetupColumn(BinColBytes.cstring, ImGui_TableColumnFlags_WidthFixed.cint,
         textWidth("0000-0000") + pad, ImGuiID(1))
-      igTableSetupColumn(BinColValue.cstring, ImGui_TableColumnFlags_WidthFixed.cint,
+      igTableSetupColumn(boValue.binaryLabel.cstring, ImGui_TableColumnFlags_WidthFixed.cint,
         igGetFontSize() * 9, ImGuiID(2))
       igTableSetupColumn(BinColShown.cstring, ImGui_TableColumnFlags_WidthStretch.cint, 1.4,
         ImGuiID(3))
