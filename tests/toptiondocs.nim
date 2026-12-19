@@ -151,8 +151,7 @@ proc main*() =
 
   block outputBinaryWindowOptions:
     ## Seen to fail: giving the Save as new row the Save words made the label check fail.
-    ## Seen to fail: changing the Filter row's words in `Words` (core/outputbinarydocs.nim)
-    ## made the row differ from `binaryTip`; Save as new naming no whole set loses its location.
+    ## Omitting the whole set's location from Save as new's change fails the location check.
     var st = initAppState()
     defer: st.shutdown()
     let rows = st.binaryDocs

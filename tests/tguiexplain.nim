@@ -26,7 +26,10 @@
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
 ## Changing the Binary header table's boValue label to "Edited value" while drawing the old
 ## Value header fails "Binary header Value label differs from the named read".
-## Replacing the drawn Binary header Filter tooltip with "Find" fails the named-read comparison.
+## Replacing the Filter tooltip at outbinary.nim's draw site with "Find" fails
+## "Binary header filter tooltip cut".
+## Replacing the enabled Delete tooltip at outbinary.nim's draw site with "Wrong" fails
+## "Binary header delete tooltip cut" after reopening the chosen set.
 ## With BinShownTip omitted, "the shown binary value draws its tooltip did not happen".
 ## Shortening the Results header, Undo import or enabled Delete tooltip fails the
 ## named-read comparison for that control.
@@ -1133,9 +1136,16 @@ proc main*() =
         f.moveMouse(rect.centre),
         proc (f: FrameInfo): bool =
           drawsTooltip(BinNothingToDelete, "Binary header delete", cutFrames))
-    click("output.binary.cancel")
-    step("the binary editor closes", noop, proc (f: FrameInfo): bool =
-      f.markOf("output.binary.cancel").size.x == 0)
+    click("output.binary.save")
+    step("the saved binary set is chosen", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.binary.cancel").size.x == 0 and f.core.outputBinaryInEffect == "Survey set")
+    click("output.binary.edit")
+    step("the chosen binary set is loaded", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.binary.name Survey set").size.x > 0)
+    reportTip("Binary header", "outputBinary", "delete", "output.binary.delete")
+    click("output.binary.delete")
+    step("the binary set is deleted", noop, proc (f: FrameInfo): bool =
+      f.markOf("output.binary.cancel").size.x == 0 and f.core.outputBinariesInEffect.len == 0)
     click("output.changeSource")
     step("only the shown fixture is ticked", noop, proc (f: FrameInfo): bool =
       f.markOf("output.ready").size.x > 0 and

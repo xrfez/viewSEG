@@ -1588,6 +1588,8 @@ proc main*() =
     ## "Save was offered without a project". Seen to fail: with the cap test taken out of
     ## Save's change, "Save at the cap still offers a new name". Seen to fail: Delete
     ## without the empty-catalog reason fails "Delete was offered with an empty catalog".
+    ## Using the stored count instead of the live count in binaryDocs fails
+    ## "Save as new was offered at the set limit" with 31 held sets beside one stored set.
     var st = initAppState()
     defer: st.shutdown()
     const named = """{"parts":["outputBinaryOptions"]}"""
@@ -1633,8 +1635,8 @@ proc main*() =
       doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
         emptyDelete{"whyNot"}.getStr == BinNothingToDelete,
         "Delete was offered with an empty catalog"
-      proc keep(name: string) =
-        st.apply Command(kind: ckOutputBinary, binaryAction: obaSave,
+      proc keep(name: string; origin = coWindow) =
+        st.apply Command(kind: ckOutputBinary, origin: origin, binaryAction: obaSave,
           binarySet: OutputBinary(name: name,
             entries: @[BinaryEntry(field: "jobId", value: "3")]))
       keep("Field")
@@ -1647,9 +1649,11 @@ proc main*() =
             item["value"] == %"1 kept", $level & ": " & $item
         doAssert "adds the set" in readRows().row("save")["change"].getStr,
           "Save below the cap no longer offers a new name"
-      for i in 1 ..< MaxOutputBinaries: keep("Field " & $i)
+      st.agentLevel = alChange
+      for i in 1 ..< MaxOutputBinaries: keep("Field " & $i, coAgent)
       doAssert st.settle(st.outputBinariesInEffect.len == MaxOutputBinaries),
         "the catalog is not full"
+      doAssert st.project.doc.outputBinaries.len == 1, "held sets were stored in the project"
       for level in [alKeep, alChange]:
         st.agentLevel = level
         let full = readRows()
