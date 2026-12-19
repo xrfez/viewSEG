@@ -11,6 +11,8 @@
 ##
 ## Seen to fail with the catalog limit left out of the save controls:
 ## "Save closed the full text catalog draft".
+## Seen to fail with the editor's count read from the project's stored catalog
+## instead of the one in effect: "Save closed the held text catalog draft".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With the keep-own note hidden, "the live source position has no keep-own note".
@@ -264,6 +266,77 @@ proc main*() =
 
     proc rowChosen(f: FrameInfo): bool = f.markOf("output.text Survey").size.x > 0
     step("the row names Survey", noop, rowChosen)
+
+    # the catalog in effect is an agent's held set on top of the document's one
+    # template: the editor's limit must count what is in effect, not the document
+    block heldAtLimit:
+      proc agentChange(f: FrameInfo): bool =
+        f.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+        result = true
+      step("the agent is at change", agentChange,
+        proc (f: FrameInfo): bool = f.core.agentLevel == alChange)
+      proc fillHeld(f: FrameInfo): bool =
+        for i in 1..<MaxOutputTexts:
+          f.apply Command(kind: ckOutputText, origin: coAgent, textAction: otaSave,
+            textTemplate: OutputText(name: "Held " & $i, lines: @["C 1 HELD"]))
+        result = true
+      step("an agent's templates fill the catalog in effect", fillHeld,
+        proc (f: FrameInfo): bool =
+        f.core.outputTextsInEffect.len == MaxOutputTexts and
+          f.core.project.doc.outputTexts.len == 1)
+      step("the Survey draft opens", edit, named)
+      step("the name box has the keyboard", focusName, typingNow)
+      proc renameHeld(f: FrameInfo): bool =
+        f.pressKey(skEnd, true)
+        f.pressKey(skEnd, false)
+        f.typeText("X")
+        result = true
+      proc surveyX(f: FrameInfo): bool = f.markOf("output.text.name SurveyX").size.x > 0
+      step("the draft is named SurveyX", renameHeld, surveyX)
+
+      var before = 0
+      proc keepsDraft(f: FrameInfo; action: string): bool =
+        doAssert surveyX(f), action & " closed the held text catalog draft"
+        doAssert f.core.project.doc.outputTexts.len == 1,
+          action & " wrote an agent's template to the document"
+        doAssert f.core.outputTextsInEffect.len == MaxOutputTexts
+        for entry in f.core.log.since(before):
+          doAssert entry.source != "commands", action & " sent a command: " & entry.text
+        result = true
+      proc clickHeldSave(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        result = clickWhen(f, "output.text.save")
+      proc saveDimmed(f: FrameInfo): bool =
+        discard keepsDraft(f, "Save")
+        f.markOf("output.text.save.dim " & outputTextCap()).size.x > 0
+      step("Save is dimmed with the limit at the held limit", clickHeldSave, saveDimmed)
+      proc heldShortcut(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skEnter, true, {smCtrl})
+        f.pressKey(skEnter, false, {smCtrl})
+        f.pressKey(skCtrl, false)
+        result = true
+      step("Ctrl+Enter keeps the held draft open", heldShortcut,
+        proc (f: FrameInfo): bool = keepsDraft(f, "Ctrl+Enter"))
+      proc clickHeldSaveNew(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        result = clickWhen(f, "output.text.savenew")
+      proc saveNewDimmed(f: FrameInfo): bool =
+        discard keepsDraft(f, "Save as new")
+        f.markOf("output.text.savenew.dim " & outputTextCap()).size.x > 0
+      step("Save as new is dimmed with the limit at the held limit", clickHeldSaveNew,
+        saveNewDimmed)
+      proc cancelHeld(f: FrameInfo): bool = clickWhen(f, "output.text.cancel")
+      step("Cancel closes the held draft", cancelHeld,
+        proc (f: FrameInfo): bool = f.markOf("output.text.window").size.x == 0)
+      proc dropHeld(f: FrameInfo): bool =
+        f.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+        f.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+        result = true
+      step("the agent's templates are dropped below change", dropHeld,
+        proc (f: FrameInfo): bool =
+        f.core.outputTextsInEffect.len == 1 and f.core.outputTextInEffect == "Survey")
 
     proc fillCatalog(f: FrameInfo): bool =
       for i in 1..<MaxOutputTexts:

@@ -11,6 +11,8 @@
 ##
 ## Seen to fail with the catalog limit left out of the save controls:
 ## "Save closed the full binary catalog draft".
+## Seen to fail with the editor's count read from the project's stored catalog
+## instead of the one in effect: "Save closed the held binary catalog draft".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With VIEWSEG_SCREENSHOTS set, the row and the editor are saved as PNG files there.
@@ -212,6 +214,78 @@ proc main*() =
       f.shot "output-binary-row-chosen.png"
       true
     step("the row names Survey", noop, rowChosen)
+
+    # the catalog in effect is an agent's held set on top of the document's one
+    # set: the editor's limit must count what is in effect, not the document
+    block heldAtLimit:
+      proc agentChange(f: FrameInfo): bool =
+        f.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+        result = true
+      step("the agent is at change", agentChange,
+        proc (f: FrameInfo): bool = f.core.agentLevel == alChange)
+      proc fillHeld(f: FrameInfo): bool =
+        for i in 1..<MaxOutputBinaries:
+          f.apply Command(kind: ckOutputBinary, origin: coAgent, binaryAction: obaSave,
+            binarySet: OutputBinary(name: "Held " & $i,
+              entries: @[BinaryEntry(field: "jobId", value: "1")]))
+        result = true
+      step("an agent's sets fill the catalog in effect", fillHeld,
+        proc (f: FrameInfo): bool =
+        f.core.outputBinariesInEffect.len == MaxOutputBinaries and
+          f.core.project.doc.outputBinaries.len == 1)
+      step("the Survey draft opens", edit, named)
+      step("the name box has the keyboard", focusName, typingNow)
+      proc renameHeld(f: FrameInfo): bool =
+        f.pressKey(skEnd, true)
+        f.pressKey(skEnd, false)
+        f.typeText("X")
+        result = true
+      proc surveyX(f: FrameInfo): bool = f.markOf("output.binary.name SurveyX").size.x > 0
+      step("the draft is named SurveyX", renameHeld, surveyX)
+
+      var before = 0
+      proc keepsDraft(f: FrameInfo; action: string): bool =
+        doAssert surveyX(f), action & " closed the held binary catalog draft"
+        doAssert f.core.project.doc.outputBinaries.len == 1,
+          action & " wrote an agent's set to the document"
+        doAssert f.core.outputBinariesInEffect.len == MaxOutputBinaries
+        for entry in f.core.log.since(before):
+          doAssert entry.source != "commands", action & " sent a command: " & entry.text
+        result = true
+      proc clickHeldSave(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        result = clickWhen(f, "output.binary.save")
+      proc saveDimmed(f: FrameInfo): bool =
+        discard keepsDraft(f, "Save")
+        f.markOf("output.binary.save.dim " & outputBinaryCap()).size.x > 0
+      step("Save is dimmed with the limit at the held limit", clickHeldSave, saveDimmed)
+      proc heldShortcut(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skEnter, true, {smCtrl})
+        f.pressKey(skEnter, false, {smCtrl})
+        f.pressKey(skCtrl, false)
+        result = true
+      step("Ctrl+Enter keeps the held draft open", heldShortcut,
+        proc (f: FrameInfo): bool = keepsDraft(f, "Ctrl+Enter"))
+      proc clickHeldSaveNew(f: FrameInfo): bool =
+        before = f.core.log.nextSerial
+        result = clickWhen(f, "output.binary.savenew")
+      proc saveNewDimmed(f: FrameInfo): bool =
+        discard keepsDraft(f, "Save as new")
+        f.markOf("output.binary.savenew.dim " & outputBinaryCap()).size.x > 0
+      step("Save as new is dimmed with the limit at the held limit", clickHeldSaveNew,
+        saveNewDimmed)
+      proc cancelHeld(f: FrameInfo): bool = clickWhen(f, "output.binary.cancel")
+      step("Cancel closes the held draft", cancelHeld,
+        proc (f: FrameInfo): bool = f.markOf("output.binary.window").size.x == 0)
+      proc dropHeld(f: FrameInfo): bool =
+        f.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+        f.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+        result = true
+      step("the agent's sets are dropped below change", dropHeld,
+        proc (f: FrameInfo): bool =
+        f.core.outputBinariesInEffect.len == 1 and f.core.outputBinaryInEffect == "Survey")
 
     proc fillCatalog(f: FrameInfo): bool =
       for i in 1..<MaxOutputBinaries:
