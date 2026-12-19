@@ -101,8 +101,8 @@ the database for the held survey. Update checks only changed originals.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
-of them, the kept join, the map copies kept in step with the records thread and
-the shot table's sort step write, so they stay in `core/state`.
+of them, the kept join and the map copies kept in step with the records thread are also
+writes. The shot table's sort step writes to the sort in `core/flows/shotlog.nim`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
@@ -341,6 +341,13 @@ its entry is deleted. It uses `base` to apply selection and command rules, `surv
 the project document changed, `files` to restart correlation and
 `plots` to show when a deleted reference is no longer available. `core/state` dispatches
 the commands and job replies.
+
+`core/flows/shotlog.nim` follows the trace under the pointer, the selected signature or the
+selected file to a shot-table row. It advances the table's sort and maps selected rows to
+survey points and to traces of the file shown. It uses `base` to show a record and pin a trace
+map's job inputs, `files` to replace the shown file and `project` to stop an obsolete trace
+map. `core/state` passes on `followAnswer` and `shotSortStep` and routes selection and trace
+map completion to the flow.
 
 `core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
 record's noise check and the map filters. It starts and cancels pick jobs, takes their

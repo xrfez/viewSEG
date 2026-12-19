@@ -192,6 +192,10 @@ const
     ("core/flows/references", "core/flows/files"),
     ("core/flows/references", "core/flows/plots"),
     ("core/flows/references", "core/flows/survey"),
+    # The shot log shows records, pins the trace-map job's inputs and stops obsolete maps.
+    ("core/flows/shotlog", "core/flows/base"),
+    ("core/flows/shotlog", "core/flows/files"),
+    ("core/flows/shotlog", "core/flows/project"),
     # Replacing a file closes unused sessions and keeps files used by analysis windows.
     ("core/flows/files", "core/flows/base"),
     ("core/flows/files", "core/flows/plots"),
@@ -225,7 +229,7 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 104),
-    ("followInspect", 184), ("selectShotRows", 64),
+    ("followInspect", 184),
     ("endMemoryWork", 67), ("takeImported", 61),
     ("onFinished", 187),
     ("takeWatched", 62), ("editTraces", 112),
@@ -238,6 +242,7 @@ const
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
     ("core/flows/references.nim", "takeReferences", 80),
+    ("core/flows/shotlog.nim", "selectShotRows", 64),
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "takeMade", 66),
@@ -1242,7 +1247,7 @@ proc main*() =
     doAssert "`core/state` passes on what `appstate` exports except" notin arch
     doAssert "It does not export the module itself" in arch
     doAssert "reads file memory: the records database, the reference archive" notin arch
-    doAssert "the shot table's sort step write, so they stay in `core/state`" in arch
+    doAssert "The shot table's sort step writes to the sort in" in arch
     doAssert "imports `core/appstate` or a module of `core/reads/`" in arch
     let app = readFile(srcDir / "core" / "appstate.nim")
     doAssert "What a request handed to the store thread was for" in app

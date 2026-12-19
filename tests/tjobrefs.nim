@@ -50,6 +50,8 @@
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
+## With the shot-trace pins listed under `core/state.nim`, the guard reported both shot log
+## flow pins as new on PinnedRefs.
 ##
 ## A replaced map check keeps its stations and relations while its worker is stopped in
 ## the read, including after abandonment and a file or project close. Quit pins its inputs
@@ -304,8 +306,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/flows/survey.nim", "calls.join", "JoinedSurvey"),
     ("core/flows/records.nim", "held.pin",
       "ShotTableSink ShotEditSink StoreSink ShotLogSink ShotInput"),
-    ("core/state.nim", "index", "ShotIndex"),
-    ("core/state.nim", "state.stSink", "ShotTraceSink"),
+    ("core/flows/shotlog.nim", "index", "ShotIndex"),
+    ("core/flows/shotlog.nim", "state.stSink", "ShotTraceSink"),
     ("core/state.nim", "state.cutSink", "CutSink"),
     ("core/state.nim", "state.spsSink", "SpsSink"),
     ("core/flows/files.nim", "state.recSink", "RecordingSink"),
