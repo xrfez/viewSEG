@@ -168,6 +168,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   ## the columns the chunk's windows span (a view's listen traces whole), on the samples as
   ## loaded. A complete unrotated node, including one of three unnamed components
   ## (`incompleteOf`), gets one value from its summed powers. Each component must be measured.
+  ## Each measured row's `snrCarry` says whether it carries its unit's value (`carriesOf`).
   ## Returns the file's words when it is found cut short ("" otherwise); raises
   ## `JobCancelledError` when `progress` says stop.
   template f: untyped = file[]
@@ -243,6 +244,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
   all.traceRolesInto(gatherDomainOf(all), rotated, roles)
   let units = unitsOf(roles)
   let incomplete = incompleteOf(units, roles, keys)
+  let carries = carriesOf(units, roles, keys)
   for u, unit in units:
     var whole = incomplete[u] == snMeasured
     if roles[unit[0]].withoutNode and b.snrWhy[unit[0]] == snMeasured:
@@ -254,7 +256,7 @@ proc measureSnr(file: ptr SeismicFile; path: string; traces: Slice[int];
       for r in unit:
         if db.isNaN: b.snrWhy[r] = snFlat
         elif db == -Inf: b.snrWhy[r] = snFlatAfter
-        else: b.snrDb[r] = db
+        else: (b.snrDb[r], b.snrCarry[r]) = (db, carries[r])
     else:
       for r in unit:
         if b.snrWhy[r] == snMeasured:
@@ -311,7 +313,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   result = FirstBreaks(state: bkDone, first: traces.a, pickMs: newSeq[float64](n),
     modelMs: newSeq[float64](n), confidence: newSeq[float64](n), shiftMs: newSeq[float64](n),
     flagged: newSeq[bool](n), dtMs: NaN, thresholdMs: NaN, receiverGather: gather,
-    snrDb: newSeq[float64](n), snrWhy: newSeq[SnrReason](n), snrGapMs: NaN)
+    snrDb: newSeq[float64](n), snrWhy: newSeq[SnrReason](n), snrCarry: newSeq[SnrCarry](n),
+    snrGapMs: NaN)
   for i in 0 ..< n:
     result.pickMs[i] = NaN
     result.modelMs[i] = NaN

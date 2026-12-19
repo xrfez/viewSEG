@@ -9,6 +9,9 @@
 ## counted as holding the survey's), and with the receiver row found by walking the whole
 ## receiver list for each trace (5000 lookups against 200 000 receivers took 18 s, not
 ## milliseconds).
+## Each trace the record's first breaks measured adds its SNR to its receiver and its shot in
+## the rows the preview drops (read through `jobRowsTap`); seen to fail with the first breaks
+## left out of the job feed.
 ## A shot table made of two logs' rows, with a joined survey, counts the expected subtotal
 ## and leaves the station tables of a scan without job counts and the figures of the Missing
 ## traces job.
@@ -16,8 +19,9 @@
 import std/[atomics, math, monotimes, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[edits, filejobs, filesystem, foldjobs, jobs, missingjobs, noisearea,
-  qualityjobs, recordingkind,
+import processSEG/synth
+import viewSEG/core/[components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks,
+  foldjobs, jobs, missingjobs, noisearea, qualityjobs, recordingkind,
   session, shotfollowtarget, shotlog, survey, surveyjobs]
 import viewSEG/core/records/jobcountrows
 import utils/[fixtures, qualityfolders, shotinputs, waiting]
@@ -165,6 +169,51 @@ proc scanRows(paths: seq[string]; kind: RecordingKind; x, o: ref SurveyGeometry;
   doAssert result.missingCounted, layout & ": missing not counted"
   sameMissing(result.missing, missingScan(paths, kind, x, o))
 
+const SnrTraces = 48
+
+proc writeSnrShot(path: string; time: float64) =
+  ## A shot of `SnrTraces` hydrophones, receivers 10/1 .. 10/48 at offsets 100 m + 50 m each,
+  ## of white noise with a sine from the first break on: every third trace strong, the next
+  ## weak, the next noise alone; receiver 10/8 dead (not measured).
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 1000, time: time))
+  var buf = newSeq[float32](1000)
+  for i in 0 ..< SnrTraces:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs) = (7.0, float64(i + 1), 2000.0)
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 99.0, 1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, float64(i + 1), 1'i16)
+    (k.component, k.sensorType) = (1'u8, 1'u8)
+    k.offset = 100 + 50 * float64(i)
+    (k.srcX, k.srcY, k.rcvX, k.rcvY) = (0.0, 0.0, k.offset, 0.0)
+    k.status = if i == 7: tsDead else: tsLive
+    let amp = 0.1 * sqrt(2 * [100.0, 1.0, 0.0][i mod 3])
+    let at = 20 + 0.4 * k.offset
+    for j in 0 ..< buf.len:
+      let t = float64(j) * 2
+      buf[j] = if t >= at: float32(amp * sin(2 * PI * 25 * (t - at) / 1000)) else: 0
+    buf.addNoise(0.1, int64(i + 1))
+    w.writeTrace(k, buf)
+  doAssert w.close().len == 0, "file was not written: " & path
+
+var tappedShot: Atomic[int64] ## the time of the shot whose row `tapSnr` reads
+
+var tappedRows: array[SnrTraces + 1, tuple[all, own: (float64, int64)]]
+  ## per receiver point: its All and hydrophone SNR tallies; [0]: the shot's All
+
+proc tapSnr(rows: JobCountRows) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    for p in 1 .. SnrTraces:
+      let key = stationKey(10, float64(p), 0)
+      if key in rows.receivers:
+        let r = rows.receivers[key]
+        tappedRows[p] = (all: (r.all.snrSum, r.all.snrCount),
+          own: (r.components[ckHydrophone].snrSum, r.components[ckHydrophone].snrCount))
+    let shot = tappedShot.load
+    if shot in rows.sources:
+      let r = rows.sources[shot]
+      tappedRows[0].all = (r.all.snrSum, r.all.snrCount)
+
 proc main*() =
   block a_trace_finds_its_receiver_row_without_walking_the_list:
     var list = FoldStations()
@@ -247,6 +296,45 @@ proc main*() =
       var left: seq[string] = @[]
       for f in walkFiles(scratch / "*"): left.add f
       doAssert left.len == 0, "the selection's scratch data must go with it: " & $left
+
+    block each_measured_trace_adds_its_snr_before_the_preview_drops_the_rows:
+      # Seen to fail with the record's first breaks left out of the job feed: "receiver 1:
+      # (all: (0.0, 0), own: (0.0, 0)) not B1's 17.55911480845002".
+      let path = fx.dir / "snr.sgd"
+      writeSnrShot(path, 1_700_000_500.0)
+      var f = openSeismic(path, keys = true)
+      let b1 = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+      f.close()
+      doAssert b1.snr.measured >= SnrTraces div 2, "B1 measured " & $b1.snr
+      var stations: array[PointRole, FoldStations]
+      stations[prSource] = FoldStations(stations: @[Station(line: 1, point: 99, index: 1)],
+        xs: @[0.0], ys: @[0.0])
+      var snrRoster: seq[StationKey] = @[]
+      for p in 1 .. SnrTraces:
+        stations[prReceiver].stations.add Station(line: 10, point: float64(p), index: 1)
+        stations[prReceiver].xs.add 50 + 50 * float64(p)
+        stations[prReceiver].ys.add 0.0
+        snrRoster.add stationKey(10, float64(p), 0)
+      let sx = surveyOf(xRec(7, "1.00", "99.00", 1, SnrTraces, 10, 1, SnrTraces))
+      let sjoined = newJoinedSurvey(sx, move stations)
+      let inputs = tableInputs(ShotView(rows: @[Shot(timeUtcUs: some(shotTime(path)),
+        sourceLine: 1, shotPoint: 99)]), snrRoster, sx, nil, scratchDir = scratch)
+      tappedRows = default(typeof(tappedRows))
+      tappedShot.store(shotTime(path))
+      jobRowsTap = tapSnr
+      let r = scan(@[path], rkShotGather, sx, nil, inputs, QualityJoin(survey: addr sjoined[]))
+      jobRowsTap = nil
+      doAssert r.jobCountsWhy.len == 0 and r.jobCounts.traces == SnrTraces,
+        "not counted: " & r.jobCountsWhy & " " & $r.jobCounts.traces
+      var (sum, count) = (0.0, 0'i64)
+      for i in 0 ..< SnrTraces:
+        let db = b1.snrDb[i]
+        let want = if db.isNaN: (0.0, 0'i64) else: (db, 1'i64)
+        doAssert tappedRows[i + 1].all == want and tappedRows[i + 1].own == want,
+          "receiver " & $(i + 1) & ": " & $tappedRows[i + 1] & " not B1's " & $db
+        if not db.isNaN: (sum, count) = (sum + db, count + 1)
+      doAssert tappedRows[0].all == (sum, count),
+        "the shot: " & $tappedRows[0].all & " not " & $(sum, count)
 
     block a_receiver_split_over_two_files_is_one_receiver:
       # receiver 20/90 recording shots 5/1 (one file) and 5/2 (another); 5/3 is not in either

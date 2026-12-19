@@ -16,7 +16,9 @@
 ##   A node of three unnamed components can share a value when it has one live trace of
 ##   each of the record's three ordinals (`incompleteOf`). Other unnamed nodes have the
 ##   reason `snNodeUnnamed`. An unrotated geophone with no known station (`withoutNode`)
-##   also has no value. One component alone is never compared.
+##   also has no value. One component alone is never compared. Toward a station's mean each
+##   measured unit counts once (`SnrCarry`, `carriesOf`): a node in All alone, any other unit
+##   in All and its component's group.
 ## - **No value** (`SnrReason`): a trace killed or dead, one the picker left out, one with no
 ##   model time, no room for the noise window before the break or the signal window after it,
 ##   zero total power or non-finite samples in either window. A flat component can contribute
@@ -61,6 +63,13 @@ type
       ## an unnamed node lacks the required three live components or record ordinals
     snNoStation = "an unrotated geophone whose node's station is not known"
       ## its components cannot be summed, and one alone is not compared
+
+  SnrCarry* = enum
+    ## What a trace's value adds to its station's mean SNR, so that each measured unit counts
+    ## once (`carriesOf`).
+    scNone ## nothing: no value, or another trace of its node carries the node's
+    scOwn ## its own unit's (a hydrophone, a rotated axis): in All and its component's group
+    scNode ## its unrotated node's: in All alone, in no component group
 
   SnrSummary* = object
     ## The record's figure: the median of its measured traces.
@@ -114,6 +123,9 @@ func unitsOf*(roles: openArray[TraceRole]): seq[seq[int]] =
     else:
       result.add @[r]
 
+func axisOf(k: TraceKeys): ComponentKind {.inline.} =
+  kindOf(if k.sensorType != 0: k.sensorType else: componentOf(k))
+
 func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
     keys: openArray[TraceKeys]): seq[SnrReason] =
   ## Each unit's reason for incomplete components, or `snMeasured` if they allow measurement.
@@ -134,7 +146,7 @@ func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
       var ordinals: set[uint8]
       for r in u:
         let k = keys[r]
-        axes.incl kindOf(if k.sensorType != 0: k.sensorType else: componentOf(k))
+        axes.incl axisOf(k)
         if (k.traceCode, k.sensorType) == (1'i16, 0'u8):
           ordinals.incl k.component
       if axes == {ckOther}:
@@ -142,6 +154,23 @@ func incompleteOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
           result[i] = snNodeUnnamed
       elif u.len != 3 or axes != {ckVertical, ckInline, ckCrossline}:
         result[i] = snNodeAxes
+
+func carriesOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
+    keys: openArray[TraceKeys]): seq[SnrCarry] =
+  ## Per row, what its value carries when its unit is measured (`SnrCarry`). A unit of one row
+  ## carries its own. A node of named axes is carried by its vertical alone. Every component of
+  ## a node of three unnamed components carries the node's value: they share one physical
+  ## component at the station, of which the job keeps one copy, whichever ordinal comes first.
+  result = newSeq[SnrCarry](roles.len)
+  for u in units:
+    if roles[u[0]].inNode:
+      var unnamed = true
+      for r in u:
+        if axisOf(keys[r]) != ckOther: unnamed = false
+      for r in u:
+        if unnamed or axisOf(keys[r]) == ckVertical: result[r] = scNode
+    else:
+      for r in u: result[r] = scOwn
 
 func snrSummary*(snrDb: openArray[float64]): SnrSummary =
   ## The median of the values in `snrDb` that are not NaN, and how many there are of how many.

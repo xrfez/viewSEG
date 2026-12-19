@@ -203,6 +203,15 @@ type
 var derivedBuilds*: Atomic[int]
   ## How many times scans derived O records: read only by tests.
 
+var jobRowsTap*: proc (rows: JobCountRows) {.nimcall, gcsafe.}
+  ## Given, on the scan's thread, the rows each job count finishes: the preview's before it
+  ## drops them (`shownCounts`), each file's of an add before they are parked. Nil but in
+  ## tests, which read the in-memory tallies through it.
+
+proc tapRows(rows: JobCountRows) =
+  {.cast(gcsafe).}:
+    if jobRowsTap != nil: jobRowsTap(rows)
+
 proc newJobCountInputs*(table: ref ShotTableView; joined: JoinedSurvey;
     shots, receivers: ref SurveyGeometry; grid = none(Binning);
     scratchDir = ""): JobCountInputs =
@@ -378,11 +387,13 @@ proc receiverRecordRow*(rows: ReceiverRows; k: TraceKeys; code: string): int =
   0
 
 proc jobFeed(f: ptr SeismicFile; g: Slice[int]; held: openArray[TraceAmplitude];
-    missed, killed, noisyAt, weakAt: HashSet[int]; job: ptr JobCountInputsObj; shot: bool;
-    survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; traceMatch: TraceMatch;
-    it: ItemContext): JobGatherFeed =
+    missed, killed, noisyAt, weakAt: HashSet[int]; br: FirstBreaks;
+    job: ptr JobCountInputsObj; shot: bool; survey: ptr SurveyGeometry;
+    receivers: ptr ReceiverRows; traceMatch: TraceMatch; it: ItemContext): JobGatherFeed =
   ## Gather `g`'s seismic traces as job observations, from the statistics in `held` (the
-  ## gather's, first trace first) and the tests' judgements; a trace whose samples could not
+  ## gather's, first trace first), the tests' judgements and the SNR the record's judgement
+  ## measured (`br`: a trace that carries its unit's value, `snrCarryOf`, gives its dB and
+  ## whether it is a node's; the samples are not read again); a trace whose samples could not
   ## be read (`missed`) keeps its keys. The positions are the survey's alone: a header
   ## coordinate is never one. `receivers` indexes the survey's receiver list, in the order
   ## the files gave it: `receiverRow` is the record the join applied, so the one listed first
@@ -402,6 +413,9 @@ proc jobFeed(f: ptr SeismicFile; g: Slice[int]; held: openArray[TraceAmplitude];
         o.noisy = afNoisy in a.flags
         o.weakTested = t in weakAt
         o.weak = afWeak in a.flags
+        let carry = br.snrCarryOf(t)
+        if carry != scNone:
+          (o.snrDb, o.snrNode) = (some(br.snrOf(t)), carry == scNode)
       if job.fold and survey != nil:
         var joined = k
         (joined.srcX, joined.srcY, joined.rcvX, joined.rcvY) = (NaN, NaN, NaN, NaN)
@@ -532,7 +546,8 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
         for i in 0 ..< rec.len: held[g.a - heldFrom + i] = rec[i]
       if job != nil:
         feeds.add jobFeed(f, g, held.toOpenArray(g.a - heldFrom, g.b - heldFrom), missedAll,
-          killed, noisyAt, weakAt, job, domain == rdSource, survey, receivers, traceMatch, it)
+          killed, noisyAt, weakAt, br, job, domain == rdSource, survey, receivers, traceMatch,
+          it)
       note(g.b, br)
       it.fileProgress((last + 1 + noted) div 2, n)
     first = last + 1
@@ -952,7 +967,9 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         elif st.jobWhy.len > 0: into.result.jobCountsWhy = st.jobWhy
         else:
           try:
-            into.result.jobCounts = shownCounts(finishJobCountRows(move st.rows, st.plan))
+            var rows = finishJobCountRows(move st.rows, st.plan)
+            tapRows(rows)
+            into.result.jobCounts = shownCounts(move rows)
           except CatchableError as e:
             into.result.jobCountsWhy = if e.msg.len > 0: e.msg else: $e.name
         into.result.missingCounted = true
@@ -966,6 +983,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         st.jobWhy.len == 0:
       fileOut[] = finishJobFileRows(move st.rows, st.plan,
         st.counts.unanimousSide == rsShot)
+      tapRows(fileOut[].rows)
   except JobCancelledError:
     raise
   except SegCancelledError:

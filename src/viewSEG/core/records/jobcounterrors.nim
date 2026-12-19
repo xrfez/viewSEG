@@ -33,6 +33,8 @@ type
     faults*: array[Finding, float64]
     rmsSum*, rmsCount*: float64
     noisyTested*, noisy*, weakTested*, weak*, missingComponents*: float64
+    snrSum*, snrCount*: float64
+      ## The errors of the in-memory SNR tallies: zero, as the store does not hold them yet.
 
   JobRowErrors* = object ## The error of each field of `JobCountRow`, in the same order.
     expected*, loaded*: float64

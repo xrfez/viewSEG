@@ -3,7 +3,9 @@
 ## A shot is keyed by its time (UTC microseconds), never by a log index or a
 ## row number (D386). Presence uses shot/receiver pairs; trace quality also
 ## distinguishes the component. A build given a grid also reduces the called traces
-## to fold at their joined survey positions (`jobcountfold`, D440).
+## to fold at their joined survey positions (`jobcountfold`, D440). Each measured unit's
+## signal-to-noise ratio (dB) is summed and counted once (`JobTraceObservation.snrDb`,
+## `JobTraceCounts.snrSum`), in memory only.
 
 import std/[algorithm, math, options, sequtils, sets, tables]
 import parseSEG
@@ -29,6 +31,10 @@ type
       ## The survey positions the join chose for its source and receiver, in the grid's
       ## basis; NaN when the survey has none. Only a build with a grid reads them.
     receiverRow*: int ## Where that receiver record is listed in the survey files (fold ties).
+    snrDb*: Option[float64]
+      ## The signed SNR (dB) of the measured unit the trace carries (`snrwindows.SnrCarry`):
+      ## none when it carries none (not measured, or another trace of its node carries it).
+    snrNode*: bool ## `snrDb` is its node's: it counts in All alone, in no component group.
 
   JobTraceCounts* = object         ## Measured trace totals for all or one named component.
     traces*: int64                 ## Distinct eligible physical trace keys, including kills.
@@ -42,6 +48,10 @@ type
     weakTested*: int64             ## Denominator for the weak count, after eligibility and distance checks.
     weak*: int64                   ## Number of tested traces that fell below the weak limit.
     missingComponents*: int64      ## Component gaps among present stations for this file.
+    snrSum*: float64
+      ## Sum of the signed SNR (dB) of the measured units: a node once, in All alone; any other
+      ## unit in All and its component's group. Kept in memory only, not stored.
+    snrCount*: int64 ## Measured units in `snrSum`. An unmeasured unit adds to neither.
 
   JobCountRow* = object ## Called and present stations, with their trace totals.
     owned*: bool
@@ -108,6 +118,8 @@ type
     faults: set[Finding]
     rms: Option[float64]
     noisyTested, noisy, weakTested, weak: bool
+    snr: Option[float64]    ## the unit's dB the copy carries
+    snrGroup: ComponentKind ## the group `snr` counts in beside All; `ckOther` for none
 
   JobCountBuild* = object ## One file's temporary calls and deduplicated observations.
     rows: JobCountRows
@@ -205,8 +217,8 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
       shot INTEGER, line REAL, point REAL, component INTEGER,
       kind INTEGER, rank INTEGER, non_killed INTEGER, unusable INTEGER,
       faults INTEGER, rms REAL, noisy_tested INTEGER, noisy INTEGER,
-      weak_tested INTEGER, weak INTEGER, duplicates INTEGER NOT NULL DEFAULT 0,
-      UNIQUE (shot, line, point, component)
+      weak_tested INTEGER, weak INTEGER, snr REAL, snr_group INTEGER,
+      duplicates INTEGER NOT NULL DEFAULT 0, UNIQUE (shot, line, point, component)
     );
     CREATE TABLE owned (shot INTEGER PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE source_seen (
@@ -232,8 +244,8 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
   result.trace = result.workspace.prepare("""
     INSERT INTO observations(
       shot, line, point, component, kind, rank, non_killed, unusable,
-      faults, rms, noisy_tested, noisy, weak_tested, weak
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      faults, rms, noisy_tested, noisy, weak_tested, weak, snr, snr_group
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(shot, line, point, component) DO UPDATE SET
       rank = max(rank, excluded.rank),
       non_killed = max(non_killed, excluded.non_killed),
@@ -245,6 +257,8 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
       noisy = CASE WHEN excluded.rank > rank THEN excluded.noisy ELSE noisy END,
       weak_tested = CASE WHEN excluded.rank > rank THEN excluded.weak_tested ELSE weak_tested END,
       weak = CASE WHEN excluded.rank > rank THEN excluded.weak ELSE weak END,
+      snr = CASE WHEN excluded.rank > rank THEN excluded.snr ELSE snr END,
+      snr_group = CASE WHEN excluded.rank > rank THEN excluded.snr_group ELSE snr_group END,
       duplicates = duplicates + 1
     """)
 
@@ -322,6 +336,9 @@ func measurement(t: JobTraceObservation): Measurement =
       result.noisy = t.noisy
       result.weakTested = t.weakTested
       result.weak = t.weak
+      if t.snrDb.isSome and abs(t.snrDb.get) < Inf:
+        result.snr = t.snrDb
+        result.snrGroup = if t.snrNode: ckOther else: result.kind
 
 func copyRank(m: Measurement): int64 =
   if m.killed or m.unusable: 0'i64
@@ -353,6 +370,9 @@ proc observe(b: var JobCountBuild; pair: StationPair; t: JobTraceObservation; va
   b.trace.bindInt(12, int64(m.noisy))
   b.trace.bindInt(13, int64(m.weakTested))
   b.trace.bindInt(14, int64(m.weak))
+  if m.snr.isSome: b.trace.bindFloat(15, m.snr.get)
+  else: b.trace.bindNull(15)
+  b.trace.bindInt(16, ord(m.snrGroup).int64)
   discard b.trace.step()
   b.trace.reset()
 
@@ -452,9 +472,16 @@ proc tally(counts: var JobTraceCounts; m: Measurement) =
     inc counts.weakTested
     inc counts.weak, int64(m.weak)
 
+proc tallySnr(counts: var JobTraceCounts; db: float64) =
+  counts.snrSum += db
+  inc counts.snrCount
+
 proc tally(row: var JobCountRow; kind: ComponentKind; m: Measurement) =
   row.all.tally(m)
   if kind != ckOther: row.components[kind].tally(m)
+  if m.snr.isSome:
+    row.all.tallySnr(m.snr.get)
+    if m.snrGroup != ckOther: row.components[m.snrGroup].tallySnr(m.snr.get)
 
 proc noteSeen(stmt: Statement; station: StationKey; component: ComponentId) =
   stmt.bindFloat(1, station.line)
@@ -524,6 +551,8 @@ proc columnMeasurement(stmt: Statement): Measurement =
   result.noisy = stmt.columnInt(10) != 0
   result.weakTested = stmt.columnInt(11) != 0
   result.weak = stmt.columnInt(12) != 0
+  if not stmt.columnIsNull(13): result.snr = some(stmt.columnFloat(13))
+  result.snrGroup = ComponentKind(stmt.columnInt(14))
 
 proc rowBytes(row: JobCountRow): array[sizeof(JobCountRow), byte] =
   copyMem(addr result[0], addr row, sizeof(row))
@@ -725,7 +754,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     # Rowid keeps the first occurrence order, including keys whose copy was replaced.
     let observations = b.workspace.prepare("""
       SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
-        noisy_tested, noisy, weak_tested, weak, duplicates
+        noisy_tested, noisy, weak_tested, weak, snr, snr_group, duplicates
       FROM observations ORDER BY rowid
       """)
     while observations.step():
@@ -742,7 +771,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
           row.tally(m.kind, m)
         receiverKinds[component].incl m.kind
         b.receiverSeen.noteSeen(pair.receiver, component)
-      inc duplicates, observations.columnInt(13)
+      inc duplicates, observations.columnInt(15)
       inc result.traces
     # A source's plan is its station's: reshoots at one point pool their components.
     let sourcePlan = componentPlan(b.workspace.prepare(
@@ -791,7 +820,7 @@ proc finishJobFileRows*(b: sink JobCountBuild; plan: JobCountPlan;
       result.calls.add call
     let observations = b.workspace.prepare("""
       SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
-        noisy_tested, noisy, weak_tested, weak
+        noisy_tested, noisy, weak_tested, weak, snr, snr_group
       FROM observations ORDER BY rowid
       """)
     while observations.step():

@@ -555,6 +555,15 @@ half the seen stations. Source component coverage uses distinct line and point
 pairs. Each timed shot is judged against that shared plan. Unclassified codes
 contribute to aggregate totals.
 
+Each row also sums the signal-to-noise ratio (dB) of its measured units and counts them,
+in memory only (the records database does not hold them yet). The record's first-break
+judgement on the scan's thread measures the ratio (`core/snrwindows`) and tags which trace
+carries each unit's value (`SnrCarry`), so a unit counts once: a node of named axes by its
+vertical, in All alone; a node of three unnamed components by the one copy of their shared
+physical component the reducer keeps, in All alone; a hydrophone or a rotated axis in All
+and its own group. The value rides on the winning copy like its RMS. An unmeasured unit,
+a killed, dead or undecoded copy and a non-finite value add nothing.
+
 The non-killed count includes each key with any non-killed copy. Receiver rows apply
 log validity. Source rows keep measurements for all timed shots. The reducer keeps
 calls, unlisted pairs and observations in a private scratch SQLite database with a

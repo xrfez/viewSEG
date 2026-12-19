@@ -17,6 +17,10 @@
 ## Seen to fail when the components seen at each source were kept in a table in memory (200 000
 ## sources over receiver gathers grew the peak memory by 138 MB, one table of their components
 ## alone by 67 MB; in the workspace, 38 MB: the rows kept in memory).
+## Each measured unit's SNR is summed and counted once. Seen to fail: with a node's value
+## counted in its vertical's group, "a node in a group: vertical 1"; without the finite check,
+## or taking the value of a killed, dead or undecoded copy, "a skipped copy was counted";
+## with the first copy's value kept over a better copy's, "the winning copy's value".
 
 import std/[assertions, importutils, options, os, sets, strutils, tables]
 import parseSEG
@@ -579,6 +583,88 @@ proc main*() =
       when not defined(addressSanitizer):
         doAssert grown < 50_000,
           "200 000 sources must not be held in memory: the peak grew by " & $grown & " kB"
+
+  block snrOncePerUnit:
+    # A named node by its vertical, in All alone; an unnamed node's three components (they
+    # share one physical component, whichever ordinal is first) once; a hydrophone and a
+    # rotated axis in All and their own group. Each station's own, though their values agree.
+    func named(receiver: float64; code: uint8; db = none(float64)): JobTraceObservation =
+      result = trace(receiver, 0, code)
+      result.keys.traceCode = int16(code)
+      (result.snrDb, result.snrNode) = (db, db.isSome)
+    func unnamed(receiver: float64; ordinal: uint8; db: float64): JobTraceObservation =
+      result = trace(receiver, 0, ordinal)
+      result.keys.traceCode = 1
+      (result.snrDb, result.snrNode) = (some(db), true)
+    func own(receiver: float64; sensor: uint8; db: float64): JobTraceObservation =
+      result = trace(receiver, sensor)
+      result.snrDb = some(db)
+    var b = initJobCountBuild("snr.sgy", scratch)
+    b.addShotGather(plan, shot, calls, [named(1, 13), named(1, 12, some(10.0)), named(1, 14),
+      unnamed(2, 3, 4.0), unnamed(2, 1, 4.0), unnamed(2, 2, 4.0), own(3, 1, 4.0)])
+    b.addShotGather(plan, query(Again, 1), calls, [own(1, 2, 8.0)])
+    let r = b.finishJobCountRows(plan)
+    let s = r.sources[First]
+    doAssert s.all.snrCount == 3 and s.all.snrSum == 18.0,
+      "each unit once: " & $s.all.snrSum & " over " & $s.all.snrCount
+    for kind in ckHydrophone .. ckCrossline:
+      let want = if kind == ckHydrophone: (4.0, 1'i64) else: (0.0, 0'i64)
+      doAssert (s.components[kind].snrSum, s.components[kind].snrCount) == want,
+        "a node in a group: " & $kind & " " & $s.components[kind].snrCount
+    for (point, db) in [(1.0, 10.0), (2.0, 4.0), (3.0, 4.0)]:
+      let all = r.receivers[at(point)].all
+      doAssert all.snrCount == (if point == 1: 2 else: 1) and
+        all.snrSum == (if point == 1: db + 8 else: db),
+        "receiver " & $point & ": " & $all.snrSum & " over " & $all.snrCount
+    let rotated = r.sources[Again]
+    let axis = rotated.components[ComponentKind.ckVertical]
+    doAssert rotated.all.snrCount == 1 and axis.snrCount == 1 and axis.snrSum == 8.0,
+      "a rotated axis is its own group's"
+
+  block snrUnmeasuredAddsNothing:
+    # -80 and 0 dB and an unmeasured shot at one receiver: -80 over two, in both tallies.
+    # Killed, dead, failed and non-finite copies add nothing; a better copy's value replaces.
+    var b = initJobCountBuild("snrsum.sgy", scratch)
+    var low = trace(1)
+    low.snrDb = some(-80.0)
+    var zero = trace(1)
+    zero.snrDb = some(0.0)
+    var unmeasured = trace(1)
+    unmeasured.rms = some(1.0)
+    var skipped: seq[JobTraceObservation] = @[]
+    for i in 0 .. 4:
+      var t = trace(2, 2, uint8(10 + i))
+      t.snrDb = some(if i == 3: NaN elif i == 4: -Inf else: 5.0)
+      case i
+      of 0: t.killed = true
+      of 1: t.keys.status = tsDead
+      of 2: t.decodeFailed = true
+      else: discard
+      skipped.add t
+    var failedCopy = trace(3)
+    failedCopy.decodeFailed = true
+    failedCopy.snrDb = some(1.0)
+    var better = trace(3)
+    better.snrDb = some(7.0)
+    b.addShotGather(plan, shot, calls, @[low] & skipped & @[failedCopy, better])
+    b.addShotGather(plan, query(Again, 1), calls, [zero])
+    b.addShotGather(plan, query(Extra, 9), JobShotCalls(record: 8,
+      receivers: [(20.0, 1.0)].toHashSet), [unmeasured])
+    let f = b.finishJobFileRows(plan, shotGathers = true)
+    let one = f.rows.receivers[at(1)].all
+    doAssert one.snrSum == -80.0 and one.snrCount == 2,
+      "-80, 0 and unmeasured: " & $one.snrSum & " over " & $one.snrCount
+    doAssert f.rows.receivers[at(2)].all.snrCount == 0, "a skipped copy was counted"
+    doAssert f.rows.receivers[at(3)].all.snrSum == 7.0, "the winning copy's value"
+    var calledSum = 0.0
+    var calledCount = 0'i64
+    for call in f.calls:
+      if call.receiver == at(1):
+        calledSum += call.counts.all.snrSum
+        calledCount += call.counts.all.snrCount
+    doAssert (calledSum, calledCount) == (-80.0, 2'i64),
+      "the calls' tally: " & $calledSum & " over " & $calledCount
+    doAssert f.rows.sources[Extra].all.snrCount == 0 and f.rows.sources[Again].all.snrCount == 1
 
   block overflowingRms:
     var b = initJobCountBuild("rms.sgy", scratch)

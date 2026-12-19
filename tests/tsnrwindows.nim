@@ -36,6 +36,10 @@
 ## mislabeled missing crosslines. Restricting it to three rows mislabeled two unnamed traces.
 ## Dropping the station count accepted four traces, dropping distinct ordinals accepted a
 ## duplicate, and dropping the record count accepted four record ordinals.
+## Each measured unit is carried once (`carriesOf`): with every component of a named node
+## carrying, "carried: @[scNode, scNode, scNode, ...]"; with an unnamed node carried by its
+## ordinal 1 alone, "carried: @[..., scNone, scNode, scNone, ...]" (its first copy, ordinal 3,
+## is the one the job keeps).
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
@@ -435,6 +439,49 @@ proc main*() =
           doAssert b.state == bkFailed and b.picked == 0, "kept picks after cut"
           doAssert cutWords(false) in b.why and path.extractFilename in b.why, b.why
           doAssert mappedReads == 3, "read again after cut"
+
+  block eachUnitIsCarriedOnce:
+    # a station's mean counts each measured unit once (`carriesOf`): a named node by its
+    # vertical alone, whatever order its axes come in; every component of an unnamed node,
+    # since the job keeps the one copy of their shared component whichever ordinal is first;
+    # a hydrophone and each rotated axis their own
+    var keys: seq[TraceKeys] = @[]
+    var rotated: seq[bool] = @[]
+    proc add(keys: var seq[TraceKeys]; rotated: var seq[bool]; point: float64; code: int16;
+        ordinal: uint8; turned = false) {.nimcall.} =
+      var k = initTraceKeys()
+      (k.status, k.traceCode, k.component, k.rcvPoint) = (tsLive, code, ordinal, point)
+      keys.add k
+      rotated.add turned
+    for code in [14'i16, 12, 13]: keys.add(rotated, 1, code, uint8(code))
+    for ordinal in [3'u8, 1, 2]: keys.add(rotated, 2, 1, ordinal)
+    keys.add(rotated, 3, 11, 11)
+    for code in [12'i16, 13, 14]: keys.add(rotated, 4, code, uint8(code), turned = true)
+    let meta = initChunkMeta(rowsOf(keys, newSeq[int](keys.len)), Dt)
+    var roles = newSeq[TraceRole](keys.len)
+    traceRolesInto(meta, gdCommonSource, rotated, roles)
+    let carries = carriesOf(unitsOf(roles), roles, keys)
+    doAssert carries == @[scNone, scNode, scNone, scNode, scNode, scNode, scOwn, scOwn, scOwn,
+      scOwn], "carried: " & $carries
+    # a record's measured nodes: only the vertical of each carries its value
+    withFixtures fx:
+      let b = breaksOf(fx.snrShot("carried.sgy", nodes = true))
+      var nodes = 0
+      for node in 0 ..< Count div 3:
+        let rows = [3 * node, 3 * node + 1, 3 * node + 2]
+        if not b.snrDb[rows[0]].isNaN:
+          inc nodes
+          doAssert [b.snrCarry[rows[0]], b.snrCarry[rows[1]], b.snrCarry[rows[2]]] ==
+            [scNode, scNone, scNone], "node " & $node & " carried " & $b.snrCarry[rows[0]] &
+            " " & $b.snrCarry[rows[1]] & " " & $b.snrCarry[rows[2]]
+        else:
+          for r in rows:
+            doAssert b.snrCarry[r] == scNone, "unmeasured row " & $r & " carried"
+      doAssert nodes >= Count div 6, "nodes measured: " & $nodes
+      let single = breaksOf(fx.snrShot("single.sgy"))
+      for i in 0 ..< Count:
+        doAssert (single.snrCarry[i] == scOwn) == not single.snrDb[i].isNaN,
+          "trace " & $i & ": " & $single.snrDb[i] & " carried " & $single.snrCarry[i]
 
   block theWindowsAndTheirWords:
     let p = snrParams(40)
