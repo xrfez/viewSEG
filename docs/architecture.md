@@ -646,7 +646,8 @@ found by the grid's first inline and crossline numbers, as the add writes it. Th
 keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit
 (`dropShotCredit`): the receivers' counts become unmeasured, the fold bins go, and the
-files a row lists go with them, so the same file added again counts; the plans stay.
+files a row lists go with them. The row loses its ownership flags, including the mixed
+append mark, and its contribution and reset revisions. The receiver plans stay.
 Each move advances the count revision.
 
 ## Job counts on a relation change
@@ -694,7 +695,9 @@ and not the called pairs again, on the owner and on the rows it calls. A receive
 called shots, four in one file and six in another, expects ten, and each of those shots
 expects it once.
 
-When other bytes replace an owner, the old file's share comes off the appended rows and fold
+Replacing a void shot updates its own row and file links. Its receivers and bins have
+no share to debit, whether it was void at the first add or was voided later.
+For other replacements the old file's share comes off the appended rows and fold
 bins in full, not clamped to what a row holds: exactly where the totals determine it,
 otherwise as whole units spread over the calls it is given, so those calls add back to the
 owner, with the rate added to the errors. Each owner's share is its own row's, spread over

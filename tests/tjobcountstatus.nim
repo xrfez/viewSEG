@@ -30,8 +30,9 @@
 ## found at another station were taken"; without the never-credited skip, "a receiver never
 ## credited gave a shot back"; without the clamp, "a count went below zero or lost its
 ## deficit"; without the grid check, "calls on another grid moved the fold".
+## Omitting the ownership reset left a receiver marked as a mixed append after Clear.
 
-import std/[atomics, math, options, os, times]
+import std/[assertions, atomics, math, options, os, times]
 import parseSEG
 import processSEG/stack/binning
 import viewSEG/core/[filekinds, inbox, jobs, joinedsurvey, survey]
@@ -417,7 +418,8 @@ proc main*() =
       # every shot's credit and the files a receiver row lists, and keeps the plans.
       let path = dir / "clear.vsdb"
       var (d, g) = seeded(path)
-      d.exec "UPDATE job_receiver SET template_sources = 3"
+      d.exec "UPDATE job_receiver SET template_sources = 3, owned = 1, mixed_append = 1, " &
+        "content_id = (SELECT id FROM content), contribution_rev = 2, reset_rev = 1"
       let before = d.everything
       d.close()
       d = open(path, RecordsAppId, Migrations)
@@ -433,6 +435,9 @@ proc main*() =
       doAssert d.num("SELECT count(*) FROM job_bin") == 0, "Clear left the fold"
       doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 0,
         "Clear kept the files a receiver row lists"
+      doAssert d.num("SELECT count(*) FROM job_receiver WHERE owned != 0 OR mixed_append != 0 " &
+        "OR content_id IS NOT NULL OR contribution_rev IS NOT NULL OR reset_rev IS NOT NULL") == 0,
+        "Clear kept receiver ownership after dropping the links"
       doAssert d.rcv(1, "template_sources") == 3, "Clear dropped the plan"
       d.close()
 

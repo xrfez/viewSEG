@@ -586,14 +586,18 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
       db.moveBins(grid, shot, sign, called, perCall)
   db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"
 
+const
+  ResetOwnershipSql* = "content_id = NULL, owned = 0, mixed_append = 0, " &
+    "contribution_rev = NULL, reset_rev = NULL" ## Clear a row's ownership with its file links.
+
 proc dropShotCredit*(db: Database) =
   ## Every shot leaves the table: the R rows' figures, which count valid shots only,
   ## become unmeasured with their errors, and the fold bins go. The plans
-  ## (`template_sources`) stay. The files a row lists go with the counts they came
-  ## from, so the same file added again counts. Moves the count revision. Caller
+  ## (`template_sources`) stay. Each receiver loses its file links and mixed-append
+  ## history, so a new add starts fresh. Moves the count revision. Caller
   ## holds the transaction.
   var sql = "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
-    "error_expected = NULL, error_loaded = NULL"
+    "error_expected = NULL, error_loaded = NULL, " & ResetOwnershipSql
   for m in MovedFigures: sql.add ", " & m.r & " = NULL, " & m.err & " = NULL"
   db.exec sql
   db.exec "DELETE FROM job_receiver_part"

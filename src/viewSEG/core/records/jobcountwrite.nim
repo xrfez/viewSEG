@@ -13,7 +13,8 @@
 ##
 ## A replaced owner's old share comes from that owner's row, including the aggregate
 ## non-killed count, and is spread over its own calls. Its old bins come off under
-## either switch of the other side. A NULL figure is unmeasured. A write stores a
+## either switch of the other side. A void shot has no share on receivers or bins
+## to replace. A NULL figure is unmeasured. A write stores a
 ## measured figure, a measured zero included, and leaves a figure this action did
 ## not measure NULL. A charge or a subtract measures only the figures it changes, so a
 ## change of 0 leaves a figure and its error NULL.
@@ -29,6 +30,7 @@ import std/[math, sets, tables]
 import ../store/db
 import ../[components, qualityreport]
 import ./[jobcounterrors, jobcountrows, jobcountswitches, queries]
+from ./jobcountstatus import ResetOwnershipSql
 
 type
   JobFileStatus* = enum
@@ -827,8 +829,12 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
     let storedIds = db.storedFiles(side, id)
     let adding = addingOf(file, row)
     let earlier = db.earlierOf(file.token, adding, file.content)
-    let decision = decide(file.kind, file.switches, storedIds, adding, file.content,
+    var decision = decide(file.kind, file.switches, storedIds, adding, file.content,
       earlier, file.freshFold)
+    if file.kind == jgkShot and decision.class == jfcReplace and db.flagOf(side, id, "valid") == 0:
+      # The shot was void when counted or its share came off when it was voided.
+      decision.destinations = false
+      decision.fold = jfaSkip
     let read = db.readRow(side, id)
     steps[k] = OwnerStep(id: id, decision: decision, before: read.row)
     if decision.owner != jraKeep:
@@ -903,7 +909,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
   ## Commits `file` in one transaction. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
-  ## count twice. A file of the other gather kind than the project counts, or read
+  ## count twice. Replacing a void shot updates only its own row and file links.
+  ## A file of the other gather kind than the project counts, or read
   ## against another revision of the shot table, or read at another generation of
   ## the job counts, is rejected. Not called from inside a transaction.
   doAssert not db.inTransaction, "commitJobFile: already in a transaction"
@@ -1061,8 +1068,7 @@ const
     "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
     "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
     "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
-    "content_id = NULL, owned = 0, mixed_append = 0, contribution_rev = NULL, " &
-    "reset_rev = NULL, error_template = NULL, error_expected = NULL, " &
+    ResetOwnershipSql & ", error_template = NULL, error_expected = NULL, " &
     "error_loaded = NULL, error_traces = NULL, error_unusable = NULL, " &
     "error_non_killed = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
     "error_inline = NULL, error_crossline = NULL, error_header_dead = NULL, " &
@@ -1076,8 +1082,7 @@ const
     "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
     "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
     "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
-    "content_id = NULL, owned = 0, mixed_append = 0, contribution_rev = NULL, " &
-    "reset_rev = NULL, error_template = NULL, error_loaded = NULL, " &
+    ResetOwnershipSql & ", error_template = NULL, error_loaded = NULL, " &
     "error_expected = NULL, error_traces = NULL, error_unusable = NULL, " &
     "error_rms_sum = NULL, error_rms_count = NULL, error_non_killed = NULL, " &
     "error_header_dead = NULL, error_all_zero = NULL, error_constant = NULL, " &

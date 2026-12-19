@@ -33,8 +33,10 @@
 ## changed trace count unmeasured". With comp_hydrophone and comp_inline swapped in
 ## readRow's SQL, "unclassified source counts hydrophone.nonKilled": the round trip gives
 ## every stored figure and error of its rows a value of its own.
+## Keeping the mixed-append mark through Clear left a removed file's RMS on its receiver.
+## Debiting every replacement took a void shot's RMS off a receiver that held none of it.
 
-import std/[options, os, sets, strutils, tables]
+import std/[assertions, options, os, sets, strutils, tables]
 import parseSEG
 import processSEG/qc/amplitude
 import viewSEG/core/store/db
@@ -563,6 +565,86 @@ proc main*() =
       doAssert d.scalar("SELECT expected_sources FROM job_receiver") == 2,
         "the same receiver file added after Clear did not count"
       discard d
+
+    block mixedAfterClear:
+      var d = open(dir / "mixed-clear.vsdb", RecordsAppId, Migrations)
+      let x = d.content(1)
+      let y = d.content(2)
+      d.station(8, 9)
+      let id = d.lastInsertRowId
+      let log = ShotInput(rows: @[ShotRow(inputRow: 1, timeUtcUs: some(1000'i64), valid: 1)])
+      let counts = JobCountRow(expected: 1, loaded: 1,
+        all: JobTraceCounts(traces: 1, nonKilled: 1, rmsSum: 6, rmsCount: 1))
+      var file = recvOf(1, 0, 1, x, 8, 9, @[x], counts, @[JobKeyedRow(shot: 1000, counts: counts)])
+      file.switches.receivers = jswAppend
+      let first = d.mergeShotLog(log, answerShotPlan(d.planShotMerge(log), false))
+      doAssert first.committed
+      file.shotRevision = first.revision
+      doAssert d.commitJobFile(file).status == jfsApplied
+      let original = d.readRow(1, id)
+      doAssert original.row.counts == counts
+      var second = file
+      second.token = 2
+      second.content = y
+      second.adding[0].files = @[y]
+      doAssert d.commitJobFile(second).status == jfsApplied
+      doAssert d.scalar("SELECT mixed_append FROM job_receiver") == 1
+      d.clearShotTable()
+      let imported = d.mergeShotLog(log, answerShotPlan(d.planShotMerge(log), false))
+      doAssert imported.committed
+      file.shotRevision = imported.revision
+      file.token = 3
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == original
+      let removed = d.removeJobFiles(JobFileRemove(files: @[JobRemoveFile(content: x,
+        readable: true, path: "x", owners: file.owners, destinations: file.destinations)]))
+      doAssert removed[0].status == jfsApplied
+      doAssert d.readRow(1, id).row == JobStoredRow(), "Remove after Clear left receiver counts"
+      file.token = 4
+      doAssert d.commitJobFile(file).status == jfsApplied
+      doAssert d.readRow(1, id) == original, "re-adding after Clear changed the first add's figures"
+      d.close()
+
+    block replaceVoid:
+      for initiallyVoid in [false, true]:
+        var d = open(dir / ("void-" & $initiallyVoid & ".vsdb"), RecordsAppId, Migrations)
+        let g = d.grid()
+        let a = d.content(1)
+        let b = d.content(2)
+        d.shot(1000)
+        let shotId = d.lastInsertRowId
+        d.exec "UPDATE job_source SET source_line = 10, shot_point = 1"
+        d.station(3, 4)
+        let id = d.lastInsertRowId
+        let edit = ShotEdit(shot: shotId, column: ShotColumn(role: "status"), value: "0",
+          fields: {sfStatus}, typed: ShotRow(statusText: "0", valid: 0))
+        if initiallyVoid:
+          doAssert d.editShotCell(edit).done
+        var counts = JobCountRow(expected: 1, loaded: 1,
+          all: JobTraceCounts(traces: 1, nonKilled: 1, rmsSum: 6, rmsCount: 1))
+        counts.components[ComponentKind.ckVertical] = counts.all
+        var file = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: counts)],
+          @[JobKeyedRow(line: 3, point: 4)], @[])
+        if not initiallyVoid:
+          file.destinations[0].counts = counts
+        file.shotRevision = d.scalar("SELECT shot_revision FROM job_meta")
+        doAssert d.commitJobFile(file).status == jfsApplied
+        if not initiallyVoid:
+          doAssert d.readRow(1, id).row.counts == counts
+          let calls = ShotCallSet(shots: @[ShotCalls(time: 1000, line: 10, point: 1,
+            viaX: @[CalledStation(line: 3, point: 4)])])
+          doAssert d.editShotCell(edit, calls).done
+        let before = d.readRow(1, id)
+        doAssert before.row.counts == JobCountRow()
+        file.token = 2
+        file.content = b
+        file.shotRevision = d.scalar("SELECT shot_revision FROM job_meta")
+        file.destinations[0].counts = JobCountRow()
+        doAssert d.commitJobFile(file).status == jfsApplied
+        doAssert d.scalar("SELECT content_id FROM job_source") == int64(b)
+        doAssert d.readRow(1, id) == before, "replacing a void shot changed its receiver"
+        doAssert d.scalar("SELECT count(*) FROM job_bin") == 0
+        d.close()
 
     block skippedCreditsNothing:
       # A file decide skips credits no row on the other side and no bin.

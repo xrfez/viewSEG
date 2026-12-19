@@ -797,8 +797,8 @@ proc finishJobFileRows*(b: sink JobCountBuild; plan: JobCountPlan;
   ## shots the file matched, or the receivers whose gathers it holds; each called pair is
   ## a call of its owner. A shot gather's call credits its receiver only when the shot is
   ## valid and the receiver is in the roster, as `finishJobCountRows` credits it; an
-  ## invalid shot's calls are kept, with no counts and no bin, so a replace can take that
-  ## shot's earlier share off. Fold is split by the owner of each placed trace. Raises as
+  ## invalid shot's calls are kept with no counts and no bin. Replacing that shot leaves
+  ## its receivers alone. Fold is split by the owner of each placed trace. Raises as
   ## `finishJobCountRows`.
   result.shotGathers = shotGathers
   var callAt = initTable[StationPair, int]()
