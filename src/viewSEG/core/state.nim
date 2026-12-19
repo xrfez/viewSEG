@@ -120,8 +120,8 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
   mapstate, memoryjobs, panels, persist, pick, project, projectjobs, qclimits,
     outputbinary, outputnames, outputtext, reader,
   recordingkind, recordqc, references, selection, session, settings,
-      shotfollowtarget, shotlayout, shotlog,
-  shotlogjobs, shotlogstore, shotlogsps, shotselect, shotspsjobs,
+      shotfollowtarget, shotlog,
+  shotlogsps, shotselect, shotspsjobs,
   shots, spectra,
   spectrumreader, spread, stationmoves, stationzoom, survey, surveyjobs,
       threads,
@@ -129,7 +129,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, vendorfieldlist,
   vendormaps, vibprofile, viewport, watch, windowbook, zoom
-import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
+import records/[jobcountread, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
 from inboxshutdown import drainForShutdown
 from writeest import sizeWords
@@ -402,9 +402,11 @@ from flows/references import closeRefView, deleteReference, generateReference,
 
 import flows/shotlog as flowShotlog
 export flowShotlog.followAnswer, flowShotlog.shotSortStep, flowShotlog.ShotLogNotStored,
-  flowShotlog.ShotLogNotKept, flowShotlog.ColumnsAsLast
-from flows/shotlog import dropEndedStores, holdShotWrites, shotTableEnded, takeShotLog,
-  tookShotMerge
+  flowShotlog.ShotLogNotKept, flowShotlog.ColumnsAsLast, flowShotlog.ShotEditNeedsTable,
+  flowShotlog.editShotTableCell, flowShotlog.undoShotTableEdit, flowShotlog.redoShotTableEdit
+from flows/shotlog import answerShotImportCmd, clearShotLogCmd, dropEndedStores,
+  editShotCellCmd, holdShotWrites, importShotLogCmd, redoShotEditCmd, shotLayoutCmd,
+  shotTableEnded, takeShotLog, tookShotMerge, undoShotEditCmd
 
 # Records store hand-over, project edit lists and what is remembered of each open file.
 import flows/records as flowRecords
@@ -2006,198 +2008,6 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 # A project (docs/project.md): the store's home, the survey kept and every
 # file opened matched to it, the presets, the filters and the windows' own
 # arrangement. Its jobs are `core/projectjobs`.
-
-const
-  ShotEditNeedsTable* = "The cell was not changed: the shot table holds no shots."
-    ## a cell edit, undo or redo with no shot table to write: the file is input only
-
-
-proc importShotLogCmd(state: var AppState; cmd: Command) =
-  if state.busyJobCounts(cmd): return
-  if cmd.logDropMap:
-    var pins: seq[JobHeld] = @[]
-    let why = state.shotImport.cancelMap(cmd.logReview, state.jobs, state.log, pins)
-    state.pinHeld pins
-    state.holdShotWrites()
-    if why.len > 0: state.ignore(cmd, why)
-    return
-  if cmd.logAcceptMap:
-    var pins: seq[JobHeld] = @[]
-    let why = state.shotImport.acceptMap(cmd.logReview, cmd.logMap, state.jobs, state.log,
-      pins)
-    state.pinHeld pins
-    state.holdShotWrites()
-    if why.len > 0: state.ignore(cmd, why)
-    return
-  if cmd.logPath.len == 0:
-    state.ignore(cmd, "no file was named")
-    return
-  if cmd.logAnswer == some(siaCancel):
-    state.ignore(cmd, "an import's own answer is remove or keep: without one it asks")
-    return
-  if cmd.logMapped:
-    let fault = mapFault(cmd.logMap)
-    if fault.len > 0:
-      state.ignore(cmd, fault.strip(leading = false, chars = {'.'}))
-      return
-  let path = canonical(cmd.logPath)
-  var name = path.extractFilename.splitFile.name
-  if name.len == 0: name = path.extractFilename
-  if name.len > MaxShotLogName: name.setLen(MaxShotLogName)
-  var remembered = ShotLogMap()
-  var headers: seq[string] = @[]
-  var remember = false
-  if not cmd.logMapped and state.inProject and state.project.doc.lastShotMap.isSome:
-    let kept = state.project.doc.lastShotMap.get
-    remembered = kept.map
-    headers = kept.headers
-    remember = true
-  let sink = ShotLogSink()
-  let job = state.jobs.submit(importSpec(path),
-    importShotLog(path, cmd.logMap, cmd.logMapped, addr sink[], remembered, remember, headers))
-  state.holdRef(job, sink)
-  state.shotWork.add ShotLogWork(job: job, sink: sink,
-    name: name, source: path, map: cmd.logMap, showMap: cmd.logShowMap, answer: cmd.logAnswer)
-
-proc submitShotTableClear(state: var AppState)
-
-proc clearShotLogCmd(state: var AppState; cmd: Command) =
-  ## `ckClearShotLog`: the shot log is taken away wherever it is held: a read under way
-  ## (cancelled, nothing of it applied later), the shot table's map layer, follow and row
-  ## choice, a table held for this run only, and the project's shot table, which is
-  ## emptied. The files the log was read from are never opened or changed.
-  var reading = state.shotImport.busy
-  for w in state.shotWork:
-    if w.job != NoJob: reading = true
-  let shown = state.shotTableListed
-  let session = state.shotTable.session
-  let tabled = state.inProject and shown and not session
-  if not reading and not shown:
-    state.ignore(cmd, "no shot log is loaded")
-  elif state.refuseBelowKeep(cmd): discard
-  else:
-    state.dropShotLogs()
-    state.shotTable.noteLeftOut(@[])
-    state.shotTable.noteFound(@[], 0)
-    if session: state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
-    elif state.inProject: state.submitShotTableClear()
-    state.log.add(sevInfo, "shot log", "The shot log was cleared" &
-      (if tabled: "; the project " & state.project.doc.name & " keeps none now" else: "") &
-      ". The files it was read from are not touched.")
-
-proc layOutShotTable(state: var AppState; layout: ShotLayout; storing: bool) =
-  ## Lays the shot table's grid out: kept with a project when `storing`, else for
-  ## this run only.
-  if state.shotTable.layOut(state.project.doc.shotLayout, layout,
-      storing and state.inProject): state.projectChanged()
-
-proc shotLayoutCmd(state: var AppState; cmd: Command) =
-  ## Lays the shot table's grid out: kept with a project, else for this run only.
-  if not state.inProject and state.shotTable.view == nil:
-    state.ignore(cmd, NoShotTable)
-    return
-  if state.refuseLook(cmd): return
-  var layout = cmd.slogLayout
-  # the widths readLayout accepts: 0 to 1000 font sizes (NaN fails the test: 0)
-  for c in layout.columns.mitems:
-    if not (c.width >= 0 and c.width < 1000): c.width = 0
-  if layout.columns.len > MaxLayoutColumns: layout.columns.setLen MaxLayoutColumns
-  if layout.sort.len > MaxLayoutSort: layout.sort.setLen MaxLayoutSort
-  let storing = cmd.origin == coWindow or state.agentLevel >= alKeep
-  if not storing: state.log.add(sevInfo, "shot log", "The grid layout is for this run only.")
-  if not storing or not state.inProject: state.notKept = true
-  state.layOutShotTable(layout, storing)
-
-proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
-  before, after: string): string {.discardable.}
-proc undoShotTableEdit*(state: var AppState): string {.discardable.}
-proc redoShotTableEdit*(state: var AppState): string {.discardable.}
-
-proc editShotCellCmd(state: var AppState; cmd: Command) =
-  ## A cell edit of the shot table: the shot named by `logTime`, or without one the shot of
-  ## table row `logRow`, and catalogue column `logCol`, checked by `catalogueEdit`.
-  if state.refuseBelowKeep(cmd): return
-  let table = shotTableView(state)
-  if not state.shotTableListed:
-    state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
-    return
-  var time = cmd.logTime
-  if time.isNone and cmd.logRow in 0 ..< table.view.rows.len:
-    time = table.view.rows[cmd.logRow].timeUtcUs
-  let e = table[].catalogueEdit(time, cmd.logCol, cmd.logCell)
-  if e.refused: state.ignore(cmd, e.why)
-  elif e.why.len > 0: state.log.add(sevWarning, "shot log", e.why)
-  else: editShotTableCell(state, e.shot, e.column, e.before, cmd.logCell)
-
-proc undoShotEditCmd(state: var AppState; cmd: Command) =
-  if state.refuseBelowKeep(cmd): return
-  if state.shotTableListed: undoShotTableEdit(state)
-  else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
-
-proc redoShotEditCmd(state: var AppState; cmd: Command) =
-  if state.refuseBelowKeep(cmd): return
-  if state.shotTableListed: redoShotTableEdit(state)
-  else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
-
-
-
-
-
-
-proc answerShotImportCmd(state: var AppState; cmd: Command) =
-  var pins: seq[JobHeld] = @[]
-  let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log, pins)
-  state.pinHeld pins
-  state.holdShotWrites()
-  if why.len > 0: state.ignore(cmd, why)
-
-
-
-proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
-    before, after: string): string {.discardable.} =
-  ## Writes one cell of the shot table, by the shot's id and the column, through the
-  ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
-    before, after, state.tableMap, held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
-
-proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
-  ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
-  ## Returns why it was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
-
-proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
-  ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
-  ## was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
-
-
-
-proc submitShotTableClear(state: var AppState) =
-  ## One background clear of the project's shot table. Nothing is submitted when
-  ## the project database is not the one open, or when the project is not a
-  ## writable one with an id.
-  let access = state.shotTableAccess
-  if access.isNone: return
-  state.dropEndedStores()
-  let id = state.jobs.submit(clearShotTableSpec(state.recordsPath),
-    clearShotTableWork(access, state.inbox.poster))
-  state.shotStoreJobs.add id
-  state.shotTable.reloadAfter(id)
-
 
 proc takeChosenRecords(state: var AppState) =
   ## The question of `core/app/dbfind` is answered: the project's records database opens,

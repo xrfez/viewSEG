@@ -352,9 +352,12 @@ or, with no open database, for this run only, with the column map the project re
 import's merge, and the shot table's own reads and edits, whose new view follow, the map and the
 chosen rows adopt; it holds the calls source of a write until its job is back and asks the
 template totals after a merge. It uses `records` to pin what a job was given and `survey` to
-hold the calls' source, mark the project document changed and add a layer to the map.
-`core/state` passes on `followAnswer`, `shotSortStep` and the shot log's three sentences, and
-routes selection, trace map and shot job completion to the flow.
+hold the calls' source, mark the project document changed and add a layer to the map. It also applies the shot log's
+commands: import (with its map review and answer), clear, grid layout, a cell edit with its undo
+and redo, and the answer to an import's question. `core/state` passes on `followAnswer`,
+`shotSortStep`, the shot log's three sentences, `ShotEditNeedsTable` and the shot table's edit,
+undo and redo, and routes selection, trace map, the shot log's commands and shot job completion
+to the flow.
 
 `core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
 record's noise check and the map filters. It starts and cancels pick jobs, takes their
