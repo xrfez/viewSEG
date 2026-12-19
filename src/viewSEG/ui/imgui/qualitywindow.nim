@@ -6,12 +6,12 @@
 ## counts (`jobcountpages`). The window closes with its button.
 ##
 ## File and Folder read the job counts' shared preview (`requestJobCountPreview`): one scan
-## for a selection Missing traces also looks at. The window reads a sink only after its job
-## is no longer running, and drops an answer that is no longer the one asked for (another
-## file shown or edited, another folder or the subfolders tick changed, another noise
-## setting, relation file or survey on the map, `qualityInputsKey`): it stops reading the
-## preview (`closeJobCounts`), which cancels a scan nobody else reads. Nothing here is looked
-## up by a record number.
+## for a selection Missing traces also looks at. The window reads a result only after its job
+## is no longer running. File refreshes when its inputs change (`qualityInputsKey`).
+## Folder shows the last run while its submitted folder and other scan inputs match
+## (`qualityFolderMatches`). A different Minimum SNR hides its rows until the minimum
+## matches again. Withheld Folder results release the shared preview (`closeJobCounts`).
+## Nothing here is looked up by a record number.
 
 import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
@@ -38,18 +38,19 @@ type
     job: JobId = NoJob
     sink: QualitySink
     logs: int         ## the shot logs' revision the job subtotal was counted against
-    key: string       ## what the job (or the answer) is for; "" for nothing asked
+    key: string       ## what the File job or answer is for; "" for nothing asked
     running, have, capped: bool
     side: StationSide ## the stations this tab shows when its result holds both sides
     done, total: int64
     status: string
 
+  FolderDisplay = enum
+    fdCurrent, fdOtherInputs, fdOtherMinimum
+
   QualityUi* = object
     file, folder: Scan
     runAsked: bool
     seenRun: int                       ## the folder run shown: its `folderRun` serial
-    staleRun: int                      ## the serial of a run dropped as stale, 0 for none
-    staleKey: string                   ## the folder, subfolders, kinds and forced kinds it had
     chosen: string
     exportJob: JobId = NoJob
     exported: bool
@@ -281,10 +282,10 @@ proc submitFile(ui: var QualityUi; st: var AppState; key, path: string) =
   ui.submit(ui.file, st, jcQuality, key, @[path], "Trace quality in " & path.extractFilename,
     ukNotChecked)
 
-proc adopt(ui: var QualityUi; s: var Scan; run: FolderRun; key: string; logs: int) =
+proc adopt(ui: var QualityUi; s: var Scan; run: FolderRun; logs: int) =
   ## Shows the folder run started last, by the Run button or by an agent (`core/reportrun`):
   ## polled while it runs, read at once when it has ended.
-  s = Scan(key: key, job: run.job, sink: QualitySink(run.sink), running: true,
+  s = Scan(job: run.job, sink: QualitySink(run.sink), running: true,
     status: Scanning, logs: logs)
   ui.shownKey = ["", ""]
   if run.stage notin {rsListing, rsRunning} or s.job == NoJob:
@@ -294,8 +295,8 @@ proc adopt(ui: var QualityUi; s: var Scan; run: FolderRun; key: string; logs: in
       of rsFailed: jsFailed
       else: jsDone), run.why)
 
-proc consider(ui: var QualityUi; st: var AppState) =
-  ## Polls the jobs, drops an answer that is stale, and starts the File computation for
+proc consider(ui: var QualityUi; st: var AppState): FolderDisplay =
+  ## Polls the jobs, decides whether to show the Folder result, and starts the File scan for
   ## the file shown. Nothing here lists or reads a folder unless Run was pressed.
   if not ui.sortsReady:
     ui.sort = DefaultStationSort
@@ -311,34 +312,17 @@ proc consider(ui: var QualityUi; st: var AppState) =
     ui.file.cancel(st, jcQuality)
     ui.shownKey = ["", ""]
     if fileKey.len > 0: ui.submitFile(st, fileKey, path)
-  let folder = st.settings.quality.folder
-  let folderBase = if folder.len > 0:
-      folder & "|" & $st.settings.quality.subfolders & "|" & $st.settings.quality.untold & "|" &
-        st.forcedKey
-    else: ""
-  let folderKey = if folder.len > 0: folderBase & "|" & st.qualityInputsKey else: ""
   if ui.runAsked:
     ui.runAsked = false
-    if folderKey.len > 0: discard st.runQuality
+    discard st.runQuality
   let run = st.folderRun(frQuality)
   if run.serial != ui.seenRun:
     ui.seenRun = run.serial
-    ui.adopt(ui.folder, run, folderKey, st.shotLogsRevision)
-  # A run first seen after it finished may already have a different minimum from folderKey.
-  let stale = ui.folder.have and ui.folder.sink.result.minSnrDb != st.qualitySnrLimit
-  if stale or (ui.folder.key.len > 0 and ui.folder.key != folderKey):
-    ui.folder.cancel(st, jcQualityFolder)
-    ui.shownKey = ["", ""]
-    if stale:
-      ui.staleRun = run.serial
-      ui.staleKey = folderBase
-      ui.folder = Scan(key: folderKey, status: SnrChanged)
-  # The limit set back to the run's own: its counts are current again, as the agent reads it.
-  if ui.staleRun != 0 and run.serial == ui.staleRun and ui.staleKey == folderBase and
-      not ui.folder.have and not ui.folder.running and run.stage == rsDone and
-      run.sink != nil and QualitySink(run.sink).result.minSnrDb == st.qualitySnrLimit:
-    ui.adopt(ui.folder, run, folderKey, st.shotLogsRevision)
-    ui.staleRun = 0
+    ui.adopt(ui.folder, run, st.shotLogsRevision)
+  result = if not st.qualityFolderMatches(run): fdOtherInputs
+    elif ui.folder.have and st.qualitySnrChanged(ui.folder.sink.result): fdOtherMinimum
+    else: fdCurrent
+  if result != fdCurrent: st.closeJobCounts(jcQualityFolder)
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
@@ -476,8 +460,8 @@ proc drawProgress(s: Scan; option: QualityOption; commands: var seq[Command]; ma
   marks.mark("quality.stop")
   tip(option.qualityTip)
 
-proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks;
-    out0: var QualityOutput) =
+proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderDisplay;
+    marks: var Marks; out0: var QualityOutput) =
   ## What a tab shows below its own controls: a sentence for what is missing, the job in
   ## progress, or the figures and the table.
   st.drawAddJobCounts(marks, "quality", folderTab, jcQuality, jcQualityFolder, out0.commands)
@@ -490,7 +474,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     igTextUnformatted(NeedFile.cstring, nil)
     marks.mark("quality.message " & NeedFile)
     return
-  if folderTab and ui.folder.key.len == 0:
+  if display == fdOtherInputs:
     igTextUnformatted((if st.settings.quality.folder.len == 0: NeedFolder
       else: "Press Run to measure " & st.settings.quality.folder & ".").cstring, nil)
     marks.mark("quality.message folder")
@@ -499,10 +483,11 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     marks.mark("quality.scanning")
     drawProgress(s, (if folderTab: qoFolderStop else: qoFileStop), out0.commands, marks)
     return
-  if not s.have:
+  if not s.have or display == fdOtherMinimum:
+    let status = if display == fdOtherMinimum: SnrChanged else: s.status
     igPushTextWrapPos(0)
-    igTextUnformatted(s.status.cstring, nil)
-    marks.mark("quality.message " & s.status)
+    igTextUnformatted(status.cstring, nil)
+    marks.mark("quality.message " & status)
     igPopTextWrapPos()
     return
   marks.mark("quality.ready")
@@ -655,7 +640,7 @@ proc drawQuality*(ui: var QualityUi; title: string; st: var AppState;
     s.quality.folder = ui.chosen
     ui.chosen = ""
     result.commands.add Command(kind: ckSettings, settings: s)
-  ui.consider(st)
+  let folderDisplay = ui.consider(st)
   ui.pollExport(st)
   ui.applySort()
   if beginClosable(awQuality, title.cstring):
@@ -670,14 +655,14 @@ proc drawQuality*(ui: var QualityUi; title: string; st: var AppState;
       tip(QualityFileTabTip)
       marks.mark("quality.tab File")
       if fileOn:
-        ui.drawScan(st, false, marks, result)
+        ui.drawScan(st, false, fdCurrent, marks, result)
         igEndTabItem()
       let folderOn = igBeginTabItem(FolderTab.cstring, nil, 0)
       tip(QualityFolderTabTip)
       marks.mark("quality.tab Folder")
       if folderOn:
         ui.drawFolderControls(st, marks, result)
-        ui.drawScan(st, true, marks, result)
+        ui.drawScan(st, true, folderDisplay, marks, result)
         igEndTabItem()
       let databaseOn = igBeginTabItem(qoDatabase.qualityLabel.cstring, nil, 0)
       tip(qoDatabase.qualityTip)

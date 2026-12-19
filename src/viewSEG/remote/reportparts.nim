@@ -7,7 +7,7 @@
 ## numbers as numbers and `null` for a value the window leaves empty. Nothing here changes the
 ## state or reads a file.
 
-import std/[json, math, options, os]
+import std/[json, math, os]
 import ../core/[jobs, missingjobs, qualityjobs, qualityreport, state, vibfolderconf,
   vibfolderjobs, vibfolderqc]
 from ../core/missingreport import ssReceivers
@@ -79,12 +79,13 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
 func snrCount(tested, count: int): JsonNode =
   if tested == 0: newJNull() else: %count
 
-proc qualityRun*(run: FolderRun; page: Page; minSnrDb: Option[float64]): JsonNode =
+proc qualityRun*(st: AppState; page: Page): JsonNode =
   ## The Trace quality folder run: its state and, when done, the stations of the side with
   ## more traces (named by `side`), plus the notes the window shows for a mix, for files
   ## taken or left out, and for files that could not be read. The summary gives the applied
   ## minimum SNR in dB. Both SNR counts are null wherever no trace was tested.
-  ## Stale rows and totals are hidden when the current minimum differs from the scan's.
+  ## Rows and totals require the folder inputs and minimum to match the scan.
+  let run = st.folderRun(frQuality)
   result = runJson(run)
   if run.stage != rsDone: return
   let sink = QualitySink(run.sink)
@@ -92,7 +93,11 @@ proc qualityRun*(run: FolderRun; page: Page; minSnrDb: Option[float64]): JsonNod
     result.failed(if sink == nil: "the scan gave no result" else: sink.result.reason)
     return
   let answered = addr sink.result
-  let note = if answered.minSnrDb != minSnrDb: SnrChanged else: answered.mixed
+  # The Folder tab also matches the submitted selection, kinds, QC settings and survey.
+  # Both readers then compare the minimum by value so setting it back serves the same scan.
+  let note = if not st.qualityFolderMatches(run): "Folder scan inputs changed. Run again."
+    elif st.qualitySnrChanged(sink.result): SnrChanged
+    else: answered.mixed
   if note.len > 0:
     result.noRows(note)
     return

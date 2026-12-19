@@ -1011,9 +1011,11 @@ In `quality.run`, the station columns `snrTested` and `lowSnr` count traces with
 SNR tested against the project's minimum and those strictly below it. Both are null when
 none were tested. The `summary` gives the same counts for the whole side, `minSnrDb` as
 applied at submission (null when unset) and `snrNote` with the result or why it is absent.
-If the current minimum differs from the one used, `note` says "Minimum SNR changed. Run
-again." and the run has an empty `rows` array and no `summary`. Run the report again for
-counts at the current minimum.
+When the folder and other scan inputs match but the minimum differs, `note` says
+"Minimum SNR changed. Run again." and the run has an empty `rows` array and no `summary`.
+Setting the minimum back to the scan's serves the same results again. When the other scan
+inputs differ, `note` says "Folder scan inputs changed. Run again." and the rows and summary
+are withheld.
 
 When a `.vib` opens without computed ground force, its Vibrator QC row names the unavailable
 weight. The Vibrator window's entry in `plots` gives the same sentence in `problem` and

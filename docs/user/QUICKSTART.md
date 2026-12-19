@@ -642,7 +642,9 @@ or when no SNR was measured. A zero in **Low SNR** means every tested trace pass
 The figures above the table give both counts across all stations and the minimum used.
 With no minimum, the report says "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."
 With a minimum and no measurements it says "SNR not measured". Changing the minimum
-refreshes **File**. In **Folder**, "Minimum SNR changed. Run again." replaces the old results.
+refreshes **File**. In **Folder**, "Minimum SNR changed. Run again." appears while the current
+minimum differs from the scan's. Setting it back shows the same report again when the folder
+and the other scan inputs still match.
 
 With a relation file loaded and **Only inside the template** ticked in Project > Settings
 (the default), a record is measured only at the stations its template lists (a shot's X

@@ -36,6 +36,8 @@
 
 ## Without the comparison to the current minimum the old summary survived a limit change.
 ## Without SNR in the run summary, the unchecked scan lost its reason and null counts.
+## With the minimum as the only comparison, changing the folder, subfolders, unknown kind,
+## forced kind, station moves or exclusion radius served the earlier reading.
 
 import std/[algorithm, assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -184,7 +186,11 @@ proc main*() =
       defer: st.shutdown()
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
       doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+      st.apply Command(kind: ckBrowse, paths: @[folder])
+      doAssert st.settle(st.fileList.entries.anyIt(it.path == shot) and
+        st.checkingWords(shot).len == 0), "the shot must be listed before forcing its kind"
       st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "shot")
+      doAssert st.treatOf(shot).kind.isSome
       st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)
       let run = st.runQuality(folder)
       let summary = run["summary"]
@@ -197,8 +203,9 @@ proc main*() =
         let old = st.runOf("quality", %*{"rows": 1})
         doAssert old{"note"}.getStr == "Minimum SNR changed. Run again." and
           old["rows"].len == 0 and not old.hasKey("summary"), "stale read"
-      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
-      st.stale()
+      for minimum in [100.0, 8.0]:
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: minimum)
+        st.stale()
       st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)
       let back = st.runOf("quality", %*{"rows": 1})
       doAssert not back.hasKey("note") and back["summary"]["minSnrDb"].getFloat == -100 and
@@ -210,6 +217,40 @@ proc main*() =
       doAssert unchecked["summary"]["snrTested"].kind == JNull
       st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 0)
       st.stale()
+      st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+
+      var otherInputs: seq[string] = @[]
+      proc checkOtherInputs(st: var AppState; input: string) =
+        let old = st.runOf("quality", %*{"rows": 1})
+        if old.hasKey("summary") or old["rows"].len > 0:
+          otherInputs.add input & " served the earlier reading"
+
+      let settings = st.settings
+      var changed = settings
+      changed.quality.folder = fx.dir
+      st.apply Command(kind: ckSettings, settings: changed)
+      st.checkOtherInputs("another folder")
+      changed = settings
+      changed.quality.subfolders = not settings.quality.subfolders
+      st.apply Command(kind: ckSettings, settings: changed)
+      st.checkOtherInputs("changed subfolders")
+      changed = settings
+      changed.quality.untold = ukReceiver
+      st.apply Command(kind: ckSettings, settings: changed)
+      st.checkOtherInputs("changed unknown kind")
+      st.apply Command(kind: ckSettings, settings: settings)
+      let forcedShot = st.treatOf(shot).kind
+      st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "continuous")
+      doAssert st.treatOf(shot).kind != forcedShot, "the forced kind must change"
+      st.checkOtherInputs("changed forced kind")
+      st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "shot")
+      st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveX: 200, moveY: 400)
+      st.checkOtherInputs("changed station moves")
+      st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveForget: true)
+      st.apply Command(kind: ckNoiseOptions, origin: coAgent,
+        noiseOptions: NoiseOptions(choice: nocRadius, radius: 2000))
+      st.checkOtherInputs("changed exclusion radius")
+      doAssert otherInputs.len == 0, otherInputs.join("\n")
   block missingAndQuality:
     withFixtures fx:
       let sps = fx.mapSps()

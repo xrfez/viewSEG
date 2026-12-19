@@ -141,13 +141,24 @@ type
       ## the project's trace rules, as plain data: a trace one kills is counted as killed, as
       ## one the file's edits kill, found in the job from the keys of the file it opens
 
+  FolderQualityInputs = object
+    settings, forced, survey, project, rules: string
+    join: JoinOptions
+    vendorGen: int
+    untold: UntoldKind
+    subfolders: bool
+    folder: string
+
   QualitySinkObj* = object of RootObj
     ## Filled when the job ends, except when it is cancelled, through its address: the work
     ## holds no `ref` of it, and whoever submits it keeps the sink alive until the work is
-    ## back (`Jobs.workingOn`; the app's `holdRef`). Read it after the job is no longer
+    ## back (`Jobs.workingOn`; the app's `holdRef`). Read the result after the job is no longer
     ## running. Nil is not filled.
     result*: QualityJobResult
     note*: QualityNote ## a preview's: whether its folder list stopped at the file limit
+    folderInputs: FolderQualityInputs # set before submission, never written by the worker
+    folderMoves: StationMoves
+    projectRevision: int
   QualitySink* = ref QualitySinkObj
 
   JobCountInputsObj* = object of RootObj
@@ -967,8 +978,11 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
     amplitude = AmplitudeParams(); jobCounts = JobCountScan();
     minSnrDb = none(float64)): JobWork {.jobMaker.} =
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
-  ## is the spec to submit it with). Worker-only. `edits` is keyed by the
-  ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
+  ## is the spec to submit it with).
+  ##
+  ## Each measured trace SNR is tested against `minSnrDb` when set, independently of noise.
+  ## Worker-only. `edits` is keyed by the path strings in `paths`.
+  ## A cancel raises `JobCancelledError` and leaves
   ## `sink` as it was. `cacheDir` is the index cache folder: "" leaves the
   ## cache alone. A nil `sink` is not filled. `noise` is the user's choice of
   ## exclusion area for the noisy test. `forced` holds the kind the user set for a file in
@@ -1006,8 +1020,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
-  ## path the scan names. A path with no edits is left out. Each measured trace SNR is
-  ## tested against `minSnrDb` when set, independently of noise.
+  ## path the scan names. A path with no edits is left out.
   for path in paths:
     var key = ""
     let disk = diskOf(path)
@@ -1089,6 +1102,14 @@ proc qualitySnrLimit*(st: AppState): Option[float64] {.inline.} =
   ## The project's optional Minimum SNR in dB for a new Trace quality scan.
   snrLimitOf(st.inProject, st.project.doc.qcLimits)
 
+proc qualitySnrChanged*(st: AppState; scan: QualityJobResult): bool {.inline.} =
+  ## Whether the current minimum differs by value from the completed scan's minimum.
+  scan.minSnrDb != st.qualitySnrLimit
+
+proc qualitySettingsKey(st: AppState): string =
+  $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
+    "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver)
+
 proc qualityInputsKey*(st: AppState): string =
   ## Names everything a scan's figures depend on apart from its files and their edits, cheaply
   ## enough for every frame: the SNR, noise exclusion and amplitude limits in effect (the project's
@@ -1097,9 +1118,25 @@ proc qualityInputsKey*(st: AppState): string =
   ## rules that kill. An answer whose key is not the one now is stale.
   let minimum = st.qualitySnrLimit
   result = $minimum.isSome & "|" & $cast[uint64](minimum.get(0.0)) & "|" &
-    $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
-    "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" &
+    st.qualitySettingsKey & "|" &
     st.qualityJoinKey & killRulesId(st.traceRules) # (a rule that kills leaves traces out)
+
+proc folderQualityInputs(st: AppState; folder: string; subfolders: bool;
+    untold: UntoldKind): FolderQualityInputs =
+  result = FolderQualityInputs(folder: folder, subfolders: subfolders, untold: untold,
+    settings: st.qualitySettingsKey, forced: st.forcedKindsKey,
+    survey: surveySignature(st.survey), join: st.joinOptions, vendorGen: st.vendorGen,
+    project: st.project.dir, rules: killRulesId(st.traceRules))
+
+proc qualityFolderMatches*(st: AppState; run: FolderRun): bool =
+  ## Whether the latest Folder scan used the current folder and non-SNR inputs.
+  ## Safe while the worker runs because only the submission's inputs are read here.
+  let sink = QualitySink(run.sink)
+  let choice = st.settings.quality
+  # Project revisions also change with Minimum SNR. Compare the moves when needed.
+  result = sink != nil and sink.folderInputs ==
+    st.folderQualityInputs(choice.folder, choice.subfolders, choice.untold) and
+    (sink.projectRevision == st.project.revision or sink.folderMoves == st.stationMoves)
 
 proc binningOf(x0, y0, azimuth, along, across, firstInline, firstCrossline: float64;
     inlines, crosslines: int): Binning =
@@ -1255,6 +1292,10 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   let joined = st.qualityJoin
   let note = QualityNote()
   let sink = QualitySink(note: note)
+  if folder.len > 0:
+    sink.folderInputs = st.folderQualityInputs(folder, subfolders, choice)
+    sink.folderMoves = joined.moves
+    sink.projectRevision = st.project.revision
   let join = QualityJoin(survey: addr joined[], rules: st.traceRules)
   # (no O file loaded: the O records are derived from the X records, as the Missing window says)
   let jobCounts = JobCountScan(inputs: addr inputs[],

@@ -16,13 +16,10 @@
 ## not 1); with the station counts of the second file not added to the first's, "Run with
 ## subfolders" saw a row of 1 trace; with the menu item disabled without a folder,
 ## "Reports > Trace quality" found a disabled mark; with the mix measured as one side, "a folder of shot and receiver gathers is not measured" found figures.
-## The Folder report returns when Minimum SNR is set back to the scan's value (as the agent's
-## `quality.run` serves it), and not when the folder reading changed meanwhile. Seen to fail:
-## with the window's restore of a dropped run removed, "set the minimum back to the scan's did
-## not happen"; with its limit test removed, the report was served at the changed minimum
-## ("stale Folder"); with its folder-reading test removed, "another folder reading is not the scan's even at its
-## minimum did not happen".
-## Omitting the noise inputs from the Folder key left "Folder still shows the old noise report".
+## Folder keeps the last run and serves it at the scan's minimum when the other inputs match.
+## With the old drop and restore, the warning was lost at 8 dB, a report reverted while hidden
+## stayed hidden, a wider exclusion could show old noisy counts, and clearing the minimum
+## could show a closed-window run's counts under the new folder.
 ## Omitting them from the File key left "File still shows the old noisy-trace count".
 ##
 ## Missing traces reads the same preview of the file shown (one scan), a shot log brings the
@@ -175,6 +172,11 @@ proc main*() =
       answer
 
     var steps: seq[Step]
+    const StaleMinimum = "Minimum SNR changed. Run again."
+    var folderFailures: seq[string] = @[]
+    proc expectFolder(check: bool; message: string) =
+      if not check: folderFailures.add message
+
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
@@ -546,6 +548,13 @@ proc main*() =
       if result:
         doAssert f.has("quality.counts 1 file, 3 traces"), $f.markNames("quality.counts ")
     step("the other side shows the receiver gather's sources", chooseSources, sourcesShown)
+    step("set a minimum with the sources side selected", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)),
+      proc (f: FrameInfo): bool = f.has("quality.message " & StaleMinimum))
+    step("clearing the minimum keeps the same report side", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), proc (f: FrameInfo): bool =
+      expectFolder(sourcesShown(f), "restoring the minimum must keep the selected side")
+      true)
 
     proc showNoisyShot(f: FrameInfo) =
       var settings = f.core.settings
@@ -581,10 +590,22 @@ proc main*() =
     step("Folder shows its noisy-trace count", run, proc (f: FrameInfo): bool =
       f.has("quality.counts 1 file, 64 traces") and noisyCountShown(f))
 
+    proc agentQualityRun(f: FrameInfo): JsonNode =
+      let reply = f.core.stateReport(f.frontend, """{"parts":["quality"],"rows":1}""")
+      let content = parseJson(reply)["content"][0]["text"].getStr
+      result = parseJson(content)["quality"]["run"]
+
+    proc runsWithheld(f: FrameInfo): bool =
+      result = not f.has("quality.ready") and not f.has("quality.scanning") and
+        f.markNames("quality.counts ").len == 0 and f.markNames("quality.station ").len == 0
+
     proc stale(f: FrameInfo): bool =
-      doAssert f.has("quality.message Minimum SNR changed. Run again.") and
-        not f.has("quality.ready") and not f.has("quality.scanning") and
-        f.markNames("quality.station ").len == 0, "stale Folder"
+      doAssert f.has("quality.message " & StaleMinimum) and
+        f.runsWithheld, "stale Folder"
+      doAssert f.has("quality.addjob.off"), "a stale Folder preview can still add job counts"
+      let answer = f.agentQualityRun
+      doAssert answer{"note"}.getStr == StaleMinimum and answer["rows"].len == 0 and
+        not answer.hasKey("summary"), "stale quality.run"
       result = f.has("quality.run")
     step("set the minimum", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)), stale)
@@ -594,13 +615,23 @@ proc main*() =
         doAssert f.markNames("quality.stat Low SNR 0 of ").len == 1, "tested zero")
     step("change the minimum", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
+    step("change the minimum from 100 to 8", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 8)),
+      proc (f: FrameInfo): bool =
+      let answer = f.agentQualityRun
+      expectFolder(f.has("quality.message " & StaleMinimum) and f.runsWithheld and
+        answer{"note"}.getStr == StaleMinimum and not answer.hasKey("summary"),
+        "both reads must stay stale at 8 dB")
+      true)
     step("set the minimum back to the scan's", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)),
       proc (f: FrameInfo): bool =
       result = f.has("quality.ready")
       if result:
+        let answer = f.agentQualityRun
         doAssert f.markNames("quality.stat Low SNR 0 of ").len == 1 and
-          not f.has("quality.message Minimum SNR changed. Run again."), "served again")
+          not f.has("quality.message " & StaleMinimum) and answer["rows"].len == 1 and
+          answer["summary"]["minSnrDb"].getFloat == -100, "served again")
     step("change the minimum again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
     proc subfoldersAndBack(f: FrameInfo) =
@@ -655,15 +686,71 @@ proc main*() =
     step("run with the new minimum", run, proc (f: FrameInfo): bool =
       f.has("quality.ready") and f.markNames("quality.stat Low SNR ").len == 1)
 
+    step("hide a completed scan", proc (f: FrameInfo) =
+      f.click(f.tabCloseAt("quality")), proc (f: FrameInfo): bool =
+      awQuality in f.hiddenWindows and not f.windowPlace("quality").inSight)
+    step("change the minimum and set it back while hidden", proc (f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
+      shownAgain = false, proc (f: FrameInfo): bool =
+      f.core.project.doc.qcLimits.minSnrDb == some(6.0))
+    step("open the window at the scan's minimum", showAgain, returned)
+    step("both reads serve the report after the hidden changes", folderTab,
+      proc (f: FrameInfo): bool =
+      if not f.has("quality.folderbutton"):
+        if wait mod 8 == 4: folderTab(f)
+        return false
+      let answer = f.agentQualityRun
+      expectFolder(noisyCountShown(f) and answer.hasKey("summary") and answer["rows"].len == 1,
+        "both reads must serve the scan after the minimum is restored while hidden")
+      true)
+
+    # Run again so the noise check starts with a fresh report on either implementation.
+    step("refresh the report at 6 dB", run, noisyCountShown)
+    step("clear the minimum before widening the noise exclusion", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), stale)
     proc widenNoiseArea(f: FrameInfo) =
       f.apply Command(kind: ckNoiseOptions, origin: coAgent,
         noiseOptions: NoiseOptions(choice: nocRadius, radius: 2000))
-    step("apply a noise radius that excludes the whole shot", widenNoiseArea,
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
+    step("restore the minimum with a wider noise exclusion", widenNoiseArea,
       proc (f: FrameInfo): bool =
       doAssert f.core.noiseInEffect.radius == 2000
-      doAssert not f.has("quality.ready") and not f.has("quality.scanning"),
-        "Folder still shows the old noise report"
-      f.has("quality.message folder") and f.has("quality.run"))
+      let answer = f.agentQualityRun
+      expectFolder(f.has("quality.message folder") and f.runsWithheld and
+        not answer.hasKey("summary") and answer["rows"].len == 0,
+        "both reads must withhold the report after widening the noise exclusion")
+      true)
+
+    step("hide the window before the agent scans the noise folder", proc (f: FrameInfo) =
+      f.click(f.tabCloseAt("quality")), proc (f: FrameInfo): bool =
+      awQuality in f.hiddenWindows and not f.windowPlace("quality").inSight)
+    step("scan the noise folder without a minimum while closed", proc (f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcClearSnr: true)
+      runHidden(f), proc (f: FrameInfo): bool =
+      f.core.folderRun(frQuality).stage == rsDone)
+    step("select another folder and set a minimum while closed", proc (f: FrameInfo) =
+      var settings = f.core.settings
+      settings.quality.folder = mixed
+      f.apply Command(kind: ckSettings, settings: settings)
+      changeHidden(f), proc (f: FrameInfo): bool =
+      f.core.settings.quality.folder == mixed and f.core.project.doc.qcLimits.minSnrDb.isSome)
+    step("open on the new folder", showAgain, returned)
+    step("check the new folder before clearing the minimum", folderTab,
+      proc (f: FrameInfo): bool =
+      if not f.has("quality.folderbutton"):
+        if wait mod 8 == 4: folderTab(f)
+        return false
+      expectFolder(f.has("quality.message folder") and f.runsWithheld,
+        "the new folder must show Press Run before the minimum is cleared")
+      true)
+    step("clear the minimum while viewing the new folder", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), proc (f: FrameInfo): bool =
+      let answer = f.agentQualityRun
+      expectFolder(f.has("quality.folderpath " & mixed) and f.has("quality.message folder") and
+        f.runsWithheld and not answer.hasKey("summary") and answer["rows"].len == 0,
+        "the new folder must never show the closed-window scan's counts")
+      true)
     step("File rescans with the wider noise exclusion", selectFileTab, proc (f: FrameInfo): bool =
       let folderOn = f.has("quality.folderbutton")
       if folderOn and wait mod 8 == 4: selectFileTab(f)
@@ -844,6 +931,7 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert folderFailures.len == 0, folderFailures.join("\n")
     echo "tguiquality: ", steps.len, " steps"
 
 when isMainModule:
