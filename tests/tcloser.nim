@@ -36,10 +36,22 @@
 ## over. Seen to fail, with that drain removed: "the session log has no Closed line when the
 ## disk thread did not end".
 ##
+## Two mappings the closer still holds (Close, Show File again, then Close again, or a
+## quiet step to another file): the first release says nothing and leaves one entry; the
+## second explicit release says "Closed"; a quiet second close says none. Seen to fail:
+## with one release dropping every released entry, "the first release said Closed" and
+## "the first release left no entry"; with the quiet check left out, "a quiet second
+## close said Closed"; with "Closed" said while a closing entry remains, "the first
+## release said Closed".
+## A file prepared ahead counts as an open, so that release says no "Closed" (and the
+## line may stay unsaid). Seen to fail: with `mapsPath` not reading the prepared
+## session, "Closed was said for a file prepared ahead".
+##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
 import std/[importutils, os, strutils, times]
 import viewSEG/core/[appstate, filejobs, state, surveyjobs]
+from viewSEG/core/viewport import fitAll
 import utils/[faultyfs, fixtures, waiting]
 
 proc main*() =
@@ -236,6 +248,100 @@ proc main*() =
         st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.closedCount("second.sgy") == 1 and not mapped(path) and
           not st.isClosing(path)), "Closed was not said once no session mapped the file"
+        discard st.shutdown()
+
+    proc closingOf(st: AppState; path: string): int =
+      privateAccess(AppState)
+      privateAccess(Pending)
+      for p in st.closing:
+        if p.path == path: inc result
+
+    proc oneRelease(st: var AppState; path: string) =
+      ## One `mkClosed` for `path`, as the closer posts it, taken before the next.
+      privateAccess(AppState)
+      st.inbox.poster.post Msg(job: NoJob, kind: mkClosed, closedPath: path)
+      discard st.drainInbox()
+
+    proc twoHeld(quietSecond: bool) =
+      # Close, Show File again, then a second close, with the closer holding both.
+      # One release drops the oldest entry and says nothing; the second says Closed
+      # only when that close was explicit.
+      withFixtures fx:
+        let path = fx.dir / (if quietSecond: "quiet.sgy" else: "two.sgy")
+        let other = fx.dir / "other.sgy"
+        copyFile(fx.surveySegy, path)
+        if quietSecond: copyFile(fx.surveySegy, other)
+        var st = initAppState()
+        st.closingFile(path)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == path and
+          st.panel(MainPanel).laidOut), "the file was not shown again"
+        doAssert st.closingOf(path) == 1 and st.isClosing(path) and mapped(path)
+        if quietSecond:
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+          doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == other and
+            st.jobs.active.len == 0), "stepping away did not show the other file"
+        else:
+          st.apply Command(kind: ckClose, file: st.sessions[0].id)
+          doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0),
+            "the second close did not end"
+        doAssert st.closingOf(path) == 2 and mapped(path),
+          "the closer does not hold two mappings"
+        let name = path.extractFilename
+        st.oneRelease(path)
+        doAssert st.closedCount(name) == 0, "the first release said Closed"
+        doAssert st.closingOf(path) == 1 and st.isClosing(path),
+          "the first release left no entry"
+        doAssert mapped(path), "the first release unmapped a mapping the closer still holds"
+        st.oneRelease(path)
+        if quietSecond:
+          doAssert st.closedCount(name) == 0, "a quiet second close said Closed"
+        else:
+          doAssert st.closedCount(name) == 1, "the second release did not say Closed"
+        doAssert st.closingOf(path) == 0 and not st.isClosing(path), "a closing entry was left"
+        let said = st.closedCount(name)
+        discard st.shutdown()
+        doAssert st.closedCount(name) == said, "a later release said Closed again"
+        doAssert not mapped(path), "the quit left the file mapped"
+
+    block twoMappings:
+      twoHeld(false)
+      twoHeld(true)
+
+    block preparedAhead:
+      # A file prepared ahead counts as an open: the release of the close says nothing.
+      withFixtures fx:
+        let folder = fx.dir / "prep"
+        createDir(folder)
+        let a = folder / "a.sgy"
+        let b = folder / "b.sgy"
+        copyFile(fx.surveySegy, a)
+        copyFile(fx.surveySegy, b)
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        st.apply Command(kind: ckBrowse, paths: @[folder], showFirst: true)
+        doAssert st.settle(not st.fileList.scanning and st.panel(MainPanel).laidOut),
+          "the first file was not shown"
+        let bPath = canonical(b)
+        st.holdCloser(true)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == bPath and
+          st.panel(MainPanel).laidOut and st.jobs.active.len == 0), "b was not shown"
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0 and
+          st.isClosing(bPath)), "b was not closing"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == canonical(a) and
+          st.panel(MainPanel).laidOut), "a was not shown again"
+        st.apply Command(kind: ckView, panel: MainPanel,
+          view: fitAll(st.panel(MainPanel).layout, 800, 600))
+        doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0), "a has no tile"
+        st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
+        doAssert st.settle(st.hasPrepared(bPath)), "b was not prepared ahead"
+        doAssert st.closingOf(bPath) == 1 and mapped(bPath)
+        st.oneRelease(bPath)
+        doAssert st.closedCount("b.sgy") == 0, "Closed was said for a file prepared ahead"
+        doAssert not st.isClosing(bPath), "the released entry was left"
+        doAssert st.hasPrepared(bPath), "the prepared file was dropped"
         discard st.shutdown()
 
     install()

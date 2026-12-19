@@ -11,8 +11,8 @@
 ##   after its close job (which waits for every job and every reader's hold
 ##   on it), or one it never handed to a reader (an open no longer wanted, a
 ##   prepared file not stepped to).
-## - **Told.** A file handed over with `report` is announced (`mkClosed`) once it is closed,
-##   which is when `AppState` says "Closed" and the file is free to replace.
+## - **Told.** A file handed over with `report` is announced (`mkClosed`) once that mapping
+##   is let go. `AppState` says "Closed" only when no mapping of the path remains.
 ## - **ORC.** The UI thread empties its list of cycle roots before it hands
 ##   a file over (`core/threads`, "Handing objects to another thread"), and
 ##   the thread empties its own after each file.

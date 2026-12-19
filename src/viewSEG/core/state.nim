@@ -1680,29 +1680,29 @@ proc noteScales(state: var AppState) =
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
 
 func mapsPath(state: AppState; path: string): bool =
-  ## Whether a session still maps `path`, or an open of it is in flight, so the file
-  ## is not free and "Closed" would be said too soon.
+  ## Whether a session still maps `path`, an open of it is in flight, or it was prepared
+  ## ahead, so the file is not free and "Closed" would be said too soon.
   for s in state.sessions:
     if s.path == path: return true
   for o in state.opening:
     if o.path == path: return true
   if not state.prepared.session.isNil and state.prepared.session.path == path: return true
-  for p in state.closing:
-    if p.path == path and not p.session.isNil: return true
+  return false
 
 proc takeClosed(state: var AppState; path: string) =
-  ## The closer thread let go of one mapping of `path`: its released entries are
-  ## dropped, and "Closed" is said for an explicit close only when no session maps the
-  ## file and no open of it is in flight. Opened again, the file is not free: nothing is said.
-  var said = state.mapsPath(path) # (open again: not free, nothing to say)
+  ## The closer thread let go of one mapping of `path`: the oldest released closing
+  ## entry of that path is dropped. "Closed" is said only when that close was explicit,
+  ## no closing entry of the path is left, and nothing maps or is opening it (a file
+  ## prepared ahead counts). Opened again, the file is not free: nothing is said.
   var i = 0
   while i < state.closing.len:
     if state.closing[i].released and state.closing[i].path == path:
-      if not said and not state.closing[i].quiet:
+      let quiet = state.closing[i].quiet
+      state.closing.delete(i)
+      if not quiet and not state.closing.anyIt(it.path == path) and not state.mapsPath(path):
         let name = path.extractFilename
         state.log.add(sevInfo, name, "Closed " & name & ".")
-        said = true
-      state.closing.delete(i)
+      return
     else:
       inc i
 

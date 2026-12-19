@@ -1089,14 +1089,14 @@ after the walk still closes the file on the job's thread and posts nothing. A cl
 takes the file out of every view at once, cancels the jobs that use it, and queues a
 close job that needs the file exclusively; when that job ends (after every job that read
 the file, and every hold on it), the UI thread hands the file to the closer's thread
-(`core/closer`, Network drives below), which posts `mkClosed` once it has let the file go:
-only then does Messages say "Closed" and the file stop counting as closing. "Closed" is the
-sign the file is free to replace, so it is said only when no session maps the path and no open
-of it is in flight, including when quit lets the file go; nothing is refused meanwhile: a file
-opened again before its release stops counting as closing, and that close says nothing. The
-close job cannot be cancelled or removed: until it has run, a job may still be reading the file.
-Paths are made absolute and normalized when a file is opened, so every job names a file the same
-way and one file is never opened twice.
+(`core/closer`, Network drives below), which posts `mkClosed` once it has let that mapping
+go. One release takes the oldest released closing entry of the path out. Messages says
+"Closed" only when that close was explicit, no closing entry of the path is left, and
+nothing maps or is opening it, including a file prepared ahead; the same at quit. Nothing
+is refused meanwhile: a file opened again before its release stops counting as closing when
+that release is taken, and that close says nothing. The close job cannot be cancelled or
+removed: until it has run, a job may still be reading the file. Paths are made absolute and
+normalized when a file is opened, so two names of one file are one path.
 
 **The file list** (`core/filelist`). `ckBrowse` lists folders or files: a job on the
 background lane (`filejobs.scanWork`) reads each folder's names, puts them in natural order
