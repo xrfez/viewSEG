@@ -833,8 +833,6 @@ proc projectCommandRows() =
     doAssert failures.len == 0, failures.join("\n")
 
 proc updateRelationRow() =
-  ## Seen to fail: with the relation-file refusal logged as an ignored command,
-  ## "Update did not keep the relation-file sentence".
   withFixtures fx:
     let survey = fx.surveySps()
     let folder = fx.dir / "relation"
@@ -870,8 +868,6 @@ proc updateRelationRow() =
       "Update did not keep the relation-file sentence: " & reply
 
 proc earlierApplyWhy() =
-  ## Seen to fail: with whyNot left empty when the trace counts differ,
-  ## "an earlier output that does not fit gave no reason".
   withFixtures fx:
     var st = initAppState()
     defer: st.shutdown()
