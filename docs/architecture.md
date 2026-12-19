@@ -652,7 +652,8 @@ the measured shots a write moves; a write sent without their calls writes nothin
 answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
 The shot's own totals make a move exact (present at every call or at none; a whole
 template supplied moves its traces, components and fold exactly; a figure it did not have
-moves nothing), and each component's part row moves by the same rule (a row left all
+moves nothing). A one-call shot moves its signed SNR sum and measured-unit count with
+its RMS figures. Each component's part row moves by the same rule (a row left all
 zeros is not stored); otherwise the receivers keep their counts and carry the estimate in their
 errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
 signed balance, which the inverse change takes back. A bin never goes below zero: one that
@@ -662,8 +663,9 @@ found by the grid's first inline and crossline numbers, as the add writes it. Th
 keep their figures: the
 summaries filter on the current validity. Clear shot log drops every shot's credit
 (`dropShotCredit`): the receivers' counts become unmeasured, the fold bins go, and the
-files a row lists go with them. The row loses its ownership flags, including the mixed
-append mark, and its contribution and reset revisions. The receiver plans stay.
+files a row lists go with them. Clear shot log shares the job-count clear's reset of
+the receiver figures and ownership, including the mixed append mark and revisions.
+Clear shot log keeps the receiver plans.
 Each move advances the count revision.
 
 ## Job counts on a relation change

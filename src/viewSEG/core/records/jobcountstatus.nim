@@ -26,7 +26,7 @@
 ##   it saw every shot or none and carries no error, else its present share is charged:
 ##   a receiver missing on every shot is not affected, one missing on half of them half
 ##   as much as one missing on none (D323).
-## - traces, unusable, non-killed, components, faults and RMS, and each component's
+## - traces, unusable, non-killed, components, faults, RMS and SNR, and each component's
 ##   part row: a figure the shot did not have (0) moves nothing, and a shot with one
 ##   call moves its whole figure there. Otherwise each called receiver carries its
 ##   own share per opportunity in that figure's error. A part row left all zeros is
@@ -43,7 +43,8 @@
 ##   onto a bin at zero whose balance holds a whole unit of partial shots' shares is
 ##   held back by it, and the bin's error says so.)
 ##
-## A count that would go below zero stays at zero and the deficit goes to its error
+## The SNR sum stays signed. A count that would go below zero stays at zero
+## and the deficit goes to its error
 ## (a fold bin's to its balance). A figure no move changes is not written, so an
 ## unmeasured one stays NULL. A receiver row never credited (its expected count NULL,
 ## as a survey fill leaves it) takes nothing of a void and gives nothing of a restore:
@@ -96,20 +97,22 @@ type
     ## A measured figure of a row: its S column, R column and error column (the
     ## same name on both sides).
     s*, r*, err*: string
-    real*: bool
+    real*: bool ## Bind the figure as a REAL.
+    signed: bool
+    parentOnly: bool
 
 const
   CallRounds* = 3
     ## How many times a worker asks a write, the later times with the calls the
     ## store named (`needCalls`), before it gives up.
-  MovedFigures* = [
+  MovedFigures* = [ ## Figures moved or charged on a shot status or template change.
     Moved(s: "traces", r: "traces", err: "error_traces"),
     Moved(s: "unusable", r: "unusable", err: "error_unusable"),
-    Moved(s: "non_killed", r: "non_killed", err: "error_non_killed"),
-    Moved(s: "comp_hydrophone", r: "comp_hydrophone", err: "error_hydrophone"),
-    Moved(s: "comp_vertical", r: "comp_vertical", err: "error_vertical"),
-    Moved(s: "comp_inline", r: "comp_inline", err: "error_inline"),
-    Moved(s: "comp_crossline", r: "comp_crossline", err: "error_crossline"),
+    Moved(s: "non_killed", r: "non_killed", err: "error_non_killed", parentOnly: true),
+    Moved(s: "comp_hydrophone", r: "comp_hydrophone", err: "error_hydrophone", parentOnly: true),
+    Moved(s: "comp_vertical", r: "comp_vertical", err: "error_vertical", parentOnly: true),
+    Moved(s: "comp_inline", r: "comp_inline", err: "error_inline", parentOnly: true),
+    Moved(s: "comp_crossline", r: "comp_crossline", err: "error_crossline", parentOnly: true),
     Moved(s: "fault_header_dead", r: "fault_header_dead", err: "error_header_dead"),
     Moved(s: "fault_all_zero", r: "fault_all_zero", err: "error_all_zero"),
     Moved(s: "fault_constant", r: "fault_constant", err: "error_constant"),
@@ -118,13 +121,20 @@ const
     Moved(s: "fault_dc_offset", r: "fault_dc_offset", err: "error_dc_offset"),
     Moved(s: "fault_non_finite", r: "fault_non_finite", err: "error_non_finite"),
     Moved(s: "rms_sum", r: "rms_sum", err: "error_rms_sum", real: true),
-    Moved(s: "rms_count", r: "rms_count", err: "error_rms_count")]
-  SnrFigures = ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]
-    ## The SNR totals and their errors. A status change does not move them, so
-    ## they are not in `MovedFigures`; a shot table clear drops them with the rest.
+    Moved(s: "rms_count", r: "rms_count", err: "error_rms_count"),
+    Moved(s: "snr_sum", r: "snr_sum", err: "error_snr_sum", real: true, signed: true),
+    Moved(s: "snr_count", r: "snr_count", err: "error_snr_count")]
+  PartFigures = block:
+    var figures: seq[Moved] = @[]
+    for m in MovedFigures:
+      if not m.parentOnly: figures.add m
+    figures
   Traces = 0 ## `MovedFigures` index of traces
   NonKilled = 2 ## of non_killed
   FirstComponent = 3 ## of comp_hydrophone; four in a row
+
+func hasFigure(m: Moved; value, snrCount: float64): bool =
+  value != 0 or (m.signed and snrCount != 0)
 
 func keyOf(line, point: float64): (float64, float64) {.inline.} =
   let k = stationKey(line, point, 0)
@@ -249,10 +259,10 @@ proc write(db: Database; id: int64; puts: openArray[Put]) =
   discard st.step()
 
 proc moveCount(puts: var seq[Put]; column, err: string; real: bool;
-    value, error, delta: float64) =
-  ## `delta` on a count, kept at zero or above; a deficit goes to its error.
+    value, error, delta: float64; signed = false) =
+  # A deficit on a nonnegative figure goes to its error.
   let after = value + delta
-  if after >= 0:
+  if signed or after >= 0:
     puts.add Put(column: column, real: real, value: after)
   else:
     puts.add Put(column: column, real: real, value: 0)
@@ -316,12 +326,12 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
         puts.add Put(column: "error_loaded", real: true, value: st.optFloat(3) + c.error)
   for i, m in MovedFigures:
     let had = shot.figures[i]
-    if had != 0:
+    if m.hasFigure(had, shot.figures[^1]):
       let (at, err) = (4 + 2 * i, 5 + 2 * i)
       let value = st.optFloat(at)
       let share = shot.exactShare(i, perCall, calls)
       if share == share:
-        puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share)
+        puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share, m.signed)
       elif counted > 0 and value != 0:
         puts.add Put(column: m.err, real: true, value: st.optFloat(err) + abs(value) / counted)
   st.reset()
@@ -401,14 +411,7 @@ proc moveBins(db: Database; grid: JobGrid; shot: ShotFigures; sign: float64;
     discard put.step()
     put.reset()
 
-const
-  PartN = 11
-  PartCount = ["traces", "unusable", "fault_header_dead", "fault_all_zero",
-    "fault_constant", "fault_clipped", "fault_spiky", "fault_dc_offset",
-    "fault_non_finite", "rms_sum", "rms_count"]
-  PartErr = ["error_traces", "error_unusable", "error_header_dead", "error_all_zero",
-    "error_constant", "error_clipped", "error_spiky", "error_dc_offset",
-    "error_non_finite", "error_rms_sum", "error_rms_count"]
+const PartN = PartFigures.len
 
 type
   PartRow = object
@@ -421,8 +424,8 @@ type
 
 proc partList(prefix: string): string =
   result = prefix
-  for c in PartCount: result.add ", " & c
-  for e in PartErr: result.add ", " & e
+  for m in PartFigures: result.add ", " & m.r
+  for m in PartFigures: result.add ", " & m.err
 
 func partEmpty(p: PartRow): bool =
   result = true
@@ -449,7 +452,7 @@ proc readParts(db: Database; table, idCol: string; id: int64): seq[PartRow] =
 
 proc bindCount(st: Statement; at, i: int; row: PartRow) =
   if not row.countSet[i]: st.bindNull(at)
-  elif i == 9: st.bindFloat(at, row.count[i])
+  elif PartFigures[i].real: st.bindFloat(at, row.count[i])
   else: st.bindInt(at, int64(row.count[i]))
 
 proc bindErr(st: Statement; at, i: int; row: PartRow) =
@@ -470,17 +473,17 @@ proc writePart(db: Database; id: int64; row: PartRow) =
   let st =
     if row.found:
       var sql = "UPDATE job_receiver_part SET "
-      for i, c in PartCount:
+      for i, m in PartFigures:
         if i > 0: sql.add ", "
-        sql.add c & " = ?" & $(i + 1)
-      for i, e in PartErr: sql.add ", " & e & " = ?" & $(PartN + i + 1)
+        sql.add m.r & " = ?" & $(i + 1)
+      for i, m in PartFigures: sql.add ", " & m.err & " = ?" & $(PartN + i + 1)
       sql.add " WHERE receiver_id = ?" & $(2 * PartN + 1) & " AND component = ?" &
         $(2 * PartN + 2)
       db.prepare(sql)
     else:
       var sql = "INSERT INTO job_receiver_part(receiver_id, component"
-      for c in PartCount: sql.add ", " & c
-      for e in PartErr: sql.add ", " & e
+      for m in PartFigures: sql.add ", " & m.r
+      for m in PartFigures: sql.add ", " & m.err
       sql.add ") VALUES(?1, ?2"
       for i in 0 ..< 2 * PartN: sql.add ", ?" & $(i + 3)
       sql.add ")"
@@ -507,11 +510,11 @@ proc sharePart(shot: PartRow; row: var PartRow; sign, calls, expected, counted: 
   ## The parent rule on one component: one call moves the whole figure, otherwise the
   ## receiver's own figure is charged. A figure the shot's part does not have stays.
   let exact = expected == 1.0 and calls == 1.0
-  for i in 0 ..< PartN:
-    if shot.count[i] != 0:
+  for i, m in PartFigures:
+    if m.hasFigure(shot.count[i], shot.count[^1]):
       if exact:
         let after = row.count[i] + sign * shot.count[i]
-        if after >= 0: row.count[i] = after
+        if m.signed or after >= 0: row.count[i] = after
         else:
           row.count[i] = 0
           row.err[i] = row.err[i] - after
@@ -589,10 +592,21 @@ proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
       db.moveBins(grid, shot, sign, called, perCall)
   db.exec "UPDATE job_meta SET count_revision = count_revision + 1 WHERE id = 1"
 
+const ResetOwnershipSql = "content_id = NULL, owned = 0, mixed_append = 0, " &
+  "contribution_rev = NULL, reset_rev = NULL"
+
+func resetCreditSql(expected, loaded: string; source: bool): string =
+  result = expected & " = NULL, " & loaded & " = NULL, " &
+    "error_expected = NULL, error_loaded = NULL, " & ResetOwnershipSql
+  for m in MovedFigures:
+    let column = if source: m.s else: m.r
+    result.add ", " & column & " = NULL, " & m.err & " = NULL"
+
 const
-  ResetOwnershipSql* = "content_id = NULL, owned = 0, mixed_append = 0, " &
-    "contribution_rev = NULL, reset_rev = NULL" ## Clears a row's ownership columns.
-                                                ## The caller drops its `job_owner_file` links.
+  ResetSourceCreditSql* = resetCreditSql("expected_receivers", "loaded_receivers", true)
+    ## Reset a source row's figures and ownership, keeping its plan.
+  ResetReceiverCreditSql* = resetCreditSql("expected_sources", "loaded_sources", false)
+    ## Reset a receiver row's figures and ownership, keeping its plan.
 
 proc dropShotCredit*(db: Database) =
   ## Every shot leaves the table: the R rows' figures, which count valid shots only,
@@ -600,11 +614,7 @@ proc dropShotCredit*(db: Database) =
   ## The plans (`template_sources`) stay. Each receiver loses its file links and mixed-append
   ## history, so a new add starts fresh. Moves the count revision. Caller
   ## holds the transaction.
-  var sql = "UPDATE job_receiver SET expected_sources = NULL, loaded_sources = NULL, " &
-    "error_expected = NULL, error_loaded = NULL, " & ResetOwnershipSql
-  for m in MovedFigures: sql.add ", " & m.r & " = NULL, " & m.err & " = NULL"
-  for c in SnrFigures: sql.add ", " & c & " = NULL"
-  db.exec sql
+  db.exec "UPDATE job_receiver SET " & ResetReceiverCreditSql
   db.exec "DELETE FROM job_receiver_part"
   db.exec "DELETE FROM job_bin"
   db.exec "DELETE FROM job_owner_file"

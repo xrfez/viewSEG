@@ -30,9 +30,11 @@
 ## found at another station were taken"; without the never-credited skip, "a receiver never
 ## credited gave a shot back"; without the clamp, "a count went below zero or lost its
 ## deficit"; without the grid check, "calls on another grid moved the fold"; without
-## Clear dropping the SNR columns (`SnrFigures` in `dropShotCredit`), "Clear left the
+## Clear dropping the SNR columns (`ResetReceiverCreditSql`), "Clear left the
 ## receivers' SNR totals".
 ## Omitting the ownership reset left a receiver marked as a mixed append after Clear.
+## Leaving SNR out of the status moves kept a voided shot's signed total and weight.
+## Applying the count floor to the signed sum lost negative dB on restore.
 
 import std/[assertions, atomics, math, options, os, times]
 import parseSEG
@@ -447,6 +449,29 @@ proc main*() =
         "Clear kept receiver ownership after dropping the links"
       doAssert d.rcv(1, "template_sources") == 3, "Clear dropped the plan"
       d.close()
+
+    block signedSnrMoves:
+      for dbValue in [-2.5, 0.0, 2.5]:
+        var (d, _) = seeded(dir / ("signed-snr-" & $dbValue & ".vsdb"))
+        d.exec "UPDATE job_source SET expected_receivers = 1, snr_sum = " & $dbValue &
+          ", snr_count = 1 WHERE time_utc_us = 1000"
+        d.exec "UPDATE job_receiver SET snr_sum = " & $dbValue & ", snr_count = 1 WHERE point = 1"
+        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count) " &
+          "VALUES(" & $d.idOf(1000) & ", 1, " & $dbValue & ", 1)"
+        d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count) " &
+          "SELECT id, 1, snr_sum, snr_count FROM job_receiver WHERE point = 1"
+        let calls = ShotCallSet(shots: @[
+          ShotCalls(time: 1000, line: 10, point: 1, viaX: @[call(1, 0)])])
+        doAssert d.setStatus(1000, "0", calls).done
+        doAssert d.rcv(1, "snr_sum") == 0 and d.rcv(1, "snr_count") == 0,
+          "void left the shot's signed SNR on its receiver"
+        doAssert d.partAt(1, 1, "snr_count").isNaN, "void left the shot's SNR part"
+        doAssert d.setStatus(1000, "1", calls).done
+        doAssert d.rcv(1, "snr_sum") == dbValue and d.rcv(1, "snr_count") == 1,
+          "restore lost the receiver's signed SNR"
+        doAssert d.partAt(1, 1, "snr_sum") == dbValue and d.partAt(1, 1, "snr_count") == 1,
+          "restore lost the component's signed SNR"
+        d.close()
 
     block partMoves:
       # A one-call shot moves its component fault whole; a two-call shot charges it.

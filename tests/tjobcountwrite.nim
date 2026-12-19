@@ -11,9 +11,9 @@
 ##
 ## Seen to fail: without Clear forgetting owner links, "the same receiver file added
 ## after Clear did not count"; without Clear dropping the SNR columns, "the same
-## shot file added after Clear doubled its receiver's SNR"; with the commit answered and not applied, "rows, errors, reaches
-## and bins disagree". Without the transaction, "a failure after the owner side
-## left rows". With destination rows credited whatever their owner decided, "the
+## shot file added after Clear doubled its receiver's SNR"; with the commit answered and
+## not applied, "rows, errors, reaches and bins disagree". Without the transaction,
+## "a failure after the owner side left rows". With destination rows credited whatever their owner decided, "the
 ## same shot file added again credited its receiver"; with bins added the same way,
 ## "a shot that skipped its file added its bins". With the first replaced shot's
 ## share taken for every destination, "a re-exported two-shot file took one shot's
@@ -41,6 +41,7 @@
 ## Restricting the void check to replacements let a first Overwrite erase a receiver.
 ## Checking only single calls let a replacement debit a void two-call shot a second time.
 ## Debiting every replacement took a void shot's RMS off a receiver that held none of it.
+## Reaching receivers on a void shot's first add reset another shot's SNR on overwrite.
 
 import std/[assertions, options, os, sets, strutils, tables]
 import parseSEG
@@ -647,8 +648,10 @@ proc main*() =
       d.station(8, 9)
       let id = d.lastInsertRowId
       let log = ShotInput(rows: @[ShotRow(inputRow: 1, timeUtcUs: some(1000'i64), valid: 1)])
-      let counts = JobCountRow(expected: 1, loaded: 1,
-        all: JobTraceCounts(traces: 1, nonKilled: 1, rmsSum: 6, rmsCount: 1))
+      var counts = JobCountRow(expected: 1, loaded: 1,
+        all: JobTraceCounts(traces: 1, nonKilled: 1, rmsSum: 6, rmsCount: 1,
+          snrSum: -2.5, snrCount: 1))
+      counts.components[ComponentKind.ckVertical] = counts.all
       var file = recvOf(1, 0, 1, x, 8, 9, @[x], counts, @[JobKeyedRow(shot: 1000, counts: counts)])
       file.switches.receivers = jswAppend
       let first = d.mergeShotLog(log, answerShotPlan(d.planShotMerge(log), false))
@@ -810,6 +813,33 @@ proc main*() =
           let row = d.readRow(1, id).row
           doAssert row.counts.expected == 2 and row.counts.loaded == 2
           doAssert row.counts.all.rmsSum == 8 and row.errors.all.rmsSum == 8
+
+    block addAndReplaceVoid:
+      for receivers in [jswAppend, jswOverwrite]:
+        var d = open(dir / ("void-add-" & $receivers & ".vsdb"), RecordsAppId, Migrations)
+        d.shot(1000)
+        d.shot(2000)
+        d.exec "UPDATE job_source SET valid = 0 WHERE time_utc_us = 2000"
+        d.station(3, 4)
+        let id = d.lastInsertRowId
+        var credited = JobCountRow(expected: 1, loaded: 1,
+          all: JobTraceCounts(traces: 1, snrSum: -2.5, snrCount: 1))
+        credited.components[ComponentKind.ckVertical] = credited.all
+        var switches = defaultSwitches(jgkShot)
+        switches.receivers = receivers
+        let valid = fileOf(1, 0, 1, d.content(1), 0, @[JobKeyedRow(shot: 1000, counts: credited)],
+          @[JobKeyedRow(line: 3, point: 4, counts: credited)], @[], switches)
+        doAssert d.commitJobFile(valid).status == jfsApplied
+        let before = d.readRow(1, id)
+        let reset = d.scalar("SELECT coalesce(reset_rev, 0) FROM job_receiver")
+        for token in 2'i64..3'i64:
+          let added = fileOf(token, 0, 1, d.content(int(token)), 0,
+            @[JobKeyedRow(shot: 2000, counts: credited)], @[JobKeyedRow(line: 3, point: 4)],
+            @[], switches)
+          doAssert d.commitJobFile(added).status == jfsApplied
+          doAssert d.readRow(1, id) == before and
+            d.scalar("SELECT coalesce(reset_rev, 0) FROM job_receiver") == reset,
+            "a void shot's file changed another shot's receiver credit"
         d.close()
 
     block clearShotSnrAgain:

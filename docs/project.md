@@ -1034,6 +1034,9 @@ Each counted shot and receiver keeps the signed sum of measured SNR values in dB
 the number of measured units and the error of each figure, overall and by component.
 A node contributes once to the overall figures only. A count of zero means no unit
 was measured. A measured zero dB contributes one to the count.
+A one-call shot's SNR follows its RMS when you void or restore it. Adding or
+replacing a void shot's file updates the shot row and leaves its receivers alone.
+Clearing the shot table drops the receivers' totals and errors so a new add starts fresh.
 
 The **Project** window's collapsed **Job counts** section (only with a project open) says
 whether counts are stored and of which gathers, and has the receiver and source switches of

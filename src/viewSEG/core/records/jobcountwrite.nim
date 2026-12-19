@@ -30,7 +30,7 @@ import std/[math, sets, tables]
 import ../store/db
 import ../[components, qualityreport]
 import ./[jobcounterrors, jobcountrows, jobcountswitches, queries]
-from ./jobcountstatus import ResetOwnershipSql
+from ./jobcountstatus import ResetSourceCreditSql, ResetReceiverCreditSql
 
 type
   JobFileStatus* = enum
@@ -1096,35 +1096,9 @@ type
 
 const
   SourceZero = "UPDATE job_source SET template_receivers = NULL, " &
-    "expected_receivers = NULL, loaded_receivers = NULL, traces = NULL, " &
-    "unusable = NULL, non_killed = NULL, comp_hydrophone = NULL, " &
-    "comp_vertical = NULL, comp_inline = NULL, comp_crossline = NULL, " &
-    "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
-    "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
-    "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
-    "snr_sum = NULL, snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL, " &
-    ResetOwnershipSql & ", error_template = NULL, error_expected = NULL, " &
-    "error_loaded = NULL, error_traces = NULL, error_unusable = NULL, " &
-    "error_non_killed = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
-    "error_inline = NULL, error_crossline = NULL, error_header_dead = NULL, " &
-    "error_all_zero = NULL, error_constant = NULL, error_clipped = NULL, " &
-    "error_spiky = NULL, error_dc_offset = NULL, error_non_finite = NULL, " &
-    "error_rms_sum = NULL, error_rms_count = NULL"
+    "error_template = NULL, " & ResetSourceCreditSql
   ReceiverZero = "UPDATE job_receiver SET template_sources = NULL, " &
-    "loaded_sources = NULL, expected_sources = NULL, traces = NULL, " &
-    "unusable = NULL, non_killed = NULL, comp_hydrophone = NULL, " &
-    "comp_vertical = NULL, comp_inline = NULL, comp_crossline = NULL, " &
-    "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
-    "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
-    "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
-    "snr_sum = NULL, snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL, " &
-    ResetOwnershipSql & ", error_template = NULL, error_loaded = NULL, " &
-    "error_expected = NULL, error_traces = NULL, error_unusable = NULL, " &
-    "error_rms_sum = NULL, error_rms_count = NULL, error_non_killed = NULL, " &
-    "error_header_dead = NULL, error_all_zero = NULL, error_constant = NULL, " &
-    "error_clipped = NULL, error_spiky = NULL, error_dc_offset = NULL, " &
-    "error_non_finite = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
-    "error_inline = NULL, error_crossline = NULL"
+    "error_template = NULL, " & ResetReceiverCreditSql
 
 proc clearInside(db: Database; clear: JobCountClear): JobClearResult =
   db.exec SourceZero
