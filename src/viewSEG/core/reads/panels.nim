@@ -293,10 +293,11 @@ func shotImportMapping*(state: AppState): MapOffer {.inline.} =
   ## The column map open for a menu import, before any plan or write. `open` false for none.
   state.shotImport.mapping
 
-func shotTableListed*(state: AppState): bool {.inline.} =
+func shotTableListed*(state: AppState): bool =
   ## Whether the shot table has shots: what the grid, the map, slicing, follow and the
   ## reports read, and the one place a cell edit is written.
-  state.shotTable.listed
+  let table = state.shotTable.view
+  table != nil and table.view.rows.len > 0
 
 func shotLogsRevision*(state: AppState): int {.inline.} =
   ## Bumps when the shot table's view changes or goes.

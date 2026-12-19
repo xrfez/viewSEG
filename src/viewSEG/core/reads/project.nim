@@ -1,12 +1,10 @@
 ## What a project window reads of the open project and of how this run was
 ## started: the records page, relaunch, grid folders, output catalogs, own
-## position, and whether the project can be written. Slice and shot-log SPS export
-## status, and status of the recording facts and vendor field reads, are here too.
+## position, and whether the project can be written. Shot-log SPS export status
+## and status of the recording facts and vendor field reads are here too.
 
 import std/importutils
 import ../appstate
-from ../app/shottable import listed
-from ../panels import MainPanel
 import ../app/[plotchoices, recordspage]
 import std/sequtils
 
@@ -355,37 +353,6 @@ func noOutputBinary*(name: string): string =
   ## Why a name that names no set cannot be deleted or chosen.
   "no binary header set is named \"" & name & "\""
 
-
-const
-  CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
-  CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
-    "the recording is sliced."
-  CutNeedBoth* = "Show a seismic file and load a shot log first."
-  CutRunning* = "A slice is already running."
-  CutDerived* = "The window shows a correlated view: show the file itself to slice it."
-  CutSignature* = "A signature file is not a recording that can be sliced."
-  CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
-
-func cutMenuProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
-  ## window needs a shot log, not a file: the file is chosen in the window.
-  if not state.shotTable.listed: CutNeedLog
-  elif state.cutJob != NoJob: CutRunning
-  else: ""
-
-func cutProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
-  let shown = state.shownFile(state.findPanel(MainPanel))
-  let haveFile = shown >= 0
-  let haveLog = state.shotTable.listed
-  if not haveFile and not haveLog: CutNeedBoth
-  elif not haveFile: CutNeedFile
-  elif not haveLog: CutNeedLog
-  elif state.sessions[shown].gathered: CutGathered
-  elif state.sessions[shown].derived: CutDerived
-  elif state.sessions[shown].isSignature: CutSignature
-  elif state.cutJob != NoJob: CutRunning
-  else: ""
 
 func spsRunning*(state: AppState): bool {.inline.} =
   ## Whether an SPS export of a shot log is under way.

@@ -234,7 +234,7 @@ export jobcountsstate except JobCountRun
 export reportruns
 export jobcounttabs, recordspage
 export ShotQuestion
-export shottable except listed
+export shottable
 export crsstate except placeOf
 
 import appstate, statewalk, flows/previewrequest
@@ -317,10 +317,7 @@ export readSettings.settings, readSettings.sensors, readSettings.outputPatternsI
   readSettings.outputTextInEffect, readSettings.outputBinariesInEffect,
   readSettings.outputBinaryInEffect, readSettings.vibWeightsInEffect, readSettings.keptSettings,
   readSettings.defaultSettings
-export readProject.CutNeedFile, readProject.CutNeedLog, readProject.CutNeedBoth,
-  readProject.CutRunning, readProject.CutDerived, readProject.CutSignature,
-  readProject.CutGathered, readProject.cutMenuProblem, readProject.cutProblem,
-  readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRevision,
+export readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRevision,
   readProject.spsWritten, readProject.recordingWhy, readProject.vendorFieldsBusy,
   readProject.recordingBusy, readProject.cutRunning, readProject.cutOutcome,
   readProject.cutWritten
@@ -965,6 +962,14 @@ func reportRunsOf*(state: var AppState): var ReportRuns {.inline.} =
 
 
 const
+  CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
+  CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
+    "the recording is sliced."
+  CutNeedBoth* = "Show a seismic file and load a shot log first."
+  CutRunning* = "A slice is already running."
+  CutDerived* = "The window shows a correlated view: show the file itself to slice it."
+  CutSignature* = "A signature file is not a recording that can be sliced."
+  CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
   GatherReadOnly* = "a receiver gather takes no list of edits: import it into each source " &
     "file itself (an edit made on the gather's traces is made in their files)"
   GatherNoReopen* = "a receiver gather is made in memory: it is no file, so it has no " &
@@ -1094,6 +1099,27 @@ proc takeNotKept*(state: var AppState): bool =
   ## copied into what a save writes. Clears the mark.
   result = state.notKept
   state.notKept = false
+
+func cutMenuProblem*(state: AppState): string =
+  ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
+  ## window needs a shot log, not a file: the file is chosen in the window.
+  if not state.shotTableListed: CutNeedLog
+  elif state.cutJob != NoJob: CutRunning
+  else: ""
+
+func cutProblem*(state: AppState): string =
+  ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
+  let shown = state.shownFile(state.findPanel(MainPanel))
+  let haveFile = shown >= 0
+  let haveLog = state.shotTableListed
+  if not haveFile and not haveLog: CutNeedBoth
+  elif not haveFile: CutNeedFile
+  elif not haveLog: CutNeedLog
+  elif state.sessions[shown].gathered: CutGathered
+  elif state.sessions[shown].derived: CutDerived
+  elif state.sessions[shown].isSignature: CutSignature
+  elif state.cutJob != NoJob: CutRunning
+  else: ""
 
 func vendorFields*(state: AppState; session: SessionId): Option[VendorFieldList] =
   ## The vendor fields open file `session` has under the vendor maps in force, once

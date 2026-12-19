@@ -22,6 +22,8 @@
 ##   names, and a read or flow module's, by a list of them, never by `export appstate`,
 ##   `export reads/<x>` or `export flows/<x>` (whole or with `except`, or by the name its
 ##   import gives it, alias or own), which would export the module too.
+## - An `export <module> except` leaves the excluded names reachable with the module prefix.
+##   KnownQualifiedExports lists the seven existing exceptions allowed through core/state.
 ## - Catches a `WriterCalls` call, an assignment to `state` and a `ChangeCalls` call. A `var`
 ##   parameter a routine fills is the caller's, and the routine is a read only when every
 ##   caller passes a local: a routine of `core/reads/` with a `var` parameter (a wrapped
@@ -98,6 +100,11 @@
 ## With any one of the four pairs of `core/flows/records` removed on its own, `importsPointDown`
 ## failed: "core/flows/records imports core/flows/<base, geometry, plots or survey>".
 ## The old Map QC procedure lengths failed the flow check after adding low SNR.
+## Without the module-exception check, `export shottable except listed` passed
+## (`exportCheckerCatchesViolations`: "shottable.listed is reachable through core/state").
+## Planting `export shottable except view` in core/state failed `importsPointDown`.
+## Without the single-module check, `export command, appstate except Pending` reported
+## two problems. Without the list of known names, `importsPointDown` rejected `crsstate.placeOf`.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -106,6 +113,9 @@ const
   srcDir = srcRoot / "viewSEG"
   MaxLines = 60
   MaxFileLines = 3000
+  KnownQualifiedExports = [
+    "vendormaps.sameMaps", "project.choicesFor", "project.joinFile", "project.localProjectPath",
+    "project.relocateDataFolder", "jobcountsstate.JobCountRun", "crsstate.placeOf"]
   # Routines that change what outlives the call: a hold or a kept join (`SurveyState`), a
   # copy kept in step with the records thread (`MapCounts`, `MapFold`), a request sent or
   # posted to a thread, a job submitted, a sort in progress. A read calls none of them.
@@ -688,7 +698,8 @@ func exportProblems(file, text: string): seq[string] =
   ## `export reads/x` or `export flows/x`, whole or with `except`, exports the module symbol
   ## too, and `appstate.X` then reaches every name it holds back. Held: `appstate`, every
   ## `reads/` and `flows/` path, and the name each import of a read or flow module gives it
-  ## (its alias, else its own).
+  ## (its alias, else its own). Other module exports may only use `except` for the
+  ## qualified names listed in KnownQualifiedExports.
   result = @[]
   if file != "core/state": return
   var held = @["appstate"]
@@ -697,10 +708,18 @@ func exportProblems(file, text: string): seq[string] =
       if "reads/" in module or "flows/" in module:
         held.add(if alias.len > 0: alias else: module.splitPath.tail)
   for statement in importStatements(text, ["export"]):
-    for name in expanded(statement.split(" except ")[0]):
+    let parts = statement.split(" except ", maxsplit = 1)
+    let names = expanded(parts[0])
+    for name in names:
       if name in held or name.startsWith("reads/") or name.startsWith("flows/"):
         result.add file & " exports the module " & name & ": list the names it passes on" &
           " (`export AppState, Notice, ...`), or `" & name & ".X` reaches the ones held back."
+      elif parts.len == 2 and names.len == 1:
+        for exception in parts[1].split(','):
+          let qualified = name & "." & exception.strip
+          if qualified notin KnownQualifiedExports:
+            result.add file & " exports `" & qualified &
+              "` through `except`. List the names the module passes on."
 
 func codeOnly(line: string): string =
   ## `line` without its comment and with its string and character literals left empty.
@@ -1544,6 +1563,20 @@ proc p*(x: int) = discard
       "import flows/base\nexport base.report, base.holdRef\n").len == 0
     doAssert exportProblems("core/state", "import flows/survey as flowSurvey\n" &
       "import survey\nexport survey\n").len == 0, "the aliased flow is not `survey`"
+    doAssert exportProblems("core/state",
+      "import app/shottable\nexport shottable except listed\n").len == 1,
+      "shottable.listed is reachable through core/state"
+    doAssert exportProblems("core/state",
+      "import app/shottable\nexport shottable\n").len == 0
+    doAssert exportProblems("core/state",
+      "import app/shottable as shots\nexport shots except listed\n").len == 1
+    doAssert exportProblems("core/state",
+      "export vendormaps except sameMaps\n" &
+      "export project except choicesFor, joinFile,\n  localProjectPath, relocateDataFolder\n" &
+      "export jobcountsstate except JobCountRun\nexport crsstate except placeOf\n").len == 0
+    doAssert exportProblems("core/state",
+      "import app/crsstate\nexport crsstate except placeOf, label\n").len == 1,
+      "allowing crsstate.placeOf also allowed crsstate.label"
 
   block writeCheckerCatchesViolations:
     proc found(text: string): int = writeProblems("core/reads/x.nim", text).len

@@ -251,12 +251,6 @@ func view*(t: ShotTable): ref ShotTableView {.inline.} =
   ## place: a new revision is a new view.
   t.current
 
-func listed*(t: ShotTable): bool {.inline.} =
-  ## Whether the table has shots: a view is in force and it holds a row. The
-  ## grid, the map, slicing, follow and the reports all read this.
-  let table = t.view
-  table != nil and table.view.rows.len > 0
-
 func revision*(t: ShotTable): int64 {.inline.} =
   ## The revision of the view in force; -1 when there is none.
   if t.current == nil: -1 else: t.current.revision
