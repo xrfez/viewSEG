@@ -28,8 +28,9 @@
 ##   the state (`ckChooseUnit`);
 ## - a seismic file's headers made exact by the unit of length its CRS text
 ##   names (parseSEG's `crs`);
-## - `ckSurveyUnits` reads the headers of the files it names on jobs (a file
-##   once; one that cannot be read says why, and is read again when asked
+## - `ckSurveyUnits` reads the headers of the files it names on jobs (once
+##   while size and modification time stay the same; one that cannot be read
+##   says why, and is read again when asked
 ##   again), on a lane of their own: a file on a drive that does not answer
 ##   holds no seismic file's open;
 ## - SEG-Y "feet" against a survey in US survey feet is no disagreement for

@@ -37,6 +37,8 @@
 ## With the preview keyed only by path, the watched rewrite kept its old lines.
 ## Ignoring a changed cached head kept the loaded row's old units. Looking up a loaded
 ## file with known units and no cached head read its header unnecessarily.
+## Importing after an out-of-folder rewrite used the older cached head for the
+## loaded row instead of the stamp from the file Import just read.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -260,12 +262,22 @@ proc rewrittenUnits() =
       rewrite(original)
       f.click(f.markOf("join.add").centre),
       done: proc (f: FrameInfo): bool = f.shows(suUsFeet, "0.3048006096"))
-    steps.add Step(name: "load and watch the selected survey file", act: proc (f: FrameInfo) =
-      f.apply(Command(kind: ckBrowse, paths: @[path])), done: proc (f: FrameInfo): bool =
-      f.core.fileList.find(path) >= 0 and f.markOf("join.survey rewrite.s").size.x > 0)
-    steps.add Step(name: "show the watched rewrite in the selected preview",
-      act: proc (f: FrameInfo) = rewrite(metres), done: proc (f: FrameInfo): bool =
-      f.shows(suMetres, "1.0000000000"))
+    steps.add Step(name: "rewrite the listed file before Import", act: proc (f: FrameInfo) =
+      rewrite(original)
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.joinWindow.units.survey == suUsFeet)
+    steps.add Step(name: "rewrite outside the watched folder", act: proc (f: FrameInfo) =
+      rewrite(metres)
+      f.moveMouse(vec2(4, 4)), done: proc (f: FrameInfo): bool = f.joinWindow.units.survey == suUsFeet)
+    steps.add Step(name: "Import reads the rewritten file", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      f.core.joinReport.serial > 0 and not f.core.importing and f.markOf("join.report").size.x > 0)
+    steps.add Step(name: "loaded row uses Import's newer head", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.survey rewrite.s").size.x > 0 and
+        f.joinWindow.units.survey == suMetres and f.core.joinReport.outcome == joMapOnly
+      if result:
+        doAssert f.joinWindow.units.survey == suMetres)
     steps.add Step(name: "reuse the units of a file already loaded on the map",
       act: proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[onMap])),
       done: proc (f: FrameInfo): bool =
