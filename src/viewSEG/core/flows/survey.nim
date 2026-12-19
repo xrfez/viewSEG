@@ -1293,8 +1293,8 @@ proc applyCmdJoin*(state: var AppState; cmd: Command) =
   else: state.startJoin(i, cmd)
 
 proc applyCmdSurveyUnits*(state: var AppState; cmd: Command) =
-  ## `ckSurveyUnits`: the units named in the headers of each survey file `cmd` names are
-  ## read, one short job a file (`crsstate.applyCmdSurveyUnits`). A CSV entry refuses the request.
+  ## `ckSurveyUnits`: check each requested survey head on a short job and reread it
+  ## when its disk stamp changed or the last read failed. A CSV entry refuses the request.
   state.crs.applyCmdSurveyUnits(cmd, state.jobs, state.inbox, state.log)
 
 proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =
@@ -1346,12 +1346,13 @@ proc lookAgain*(state: var AppState) =
   p.lookJob = state.jobs.submit(JobSpec(title: "Look at the project's folders",
     lane: jlInteractive), lookWork(p.dir, p.doc, state.inbox.poster))
 
-proc sayOriginals*(state: var AppState) =
-  ## Says which survey originals changed since import, and
-  ## offers "Update from the original" (never done unasked).
+proc reviewOriginals*(state: var AppState) =
+  ## Refreshes cached heads, reports originals changed since import, and offers
+  ## "Update from the original".
   template p: untyped = state.project
   var changed: seq[string] = @[]
   for i, o in p.originals:
+    state.crs.refreshSurveyHead(o.path, o.size, o.modified, state.jobs, state.inbox)
     if o.state == osChanged and i < p.doc.survey.len: changed.add o.path.extractFilename
   p.offer = changed.len > 0
   if changed.len > 0:

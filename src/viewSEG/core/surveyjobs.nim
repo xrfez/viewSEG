@@ -107,13 +107,16 @@ func roleOf(k: SpsPointKind): PointRole {.inline.} =
 func pointIndex(i: int): int16 {.inline.} =
   int16(clamp(i, int(low(int16)), int(high(int16))))
 
-proc checkedOpen(path: string; f: var File): FileInfo =
-  ## Opens regular file `path` to read; raises `IOError` for anything else
-  ## (a named pipe is never opened: it would wait for a writer).
-  result = fs.getFileInfo(path)
-  if result.kind notin {pcFile, pcLinkToFile} or result.isSpecial:
+proc openRegular(path: string; info: FileInfo; f: var File) =
+  # A named pipe would wait for a writer.
+  if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
     raise newException(IOError, "it is not a regular file (a named pipe, a device)")
   if not fs.open(f, path, fmRead): raise newException(IOError, "it cannot be read")
+
+proc checkedOpen(path: string; f: var File): FileInfo =
+  ## Opens regular file `path` to read, using its file info to rule out special files.
+  result = fs.getFileInfo(path)
+  openRegular(path, result, f)
 
 proc blankBinary(text: var string; card: int; bytes: var int): int =
   ## Blanks every line of `text` (every `card` bytes, for cards without line
@@ -346,11 +349,9 @@ proc builderFor(path: string; kind: FileKind; info: FileInfo;
   initSurveyFileBuilder(path, kind, info.size, info.lastWriteTime, lines.lineNaming,
     lines.trailingDigits)
 
-proc startOfFile*(path: string): tuple[text: string; whole: bool] =
-  ## The first `HeadBytes` of the file at `path` (fewer for a smaller file), and whether
-  ## that is all of it.
+proc startOfFile(path: string; info: FileInfo): tuple[text: string; whole: bool] =
   var f: File
-  let info = checkedOpen(path, f)
+  openRegular(path, info, f)
   var head = newString(int(min(info.size, HeadBytes)))
   var got = 0
   try:
@@ -358,7 +359,12 @@ proc startOfFile*(path: string): tuple[text: string; whole: bool] =
   finally:
     close(f)
   head.setLen got
-  (head, got >= info.size)
+  result = (head, got >= info.size)
+
+proc startOfFile*(path: string): tuple[text: string; whole: bool] =
+  ## The first `HeadBytes` of the file at `path` (fewer for a smaller file), and whether
+  ## that is all of it.
+  startOfFile(path, fs.getFileInfo(path))
 
 func placeAt(places: openArray[FilePlace]; i: int; name: string): FilePlace =
   ## The place for file `i`, named `name`; a missing one draws the file as it is.
@@ -604,14 +610,19 @@ proc surveyWork*(spec: SurveyFileSpec; to: Poster; lines = JoinOptions();
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkSurvey, layer: move layer)
 
-proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork {.jobMaker.} =
-  ## Read the unit and CRS from the first `HeadBytes` and post them with the
-  ## kind found by `sniff`.
-  ## A file that cannot be read is posted with the reason.
+proc surveyHeadWork*(file: JoinFile; previous: SurveyHead; to: Poster): JobWork {.jobMaker.} =
+  ## Post the unit, CRS, kind and disk stamp after reading the file's first bytes.
+  ## An unchanged successful read needs no new bytes or reply. A failure posts its reason.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var h = SurveyHead(file: file, done: true)
     try:
-      let (head, whole) = startOfFile(file.path)
+      let info = fs.getFileInfo(file.path)
+      h.size = info.size
+      h.modified = info.lastWriteTime
+      if h.size == previous.size and h.modified == previous.modified and
+          previous.problem.len == 0:
+        return
+      let (head, whole) = startOfFile(file.path, info)
       h.kind = sniff(file.path, head.toOpenArrayByte(0, head.high))
       h.file.kind = joinKindOf(h.kind, file.kind)
       {.cast(gcsafe).}:

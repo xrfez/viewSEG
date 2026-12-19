@@ -31,11 +31,16 @@
 ## row taken from its headers alone (`fileUnitOf` not following the
 ## survey), the same; with the added files kept in their list after the
 ## import, "usft.s is listed twice".
+## Without a recheck on opening, the reopened window kept its old units.
+## Without a recheck on Add, adding the same file again kept its old units.
+## With the preview keyed only by path, the watched rewrite kept its old lines.
+## Ignoring a changed cached head kept the loaded row's old units. Looking up a loaded
+## file with known units and no cached head read its header unnecessarily.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
 
-import std/[math, monotimes, options, os]
+import std/[assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/[app, joindialog]
 import viewSEG/view/maplayers
@@ -197,6 +202,69 @@ proc unitsOnce() =
     drive(steps, @[record], fx.dir, answer)
     echo "tguijoinunits: ", steps.len, " steps, no unit typed"
 
+proc rewrittenUnits() =
+  withFixtures fx:
+    let path = fx.surveySpsIn("rewrite", "feet", "0.3048006096").s
+    let onMap = fx.surveySpsIn("on-map", "metres", "1.0").r
+    let original = readFile(path)
+    let metres = original.replace("0.3048006096", "1.0000000000")
+    proc rewrite(text: string) =
+      let stamp = getLastModificationTime(path)
+      rewriteFile(path, text)
+      setLastModificationTime(path, stamp + initDuration(seconds = 4))
+
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[path] else: @[]
+    var steps: seq[Step]
+    proc openImport(): Step =
+      Step(name: "open Import survey", act: proc (f: FrameInfo) =
+        f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
+        let item = f.markOf("menu.Import survey...")
+        if item.size.x > 0: f.click(item.centre)
+        f.markOf("join.add").size.x > 0)
+    proc shows(f: FrameInfo; unit: SurveyUnit; factor: string): bool =
+      if f.joinWindow.units.survey == unit and f.markOf("join.preview.box").size.x > 0:
+        let preview = f.core.latestSurveyPreview
+        if preview.isSome:
+          for line in preview.get.lines:
+            if factor in line.text: return true
+      result = false
+
+    steps.add openImport()
+    steps.add Step(name: "read the original units and preview", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.shows(suUsFeet, "0.3048006096"))
+    steps.add Step(name: "close Import survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      if f.markOf("join.add").size.x == 0:
+        rewrite(metres)
+        return true)
+    steps.add openImport()
+    steps.add Step(name: "show the rewritten units on reopening", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool =
+      f.shows(suMetres, "1.0000000000"))
+    steps.add Step(name: "leave the file out", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.leave rewrite.s").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.added rewrite.s").size.x == 0)
+    steps.add Step(name: "show the rewritten units when the file is added again",
+      act: proc (f: FrameInfo) =
+      rewrite(original)
+      f.click(f.markOf("join.add").centre),
+      done: proc (f: FrameInfo): bool = f.shows(suUsFeet, "0.3048006096"))
+    steps.add Step(name: "load and watch the selected survey file", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[path])), done: proc (f: FrameInfo): bool =
+      f.core.fileList.find(path) >= 0 and f.markOf("join.survey rewrite.s").size.x > 0)
+    steps.add Step(name: "show the watched rewrite in the selected preview",
+      act: proc (f: FrameInfo) = rewrite(metres), done: proc (f: FrameInfo): bool =
+      f.shows(suMetres, "1.0000000000"))
+    steps.add Step(name: "reuse the units of a file already loaded on the map",
+      act: proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[onMap])),
+      done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.survey on-map.r").size.x > 0
+      if result:
+        doAssert f.core.surveyHead(onMap) < 0, "a loaded file with known units reread its header")
+    drive(steps, @[], fx.dir, answer)
+
 # ------------------------------------------------ land survey: pictures --
 # With `VIEWSEG_SCREENSHOTS=<dir>` and the private files present (local
 # only): the land record, its S, R and X files (US survey feet)
@@ -244,6 +312,7 @@ proc landSurvey(dir: string) =
 proc main*() =
 
   unitsOnce()
+  rewrittenUnits()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
       privateFiles("landSps", "landRps", "landXps").len == 3:

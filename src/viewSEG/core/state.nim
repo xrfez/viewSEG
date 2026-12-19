@@ -3016,7 +3016,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return
   if state.endMemoryWork(job): return
-  if state.crs.endListJob(job): return
+  if state.crs.endListJob(job, state.jobs, state.inbox): return
   # A carried join's end is said by endJoin's drop line alone (not again here).
   let carriedEnd = job.id == state.survey.joining.job and state.survey.joining.carried
   if job.id == state.survey.joining.job:
@@ -3394,7 +3394,10 @@ proc onDisk(state: var AppState; w: WatchedFile) =
   ## a file another program changed is opened again once it stops changing,
   ## and one it cut short is let go of at once, so nothing reads past its new
   ## end (which would end the program); a file removed or renamed stays shown
-  ## as it was read.
+  ## as it was read. A cached survey head is checked again when its file settles.
+  if not w.changing:
+    state.crs.refreshSurveyHead(w.path, (if w.exists: w.size else: -1), w.modified,
+      state.jobs, state.inbox)
   let name = w.path.extractFilename
   var i = -1
   for j, s in state.sessions:
@@ -6034,9 +6037,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkInspected: state.takeInspected(move m)
     of mkSpectrum: state.takeSpectrum(move m)
     of mkAnalysis: state.takeAnalysis(move m)
-    of mkSurveyHead:
-      let i = state.surveyHead(m.surveyHead.file.path)
-      if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
+    of mkSurveyHead: state.crs.storeSurveyHead(m.job, move m.surveyHead)
     of mkSurveyPreview: state.surveyPreview.store(m)
     of mkCrsCatalog:
       if m.job == state.crs.catalogJob:

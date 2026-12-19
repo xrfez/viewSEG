@@ -56,10 +56,14 @@
 ## `fileUnitOf` taking the headers' "feet" as it is, "feet, US survey feet:
 ## feet"; with `unitsDisagree` counting SEG-Y's "feet" against US survey
 ## feet, "the units disagree: The coordinates' units disagree (...)".
+## With the units cache keyed only by path, "a same-size rewrite kept the old units".
+## Without watch and project reopen refresh, each kept the old units. Skipping a recheck
+## requested during a read misses the rewrite; accepting a retired reply erases the new head.
+## Dropping the steady or stamp check queues unnecessary work; a path with no cache has no slot.
 
-import std/[monotimes, os, strutils, times]
+import std/[assertions, importutils, monotimes, os, strutils, times]
 import parseSEG
-import viewSEG/core/[coords, session, state]
+import viewSEG/core/[coords, inbox, session, state]
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
 
@@ -154,6 +158,19 @@ proc main*() =
     doAssert headUnitOf("H2000GRID UNITS                   1METRES                   1.0\n",
       jkP1).unit == suMetres
     doAssert headUnitOf("H0100SURVEY AREA                  X\n", jkP1).unit == suNotGiven
+    withFixtures fx:
+      let path = fx.dir / "units.p1"
+      writeFile(path, p1)
+      var st = initAppState()
+      defer: discard st.shutdown()
+      let ask = Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path, kind: jkP1)])
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suUsFeet
+      writeFile(path, p1.replace("0.304800609601", "1.0"))
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suMetres, "a rewritten P1 head kept the old units"
     # The unit code apart from the name, and no factor: the name says.
     let feet = headUnitOf("H2000GRID UNITS                   1 FEET\n", jkP1)
     doAssert feet.unit == suFeet and feet.said == "\"FEET\" (H2000)", "1 FEET: " & $feet
@@ -284,12 +301,150 @@ proc main*() =
       doAssert st.heads[2].head.unit == suNotGiven and st.heads[2].problem == ""
       doAssert st.heads[3].problem.startsWith("its headers cannot be read"), $st.heads[3]
       doAssert surveyUnitsSaid(st.heads).unit == suUsFeet
-      # Once: asked again, a file read is not read again; one that failed is.
-      let jobs = st.jobs.list.len
       st.apply Command(kind: ckSurveyUnits, unitsOf: files)
-      doAssert st.jobs.list.len == jobs + 1, $(st.jobs.list.len - jobs)
-      doAssert st.settle(st.heads[3].done)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[3].problem.startsWith("its headers cannot be read")
       doAssert st.heads.len == 4
+
+  block rewrittenHead:
+    privateAccess(AppState)
+    withFixtures fx:
+      let path = fx.dir / "units.s"
+      let metres = LandHeaders.replace("0.3048006096", "1.0000000000")
+      writeFile(path, LandHeaders)
+      let stamp = getLastModificationTime(path)
+      var st = initAppState()
+      let ask = Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path, kind: jkSps)])
+      install()
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0 and st.heads[0].done)
+      doAssert st.heads[0].head.unit == suUsFeet
+      let reads = calls(foRead, path)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert calls(foRead, path) == reads, "an unchanged head was read again"
+
+      writeFile(path, metres)
+      setLastModificationTime(path, stamp + initDuration(seconds = 4))
+      doAssert getFileSize(path) == LandHeaders.len
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suMetres, "a same-size rewrite kept the old units"
+
+      let rewritten = getLastModificationTime(path)
+      writeFile(path, LandHeaders & "\n")
+      setLastModificationTime(path, rewritten)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suUsFeet, "a size-only rewrite kept the old units"
+
+      removeFile(path)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].problem.len > 0, "a missing file kept its cached head"
+      writeFile(path, metres)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].problem.len == 0 and st.heads[0].head.unit == suMetres,
+        "the head was not read after a failure"
+
+      fault(path, fkFail, {foRead})
+      writeFile(path, LandHeaders)
+      setLastModificationTime(path, rewritten + initDuration(seconds = 4))
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].problem.len > 0, "the read fault did not reach the head"
+      release(path)
+      st.apply ask
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].problem.len == 0 and st.heads[0].head.unit == suUsFeet,
+        "a failed head was reused"
+
+      let before = getLastModificationTime(path)
+      setLastModificationTime(path, before + initDuration(seconds = 4))
+      fault(path, fkHang, {foOpen})
+      st.apply ask
+      doAssert waitUntil(hung() == 1), "the replacement head did not reach the file open"
+      let earlier = st.jobs.active[0].id
+      writeFile(path, metres)
+      setLastModificationTime(path, before + initDuration(seconds = 8))
+      st.apply ask
+      doAssert st.jobs.active.len == 1, "concurrent requests queued duplicate reads"
+      release(path)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].modified == getLastModificationTime(path),
+        "a request during the read missed the rewrite"
+      fault(path, fkHang, {foStat})
+      st.apply ask
+      doAssert waitUntil(hung() == 1), "the current check did not reach the stat"
+      st.inbox.poster.post Msg(kind: mkSurveyHead, job: earlier,
+        surveyHead: SurveyHead(file: JoinFile(path: path), done: true))
+      discard st.drainInbox()
+      let unit = st.heads[0].head.unit
+      release(path)
+      doAssert unit == suMetres, "a retired job replaced the current head"
+      doAssert st.settle(st.jobs.active.len == 0)
+
+      let jobs = st.jobs.list.len
+      let head = st.heads[0]
+      st.inbox.poster.post Msg(kind: mkWatched, watched: @[
+        WatchedFile(path: path, exists: true, size: head.size, modified: head.modified),
+        WatchedFile(path: path, exists: true, size: head.size + 1, changing: true),
+        WatchedFile(path: fx.dir / "unrequested.s", exists: true)])
+      discard st.drainInbox()
+      doAssert st.jobs.list.len == jobs, "the watch queued a check without a steady change"
+      doAssert uiCalls().len == 0
+
+  block watchedHead:
+    withFixtures fx:
+      let path = fx.surveySpsIn("watched", "feet", "0.3048006096").s
+      let stamp = getLastModificationTime(path)
+      var st = initAppState(watchEvery = initDuration(milliseconds = 40))
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckBrowse, paths: @[path])
+      doAssert st.settle(not st.fileList.scanning and st.fileList.find(path) >= 0),
+        "the survey file was not listed"
+      st.apply Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path)])
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suUsFeet
+      rewriteFile(path, readFile(path).replace("0.3048006096", "1.0000000000"))
+      setLastModificationTime(path, stamp + initDuration(seconds = 4))
+      let rewritten = getLastModificationTime(path)
+      let row = st.fileList.find(path)
+      doAssert st.settle(st.fileList.entries[row].modified == rewritten and
+        st.fileList.entries[row].status == fsSteady and st.jobs.active.len == 0),
+        "the watch did not see the rewrite"
+      doAssert st.heads[0].head.unit == suMetres, "the watch kept the old units"
+
+  block reopenedProjectHead:
+    withFixtures fx:
+      let project = fx.dir / "Job"
+      let sps = fx.surveySpsIn("survey", "feet", "0.3048006096")
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project was not made"
+      let files = @[JoinFile(path: sps.s, kind: jkSps)]
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
+      doAssert st.settle(st.project.doc.survey.len == 1 and st.jobs.active.len == 0),
+        "the project did not hold the survey"
+      st.apply Command(kind: ckSurveyUnits, unitsOf: files)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.heads[0].head.unit == suUsFeet
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(st.project.dir != project and st.jobs.active.len == 0),
+        "the project did not close"
+      let stamp = getLastModificationTime(sps.s)
+      writeFile(sps.s, readFile(sps.s).replace("0.3048006096", "1.0000000000"))
+      setLastModificationTime(sps.s, stamp + initDuration(seconds = 4))
+      st.apply Command(kind: ckOpenProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
+        st.jobs.active.len == 0), "the project did not reopen"
+      doAssert st.heads[0].head.unit == suMetres, "reopening the project kept the old units"
 
   block unitsOnTheMap:
     withFixtures fx:

@@ -771,7 +771,7 @@ func runCrs*(state: AppState): lent Option[CrsDef] {.inline.} =
 
 func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
-  ## false while a file's job runs.
+  ## false until a file's first job answers.
   state.crs.heads
 
 func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =

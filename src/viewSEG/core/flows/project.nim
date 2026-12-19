@@ -41,7 +41,7 @@ from plots import resample
 from records import DropOldJoins, adoptRecords, dropShotTableView, followMoves, forgetFileMemory,
   writeLists
 from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,
-  projectChanged, resetDerived, sayOriginals, takeRestored
+  projectChanged, resetDerived, reviewOriginals, takeRestored
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -921,7 +921,7 @@ proc takeProject*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) 
             p.doc.survey[i].changedModified = o.modified
             state.projectChanged()
       inc p.revision
-      state.sayOriginals()
+      state.reviewOriginals()
 
 proc endProjectWork*(state: var AppState; job: JobInfo): bool =
   ## Handles an ended project job whose reply did not clear it, and returns true

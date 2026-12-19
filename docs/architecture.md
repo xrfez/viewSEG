@@ -1581,8 +1581,11 @@ its first `HeadBytes` (64 KiB) only, on a job of its own on the lane of peeks
 (`ckSurveyUnits`, `surveyHeadWork`, `mkSurveyHead`, `jlPeeks`; a file on a drive that does
 not answer holds no open and no import, only the other peeks for up to `StallAfter`):
 `headUnitOf` reads SPS H20 and H201 (parseSEG's `gridUnit` of the header records
-alone) and SEG P1's H2000. The results are held in `AppState.heads` by path and read once
-(a failed read is retried when asked again).
+alone) and SEG P1's H2000. `CrsState` keeps the result and its size and modification time
+by path. A lookup checks the stamp on the peek lane and reads the prefix only when it changed
+or the last read failed. The folder watch and the project's original-file check request a
+refresh when they observe a different stamp. The selected preview uses the same stamp to
+notice when its lines need to be read again.
 `surveyUnitsSaid` takes the first file's unit, words for each kind of file, and names
 the files that disagree. A seismic file's own unit is `headerUnitOf(Session.crs)`:
 `summary.coordinateUnits` made exact by the unit of length its CRS names

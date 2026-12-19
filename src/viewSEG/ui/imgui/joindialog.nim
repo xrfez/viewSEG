@@ -37,7 +37,7 @@
 ## the click that brings it forward does only that (Import and Select act only
 ## in a window that had the focus).
 
-import std/[options, os, strutils]
+import std/[options, os, strutils, times]
 import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
@@ -46,6 +46,13 @@ import ../../view/theme
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
 type
+  PreviewSource = object
+    path: string
+    size: int64
+    modified: Time
+    kind: FileKind
+    readable: bool
+
   JoinUi* = object
     ## The window's own state between frames.
     shown*: bool                ## the window is open
@@ -68,7 +75,8 @@ type
     fileUnits: SurveyUnit       ## what its headers say (`headerUnitOf`)
     reported: int               ## the join report shown last (its serial)
     selected: string            ## the file row selected: the preview is of it
-    previewed: string           # the file whose preview was asked for last
+    previewed: PreviewSource
+    checkHeads: bool            # recheck the rows once after opening or adding files
     previewJob: JobId = NoJob   # the request whose result belongs to the selected row
 
   JoinOutput* = object
@@ -92,8 +100,9 @@ proc open*(ui: var JoinUi) =
   ui.overwrite = false
   ui.addRefusal = ""
   ui.selected = ""
-  ui.previewed = ""
+  ui.previewed = PreviewSource()
   ui.previewJob = NoJob
+  ui.checkHeads = true
   ui.shown = true
   ui.bringUp = true
 
@@ -124,7 +133,9 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
       var known = false
       for f in ui.added:
         if f.path == p: known = true
-      if not known: ui.added.add JoinFile(path: p, kind: kindByName(p))
+      if not known:
+        ui.added.add JoinFile(path: p, kind: kindByName(p))
+        ui.checkHeads = true
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -330,20 +341,19 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       const label = ">"
       if igSelectable_Bool(label, false, 0, ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
         ui.selected = path
-        ui.previewed = ""
+        ui.previewed = PreviewSource()
         ui.previewJob = NoJob
       selectors.add (igGetItemRectMin(), igGetItemRectMax())
       marks.marked("join.select " & name)
       marks.mark("join.selector " & name & " " & label & " " & $igGetItemID())
       tip("Show this file's first lines below")
       igSameLine(0, -1)
-    var ask: seq[JoinFile] # files whose headers are not read yet
-    template headOf(f: JoinFile) =
-      let h = st.surveyHead(f.path)
-      if h >= 0: heads.add st.heads[h]
-      else:
-        heads.add SurveyHead(file: f)
-        ask.add f
+    var ask: seq[JoinFile]
+    template headOf(f: JoinFile): SurveyHead =
+      block:
+        let h = st.surveyHead(f.path)
+        if h < 0 or ui.checkHeads: ask.add f
+        if h >= 0: st.heads[h] else: SurveyHead(file: f)
     var loaded = 0
     for li in 0 ..< st.survey.layers.len:
       template l: untyped = st.survey.layers[li]
@@ -358,20 +368,25 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         inc loaded
         igPushID_Str(l.path.cstring)
         let f = JoinFile(path: l.path, kind: joinKindOf(l.kind, jkSps))
-        rows.add SurveyHead(file: f, kind: l.kind, done: true)
+        let loadedHead = SurveyHead(file: f, kind: l.kind, done: true, size: l.size,
+          modified: l.modified, head: headUnitOf(l.gridUnit))
+        let useLayerUnit = l.kind != fkP1 and l.gridUnit.known
+        let cached = if useLayerUnit and st.surveyHead(f.path) < 0: loadedHead else: headOf(f)
+        let changed = cached.done and
+          (cached.size != l.size or cached.modified != l.modified)
+        let row = if changed: cached else: loadedHead
+        rows.add row
         selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
-        if igCheckbox((l.name & "  (" & l.kind.surveyKindLabel & ")").cstring, addr on):
+        if igCheckbox((l.name & "  (" & row.kind.surveyKindLabel & ")").cstring, addr on):
           if on: ui.unticked.delete(ui.unticked.find(l.path))
           else: ui.unticked.add l.path
         marks.marked("join.survey " & l.name)
         tip(l.path & "\n" & l.summary)
         igPopID()
         if on:
-          files.add f
-          if l.kind != fkP1 and l.gridUnit.known: # read with the file
-            heads.add SurveyHead(file: f, done: true, head: headUnitOf(l.gridUnit))
-          else: headOf(f)
+          files.add row.file
+          heads.add(if useLayerUnit and not changed: loadedHead else: cached)
     # A file added that is on the map now (Import loaded it) is listed with
     # the loaded ones, ticked: not twice.
     var a = 0
@@ -388,8 +403,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.marked("join.leave " & ui.added[a].path.extractFilename)
       tip("Leave it out")
       igSameLine(0, -1)
-      headOf(ui.added[a])
-      let row = heads[^1]
+      let row = headOf(ui.added[a])
+      heads.add row
       rows.add row
       ui.added[a].kind = row.file.kind
       let label = if row.done: row.kind.surveyKindLabel else: "reading..."
@@ -403,6 +418,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       files.add ui.added[a]
     if drop >= 0: ui.added.delete(drop)
     if ask.len > 0: result.commands.add Command(kind: ckSurveyUnits, unitsOf: ask)
+    ui.checkHeads = false
     let said = surveyUnitsSaid(heads)
     if loaded == 0 and ui.added.len == 0:
       dim("Choose the survey's SPS (S, R, X and O) or SEG P1 files.", t)
@@ -421,12 +437,15 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       for r in 0 ..< rows.len:
         if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
     let wanted = if shownRow >= 0 and rows[shownRow].done:
-        rows[shownRow].file.path
-      else: ""
+        let row = rows[shownRow]
+        PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
+          kind: row.kind, readable: row.problem.len == 0)
+      else: PreviewSource()
     if wanted != ui.previewed:
       ui.previewed = wanted
-      ui.previewJob = if wanted.len > 0: st.requestSurveyPreview(wanted, rows[shownRow].kind)
-                      else: NoJob
+      ui.previewJob = if wanted.path.len > 0:
+          st.requestSurveyPreview(wanted.path, rows[shownRow].kind)
+        else: NoJob
     if shownRow >= 0:
       let row = rows[shownRow]
       # Draw the highlight after all selectors have handled clicks and the fallback is known.

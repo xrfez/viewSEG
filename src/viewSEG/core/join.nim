@@ -33,7 +33,7 @@
 ## headers give them (SPS H20 and H201, the seismic file's own) and as the
 ## user confirms them.
 
-import std/[algorithm, math, options, os, strutils, tables]
+import std/[algorithm, math, options, os, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
 from app/surveyrequest import SpsChoices
@@ -105,11 +105,13 @@ type
   SurveyHead* = object
     ## What one survey file's headers say, as read for the import's window.
     file*: JoinFile
-    kind*: FileKind  ## Kind found by the units lookup.
-    done*: bool      ## read (or failed); false while its job runs
+    kind*: FileKind   ## Kind found by the units lookup.
+    done*: bool       ## read (or failed); false until the first job answers
+    size*: int64 = -1 ## size when read, or -1 when the file could not be inspected
+    modified*: Time   ## modification time when read, when size is known
     head*: HeadUnit
-    crs*: HeadCrs    ## the coordinate system they name (a proposal)
-    problem*: string ## why it could not be read, in plain words; "" when it was
+    crs*: HeadCrs     ## the coordinate system they name (a proposal)
+    problem*: string  ## why it could not be read, in plain words; "" when it was
 
   Extent* = object
     ## The smallest and largest of some numbers; empty while `lo > hi`.

@@ -3,7 +3,7 @@
 ## look-ups still to be answered. Session only, except what a project keeps
 ## of a choice (that write stays with the project).
 
-import std/[options, os, sequtils, sets, strutils, tables]
+import std/[options, os, sequtils, sets, strutils, tables, times]
 import ../command, ../crsdef, ../crsjobs, ../crsrows, ../inbox, ../jobs, ../join, ../log
 import ../session, ../surveycrs, ../surveyjobs, ../surveyunit
 
@@ -11,6 +11,7 @@ type
   HeadJob = object
     job: JobId
     path: string
+    again: bool # another check was requested during the read
 
   CrsState* = object
     ## The coordinate systems of this run: survey headers, the library's list,
@@ -74,7 +75,7 @@ const CrsLockedWords* = "The project's coordinate system cannot be changed while
 
 func heads*(crs: CrsState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
-  ## false while a file's job runs.
+  ## false until a file's first job answers.
   crs.heads
 
 func catalog*(crs: CrsState): lent CrsCatalog {.inline.} =
@@ -391,30 +392,40 @@ proc needCrsCatalog*(crs: var CrsState; jobs: var Jobs; inbox: var Inbox) =
     crs.catalogJob = jobs.submit(JobSpec(title: "List the coordinate systems",
       lane: jlInteractive), crsCatalogWork(inbox.poster))
 
+proc requestSurveyHead(crs: var CrsState; file: JoinFile; jobs: var Jobs; inbox: var Inbox) =
+  for h in crs.headJobs.mitems:
+    if h.path == file.path:
+      h.again = true
+      return
+  let i = crs.surveyHead(file.path)
+  let previous = if i < 0: SurveyHead(file: file) else: crs.heads[i]
+  if i < 0: crs.heads.add previous
+  # A drive that stops answering can stall the peek lane without holding an open.
+  let job = jobs.submit(JobSpec(title: "Read the units of " & file.path.extractFilename,
+    lane: jlPeeks, reads: @[file.path]), surveyHeadWork(file, previous, inbox.poster))
+  crs.headJobs.add HeadJob(job: job, path: file.path)
+
+proc refreshSurveyHead*(crs: var CrsState; path: string; size: int64; modified: Time;
+    jobs: var Jobs; inbox: var Inbox) =
+  ## Recheck a cached head when a disk observation differs from its stamp.
+  let i = crs.surveyHead(path)
+  if i < 0 or (crs.heads[i].size == size and crs.heads[i].modified == modified): return
+  crs.requestSurveyHead(crs.heads[i].file, jobs, inbox)
+
 proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
     inbox: var Inbox; log: var MessageLog) =
-  ## `ckSurveyUnits`: reads the units named in each survey file's headers, one short
-  ## job a file. An empty name is ignored. A CSV entry refuses the whole request.
+  ## `ckSurveyUnits`: checks each file on a short job and reads its headers when
+  ## their cached stamp differs or the last read failed. A CSV entry refuses the request.
   if cmd.unitsOf.hasCsvSurveyFile:
     log.add(sevWarning, "commands", CsvSurveyRefusal)
     return
   template ignore(cmd: Command; why: string) =
     log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
   for f in cmd.unitsOf:
-    let i = crs.surveyHead(f.path)
     if f.path.len == 0: ignore(cmd, "a file name was empty")
-    elif i < 0 or crs.heads[i].problem.len > 0:
-      # A short job each, on a lane of their own: one file on a drive that
-      # does not answer holds the lane until it is said not to answer
-      # (`StallAfter`), and nothing else.
-      let job = jobs.submit(JobSpec(title: "Read the units of " &
-        f.path.extractFilename, lane: jlPeeks, reads: @[f.path]),
-        surveyHeadWork(f, inbox.poster))
-      if i >= 0: crs.heads[i] = SurveyHead(file: f)
-      else: crs.heads.add SurveyHead(file: f)
-      crs.headJobs.add HeadJob(job: job, path: f.path)
+    else: crs.requestSurveyHead(f, jobs, inbox)
 
-proc endListJob*(crs: var CrsState; job: JobInfo): bool =
+proc endListJob*(crs: var CrsState; job: JobInfo; jobs: var Jobs; inbox: var Inbox): bool =
   ## Whether `job` was the catalog's or a header read's; then it is let go of. One that ended
   ## without posting (cancelled or failed) leaves the list unavailable, so a later ask tries
   ## again, or its file's headers done with the reason they were not read.
@@ -433,16 +444,21 @@ proc endListJob*(crs: var CrsState; job: JobInfo): bool =
         crs.heads[i].done = true
         crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &
           job.error & ")" else: "its headers were not read (the reading was stopped)"
+      let again = h.again
       crs.headJobs.delete(k)
+      if again: crs.requestSurveyHead(crs.heads[i].file, jobs, inbox)
       return true
 
 proc chooseUnit*(crs: var CrsState; c: UnitChoice) =
   ## Records the unit the user chose by hand (`ckChooseUnit`).
   crs.unitChoices.choose(c)
 
-proc storeSurveyHead*(crs: var CrsState; i: int; head: sink SurveyHead) =
-  ## Stores the headers read for the file already at `heads[i]`.
-  crs.heads[i] = head
+proc storeSurveyHead*(crs: var CrsState; job: JobId; head: sink SurveyHead) =
+  ## Stores a head only while its job is still tracked, including when a replacement was queued.
+  for h in crs.headJobs:
+    if h.job == job:
+      crs.heads[crs.surveyHead(h.path)] = head
+      return
 
 proc takeCatalog*(crs: var CrsState; problem: string; retry: bool; rows: sink seq[CrsRow]) =
   ## Stores the catalog the job read, or why it could not.
