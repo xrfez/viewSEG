@@ -16,6 +16,8 @@
 ## on a private X server (Xvfb, no Wayland, a display number from `Displays`),
 ## with private HOME and XDG folders and a copy of the binary. The agent socket
 ## goes in its own short private folder. Both folders are removed at the end.
+## A long-TMPDIR run (`TMPDIR=<a folder past 100 bytes> nim smoke`) is a manual
+## check of the socket folder.
 ## Needs Xvfb on the PATH and a built binary.
 
 import std/[monotimes, os, osproc, posix, streams, strtabs, strutils, tables, times]

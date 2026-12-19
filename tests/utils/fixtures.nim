@@ -150,21 +150,29 @@ type
       ## (1 to 8) and no line end
 
 proc newFixtures*(): Fixtures =
-  ## Creates the fixture files' directory. `socketPath` creates its own directory on demand.
+  ## Creates the fixture files' directory. `socketDir` creates the Unix socket
+  ## directory on demand; `socketPath` uses it.
   result = Fixtures(dir: createTempDir("viewseg-fixtures-", ""))
 
-proc socketPath*(fx: var Fixtures; name = "agent.sock"): string =
-  ## Returns a path for a relative socket name up to 16 bytes, creating the Unix
-  ## socket directory on first use. Asserts on longer Unix names. On Windows,
-  ## returns a placeholder in the fixture files' directory without a socket length limit.
+proc socketDir*(fx: var Fixtures): string =
+  ## Returns the short private directory for a Unix socket, creating it on
+  ## first use. On Windows, returns the fixture files' directory.
   when defined(windows):
-    result = fx.dir / name
+    fx.dir
   else:
-    doAssert name.len <= SocketNameBytes, "socket name " & name & " (" & $name.len &
-      " bytes) exceeds " & $SocketNameBytes & " bytes"
     if fx.sockDir.len == 0:
       fx.sockDir = createSocketDir()
-    result = fx.sockDir / name
+    fx.sockDir
+
+proc socketPath*(fx: var Fixtures; name = "agent.sock"): string =
+  ## Returns a path for a relative socket name up to 16 bytes under `socketDir`,
+  ## creating that directory on first use. Asserts on longer Unix names. On
+  ## Windows, returns a placeholder in the fixture files' directory without a
+  ## socket length limit.
+  when not defined(windows):
+    doAssert name.len <= SocketNameBytes, "socket name " & name & " (" & $name.len &
+      " bytes) exceeds " & $SocketNameBytes & " bytes"
+  result = fx.socketDir / name
 
 when defined(windows):
   from std/winlean import nil
