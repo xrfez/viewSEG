@@ -342,7 +342,8 @@ proc submitShotTotals(state: var AppState) =
 proc tookShotMerge*(state: var AppState; job: JobInfo): bool =
   ## An import's ask of the shot table ended; true when `job` was one. A committed
   ## merge remembers its column map, reads the table again (its edit history no longer
-  ## names the table's cells) and asks the template totals of the shots it added.
+  ## names the table's cells) and, when geometry and database access are available,
+  ## requests table-wide totals.
   var done: seq[ShotImported] = @[]
   var pins: seq[JobHeld] = @[]
   result = state.shotImport.ended(job, state.jobs, state.log, done, pins)
@@ -385,8 +386,9 @@ proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
     state.selectShotRows(carried.rows, false)
 
 proc shotTableEnded*(state: var AppState; job: JobInfo): bool =
-  ## A shot table job ended (a read, an edit or its undo); true when `job` was one. A changed
-  ## view is adopted by follow, the map and the shots chosen.
+  ## A shot table job ended (a read, an edit, its undo or redo, or a job registered for
+  ## reload); true when `job` was one. A changed view is adopted by follow, the map and the
+  ## shots chosen.
   let before = state.shotTableView
   let access = state.tableAccess
   var pins: seq[JobHeld] = @[]

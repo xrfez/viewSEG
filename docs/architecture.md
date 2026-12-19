@@ -102,7 +102,8 @@ the database for the held survey. Update checks only changed originals.
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
 of them, the kept join and the map copies kept in step with the records thread are also
-writes, so they stay in `core/state`. The shot table's sort step writes to the sort in
+writes: `holdShotCalls`, `keepJoin` and `holdSurvey` are in `core/flows/survey.nim` and
+`core/state` passes on `keepJoin` and `holdSurvey`. The shot table's sort step writes to the sort in
 `core/flows/shotlog.nim`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
@@ -352,7 +353,8 @@ or, with no open database, for this run only, with the column map the project re
 import's merge, and the shot table's own reads and edits, whose new view follow, the map and the
 chosen rows adopt; it holds the calls source of a write until its job is back and asks the
 template totals after a merge. It uses `records` to pin what a job was given and `survey` to
-hold the calls' source, mark the project document changed and add a layer to the map. It also applies the shot log's
+hold the calls' source, mark the project document changed and restore the layer's scale and
+visibility (the layer itself is added by the shot flow). It also applies the shot log's
 commands: import (with its map review and answer), clear, grid layout, a cell edit with its undo
 and redo, and the answer to an import's question. `core/state` passes on `followAnswer`,
 `shotSortStep`, the shot log's three sentences, `ShotEditNeedsTable` and the shot table's edit,
