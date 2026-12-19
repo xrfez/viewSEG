@@ -14,12 +14,14 @@
 ## asking `fileExists` and `symlinkExists`, `theRunnerSeesEveryEntry` fails on
 ## the socket; with its lock file or its socket folder left out, on that one.
 ## With `stopXvfb` waiting 5 ms, `aStoppedServerTidiesUp` fails.
+## With the fake X11 sockets under a 90-byte TMPDIR, `takenDisplaysAreSkipped`
+## failed with "socket path too long".
 ##
 ## Not on Windows: there is no X server, and `tools/smoke` is POSIX code.
 
 import std/[net, os, osproc, strutils, tempfiles]
 import ../tools/smoke
-import utils/xdisplay
+import utils/[fixtures, xdisplay]
 
 const
   FakeXvfb = """#!/bin/sh
@@ -144,13 +146,16 @@ proc aServerThatDoesNotStartIsPassedOver(dir: string) =
 proc main*() =
   theScanSeesAnUnnumberedStart()
   everyStartNamesItsDisplay()
-  for run in [startsOnTheNumberItNames, takenDisplaysAreSkipped,
-      aServerThatDoesNotStartIsPassedOver, theRunnerSeesEveryEntry, aStoppedServerTidiesUp]:
+  for run in [startsOnTheNumberItNames, aServerThatDoesNotStartIsPassedOver,
+      aStoppedServerTidiesUp]:
     let dir = createTempDir("vsd", "")
     try:
       run(dir)
     finally:
       removeDir(dir)
+  for run in [takenDisplaysAreSkipped, theRunnerSeesEveryEntry]:
+    withFixtures fx:
+      run(fx.socketPath(".X11-unix").parentDir)
 
 when isMainModule:
   main()

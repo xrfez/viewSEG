@@ -13,8 +13,14 @@
 ## - the pilot written with trace code 6 but no status, as it first was: the
 ##   writer stored code 0 (it keeps a code only when the status agrees), and
 ##   `pilot` failed on the trace code.
+##
+## `socketFolders` found an eager socket directory with the old constructor.
+## Removing the length check let it use the long TMPDIR. Removing the reuse check
+## changed the directory between calls. Removing the fallback raised OSError.
 
 import std/[math, os, sequtils]
+when not defined(windows):
+  import std/[importutils, strutils]
 import parseSEG
 import utils/fixtures
 
@@ -31,6 +37,39 @@ proc openClean(path: string): SeismicFile =
   doAssert result.log.len == 0, path & ": " & $result.log
 
 proc main*() =
+
+  when not defined(windows):
+    block socketFolders:
+      privateAccess(Fixtures)
+      var sockDir, dataDir: string
+      defer: removeDir(sockDir)
+      try:
+        withFixtures fx:
+          dataDir = fx.dir
+          doAssert fx.sockDir.len == 0, "socket folder created before use"
+          let longRoot = dataDir / repeat('t', 108)
+          createDir(longRoot)
+          let hadTmp = existsEnv("TMPDIR")
+          let tmp = getEnv("TMPDIR")
+          putEnv("TMPDIR", longRoot)
+          defer:
+            if hadTmp: putEnv("TMPDIR", tmp)
+            else: delEnv("TMPDIR")
+          let first = fx.socketPath()
+          sockDir = first.parentDir
+          doAssert first.len <= 103, "socket path used the long TMPDIR"
+          doAssert dirExists(sockDir)
+          writeFile(first, "first socket placeholder")
+          doAssert fx.socketPath("b.sock").parentDir == sockDir, "socket folder changed"
+          withFixtures other:
+            putEnv("TMPDIR", sockDir / "missing")
+            let otherDir = other.socketPath().parentDir
+            doAssert dirExists(otherDir) and otherDir != sockDir
+          raise newException(ValueError, "a failing test")
+      except ValueError as e:
+        doAssert e.msg == "a failing test"
+      doAssert sockDir.len > 0 and not dirExists(sockDir), "the socket folder was not removed"
+      doAssert not dirExists(dataDir), "the fixture folder was not removed"
 
   var dir: string
   withFixtures fx:

@@ -52,6 +52,8 @@
 ## With every wanted new start made after the frame loop, quit or not, "closing the window as
 ## New finished started the program again".
 ## Replying before the folder inspection says "The project open was stopped" for a missing folder.
+## With both sockets under TMPDIR, a 90-byte TMPDIR and a seven-digit PID made
+## the initial launch fail with "the program did not answer".
 
 import std/[assertions, base64, json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
@@ -59,7 +61,7 @@ import viewSEG/core/[agentlevels, geometry, persist, screens, settings, settings
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/ui/imgui/app
 import sdl3_nim
-import utils/[agentclient, defaultproj, waiting]
+import utils/[agentclient, defaultproj, fixtures, waiting]
 
 const
   AsProgram = "VIEWSEG_TEST_AS_PROGRAM"  ## set: this binary is the program
@@ -233,9 +235,8 @@ proc shotSize(socket: string): (int, int) =
     for i in at ..< at + 4: result = result * 256 + png[i].ord
   result = (number(16), number(20)) # the PNG header's width and height
 
-proc fullscreenProgram(root: string) =
+proc fullscreenProgram(root, socket: string) =
   ## The whole program, started as the new copy of a fullscreen window, fills the screen.
-  let socket = root / "run" / "b.sock"
   let program = startProcess(getAppFilename(), args = ["--mcp=" & socket,
     "--mcp-level=look", "--fullscreen=0,0"], env = programEnv(root), options = {poParentStreams})
   defer:
@@ -246,7 +247,7 @@ proc fullscreenProgram(root: string) =
   doAssert waitUntil((size = shotSize(socket); size == (1920, 1080)),
     initDuration(seconds = AnswerWithin)), "--fullscreen did not fill the screen: " & $size
 
-proc windowStarts(root, dir: string) =
+proc windowStarts(root, dir, socket: string) =
   # A plain start and a fullscreen main window across a project change.
   let config = dir / "config"
   let saved = WindowPlacement(x: 100, y: 50, width: 1200, height: 800)
@@ -362,7 +363,7 @@ proc windowStarts(root, dir: string) =
 
   start(dir, was.fullscreen)
   start(dir, some((-5000, 0))) # a screen that is gone
-  fullscreenProgram(root)
+  fullscreenProgram(root, socket)
 
 proc main*() =
   let asNewCopy = getEnv(AsNewCopy)
@@ -385,12 +386,13 @@ proc main*() =
     let e = parseCommandLine(relaunchArgs(CarriedOn(agent: true, socket: "/s/a.sock",
       level: alKeep), "/p/Job", coAgent))
     doAssert e.project == some("/p/Job") and e.projectByAgent, $e
-  let root = getTempDir() / ("vrl" & $getCurrentProcessId())
-  removeDir(root)
+  var fx = newFixtures()
+  defer: fx.remove()
+  let root = fx.dir
   for d in ["config", "data", "cache", "state"]: createDir(root / "home" / d)
   createDir(root / "run")
   setFilePermissions(root / "run", {fpUserRead, fpUserWrite, fpUserExec})
-  let socket = root / "run" / "a.sock"
+  let socket = fx.socketPath("a.sock")
   let output = root / "output.log"
   let second = canonical(root / "Second")
   let config = root / "home" / "config" / "viewSEG"
@@ -473,10 +475,9 @@ proc main*() =
     let text = readFile(output)
     doAssert "already running" notin text, text
     checkSaved()
-    windowStarts(root, canonical(root) / "full")
+    windowStarts(root, canonical(root) / "full", fx.socketPath("b.sock"))
   finally:
     for pid in pidsOf(root): discard posix.kill(Pid(pid), SIGKILL)
-    removeDir(root)
   echo "trelaunchrun: ok"
 
 when isMainModule:

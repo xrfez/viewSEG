@@ -126,11 +126,9 @@ type
     pdZeroCoordinates = "zero-coordinates"
       ## shot 1: source X and Y written as 0 (parseSEG reads (0, 0) back as NaN)
 
-  Fixtures* = object
-    ## A temporary folder of fixture files, and a short folder for agent sockets
-    ## (`socketPath`). `remove` deletes both.
-    dir*: string
-    sockDir*: string
+  Fixtures* = object ## Temporary fixture files and an optional short socket directory.
+    dir*: string     ## Directory for fixture files.
+    sockDir: string
 
   SpsPaths* = tuple[s, r, x: string]
 
@@ -150,16 +148,36 @@ type
       ## (1 to 8) and no line end
 
 proc newFixtures*(): Fixtures =
-  ## A new, empty temporary folder, and a new one for sockets under /tmp: a
-  ## unix socket's name is at most 107 bytes, and TMPDIR sets how long
-  ## `getTempDir()` is.
-  let root = if defined(windows) or not dirExists("/tmp"): getTempDir() else: "/tmp"
-  Fixtures(dir: createTempDir("viewseg-fixtures-", ""),
-    sockDir: createTempDir("vsock-", "", root))
+  ## Creates the fixture files' directory. `socketPath` creates its own directory on demand.
+  result = Fixtures(dir: createTempDir("viewseg-fixtures-", ""))
 
-proc socketPath*(fx: Fixtures; name = "agent.sock"): string =
-  ## A socket's path in the short folder, whatever TMPDIR is.
-  fx.sockDir / name
+when not defined(windows):
+  proc createSocketDir(): string =
+    const
+      Prefix = "vs-"
+      UnixPathLimit = 103 # Leave room for the terminator on macOS as well as Linux.
+      NameBytes = 16
+    let roots = [absolutePath(getTempDir()), "/tmp", "/var/tmp"]
+    var failure = ""
+    for root in roots:
+      if genTempPath(Prefix, "", root).len + 1 + NameBytes <= UnixPathLimit:
+        try:
+          return createTempDir(Prefix, "", root)
+        except OSError as e:
+          failure = " (" & e.msg & ")"
+    raise newException(OSError, "cannot create a test socket directory within " &
+      $UnixPathLimit & " bytes under " & roots.join(", ") & failure)
+
+proc socketPath*(fx: var Fixtures; name = "agent.sock"): string =
+  ## Returns a path for a relative socket name up to 16 bytes, creating the Unix
+  ## socket directory on first use. On Windows, where agent control is unavailable,
+  ## returns a placeholder in the fixture files' directory without a socket length limit.
+  when defined(windows):
+    result = fx.dir / name
+  else:
+    if fx.sockDir.len == 0:
+      fx.sockDir = createSocketDir()
+    result = fx.sockDir / name
 
 when defined(windows):
   from std/winlean import nil
@@ -201,7 +219,7 @@ proc removeWhenFree*(path: string) =
       sleep 20
 
 proc remove*(fx: Fixtures) =
-  ## Deletes the folder and everything written into it. A thread the
+  ## Deletes the fixture and socket directories and their contents. A thread the
   ## program's quit left writing into it (a bounded quit does not wait for a
   ## slow write) can make a file meanwhile ("Directory not empty" on a loaded
   ## machine): it is tried again for up to a minute.
@@ -210,16 +228,17 @@ proc remove*(fx: Fixtures) =
     try:
       when defined(windows):
         removeDirLinks(fx.dir)
+      else:
+        removeDir(fx.sockDir)
       removeDir(fx.dir)
-      removeDir(fx.sockDir)
       return
     except OSError:
       if getMonoTime() > deadline: raise
       sleep 50
 
 template withFixtures*(fx, body: untyped) =
-  ## Runs `body` with `fx` a new `Fixtures`, removed afterwards.
-  let fx = newFixtures()
+  ## Runs `body` with `fx` a new, mutable `Fixtures`, removed afterwards.
+  var fx = newFixtures()
   try:
     body
   finally:
