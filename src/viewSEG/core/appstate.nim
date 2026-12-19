@@ -110,7 +110,7 @@ type
     surveyNote*: string           ## why the survey failed
     restoreMs*: float64           ## Last survey restore from the records database, in ms.
     revision*: int                ## bumped on every change
-    movesRevision: int            # advanced whenever the station moves in effect may change
+    stationMovesRevision: int     # advanced whenever the station moves in effect may change
     lock: FileLock
     job: JobId = NoJob            # The open or create job. `NoJob` when neither is in progress.
     jobDir: string

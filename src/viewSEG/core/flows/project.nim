@@ -490,7 +490,7 @@ proc dropHeld*(state: var AppState; follow = true) =
   state.keptUndo.setLen 0
   state.keptRedo.setLen 0
   if not follow:
-    inc state.project.movesRevision, ord(moves)
+    inc state.project.stationMovesRevision, ord(moves)
     return
   if rules:
     inc state.rulesRevision
@@ -553,7 +553,7 @@ proc leaveProject(state: var AppState; dropOldJoins: DropOldJoins) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1,
-    movesRevision: p.movesRevision + 1)
+    stationMovesRevision: p.stationMovesRevision + 1)
   state.dropHeld(follow = false)
   state.forgetSaves()
   inc state.rulesRevision # (none now)
@@ -703,7 +703,7 @@ proc bindProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
     folders: move news.folders, by: by,
     surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1,
-    movesRevision: p.movesRevision + 1)
+    stationMovesRevision: p.stationMovesRevision + 1)
   p.doc.store = StoreInfo()
   state.dropHeld()
   state.crs.voidCrsAsks()
@@ -717,7 +717,7 @@ proc applyCarry(state: var AppState; carry: SessionCarry) =
   template p: untyped = state.project
   if carry.moves.len > 0:
     p.doc.stationMoves = carry.moves # (the open files already follow them)
-    inc p.movesRevision
+    inc p.stationMovesRevision
     state.projectChanged()
   if carry.rules.len > 0:
     p.doc.traceRules = carry.rules

@@ -562,8 +562,9 @@ you last left it.
 **Folder** takes the folder from **Folder...** (remembered, with the **Include
 subfolders** box, which is off until you tick it). Only the files of the folder itself are
 measured unless the box is ticked. Before the first scan, the tab says **Press Run to measure
-this folder.** The tab hides the answer when the folder, subfolder choice or station moves
-change, including when lowering agent access drops temporary moves. **Run** measures again.
+this folder.** The tab hides the answer after a change to the folder, subfolder choice,
+station moves (including when lowering agent access drops temporary moves), or another scan input.
+**Run** measures again.
 A run is a background job with its progress bar and **Stop**.
 When Missing traces is running the same scan, **Stop** ends it for both.
 

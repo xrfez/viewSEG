@@ -254,7 +254,7 @@ func stationMoves*(state: AppState): StationMoves =
 
 func stationMovesRevision*(state: AppState): int {.inline.} =
   ## The revision of the station moves in effect, carried across project switches.
-  state.project.movesRevision
+  state.project.stationMovesRevision
 
 func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
   ## The moves that position receiver station `key`: those of the first station the join

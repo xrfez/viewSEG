@@ -78,7 +78,7 @@ proc followMoves*(state: var AppState; docChanged: bool) =
     state.projectChanged()
     state.writeLists({lpMoves})
   inc state.project.revision
-  inc state.project.movesRevision
+  inc state.project.stationMovesRevision
   state.queueOpenMoves()
 
 proc applyMoveEdit*(state: var AppState; origin: CommandOrigin;

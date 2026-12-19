@@ -18,8 +18,8 @@
 ## the job without ownership of the picks. Omitting the limit from the job key kept the old
 ## count on a limit change. Adding low SNR to the amplitude filters started a separate pass.
 ## Removing the no-measurement result reported a noise record as checked.
-## Dropping a failed pick the record check still owns (noisy filter, auxiliary-only record)
-## restarted its check without end. Low SNR alone is checked once too.
+## Dropping a failed pick the record check still owns restarted its check without end
+## ("weak check did not settle" on the auxiliary-only record). Low SNR alone is checked once too.
 ## Queuing a second Noisy check before the 25 frames failed the exact count.
 ## Skipping receiver-gather SNR left no measured traces flagged. Using raw samples for a
 ## correlated view made its SNR match the uncorrelated record.
@@ -179,18 +179,19 @@ proc main*() =
         doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
           "a failed pick stayed after Low SNR was disabled"
         if auxiliary:
-          # the noisy filter owns the failed pick with no limit set, and checks the record once
           st.apply Command(kind: ckQcLimits, qcClearSnr: true)
-          let queuedBefore = st.queued
-          st.setFilters({mfNoisy})
-          doAssert st.settle(st.recordQc.job == NoJob and st.queued > queuedBefore)
-          st.frames(25)
-          doAssert st.queued == queuedBefore + 1,
-            "a record whose pick failed must have exactly one Noisy check"
-          doAssert st.firstBreaks.anyIt(it.state == bkFailed), "the failed pick was dropped"
-          st.setFilters({})
-          doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
-            "a failed pick stayed after Noisy was disabled"
+          for filter in [mfNoisy, mfWeak, mfLouder, mfNotJudged]:
+            let queuedBefore = st.queued
+            st.setFilters({filter})
+            doAssert st.settle(st.recordQc.job == NoJob and st.queued > queuedBefore),
+              $filter & " check did not settle"
+            st.frames(25)
+            doAssert st.queued == queuedBefore + 1,
+              "a record whose pick failed must have exactly one " & $filter & " check"
+            doAssert st.firstBreaks.anyIt(it.state == bkFailed), $filter & " dropped the failed pick"
+            st.setFilters({})
+            doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
+              "a failed pick stayed after " & $filter & " was disabled"
         st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.sessions.len == 0)
 
