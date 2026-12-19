@@ -13,7 +13,8 @@
 import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state]
+import ../../core/[components, crsdef, join, noisearea, projectdocs, qclimits, sensors, state]
+from ../../core/optiondocs import OptionDoc
 from ../../core/app/relaunch import CloseProjectHelp
 import ../../core/underlayrows
 import ../../view/theme
@@ -98,6 +99,14 @@ proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
   igEndDisabled()
   marks.mark(mark)
   tip(help, addr marks, mark)
+
+func help(row: OptionDoc): string =
+  ## The tooltip of a row: the reason it cannot be used now, else what it does.
+  if not row.available and row.whyNot.len > 0: row.whyNot else: row.explain
+
+proc button(row: OptionDoc; suffix, mark: string; marks: var Marks; icon = ""): bool =
+  ## A button drawn from its row: label, tooltip, and dimmed when the row is not available.
+  button(icon & row.label & suffix, mark, row.help, row.available, marks)
 
 proc place(ui: var ProjectUi; title: string; w, h: float32) =
   let vp = igGetMainViewport()
@@ -244,43 +253,16 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igPopTextWrapPos()
     marks.mark("project.earlier." & $i)
     marks.mark("project.earlier.text." & $i & " " & rowText)
-    let fits = c.traces > 0 and c.traces == s.len
-    let (given, takenOff) = st.replaceCounts(s.path, c.edits)
-    let applyHelp =
-      if fits and c.unconfirmed: "This file's edits become these: " & $given & " given, " &
-        $takenOff & " taken off. One step: Edit > Undo takes it back"
-      elif fits: "Apply the earlier output's edits to " & s.name & " by trace number, as " &
-        "one step: Edit > Undo takes it back"
-      elif c.traces == 0: "Not offered: how many traces the earlier output had is not " &
-        "known, so its trace numbers may not be these"
-      else: "Not offered: the earlier output had " & $c.traces & " traces, this file has " &
-        $s.len & ", so its trace numbers are not these"
-    if button("Apply them to this file", "project.earlier.apply." & $i,
-        applyHelp & applyNote, fits and checking.len == 0,
-        marks) and ui.focusProject.acts:
+    let rows = st.earlierDocs(i)
+    if rows[epApply].button("", "project.earlier.apply." & $i, marks) and
+        ui.focusProject.acts:
       res.commands.add Command(kind: ckImportEdits, panel: MainPanel, listPath: c.doc,
         replaceEdits: c.unconfirmed)
     igSameLine(0, -1)
-    let pickMarks = case c.marks
-      of 0: ""
-      of 1: ", including its pick mark"
-      else: ", including its " & $c.marks & " pick marks"
-    if button("Forget them", "project.earlier.forget." & $i,
-        "Remove what is remembered about the earlier output" & pickMarks & " (said in Messages)",
-        true, marks) and ui.focusProject.acts:
+    if rows[epForget].button("", "project.earlier.forget." & $i, marks) and
+        ui.focusProject.acts:
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
-
-proc presentComponents(st: AppState): seq[uint8] =
-  ## The components of the files shown (the main plot's buttons) and of the sensors typed, in
-  ## order, each once.
-  let k = st.findPanel(MainPanel)
-  if k >= 0:
-    for c in st.panels[k].componentCodes:
-      if c > 0 and c notin result: result.add c
-  for r in st.sensors:
-    if r.component notin result: result.add r.component
-  result.sort
 
 proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
@@ -301,26 +283,27 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   t.dim("Physical units divide volts by this one number. That is right in the sensor's flat " &
     "band, above its natural frequency; the sensor's response is not removed.")
   igTextUnformatted("Raw amplitude in:", nil)
+  let fixed = st.projectDocs
   for a in AmplitudeIn:
     igSameLine(0, 8)
-    if igRadioButton_Bool(($a).capitalizeAscii.cstring, st.settings.amplitudeIn == a) and
+    let row = fixed[[poAmpCounts, poAmpVolts, poAmpPhysical][ord(a)]]
+    if igRadioButton_Bool(row.label.cstring, st.settings.amplitudeIn == a) and
         st.settings.amplitudeIn != a:
       res.commands.add Command(kind: ckSettings, settings: st.settings.withAmplitudeIn(a))
     marks.mark("project.amplitude." & $a)
-  tip("What the status bar's raw amplitude shows: the sample as the file has it (counts), " &
-    "volts at the recorder's input, or ground motion or pressure through the sensors below. " &
-    "Choosing volts or physical units adds the raw amplitude to the status bar.")
+    tip(row.help, addr marks, "project.amplitude." & $a)
   let comps = st.presentComponents
   if comps.len == 0:
     t.dim("Open a seismic file to list its components here.")
   for c in comps:
     igPushID_Int(cint(c))
+    let rows = st.sensorDocs(c)
     let have = st.sensors.get(c)
     let units = unitsFor(kindOf(c), imperial)
     var unit = units[0]
     if have.isSome: unit = have.get.unit
     elif ui.unitPicked[c] in 0'i8 ..< int8(units.len): unit = units[ui.unitPicked[c]]
-    igTextUnformatted(componentName(c).cstring, nil)
+    igTextUnformatted(rows[spValue].label.cstring, nil)
     igSameLine(max(igGetFontSize() * 13, 0), -1)
     var v = if ui.editing == c: ui.draft elif have.isSome: have.get.value else: 0.0
     igSetNextItemWidth(igGetFontSize() * 7)
@@ -329,8 +312,7 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     if igIsItemActive(): (ui.editing, ui.draft) = (c, v)
     elif ui.editing == c: ui.editing = 0
     marks.mark("project.sensor.value." & $c)
-    tip("The sensitivity as wired, in the unit beside it, as typed: it is kept as typed and " &
-      "never shown in another unit. Press Enter, or click elsewhere, to keep it.")
+    tip(rows[spValue].help, addr marks, "project.sensor.value." & $c)
     igSameLine(0, 6)
     igSetNextItemWidth(igGetFontSize() * 8)
     var picked = unit
@@ -339,7 +321,7 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         if igSelectable_Bool(($u).cstring, u == unit, 0, ImVec2_c(x: 0, y: 0)): picked = u
       igEndCombo()
     marks.mark("project.sensor.unit." & $c)
-    tip("Changing the unit keeps the number as typed; it is not converted.")
+    tip(rows[spUnit].help, addr marks, "project.sensor.unit." & $c)
     if picked != unit:
       ui.unitPicked[c] = int8(units.find(picked))
       if have.isSome:
@@ -350,10 +332,10 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         sensorUnit: $unit)
     if have.isSome:
       igSameLine(0, 6)
-      if igSmallButton("Remove"):
+      if igSmallButton(rows[spRemove].label.cstring):
         res.commands.add Command(kind: ckSensor, sensorComponent: int(c), sensorForget: true)
       marks.mark("project.sensor.remove." & $c)
-      tip("Take this sensor away: this component's raw amplitude then has no sensor to convert with")
+      tip(rows[spRemove].help, addr marks, "project.sensor.remove." & $c)
     igPopID()
 
 proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
@@ -380,33 +362,29 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextWrapped("%s", "Not set: survey coordinates are drawn as the files give them, and a " &
       "survey in another system cannot be transformed. Choose the system the data are in.")
     marks.mark("project.crs.text")
-  let why = CrsLockedWords
-  if button((if crs.isSome: "Change..." else: "Choose...") & "##crs", "project.crs.change",
-      (if frozen: why else: "Choose the system from the list of systems the coordinate " &
-        "library holds"), not frozen, marks):
+  let rows = st.projectDocs
+  if rows[poCrsChange].button("##crs", "project.crs.change", marks):
     ui.crs.open()
   if crs.isSome:
     igSameLine(0, -1)
-    if button("Clear##crs", "project.crs.clear", (if frozen: why else: "Take the system " &
-        "away: survey coordinates are drawn as the files give them"), not frozen, marks):
+    if rows[poCrsClear].button("##crs", "project.crs.clear", marks):
       res.commands.add Command(kind: ckProjectCrs, crsCode: "")
   igEndDisabled()
   if frozen and st.surveyMissingGrids.len > 0:
     igSameLine(0, -1)
-    if button("Datum grids...", "project.crs.grids",
-        "See which grids are missing and where to get them", true, marks):
+    if rows[poCrsGrids].button("", "project.crs.grids", marks):
       ui.crs.open()
   let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog, gridsOnly = frozen)
   if code.len > 0:
     res.commands.add Command(kind: ckProjectCrs, crsCode: code)
 
-proc qcNumber(ui: var ProjectUi; id: int; label, mark, format, help: string; value: float64;
+proc qcNumber(ui: var ProjectUi; id: int; row: OptionDoc; mark, format: string; value: float64;
     marks: var Marks; typed: var float64; indent = 0.0): bool =
   ## One QC limit's box: its label, the value in effect (the draft while it is typed in).
   ## True when the user has finished a change, the number in `typed`.
   if indent > 0: igIndent(indent)
   igAlignTextToFramePadding()
-  igTextUnformatted(label.cstring, nil)
+  igTextUnformatted(row.label.cstring, nil)
   igSameLine(max(igGetFontSize() * 13, 0), -1)
   var v = if ui.qcEditing == id: ui.qcDraft else: value
   igSetNextItemWidth(igGetFontSize() * 7)
@@ -417,7 +395,7 @@ proc qcNumber(ui: var ProjectUi; id: int; label, mark, format, help: string; val
   if igIsItemActive(): (ui.qcEditing, ui.qcDraft) = (id, v)
   elif ui.qcEditing == id: ui.qcEditing = 0
   marks.mark(mark)
-  tip(help)
+  tip(row.help, addr marks, mark)
   typed = v
   if indent > 0: igUnindent(indent)
 
@@ -433,14 +411,12 @@ func originWords(own: bool): string =
   if own: "this project's" else: "the program's"
 
 proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
-    part: string; cmd: Command) =
+    part: string; row: OptionDoc; cmd: Command) =
   ## The button that gives one QC group back to the program. The caller draws it
   ## only when that group is the project's.
   igSameLine(0, -1)
   let mark = "project.qc.useprogram." & part
-  if button("Use the program's##" & part, mark,
-      "Give this group back to the program. The project no longer keeps it, and a " &
-      "later change of the program's value is followed.", true, marks):
+  if row.button("##" & part, mark, marks):
     ui.qcSend(res, cmd)
 
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
@@ -458,42 +434,36 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   t.dim(LimitsKeepCounts)
   marks.mark("project.qc.counts:" & LimitsKeepCounts)
   var typed = 0.0
+  let rows = st.projectDocs
   let a = st.amplitudeInEffect
   igTextUnformatted(("Amplitude: " & originWords(own.hasAmplitude)).cstring, nil)
   marks.mark("project.qc.amplitude " & (if own.hasAmplitude: "project" else: "program"))
   if own.hasAmplitude:
-    ui.usePrograms(res, marks, "amplitude",
+    ui.usePrograms(res, marks, "amplitude", rows[poUseAmplitude],
       Command(kind: ckQcLimits, qcClearAmplitude: true))
   var next = a
   var done = false
-  if ui.qcNumber(1, "Clip run, samples", "project.qc.clipRun", "%.0f",
-      "The shortest run of samples at the trace's maximum that counts as a clip: from " &
-      $ClipRunLo & " to " & $ClipRunHi & ".", float64(a.clipRun), marks, typed, 12):
+  if ui.qcNumber(1, rows[poClipRun], "project.qc.clipRun", "%.0f", float64(a.clipRun), marks,
+      typed, 12):
     next.clipRun = int(clamp(round(typed), -1e9, 1e9))
     done = true
-  if ui.qcNumber(2, "Clip tolerance", "project.qc.clipTolerance", "%.6g",
-      "How far below the maximum a sample still counts as at the maximum, as a fraction of " &
-      "it: " & ClipToleranceRange.words & ".", a.clipTolerance, marks, typed, 12):
+  if ui.qcNumber(2, rows[poClipTolerance], "project.qc.clipTolerance", "%.6g", a.clipTolerance,
+      marks, typed, 12):
     next.clipTolerance = typed
     done = true
-  if ui.qcNumber(3, "Spike factor", "project.qc.spikeFactor", "%.6g",
-      "A sample is a spike when it deviates more than this factor times the RMS of its " &
-      "neighbours: " & PositiveLimitRange.words & ".", a.spikeFactor, marks, typed, 12):
+  if ui.qcNumber(3, rows[poSpikeFactor], "project.qc.spikeFactor", "%.6g", a.spikeFactor, marks,
+      typed, 12):
     next.spikeFactor = typed
     done = true
-  if ui.qcNumber(4, "Spike half-window, ms", "project.qc.spikeHalfWindow", "%.6g",
-      "The neighbours of a sample are those within this many milliseconds on each side: " &
-      PositiveLimitRange.words & ".", a.spikeHalfWindowMs, marks, typed, 12):
+  if ui.qcNumber(4, rows[poSpikeHalfWindow], "project.qc.spikeHalfWindow", "%.6g",
+      a.spikeHalfWindowMs, marks, typed, 12):
     next.spikeHalfWindowMs = typed
     done = true
-  if ui.qcNumber(5, "DC ratio", "project.qc.dcRatio", "%.6g",
-      "A trace has a DC offset when its mean is more than this ratio of its standard " &
-      "deviation: " & PositiveLimitRange.words & ".", a.dcRatio, marks, typed, 12):
+  if ui.qcNumber(5, rows[poDcRatio], "project.qc.dcRatio", "%.6g", a.dcRatio, marks, typed, 12):
     next.dcRatio = typed
     done = true
-  if ui.qcNumber(6, "Outlier z-score", "project.qc.outlierZ", "%.6g",
-      "A trace is weak or noisy when its level is more than this many robust z-scores from " &
-      "its record's median: " & PositiveLimitRange.words & ".", a.outlierZ, marks, typed, 12):
+  if ui.qcNumber(6, rows[poOutlierZ], "project.qc.outlierZ", "%.6g", a.outlierZ, marks, typed,
+      12):
     next.outlierZ = typed
     done = true
   if done:
@@ -501,7 +471,7 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 
   igTextUnformatted("Noisy-trace area", nil)
   if own.hasNoise:
-    ui.usePrograms(res, marks, "noise",
+    ui.usePrograms(res, marks, "noise", rows[poUseNoise],
       Command(kind: ckQcLimits, qcClearNoise: true))
   let source = noiseOverrideWords(own.noiseSet)
   igTextWrapped(source.cstring)
@@ -511,47 +481,47 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   var noiseFields: set[NoiseKept]
   igIndent(12)
   for c in NoiseChoice:
-    if igRadioButton_Bool(($c).cstring, n.choice == c) and n.choice != c:
+    let row = rows[[poNoiseAuto, poNoiseTime, poNoiseRadius, poNoiseSteps][ord(c)]]
+    if igRadioButton_Bool(row.label.cstring, n.choice == c) and n.choice != c:
       nn.choice = c
       noiseFields.incl NoiseKept.Area
     marks.mark("project.qc.noise choice " & NoiseChoiceNames[c])
+    tip(row.help, addr marks, "project.qc.noise choice " & NoiseChoiceNames[c])
   igUnindent(12)
   case n.choice
   of ncAuto:
-    if ui.qcNumber(24, "Fallback, stations", "project.qc.noiseSteps", "%.0f",
-        "The count of stations used when neither a first-break model nor offsets are known: " &
-        "0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
+    if ui.qcNumber(24, rows[poFallbackBox], "project.qc.noiseSteps", "%.0f", float64(n.steps),
+        marks, typed, 12):
       nn.steps = int(clamp(round(typed), -1e9, 1e9))
       noiseFields.incl NoiseKept.Steps
   of ncTime:
-    if ui.qcNumber(21, "Time on the model, ms", "project.qc.noiseTime", "%.1f",
-        "The traces arriving before this time on the first-break model are left out: " &
-        NoiseTimeRange.words & ".", n.edgeMs, marks, typed, 12):
+    if ui.qcNumber(21, rows[poTimeBox], "project.qc.noiseTime", "%.1f", n.edgeMs, marks, typed,
+        12):
       nn.edgeMs = typed
       noiseFields.incl NoiseKept.Time
   of ncRadius:
-    if ui.qcNumber(22, "Radius from the source", "project.qc.noiseRadius", "%.1f",
-        "The traces nearer the source than this are left out, in the offsets' unit: " &
-        NoiseRadiusRange.words & ".", n.radius, marks, typed, 12):
+    if ui.qcNumber(22, rows[poRadiusBox], "project.qc.noiseRadius", "%.1f", n.radius, marks,
+        typed, 12):
       nn.radius = typed
       noiseFields.incl NoiseKept.Radius
   of ncSteps:
-    if ui.qcNumber(24, "Stations either side", "project.qc.noiseSteps", "%.0f",
-        "The traces within this many stations of the source, along each receiver line, are " &
-        "left out: 0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
+    if ui.qcNumber(24, rows[poStepsBox], "project.qc.noiseSteps", "%.0f", float64(n.steps),
+        marks, typed, 12):
       nn.steps = int(clamp(round(typed), -1e9, 1e9))
       noiseFields.incl NoiseKept.Steps
   igIndent(12)
   var b = n.allLines
-  if igCheckbox("Count on every line, not only the lines the shot reaches", addr b):
+  if igCheckbox(rows[poAllLines].label.cstring, addr b):
     nn.allLines = b
     noiseFields.incl NoiseKept.AllLines
   marks.mark("project.qc.noise all lines")
+  tip(rows[poAllLines].help, addr marks, "project.qc.noise all lines")
   b = n.templateOnly
-  if igCheckbox("Only inside the template, when a relation file gives one", addr b):
+  if igCheckbox(rows[poTemplateOnly].label.cstring, addr b):
     nn.templateOnly = b
     noiseFields.incl NoiseKept.TemplateOnly
   marks.mark("project.qc.noise template only")
+  tip(rows[poTemplateOnly].help, addr marks, "project.qc.noise template only")
   igUnindent(12)
   if noiseFields != {}:
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: nn,
@@ -561,41 +531,35 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     originWords(own.hasPositionTolerance)).cstring, nil)
   marks.mark("project.qc.tolerance " & (if own.hasPositionTolerance: "project" else: "program"))
   if own.hasPositionTolerance:
-    ui.usePrograms(res, marks, "tolerance",
+    ui.usePrograms(res, marks, "tolerance", rows[poUseTolerance],
       Command(kind: ckQcLimits, qcClearTolerance: true))
-  if ui.qcNumber(30, "Tolerance", "project.qc.toleranceValue", "%.6g",
-      "How far a trace's own header position may be from its station's position in force " &
-      "before it is marked, in the survey's unit: " & ToleranceWords & ". 0 is the built-in " &
-      "default. The map's position filter shows and sets the same value.",
+  if ui.qcNumber(30, rows[poTolerance], "project.qc.toleranceValue", "%.6g",
       st.positionToleranceSetting, marks, typed, 12):
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: typed))
   let snr = own.minSnrDb
-  if ui.qcNumber(31, "Minimum SNR (dB)", "project.qc.minSnrDb",
-      (if snr.isSome: "%.6g" else: ""),
-      "Set a minimum signal-to-noise ratio for the Map's low SNR filter. " &
-      "The filter is available once you set a limit.", snr.get(NaN), marks, typed, 12):
+  if ui.qcNumber(31, rows[poMinSnr], "project.qc.minSnrDb", (if snr.isSome: "%.6g" else: ""),
+      snr.get(NaN), marks, typed, 12):
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: typed))
   if snr.isSome:
     igSameLine(0, -1)
-    if button("Clear##snrLimit", "project.qc.clearSnr", "Remove the project's minimum SNR.",
-        true, marks):
+    if rows[poClearSnr].button("##snrLimit", "project.qc.clearSnr", marks):
       ui.qcSend(res, Command(kind: ckQcLimits, qcClearSnr: true))
   if ui.qcRefusal.len > 0:
     igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
     marks.mark("project.qc.refused")
 
-proc removeFolderButton(ui: ProjectUi; i: int; path: string; marks: var Marks;
-    res: var ProjectOutput) =
+proc removeFolderButton(ui: ProjectUi; i: int; row: OptionDoc; path: string;
+    marks: var Marks; res: var ProjectOutput) =
   ## The Remove button of data folder row `i`, the first thing in the row: takes the folder
   ## off the project's list, with no confirmation (adding it again is one click) and nothing
   ## on disk touched.
-  if button("Remove", "project.folder.remove." & $i, "Remove this folder from the project's " &
-      "data folders. Nothing on disk is touched.", true, marks) and ui.focusProject.acts:
+  if row.button("", "project.folder.remove." & $i, marks) and ui.focusProject.acts:
     res.commands.add Command(kind: ckProjectFolder, folderAction: faRemove, folderPath: path)
 
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput; notice: string) =
   let p = st.project
+  let rows = st.projectDocs
   ui.place(title, 44, 56)
   var open = true
   if igBegin(title.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
@@ -618,9 +582,8 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         igSeparator()
         igTextWrapped("%s", notice.cstring)
         marks.mark("project.survey.notice")
-        if button(IconSync & "  Import again", "project.survey.again",
-            "Merge all originals with their saved reading choices", p.survey != srKeeping,
-            marks) and ui.focusProject.acts:
+        if rows[poImportAgain].button("", "project.survey.again", marks,
+            IconSync & "  ") and ui.focusProject.acts:
           res.commands.add Command(kind: ckImportAgain)
         if p.surveyNote.len > 0: igTextWrapped("%s", p.surveyNote.cstring)
       if p.offer:
@@ -628,10 +591,8 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  A survey file changed " &
           "since it was imported. The project uses the records held at import until you " &
           "update it.").cstring)
-        if button(IconSync & "  Update from the original", "project.update",
-            "Read the originals that changed again and merge them into the project (in the " &
-            "background; not while the survey is being imported)", p.survey != srKeeping,
-            marks) and ui.focusProject.acts:
+        if rows[poUpdate].button("", "project.update", marks, IconSync & "  ") and
+            ui.focusProject.acts:
           res.commands.add Command(kind: ckUpdateSurvey)
         igSameLine(0, -1)
         igTextDisabled("or leave it: the held records stay")
@@ -642,12 +603,11 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         let where = p.doc.dataFolderPlace(p.folders, i)
         # the buttons come before the path: a long one runs on to the right, where the
         # window cuts it, and cannot push them out of it
-        ui.removeFolderButton(i, where, marks, res)
+        let folder = st.folderDocs(i)
+        ui.removeFolderButton(i, folder[fpRemove], where, marks, res)
         igSameLine(0, -1)
         if look.state == psMissing:
-          if button("Locate...", "project.locate." & $i, "Say where this folder is now; the " &
-              "folders that were beside it are looked for beside it there", true,
-              marks):
+          if folder[fpLocate].button("", "project.locate." & $i, marks):
             ui.locating = if d.absolute.len > 0: d.absolute else: d.path
             res.ask = paLocate
             res.askAt = p.dir.parentDir
@@ -655,16 +615,14 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & d.displayName &
             ": missing (last at " & where & ")").cstring)
         else:
-          if button("List", "project.folder.list." & $i, "List this folder in Files and show " &
-              "its first seismic file", true, marks):
+          if folder[fpList].button("", "project.folder.list." & $i, marks):
             res.commands.add Command(kind: ckBrowse, paths: @[look.path], showFirst: true)
           igSameLine(0, -1)
           igTextUnformatted((IconFolder & "  " & where & "  (" & stateWords(look.state) &
             ")").cstring, nil)
           marks.mark("project.folder." & $i)
         igPopID()
-      if button(IconOpenFolder & "  Add a data folder...", "project.adddata",
-          "Another folder of the job's seismic files", true, marks):
+      if rows[poAddFolder].button("", "project.adddata", marks, IconOpenFolder & "  "):
         res.ask = paData
         res.askAt = p.dir.parentDir
       let surveyOpen = igCollapsingHeader_TreeNodeFlags("Survey##survey", 0)
@@ -696,8 +654,8 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
             else: igTextUnformatted(line.cstring, nil)
             tip("Imported from " & c.original.absolute)
-          if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-              ClearSurveyHelp, true, marks) and ui.focusProject.acts:
+          if rows[poSurveyClear].button("", "project.survey.clear", marks,
+              IconTrash & "  ") and ui.focusProject.acts:
             res.clearSurvey = true
         for i, c in p.doc.unheld:
           t.dim(c.original.displayName & ": " & SurveyNotImported)
@@ -716,14 +674,14 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       ui.drawCrs(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
       ui.drawQcLimits(st, t, marks, res)
-      let job = drawJobSection(st, t, marks)
+      let job = drawJobSection(st, t, marks, rows)
       res.readJob = job.read
       if ui.focusProject.acts:
         res.clearJobs = job.clear
         res.jobKind = job.kind
         res.commands.add job.commands
       igSeparator()
-      if button(IconClose & "  Close project", "project.close", CloseProjectHelp, true, marks):
+      if rows[poClose].button("", "project.close", marks, IconClose & "  "):
         res.commands.add Command(kind: ckCloseProject)
     ui.focusProject.settle()
   igEnd()

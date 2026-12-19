@@ -13,6 +13,9 @@
 ## Settings: without the named part, "the named Settings read was refused".
 ## Removing either part-selection check exposes the Settings rows in the wrong read.
 ## Making the rows depend on inProject fails "Settings settings.units unavailable without a project".
+## Project: without the named part, "the named Project read was refused". With Close project
+## drawn with no project open, "Close project is offered with no project". With the project
+## part reading the document's sensors, "the held sensor was not in project.sensors".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -630,6 +633,71 @@ proc projectSettings() =
       p["textHeaders"]["items"][0]["lines"][0] == %"C01 ONE", $p["textHeaders"]
     doAssert p.hasKey("crsCode") and p.hasKey("binaryHeaders") and p.hasKey("namePatterns"),
       "the settings' names: " & $p
+
+proc projectOptionsNamed() =
+  ## The Project window's rows in the named read, with no project and at each agent level, and
+  ## the sensors and vibrator weights an agent holds at change.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    let fe = Frontend()
+    proc readRows(): JsonNode =
+      let reply = st.stateReport(fe, """{"parts":["projectOptions"]}""")
+      doAssert not reply.isError and reply.body.hasKey("projectOptions"),
+        "the named Project read was refused"
+      result = reply.body["projectOptions"]["options"]
+    proc check(where: string; inProject: bool) =
+      let rows = readRows()
+      var ids: seq[string]
+      for row in rows:
+        let id = row["id"].getStr
+        ids.add id
+        doAssert row["available"].getBool and not row.hasKey("whyNot"),
+          "Project " & id & " unavailable " & where
+        doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+        doAssert row.hasKey("change") != row.hasKey("refused"), $row
+        doAssert id.startsWith("project."), id
+      var wanted = @["project.crs.change", "project.amplitude.counts",
+        "project.amplitude.volts", "project.amplitude.physical"]
+      if inProject:
+        wanted.add ["project.adddata", "project.qc.clip-run", "project.qc.noise.choice.auto",
+          "project.qc.noise.all-lines", "project.qc.tolerance", "project.qc.min-snr",
+          "project.job.kind.shot", "project.job.clear", "project.close"]
+      for id in wanted:
+        doAssert id in ids, "the Project read dropped " & id & " " & where
+      doAssert inProject or "project.close" notin ids, "Close project is offered with no project"
+    st.agentLevel = alLook
+    check("at look with no project", false)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "rows")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    for level in [alLook, alChange, alKeep]:
+      st.agentLevel = level
+      check("at " & $level, true)
+    st.agentLevel = alKeep
+    let reply = st.stateReport(fe, "{}")
+    doAssert not reply.body.hasKey("projectOptions"), "the overview includes Project options"
+    doAssert "projectOptions" in toolList(), "the Project part is missing from the tool list"
+    # held at change: the document stores neither, and the read shows what is in effect
+    st.agentLevel = alChange
+    st.apply Command(kind: ckSensor, origin: coAgent, sensorComponent: 2, sensorValue: 2.5,
+      sensorUnit: "V/(m/s)")
+    st.apply Command(kind: ckVibWeights, origin: coAgent,
+      vibWeights: VibJobWeights(holdDownKg: 1000))
+    doAssert st.settle(st.sensors.len == 1 and st.vibWeightsInEffect.holdDownKg == 1000),
+      "the sensor and weights were not held"
+    doAssert st.project.doc.sensors.len == 0, "the document stored a held sensor"
+    let p = st.stateReport(fe, """{"parts":["project"]}""").body["project"]
+    doAssert p["sensors"].len == 1 and p["sensors"][0]["sensorValue"].getFloat == 2.5 and
+      p["sensorsStored"] == %false, "the held sensor was not in project.sensors: " & $p["sensors"]
+    doAssert p["vibWeights"]["holdDownKg"].getFloat == 1000.0 and
+      p["vibWeightsStored"] == %false, "the held weights were not in project.vibWeights"
+    var ids: seq[string]
+    for row in readRows(): ids.add row["id"].getStr
+    doAssert "project.sensor.value.2" in ids and "project.sensor.remove.2" in ids,
+      "the held sensor has no rows"
 
 proc heldCatalogs() =
   ## An agent at change holds catalogs the project file does not store.
@@ -3891,6 +3959,7 @@ proc main*() =
   flaggedShotRow()
   shotColumnsRows()
   projectSettings()
+  projectOptionsNamed()
   heldCatalogs()
   storedBesideHeld()
   jobCountTables()

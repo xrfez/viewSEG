@@ -9,7 +9,10 @@
 
 import imguin/cimgui
 import ../../core/state
+from ../../core/projectdocs import ClearSurveyHelp, ClearSurveyWords
 import focus, icons, marks, placement
+
+export ClearSurveyHelp, ClearSurveyWords
 
 type
   ClearSurveyUi* = object
@@ -19,11 +22,6 @@ type
     wasOpen: bool
 
 const
-  ClearSurveyWords* = "Clear survey"
-  ClearSurveyHelp* = "Remove the imported survey: the traces show their own file's " &
-    "coordinates again, the map loses the survey's points, and a project keeps no survey. " &
-    "The survey files on disk and the seismic files are not touched"
-    ## The tooltip of every Clear survey button and menu item
   NoSurveyHelp* = "No survey is imported"
   ClearSurveyQuestion* = "Remove the imported survey? The traces show their own file's " &
     "coordinates again. The survey files on disk are not touched."

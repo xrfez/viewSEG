@@ -7,7 +7,7 @@ import ../core/[agentask, agentlevel, comparedocs, explain, firstbreaks, gainlab
   join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs, outputdocs,
   outputtextdocs, plotdocs, properties, reopendocs,
   reportdocs,
-  seismicdocs, settingsdocs,
+  projectdocs, seismicdocs, settingsdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
   state, traceorder,
   tracerules, treatas, units, versions, vibdocs, vibqcdocs]
@@ -121,6 +121,8 @@ const
       about: "The Compare two traces controls and display settings, only when named."),
     StatePart(name: "settingsOptions",
       about: "The Settings window controls and their current values, only when named."),
+    StatePart(name: "projectOptions",
+      about: "The Project window controls and their current values, only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -939,15 +941,16 @@ proc missingGridsJson(state: AppState): JsonNode =
 proc projectSettingsJson(state: AppState): JsonNode =
   ## The project's own settings an agent can set, under the names the commands' fields have:
   ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
-  ## the project stores it), `vibProfile`, `vibWeights`, `sensors` (a `sensor` row each:
-  ## `sensorComponent`, `sensorValue`, `sensorUnit`, the fields that command reads) and
+  ## the project stores it), `vibProfile`, `vibWeights` (in effect; `vibWeightsStored`: the document holds some),
+  ## `sensors` (in effect, a `sensor` row each: `sensorComponent`, `sensorValue`,
+  ## `sensorUnit`, the fields that command reads; `sensorsStored`: the document holds some) and
   ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
   ## text`, `output binary`: `chosen` and `items` from the catalog in effect, `stored` from
   ## the document).
   let d = state.project.doc
   let crs = state.mapCrs
   var sensors = newJArray()
-  for row in d.sensors:
+  for row in state.sensors:
     sensors.add %*{"sensorComponent": int(row.component), "sensorValue": row.value,
       "sensorUnit": $row.unit}
   result = %*{"crsCode": (if crs.isSome: crs.get.code else: ""),
@@ -960,7 +963,9 @@ proc projectSettingsJson(state: AppState): JsonNode =
       "snrStored": d.qcLimits.minSnrDb.isSome,
       "qcMinSnrDb": toJson(snrLimitOf(state.inProject, d.qcLimits))},
     "vibProfile": (if d.hasVibProfile: toJson(d.vibProfile) else: newJNull()),
-    "vibWeights": toJson(d.vibJobWeights), "sensors": sensors,
+    "vibWeights": toJson(state.vibWeightsInEffect),
+    "vibWeightsStored": toJson(d.vibJobWeights) != toJson(VibJobWeights()),
+    "sensors": sensors, "sensorsStored": d.sensors.len > 0,
     "namePatterns": {"stored": d.hasOutputPatterns, "chosen": state.outputPatternInEffect,
       "items": toJson(state.outputPatternsInEffect)},
     "textHeaders": {"stored": d.hasOutputTexts, "chosen": state.outputTextInEffect,
@@ -1360,6 +1365,10 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     for row in state.settings.settingsRows(state.agentLevel): options.add optionJson(row)
     r["settingsOptions"] = %*{"options": options,
       "noiseOptions": toJson(state.settings.noise.noiseOptionsOf)}
+  if parts != nil and "projectOptions" in wanted:
+    let options = newJArray()
+    for row in state.projectRows: options.add optionJson(row)
+    r["projectOptions"] = %*{"options": options}
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1456,6 +1465,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## independently of the frontend. `compareOptions` gives the Compare controls and
   ## its `compareShow` object in the form the display command takes, only when named.
   ## `settingsOptions` gives the Settings controls and the command-ready `noiseOptions`.
+  ## `projectOptions` gives the Project window's controls as it draws them now.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.

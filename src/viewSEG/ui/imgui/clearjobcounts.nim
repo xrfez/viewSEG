@@ -5,7 +5,10 @@
 
 import imguin/cimgui
 import ../../core/state
+from ../../core/projectdocs import ClearJobCountsHelp, ClearJobCountsWords
 import focus, icons, marks, placement
+
+export ClearJobCountsHelp, ClearJobCountsWords
 
 type
   ClearJobCountsUi* = object
@@ -17,10 +20,6 @@ type
     wasOpen: bool
 
 const
-  ClearJobCountsWords* = "Clear job counts"
-  ClearJobCountsHelp* = "Zero every stored job count, error and fold of this project. " &
-    "The survey, the shot log and the preplots stay"
-    ## The tooltip of every Clear job counts button and menu item
   ClearJobCountsId = "Clear job counts?###jobcounts.clear"
 
 proc ask*(ui: var ClearJobCountsUi; st: AppState; kind = ""; origin = "") =

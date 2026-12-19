@@ -64,6 +64,9 @@
 ## Replacing the field chooser's tooltip with "Wrong field filter help" fails the
 ## named-read comparison for table-fields.filter.
 ##
+## Changing the Project Clip run help in the table while drawing its old words fails
+## "Project project.qc.clip-run tooltip cut".
+##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
 ##
@@ -1289,6 +1292,72 @@ proc main*() =
       f.scrollWheel(f.markOf("settings.threads " & $(MaxItemThreads - 1)).centre, -2), after(6))
     settingsTip("settings.threads." & $MaxItemThreads, "threads " & $MaxItemThreads)
     click("settings.threads 2")
+
+    click("menu.Project")
+    click("menu.Project...")
+    step("the Project window is drawn", proc (f: FrameInfo) =
+      igSetWindowSize_Str("###project", ImVec2_c(x: 760, y: 900), ImGui_Cond_Always.cint),
+      proc (f: FrameInfo): bool = f.markOf("project.sensors").size.x > 0)
+    proc projectReach(mark: string; top = false) =
+      ## Scrolls the window until `mark` is in view; with `top`, near its top, so that what
+      ## follows it is in view too.
+      step("scroll the Project window to " & mark, noop, proc (f: FrameInfo): bool =
+        let w = f.markOf("project")
+        let r = f.markOf(mark)
+        if w.size.x <= 0 or r.size.x <= 0: return false
+        let y = r.centre.y
+        let low = if top: w.pos.y + 220 else: w.pos.y + w.size.y - 120
+        if y > low or y < w.pos.y + 90:
+          # at the end of the content the wheel moves nothing: take what is inside
+          if wait > 40 and y < w.pos.y + w.size.y - 12 and y > w.pos.y + 40: return true
+          if wait mod 4 == 1:
+            f.moveMouse(w.centre)
+            f.scrollWheel(w.centre, if y > low: -3 else: 3)
+          return false
+        true)
+    proc projectOpen(header, inside: string) =
+      projectReach(header, top = true)
+      step("open " & header, noop, proc (f: FrameInfo): bool =
+        if f.markOf(inside).size.x > 0: return true
+        let at = f.markOf(header).centre
+        if wait mod 6 == 1: f.moveMouse(at)
+        elif wait mod 6 == 4:
+          f.pressMouse(at, true, 1)
+          f.pressMouse(at, false, 1))
+    proc projectTip(id, mark: string) =
+      projectReach(mark)
+      reportTip("Project", "project", id, mark, rowId = id)
+    # the Job counts section first: closed, the others leave its contents in view
+    projectOpen("project.job", "project.job.kind.shot")
+    for (id, mark) in [("project.job.kind.shot", "project.job.kind.shot"),
+        ("project.job.kind.receiver", "project.job.kind.receiver"),
+        ("project.job.clear", "project.job.clear")]:
+      projectTip(id, mark)
+    projectOpen("project.crs", "project.crs.change")
+    projectTip("project.crs.change", "project.crs.change")
+    projectOpen("project.sensors", "project.amplitude.counts")
+    for (id, mark) in [("project.amplitude.counts", "project.amplitude.counts"),
+        ("project.amplitude.volts", "project.amplitude.volts"),
+        ("project.amplitude.physical", "project.amplitude.physical units")]:
+      projectTip(id, mark)
+    projectOpen("project.qclimits", "project.qc.clipRun")
+    for (id, mark) in [("project.qc.clip-run", "project.qc.clipRun"),
+        ("project.qc.clip-tolerance", "project.qc.clipTolerance"),
+        ("project.qc.spike-factor", "project.qc.spikeFactor"),
+        ("project.qc.spike-half-window", "project.qc.spikeHalfWindow"),
+        ("project.qc.dc-ratio", "project.qc.dcRatio"),
+        ("project.qc.outlier-z", "project.qc.outlierZ"),
+        ("project.qc.noise.choice.auto", "project.qc.noise choice auto"),
+        ("project.qc.noise.choice.time", "project.qc.noise choice time"),
+        ("project.qc.noise.choice.radius", "project.qc.noise choice radius"),
+        ("project.qc.noise.choice.steps", "project.qc.noise choice steps"),
+        ("project.qc.noise.fallback", "project.qc.noiseSteps"),
+        ("project.qc.noise.all-lines", "project.qc.noise all lines"),
+        ("project.qc.noise.template-only", "project.qc.noise template only"),
+        ("project.qc.tolerance", "project.qc.toleranceValue"),
+        ("project.qc.min-snr", "project.qc.minSnrDb")]:
+      projectTip(id, mark)
+    projectTip("project.adddata", "project.adddata")
 
     var at = 0
     var started = false

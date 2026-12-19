@@ -2224,7 +2224,7 @@ proc main*() =
             "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
             "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",
-            "compareOptions", "settingsOptions"]), part
+            "compareOptions", "settingsOptions", "projectOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

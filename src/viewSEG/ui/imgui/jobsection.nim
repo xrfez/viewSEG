@@ -8,10 +8,13 @@ import std/options
 import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/state
+from ../../core/optiondocs import OptionDoc
+from ../../core/projectdocs import ProjectOption, poJobClear, poJobReceiver, poJobShot,
+  poReceiversAppend, poReceiversFiles, poReceiversOverwrite, poSourcesAppend, poSourcesFiles,
+  poSourcesOverwrite
 import ../../view/theme
 import icons, marks, style
 from ../../core/records/jobcountread import CountState
-from clearjobcounts import ClearJobCountsHelp, ClearJobCountsWords
 
 type
   JobSectionOutput* = object
@@ -26,6 +29,10 @@ const
     "hold: use it only for data that does not overlap."
   OtherOverwriteWarning = "Overwrite on the other side resets each row the files reach, " &
     "then builds it from that add's files only: add every file that reaches those rows."
+
+func help(row: OptionDoc): string =
+  ## The tooltip of a row: the reason it cannot be used now, else what it does.
+  if not row.available and row.whyNot.len > 0: row.whyNot else: row.explain
 
 proc tip(text: string) =
   if text.len == 0 or not igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -42,7 +49,7 @@ proc dim(t: Theme; text: string) =
   igPopStyleColor(1)
 
 proc drawSide(label, mark: string; now: Option[JobSwitch]; byFiles: bool;
-    marks: var Marks): string =
+    rows: array[3, OptionDoc]; marks: var Marks): string =
   ## One side's choices. `byFiles`: the gathers counted are not set yet, so a first choice
   ## leaves the side to the files of the first add (`now` none). Returns the word of the
   ## choice clicked ("default" for that one), else "".
@@ -50,20 +57,24 @@ proc drawSide(label, mark: string; now: Option[JobSwitch]; byFiles: bool;
   igTextUnformatted(label.cstring, nil)
   if byFiles:
     igSameLine(0, -1)
-    if igRadioButton_Bool(("by the files##" & mark).cstring, now.isNone) and now.isSome:
+    if igRadioButton_Bool((rows[0].label & "##" & mark).cstring, now.isNone) and now.isSome:
       result = "default"
+    tip(rows[0].help)
     marks.mark(mark & ".files")
     if now.isNone: marks.mark(mark & " is by the files")
-  for (choice, word) in [(jswAppend, "append"), (jswOverwrite, "overwrite")]:
+  for (choice, word, row) in [(jswAppend, "append", rows[1]), (jswOverwrite, "overwrite", rows[2])]:
     igSameLine(0, -1)
     let on = now == some(choice)
-    if igRadioButton_Bool((word & "##" & mark).cstring, on) and not on:
+    if igRadioButton_Bool((row.label & "##" & mark).cstring, on) and not on:
       result = word
+    tip(row.help)
     marks.mark(mark & "." & word)
     if on: marks.mark(mark & " is " & word)
 
-proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput =
-  ## The section, collapsed until opened.
+proc drawJobSection*(st: AppState; t: Theme; marks: var Marks;
+    docs: array[ProjectOption, OptionDoc]): JobSectionOutput =
+  ## The section, collapsed until opened. Its labels and tooltips are the rows of `docs`
+  ## (`projectDocs`).
   result = JobSectionOutput()
   let open = igCollapsingHeader_TreeNodeFlags("Job counts##jobcounts", 0)
   marks.mark("project.job")
@@ -82,11 +93,11 @@ proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput
   let why = clearRefusal(st.jobCounts.writing, true)
   igBeginDisabled(why.len > 0 or not view.have)
   igTextUnformatted("Gathers counted:", nil)
-  for (word, label) in [("shot", "Shot gathers"), ("receiver", "Receiver gathers")]:
+  for (word, row) in [("shot", docs[poJobShot]), ("receiver", docs[poJobReceiver])]:
     igSameLine(0, -1)
-    if igRadioButton_Bool(label.cstring, kind == word) and kind != word:
+    if igRadioButton_Bool(row.label.cstring, kind == word) and kind != word:
       result.kind = word
-    tip(why)
+    tip(row.help)
     marks.mark("project.job.kind." & word)
     if kind == word: marks.mark("project.job.kind is " & word)
   igEndDisabled()
@@ -100,9 +111,11 @@ proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput
   if not unset:
     let now = chosenSwitches(if kind == "receiver": jgkReceiver else: jgkShot, choice)
     shown = JobSwitchChoice(receivers: some(now.receivers), sources: some(now.sources))
-  let receivers = drawSide("Receivers", "project.job.receivers", shown.receivers, unset, marks)
+  let receivers = drawSide("Receivers", "project.job.receivers", shown.receivers, unset,
+    [docs[poReceiversFiles], docs[poReceiversAppend], docs[poReceiversOverwrite]], marks)
   if shown.receivers.isNone: t.dim("By the files: " & byFilesWords(true) & ".")
-  let sources = drawSide("Sources", "project.job.sources", shown.sources, unset, marks)
+  let sources = drawSide("Sources", "project.job.sources", shown.sources, unset,
+    [docs[poSourcesFiles], docs[poSourcesAppend], docs[poSourcesOverwrite]], marks)
   if shown.sources.isNone: t.dim("By the files: " & byFilesWords(false) & ".")
   if receivers.len > 0 or sources.len > 0:
     result.commands.add Command(kind: ckJobSwitches, jobReceivers: receivers,
@@ -119,9 +132,9 @@ proc drawJobSection*(st: AppState; t: Theme; marks: var Marks): JobSectionOutput
       if destinationSwitch(counted, now) == jswOverwrite:
         t.dim((if unset: whose else: "") & OtherOverwriteWarning)
         marks.mark("project.job.warning.overwrite" & tag)
-  igBeginDisabled(why.len > 0)
-  if igButton((IconTrash & "  " & ClearJobCountsWords & "...").cstring, ImVec2_c(x: 0, y: 0)):
+  igBeginDisabled(not docs[poJobClear].available)
+  if igButton((IconTrash & "  " & docs[poJobClear].label).cstring, ImVec2_c(x: 0, y: 0)):
     result.clear = true
   igEndDisabled()
-  tip(if why.len > 0: why else: ClearJobCountsHelp)
+  tip(docs[poJobClear].help)
   marks.mark("project.job.clear")

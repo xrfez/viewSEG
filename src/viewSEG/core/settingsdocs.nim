@@ -32,13 +32,23 @@ const
   ThreadsRefusal = "Choose the thread count in Project > Settings."
   NoiseRefusal = "Change this value in Project > Settings."
   LevelRefusal = "Only the user can change the agent level, in Project > Settings."
-  ThreadHelp = "How many files the folder reports (Missing traces, Trace quality and Vibrator QC of " &
-    "a folder) read at once. More is faster and uses more memory; 1 reads one file at a " &
-    "time. The result is the same whatever the number. A report already running keeps the " &
+  ThreadHelp = "How many files the folder reports (Missing traces, Trace quality and Vibrator " &
+    "QC of a folder) read at once. More is faster and uses more memory; 1 reads one file at " &
+    "a time. The result is the same whatever the number. A report already running keeps the " &
     "number it started with."
-  StepsHelp = "The traces within this many stations of the source, along each receiver line, are " &
-    "left out of the judgement. Each line is counted on its own: the count never runs onto " &
-    "another receiver line."
+  StepsHelp* = "The traces within this many stations of the source, along each receiver " &
+    "line, are left out of the judgement. Each line is counted on its own: the count never " &
+    "runs onto another receiver line."
+    ## The tooltip of the stations choice and its boxes.
+  AllLinesHelp* = "For a count of stations: every receiver line is counted on its own. Off, a " &
+    "line counts only when the shot is loud on it. The automatic choice falls back to the " &
+    "count (default 8) when it has neither a model nor offsets."
+    ## The tooltip of the every-line checkbox.
+  TemplateOnlyHelp* = "With a relation file, the record's template is the stations it plans " &
+    "for the record. Traces outside it are not judged for noise, and do not count in what " &
+    "the others are judged against. Off, every trace is judged. Without a relation file " &
+    "there is no template, and every trace is judged."
+    ## The tooltip of the template checkbox.
 
 func levelLabel*(level: AgentLevel): string =
   ## The radio button's text for the level.
@@ -108,17 +118,12 @@ func settingsDocs*(s: Settings; level: AgentLevel): array[SettingsOption, Option
     soStepsBox: OptionDoc(label: "stations either side of the source", explain: StepsHelp,
       value: $s.noise.steps, unit: "stations", refused: NoiseRefusal),
     soAllLines: OptionDoc(label: "Count on every line, not only the lines the shot reaches",
-      explain: "For a count of stations: every receiver line is counted on its own. Off, a line " &
-        "counts only when the shot is loud on it. The automatic choice falls back to the " &
-        "count (default 8) when it has neither a model nor offsets.",
+      explain: AllLinesHelp,
       value: onOff(s.noise.allLines), refused: NoiseRefusal),
     soFallback: OptionDoc(label: "Fallback count when nothing better is known:",
       explain: StepsHelp, value: $s.noise.steps, unit: "stations", refused: NoiseRefusal),
     soTemplate: OptionDoc(label: "Only inside the template, when a relation file gives one",
-      explain: "With a relation file, the record's template is the stations it plans for the " &
-        "record. Traces outside it are not judged for noise, and do not count in what the " &
-        "others are judged against. Off, every trace is judged. Without a relation file " &
-        "there is no template, and every trace is judged.",
+      explain: TemplateOnlyHelp,
       value: onOff(s.noise.templateOnly), refused: NoiseRefusal),
     soLook: OptionDoc(), soChange: OptionDoc(), soKeep: OptionDoc(), soWrite: OptionDoc()]
   result[soNoiseAuto].change.add choiceArgs & " Set choice to auto."
