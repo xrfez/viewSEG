@@ -102,7 +102,8 @@ the database for the held survey. Update checks only changed originals.
 nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
 of them, the kept join and the map copies kept in step with the records thread are also
-writes. The shot table's sort step writes to the sort in `core/flows/shotlog.nim`.
+writes, so they stay in `core/state`. The shot table's sort step writes to the sort in
+`core/flows/shotlog.nim`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep

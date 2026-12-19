@@ -67,6 +67,7 @@ proc main*() =
       st.apply Command(kind: ckCloseRefView, refWindow: view.id)
       doAssert st.refViews.allIt(it.id != view.id)
       proc warned(state: AppState; after: int): bool =
+        result = false
         for entry in state.log.since(after):
           if entry.severity == sevWarning and entry.source == "references" and
               entry.text == "the reference file is missing.":
