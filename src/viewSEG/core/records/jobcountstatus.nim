@@ -48,10 +48,9 @@
 ##
 ## The SNR sum stays signed. A count that would go below zero stays at zero and the
 ## deficit goes to its error (a fold bin's to its balance). A figure no move changes
-## is not written, so an unmeasured one stays NULL. A receiver row never credited (its
-## expected count NULL,
-## as a survey fill leaves it) takes nothing of a void and gives nothing of a restore:
-## the next count fills it.
+## is not written, so an unmeasured one stays NULL. A survey fill leaves a receiver's
+## expected count NULL until its first credit. A void or restore leaves such a row
+## alone until the next count fills it.
 
 import std/[math, options, sets, tables]
 import parseSEG

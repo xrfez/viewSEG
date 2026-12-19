@@ -5,22 +5,22 @@
 ## rename leaves the old file. A real database of the step before the shot table was
 ## keyed by time is set aside once over two opens, and the new one starts empty. So is
 ## one of the current version that lacks a table of it.
+##
+## Seen to fail: with the open still migrating an older file in place, the reopen said
+## "table meta already exists" and did not set the file aside. With `retireOlder`
+## skipping the user's database, opening that file one version older (no project)
+## said "table meta already exists" and did not set it aside. Treating an unreadable
+## header as an older database blocked a second read-write open of a file already held
+## ("may be from an older version") and nothing was read back. Without schema step 4 the
+## step-3 file was opened as current ("The old file is now at" said 0 times). Without
+## the check of the opened schema, "a step-4 database without job_owner_file was opened
+## as current".
 ## Without the SNR columns in step 5 an older database was accepted read-only and
 ## writable. Without the warning, the log omitted what the empty database loses.
 ## With `pick_mark` added before the other gaps were checked, "the set-aside file was
 ## written before it was set aside". With the project's words said for the user's own
 ## database, "the user's database named Reimport".
 ## Opening for writes before the compatibility check changed the older file's journal mode.
-##
-## Seen to fail: with the open still migrating an older file in place, the reopen said
-## "table meta already exists" and did not set the file aside. With `retireOlder`
-## skipping the user's database, opening that file one version older (no project) said "table meta already exists" and did
-## not set it aside. With a header that could not be read taken as an older database,
-## a second read-write open of a file this process already holds was refused
-## ("may be from an older version") and nothing was read back. Without schema step 4 the
-## step-3 file was opened as current ("The old file is now at" said 0 times). Without
-## the check of the opened schema, "a step-4 database without job_owner_file was opened
-## as current".
 
 import std/[algorithm, assertions, os, sequtils, strutils]
 import viewSEG/core/inbox

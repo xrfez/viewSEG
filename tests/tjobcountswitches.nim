@@ -1,10 +1,5 @@
-## Without splitting signed SNR by measured count a replacement debited the full
-## sum on each call. Rebuilding All from the axes lost the node's measurement
-## and its error. Treating SNR uncertainty as a trace error changed the trace charge.
-## Without the weight check a zero weight gave an invalid share. Without the
-## one-call check an exact replacement was charged.
-## Charging signed SNR instead of the stored absolute dB missed opposite-sign exposure.
 ## The R and S switches of an add and the signed row changes they give.
+##
 ## Seen to fail when: bytes already taken, or already counted, were counted
 ## again; an unreached row was written or a row was reset twice; a share larger
 ## than the row was left on it; a figure past the 64-bit or finite range was
@@ -24,6 +19,12 @@
 ## was divided by no traces; an uncertain aggregate was rebuilt from its parts;
 ## the SNR sum's error charged from the signed sum alone ("a cancelling SNR sum
 ## was charged 0.0").
+## Without splitting signed SNR by measured count a replacement debited the full
+## sum on each call. Rebuilding All from the axes lost the node's measurement
+## and its error. Treating SNR uncertainty as a trace error changed the trace charge.
+## Without the weight check a zero weight gave an invalid share. Without the
+## one-call check an exact replacement was charged.
+## Charging signed SNR instead of the stored absolute dB missed opposite-sign exposure.
 
 import std/[algorithm, assertions, options, os, tables]
 from parseSEG import SurveyGeometry, SpsFile, SpsRelation, StationKey, TraceKeys, tsLive, addSps,

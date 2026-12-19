@@ -1,5 +1,5 @@
 ## An accepted relation change on the stored job counts (D438). Replacing the calls A,B of
-## a counted shot by B,C moves only the errors: every count, expectation, RMS and fold
+## a counted shot by B,C moves only the errors: every count, expectation, RMS, SNR and fold
 ## keeps its value. The survey worker finds what each station lost (identical content
 ## loses nothing). The same survey again, and an older one arriving late, charge
 ## nothing; a delayed O is charged once; the first relations of a side are taken

@@ -1,5 +1,5 @@
 ## Clear job counts (`clearJobCounts`), the same operation as a confirmed kind
-## change. One transaction zeros every count, planned total, RMS, field error and
+## change. One transaction zeros every count, planned total, RMS, SNR, field error and
 ## fold, and empties the owned links and the reached state. The survey, the shot
 ## log, its text and validity, and the preplots stay. The generation advances, so
 ## a writer that read the old one is rejected, and the same bytes can be added

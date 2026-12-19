@@ -469,8 +469,9 @@ proc main*() =
           $dbValue & ", snr_count = 1, snr_abs_sum = " & $magnitude & " WHERE time_utc_us = 1000"
         d.exec "UPDATE job_receiver SET snr_sum = " & $dbValue & ", snr_count = 1, snr_abs_sum = " &
           $magnitude & " WHERE point = 1"
-        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum) " &
-          "VALUES(" & $d.idOf(1000) & ", 1, " & $dbValue & ", 1, " & $magnitude & ")"
+        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, " &
+          "snr_abs_sum) VALUES(" & $d.idOf(1000) & ", 1, " & $dbValue & ", 1, " &
+          $magnitude & ")"
         d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, " &
           "snr_abs_sum) SELECT id, 1, snr_sum, snr_count, " & $estimated &
           " FROM job_receiver WHERE point = 1"
@@ -547,8 +548,9 @@ INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, snr_ab
           $(2 * level) & " WHERE time_utc_us = 1000"
         d.exec "UPDATE job_receiver SET expected_sources = 2, snr_sum = 0, snr_count = 2, " &
           "snr_abs_sum = " & $(2 * level) & " WHERE point IN (1, 2)"
-        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum) " &
-          "SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_source WHERE time_utc_us = 1000"
+        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, " &
+          "snr_abs_sum) SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_source " &
+          "WHERE time_utc_us = 1000"
         d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, " &
           "snr_abs_sum) SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_receiver " &
           "WHERE point IN (1, 2)"

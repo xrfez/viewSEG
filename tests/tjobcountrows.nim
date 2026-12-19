@@ -1,4 +1,6 @@
 ## Reduce shot and sliced receiver observations against timed shots and survey calls.
+## Each measured unit's SNR is summed and counted once.
+##
 ## Seen to fail when a shot was keyed by its log row instead of its time (D386).
 ## Seen to fail when a gather or trace matched to the later of two rows with one time joined
 ## the first row's shot (shotKey took any row), and when the receiver calls took that row.
@@ -17,11 +19,11 @@
 ## Seen to fail when the components seen at each source were kept in a table in memory (200 000
 ## sources over receiver gathers grew the peak memory by 138 MB, one table of their components
 ## alone by 67 MB; in the workspace, 38 MB: the rows kept in memory).
-## Each measured unit's SNR is summed and counted once. Seen to fail: with a node's value
-## counted in its vertical's group, "a node in a group: vertical 1"; without the finite check,
-## or taking the value of a killed, dead or undecoded copy, "a skipped copy was counted";
-## with the first copy's value kept over a better copy's, "the winning copy's value";
-## with the failed copy's SNR group kept, "receiver 3 vertical: 0.0 dB over 0".
+## Seen to fail with a node's value counted in its vertical's group,
+## "a node in a group: vertical 1". Omitting the finite check or taking the value of
+## a killed, dead or undecoded copy gave "a skipped copy was counted".
+## Keeping the first copy's value over a better copy's gave "the winning copy's value".
+## Keeping the failed copy's SNR group gave "receiver 3 vertical: 0.0 dB over 0".
 ## Omitting the absolute dB tally lost the negative node's exposure.
 
 import std/[assertions, importutils, options, os, sets, strutils, tables]

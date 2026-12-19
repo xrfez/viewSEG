@@ -1,6 +1,3 @@
-## Without SNR bindings the measured totals and their errors were NULL. Ignoring
-## SNR in the part emptiness check dropped the only balance or charge. Keeping
-## NULL after a subtraction hid the new signed SNR sum or count.
 ## Committing one file's job counts (`commitJobFile`). One transaction writes the
 ## owner links, the opposite rows, the field errors, the reached keys, the fold
 ## bins and the revision together. A failure after the owner side leaves nothing.
@@ -46,6 +43,9 @@
 ## exposure. Charging the signed sum missed the error from cancelling measurements.
 ## Without the magnitude floor a replacement or removal stored a negative absolute
 ## sum and lost the deficit from the SNR error.
+## Without SNR bindings the measured totals and their errors were NULL. Ignoring
+## SNR in the part emptiness check dropped the only balance or charge. Keeping
+## NULL after a subtraction hid the new signed SNR sum or count.
 
 import std/[assertions, options, os, sets, strutils, tables]
 import parseSEG

@@ -1,5 +1,3 @@
-## Without SNR subtraction the removed part stayed. Without charging its magnitude
-## a mixed append left the SNR error at zero.
 ## Removing a file group (`removeJobFiles`). Only owners the child table attributes
 ## are debited. One part of a split receiver comes off exactly, on its shots too. A
 ## moved copy is taken off; changed bytes and an unreadable file are not. A
@@ -11,6 +9,8 @@
 ## part of a split receiver took the called pairs off its shots". With every
 ## destination debited, "a remove debited the calls of a shot another file replaced
 ## since". Without the revision moved, "a remove did not move the count revision".
+## Without SNR subtraction the removed part stayed. Without charging its magnitude
+## a mixed append left the SNR error at zero.
 
 import std/[assertions, os]
 import viewSEG/core/store/db
