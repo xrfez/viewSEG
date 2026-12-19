@@ -3,8 +3,9 @@
 ## Seen to fail: with the reference job's answer carrying trace id 0 (its default) instead
 ## of -1, the answer was dropped as a pilot of a closed file, so with no file open the View
 ## window stayed on "Reading..." ("still waiting"), and a failed read never said why.
+## With the warning inside the open View match, "closing the View hid its read failure".
 
-import std/[os, sequtils, strutils, times]
+import std/[assertions, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[references, state]
 import utils/[chosenref, fixtures, waiting]
@@ -58,6 +59,19 @@ proc main*() =
         let w = st.refViews.high
         doAssert st.settle(not st.refViews[w].waiting), "an endless Reading..."
         doAssert st.refViews[w].ys.len == 0 and st.refViews[w].note.len > 0
+
+      let serial = st.log.nextSerial
+      st.apply Command(kind: ckViewReference, refId: id)
+      let view = st.refViews[^1]
+      doAssert view.waiting
+      st.apply Command(kind: ckCloseRefView, refWindow: view.id)
+      doAssert st.refViews.allIt(it.id != view.id)
+      proc warned(state: AppState; after: int): bool =
+        for entry in state.log.since(after):
+          if entry.severity == sevWarning and entry.source == "references" and
+              entry.text == "the reference file is missing.":
+            return true
+      doAssert st.settle(warned(st, serial)), "closing the View hid its read failure"
       moveFile(keep, gone)
 
     block another_file_open:

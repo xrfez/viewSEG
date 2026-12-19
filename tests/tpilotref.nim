@@ -14,6 +14,7 @@
 ## reversed trace is not stored negated". With the close not clearing the dialog's preview (`closeSession`), "the preview holds
 ## the closed file's pilot".
 ## With View replies matched only by window ID, "a closed View's reply replaced the new View".
+## With pending reads refreshed, "an edit restarted a View while its read was pending".
 
 import std/[assertions, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -544,6 +545,11 @@ proc main*() =
       st.apply Command(kind: ckCloseRefView, refWindow: window)
 
       st.apply Command(kind: ckViewReference, refId: firstId)
+      doAssert st.refViews[0].waiting and not st.refViews[0].pilotFlip
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base], on: true)
+      discard st.drainInbox()
+      doAssert not st.refViews[0].pilotFlip, "an edit restarted a View while its read was pending"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base], on: false)
       doAssert st.settle(not st.refViews[0].waiting and st.refViews[0].ys.len == 50)
       doAssert st.refViews[0].record == "FFID 1"
       doAssert st.refViews[0].ys[1] == float64(pilotSample(1, 1))

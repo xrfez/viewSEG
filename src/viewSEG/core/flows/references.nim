@@ -182,7 +182,7 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
       inc state.plots[w].revision
 
 proc takeReferences*(state: var AppState; m: sink Msg) =
-  ## Applies a reference job's result to the archive, selection or the View that requested it.
+  ## Applies reference job results and logs failed View reads even after the View closes.
   let n = m.refNews
   state.refIndexAsk.answered(m.job, n.indexBroken, n.failure)
   if n.act in {raPilotShown, raViewed} and n.pilotTrace >= 0 and
@@ -226,8 +226,8 @@ proc takeReferences*(state: var AppState; m: sink Msg) =
           state.refViews[i].pilotFrom = n.pilotFrom
           state.refViews[i].pilotTo = n.pilotTo
       inc state.refViews[i].revision
-      if n.act == raFailed and n.failure.len > 0:
-        state.log.add(sevWarning, "references", n.failure & ".")
+    if n.act == raFailed and n.failure.len > 0:
+      state.log.add(sevWarning, "references", n.failure & ".")
     return
   if n.home.len > 0 and n.home == state.refsHome:
     state.refs = n.index
@@ -341,29 +341,29 @@ proc refreshPilotViews*(state: var AppState) =
   ## fixed copy show the same waveform for the same trace and rule once pending reads finish.
   for wi in 0 ..< state.refViews.len:
     template w: untyped = state.refViews[wi]
-    if w.pilot.trace <= 0 or w.waiting: continue
-    if w.pilotTrace >= 0:
-      let i = state.findTrace(w.pilotTrace)
-      if i >= 0:
-        let s = state.sessions[i]
-        let edits = state.editsAt(s.path)
-        if state.reversedOwnOrRule(s, w.pilotTrace - s.base) != w.pilotFlip or
-            edits.shiftOf(w.pilotTrace - s.base) != w.pilotShiftMs:
-          state.readPilotView(wi, s, w.pilotTrace - s.base, edits)
-    elif w.noFile:
-      let (si, g) = state.shownRecord
-      if si >= 0:
-        let s = state.sessions[si]
-        let edits = state.editsAt(s.path)
-        let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits,
-          state.traceRules)
-        w.record = record
-        w.noFile = false
-        if problem.len > 0:
-          w.note = problem
-        else:
-          w.note = ""
-          state.readPilotView(wi, s, trace, edits)
+    if w.pilot.trace > 0 and not w.waiting:
+      if w.pilotTrace >= 0:
+        let i = state.findTrace(w.pilotTrace)
+        if i >= 0:
+          let s = state.sessions[i]
+          let edits = state.editsAt(s.path)
+          if state.reversedOwnOrRule(s, w.pilotTrace - s.base) != w.pilotFlip or
+              edits.shiftOf(w.pilotTrace - s.base) != w.pilotShiftMs:
+            state.readPilotView(wi, s, w.pilotTrace - s.base, edits)
+      elif w.noFile:
+        let (si, g) = state.shownRecord
+        if si >= 0:
+          let s = state.sessions[si]
+          let edits = state.editsAt(s.path)
+          let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits,
+            state.traceRules)
+          w.record = record
+          w.noFile = false
+          if problem.len > 0:
+            w.note = problem
+          else:
+            w.note = ""
+            state.readPilotView(wi, s, trace, edits)
 
 proc viewReference*(state: var AppState; cmd: Command) =
   ## Opens `cmd.refId` in its own window. The file under QC is not closed

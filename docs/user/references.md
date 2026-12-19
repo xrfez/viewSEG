@@ -235,7 +235,8 @@ the main window, and the archive has the keyboard again when it closes.
 against time, from the archive's From and To and its sample interval, and in the same
 window its amplitude spectrum. The Seismic window, the open file, and every other window
 stay as they were. A stored waveform needs no file open: it is read from the archive, and
-when it cannot be read the window says why. (A trace of each record is a rule, not a
+when it cannot be read the window says why. A failed read is logged in Messages even if
+its View has already closed. (A trace of each record is a rule, not a
 waveform: it needs the file whose record is on show, and says so when none is open.) The window shows that reference until you close it. If you rename
 the reference, the title follows. If you delete it, the window says so.
 
