@@ -62,7 +62,8 @@ func problem*(e: TextEdit): string =
   ## Why the template cannot be kept; "" when it can (`textProblem`).
   textProblem(e.toTemplate)
 
-func charsetWord*(encoding: TextEncoding): string =
+func charsetWord*(encoding: TextEncoding): string {.inline.} =
+  ## The label of the character set's radio button, as the Text header window draws it.
   (if encoding == teAscii: toAscii else: toEbcdic).textLabel
 
 func insertToken*(e: var TextEdit; word: string; cursor: int): int =

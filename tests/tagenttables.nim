@@ -661,6 +661,47 @@ proc heldCatalogs() =
       p["binaryHeaders"]["items"][0])
     doAssert st.project.doc.outputTexts.len == 0, "resending Held stored the template"
 
+proc storedBesideHeld() =
+  withFixtures fx:
+    ## Base is kept in the project file, then Held is held at change: `stored` stays true.
+    ## Seen to fail: with `stored` made to require the live items to equal the document's,
+    ## "Base was not stored" for all three catalogs.
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "base")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    st.agentLevel = alKeep
+    st.apply Command(kind: ckOutputText, origin: coAgent, textAction: otaSave,
+      textTemplate: OutputText(name: "Base", encoding: teAscii, lines: @["C01 BASE"]))
+    st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+      namePattern: OutputPattern(name: "Base", separator: nsDot,
+        parts: @[NamePart(kind: npStem)]))
+    st.apply Command(kind: ckOutputBinary, origin: coAgent, binaryAction: obaSave,
+      binarySet: OutputBinary(name: "Base",
+        entries: @[BinaryEntry(field: "jobId", value: "3")]))
+    doAssert st.settle(st.project.doc.outputTexts.len == 1 and
+      st.project.doc.outputPatterns.len == 1 and st.project.doc.outputBinaries.len == 1),
+      "Base was not kept in the project file"
+    st.agentLevel = alChange
+    st.apply Command(kind: ckOutputText, origin: coAgent, textAction: otaSave,
+      textTemplate: OutputText(name: "Held", encoding: teAscii, lines: @["C01 HELD"]))
+    st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+      namePattern: OutputPattern(name: "Held", separator: nsDot,
+        parts: @[NamePart(kind: npStem)]))
+    st.apply Command(kind: ckOutputBinary, origin: coAgent, binaryAction: obaSave,
+      binarySet: OutputBinary(name: "Held",
+        entries: @[BinaryEntry(field: "jobId", value: "3")]))
+    doAssert st.settle(st.outputTextsInEffect.len == 2 and st.outputPatternsInEffect.len == 2 and
+      st.outputBinariesInEffect.len == 2), "Held was not held beside Base"
+    let answer = st.stateReport(Frontend(), """{"parts":["project"]}""")
+    doAssert not answer.isError, answer
+    for name in ["textHeaders", "namePatterns", "binaryHeaders"]:
+      let part = answer.body["project"][name]
+      doAssert part["stored"] == %true and part["items"].len == 2, "Base was not stored: " & $part
+
 proc shotLogTable() =
   ## The `shotLog` part's `table`: the columns and a page of rows the Shot log window holds,
   ## each row with the number `edit shot log cell` takes.
@@ -3553,6 +3594,7 @@ proc main*() =
   shotColumnsRows()
   projectSettings()
   heldCatalogs()
+  storedBesideHeld()
   jobCountTables()
   echo "tagenttables: ok"
 
