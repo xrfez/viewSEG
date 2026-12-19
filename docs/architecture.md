@@ -397,8 +397,11 @@ holds of it (`takeIdentified`, `takeLookup`), the content it is confirmed to be 
 or the new one it becomes (`becomeNew`), the hash of every byte that decides between
 candidates (`takeHashed`, `reidentify`) and the contents the user asks to forget
 (`forgetFiles`). The message and command handlers in `core/state` call the records flow for
-these operations. The flow matches store replies to requests in `takeRecords` and sends
-write results to `takeWriteAnswer`.
+these operations. It also retries unanswered lookups (`followLookups`), refuses edits while
+a file is being checked (`refusesEdits`), and handles file-memory job completion
+(`endMemoryWork`). It lists remembered files on a job (`listMemory`, `takeMemoryList`) and
+checks their locations by folder (`takeLooked`, `followMemoryLook`). The flow matches store
+replies to requests in `takeRecords` and sends write results to `takeWriteAnswer`.
 The write handlers update the kept edits' revision and merge
 base (`takeEditsWritten`), merge edits written by another instance (`takeTheirs`), bind
 files to newly made or remade content (`takeMade`), join duplicate contents and take the

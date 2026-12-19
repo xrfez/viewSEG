@@ -410,9 +410,11 @@ from flows/shotlog import answerShotImportCmd, clearShotLogCmd, dropEndedStores,
 
 # Records store hand-over, project edit lists and what is remembered of each open file.
 import flows/records as flowRecords
-from flows/records import adoptRecords, adoptRuleBaseline, forgetFileMemory,
-  forgetFiles, handOverRecords, pinHeld, reopenIfImportClosed, takeHashed, takeIdentified
+from flows/records import adoptRecords, adoptRuleBaseline, followLookups, followMemoryLook,
+  forgetFileMemory, forgetFiles, handOverRecords, listMemory, pinHeld, refusesEdits,
+  reopenIfImportClosed, takeHashed, takeIdentified, takeLooked
 export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTraceRules
+export flowRecords.lookupWait, flowRecords.replaceCounts
 from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters
@@ -509,6 +511,12 @@ proc folderWatch(state: var AppState): lent FolderWatch {.inline.} =
   # the one in `flows/base`, which tests that import this module with `{.all.}`
   # call).
   base.folderWatch(state)
+
+proc endMemoryWork(state: var AppState; job: JobInfo): bool {.inline.} =
+  flowRecords.endMemoryWork(state, job)
+
+proc takeMemoryList(state: var AppState; m: sink Msg) {.inline.} =
+  flowRecords.takeMemoryList(state, m)
 
 proc logTo*(state: var AppState; dir: string; path = sessionLogPath(dir)) =
   ## From now on, writes the log to a new file in `dir`, this run's session
@@ -1383,101 +1391,6 @@ proc takeInspected(state: var AppState; m: sink Msg) =
     if state.answerGen >= state.inspectGen: state.inspect.waiting = false
     inc state.inspect.revision
 
-var lookupWait* = initDuration(seconds = 10)
-  ## how long a lookup the program asked for itself is waited for before it is asked again
-  ## (UI thread; a test shortens it)
-
-proc followLookups(state: var AppState) =
-  ## Once a frame: a lookup unanswered for `lookupWait` is asked again, and said.
-  for i, r in state.remembered.pairs:
-    if r.state == rsLookingUp and r.lookup != NoRequest and
-        getMonoTime() - r.lookupAt >= lookupWait:
-      let name = r.path.extractFilename
-      state.log.add(sevInfo, name, "What is remembered about " & name & " was not looked up " &
-        "in " & $lookupWait.inMilliseconds & " ms: asked again; its edits wait meanwhile.")
-      state.askLookup(i)
-
-func replaceCounts*(state: AppState; path: string; l: EditLists): tuple[given, takenOff: int] =
-  ## What making the edits of open file `path` those of `l` does: how many
-  ## edits it gives and how many it takes off (`FileEdits.setTo`).
-  (l.minus(state.editsAt(path).shown).count,
-    state.editsAt(path).shown.minus(l).count)
-
-proc refusesEdits(state: var AppState; cmd: Command; path: string): bool =
-  ## Refuses, with words, an edit of the open file at `path` while what is remembered of it is
-  ## not decided (`editsChecking`): an edit made on a base that may still change is never right.
-  let words = state.checkingWords(path)
-  result = words.len > 0
-  if result: state.ignore(cmd, "its edits wait: " & words)
-
-proc endMemoryWork(state: var AppState; job: JobInfo): bool =
-  ## Says how a job of what is remembered ended (quietly when it did);
-  ## true when `job` was one.
-  let w = state.memoryWork.find(job.id)
-  if w >= 0: state.memoryWork.delete(w)
-  var ended = ""
-  for path, j in state.treatJobs:
-    if j == job.id: ended = path
-  if ended.len > 0: # (one that ended without its message: the next choice looks again)
-    state.treatJobs.del ended
-    let name = ended.extractFilename
-    if job.state == jsFailed:
-      state.log.add(sevWarning, name, "What " & name & " is treated as is kept for this " &
-        "session only: " & job.error & ".")
-    elif job.state == jsCancelled:
-      state.log.add(sevWarning, name, "The choice for " & name & " is kept for this session " &
-        "only: its look-up was stopped.")
-  for r in state.remembered.mitems:
-    let name = r.path.extractFilename
-    if job.id == r.job:
-      r.job = NoJob
-      if job.state != jsDone and r.state == rsReading:
-        r.state = rsSession
-        state.log.add(sevWarning, name, "What is remembered about " & name & " cannot be " &
-          "looked up: " & (if job.state == jsFailed: job.error else: "it was stopped") &
-          ". Its edits are kept for this session only, until it is opened again.")
-      return true
-    if job.id == r.hashJob:
-      r.hashJob = NoJob
-      if job.state != jsDone and r.state == rsChecking:
-        # (a file that changed is a message of its own, `hashChanged`: never a failure)
-        r.hashWhy = if job.state == jsFailed: job.error else: "it was stopped"
-        state.log.add(sevWarning, name, name & " cannot be checked against what is " &
-          "remembered (" & r.hashWhy & "): its edits wait; show it again to check again.")
-      elif job.state == jsFailed:
-        state.log.add(sevInfo, name, name & " could not be read whole to confirm what it " &
-          "holds (" & job.error & "); it is known by its first and last bytes.")
-      return true
-  if w >= 0: return true # its message came: said then
-  if job.id in state.memoryLooks:
-    if state.memoryLooks.len > 0 and job.id == state.memoryLooks[^1] and job.state != jsDone:
-      # it ended without a word of some folders (failed): they are not
-      # looked at, so never taken as gone
-      for r in state.memoryList.records.mitems:
-        if r.looking: (r.looking, r.unreached) = (false, true)
-      inc state.memoryList.revision
-    return true
-  if job.id == state.memoryJob:
-    state.memoryJob = NoJob
-    state.memoryList.listing = false
-    if job.state == jsFailed:
-      state.memoryList.problems.add "what is remembered cannot be read: " & job.error
-    inc state.memoryList.revision
-    return true
-  for j, x in state.editImports:
-    if x.job == job.id:
-      if job.state == jsFailed:
-        state.log.add(sevError, "edits", "Cannot import the edits: " & job.error & ".")
-      if job.state != jsDone: state.editImports.delete j # its message never comes
-      return true
-  let x = state.exports.find(job.id)
-  if x >= 0:
-    state.exports.delete(x)
-    if job.state == jsFailed:
-      state.log.add(sevError, "edits", "Cannot export the edits: " & job.error & ".")
-    return true
-  false
-
 proc exportEdits(state: var AppState; cmd: Command) =
   ## `ckExportEdits`: writes the kept edits of the file `cmd.panel` shows to
   ## `cmd.listPath` (`.csv` or NIF). Refuses while those edits wait for a check.
@@ -1637,85 +1550,6 @@ proc takeImported(state: var AppState; m: sink Msg) =
   else:
     state.log.add(sevInfo, target, importSaid(e.undoText, sizeOnly))
     state.editsChanged(path, e.nextUndo)
-
-proc listMemory(state: var AppState) =
-  ## `ckFileMemory`: lists what is remembered, on a job (`memoryList`).
-  if not state.recordsOn:
-    state.memoryList = MemoryList(listed: true, revision: state.memoryList.revision + 1,
-      problems: @[if state.records.isNone: "nothing is remembered in this run (it keeps no " &
-        "settings)" else: "what is remembered cannot be read (" & state.recordsWhy & ")"])
-    return
-  if state.memoryJob != NoJob: return
-  state.memoryList.listing = true
-  inc state.memoryList.revision
-  state.memoryJob = state.jobs.submit(JobSpec(title: "List what is remembered about files",
-    lane: jlInteractive), listMemoryWork(state.recordsAccess, state.inbox.poster))
-  state.memoryExpect = state.memoryJob
-
-proc lookAt(state: var AppState; folders: sink seq[LookFolder]) =
-  ## Looks at the files of `folders` on a job (`lookWork`).
-  if folders.len > 0:
-    state.memoryLooks.add state.jobs.submit(JobSpec(title: "Look for the files File memory " &
-      "lists", lane: jlInteractive), lookWork(folders, state.inbox.poster))
-    state.lookGiven = folders
-
-proc takeLooked(state: var AppState; m: sink Msg) =
-  ## Where the files remembered in one folder stand.
-  if m.job notin state.memoryLooks: return # a listing before
-  var at = initTable[string, int]()
-  for i, r in state.memoryList.records: at[r.doc] = i
-  for x in m.looked:
-    if x.doc in at:
-      template r: untyped = state.memoryList.records[at[x.doc]]
-      (r.gone, r.unreached, r.looking, r.silent) = (x.gone, x.unreached, false, false)
-  inc state.memoryList.revision
-
-proc followMemoryLook(state: var AppState) =
-  ## Once a frame: a look whose folder's drive has not answered for
-  ## `StallAfter` has that folder's files said "not answering" (never gone),
-  ## and the folders after it looked at by a new job; the one held is left
-  ## (cancelled), and what it posts if its drive answers is still taken.
-  if state.memoryLooks.len == 0: return
-  let job = state.memoryLooks[^1]
-  let info = state.jobs.info(job)
-  if info.isNone or info.get.state != jsRunning or
-      info.get.notAnsweringFor < StallAfter: return
-  let i = int(info.get.progress.done)
-  if i notin 0 ..< state.lookGiven.len: return
-  var docs = initHashSet[string]()
-  for f in state.lookGiven[i].files: docs.incl f.doc
-  for r in state.memoryList.records.mitems:
-    if r.doc in docs and r.looking: (r.looking, r.silent) = (false, true)
-  inc state.memoryList.revision
-  discard state.jobs.cancel(job)
-  let rest = state.lookGiven[i + 1 .. ^1]
-  state.lookGiven.setLen 0
-  state.lookAt(rest)
-
-proc takeMemoryList(state: var AppState; m: sink Msg) =
-  ## What the listing read. A list asked before the database was replaced is not applied:
-  ## its content ids are row ids of the database that was.
-  if m.job != state.memoryExpect or state.memoryExpect == NoJob: return
-  state.memoryExpect = NoJob
-  var records = move m.records
-  # Whether each file is where it was seen: on a job, folder by folder, so
-  # that a drive that does not answer holds none of the listing
-  # (`followMemoryLook`).
-  var at = initTable[string, int]()
-  var folders: seq[LookFolder]
-  for r in records:
-    if r.looking:
-      let dir = r.path.parentDir
-      if dir notin at:
-        at[dir] = folders.len
-        folders.add (dir, @[])
-      folders[at[dir]].files.add (r.doc, r.path, r.identity.size)
-  folders.sort(proc (a, b: LookFolder): int = cmp(a.folder, b.folder))
-  for r in records: state.memoryRetired.excl r.doc
-  state.memoryList = MemoryList(records: records, problems: move m.listProblems,
-    listed: true, revision: state.memoryList.revision + 1)
-  state.memoryLooks.setLen 0
-  state.lookAt(folders)
 
 func layerUnit(l: SurveyLayer): SurveyUnit =
   readPanels.layerUnit(l)
