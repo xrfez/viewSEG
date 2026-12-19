@@ -1,3 +1,5 @@
+## With the Automatic radio row of Settings giving the choice's name as its value instead of
+## on or off, the settings-window assertion on soNoiseAuto fails.
 ## With the Headers combo label left as "Find field", the Find label assertion fails.
 ##
 ## The map's options described for the window and for the agent: every filter
@@ -177,12 +179,14 @@ proc main*() =
     let window = saved.noise.noiseDocs(ndSettings)
     doAssert map[0].label == "Noise exclusion area" and window[0].label == "Automatic"
     for i, option in [soNoiseAuto, soTimeBox, soRadiusBox]:
-      doAssert rows[option].id == map[i].id and rows[option].value == map[i].value
+      doAssert rows[option].id == map[i].id and (option == soNoiseAuto or
+        rows[option].value == map[i].value)
       doAssert rows[option].unit == map[i].unit and map[i].change in rows[option].change
       doAssert rows[option].label == window[i].label and rows[option].explain == window[i].explain
     doAssert rows[soNoiseTime].explain == window[1].explain
     doAssert rows[soNoiseRadius].explain == window[2].explain
     doAssert rows[soKeep].value == "on" and rows[soLook].value == "off"
+    doAssert rows[soNoiseAuto].value == "on" and rows[soNoiseTime].value == "off"
     doAssert rows[soStepsBox].value == rows[soFallback].value
 
   block compareWindowOptions:

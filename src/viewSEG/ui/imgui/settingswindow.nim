@@ -3,7 +3,8 @@
 import std/math
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[agentlevels, firstbreaks, itempool, noisearea, qclimits, settingsdocs, state, units]
+import ../../core/[agentlevels, firstbreaks, itempool, noisearea, qclimits, settingsdocs, state,
+  units]
 from ../../core/optiondocs import OptionDoc
 from ../../view/agentwords import AgentIntro, AgentSection, StillRefused, startedAtLine
 import ../../view/theme

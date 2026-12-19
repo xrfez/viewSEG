@@ -88,9 +88,16 @@ func settingsThreadDoc*(n: range[0..MaxItemThreads]; chosen: int): OptionDoc =
     label: (if n == 0: "Automatic (" & $defaultItemThreads() & ")" else: $n),
     explain: ThreadHelp, value: onOff(chosen == n))
 
+func levelRow(level, live: AgentLevel): OptionDoc =
+  ## The Agent radio row for `level`, on when it is the live one.
+  OptionDoc(label: levelLabel(level), explain: levelLine(level), value: onOff(level == live),
+    refused: LevelRefusal)
+
 func settingsDocs*(s: Settings; level: AgentLevel): array[SettingsOption, OptionDoc] =
   ## The window's rows for the program settings and the live agent level.
   let noise = s.noise.noiseDocs(ndSettings)
+  var autoRow = noise[0]
+  autoRow.value = onOff(s.noise.choice == ncAuto)
   let choiceArgs = " Use settingsOptions.noiseOptions as noiseOptions."
   result = [
     soUnits: OptionDoc(label: "Units", value: systemName(s.units), refused: UnitsRefusal,
@@ -103,9 +110,9 @@ func settingsDocs*(s: Settings; level: AgentLevel): array[SettingsOption, Option
       refused: UnitsRefusal, explain: "Pounds, feet per second, pounds-force"),
     soThreads: OptionDoc(label: "Threads for folder reports", value: $s.itemThreads,
       refused: ThreadsRefusal, explain: ThreadHelp),
-    soNoiseAuto: noise[0],
-    soNoiseTime: OptionDoc(label: $ncTime, explain: noise[1].explain, value: onOff(s.noise.choice ==
-        ncTime),
+    soNoiseAuto: autoRow,
+    soNoiseTime: OptionDoc(label: $ncTime, explain: noise[1].explain,
+      value: onOff(s.noise.choice == ncTime),
       change: noise[0].change & choiceArgs & " Set choice to time."),
     soTimeBox: noise[1],
     soNoiseRadius: OptionDoc(label: $ncRadius, explain: noise[2].explain,
@@ -125,13 +132,11 @@ func settingsDocs*(s: Settings; level: AgentLevel): array[SettingsOption, Option
     soTemplate: OptionDoc(label: "Only inside the template, when a relation file gives one",
       explain: TemplateOnlyHelp,
       value: onOff(s.noise.templateOnly), refused: NoiseRefusal),
-    soLook: OptionDoc(), soChange: OptionDoc(), soKeep: OptionDoc(), soWrite: OptionDoc()]
+    soLook: levelRow(alLook, level), soChange: levelRow(alChange, level),
+    soKeep: levelRow(alKeep, level), soWrite: levelRow(alWrite, level)]
   result[soNoiseAuto].change.add choiceArgs & " Set choice to auto."
   result[soTimeBox].change.add choiceArgs & " Set edgeMs."
   result[soRadiusBox].change.add choiceArgs & " Set radius."
-  for entry in AgentLevel:
-    result[entry.settingsOption] = OptionDoc(label: levelLabel(entry), explain: levelLine(entry),
-      value: onOff(entry == level), refused: LevelRefusal)
   for option in SettingsOption:
     result[option].id = $option
     result[option].available = true
