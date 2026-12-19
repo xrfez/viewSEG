@@ -144,11 +144,11 @@ says so. The rule has no sample interval of its own: the trace's must be the plo
 
 In the archive the row says "trace of each record: auxiliary trace 1", the length in ms and "of each
 record", and the interval "the record's". It can be chosen, renamed, deleted and copied
-into a project like another. **View** opens the trace of the record on show, and says
-which record; its button **Store this cut as a fixed reference** keeps the record's cut
-trace as an ordinary stored waveform, exactly as the rule gives it for the record on show:
-the recorded trace, reversed when the trace is, the cut and the rule's phase. A rule is not
-one waveform, so it cannot be compared as A or B.
+into a project like another. **View** opens the trace of the record on show and names
+that record. The window follows reversal and time shift edits to that trace, even when
+another gather is on show. After the source file closes, the window takes the next record
+shown. **Store this cut as a fixed reference** keeps the cut shown in the window as an ordinary
+stored waveform. A rule is not one waveform, so it cannot be compared as A or B.
 
 ## Reference archive
 

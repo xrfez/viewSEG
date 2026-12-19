@@ -121,6 +121,7 @@ envelope and others.
 [display presets](docs/plot-window.md#display-presets), plot filters,
 [first-break model](docs/plot-window.md#first-break-overlay) and
 [reference archive](docs/user/references.md#reference-archive) live in the project folder.
+Use the archive's View windows to inspect stored waveforms and references taken from records.
 New projects can copy the display presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the
 survey, edits, first-break marks, shot table and job counts. [File memory](docs/project.md)

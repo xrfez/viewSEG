@@ -13,10 +13,11 @@
 ## negate the pilot"; with a store not applying the trace's own reversal or filter, "a
 ## reversed trace is not stored negated". With the close not clearing the dialog's preview (`closeSession`), "the preview holds
 ## the closed file's pilot".
+## With View replies matched only by window ID, "a closed View's reply replaced the new View".
 
-import std/[json, math, monotimes, os, sequtils, strutils, times]
+import std/[assertions, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[analysis, edits, processing, references, state]
+import viewSEG/core/[analysis, edits, jobs, processing, references, state]
 import viewSEG/remote/schema
 import utils/[chosenref, fixtures, waiting]
 
@@ -513,6 +514,49 @@ proc main*() =
       doAssert abs(st.plots[w2].result.peakValue(0) + plain) < 1e-6 and plain > 0.5,
         "a phase of 180 did not flip the correlation: " & $plain & " and " &
         $st.plots[w2].result.peakValue(0)
+
+    block a_closed_views_reply_cannot_replace_the_next_view:
+      let first = PilotRule(name: "First auxiliary", aux: true, trace: 1, spanMs: 100)
+      let second = PilotRule(name: "Second auxiliary", aux: true, trace: 2, spanMs: 100)
+      for rule in [first, second]:
+        st.apply Command(kind: ckPilotReference, refFromRecord: rule)
+        doAssert st.settle(st.references.findName(rule.name) >= 0)
+      let firstId = st.references.entries[st.references.findName(first.name)].id
+      let secondId = st.references.entries[st.references.findName(second.name)].id
+
+      st.apply Command(kind: ckViewReference, refId: firstId)
+      doAssert st.refViews.len == 1 and st.refViews[0].waiting
+      let window = st.refViews[0].id
+      st.apply Command(kind: ckCloseRefView, refWindow: window)
+      st.apply Command(kind: ckViewReference, refId: secondId)
+      doAssert st.refViews.len == 1 and st.refViews[0].id == window
+      let missing = st.refViews[0].note
+      doAssert "has only 1 auxiliary trace, not an auxiliary trace 2." in missing
+      # Let the real read finish with the replacement open before draining any replies.
+      doAssert waitUntil(st.jobs.list().anyIt(it.spec.title == "Read the reference " &
+        first.name and it.state == jsDone)), "the closed View's read did not finish"
+      discard st.drainInbox()
+      let reopened = st.refViews[0]
+      doAssert reopened.refId == secondId and reopened.name == second.name and
+        reopened.note == missing and reopened.ys.len == 0,
+        "a closed View's reply replaced the new View (name: " & reopened.name &
+        ", samples: " & $reopened.ys.len & ", note: " & reopened.note & ")"
+      st.apply Command(kind: ckCloseRefView, refWindow: window)
+
+      st.apply Command(kind: ckViewReference, refId: firstId)
+      doAssert st.settle(not st.refViews[0].waiting and st.refViews[0].ys.len == 50)
+      doAssert st.refViews[0].record == "FFID 1"
+      doAssert st.refViews[0].ys[1] == float64(pilotSample(1, 1))
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 1 and
+        st.panel(MainPanel).laidOut)
+      let preview = st.shownPilot(first)
+      doAssert preview.record == "FFID 2" and preview.samples[1] == pilotSample(2, 1)
+      doAssert st.refViews[0].record == "FFID 1" and
+        st.refViews[0].ys[1] == float64(pilotSample(1, 1))
+      st.apply Command(kind: ckCloseRefView, refWindow: st.refViews[0].id)
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
+      doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 0)
 
     block closing_the_file_releases_its_pilot:
       # Before this was handled the dialog's preview, a reference's View window and the

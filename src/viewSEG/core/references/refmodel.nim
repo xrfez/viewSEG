@@ -6,6 +6,7 @@
 import processSEG/vibroseis/taper
 import ../nif
 import ../reffilter
+from ../app/refviewread import RefViewRead
 
 const
   ReferencesFolder* = "references"  ## The archive folder under a config or project folder.
@@ -158,15 +159,16 @@ type
     ## with `irAsk`); the message says why.
 
   RefView* = object
-    ## A window showing one reference: its samples against time, and its
-    ## amplitude spectrum. Not a follow window: it shows that reference
-    ## until it is closed.
+    ## A window showing one reference's samples and amplitude spectrum.
+    ## A View opened from a record follows edits to its source trace and takes
+    ## the next record shown after its source file closes.
     id*: int
     refId*: string
     name*: string
     gone*: bool
     note*: string
     waiting*: bool
+    read: RefViewRead
     fromMs*: float64
     dtMs*: float64
     ys*: seq[float64]

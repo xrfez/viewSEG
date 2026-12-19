@@ -6,7 +6,7 @@ import parseSEG
 from ../agentlevels import knChange
 import ../[analysis, appstate, command, edits, inbox, jobs, log, panels, project,
   referencejobs, references, session, tracerules]
-import ../app/[refindexask, vibchoices]
+import ../app/[refindexask, refviewread, vibchoices]
 from ../reads/files import chosenReference, editsAt, gatherOf, nextRefView, pilotOfRecord,
   reversedOwnOrRule, traceRules
 from ../reads/spectra import pilotKeyOf
@@ -19,6 +19,7 @@ from survey import projectChanged
 
 privateAccess(AppState)
 privateAccess(ProjectState)
+privateAccess(RefView)
 
 proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
   # Only a window selection changes the saved id.
@@ -181,7 +182,7 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
       inc state.plots[w].revision
 
 proc takeReferences*(state: var AppState; m: sink Msg) =
-  ## Applies a reference job's result to the archive, selection or open views.
+  ## Applies a reference job's result to the archive, selection or the View that requested it.
   let n = m.refNews
   state.refIndexAsk.answered(m.job, n.indexBroken, n.failure)
   if n.act in {raPilotShown, raViewed} and n.pilotTrace >= 0 and
@@ -203,7 +204,7 @@ proc takeReferences*(state: var AppState; m: sink Msg) =
         for k, v in n.ys: state.pilotShown.samples[k] = float32(v)
     return
   if n.act == raViewed or (n.act == raFailed and n.window > 0):
-    let i = state.refViews.findIt(it.id == n.window)
+    let i = state.refViews.findIt(it.id == n.window and it.read.answers(m.job))
     if i >= 0:
       if n.act == raFailed or n.failure.len > 0:
         state.refViews[i].waiting = false
@@ -225,8 +226,8 @@ proc takeReferences*(state: var AppState; m: sink Msg) =
           state.refViews[i].pilotFrom = n.pilotFrom
           state.refViews[i].pilotTo = n.pilotTo
       inc state.refViews[i].revision
-    if n.act == raFailed and n.failure.len > 0:
-      state.log.add(sevWarning, "references", n.failure & ".")
+      if n.act == raFailed and n.failure.len > 0:
+        state.log.add(sevWarning, "references", n.failure & ".")
     return
   if n.home.len > 0 and n.home == state.refsHome:
     state.refs = n.index
@@ -328,15 +329,16 @@ proc readPilotView(state: var AppState; wi: int; s: Session; trace: int; edits: 
   w.pilotTrace = s.base + trace
   w.pilotFlip = state.reversedOwnOrRule(s, trace)
   w.pilotShiftMs = edits.shiftOf(trace)
-  discard state.jobs.submit(JobSpec(title: "Read the reference " & w.name,
+  let job = state.jobs.submit(JobSpec(title: "Read the reference " & w.name,
     lane: jlInteractive, reads: @[s.path]), pilotWork(s.filePtr, s.path, s.size, trace,
     w.pilot, w.pilotFlip, w.pilotShiftMs, w.record, s.base + trace, w.id, "", w.name,
     state.refsHome, state.inbox.poster))
+  w.read = initRefViewRead(job)
 
 proc refreshPilotViews*(state: var AppState) =
-  ## The View windows of pilot rules follow the pilot trace's own reversal and time shift
-  ## (the correlation does), so that a window, the preview and a fixed copy always agree;
-  ## one whose file was closed takes the next file shown.
+  ## A View opened from a record follows its source trace's reversal and time shift.
+  ## It takes the next record shown after its source file closes. The View, preview and a
+  ## fixed copy show the same waveform for the same trace and rule once pending reads finish.
   for wi in 0 ..< state.refViews.len:
     template w: untyped = state.refViews[wi]
     if w.pilot.trace <= 0 or w.waiting: continue
@@ -404,11 +406,12 @@ proc viewReference*(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the reference \"" & e.name & "\" has no file: it was not opened")
     return
   let id = state.nextRefView()
-  state.refViews.add RefView(id: id, refId: e.id, name: e.name, waiting: true,
-    fromMs: timeStart(e), dtMs: (if e.intervalUs > 0: e.intervalUs / 1000 else: 0.0))
-  discard state.jobs.submit(JobSpec(title: "Read the reference " & e.name,
+  let job = state.jobs.submit(JobSpec(title: "Read the reference " & e.name,
     lane: jlInteractive), viewWork(state.refsHome, e.file, e.id, e.name, id,
     timeStart(e), state.inbox.poster))
+  state.refViews.add RefView(id: id, refId: e.id, name: e.name, waiting: true,
+    read: initRefViewRead(job), fromMs: timeStart(e),
+    dtMs: (if e.intervalUs > 0: e.intervalUs / 1000 else: 0.0))
 
 proc closeRefView*(state: var AppState; cmd: Command) =
   ## Closes the reference window `cmd.refWindow`.
