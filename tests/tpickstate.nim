@@ -26,6 +26,11 @@
 ## Removing either gather cleanup left a verdict in wait without a warning. With the
 ## project departure check removed, a restart lost its warning.
 ## Taking away the request or file-state check handed a verdict after the file changed.
+## Removing the basis or live-pick comparison, ignoring the killed trace numbers,
+## misreading an absent pick, or treating a match as stale failed `staleMarks`.
+## Cutting a blank reason crashed the readout check. Dropping the 60-character limit
+## or omitting the override failed the stale override's readout check.
+## Restoring the old record wording failed the picks read.
 ## Before the hover field check, the tool accepted a panel on hover. With the field
 ## allowlist removed it refused a valid trace. Decoding after the check listed an
 ## unknown field twice. Both records restart paths originally lost the unconfirmed
@@ -234,6 +239,48 @@ proc basis() =
     other.key.killed = @[2]
     doAssert basisOf(first) != basisOf(other), "same basis for different killed traces"
   doAssert basisOf(b) == 17547549666439492333'u64, "the basis changed between builds: " & $basisOf(b)
+
+proc staleMarks() =
+  var b = handMade()
+  b.key.killed = @[0]
+  let basis = basisOf(b)
+  let live = 410.0
+  let mark = PickMark(source: psAgent, verdict: pvBad, reason: "late break",
+    algorithmMs: some(live), basis: basis)
+
+  block current:
+    doAssert mark.staleOf(basis, live) == msCurrent, "a matching pick was stale"
+    var unpicked = mark
+    unpicked.algorithmMs = none(float64)
+    doAssert unpicked.staleOf(basis, NaN) == msCurrent, "a matching missing pick was stale"
+    doAssert unpicked.staleOf(basis, live) == msLivePickDiffers, "a new live pick was current"
+  block differentLivePick:
+    doAssert mark.staleOf(basis, live + 1) == msLivePickDiffers, "a changed live pick was current"
+    doAssert mark.staleOf(basis, NaN) == msLivePickDiffers, "a missing live pick was current"
+  block differentSettings:
+    var changed = b
+    changed.pickWindowMs += 1
+    doAssert mark.staleOf(basisOf(changed), live + 1) == msBasisChanged,
+      "the live pick took precedence over different settings"
+  block differentKills:
+    var changed = b
+    changed.key.killed = @[1]
+    doAssert mark.staleOf(basisOf(changed), live) == msBasisChanged,
+      "a change to just the killed traces was current"
+  block readout:
+    doAssert mark.markWords(msCurrent) == "agent: bad, late break", "the current mark's words"
+    doAssert mark.markWords(msLivePickDiffers) == "agent: bad, late break, the live pick changed",
+      "the mark's words after a live pick change"
+    var overridden = mark
+    overridden.pickMs = some(412.0)
+    let shortReason = repeat("é", 60)
+    overridden.reason = shortReason & " extra evidence"
+    doAssert overridden.markWords(msBasisChanged) ==
+      "agent: bad, " & shortReason & ", override 412.0 ms, judged with other pick settings",
+      "the stale override's words and 60-character reason"
+    let user = PickMark(source: psUser, pickMs: some(412.0))
+    doAssert user.markWords(msCurrent) == "user: none, override 412.0 ms",
+      "an override without a reason gained an empty field"
 
 proc kept(dir: string; shot: Session) =
   let box = initInbox()
@@ -678,14 +725,22 @@ proc throughTheTool(malformed = false) =
         st.breaks[bi].pickMs[5 - b.first] += 1
         inc st.breaks[bi].revision
         let moved = st.picks("marked")["rows"][0][^1][0]
-        doAssert "pick" in moved["stale"].getStr, "a moved pick did not say stale: " & $moved
+        doAssert moved["stale"].getStr == "the live pick changed",
+          "a moved pick did not say stale: " & $moved
         st.breaks[bi] = saved
       block changedBasis:
         st.breaks[bi].pickWindowMs += 1
         inc st.breaks[bi].revision
         let changed = st.picks("marked")["rows"][0][^1][0]
-        doAssert "settings" in changed["stale"].getStr, "a changed basis did not say stale: " &
-          $changed
+        doAssert changed["stale"].getStr == "the pick settings or killed traces changed",
+          "a changed basis did not say stale: " & $changed
+        st.breaks[bi] = saved
+      block changedKills:
+        st.breaks[bi].key.killed = @[5]
+        inc st.breaks[bi].revision
+        let changed = st.picks("marked")["rows"][0][^1][0]
+        doAssert changed["stale"].getStr == "the pick settings or killed traces changed",
+          "changed kills did not say stale: " & $changed
         st.breaks[bi] = saved
       block otherSource:
         var db = open(projectDb(config, job), RecordsAppId, Migrations, dmReadWrite)
@@ -1439,6 +1494,7 @@ proc main*() =
   gatherVerdicts()
   for outcome in FirstVerdict: firstVerdict(outcome)
   pendingMakes()
+  staleMarks()
   basis()
   withFixtures fx:
     let box = initInbox()

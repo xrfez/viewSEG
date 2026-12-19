@@ -42,8 +42,8 @@ import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
-from ../core/app/pickstate import basisOf, firstMark, note, PickMarks, PickStanding, rows, standing,
-    unknown, whyNot
+from ../core/app/pickstate import basisOf, firstMark, markWords, note, PickMarks, PickStanding,
+    rows, staleOf, standing, unknown, whyNot
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
 from ../core/records/pickstore import PickMark
@@ -357,14 +357,6 @@ func flagsOf(b: FirstBreaks; skip: Skip; i: int): JsonNode =
   if b.rule.beyond.at(i): result.add %"beyondRange"
   if not b.pickOf(b.first + i).isNaN and b.faintOf(b.first + i): result.add %"faint"
 
-func staleWords(mark: PickMark; basis: uint64; live: float64; gathered: bool): string =
-  if mark.basis != basis:
-    if gathered: "judged with other pick settings or on another view of the trace"
-    else: "the pick settings changed"
-  elif mark.algorithmMs != (if live.isNaN: none(float64) else: some(live)):
-    "the live pick changed"
-  else: ""
-
 proc marksOf(marks: PickMarks; trace: int; basis: uint64; live: float64; gathered: bool): JsonNode =
   if marks.unknown.binarySearch(trace) >= 0: return newJNull()
   let rows {.cursor.} = marks.rows
@@ -372,7 +364,7 @@ proc marksOf(marks: PickMarks; trace: int; basis: uint64; live: float64; gathere
   var i = rows.firstMark(trace)
   while i < rows.len and rows[i].trace == trace:
     let m = rows[i]
-    let stale = m.staleWords(basis, live, gathered)
+    let stale = markWords(m.staleOf(basis, live), gathered)
     result.add %*{"source": $m.source, "verdict": $m.verdict, "pickMs": num(m.pickMs.get(NaN)),
       "reason": m.reason, "judgedPickMs": num(m.algorithmMs.get(NaN)),
       "judgedModelMs": num(m.modelMs.get(NaN)), "residualMs": num(m.residualMs.get(NaN)),
@@ -502,7 +494,7 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   ## `faint` (a pick not compared with the model); `snrDb` is the trace's signal-to-noise ratio
   ## (`core/snrwindows`) and the summary has the record's median (`snrMedianDb`); when a
   ## number is `null`, `why` says why. `marks` lists the stored judgments and overrides for
-  ## each trace, with a stale reason when the settings or judged pick changed.
+  ## each trace, with a stale reason when the picker inputs or live pick changed.
   ## Only the rows `only` keeps (`PickRows`) are given, `page` of them. Without a result that is
   ## done, or with no model for a filter that needs one, a sentence says so instead.
   case b.state

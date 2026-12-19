@@ -20,6 +20,7 @@
 ##   content and file trace.
 
 import std/[algorithm, math, options, os, sets, strutils, tables]
+from std/unicode import runeSubStr
 from ../stationmoves import cleanNote
 import ../[breakmodel, command, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
@@ -71,6 +72,11 @@ type
     pmReading          ## a read is due or in flight
     pmReady            ## `rows` holds the last completed read, including during a refresh
     pmWhyNot           ## the marks cannot be shown: `whyNot` says why
+
+  MarkStale* = enum   ## How a stored mark compares with the shown picks.
+    msCurrent         ## The basis and live pick match.
+    msBasisChanged    ## The picker inputs differ, including a possible change of view.
+    msLivePickDiffers ## The live pick differs on the same basis.
 
   PickMarks* = object ## Stored marks keyed to the shown record or gather trace numbers.
     standing: PickStanding
@@ -338,6 +344,38 @@ func basisOf*(b: FirstBreaks): uint64 =
   for c in b.fittedFrom: result.mix(uint64(ord(c)))
   result.mix(uint64(b.key.killed.len))
   for trace in b.key.killed: result.mix(uint64(trace))
+
+func staleOf*(mark: PickMark; basis: uint64; live: float64): MarkStale =
+  ## Compares the picker basis first and then the live file-time pick. Pass NaN when
+  ## the trace has no live pick.
+  if mark.basis != basis:
+    result = msBasisChanged
+  elif mark.algorithmMs != (if live.isNaN: none(float64) else: some(live)):
+    result = msLivePickDiffers
+  else:
+    result = msCurrent
+
+func markWords*(stale: MarkStale; gathered: bool): string =
+  ## Gives the picks table's stale reason, or an empty string for a current mark.
+  case stale
+  of msCurrent: ""
+  of msBasisChanged:
+    if gathered: "judged with other pick settings or on another view of the trace"
+    else: "the pick settings or killed traces changed"
+  of msLivePickDiffers: "the live pick changed"
+
+func markWords*(mark: PickMark; stale: MarkStale): string =
+  ## Gives the readout's source, verdict, up to 60 characters of the reason,
+  ## any override in file time, and any stale reason.
+  result = $mark.source & ": " & $mark.verdict
+  if mark.reason.len > 0:
+    result.add ", " & runeSubStr(mark.reason, 0, 60)
+  if mark.pickMs.isSome:
+    result.add ", override " & formatFloat(mark.pickMs.get, ffDecimal, 1) & " ms"
+  case stale
+  of msCurrent: discard
+  of msBasisChanged: result.add ", judged with other pick settings"
+  of msLivePickDiffers: result.add ", " & markWords(stale, gathered = false)
 
 func storeWords(t: MarkTarget): string =
   case t.storeState

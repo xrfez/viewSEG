@@ -827,8 +827,10 @@ the project's records database. It has at most one object per `source` (`user` o
 Each object gives `verdict`, the override `pickMs`, `reason`, `judgedPickMs`, `judgedModelMs`,
 `residualMs`, `madeAt` (Unix nanoseconds) and `stale`. Times in ms are in file time, and
 missing numbers are null. The ordinary pick columns continue to show the program's live
-picks. `stale` is null for a current mark or gives the reason when the pick settings or live
-pick changed since it was judged. The mark stays stored with its original evidence.
+picks. `stale` is null for a current mark. On a record, it says “the pick settings or killed
+traces changed” when the stored and current picker inputs differ. It says “the live pick
+changed” when the inputs match and the pick differs from the judged pick. The mark stays
+stored with its original evidence.
 
 At table level, `marks.state` is `ready` when a completed read is shown, `reading` while the
 first read is due or in flight, or `whyNot` with the reason in `marks.whyNot`. A refresh of
