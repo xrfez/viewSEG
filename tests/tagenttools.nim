@@ -2080,7 +2080,11 @@ proc main*() =
       # "the overview includes Vibrator options".
       doAssert not all.hasKey("vibratorOptions"), "the overview includes Vibrator options"
       doAssert not all.hasKey("vibratorQcOptions"), "the overview includes Vibrator QC options"
-      doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
+      # Seen to fail at 61208 bytes with a long TMPDIR and the raw wire length.
+      # The fixture root is escaped in both the state JSON and its text envelope.
+      let fixture = escapeJsonUnquoted(escapeJsonUnquoted(fx.dir))
+      let bytes = answer.replace(fixture, "<fixture>").len
+      doAssert bytes < OverviewBytes, "the overview is " & $bytes & " bytes"
       doAssert all["traceRules"]["total"] == %MaxTraceRules and
         all["stationMoves"]["total"] == %MaxStationMoves, "the overview lacks the lists"
       st.shutdown()

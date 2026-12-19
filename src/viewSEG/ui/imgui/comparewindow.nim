@@ -116,7 +116,6 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
   marks.mark("compare.shiftMs")
   tip(cpoShiftMs.compareTip, marks)
   if igCheckbox(cpoMatch.compareLabel.cstring, addr opt.matchRms): changed = true
-  marks.mark("compare.match")
   marks.mark("compare.matchRms")
   tip(cpoMatch.compareTip, marks)
   igSameLine(0, -1)

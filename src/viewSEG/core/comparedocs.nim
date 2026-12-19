@@ -67,7 +67,7 @@ const
       change: DisplayChange & "set toMs to a number or null for the end of the span."),
     cpoWhole: OptionDoc(label: "Whole", explain: "Use the full time span of the two traces.",
       change: DisplayChange & "set fromMs and toMs to null."),
-    cpoPhase: OptionDoc(label: "Phase", explain: PhaseHelp,
+    cpoPhase: OptionDoc(label: "Phase",
       change: DisplayChange & "set phasePicture."),
     cpoUnwrapped: OptionDoc(label: $ppUnwrapped, explain: PhaseMeaning[ppUnwrapped],
       change: DisplayChange & "set phasePicture to \"" & $ppUnwrapped & "\"."),
@@ -88,11 +88,10 @@ func compareLabel*(option: CompareOption): string {.inline.} =
 
 func compareTip*(option: CompareOption; picture = ppUnwrapped): string =
   ## The control's tooltip. The phase chooser includes the selected picture.
-  let row = Words[option]
   if option == cpoPhase:
-    result = row.label & ": " & picture.compareOption.compareLabel & ". " & row.explain
+    result = phasePictureTip(picture)
   else:
-    result = row.explain
+    result = Words[option].explain
 
 func onOff(on: bool): string {.inline.} =
   if on: "on" else: "off"
