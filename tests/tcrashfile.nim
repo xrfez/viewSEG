@@ -37,6 +37,10 @@
 ## Without the faulting thread ending the process after a dump not finished
 ## in time, a worker faulting while another thread holds the heap lock was
 ## handed on to the system and never ended ("heapheld did not end by itself").
+## Without the crash file's text and the dump's size in that message, a child
+## that did not end said only "did not end by itself". Without the worker
+## saying it runs before the holder takes the heap lock, a holder that locked
+## while the worker was still starting left it stuck before its fault.
 ## Windows' own job runs this test too: the "heapheld" and "quitlocked" runs
 ## are the check that the dump cannot leave the program hanging there.
 ## With the faulting thread removing the file of a dump not finished in time
@@ -67,7 +71,10 @@
 ## pages of the stack's end whatever the thread keeps, and there the main thread
 ## never ended and a worker ended with exit code 1, both with no line. The
 ## overflows run 20 times each, as one that does not fit may fail only now and
-## then (Windows' own job lost the line of "overflow" in some runs).
+## then (Windows' own job lost the line of "overflow" in some runs). Zig's probe
+## touches every page, so under wine a 16 KiB frame that lands in the last page
+## leaves the handler nothing and the child never ends. `wineOverflow` shifts
+## that landing; real Windows keeps 32 KiB and is not shifted.
 ## Without the stack reserve rule a write that faulted in a worker's own stack
 ## reserve, as real Windows reports a worker's stack overflow, said only
 ## "access violation" ("stackreserve"); without its upper bound a write just
@@ -149,6 +156,34 @@ proc runChild(args: seq[string]): Child =
   joinThread(thread)
   process.close()
   result.output = reader.text
+
+proc leftBehind(session: string): string =
+  ## What a child that did not end left: the crash file's text, cut to a few
+  ## hundred bytes, and the dump's size. A missing file is "no crash file" or
+  ## "no dump", so a red run names which way the child stuck.
+  const Kept = 400
+  let crash = session.changeFileExt("crash")
+  let dump = session.changeFileExt("dmp")
+  var text = "no crash file"
+  if fileExists(crash):
+    let whole = readFile(crash)
+    text = if whole.len > Kept: whole[0 ..< Kept] else: whole
+    if text.len == 0: text = "0 bytes"
+  let dumpText = if fileExists(dump): $getFileSize(dump) & " bytes" else: "no dump"
+  result = text & "; " & dumpText
+
+proc checkLeftBehind(dir: string) =
+  ## The words a stuck child is named by. No live child: the files are planted.
+  let session = dir / "left.log"
+  doAssert leftBehind(session) == "no crash file; no dump", leftBehind(session)
+  writeFile(session.changeFileExt("crash"), "")
+  doAssert leftBehind(session) == "0 bytes; no dump", leftBehind(session)
+  let long = 'x'.repeat(401)
+  writeFile(session.changeFileExt("crash"), long)
+  writeFile(session.changeFileExt("dmp"), "MDMP")
+  doAssert leftBehind(session) == long[0 ..< 400] & "; 4 bytes", leftBehind(session)
+  removeFile(session.changeFileExt("crash"))
+  removeFile(session.changeFileExt("dmp"))
 
 proc report(mode, expected, path, exitText, output, problem: string): string =
   ## The block one failed mode adds to the failure list: what failed, what was
@@ -289,6 +324,13 @@ when defined(windows) and not defined(console):
     frame[depth mod frame.len] = depth
     result = overflow[Words](depth + 1) + frame[0]
 
+  proc wineOverflow(): int {.noinline, stackTrace: off.} =
+    ## Main-thread overflow under wine. The pad stays live across the recursion
+    ## so the faulting frame is not the one in the last page.
+    var pad {.volatile.}: array[4992, byte]
+    pad[0] = 1
+    result = overflow[2048](0) + int(pad[0])
+
   proc keptStack(): int =
     ## The stack the calling thread keeps for the handlers of its overflow.
     var size = 0.culong # 0 asks without changing it
@@ -334,7 +376,15 @@ when defined(windows) and not defined(console):
     discard heapLock(getProcessHeap())
     nilStore()
 
+  proc heapRunningWorker() {.thread.} =
+    ## Says it runs: starting a thread still needs the heap, and the holder
+    ## waits for this before locking.
+    discard setEvent(released)
+    discard waitForSingleObject(gate, EndsWithin)
+    nilStore()
+
   proc heapHolder() {.thread.} =
+    if waitForSingleObject(released, EndsWithin) != WAIT_OBJECT_0: return
     discard heapLock(getProcessHeap())
     discard setEvent(arrived)
     sleepFor(60_000) # holds it until the process ends
@@ -411,7 +461,7 @@ when defined(windows) and not defined(console):
       discard closeHandle(process.hProcess)
     if waitForSingleObject(process.hProcess, EndsWithin) != WAIT_OBJECT_0:
       discard terminateProcess(process.hProcess, 1) # the other modes still run
-      doAssert false, mode & " did not end by itself"
+      doAssert false, mode & " did not end by itself: " & leftBehind(session)
     doAssert getExitCodeProcess(process.hProcess, result) != 0
 
   proc checkInherited(dir: string) =
@@ -570,7 +620,7 @@ when defined(windows) and not defined(console):
         text = readFile(session.changeFileExt("crash"))
       else:
         let run = runChild(@[mode, session])
-        doAssert run.ended, mode & " did not end by itself"
+        doAssert run.ended, mode & " did not end by itself: " & leftBehind(session)
         (code, text) = (run.code, run.output)
       let took = (getMonoTime() - start).inSeconds
       doAssert took < within, mode & " took " & $took & " s"
@@ -762,7 +812,9 @@ proc child(mode, session: string) =
     of "memory": raiseOutOfMem()
     of "abort": abort()
     of "workerfault", "inheritedfault", "nested": run(faultWorker)
-    of "overflow": discard overflow[2048](0)
+    of "overflow":
+      if underWine: discard wineOverflow()
+      else: discard overflow[2048](0)
     of "workeroverflow": run(overflowWorker)
     of "deepoverflow": discard overflow[512](0)
     of "workerdeepoverflow": run(deepOverflowWorker)
@@ -786,8 +838,8 @@ proc child(mode, session: string) =
       quit(11)
     of "heapheld": # a worker faults while another thread holds the heap lock
       var worker, holder: Thread[void]
-      createThread(worker, gatedWorker) # made first: a new thread needs the heap
-      createThread(holder, heapHolder)
+      createThread(worker, heapRunningWorker) # made first: a new thread needs the heap
+      createThread(holder, heapHolder) # waits until the worker runs, then locks
       if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
       discard setEvent(gate)
       joinThread(worker)
@@ -848,6 +900,7 @@ proc main*() =
     return
   let dir = createTempDir("crash-", "")
   defer: removeDir(dir)
+  checkLeftBehind(dir)
   checkUnfinished(dir)
   when defined(windows) and not defined(console):
     block arm:
@@ -953,7 +1006,7 @@ proc main*() =
         exitText = if run.ended: $run.code
           else: "none: the test ended the child after " & $EndsWithin & " ms"
         output = run.output
-        doAssert run.ended, mode & " did not end by itself"
+        doAssert run.ended, mode & " did not end by itself: " & leftBehind(session)
         if mode == "open":
           doAssert "ordinary diagnostic" in output, "lost console output"
           doAssert "still open" in output, "closed console"
