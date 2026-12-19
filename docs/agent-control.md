@@ -814,8 +814,11 @@ says the mark was judged with other pick settings or on another view of the trac
 `only: "marked"` includes those marks when paging. While a source's first read is due,
 `marks.state` is `reading` and other sources' completed marks remain visible. A source
 whose marks are still being read or unavailable has `marks: null` on its rows. The table
-notes name up to five unavailable sources and count the rest. A named source includes
-the read failure when known, or `gather again` if the file has changed since the gather.
+notes name up to five unavailable sources and count the rest. The note explains why
+each named source is unavailable. It says when an open source has no content yet
+or is still being identified, and gives the advice to open a closed source whose
+content is unknown or unconfirmed. It includes read failures and says `gather again`
+if a file has changed since the gather.
 When a source's marks become available, the table's `revision` changes, even if the read
 found no marks.
 

@@ -4,7 +4,8 @@
 ##
 ## Seen to fail: with `removeAt` not rebuilding the table, "after a removal
 ## from the middle, c is at 1"; with `replaceAt` not rebuilding it when the
-## path changes, "the old path is gone".
+## path changes, "the old path is gone". Each omitted revision bump leaves the
+## matching mutation invisible to a reader holding the previous revision.
 
 import std/assertions
 import viewSEG/core/pathlist
@@ -69,6 +70,30 @@ proc main*() =
     doAssert l.len == 0 and l.find("a") == -1
     l.add Item(path: "b")
     doAssert l.find("b") == 0
+
+  block revisions:
+    var l: PathList[Item]
+    template advances(message: string; change: untyped) =
+      let before = l.revision
+      change
+      doAssert l.revision > before, message
+
+    advances("adding an entry kept the revision"):
+      l.add Item(path: "a")
+    advances("indexed mutable access kept the revision"):
+      l[0].n = 1
+    advances("mutable iteration kept the revision"):
+      for e in l.mitems: e.n = 2
+    advances("replacing an entry kept the revision"):
+      l.replaceAt(0, Item(path: "a", n: 3))
+    let before = l.revision
+    for i, e in l.pairs: doAssert i == 0 and e.n == 3
+    doAssert l.revision == before, "borrowed pairs advanced the revision"
+    advances("removing an entry kept the revision"):
+      l.removeAt(0)
+    l.add Item(path: "a")
+    advances("clearing the list kept the revision"):
+      l.clear()
 
   block many:
     var l: PathList[Item]

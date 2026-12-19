@@ -90,18 +90,10 @@ type
     retried: bool ## a failed read was already asked again
     snapshot: PickMarks
 
-  PickFile = object
-    path: string
-    size: int64
-    quick: uint64
-    content: ContentId
-    standing: FileStanding
-
   GatherFollow* = object ## Inputs to the last reconciliation of shown gather marks.
-    gathers: HashSet[string]
+    gathers: HashSet[int]
     records: HashSet[int64]
-    looks, edits: int
-    files: seq[PickFile]
+    looks, edits, remembered: int
 
   PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
     pending: OrderedTable[string, PendingFile]
@@ -205,9 +197,9 @@ func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[Conten
     of pmReading: result.standing = pmReading
     of pmWhyNot:
       if not unavailableFiles.containsOrIncl(f) and names.len < MaxNamed:
-        let reason = reasons.getOrDefault(f, why)
         names.add s.gatherSources[f].extractFilename
-        if reason.len > 0: names[^1].add " (" & reason & ")"
+        if why.len == 0: why = reasons.getOrDefault(f)
+        if why.len > 0: names[^1].add " (" & why & ")"
   if names.len > 0:
     result.note = "Stored marks are unknown for " & names.join(", ")
     if unavailableFiles.len > names.len:
@@ -247,23 +239,19 @@ proc sendDue(p: var PickState; th: StoreThread; store: StoreId) =
       else:
         p.readRequests[uint64(read.request)] = ContentId(id)
 
-func initGatherFollow*(gathers: HashSet[string]; records: HashSet[int64];
-    looks, edits: int): GatherFollow =
-  ## Start a comparison with the visible gather keys and shot contents, the gather
-  ## source binding revision and the gather edit content revision.
-  GatherFollow(gathers: gathers, records: records, looks: looks, edits: edits)
-
-proc addFile*(inputs: var GatherFollow; path: string; size: int64; quick: uint64;
-    content: ContentId; standing: FileStanding) =
-  ## Include each opened file's quick identity and confirmation in path-list order.
-  inputs.files.add PickFile(path: path, size: size, quick: quick, content: content,
-    standing: standing)
+func initGatherFollow*(gathers: sink HashSet[int]; records: sink HashSet[int64];
+    looks, edits, remembered: int): GatherFollow =
+  ## Save the visible gather session IDs, shot contents and source revisions used to reconcile.
+  result = GatherFollow(gathers: gathers, records: records, looks: looks, edits: edits,
+    remembered: remembered)
 
 proc resumeGather*(p: var PickState; th: StoreThread; store: StoreId;
-    inputs: GatherFollow): bool =
-  ## Reuse the visible contents when the same gathers and records are still shown.
+    gathers: HashSet[int]; records: HashSet[int64]; looks, edits, remembered: int): bool =
+  ## Reuse the visible contents when the store, shown sessions and source revisions match.
   ## Refreshes and retries remain due even when no source needs resolving.
-  result = p.readStore == store and p.followed == inputs
+  result = p.readStore == store and p.followed.looks == looks and p.followed.edits == edits and
+    p.followed.remembered == remembered and p.followed.gathers == gathers and
+    p.followed.records == records
   if result: p.sendDue(th, store)
 
 proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
@@ -364,12 +352,16 @@ func storeWords(t: MarkTarget): string =
       "), so a verdict cannot be kept"
   of ssClosed: "the project's records database is not open: call wait and send it again"
 
+const IdentifyingMarkWords* =
+  "still being identified in the records database: call wait and send it again"
+  ## The advice for a file whose content the records database is still checking.
+
 func standingWords(t: MarkTarget): string =
   let which = if t.file.gathered: t.source.extractFilename else: "the file " & $t.panel & " shows"
   case t.standing
   of fsConfirmed, fsNew: ""
   of fsIdentifying:
-    which & " is still being identified in the records database: call wait and send it again"
+    which & " is " & IdentifyingMarkWords
   of fsSession:
     "nothing about " & which & " is remembered in this run, so a verdict cannot be kept"
 

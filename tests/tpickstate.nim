@@ -80,7 +80,9 @@
 ## Without the spans assertion, asGathered accepted one span for a two-trace gather.
 ## Skipping visible gathers missed the initial read. Ignoring the store missed a database
 ## switch, and ignoring the inputs kept an old source after rebinding the same gather.
-## Resolving an unchanged gather visited all 20,000 sources again. Skipping due reads
+## Resolving an unchanged gather visited all 20,000 sources again. The old follow key
+## visited 64 remembered files even when unchanged. Removing the held-edit revision bump
+## made the next follow skip its source resolutions. Skipping due reads
 ## on reuse lost a refresh. Replacing the request index with a scan compared 20,000
 ## requests for one answer. Using a sequence for membership made 200,010,000 comparisons.
 
@@ -95,14 +97,15 @@ import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/dbfind
 import viewSEG/core/app/pickstate {.all.} except `==`
-from viewSEG/core/app/gatheredits import WriteEntry, noteSent, seen
+from viewSEG/core/app/gatheredits import SourceFacts, WriteEntry, ask, noteSent, seen
 import viewSEG/core/app/gathersources
 from utils/gatherfiles import gatherSession, shotTrace
 from viewSEG/core/appstate import RecWrite, Remembered, rwGather
 from viewSEG/core/pathlist import `[]`, add, removeAt
 from viewSEG/core/reads/files import rememberedAt, recordsWanted
 from viewSEG/core/flows/files import identify
-from viewSEG/core/flows/records import adoptRecords, handOverRecords, followRecords, sourceResolutions
+from viewSEG/core/flows/records import
+  adoptRecords, handOverRecords, followRecords, rememberedVisits, sourceResolutions
 from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
 import viewSEG/core/store/db
@@ -419,7 +422,7 @@ proc kept(dir: string; shot: Session) =
     failed.kind = akUnavailable
     failed.why = "read failed again"
     cache.takeRead(other, failed)
-    let ready = cache.gatherMarks(store, gather, contents)
+    let ready = cache.gatherMarks(store, gather, contents, {1: "old lookup reason"}.toTable)
     doAssert ready.standing == pmReady and ready.rows.len == 1 and ready.unknown == @[1, 2],
       "a failed source read hid the completed source's marks"
     doAssert ready.note == "Stored marks are unknown for shot-01.sgy (read failed again).",
@@ -914,7 +917,8 @@ proc throughTheTool(malformed = false) =
       doAssert picks["rows"][0][marksCol].kind == JNull and
         "receiver.sgd" in $picks["notes"], "the unread source's marks were not named"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
-        "receiver.sgd is not known to this gather: open it (command open file) and send it again")
+        "receiver.sgd has no content in the records database yet: open it " &
+          "(command open file) and send it again")
       let gather = st.sessions[st.shownFile(k)]
       doAssert gather.len == 2 and gather.gatherSource(0) == receiver
       doAssert gather.file.index.keys[0].t0Ms == 0.0 and
@@ -1267,7 +1271,7 @@ proc gatherVerdicts() =
         @[contentOp(100, 99, none(uint64), Traces, 11, source, source.extractFilename, 10)]),
         WaitMs)
       doAssert made.kind == akOk and made.results[0].id != ContentId(0), made.why
-      refused(2, "shot-03.sgy is not known to this gather: open it " &
+      refused(2, "shot-03.sgy has no content in the records database yet: open it " &
         "(command open file) and send it again")
     block unknownSource:
       let lowTrace = send(MainPanel, low(int), "out of range")
@@ -1280,7 +1284,10 @@ proc gatherVerdicts() =
         of ssUnconfirmed:
           refused(2, "shot-03.sgy is not yet known to be a remembered content: open it to " &
             "check (command open file), call wait and send it again")
-        of ssChanged, ssNothing:
+        of ssNothing:
+          refused(2, "shot-03.sgy has no content in the records database yet: open it " &
+            "(command open file) and send it again")
+        of ssChanged:
           refused(2, "shot-03.sgy is not known to this gather: open it " &
             "(command open file) and send it again")
         else: refused(2, "what is remembered of shot-03.sgy is not known (lookup failed)")
@@ -1319,12 +1326,18 @@ proc manyGatherSources() =
     gather.gatherPaths[i] = path
     looks[i] = SourceLook(path: path, standing: ssRemembered, content: ContentId(i + 1))
   st.gatherSources.bindGather(gather.path, looks)
+  const RememberedCount = 64
+  for i in 0..<RememberedCount:
+    st.remembered.add Remembered(path: "other-" & $i & ".sgy")
   sourceResolutions = 0
   st.followRecords()
   doAssert sourceResolutions == Count, "first follow resolved " & $sourceResolutions
   sourceResolutions = 0
+  rememberedVisits = 0
   st.followRecords()
   doAssert sourceResolutions == 0, "unchanged follow resolved " & $sourceResolutions
+  doAssert rememberedVisits == 0, "unchanged follow visited " & $rememberedVisits &
+    " remembered files"
 
   template checkVisible(id: int; visible: bool; why: string) =
     st.followRecords()
@@ -1336,13 +1349,13 @@ proc manyGatherSources() =
   checkVisible(1, false, "old look retained")
   st.remembered.add Remembered(path: looks[0].path, state: rsConfirmed, content: ContentId(1))
   checkVisible(1, true, "open source missed")
-  st.remembered[0].verifying = true
+  st.remembered[RememberedCount].verifying = true
   checkVisible(1, false, "verifying source retained")
-  st.remembered[0].verifying = false
+  st.remembered[RememberedCount].verifying = false
   checkVisible(1, true, "confirmed source missed")
-  inc st.remembered[0].identity.quick
+  inc st.remembered[RememberedCount].identity.quick
   checkVisible(1, false, "rewritten source retained")
-  st.remembered.removeAt(0)
+  st.remembered.removeAt(RememberedCount)
   checkVisible(Count + 1, true, "closed source missed")
   var newer = looks[0]
   inc newer.identity.quick
@@ -1360,6 +1373,26 @@ proc manyGatherSources() =
   st.followRecords()
   doAssert st.verdicts.marksFor(st.recordsStore, ContentId(Count)).standing == pmWhyNot,
     "unchanged follow skipped a due read"
+  sourceResolutions = 0
+  var paths: seq[string] = @[]
+  var refused = false
+  let edit = Command(kind: ckEdit, edit: teKilled, edited: @[gather.base], on: true)
+  let words = st.gatherEdits.ask(edit, gather, looks, [SourceFacts()], 2.0, false,
+    [looks[0].path], st.edits, paths, refused)
+  doAssert not refused and paths == @[looks[0].path], words
+  st.followRecords()
+  doAssert sourceResolutions == Count, "held edit did not renew the followed sources"
+
+  block visibleKeys:
+    let store = StoreId(2)
+    let gathered = [1].toHashSet
+    let records = [1'i64].toHashSet
+    var cache: PickState
+    cache.followMarks(st.records, store, records, initGatherFollow(gathered, records, 1, 2, 3))
+    doAssert not cache.resumeGather(st.records, store, [2].toHashSet, records, 1, 2, 3),
+      "changed visible gather reused old contents"
+    doAssert not cache.resumeGather(st.records, store, gathered, [2'i64].toHashSet, 1, 2, 3),
+      "changed visible shot reused old contents"
 
 type CountedId = distinct int64
 

@@ -1,5 +1,7 @@
 ## Dropping the source read failure or the advice to gather again left a null marks
-## cell without the reason beside the affected file.
+## cell without the reason beside the affected file. The former note also omitted the
+## reason for each new, identifying, unconfirmed and never-seen source.
+## Retrying the indexed access while a content write was pending invalidated an unchanged frame.
 ## With the gather read refused or its target removed, both source marks missed their rows.
 ## With unknown rows rendered as arrays or their file note omitted, the unknown-source check
 ## failed. Omitting the revision's unknown ordinals hid a source becoming known with no
@@ -254,8 +256,10 @@ from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/project import MaxOutputBinaries, MaxOutputTexts, VibJobWeights
 import viewSEG/core/app/[gathersources, listsync, projectdbs, shottable]
-from viewSEG/core/appstate import AppState
+from viewSEG/core/appstate import AppState, Remembered, rsLookingUp, rsNew, rsSession
+from viewSEG/core/pathlist import `[]`, add, len, removeAt
 from viewSEG/core/flows/geometry import takeGathered
+from viewSEG/core/flows/records import rememberedVisits, sourceResolutions
 from viewSEG/core/records/pickstore import PickMark, psAgent, pvCannotJudge
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
@@ -1073,6 +1077,7 @@ proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
 
 proc gatherPickRows() =
   privateAccess(AppState)
+  privateAccess(Remembered)
   withFixtures fx:
     var st = initAppState()
     defer: st.shutdown()
@@ -1100,6 +1105,9 @@ proc gatherPickRows() =
       unrelated.reason = "another trace"
       let written = st.records.ask(picksWriteRequest(store, content, @[unrelated, mark]), 30_000)
       doAssert written.kind == akOk, written.why
+    looks[4].standing = ssUnconfirmed
+    st.remembered.add Remembered(path: looks[3].path, state: rsNew)
+    st.remembered.add Remembered(path: looks[5].path, state: rsLookingUp)
     st.takeGathered(Msg(kind: mkGathered, gathered: gather, gatherLooks: looks))
     doAssert st.settle(st.panel(MainPanel).laidOut)
     var display = st.panel(MainPanel).layers[0].display
@@ -1112,7 +1120,24 @@ proc gatherPickRows() =
       result = st.stateReport(fe, $ask).body["picks"]
     doAssert st.records.ask(fenceRequest(store), 30_000).kind == akOk
     discard st.drainInbox()
-    let table = picks()
+    discard st.drainInbox()
+    rememberedVisits = 0
+    sourceResolutions = 0
+    discard st.drainInbox()
+    doAssert rememberedVisits == 0 and sourceResolutions == 0,
+      "an unchanged inbox frame revisited remembered files or gather sources"
+    let waitingPath = fx.dir / "waiting.sgy"
+    let waitingIndex = st.remembered.len
+    st.remembered.add Remembered(path: waitingPath, state: rsNew,
+      making: RequestId(high(uint64)))
+    discard st.edits.mgetOrPut(waitingPath, FileEdits()).change(teKilled, [0], true)
+    discard st.drainInbox()
+    sourceResolutions = 0
+    discard st.drainInbox()
+    st.remembered.removeAt(waitingIndex)
+    st.edits.del(waitingPath)
+    doAssert sourceResolutions == 0, "a pending content write invalidated an unchanged frame"
+    let table = picks(rows = 8)
     let marks = table.col("marks")
     doAssert table.rowsOf[0][marks]{0}{"reason"}.getStr == "shot 8" and
       table.rowsOf[1][marks]{0}{"reason"}.getStr == "shot 3",
@@ -1124,6 +1149,17 @@ proc gatherPickRows() =
     doAssert table["notes"].elems.anyIt("shot-07.sgy" in it.getStr and
       "shot-05.sgy" in it.getStr and "1 more" in it.getStr and
       "shot-06.sgy" notin it.getStr), "the marks note did not name the first five unknown sources"
+    for (row, expected) in [(
+        3, "shot-05.sgy (no content in the records database yet)"),
+        (5, "shot-02.sgy (still being identified in the records database: call wait and send it " &
+          "again)"),
+        (4, "shot-01.sgy (not yet known to be a remembered content: open it to check " &
+          "(command open file), call wait and send it again)"),
+        (2, "shot-07.sgy (has no content in the records database yet: open it " &
+          "(command open file) and send it again)")].items:
+      doAssert table.rowsOf[row][marks].kind == JNull
+      doAssert table["notes"].elems.anyIt(expected in it.getStr),
+        "missing source reason " & expected & ": " & $table["notes"]
     let first = picks("marked", rows = 1)
     let next = picks("marked", offset = first["next"].getInt, rows = 1)
     doAssert first["total"].getInt == 2 and first["next"].getInt == 1 and
@@ -1141,6 +1177,7 @@ proc gatherPickRows() =
       "the note still named a known source"
 
     inc looks[0].identity.quick
+    st.remembered.removeAt(0)
     looks[3].standing = ssUnread
     looks[3].why = "could not read source bytes"
     st.gatherSources.bindGather(gather.path, looks)
@@ -1152,6 +1189,18 @@ proc gatherPickRows() =
     doAssert unavailable["notes"].elems.anyIt(
       "shot-05.sgy (could not read source bytes)" in it.getStr),
       "unreadable source lost its reason"
+
+    looks[4].standing = ssNotLooked
+    st.remembered[0].state = rsSession
+    st.gatherSources.bindGather(gather.path, looks)
+    let noLookup = picks()
+    doAssert noLookup["notes"].elems.anyIt(
+      "shot-01.sgy (this gather could not look up the source in the records database)" in
+      it.getStr),
+      "the source without a lookup lost its reason"
+    doAssert noLookup["notes"].elems.anyIt(
+      "shot-02.sgy (nothing is remembered in this run)" in it.getStr),
+      "the session-only source lost its reason"
 
 proc main*() =
   gatherPickRows()

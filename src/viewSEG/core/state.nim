@@ -1923,8 +1923,7 @@ var lookupWait* = initDuration(seconds = 10)
 
 proc followLookups(state: var AppState) =
   ## Once a frame: a lookup unanswered for `lookupWait` is asked again, and said.
-  for i in 0 ..< state.remembered.len:
-    template r: untyped = state.remembered[i]
+  for i, r in state.remembered.pairs:
     if r.state == rsLookingUp and r.lookup != NoRequest and
         getMonoTime() - r.lookupAt >= lookupWait:
       let name = r.path.extractFilename

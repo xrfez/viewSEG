@@ -284,13 +284,7 @@ proc loadTreat*(state: var AppState; path: string; t: TreatAs; pending = false) 
       state.showTreat(state.files.entries[i])
       state.files.changedAt(i)
 
-proc makeContent*(state: var AppState; i: int) =
-  ## Queues the creation of a new content for the file at `remembered[i]` on its first
-  ## kept edit, choice or pick verdict. The transaction includes any kept edits. The files
-  ## that share its edits are bound to it once it is made
-  ## (`takeMade`). A file of unknown full hash is created without using its size and quick
-  ## hash to match another content.
-  template r: untyped = state.remembered[i]
+proc makeContent(state: var AppState; r: Remembered) =
   if r.state != rsNew or r.making != NoRequest or r.content != NoContent: return
   var traces = 0
   for s in state.sessions:
@@ -311,6 +305,14 @@ proc makeContent*(state: var AppState; i: int) =
   for x in state.remembered.mitems:
     if x.state == rsNew and x.content == NoContent and state.keyOf(x.path) == key:
       x.making = id
+
+proc makeContent*(state: var AppState; i: int) =
+  ## Queues the creation of a new content for the file at `remembered[i]` on its first
+  ## kept edit, choice or pick verdict. The transaction includes any kept edits. The files
+  ## that share its edits are bound to it once it is made
+  ## (`takeMade`). A file of unknown full hash is created without using its size and quick
+  ## hash to match another content.
+  state.makeContent(state.remembered[i])
 
 proc writeEdits(state: var AppState; c: ContentId; e: FileEdits; path: string) =
   ## Hands the store thread content `c`'s edits as `e` keeps them now, when they changed since
@@ -337,17 +339,17 @@ proc storeEdits*(state: var AppState) =
   ## only) or while an import holds the store.
   if state.importHold or not state.recordsOn: return
   var done = initHashSet[int64]()
-  for i in 0 ..< state.remembered.len:
-    let key = state.keyOf(state.remembered[i].path)
-    let c = state.remembered[i].content
+  for file in state.remembered:
+    let key = state.keyOf(file.path)
+    let c = file.content
     if key in state.edits:
-      case state.remembered[i].state
+      case file.state
       of rsNew:
-        if c == NoContent and not state.edits[key].kept.isEmpty: state.makeContent(i)
+        if c == NoContent and not state.edits[key].kept.isEmpty: state.makeContent(file)
       of rsConfirmed:
         if int64(c) notin done and int64(c) in state.bound:
           done.incl int64(c)
-          state.writeEdits(c, state.edits[key], state.remembered[i].path)
+          state.writeEdits(c, state.edits[key], file.path)
       else: discard
   for c, e in state.parked:
     if c notin done and c in state.bound: state.writeEdits(ContentId(c), e, "")
@@ -1037,9 +1039,15 @@ type
     problem: SourceProblem
     why: string
 
+when defined(testPickCount):
+  var rememberedVisits* {.threadvar.}: int ## Remembered entries inspected for source marks.
+
 func openMarkSource(state: AppState; r: int): MarkSource =
   result = MarkSource(remembered: r)
   if r >= 0:
+    when defined(testPickCount):
+      {.cast(noSideEffect).}:
+        inc rememberedVisits
     let file {.cursor.} = state.remembered[r]
     result.content = file.content
     result.standing =
@@ -1068,6 +1076,38 @@ func sourceMarks(state: AppState; look: SourceLook): MarkSource =
     else:
       result.problem = spUnknown
 
+func unknownMarkWords(standing: SourceStanding): string =
+  case standing
+  of ssUnconfirmed:
+    "not yet known to be a remembered content: open it to check (command open file), " &
+      "call wait and send it again"
+  of ssNothing:
+    "has no content in the records database yet: open it (command open file) and send it again"
+  of ssChanged, ssRemembered:
+    "is not known to this gather: open it (command open file) and send it again"
+  of ssUnread, ssNotLooked: ""
+
+func sourceLookupWhy(look: SourceLook): string =
+  if look.why.len > 0:
+    result = look.why
+  else:
+    result = "this gather could not look up the source in the records database"
+
+func markNote(source: MarkSource; look: SourceLook): string =
+  case source.problem
+  of spChanged:
+    result = "gather again"
+  of spUnknown:
+    case look.standing
+    of ssUnread, ssNotLooked: result = look.sourceLookupWhy
+    else: result = unknownMarkWords(look.standing)
+  of spNone:
+    case source.standing
+    of fsConfirmed: discard
+    of fsNew: result = "no content in the records database yet"
+    of fsIdentifying: result = IdentifyingMarkWords
+    of fsSession: result = "nothing is remembered in this run"
+
 func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource =
   let g = if trace < gather.base: -1 else: trace - gather.base
   let f = gather.gatherSourceIndex(g)
@@ -1085,14 +1125,10 @@ func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource 
     result.why = name & " has changed on disk since this gather read it: gather again"
   of spUnknown:
     result.why = case look.standing
-      of ssUnconfirmed:
-        name & " is not yet known to be a remembered content: open it to check " &
-          "(command open file), call wait and send it again"
+      of ssUnconfirmed: name & " is " & unknownMarkWords(look.standing)
       of ssUnread, ssNotLooked:
-        "what is remembered of " & name & " is not known (" & look.why & ")"
-      of ssNothing, ssChanged, ssRemembered:
-        name & " is not known to this gather: open it (command open file) " &
-          "and send it again"
+        "what is remembered of " & name & " is not known (" & look.sourceLookupWhy & ")"
+      of ssNothing, ssChanged, ssRemembered: name & " " & unknownMarkWords(look.standing)
 
 when defined(testPickCount):
   var sourceResolutions* {.threadvar.}: int ## Gather contents resolved on this thread in tests.
@@ -1134,7 +1170,7 @@ proc pickVerdict*(state: var AppState; cmd: Command) =
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
   ## Marks of the shown record or gather, or why they cannot be read. Ready gather
   ## sources stay visible during other sources' first reads. Notes name unavailable
-  ## sources and give the reason when known. `panel` is the panel index.
+  ## sources with their standing or read failure. `panel` is the panel index.
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(panel, store)
   if target.whyNot.len > 0:
@@ -1148,10 +1184,7 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
     for i, look in looks:
       let source = state.sourceMarks(look)
       contents[i] = source.gatherContent
-      case source.problem
-      of spNone: discard
-      of spChanged: reasons[i] = "gather again"
-      of spUnknown: reasons[i] = look.why
+      reasons[i] = source.markNote(look)
     result = state.verdicts.gatherMarks(store, target.gather, contents, reasons)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
@@ -1180,26 +1213,27 @@ proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.
   let store = state.pickMarksStore()
   var shown: HashSet[int64]
-  var gathers: HashSet[string]
+  var gathers: HashSet[int]
   for panel in 0..<state.panels.len:
     let target = state.pickReadTarget(panel, store)
     if target.content != NoContent:
       shown.incl int64(target.content)
     elif not target.gather.isNil:
-      gathers.incl target.gather.path
+      gathers.incl int(target.gather.id)
   var inputs: GatherFollow
   if gathers.len > 0:
-    inputs = initGatherFollow(gathers, shown, state.gatherSources.bindingRevision,
-      state.gatherEdits.contentRevision)
-    for i in 0..<state.remembered.len:
-      let file = state.remembered[i]
-      inputs.addFile(file.path, file.identity.size, file.identity.quick, file.content,
-        state.openMarkSource(i).standing)
-    if state.verdicts.resumeGather(state.records, store, inputs): return
-    for key in gathers:
+    let looks = state.gatherSources.bindingRevision
+    let edits = state.gatherEdits.contentRevision
+    let remembered = state.remembered.revision
+    if state.verdicts.resumeGather(state.records, store, gathers, shown, looks, edits,
+        remembered): return
+    let records = shown
+    for id in gathers:
+      let key = state.sessions[state.findSession(SessionId(id))].path
       for look in state.gatherSources.sourcesOf(key):
         let content = state.sourceMarks(look).gatherContent
         if content != NoContent: shown.incl int64(content)
+    inputs = initGatherFollow(gathers, records, looks, edits, remembered)
   state.verdicts.followMarks(state.records, store, shown, inputs)
 
 proc followRecords*(state: var AppState) =
