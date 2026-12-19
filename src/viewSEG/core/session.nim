@@ -348,6 +348,7 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   ## (`gatherMoved`), `offsetScale` what `applyFileMoves` takes (`gatherOffsetScale`).
   assert fileOf.len == s.file.len, "a source file is named for each trace"
   assert traceOf.len == 0 or traceOf.len == fileOf.len, "a source trace for each trace"
+  assert spans.len == 0 or spans.len == fileOf.len, "a source sample span for each trace"
   s.origin = s.path
   s.gatherTitle = title
   s.gatherPaths = sources

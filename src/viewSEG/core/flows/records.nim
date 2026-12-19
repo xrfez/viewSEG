@@ -1055,7 +1055,8 @@ func sourceMarks(state: AppState; look: SourceLook): MarkSource =
   result = state.openMarkSource(state.rememberedAt(look.path))
   if result.remembered >= 0:
     let file {.cursor.} = state.remembered[result.remembered]
-    if file.state != rsReading and not look.showsOpen(file.identity):
+    if file.state != rsReading and (file.state != rsSession or file.stamped) and
+        not look.showsOpen(file.identity):
       result.problem = spChanged
   else:
     let content = state.gatherEdits.contentFor(look)
@@ -1090,7 +1091,7 @@ func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource 
       of ssUnread, ssNotLooked:
         "what is remembered of " & name & " is not known (" & look.why & ")"
       of ssNothing, ssChanged, ssRemembered:
-        name & " has no content in the records database yet: open it (command open file) " &
+        name & " is not known to this gather: open it (command open file) " &
           "and send it again"
 
 func gatherContent(state: AppState; look: SourceLook): ContentId =

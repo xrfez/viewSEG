@@ -73,6 +73,9 @@
 ## named the same failed source twice or said that zero more files were unknown.
 ## Omitting request removal on eviction, completion, store switch or restart let a stale
 ## reply still match. The 20,000-content fixture follows and then evicts half its contents.
+## Comparing an unstamped session with the gather's stamp called the source changed.
+## Restoring the old refusal claimed the database had no content for a now-known source.
+## Without the spans assertion, asGathered accepted one span for a two-trace gather.
 
 import std/[assertions, json, math, options, os, sequtils, sets, strutils, tables, times]
 from std/importutils import privateAccess
@@ -903,8 +906,7 @@ proc throughTheTool(malformed = false) =
       doAssert picks["rows"][0][marksCol].kind == JNull and
         "receiver.sgd" in $picks["notes"], "the unread source's marks were not named"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
-        "receiver.sgd has no content in the records database yet: open it (command open file)" &
-        " and send it again")
+        "receiver.sgd is not known to this gather: open it (command open file) and send it again")
       let gather = st.sessions[st.shownFile(k)]
       doAssert gather.len == 2 and gather.gatherSource(0) == receiver
       doAssert gather.file.index.keys[0].t0Ms == 0.0 and
@@ -1139,6 +1141,8 @@ proc gatherVerdicts() =
     var looks: seq[SourceLook] = @[]
     for name in gather.gatherSources:
       looks.add SourceLook(path: name, standing: ssNothing, traces: Traces)
+    looks[2].identity.size = 100
+    looks[2].identity.quick = 99
     looks[3].identity = st.remembered[r].identity
     let store = st.recordsStore
     let made = st.records.ask(writeRequest(store, @[contentOp(100, 77, none(uint64),
@@ -1208,7 +1212,14 @@ proc gatherVerdicts() =
       refused(3, "shot.sgy is still being identified")
       st.remembered[r].verifying = false
       st.remembered[r].state = rsSession
+      let stamped = st.remembered[r].stamped
+      inc st.remembered[r].identity.quick
+      st.remembered[r].stamped = true
+      refused(3, "shot.sgy has changed on disk since this gather read it: gather again")
+      st.remembered[r].stamped = false
       refused(3, "nothing about shot.sgy is remembered in this run")
+      dec st.remembered[r].identity.quick
+      st.remembered[r].stamped = stamped
       st.remembered[r].state = rsConfirmed
       inc st.remembered[r].identity.quick
       doAssert readMarks(3).kind == JNull, "a source that changed exposed marks"
@@ -1240,6 +1251,16 @@ proc gatherVerdicts() =
       doAssert readMarks(1).kind == JNull, "a newer gather made this source unknown"
       refused(1, "shot-02.sgy has changed on disk since this gather read it: gather again")
 
+    block madeSinceGather:
+      looks[2].standing = ssNothing
+      st.gatherSources.bindGather(gather.path, looks)
+      let source = looks[2].path
+      let made = st.records.ask(writeRequest(store,
+        @[contentOp(100, 99, none(uint64), Traces, 11, source, source.extractFilename, 10)]),
+        WaitMs)
+      doAssert made.kind == akOk and made.results[0].id != ContentId(0), made.why
+      refused(2, "shot-03.sgy is not known to this gather: open it " &
+        "(command open file) and send it again")
     block unknownSource:
       let lowTrace = send(MainPanel, low(int), "out of range")
       doAssert lowTrace["isError"].getBool and "the source trace of trace" in $lowTrace
@@ -1252,9 +1273,18 @@ proc gatherVerdicts() =
           refused(2, "shot-03.sgy is not yet known to be a remembered content: open it to " &
             "check (command open file), call wait and send it again")
         of ssChanged, ssNothing:
-          refused(2, "shot-03.sgy has no content in the records database yet: open it " &
+          refused(2, "shot-03.sgy is not known to this gather: open it " &
             "(command open file) and send it again")
         else: refused(2, "what is remembered of shot-03.sgy is not known (lookup failed)")
+
+
+proc gatherSpans() =
+  when compileOption("assertions"):
+    let gather = gatherSession([0, 1])
+    defer: discard gather.close()
+    doAssertRaises AssertionDefect:
+      gather.asGathered("Receiver gather", @["first.sgy", "second.sgy"], @[0'i32, 1],
+        spans = @[0.0 .. 100.0])
 
 proc manyShownContents() =
   const Count = 20_000
@@ -1277,6 +1307,7 @@ proc manyShownContents() =
 proc main*() =
   ## Checks refusals, the basis and stored marks, then drives the command on a
   ## project record through the tool, including database changes and an unreadable id.
+  gatherSpans()
   manyShownContents()
   gatherVerdicts()
   for outcome in FirstVerdict: firstVerdict(outcome)

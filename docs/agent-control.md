@@ -809,9 +809,9 @@ table's `revision` changes, even if the read found no marks.
 
 An open source must match what the gather read. Otherwise, gather again. For a source
 that is closed, the program uses the content known from gather edits or the gather's
-own confirmed lookup. If a newer gather read different content, gather again. If the
-source has no known content yet, open it with `open file`, call `wait` and send the verdict
-again. The command never rereads or changes the source file.
+own confirmed lookup. If a newer gather read different content, gather again. When
+the source is unknown to this gather, open it with `open file`, call `wait` and send the
+verdict again. The command never rereads or changes the source file.
 
 Give an override (`pickMs`) in file time, from the first through the last sample of
 the source trace. The gather can shift a trace onto its time axis and pad it with
