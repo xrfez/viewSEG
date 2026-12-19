@@ -95,7 +95,8 @@ proc drawInfoBox(info: openArray[PointInfo]; at: ImVec2_c; plotPos, plotSize: Im
   ## its own: a tooltip past the main window's edge would become a window of
   ## its own and take the keyboard focus from the map). With the right-click
   ## `menu` open (its area, not empty), on a side of the pointer where the
-  ## menu does not cover it, if the plot has room there.
+  ## menu does not cover it, if the plot has room there, else anywhere in the
+  ## window (drawn over what lies beside the map).
   var all: seq[(string, bool)] # text, a title
   for i in info.merged:
     if i.title.len > 0: all.add (i.title, true)
@@ -146,19 +147,27 @@ proc drawInfoBox(info: openArray[PointInfo]; at: ImVec2_c; plotPos, plotSize: Im
   var lo = box.lo
   if menu.size.x > 0:
     # Beside the pointer, beside the menu, or above or below it, kept inside
-    # the plot (a box wider than the plot from its left edge, cut there).
+    # the plot (a box wider than the plot from its left edge, cut there); when
+    # no place in the plot fits, the same places inside the window.
     let plot = Rect(pos: vec2(plotPos.x, plotPos.y), size: vec2(plotSize.x, plotSize.y))
-    let right = max(plot.pos.x, plot.pos.x + plot.size.x - size.x)
-    for c in [vec2(at.x + 18, at.y + 18), vec2(at.x - 18 - size.x, at.y + 18),
-        vec2(at.x + 18, at.y - 18 - size.y), vec2(at.x - 18 - size.x, at.y - 18 - size.y),
-        vec2(menu.pos.x - 8 - size.x, menu.pos.y), vec2(menu.pos.x + menu.size.x + 8, menu.pos.y),
-        vec2(at.x - size.x / 2, menu.pos.y + menu.size.y + 8),
-        vec2(at.x - size.x / 2, menu.pos.y - 8 - size.y)]:
-      let r = Rect(pos: vec2(clamp(c.x, plot.pos.x, right), c.y), size: vec2(size.x, size.y))
-      if r.pos.y >= plot.pos.y and r.pos.y + r.size.y <= plot.pos.y + plot.size.y and
-          not r.overlaps(menu):
-        lo = ImVec2_c(x: r.pos.x, y: r.pos.y)
-        break
+    let vp = igGetMainViewport()
+    let window = Rect(pos: vec2(vp.Pos.x, vp.Pos.y), size: vec2(vp.Size.x, vp.Size.y))
+    var placed = false
+    for (bounds, inPlot) in [(plot, true), (window, false)]:
+      let right = max(bounds.pos.x, bounds.pos.x + bounds.size.x - size.x)
+      for c in [vec2(at.x + 18, at.y + 18), vec2(at.x - 18 - size.x, at.y + 18),
+          vec2(at.x + 18, at.y - 18 - size.y), vec2(at.x - 18 - size.x, at.y - 18 - size.y),
+          vec2(menu.pos.x - 8 - size.x, menu.pos.y),
+          vec2(menu.pos.x + menu.size.x + 8, menu.pos.y),
+          vec2(at.x - size.x / 2, menu.pos.y + menu.size.y + 8),
+          vec2(at.x - size.x / 2, menu.pos.y - 8 - size.y)]:
+        let r = Rect(pos: vec2(clamp(c.x, bounds.pos.x, right), c.y), size: vec2(size.x, size.y))
+        if not placed and r.pos.y >= bounds.pos.y and
+            r.pos.y + r.size.y <= bounds.pos.y + bounds.size.y and not r.overlaps(menu):
+          lo = ImVec2_c(x: r.pos.x, y: r.pos.y)
+          placed = true
+          if not inPlot:
+            dl = igGetForegroundDrawList_ViewportPtr(vp)
   let hi = ImVec2_c(x: lo.x + size.x, y: lo.y + size.y)
   ImDrawList_AddRectFilled(dl, lo, hi, u32(t.roles[rlPopup]), igGetStyle().PopupRounding, 0)
   ImDrawList_AddRect(dl, lo, hi, u32(t.roles[rlBorder]), igGetStyle().PopupRounding, 1, 0)

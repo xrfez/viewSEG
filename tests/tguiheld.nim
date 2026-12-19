@@ -31,6 +31,11 @@
 ## description box drawn at a fixed corner (`lo` set to (0, 0) in
 ## drawInfoBox), "the description is 1469.766 px from the held point".
 ##
+## The map's steps run again in a window of 1024x768, where the last receiver's
+## description fits no place in the plot clear of the menu: it goes elsewhere in
+## the window. With that fallback left out (the plot the only bounds), "the
+## receiver not in the hover colour" (the description over it).
+##
 ## A right click elsewhere while a menu is open opens it there, as on a
 ## desktop: on the map (an empty spot: "No point here", its coordinates),
 ## on the plot (another trace: the hover, the read-out and the menu its),
@@ -107,7 +112,8 @@ proc commonest(f: FrameInfo; r: Rect): Rgba =
     if counts[k][1] > counts[best][1]: best = k
   counts[best][0]
 
-proc runMain() =
+proc runMain(size: (int, int); mapOnly: bool) =
+  ## The map's steps only when `mapOnly`, in a window of `size`.
   withFixtures fx:
     let sps = fx.surveySps()
     let segy = fx.surveySegy()
@@ -118,6 +124,7 @@ proc runMain() =
     var wait = 0 # frames since the step began, at `since`
     var since = getMonoTime()
     var failed = ""
+    var want = high(int) # steps to run (the map's, when mapOnly)
     var ink: MapInk
     var p: Vec2 # where the pointer was at the right click
     var points: seq[PointRef] # what the read-outs said then:
@@ -196,7 +203,8 @@ proc runMain() =
           ", box " & $box
         inc frames
       result = frames >= 8
-      if result: f.shot("held-map.png"))
+      if result: f.shot("held-map" & $f.width & ".png"))
+    if mapOnly: want = steps.len
     step("a right click elsewhere on the map opens the menu there", proc (f: FrameInfo) =
       # (above the line: below it, and along it, the menu covers the map)
       let d = f.markOf("map.data")
@@ -328,7 +336,7 @@ proc runMain() =
 
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))
-      if at >= steps.len or failed.len > 0:
+      if at >= min(want, steps.len) or failed.len > 0:
         f.stop()
         return
       if not started:
@@ -345,11 +353,11 @@ proc runMain() =
           f.stop()
 
     let code = run(RunOptions(openPaths: @[segy, sps.s, sps.r],
-      windowSize: (1600, 1000), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      windowSize: size, theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
-    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert at == want.min(steps.len), "stopped at " & steps[min(at, steps.high)].name
     echo "tguiheld: ", steps.len, " steps: the map's and the plot's menus hold what was " &
       "under the pointer"
 
@@ -419,7 +427,8 @@ proc joined() =
 
 proc main*() =
 
-  runMain()
+  runMain((1600, 1000), false)
+  runMain((1024, 768), true)
   joined()
 
 when isMainModule:
