@@ -11,7 +11,9 @@
 ## reported undecodable (`a cut view reports undecodable @[6, 7, 8, 9]`); the view's one time zero
 ## for every trace (`view spectrum time zero 12.0`); skipping the overlay job gave
 ## "no correlated overlay", dropping its view handle gave "overlay picked raw samples";
-## a failed view row with samples in the analysis reader (`a failed view row has 800 samples`).
+## a failed view row with samples in the analysis reader (`a failed view row has 800 samples`);
+## the overlay read after a wait that ends before its first breaks are drained (`overlay
+## picked raw samples: state bkComputing, overlay picks @[]`), now waited out to `bkDone`.
 ## Under AddressSanitizer (`nim asan`), with `counts` declared in the view's branch of
 ## record QC (`recordqc.nim`): heap-use-after-free in `numSamples` from `traceAmplitudeInto`.
 ## The plain run passes with that bug too: only the sanitizer sees it.
@@ -61,9 +63,6 @@ proc countMap(op: FsOp; path: string) {.gcsafe.} =
   if op != foMapped: return
   if samePath(path, watchVirt): discard virtMaps.fetchAdd(1)
   elif samePath(path, watchRaw): discard rawMaps.fetchAdd(1)
-
-template settle(st: var AppState; cond: untyped): bool =
-  waitUntil((discard st.drainInbox(); cond))
 
 proc delayedSweep(sweep: openArray[float32]; samples, delay: int): seq[float32] =
   result = newSeq[float32](samples)
@@ -410,10 +409,13 @@ proc main*() =
     var d = st.panel(MainPanel).layers[0].display
     d.firstBreaks = true
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-    doAssert st.settle(st.panel(MainPanel).laidOut and st.jobs.active.len == 0)
+    doAssert st.settle(st.panel(MainPanel).laidOut and st.jobs.active.len == 0 and
+      st.shownBreaks(st.findPanel(MainPanel)).state == bkDone)
     doAssert st.firstBreaks.len == 1, "no correlated overlay"
     let overlay = st.shownBreaks(st.findPanel(MainPanel))
-    doAssert samePicks(overlay.pickMs, viewNoise.qcBreaks.pickMs), "overlay picked raw samples"
+    doAssert samePicks(overlay.pickMs, viewNoise.qcBreaks.pickMs),
+      "overlay picked raw samples: state " & $overlay.state & ", overlay picks " &
+      $overlay.pickMs & ", record QC picks " & $viewNoise.qcBreaks.pickMs
     doAssert overlay.snr.measured > 0, "no listen-time SNR"
     doAssert overlay.snr == viewNoise.qcBreaks.snr and
       samePicks(overlay.snrDb, viewNoise.qcBreaks.snrDb) and
