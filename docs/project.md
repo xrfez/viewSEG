@@ -1102,6 +1102,10 @@ is made, on a job, and then viewSEG starts again in it, as for Open project belo
 open and the survey loaded now are not taken along (import the survey again in the new
 project). A data folder selected twice is kept once, with its first spelling. If New is
 refused, one sentence says why and the current project stays open.
+The window's labels and tooltips come from the same table as the agent's
+`projectOptions` rows `project.new.name`, `.place`, `.adddata`, `.presets`, `.make` and
+`.cancel`, which are listed with a project open, with none and while a job holds the project.
+The rows' `change` is the `new project` command; Cancel is the user's.
 New writes the current docking, floating windows, sizes and visibility to the new project's
 `layout.nif` when an arrangement is available. The new project starts with an empty window
 book. Automatic creation of the default project starts with unfiltered plots and skips

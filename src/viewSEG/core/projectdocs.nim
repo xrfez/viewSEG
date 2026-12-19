@@ -2,7 +2,8 @@
 ## draws its controls from and the agent's `projectOptions` read gives.
 ## The fixed controls are `ProjectOption` rows (`projectDocs`); a sensor, a data
 ## folder and an earlier output each have rows of their own (`sensorDocs`, `folderDocs`,
-## `earlierDocs`). `projectRows` lists the rows the window draws now, in draw order.
+## `earlierDocs`); the New project window's controls are `NewProjectOption` rows
+## (`newProjectDocs`). `projectRows` lists the rows the window draws now, in draw order.
 ## The noise rows take their words from `noiseDocs` and from `settingsdocs`, the limits'
 ## ranges from `qclimits`.
 
@@ -63,6 +64,14 @@ type
     poJobClear = "project.job.clear"
     poClose = "project.close"
 
+  NewProjectOption* = enum ## The New project window's controls, in draw order.
+    npName = "project.new.name"
+    npPlace = "project.new.place"
+    npAddData = "project.new.adddata"
+    npPresets = "project.new.presets"
+    npMake = "project.new.make"
+    npCancel = "project.new.cancel"
+
   SensorPart* = enum ## The controls of one sensor row.
     spValue, spUnit, spRemove
 
@@ -86,6 +95,7 @@ const
     "it (counts), volts at the recorder's input, or ground motion or pressure through the " &
     "sensors below. Choosing volts or physical units adds the raw amplitude to the status bar."
     ## The tooltip of each of the three Raw amplitude in choices.
+  ChoosePlaceWords* = "Choose..."           ## The label of the New project window's button for its place.
   ProjectDocsRefusal = "Only the user can do this, in the Project window."
   KeepOnly = " Requires keep."
   QcCommand = "command \"" & $ckQcLimits & "\": "
@@ -96,6 +106,10 @@ const
   SensorChange = "command \"" & $ckSensor & "\": sensorComponent, sensorValue, sensorUnit." &
     KeepOnly
   FolderChange = "command \"" & $ckProjectFolder & "\": folderAction "
+  NewProjectCommand = "command \"" & $ckNewProject & "\": "
+  NewProjectRestart = " The program then starts again in the new project, so the " &
+    "connection ends: read state again."
+  WriteOnly = " Requires write."
   GatherLead = "Counts are read from the files of each add. "
 
 func onOff(on: bool): string {.inline.} =
@@ -309,6 +323,35 @@ func folderDocs*(st: AppState; i: int): array[FolderPart, OptionDoc] =
   if i >= p.folders.len or p.folders[i].state != psMissing: result[fpLocate].available = false
   else: result[fpList].available = false
 
+func newProjectDocs*(): array[NewProjectOption, OptionDoc] =
+  ## The New project window's rows. They hold with a project open, with none and while a job
+  ## holds the project: a command sent then is answered by a log line, not by a dim control.
+  ## The window dims Make the project itself until it has a name and a place that fit.
+  result[npName] = OptionDoc(label: "Name",
+    explain: "The project's name: its folder is made under this name",
+    change: NewProjectCommand & "projectName (empty: the folder's name)." & WriteOnly)
+  result[npPlace] = OptionDoc(label: "Made in",
+    explain: "The folder the project's folder is made in",
+    change: NewProjectCommand & "projectPath (the folder to make: its place and its name)." &
+      WriteOnly)
+  result[npAddData] = OptionDoc(label: "Add a data folder...",
+    explain: "A folder of the job's seismic files (several can be added)",
+    change: NewProjectCommand & "dataFolders (all of them; none: the folder the file list " &
+      "lists)." & WriteOnly)
+  result[npPresets] = OptionDoc(label: "Take my display presets",
+    explain: "Copy the display presets in effect into the new project",
+    change: NewProjectCommand & "takePresets." & WriteOnly)
+  result[npMake] = OptionDoc(label: "Make the project",
+    explain: "Make the folder, then start viewSEG again in the project",
+    change: NewProjectCommand & "projectPath, and projectName, dataFolders and takePresets " &
+      "as above." & WriteOnly & NewProjectRestart)
+  result[npCancel] = OptionDoc(label: "Cancel", explain: "Make nothing",
+    refused: "Only the user can do this, in the New project window: a command makes nothing " &
+      "until it is sent.")
+  for option in NewProjectOption:
+    result[option].id = $option
+    result[option].available = true
+
 func folderMissing*(st: AppState; i: int): bool =
   ## Data folder `i` is missing, so its row has Locate... and not List.
   i < st.project.folders.len and st.project.folders[i].state == psMissing
@@ -403,3 +446,4 @@ iterator projectRows*(st: AppState): OptionDoc =
     if st.sensors.get(c).isSome: yield rows[spRemove]
   for option in poUseAmplitude..ProjectOption.high:
     if st.optionDrawn(option): yield fixed[option]
+  for row in newProjectDocs(): yield row

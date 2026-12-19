@@ -603,7 +603,10 @@ checkbox and the live agent level are changed by the user.
 Request `{"parts":["projectOptions"]}` for the Project window's labels, tooltips and current
 values in draw order, the rows it draws now: with no project open only the coordinate system
 and the sensors, with one also the data folders, the survey, the QC limits, the job counts and
-Close project. Each row has `change` (the command, its fields and the level it needs)
+Close project. The New project window's rows (`project.new.name`, `.place`, `.adddata`,
+`.presets`, `.make`, `.cancel`) come last and are listed whether or not a project is open or a
+job holds it; Make the project names the restart of the program and the end of the connection,
+and Cancel is the user's. Each row has `change` (the command, its fields and the level it needs)
 or `refused` (the user's: the Raw amplitude choice, and applying or forgetting an earlier
 output's edits). Survey rows use the same availability and refusal reasons as their commands.
 Their `change` text gives the required level. Locate takes `folderWas` from the missing row's

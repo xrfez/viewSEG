@@ -134,23 +134,23 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
       ImGui_WindowFlags_AlwaysAutoResize.cint):
     ui.focus.watch()
     marks.markWindow("newproject")
+    let rows = newProjectDocs()
     t.dim("A folder of its own for this job: what you do to its files, its survey (imported " &
       "once, never again), its filters, presets and windows. Copy the folder to hand the job " &
       "over. Data folders are never written to.")
-    igTextUnformatted("Name", nil)
+    igTextUnformatted(rows[npName].label.cstring, nil)
     igSameLine(igGetFontSize() * 7, -1)
     igSetNextItemWidth(-1)
     discard igInputText("##projectname", cast[cstring](addr ui.name[0]), csize_t(ui.name.len),
       0, nil, nil)
     marks.mark("newproject.name")
-    tip("The project's name: its folder is made under this name")
+    tip(rows[npName].help, addr marks, "newproject.name")
     let name = ($cast[cstring](addr ui.name[0])).strip
-    igTextUnformatted("Made in", nil)
+    igTextUnformatted(rows[npPlace].label.cstring, nil)
     igSameLine(igGetFontSize() * 7, -1)
     igTextUnformatted((if ui.place.len > 0: ui.place else: "(choose a place)").cstring, nil)
     igSameLine(0, -1)
-    if button("Choose...##place", "newproject.place", "The folder the project's folder is " &
-        "made in", true, marks):
+    if button(ChoosePlaceWords & "##place", "newproject.place", rows[npPlace].help, true, marks):
       res.ask = paPlace
       res.askAt = ui.place
     igSeparatorText("Data folders")
@@ -163,15 +163,13 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
       igPopID()
     if gone >= 0: ui.data.delete(gone)
     if ui.data.len == 0: igTextDisabled("None yet: add the folders the job's records are in.")
-    if button(IconOpenFolder & "  Add a data folder...", "newproject.adddata",
-        "A folder of the job's seismic files (several can be added)", true, marks):
+    if rows[npAddData].button("", "newproject.adddata", marks, IconOpenFolder & "  "):
       res.ask = paData
       res.askAt = if ui.data.len > 0: ui.data[^1] else: ""
     igSeparatorText("Take along")
-    discard igCheckbox("Take my display presets", addr ui.takePresets)
+    discard igCheckbox(rows[npPresets].label.cstring, addr ui.takePresets)
     marks.mark("newproject.presets")
-    tip("Copy the display presets in effect into the new project", addr marks,
-      "newproject.presets")
+    tip(rows[npPresets].help, addr marks, "newproject.presets")
     let why = if name.len == 0: "a name is needed" else: projectNameProblem(name)
     let dir = if ui.place.len > 0 and name.len > 0: ui.place / name else: ""
     var inside = ""
@@ -184,16 +182,16 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
         inside & ", which is never written to.").cstring)
     elif dir.len > 0: t.dim("The project's folder: " & dir)
     igSpacing()
-    if button("Make the project", "newproject.make", "Make the folder, then start viewSEG " &
-        "again in the project", why.len == 0 and dir.len > 0 and inside.len == 0, marks) and
-        ui.focus.acts:
+    var make = rows[npMake]
+    make.available = why.len == 0 and dir.len > 0 and inside.len == 0
+    if make.button("", "newproject.make", marks) and ui.focus.acts:
       # The arrangement as it is now: the frontend reports it up to a second late.
       res.commands.add Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
         dataFolders: ui.data, takePresets: ui.takePresets)
       ui.making = false
     igSameLine(0, -1)
-    if button("Cancel##newproject", "newproject.cancel", "Make nothing", true, marks):
+    if rows[npCancel].button("##newproject", "newproject.cancel", marks):
       ui.making = false
     ui.focus.settle()
   igEnd()

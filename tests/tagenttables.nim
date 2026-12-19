@@ -17,7 +17,10 @@
 ## Project: without the named part, "the named Project read was refused". With Close project
 ## drawn with no project open, "Close project is offered with no project". With the project
 ## part reading the document's sensors, "the held sensor was not in project.sensors".
-## With Update's relation-file refusal logged as an ignored command, "Update did not keep
+## New project: without its rows in the read, "the Project read dropped project.new.make";
+## with the rows dim during a job or with no project, "Project project.new.make unavailable
+## while a job holds the project"; with Make's restart sentence dropped, "Make did not say
+## New restarts". With Update's relation-file refusal logged as an ignored command, "Update did not keep
 ## the relation-file sentence". With Apply's whyNot left empty when the counts differ,
 ## "an earlier output that does not fit gave no reason".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
@@ -666,7 +669,9 @@ proc projectOptionsNamed() =
         doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
         doAssert row.hasKey("change") != row.hasKey("refused"), $row
         doAssert id.startsWith("project."), id
-      var wanted = @["project.crs.change", "project.amplitude.counts",
+      var wanted = @["project.new.name", "project.new.place", "project.new.adddata",
+        "project.new.presets", "project.new.make", "project.new.cancel",
+        "project.crs.change", "project.amplitude.counts",
         "project.amplitude.volts", "project.amplitude.physical"]
       if inProject:
         wanted.add ["project.adddata", "project.qc.clip-run", "project.qc.noise.choice.auto",
@@ -686,6 +691,16 @@ proc projectOptionsNamed() =
       st.agentLevel = level
       check("at " & $level, true)
     st.agentLevel = alKeep
+    block:
+      privateAccess(AppState)
+      privateAccess(ProjectState)
+      let held = st.project.job
+      st.project.job = JobId(1)
+      check("while a job holds the project", true)
+      st.project.job = held
+    for row in readRows():
+      if row["id"].getStr == "project.new.make":
+        doAssert "starts again" in row["change"].getStr, "Make did not say New restarts: " & $row
     let reply = st.stateReport(fe, "{}")
     doAssert not reply.body.hasKey("projectOptions"), "the overview includes Project options"
     doAssert "projectOptions" in toolList(), "the Project part is missing from the tool list"

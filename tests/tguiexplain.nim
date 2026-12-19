@@ -67,6 +67,10 @@
 ## Changing the Project Clip run help in the table while drawing its old words fails
 ## "Project project.qc.clip-run tooltip cut".
 ##
+## Changing the New project Make the project help in the table while drawing its old words
+## fails "New project project.new.make tooltip cut"; changing its label in the table while
+## drawing the old one fails "New project project.new.make label differs from the named read".
+##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
 ##
@@ -1358,6 +1362,31 @@ proc main*() =
         ("project.qc.min-snr", "project.qc.minSnrDb")]:
       projectTip(id, mark)
     projectTip("project.adddata", "project.adddata")
+
+    click("menu.Project")
+    click("menu.New project...")
+    step("the New project window is drawn and in front", proc (f: FrameInfo) =
+      igSetWindowFocus_Str("###newproject"), proc (f: FrameInfo): bool =
+      f.markOf("newproject.make").size.x > 0)
+    proc newProjectLabels(f: FrameInfo) {.nimcall.} =
+      let window = igFindWindowByName("###newproject")
+      doAssert window != nil, "the New project window is not shown"
+      let part = f.report("""{"parts":["projectOptions"]}""")["projectOptions"]
+      for (id, mark) in [("project.new.make", "newproject.make"),
+          ("project.new.cancel", "newproject.cancel")]:
+        var want = ""
+        for row in part["options"]:
+          if row["id"].getStr == id: want = row["label"].getStr
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0 and want.len > 0, "the New project " & id & " is missing"
+        doAssert drawsButtonLabel(window.DrawList, rect, want),
+          "New project " & id & " label differs from the named read: " & want
+    step("the New project labels match the named read", newProjectLabels, after(2))
+    for (id, mark) in [("project.new.name", "newproject.name"),
+        ("project.new.place", "newproject.place"), ("project.new.adddata", "newproject.adddata"),
+        ("project.new.presets", "newproject.presets"), ("project.new.make", "newproject.make"),
+        ("project.new.cancel", "newproject.cancel")]:
+      reportTip("New project", "project", id, mark, rowId = id)
 
     var at = 0
     var started = false
