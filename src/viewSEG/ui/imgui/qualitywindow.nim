@@ -48,6 +48,8 @@ type
     file, folder: Scan
     runAsked: bool
     seenRun: int                       ## the folder run shown: its `folderRun` serial
+    staleRun: int                      ## the serial of a run dropped as stale, 0 for none
+    staleKey: string                   ## the folder, subfolders, kinds and forced kinds it had
     chosen: string
     exportJob: JobId = NoJob
     exported: bool
@@ -310,10 +312,11 @@ proc consider(ui: var QualityUi; st: var AppState) =
     ui.shownKey = ["", ""]
     if fileKey.len > 0: ui.submitFile(st, fileKey, path)
   let folder = st.settings.quality.folder
-  let folderKey = if folder.len > 0:
+  let folderBase = if folder.len > 0:
       folder & "|" & $st.settings.quality.subfolders & "|" & $st.settings.quality.untold & "|" &
-        st.forcedKey & "|" & st.qualityInputsKey
+        st.forcedKey
     else: ""
+  let folderKey = if folder.len > 0: folderBase & "|" & st.qualityInputsKey else: ""
   if ui.runAsked:
     ui.runAsked = false
     if folderKey.len > 0: discard st.runQuality
@@ -327,7 +330,15 @@ proc consider(ui: var QualityUi; st: var AppState) =
     ui.folder.cancel(st, jcQualityFolder)
     ui.shownKey = ["", ""]
     if stale:
+      ui.staleRun = run.serial
+      ui.staleKey = folderBase
       ui.folder = Scan(key: folderKey, status: SnrChanged)
+  # The limit set back to the run's own: its counts are current again, as the agent reads it.
+  if ui.staleRun != 0 and run.serial == ui.staleRun and ui.staleKey == folderBase and
+      not ui.folder.have and not ui.folder.running and run.stage == rsDone and
+      run.sink != nil and QualitySink(run.sink).result.minSnrDb == st.qualitySnrLimit:
+    ui.adopt(ui.folder, run, folderKey, st.shotLogsRevision)
+    ui.staleRun = 0
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and

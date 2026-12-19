@@ -16,6 +16,7 @@ from ../core/app/projectdbs import dbs, openedText, readStatus, shownName
 from ../core/app/dbfind import question, taking
 from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts, snrLimitOf
+from ../core/qualityjobs import qualitySnrLimit
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
 import protocol, schema, agenttables, reportparts, toolargs
@@ -1374,7 +1375,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if "quality" in wanted:
     r["quality"] = optionsJson(state.qualityDocs(overview = parts == nil))
     r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page,
-      snrLimitOf(state.inProject, state.project.doc.qcLimits))
+      state.qualitySnrLimit)
   if parts != nil and "missingOptions" in wanted:
     r["missingOptions"] = optionsJson(state.missingDocs)
   if "missing" in wanted:

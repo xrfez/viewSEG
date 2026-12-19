@@ -16,6 +16,12 @@
 ## not 1); with the station counts of the second file not added to the first's, "Run with
 ## subfolders" saw a row of 1 trace; with the menu item disabled without a folder,
 ## "Reports > Trace quality" found a disabled mark; with the mix measured as one side, "a folder of shot and receiver gathers is not measured" found figures.
+## The Folder report returns when Minimum SNR is set back to the scan's value (as the agent's
+## `quality.run` serves it), and not when the folder reading changed meanwhile. Seen to fail:
+## with the window's restore of a dropped run removed, "set the minimum back to the scan's did
+## not happen"; with its limit test removed, the report was served at the changed minimum
+## ("stale Folder"); with its folder-reading test removed, "another folder reading is not the scan's even at its
+## minimum did not happen".
 ## Omitting the noise inputs from the Folder key left "Folder still shows the old noise report".
 ## Omitting them from the File key left "File still shows the old noisy-trace count".
 ##
@@ -587,6 +593,29 @@ proc main*() =
       if result:
         doAssert f.markNames("quality.stat Low SNR 0 of ").len == 1, "tested zero")
     step("change the minimum", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
+    step("set the minimum back to the scan's", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)),
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.ready")
+      if result:
+        doAssert f.markNames("quality.stat Low SNR 0 of ").len == 1 and
+          not f.has("quality.message Minimum SNR changed. Run again."), "served again")
+    step("change the minimum again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
+    proc subfoldersAndBack(f: FrameInfo) =
+      var settings = f.core.settings
+      settings.quality.subfolders = not settings.quality.subfolders
+      f.apply Command(kind: ckSettings, settings: settings)
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100))
+    step("another folder reading is not the scan's even at its minimum", subfoldersAndBack,
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.message folder")
+      if result:
+        doAssert not f.has("quality.ready"), "the report of other inputs was served")
+    step("run again at the scan's minimum", run, proc (f: FrameInfo): bool =
+      f.has("quality.ready") and f.markNames("quality.stat Low SNR 0 of ").len == 1)
+    step("change the minimum a third time", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
     proc allLow(f: FrameInfo): bool =
       result = f.has("quality.ready")

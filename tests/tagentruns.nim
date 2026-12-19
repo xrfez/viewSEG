@@ -199,6 +199,11 @@ proc main*() =
           old["rows"].len == 0 and not old.hasKey("summary"), "stale read"
       st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
       st.stale()
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)
+      let back = st.runOf("quality", %*{"rows": 1})
+      doAssert not back.hasKey("note") and back["summary"]["minSnrDb"].getFloat == -100 and
+        back["rows"].len == 1, "the limit set back to the scan's serves the report"
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
       st.apply Command(kind: ckQcLimits, qcClearSnr: true)
       st.stale()
       let unchecked = st.runQuality(folder)
