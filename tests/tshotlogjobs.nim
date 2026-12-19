@@ -28,6 +28,10 @@
 ## `unavailable_database_says_not_kept` rejected "no warning that the shot log is not kept".
 ## With `settle` returning while a finish waited, `settle_reads_the_taken_end` rejected
 ## "the completion sentence was not said".
+## With `holdShotCalls` holding `calls.join` when it is nil, a clang build with
+## `-fsanitize=undefined -fno-sanitize-recover=all` stopped `write_without_a_join` with "member
+## access within null pointer of type JoinedSurveyObj" (the nil made a `RootRef`); the default
+## gcc build cannot see it.
 
 import std/[options, os, strutils]
 import viewSEG/core/[filesystem, jobs, project, shotlog, shotlogjobs, state]
@@ -169,6 +173,30 @@ proc main*() =
     doAssert got.error == "bad.csv could not be read.", got.error
     doAssert got.sink.result.reason == got.error
     doAssert '\n' notin got.error and "stack" notin got.error.toLowerAscii
+
+  block write_without_a_join:
+    # a project's import is merged while no edit is asked: the merge's end holds the idle
+    # edit's calls source, which has no survey join; the edit asked next has one
+    let job = root / "JobNoJoin"
+    var st = start(root / "config-nojoin")
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
+      "the project did not open"
+    doAssert st.pendingShotEdit.job == NoJob and st.pendingShotEdit.calls.join.isNil,
+      "the idle edit has a survey join"
+    st.apply Command(kind: ckImportShotLog, logPath: Sample)
+    doAssert st.settle(st.jobs.active.len == 0 and st.tableRows == 6),
+      "the log did not reach the shot table"
+    let sourceType = st.shotTableView[].columnFor(crSourceType, "")
+    doAssert sourceType >= 0, "the sample's columns were not guessed"
+    st.apply Command(kind: ckEditShotCell, logRow: 0, logCol: sourceType,
+      logCell: "EDITED")
+    doAssert st.pendingShotEdit.job != NoJob, "the edit was not asked"
+    doAssert not st.pendingShotEdit.calls.join.isNil, "the edit was given no survey join"
+    doAssert st.settle(st.jobs.active.len == 0 and st.firstType == "EDITED"),
+      "the edit did not reach the table"
+    doAssert st.pendingShotEdit.calls.join.isNil, "the ended edit kept its survey join"
+    discard st.shutdown()
 
   block no_project:
     var st = start(root / "config")

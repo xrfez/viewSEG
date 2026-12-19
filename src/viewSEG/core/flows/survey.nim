@@ -1453,10 +1453,12 @@ proc followProject*(state: var AppState) =
 proc holdShotCalls*(state: AppState; job: JobId; calls: ShotCallSource) =
   ## Keeps what a shot-table write's worker reads by address (`calls`) until `job`'s work
   ## is back. The write drops its own copy when the job is listed ended, which an
-  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`).
+  ## abandoned job is while its worker still reads (`holdGeometry`, `holdRef`). With no
+  ## survey join (`calls.join` nil) no join is held.
   state.holdGeometry(job, calls.x)
   state.holdGeometry(job, calls.o)
-  state.holdRef(job, calls.join)
+  # (a nil `JoinedSurvey` is not made a `RootRef`: the conversion reads through the nil in C)
+  if not calls.join.isNil: state.holdRef(job, calls.join)
 
 proc keepJoin*(state: AppState; joined: RootRef) =
   ## Keeps `joined` (what the trace quality scans join, made from the survey as it is now) for
