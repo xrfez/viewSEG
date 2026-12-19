@@ -49,6 +49,10 @@ const
     "the others are judged against. Off, every trace is judged. Without a relation file " &
     "there is no template, and every trace is judged."
     ## The tooltip of the template checkbox.
+  AllLinesLabel* = "Count on every line, not only the lines the shot reaches"
+    ## The label of the every-line checkbox, shared with the Project window.
+  TemplateOnlyLabel* = "Only inside the template, when a relation file gives one"
+    ## The label of the template checkbox, shared with the Project window.
 
 func levelLabel*(level: AgentLevel): string =
   ## The radio button's text for the level.
@@ -124,12 +128,12 @@ func settingsDocs*(s: Settings; level: AgentLevel): array[SettingsOption, Option
       change: noise[0].change & choiceArgs & " Set choice to steps."),
     soStepsBox: OptionDoc(label: "stations either side of the source", explain: StepsHelp,
       value: $s.noise.steps, unit: "stations", refused: NoiseRefusal),
-    soAllLines: OptionDoc(label: "Count on every line, not only the lines the shot reaches",
+    soAllLines: OptionDoc(label: AllLinesLabel,
       explain: AllLinesHelp,
       value: onOff(s.noise.allLines), refused: NoiseRefusal),
     soFallback: OptionDoc(label: "Fallback count when nothing better is known:",
       explain: StepsHelp, value: $s.noise.steps, unit: "stations", refused: NoiseRefusal),
-    soTemplate: OptionDoc(label: "Only inside the template, when a relation file gives one",
+    soTemplate: OptionDoc(label: TemplateOnlyLabel,
       explain: TemplateOnlyHelp,
       value: onOff(s.noise.templateOnly), refused: NoiseRefusal),
     soLook: levelRow(alLook, level), soChange: levelRow(alChange, level),

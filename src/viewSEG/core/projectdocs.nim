@@ -169,7 +169,7 @@ proc projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
   let useProgram = "Give this group back to the program. The project no longer keeps it, and " &
     "a later change of the program's value is followed."
   result[poImportAgain] = OptionDoc(label: "Import again",
-    explain: "Merge all originals with their saved reading choices",
+    explain: "Merge the missing originals with their saved reading choices",
     change: "command \"" & $ckImportAgain & "\": none." & KeepOnly)
   result[poUpdate] = OptionDoc(label: "Update from the original",
     explain: "Read the originals that changed again and merge them into the project (in the " &
@@ -236,10 +236,9 @@ proc projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
   result[poStepsBox] = OptionDoc(label: "Stations either side", value: $n.steps,
     unit: "stations", change: NoiseChange, explain: "The traces within this many stations of " &
     "the source, along each receiver line, are left out: 0 to " & $MaxStations & ".")
-  result[poAllLines] = OptionDoc(label: "Count on every line, not only the lines the shot reaches",
+  result[poAllLines] = OptionDoc(label: AllLinesLabel,
     explain: AllLinesHelp, value: onOff(n.allLines), change: NoiseChange)
-  result[poTemplateOnly] = OptionDoc(
-    label: "Only inside the template, when a relation file gives one",
+  result[poTemplateOnly] = OptionDoc(label: TemplateOnlyLabel,
     explain: TemplateOnlyHelp, value: onOff(n.templateOnly), change: NoiseChange)
   result[poUseTolerance] = OptionDoc(label: "Use the program's", explain: useProgram,
     change: QcCommand & "qcClearTolerance true." & KeepOnly)
@@ -337,7 +336,9 @@ func earlierDocs*(st: AppState; s: Session; c: FileRecord; i: int): array[Earlie
     else: ", including its " & $c.marks & " pick marks"
   result[epApply] = OptionDoc(id: "project.earlier.apply." & $i, label: "Apply them to this file",
     explain: applyHelp & applyNote, available: fits and checking.len == 0,
-    whyNot: (if checking.len > 0: checking & ". Its edits wait until that is done." else: ""),
+    whyNot: (if not fits: applyHelp
+    elif checking.len > 0: checking & ". Its edits wait until that is done."
+    else: ""),
     refused: ProjectDocsRefusal)
   result[epForget] = OptionDoc(id: "project.earlier.forget." & $i, label: "Forget them",
     explain: "Remove what is remembered about the earlier output" & pickMarks &

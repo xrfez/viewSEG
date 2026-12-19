@@ -10,15 +10,14 @@
 ## Its first-use height aims to show the headers through QC limits and is
 ## capped at 85% of the main viewport's work height.
 
-import std/[algorithm, math, os, options, strutils, times]
+import std/[math, os, options, strutils, times]
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[components, crsdef, join, noisearea, projectdocs, qclimits, sensors, state]
+import ../../core/[components, crsdef, noisearea, projectdocs, qclimits, sensors, state]
 from ../../core/optiondocs import OptionDoc
-from ../../core/app/relaunch import CloseProjectHelp
 import ../../core/underlayrows
 import ../../view/theme
-import chrome, clearsurvey, crschooser, focus, icons, jobsection, style
+import chrome, crschooser, focus, icons, jobsection, style
 
 type
   ProjectAsk* = enum

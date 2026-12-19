@@ -1183,9 +1183,9 @@ refused), the survey (what the records database holds, as "R 26 stations, S 5 st
 O 24 records": stations placed on the map or not; on the map, loading, being imported;
 each file as imported, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
-The survey buttons give the command's reason when survey work already runs. Update from
-the original and Import again also wait for a job-count commit and need the project's
-records database.
+The survey buttons give the command's reason when survey work already runs, or the
+changed originals name two relation files. Update from the original and Import again
+also wait for a job-count commit and need the project's records database.
 In **Sensors**, picking a different unit before typing a sensitivity shows the unit with
 `(draft)` in the combo until the sensitivity is kept.
 

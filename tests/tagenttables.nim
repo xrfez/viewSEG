@@ -12,12 +12,14 @@
 ## Leaving every Compare row unavailable fails "Compare swap unavailable with no traces".
 ## Settings: without the named part, "the named Settings read was refused".
 ## Removing either part-selection check exposes the Settings rows in the wrong read.
-## Making the rows depend on inProject fails "Settings settings.units unavailable without a project".
+## Making the rows depend on inProject fails
+## "Settings settings.units unavailable without a project".
 ## Project: without the named part, "the named Project read was refused". With Close project
 ## drawn with no project open, "Close project is offered with no project". With the project
 ## part reading the document's sensors, "the held sensor was not in project.sensors".
 ## With Update's relation-file refusal logged as an ignored command, "Update did not keep
-## the relation-file sentence".
+## the relation-file sentence". With Apply's whyNot left empty when the counts differ,
+## "an earlier output that does not fit gave no reason".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -753,7 +755,8 @@ proc projectCommandRows() =
     st.agentLevel = alKeep
     let located = send(request)
     if located.isError or "project.dataFolders" notin change or
-        not st.settle(st.project.folders[0].state == psFound and st.project.folders[0].path == moved):
+        not st.settle(st.project.folders[0].state == psFound and
+          st.project.folders[0].path == moved):
       failures.add "Locate did not identify its original folder: " & change & " " & located
 
     let survey = fx.surveySps()
@@ -865,6 +868,38 @@ proc updateRelationRow() =
     let reply = st.runCommand(fe, """{"kind":"update survey"}""", applied)
     doAssert sentence in reply and "Ignored" notin reply,
       "Update did not keep the relation-file sentence: " & reply
+
+proc earlierApplyWhy() =
+  ## Seen to fail: with whyNot left empty when the trace counts differ,
+  ## "an earlier output that does not fit gave no reason".
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    let path = fx.surveySegy()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path, listFolder: false)
+    doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0)
+    let s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
+    doAssert s.len > 0, "the shown file has no traces"
+    privateAccess(AppState)
+    st.earlier[s.path] = @[
+      FileRecord(traces: 0, name: "none.sgy"),
+      FileRecord(traces: s.len + 3, name: "other.sgy"),
+      FileRecord(traces: s.len, name: "same.sgy")]
+    let response = st.stateReport(Frontend(), """{"parts":["projectOptions"]}""")
+    doAssert not response.isError, response
+    var rows: array[3, JsonNode]
+    for i in 0..2: rows[i] = newJNull()
+    for entry in response.body["projectOptions"]["options"]:
+      let id = entry["id"].getStr
+      for i in 0..2:
+        if id == "project.earlier.apply." & $i: rows[i] = entry
+    doAssert rows[0]{"whyNot"}.getStr.startsWith("Not offered:"),
+      "an earlier output that does not fit gave no reason: " & $rows[0]
+    doAssert "how many traces" in rows[0]["whyNot"].getStr, $rows[0]
+    doAssert rows[1]{"whyNot"}.getStr.startsWith("Not offered:"),
+      "an earlier output that does not fit gave no reason: " & $rows[1]
+    doAssert $(s.len + 3) in rows[1]["whyNot"].getStr, $rows[1]
+    doAssert rows[2]{"whyNot"}.getStr.len == 0, "a fitting output was refused: " & $rows[2]
 
 var projectWriteGate: Gate
 
@@ -4183,6 +4218,7 @@ proc main*() =
   projectOptionsNamed()
   projectCommandRows()
   updateRelationRow()
+  earlierApplyWhy()
   projectCloseRow()
   heldCatalogs()
   storedBesideHeld()

@@ -941,7 +941,8 @@ proc missingGridsJson(state: AppState): JsonNode =
 proc projectSettingsJson(state: AppState): JsonNode =
   ## The project's own settings an agent can set, under the names the commands' fields have:
   ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
-  ## the project stores it), `vibProfile`, `vibWeights` (in effect; `vibWeightsStored`: the document holds some),
+  ## the project stores it), `vibProfile`, `vibWeights` (in effect;
+  ## `vibWeightsStored`: the document holds some),
   ## `sensors` (in effect, a `sensor` row each: `sensorComponent`, `sensorValue`,
   ## `sensorUnit`, the fields that command reads; `sensorsStored`: the document holds some) and
   ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output

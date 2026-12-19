@@ -196,7 +196,8 @@ below them, never `core/state`.
 `core/flows/base.nim` holds the writers every area uses: the disk thread and the closer
 thread, each started when first needed; a write handed to the records store, with what it
 was for; the log line of an ignored command, and the refusals that write it (an agent below
-the level a command needs, a write over a seismic file, a job-count commit that is running);
+the level a command needs, a write over a seismic file, a job-count commit that is running;
+`jobCountCommitRefusal` reads that last reason, beside `busyJobCounts`);
 a list of problems logged; the settings in effect and those kept; an edit made on what is in
 effect and on what a save writes, with the step kept for undo; a path of the file list that
 could not be shown; the pins that keep a job's survey and refs alive; and the edits a
@@ -230,7 +231,10 @@ on a job and its layer taken
 in (`loadSurvey`, `takeSurvey`, `loaded`), with the window book's size and tick for it; an
 open file's positions read; the O records derived from X records and an open file's records
 checked against the survey (`derivedFor`, `checkRecords`). Project imports and updates
-run through `startHeldImport`. The records database supplies the held files and counts
+run through `startHeldImport`. `applyCmdUpdateSurvey` writes an update refusal: a plain
+warning when two relation files are named, an ignored command otherwise.
+`surveyUpdateRefusal` reads that reason beside it. The records database supplies the held
+files and counts
 together (`adoptHeld`) and the map and match geometry on reopen (`restoreSurvey`).
 The module also ends imports (`finishImport`), handles the unload and units commands
 and marks the project document for saving (`projectChanged`).
@@ -267,7 +271,9 @@ routine, above `base`, `files`, `survey`, `records`, `geometry` and `plots`.
 It opens or makes a project (`openProject`, `newProject`), opens or makes the default
 (`openDefault`), says why an open failed (`openFailed`), and starts the project a run
 opens (`openStartupProject`). It sets the folder the default lives in (`keepDefaultProjectIn`)
-and says whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `core/state` imports
+and says whether a leave must be asked (`askBeforeLeaving`, `holdsLeave`). `closeProject`
+leaves for the default project. `projectCloseRefusal` reads why an agent's Close would be
+refused while work writes, beside that writer. `core/state` imports
 it as `flowProject` and passes on only `askBeforeLeaving`, `keepDefaultProjectIn`,
 `openStartupProject`, `takeWindows`, `SaveRetry`, `refreshFolderCopy`, `relaunchOnProjectChange`,
 `replyBeforeOpen`, `finishOpenReply` and `cancelOpenCheck`, which a window or the remote control
@@ -324,7 +330,8 @@ the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: `p
 It calls `base` to show a record and close unused files, and asks `plots` whether an analysis
 window still needs a file. It starts correlation with the chosen reference, shows the derived
 view while keeping the original open, and requests recording facts for the Files panel and
-the cut dialog. It also checks whether survey work can start, identifies files against the
+the cut dialog. It also checks whether survey work can start (`surveyWorkRefusal` reads the reason, beside
+`refuseSurveyWork` which writes the warning), identifies files against the
 records database, mirrors source edits into receiver gathers, and schedules time reads after
 a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
 files after disk changes or a change of options. It calls `survey` to load survey files,
