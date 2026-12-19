@@ -333,8 +333,9 @@ watch stops until the scan, which runs as a job, is done).
 `partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 
 `core/flows/references.nim` coordinates storing, generating, selecting, deleting and renaming
-archive entries. It takes completed reference jobs, updates the archive and open views, and
-clears a selection when its entry is deleted. It uses `base` to apply selection and command
+archive entries, the preview of a trace of each record and the reference windows (opening,
+closing, and re-reading one that follows the record on show). It takes completed reference
+jobs, updates the archive and open views, and clears a selection when its entry is deleted. It uses `base` to apply selection and command
 rules, `survey` to mark the project document changed, `files` to restart correlation and
 `plots` to show when a deleted reference is no longer available. `core/state` dispatches
 the commands and job replies.

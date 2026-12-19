@@ -1,4 +1,5 @@
-## Coordinates reference archive commands and applies replies from reference jobs.
+## Coordinates reference archive commands, the preview and windows of references, and applies
+## replies from reference jobs.
 
 import std/[importutils, sequtils, strutils]
 import parseSEG
@@ -6,8 +7,11 @@ from ../agentlevels import knChange
 import ../[analysis, appstate, command, edits, inbox, jobs, log, panels, project,
   referencejobs, references, session, tracerules]
 import ../app/[refindexask, vibchoices]
-from ../reads/files import chosenReference, editsAt, gatherOf, reversedOwnOrRule, traceRules
-from ../reads/survey import derivedShown, originIndex, refsWritable, shownDtMs
+from ../reads/files import chosenReference, editsAt, gatherOf, nextRefView, pilotOfRecord,
+  reversedOwnOrRule, traceRules
+from ../reads/spectra import pilotKeyOf
+from ../reads/survey import derivedShown, originIndex, pilotKey, refsWritable, shownDtMs,
+  shownRecord
 from base import commitKept, ignore
 from files import startCorrelate
 from plots import showCorrelationProblem
@@ -170,7 +174,8 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
     if state.plots[w].view == avCorrelation and not state.plots[w].frozen:
       state.showCorrelationProblem(w, sentence, name)
     elif state.plots[w].view == avVibrator:
-      state.plots[w].goneNote = sentence & " The choice is the recorded reference, or the aux reference."
+      state.plots[w].goneNote = sentence &
+        " The choice is the recorded reference, or the aux reference."
       state.plots[w].result.note = state.plots[w].goneNote
       state.plots[w].reference = ""
       inc state.plots[w].revision
@@ -248,9 +253,164 @@ proc takeReferences*(state: var AppState; m: sink Msg) =
     state.log.add(sevInfo, "references", "Generated the reference \"" & n.name & "\"" &
       n.index.lengthSaid(n.id) & ".")
   elif n.act == raRuleStored:
-    state.log.add(sevInfo, "references", "Stored the reference \"" & n.name & "\", a trace of each record.")
+    state.log.add(sevInfo, "references",
+      "Stored the reference \"" & n.name & "\", a trace of each record.")
   elif n.act == raRenamed:
     state.log.add(sevInfo, "references", "Renamed the reference to \"" & n.name & "\".")
   elif n.act == raDeleted:
     if not clearedChoice:
       state.log.add(sevInfo, "references", "Deleted the reference \"" & n.name & "\".")
+
+proc pilotPreviewAsk*(state: var AppState; cmd: Command) =
+  ## The pilot `cmd.refFromRecord` would take from the record on show, read off the
+  ## UI thread; what the dialog keeps until the new one is ready.
+  let rule = cmd.refFromRecord
+  let (i, g) = state.shownRecord
+  template shown: untyped = state.pilotShown
+  proc say(state: var AppState; problem, record: string; key: string) =
+    inc state.pilotShown.gen
+    state.pilotShown = PilotPreview(key: key, record: record, problem: problem,
+      gen: state.pilotShown.gen)
+  let bad = pilotProblem(rule)
+  if bad.len > 0:
+    state.say(bad, "", "bad")
+    return
+  if i < 0:
+    state.say(NoFilePilot, "", "none")
+    return
+  let s = state.sessions[i]
+  let edits = state.editsAt(s.path)
+  let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
+    state.traceRules)
+  let flip = trace >= 0 and state.reversedOwnOrRule(s, trace)
+  let key = pilotKey(rule, s.path, record, trace, flip, "",
+    if trace >= 0: pilotKeyOf(edits, trace) else: "")
+  if problem.len > 0:
+    state.say(problem, record, key)
+    return
+  if shown.key == key and (shown.waiting or shown.problem.len == 0): return
+  shown.key = key
+  shown.waiting = true
+  shown.record = record
+  shown.problem = ""
+  discard state.jobs.submit(JobSpec(title: "Read this record's reference", lane: jlInteractive,
+    reads: @[s.path]), pilotWork(s.filePtr, s.path, s.size, trace, rule, flip,
+    (if trace >= 0: edits.shiftOf(trace) else: 0.0), record, s.base + trace, 0, key,
+    rule.name, state.refsHome, state.inbox.poster))
+
+proc pilotReference*(state: var AppState; cmd: Command) =
+  ## Queues a job to store the pilot rule of `cmd.refFromRecord` in the reference archive.
+  let why = state.refsWritable
+  if why.len > 0:
+    state.ignore(cmd, why)
+    return
+  var rule = cmd.refFromRecord
+  let bad = pilotProblem(rule)
+  if bad.len > 0:
+    state.ignore(cmd, bad)
+    return
+  if rule.name.isEmptyOrWhitespace: rule.name = defaultPilotName(rule)
+  if state.refsLoaded:
+    let problem = state.refs.nameProblem(rule.name)
+    if problem.len > 0:
+      state.ignore(cmd, problem)
+      return
+  discard state.jobs.submit(JobSpec(title: "Store a trace of each record", lane: jlInteractive,
+    userWrite: true),
+    pilotRuleWork(rule, state.refsHome, state.inbox.poster))
+
+proc readPilotView(state: var AppState; wi: int; s: Session; trace: int; edits: FileEdits) =
+  ## Reads the pilot of trace `trace` of `s` for the window `refViews[wi]`, with the trace's
+  ## own reversal and time shift as they are now.
+  template w: untyped = state.refViews[wi]
+  w.waiting = true
+  w.noFile = false
+  w.pilotTrace = s.base + trace
+  w.pilotFlip = state.reversedOwnOrRule(s, trace)
+  w.pilotShiftMs = edits.shiftOf(trace)
+  discard state.jobs.submit(JobSpec(title: "Read the reference " & w.name,
+    lane: jlInteractive, reads: @[s.path]), pilotWork(s.filePtr, s.path, s.size, trace,
+    w.pilot, w.pilotFlip, w.pilotShiftMs, w.record, s.base + trace, w.id, "", w.name,
+    state.refsHome, state.inbox.poster))
+
+proc refreshPilotViews*(state: var AppState) =
+  ## The View windows of pilot rules follow the pilot trace's own reversal and time shift
+  ## (the correlation does), so that a window, the preview and a fixed copy always agree;
+  ## one whose file was closed takes the next file shown.
+  for wi in 0 ..< state.refViews.len:
+    template w: untyped = state.refViews[wi]
+    if w.pilot.trace <= 0 or w.waiting: continue
+    if w.pilotTrace >= 0:
+      let i = state.findTrace(w.pilotTrace)
+      if i >= 0:
+        let s = state.sessions[i]
+        let edits = state.editsAt(s.path)
+        if state.reversedOwnOrRule(s, w.pilotTrace - s.base) != w.pilotFlip or
+            edits.shiftOf(w.pilotTrace - s.base) != w.pilotShiftMs:
+          state.readPilotView(wi, s, w.pilotTrace - s.base, edits)
+    elif w.noFile:
+      let (si, g) = state.shownRecord
+      if si >= 0:
+        let s = state.sessions[si]
+        let edits = state.editsAt(s.path)
+        let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits,
+          state.traceRules)
+        w.record = record
+        w.noFile = false
+        if problem.len > 0:
+          w.note = problem
+        else:
+          w.note = ""
+          state.readPilotView(wi, s, trace, edits)
+
+proc viewReference*(state: var AppState; cmd: Command) =
+  ## Opens `cmd.refId` in its own window. The file under QC is not closed
+  ## and no plot is retargeted.
+  if not state.refsLoaded:
+    state.ignore(cmd, "the reference archive is still being read")
+    return
+  let i = state.refs.findId(cmd.refId)
+  if i < 0:
+    state.ignore(cmd, "there is no reference \"" & cmd.refId & "\" in the archive")
+    return
+  let e = state.refs.entries[i]
+  if e.isPilot:
+    let id = state.nextRefView()
+    let rule = pilotRuleOf(e)
+    var w = RefView(id: id, refId: e.id, name: e.name, pilot: rule, pilotTrace: -1)
+    let (si, g) = state.shownRecord
+    if si < 0:
+      w.note = NoFilePilot
+      w.noFile = true
+      state.refViews.add w
+      return
+    let s = state.sessions[si]
+    let edits = state.editsAt(s.path)
+    let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
+      state.traceRules)
+    w.record = record
+    if problem.len > 0:
+      w.note = problem
+      state.refViews.add w
+      return
+    state.refViews.add w
+    state.readPilotView(state.refViews.high, s, trace, edits)
+    return
+  if e.blocked or not singleFileName(e.file):
+    state.ignore(cmd, "the reference \"" & e.name &
+      "\" names a file outside the archive: it was not opened")
+    return
+  if e.missing:
+    state.ignore(cmd, "the reference \"" & e.name & "\" has no file: it was not opened")
+    return
+  let id = state.nextRefView()
+  state.refViews.add RefView(id: id, refId: e.id, name: e.name, waiting: true,
+    fromMs: timeStart(e), dtMs: (if e.intervalUs > 0: e.intervalUs / 1000 else: 0.0))
+  discard state.jobs.submit(JobSpec(title: "Read the reference " & e.name,
+    lane: jlInteractive), viewWork(state.refsHome, e.file, e.id, e.name, id,
+    timeStart(e), state.inbox.poster))
+
+proc closeRefView*(state: var AppState; cmd: Command) =
+  ## Closes the reference window `cmd.refWindow`.
+  let i = state.refViews.findIt(it.id == cmd.refWindow)
+  if i >= 0: state.refViews.delete i

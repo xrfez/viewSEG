@@ -704,7 +704,7 @@ proc editsRevision*(state: AppState): int =
 type
   EditsSnapshot* = object
     ## A copy of the per-file edits, for a worker.
-    byKey*: Table[string, FileEdits] ## the file edits keyed by path
+    byKey*: Table[string, FileEdits] ## the file edits keyed by the file's disk path (`keyOf`)
     alias*: Table[string, string]    ## maps an alternate opened path to its edits key
 
 proc editsSnapshot*(state: AppState): EditsSnapshot =
