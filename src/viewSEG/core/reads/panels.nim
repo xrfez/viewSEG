@@ -4,16 +4,20 @@
 ## units a survey layer, a break and a station move are shown in. Which
 ## first-break result a record panel shows, whether that panel's drive is slow,
 ## the break view those picks are shown as, and the picks as that panel's overlay
-## shows them, are read here too. Writers stay in `core/state`.
+## shows them, are read here too, with what a panel, the file list or the Headers window
+## waits for that its drive does not answer (`Waiting`), a panel's window title and its
+## tiles. Writers stay in `core/state`.
 
-import std/[algorithm, importutils, math, options, sequtils, sets, strutils, tables]
+import std/[algorithm, importutils, math, options, sequtils, sets, strutils, tables, times]
+from std/os import extractFilename
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 from ../shotfollow import ShotQuery
-import ../[compare, coordreport, filelist, firstbreaks, inspector, jobs, join, log, mapstate,
-  panels, pathlist, project, qclimits, recordqc, selection, session, settings,
+import ../[compare, coordreport, filelist, filesystem, firstbreaks, inbox, inspector, jobs, join,
+  log, mapstate, panels, pathlist, project, qclimits, recordqc, selection, session, settings,
   shotfollowtarget, shotlayout, shotlog, shots, spectra, spectrumreader, spread, stationmoves,
-  survey, tracerules, watch]
+  survey, tiles, tracerules, watch]
+from ../reader import PanelReader, silentFor
 import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
@@ -28,7 +32,31 @@ privateAccess(AppState)
 privateAccess(BreakView)
 privateAccess(ProjectState)
 privateAccess(Pending)
+privateAccess(Reopen)
 privateAccess(ShotLogWork)
+
+type
+
+  WaitKind* = enum
+    ## What does not answer (`waiting`, `listingWait`).
+    wkNone = "none"
+    wkOpening = "opening"       ## the open of the file a panel is to show
+    wkReading = "reading"       ## a panel's read of the file it shows
+    wkUnreadable = "unreadable" ## the file a panel shows cannot be read now (its drive went away)
+    wkListing = "listing"       ## the listing of the folder
+    wkWatching = "watching"     ## a look at the folder listed
+    wkHeaders = "headers"
+      ## the Headers window's read of a file's headers or samples
+
+  Waiting* = object
+    ## Something the user waits for that the drive does not answer: what the
+    ## plot and the Files window say, with Cancel and Retry.
+    kind*: WaitKind
+    path*: string ## the file or the folder
+    silent*: Duration ## how long it has not answered (on `fs.now`)
+    job*: JobId = NoJob ## the job Cancel stops (an open, a listing); `NoJob` for none
+    why*: string ## wkUnreadable: why, in plain words
+    cause*: UnreadCause ## wkUnreadable: a drive that fails, a file cut short, or a stop
 
 # --------------------------------------------------------------- reading --
 
@@ -800,3 +828,110 @@ proc surveyStatuses*(st: AppState; traces: openArray[TraceDetail]): seq[SurveySt
     if i >= 0 and d.problem.len == 0:
       let j = st.joinedOf(st.sessions[i].id)
       if j >= 0: result[k] = surveyStatus(st.survey.joins[j], d)
+
+
+func tiles*(state: AppState; panelIndex: int): lent seq[Tile] {.inline.} =
+  ## The tiles kept for `panels[panelIndex]`, oldest first: draw them in
+  ## that order. Each has its own `id`, never reused.
+  state.tiles[panelIndex]
+
+func sorting*(state: AppState; panelIndex: int): bool =
+  ## Whether `panels[panelIndex]`'s traces were given a new order since it
+  ## was shown and no tile in that order has come yet: the plot still shows
+  ## the old order.
+  template p: untyped = state.panels[panelIndex]
+  template t: untyped = state.tiles[panelIndex]
+  p.orderGen > p.sourceGen and (t.len == 0 or t[^1].request.gen < p.orderGen)
+
+
+
+func windowTitle*(state: AppState; id: PanelId): string =
+  ## The title of panel `id`'s window: what it shows, numbered from the
+  ## second of a kind on ("Seismic", "Seismic 2", "Aux"; `panels`).
+  let k = state.findPanel(id)
+  if k < 0: "Seismic" else: windowTitle(state.panels, k)
+
+proc watchLook*(state: AppState): Duration =
+  ## How long the folder's watch took for its last look (it runs on its own
+  ## thread); zero before the first.
+  state.watch.lookTime
+
+func reopening*(state: AppState; panel: PanelId): tuple[path: string; waiting: bool] =
+  ## The file `panel` lets go of because another program changed it, and
+  ## shows again: `waiting` until the file stops changing, then while it
+  ## opens. ("", false) for none.
+  for r in state.reopens:
+    if r.panel == panel: return (r.path, true)
+  let k = state.findPanel(panel)
+  if k >= 0 and state.shownFile(k) < 0 and state.panels[k].layers.len > 0 and
+      state.panels[k].layers[0].source.kind == lsRecord:
+    for o in state.opening:
+      if not o.unwanted and o.panel == panel:
+        return (o.path, false)
+  ("", false)
+
+proc waiting*(state: AppState; panelIndex: int; now = fs.now()): Waiting =
+  ## What `panels[panelIndex]` waits for that its drive does not answer: the
+  ## open of the file it is to show, or its read, once either has been
+  ## silent `StallAfter`; or why its file cannot be read now. None
+  ## otherwise. Each frame: a few locks taken briefly.
+  template p: untyped = state.panels[panelIndex]
+  result = Waiting(job: NoJob)
+  for o in state.opening:
+    if not o.unwanted and (o.panel == p.id or (o.panel == NoPanel and p.id == MainPanel)):
+      let info = state.jobs.info(o.job)
+      if info.isSome:
+        let silent = info.get.notAnsweringFor(now)
+        if silent > initDuration():
+          return Waiting(kind: wkOpening, path: o.path, silent: silent, job: o.job)
+  let i = state.shownFile(panelIndex)
+  if i < 0: return
+  let silent = state.readers[panelIndex].silentFor(now)
+  if silent >= StallAfter:
+    return Waiting(kind: wkReading, path: state.sessions[i].path, silent: silent, job: NoJob)
+  for u in state.unread:
+    if u.panel == p.id:
+      return Waiting(kind: wkUnreadable, path: state.sessions[i].path, job: NoJob, why: u.why,
+        cause: u.cause)
+
+func words*(w: Waiting): string =
+  ## What the plot or the Files window says of `w`, in plain words; "" for
+  ## none.
+  let name = w.path.extractFilename
+  let silent = "not answering for " & $max(1, w.silent.inSeconds) & " s"
+  case w.kind
+  of wkNone: ""
+  of wkOpening: "Opening " & name & ": " & silent & " (its drive may be slow, or gone)."
+  of wkReading: "Reading " & name & ": " & silent & " (its drive may be slow, or gone). " &
+    "The plot shows what was read before."
+  of wkUnreadable: w.why
+  of wkListing: "Listing " & name & ": " & silent & " (its drive may be slow, or gone)."
+  of wkWatching: name & ": " & silent & "; the list is as it was read last."
+  of wkHeaders: "Reading " & name & " for the Headers window: " & silent & " (its drive may " &
+    "be slow, or gone). The window shows what was read before; another file can be looked at " &
+    "meanwhile."
+
+proc headersWait*(state: AppState; now = fs.now()): Waiting =
+  ## What the Headers window waits for that its drive does not answer: its
+  ## reader's read of a file, once silent `StallAfter`. None otherwise.
+  result = Waiting(job: NoJob)
+  if not state.inspector.isNil:
+    let silent = state.inspector.silentFor(now)
+    if silent >= StallAfter:
+      result = Waiting(kind: wkHeaders, path: state.inspector.readingPath, silent: silent,
+        job: NoJob)
+
+proc listingWait*(state: AppState; now = fs.now()): Waiting =
+  ## What the file list waits for that its drive does not answer: the
+  ## listing of the folder, or a look at it once listed. None otherwise.
+  result = Waiting(job: NoJob)
+  let title = if state.files.folder.len > 0: state.files.folder else: state.files.title
+  if state.files.job != NoJob:
+    let info = state.jobs.info(state.files.job)
+    if info.isSome:
+      let silent = info.get.notAnsweringFor(now)
+      if silent > initDuration():
+        return Waiting(kind: wkListing, path: title, silent: silent, job: state.files.job)
+  let look = state.watch.lookingFor(now)
+  if look >= StallAfter:
+    result = Waiting(kind: wkWatching, path: title, silent: look, job: NoJob)

@@ -132,6 +132,10 @@ those picks are shown as, the picks as that panel's overlay shows them (`shownBr
 and whether that view is cached (`shownBreaksKept`). Both `breakOffsetUnit` overloads read
 the offset unit here. `SurveyStatus`, `surveyStatus` and `surveyStatuses` say what the
 survey did for a trace of a matched file.
+It also holds what a panel or the Files and Headers windows wait for when a drive does not
+answer (`WaitKind`, `Waiting`, `waiting`, `headersWait`, `listingWait`, `words`), a panel's
+window title (`windowTitle`), its tiles (`tiles`, `sorting`), how long the folder watch took
+(`watchLook`) and the file a panel lets go of for another program (`reopening`).
 `core/reads/helpers.nim` turns a count into words, says whether a number is finite and
 above zero, and says what of the survey files named to a join is on the map.
 `core/reads/linking.nim` reads a trace's survey keys and station words, why a hovered point
