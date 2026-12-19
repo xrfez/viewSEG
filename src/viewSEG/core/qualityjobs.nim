@@ -966,7 +966,6 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
     receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
     amplitude = AmplitudeParams(); jobCounts = JobCountScan();
     minSnrDb = none(float64)): JobWork {.jobMaker.} =
-  ## Tests each measured trace SNR against `minSnrDb` when set, independently of noise.
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -1007,7 +1006,8 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
-  ## path the scan names. A path with no edits is left out.
+  ## path the scan names. A path with no edits is left out. Each measured trace SNR is
+  ## tested against `minSnrDb` when set, independently of noise.
   for path in paths:
     var key = ""
     let disk = diskOf(path)
@@ -1039,12 +1039,12 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
     jobCounts = JobCountScan(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
-  ## Applies the supplied minimum SNR throughout the scan, including deferred files.
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
   ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`,
   ## `join` and `jobCounts` reached in place as it reaches them). `note.capped` says the list
   ## stopped at the file limit: it is set through its address too, and the caller keeps it
-  ## alive until the work is back.
+  ## alive until the work is back. The supplied minimum SNR applies throughout the scan,
+  ## including deferred files.
   let into = sink
   let noted = note
   result = proc (ctx: JobContext) {.gcsafe.} =

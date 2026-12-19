@@ -80,11 +80,11 @@ func snrCount(tested, count: int): JsonNode =
   if tested == 0: newJNull() else: %count
 
 proc qualityRun*(run: FolderRun; page: Page; minSnrDb: Option[float64]): JsonNode =
-  ## Hides stale rows and totals when the current minimum differs from the scan's.
   ## The Trace quality folder run: its state and, when done, the stations of the side with
   ## more traces (named by `side`), plus the notes the window shows for a mix, for files
   ## taken or left out, and for files that could not be read. The summary gives the applied
   ## minimum SNR in dB. Both SNR counts are null wherever no trace was tested.
+  ## Stale rows and totals are hidden when the current minimum differs from the scan's.
   result = runJson(run)
   if run.stage != rsDone: return
   let sink = QualitySink(run.sink)

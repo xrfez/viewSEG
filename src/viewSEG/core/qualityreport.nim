@@ -535,9 +535,9 @@ proc stationsCsv*(rows: openArray[StationRow]): string =
       noiseCell(r.snrTested, r.snrTested), noiseCell(r.snrTested, r.lowSnr))
 
 proc totalsCsv*(t: Totals; side = ssReceivers; minSnrDb = none(float64)): string =
-  ## Includes the applied minimum in dB and leaves untested SNR counts blank.
   ## One header and one totals line. The records measured whole are receiver gathers for
-  ## `ssSources` (the receiver gathers' report).
+  ## `ssSources` (the receiver gathers' report). Includes the applied minimum in dB and leaves untested
+  ## SNR counts blank.
   let whole = if side == ssSources: "receiver gathers measured whole: "
               else: "records measured whole: "
   result = csvLine("files", "traces", "killed", "bad", "stations", "stations with a bad trace",
