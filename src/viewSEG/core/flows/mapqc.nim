@@ -120,12 +120,12 @@ proc keepBreaks(state: var AppState; found: sink FirstBreaks) =
   state.breaks.add found
 
 proc followFirstBreaks(state: var AppState) =
-  # The first-break overlay's jobs follow what the panels show: a record a
-  # panel with the overlay on shows, as its file's keys and killed traces
-  # are now, is found once (`core/firstbreakjobs`) and kept (the last few
-  # records stay, so stepping back is instant); a result or a job of a key
-  # no panel wants any more (an edit, a join, another record of the same
-  # panel) is dropped, and a job still running is cancelled.
+  # The first-break overlay's jobs follow what the panels show: a record a panel with the
+  # overlay on shows, as its file's keys and killed traces are now, is found once
+  # (`core/firstbreakjobs`) and kept (the last few records stay, so stepping back is instant);
+  # a result or a job of a key no panel wants any more (an edit, a join, another record of the
+  # same panel) is dropped, except a failed pick the record check still owns
+  # (`RecordQc.pickKey`), and a job still running is cancelled.
   var wanted: seq[(BreakKey, int)]
   for k in 0 ..< state.panels.len:
     let (on, key, i) = state.breakKeyOf(k)
