@@ -2,6 +2,9 @@
 ## started at another level than the saved one, and the status line's chip.
 
 import ../core/agentlevels
+from ../core/settingsdocs import levelLabel, levelLine
+
+export levelLabel, levelLine
 
 const
   AgentSection* = "Agent"
@@ -15,23 +18,6 @@ const
     "the project already keeps follows the level."
     ## Explains approval and run grants in Settings > Agent.
   ChipTip* = "The level agent control runs at. Click to change it in Settings."
-
-func levelLabel*(level: AgentLevel): string =
-  ## The radio button's text for `level`.
-  case level
-  of alLook: "Look"
-  of alChange: "Change"
-  of alKeep: "Keep"
-  of alWrite: "Write"
-
-func levelLine*(level: AgentLevel): string =
-  ## One plain line: what an agent may do at `level`.
-  case level
-  of alLook: "Read what is shown; change nothing."
-  of alChange: "Change what is shown, for this session; nothing is kept."
-  of alKeep: "Also change what the project and the settings keep, and keep trace edits and " &
-    "Treat as with the file. (the default)"
-  of alWrite: "Also request supported file writes outside the project."
 
 func startedAtLine*(live, saved: AgentLevel): string =
   ## Said when this run's level (from the start flag) is not the saved one;

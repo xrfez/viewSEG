@@ -10,6 +10,9 @@
 ## Compare: without the named part, "the named Compare read was refused".
 ## Removing either half of the named-only check exposes the rows in the wrong read.
 ## Leaving every Compare row unavailable fails "Compare swap unavailable with no traces".
+## Settings: without the named part, "the named Settings read was refused".
+## Removing either part-selection check exposes the Settings rows in the wrong read.
+## Making the rows depend on inProject fails "Settings settings.units unavailable without a project".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -236,6 +239,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
 import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs,
   references, seismicdocs, spectrumdocs, units, vibdocs]
 from viewSEG/core/analysis import PhaseAgainst
+from viewSEG/core/itempool import MaxItemThreads
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, pathLine
@@ -1633,6 +1637,64 @@ proc main*() =
       doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
         "adds the template" notin full.row("save")["change"].getStr,
         "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
+
+  block settingsOptionsNamed:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let fe = Frontend()
+      proc readOptions(): JsonNode =
+        let reply = st.stateReport(fe, """{"parts":["settingsOptions"]}""")
+        doAssert not reply.isError and reply.body.hasKey("settingsOptions"),
+          "the named Settings read was refused"
+        result = reply.body["settingsOptions"]
+
+      proc checkRows(project: string) =
+        let part = readOptions()
+        var ids = @["settings.units", "settings.unit.metric", "settings.unit.imperial",
+          "settings.threads"]
+        for n in 0..MaxItemThreads: ids.add "settings.threads." & $n
+        ids.add ["noise.choice", "settings.noise.choice.time", "noise.edge-ms",
+          "settings.noise.choice.radius", "noise.radius", "settings.noise.steps",
+          "settings.noise.steps.count",
+          "settings.noise.all-lines", "settings.noise.fallback", "settings.noise.template-only",
+          "settings.agent.look", "settings.agent.change", "settings.agent.keep",
+          "settings.agent.write"]
+        doAssert part["options"].len == ids.len, "the Settings read dropped a row"
+        for i, id in ids:
+          let row = part["options"][i]
+          doAssert row["id"].getStr == id, $row
+          doAssert row["available"].getBool and not row.hasKey("whyNot"),
+            "Settings " & id & " unavailable " & project
+          doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+          if id.startsWith("noise.") or id in ["settings.noise.choice.time",
+              "settings.noise.choice.radius", "settings.noise.steps"]:
+            doAssert "settingsOptions.noiseOptions" in row["change"].getStr and
+              not row.hasKey("refused"), $row
+          else:
+            doAssert row["refused"].getStr.len > 0 and not row.hasKey("change"), $row
+        let map = st.stateReport(fe, """{"parts":["map"]}""").body["map"]
+        doAssert part["noiseOptions"] == map["noiseOptions"]
+
+      checkRows("without a project")
+      doAssert not st.stateReport(fe, "{}").body.hasKey("settingsOptions"),
+        "the overview includes Settings options"
+      doAssert not st.stateReport(fe, """{"parts":["map"]}""").body.hasKey("settingsOptions"),
+        "an unrelated read includes Settings options"
+      doAssert "settingsOptions" in toolList(), "the Settings part is missing from the tool list"
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "settings-project")
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+      checkRows("with a project")
+      st.agentLevel = alKeep
+      var args = readOptions()["noiseOptions"]
+      args["choice"] = %"steps"
+      args["edgeMs"] = %70.0
+      args["radius"] = %120.0
+      var applied = false
+      let reply = st.runCommand(fe, $(%*{"kind": "noise options", "noiseOptions": args}), applied)
+      doAssert applied and not reply.isError, reply
+      doAssert readOptions()["noiseOptions"] == args
+      checkRows("with changed noise options")
 
   block compareOptionsNamed:
     withFixtures fx:

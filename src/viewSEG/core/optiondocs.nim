@@ -6,7 +6,7 @@
 ##
 ## The window draws a tooltip from `filterTip` and `layerTip`; `filterDocs`
 ## and `layerDocs` give the same sentences, with the state, to the agent.
-## `noiseDocs` describes the global noise exclusion controls in the map state, and
+## `noiseDocs` serves the Map state and the Settings window, and
 ## `shotLogDocs` the Shot log window's controls, and
 ## `shotColumnsDocs` the Columns window of a shot-log import, and
 ## `componentColourDocs` the component colours in their state part.
@@ -192,17 +192,43 @@ func filterDocs*(st: AppState): seq[OptionDoc] =
   ## The map's filter checkboxes, in draw order, with their state now.
   for (_, _, doc) in st.filterRows: result.add doc
 
-func noiseDocs*(noise: NoiseSettings): array[3, OptionDoc] =
-  ## The global noise exclusion options and the command that keeps them.
-  [OptionDoc(id: "noise.choice", label: "Noise exclusion area",
-    value: $noise.choice, available: true, change: NoiseChange,
-    explain: "How the noisy-trace test sets the area it leaves out of its judgement."),
-    OptionDoc(id: "noise.edge-ms", label: "A fixed time", unit: "ms",
-      value: $noise.edgeMs, available: true, change: NoiseChange,
-      explain: "With a fixed time, traces whose modelled first break arrives earlier are left out."),
-    OptionDoc(id: "noise.radius", label: "A radius", unit: "offsets' length unit",
-      value: $noise.radius, available: true, change: NoiseChange,
-      explain: "With a radius, traces within this distance of the shot or receiver are left out.")]
+type
+  NoiseDocView* = enum ## Where the program's noise options are presented.
+    ndMap              ## The Map state part's summary of the options.
+    ndSettings         ## The Settings window's labels and tooltips.
+
+const
+  NoiseChoiceLabels: array[NoiseDocView, string] = ["Noise exclusion area", $ncAuto]
+  NoiseTimeLabels: array[NoiseDocView, string] = [$ncTime, "ms, on the first-break model"]
+  NoiseRadiusLabels: array[NoiseDocView, string] =
+    [$ncRadius, "from the source, in the offsets' unit"]
+  NoiseChoiceTips: array[NoiseDocView, string] = [
+    "How the noisy-trace test sets the area it leaves out of its judgement.",
+    "The area is found from the record: the first-break model's arrival when there is one, " &
+      "else a radius from the offsets or from the header coordinates, else a number of " &
+      "stations either side of the source; with none of these every trace is judged. " &
+      "The result says which one it used."]
+  NoiseTimeTips: array[NoiseDocView, string] = [
+    "With a fixed time, traces whose modelled first break arrives earlier are left out.",
+    "The traces whose first break the model puts earlier than this time are left out of the " &
+      "judgement. It needs the first-break model: a record without one has every trace judged."]
+  NoiseRadiusTips: array[NoiseDocView, string] = [
+    "With a radius, traces within this distance of the shot or receiver are left out.",
+    "The traces nearer the source than this distance are left out of the judgement, in the " &
+      "length unit of the offsets (metres or feet). It needs offsets or coordinates."]
+
+func noiseDocs*(noise: NoiseSettings; view: NoiseDocView): array[3, OptionDoc] =
+  ## The shared program noise options with the labels and explanations for `view`.
+  [OptionDoc(id: "noise.choice", label: NoiseChoiceLabels[view],
+    value: $noise.choice, available: true, change: NoiseChange, explain: NoiseChoiceTips[view]),
+    OptionDoc(id: "noise.edge-ms", label: NoiseTimeLabels[view], unit: "ms",
+      value: $noise.edgeMs, available: true, change: NoiseChange, explain: NoiseTimeTips[view]),
+    OptionDoc(id: "noise.radius", label: NoiseRadiusLabels[view], unit: "offsets' length unit",
+      value: $noise.radius, available: true, change: NoiseChange, explain: NoiseRadiusTips[view])]
+
+func noiseDocs*(noise: NoiseSettings): array[3, OptionDoc] {.inline.} =
+  ## The global noise exclusion options as summarized in the Map state part.
+  noise.noiseDocs(ndMap)
 
 type
   ShotLogOption* = enum ## Controls of the Shot log window in draw order.

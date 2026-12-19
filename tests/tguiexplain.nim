@@ -64,6 +64,9 @@
 ## Replacing the field chooser's tooltip with "Wrong field filter help" fails the
 ## named-read comparison for table-fields.filter.
 ##
+## Changing the Settings Units help in the table while drawing its old words fails
+## "Settings settings.units tooltip cut".
+##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
@@ -74,6 +77,7 @@ from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
+from viewSEG/core/itempool import MaxItemThreads
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
@@ -403,16 +407,18 @@ proc main*() =
     # --- the Seismic plot, and the map beside it
     step("the record and the survey", noop, proc (f: FrameInfo): bool =
       f.answered and f.markOf("map.data").size.x > 0 and f.markOf("plot.explain").size.x > 0)
-    proc reportTip(window, prefix, id, mark: string; field = "explain"; leading = "") =
+    proc reportTip(window, prefix, id, mark: string; field = "explain"; leading = "";
+        rowId = "") =
       let part = prefix & "Options"
       let request = $(%*{"parts": [part]})
+      let expectedId = if rowId.len == 0: prefix & "." & id else: rowId
       var expected = ""
       var cutFrames = 0
       proc start(f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
         for row in f.report(request)[part]["options"]:
-          if row["id"].getStr == prefix & "." & id:
+          if row["id"].getStr == expectedId:
             expected = row{field}.getStr
             if field == "whyNot" and expected.len == 0:
               expected = row["explain"].getStr
@@ -1254,6 +1260,35 @@ proc main*() =
     for column in ["file", "outcome", "written", "dropped", "notes"]:
       let id = "results." & column
       reportTip("Output", "output", id, "output." & id)
+
+    click("menu.Project")
+    click("menu.Settings...")
+    step("all Settings sections fit", proc (f: FrameInfo) =
+      igSetWindowSize_Str("###settings", ImVec2_c(x: 660, y: 850), ImGui_Cond_Always.cint),
+      proc (f: FrameInfo): bool =
+        f.markOf("settings.agent write").pos.y in 100'f32..900'f32)
+    proc settingsTip(id, mark: string) =
+      reportTip("Settings", "settings", id, "settings." & mark, rowId = id)
+    for (id, mark) in [("settings.units", "units"), ("settings.unit.metric", "unit Metric"),
+        ("settings.unit.imperial", "unit Imperial"), ("settings.threads", "threads choice"),
+        ("noise.choice", "noise choice auto"), ("settings.noise.choice.time", "noise choice time"),
+        ("noise.edge-ms", "noise time"), ("settings.noise.choice.radius", "noise choice radius"),
+        ("noise.radius", "noise radius"), ("settings.noise.steps", "noise choice steps"),
+        ("settings.noise.steps.count", "noise steps"), ("settings.noise.all-lines",
+            "noise all lines"),
+        ("settings.noise.fallback", "noise fallback steps"),
+        ("settings.noise.template-only", "noise template only")]:
+      settingsTip(id, mark)
+    for level in ["look", "change", "keep", "write"]:
+      settingsTip("settings.agent." & level, "agent " & level)
+    click("settings.threads choice")
+    settingsTip("settings.threads.0", "threads auto")
+    for n in 1..<MaxItemThreads:
+      settingsTip("settings.threads." & $n, "threads " & $n)
+    step("the thread menu scrolls to the last entry", proc (f: FrameInfo) =
+      f.scrollWheel(f.markOf("settings.threads " & $(MaxItemThreads - 1)).centre, -2), after(6))
+    settingsTip("settings.threads." & $MaxItemThreads, "threads " & $MaxItemThreads)
+    click("settings.threads 2")
 
     var at = 0
     var started = false

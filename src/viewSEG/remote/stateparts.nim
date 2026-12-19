@@ -7,7 +7,7 @@ import ../core/[agentask, agentlevel, comparedocs, explain, firstbreaks, gainlab
   join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs, outputdocs,
   outputtextdocs, plotdocs, properties, reopendocs,
   reportdocs,
-  seismicdocs,
+  seismicdocs, settingsdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
   state, traceorder,
   tracerules, treatas, units, versions, vibdocs, vibqcdocs]
@@ -119,6 +119,8 @@ const
       about: "The compare window: slots A and B, the correlation table and the Explain texts."),
     StatePart(name: "compareOptions",
       about: "The Compare two traces controls and display settings, only when named."),
+    StatePart(name: "settingsOptions",
+      about: "The Settings window controls and their current values, only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1353,6 +1355,11 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     let part = optionsJson(state.compareDocs)
     part["compareShow"] = toJson(state.compareOptions)
     r["compareOptions"] = part
+  if parts != nil and "settingsOptions" in wanted:
+    let options = newJArray()
+    for row in state.settings.settingsRows(state.agentLevel): options.add optionJson(row)
+    r["settingsOptions"] = %*{"options": options,
+      "noiseOptions": toJson(state.settings.noise.noiseOptionsOf)}
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1448,6 +1455,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `outputTextOptions` and `outputBinaryOptions` give each window's controls when named,
   ## independently of the frontend. `compareOptions` gives the Compare controls and
   ## its `compareShow` object in the form the display command takes, only when named.
+  ## `settingsOptions` gives the Settings controls and the command-ready `noiseOptions`.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.

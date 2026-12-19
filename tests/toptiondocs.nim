@@ -73,7 +73,8 @@ import std/[assertions, importutils, json, options, os, sequtils, sets, strutils
 import viewSEG/core/[agentlevel, command, comparedocs, filesdocs, foldjobs, headersdocs, mapdocs,
   mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
-  reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
+  reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
+  spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
   underlaystate, underlays, vibdocs, vibqcdocs, windowbook]
@@ -168,6 +169,21 @@ proc main*() =
     for id in ["outputBinary.save", "outputBinary.save.new"]:
       doAssert "project.binaryHeaders.items" in rows.rowOf(id).change,
         id & " does not name the whole set's location"
+
+  block settingsWindowOptions:
+    let saved = Settings()
+    let rows = saved.settingsDocs(alKeep)
+    let map = saved.noise.noiseDocs
+    let window = saved.noise.noiseDocs(ndSettings)
+    doAssert map[0].label == "Noise exclusion area" and window[0].label == "Automatic"
+    for i, option in [soNoiseAuto, soTimeBox, soRadiusBox]:
+      doAssert rows[option].id == map[i].id and rows[option].value == map[i].value
+      doAssert rows[option].unit == map[i].unit and map[i].change in rows[option].change
+      doAssert rows[option].label == window[i].label and rows[option].explain == window[i].explain
+    doAssert rows[soNoiseTime].explain == window[1].explain
+    doAssert rows[soNoiseRadius].explain == window[2].explain
+    doAssert rows[soKeep].value == "on" and rows[soLook].value == "off"
+    doAssert rows[soStepsBox].value == rows[soFallback].value
 
   block compareWindowOptions:
     # Formatting unset times as numbers fails the checks for off and span defaults.

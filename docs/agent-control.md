@@ -239,6 +239,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `properties` | no | The properties of the file the Seismic window shows. |  |
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
 | `compareOptions` | no | The Compare two traces controls and display settings, only when named. |  |
+| `settingsOptions` | no | The Settings window controls and their current values, only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -589,6 +590,14 @@ read `compareOptions.compareShow`, change the fields the row names, and send it 
 `compareShow` with `compare display`. A null `shiftMs` clears the typed shift. Whole
 sets both `fromMs` and `toMs` to null. The `compare` part still gives the result and
 any reason a comparison could not be drawn.
+
+Request `{"parts":["settingsOptions"]}` for the Settings window's labels, tooltips and
+current values in draw order. The settings are available with or without a project. The
+fallback count appears in the window when Automatic is selected. For the noise exclusion
+choice, time and radius, `settingsOptions.noiseOptions` gives the arguments for
+`noise options`. It holds the program's values, and project noise overrides take
+precedence. Units, thread count, station counts, the template checkbox and the live agent
+level are changed by the user.
 
 ### Commands
 

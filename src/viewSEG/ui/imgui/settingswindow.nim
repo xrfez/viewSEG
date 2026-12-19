@@ -1,12 +1,12 @@
-## Project > Settings: the Units choice, Metric (the default) or Imperial. What a
-## plot shows and what its boxes ask for follow it. What is stored stays in
-## SI. An ordinary dockable window.
+## Project > Settings draws its controls and hover help from the Settings option rows.
 
 import std/math
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[agentlevels, firstbreaks, itempool, noisearea, qclimits, state, units]
-import ../../view/[agentwords, theme]
+import ../../core/[agentlevels, firstbreaks, itempool, noisearea, qclimits, settingsdocs, state, units]
+from ../../core/optiondocs import OptionDoc
+from ../../view/agentwords import AgentIntro, AgentSection, StillRefused, startedAtLine
+import ../../view/theme
 import icons, marks, style
 
 type
@@ -34,19 +34,6 @@ proc tip(text: string) =
     igPopTextWrapPos()
     igEndTooltip()
 
-const NoiseTips: array[NoiseChoice, string] = [
-  "The area is found from the record: the first-break model's arrival when there is one, " &
-    "else a radius from the offsets or from the header coordinates, else a number of " &
-    "stations either side of the source; with none of these every trace is judged. " &
-    "The result says which one it used.",
-  "The traces whose first break the model puts earlier than this time are left out of the " &
-    "judgement. It needs the first-break model: a record without one has every trace judged.",
-  "The traces nearer the source than this distance are left out of the judgement, in the " &
-    "length unit of the offsets (metres or feet). It needs offsets or coordinates.",
-  "The traces within this many stations of the source, along each receiver line, are left " &
-    "out of the judgement. Each line is counted on its own: the count never runs onto " &
-    "another receiver line."]
-
 proc numberBox(id: string; value: float64; format: string; typed: var float64): bool =
   ## A box for a number that acts as it is typed: true on each change, the value in `typed`.
   var v = cdouble(value)
@@ -62,7 +49,8 @@ proc noModelNote(st: AppState): string =
     if b.key == k and b.state == bkDone and not b.hasModel:
       return "The record shown has no first-break model, so no time can be used there."
 
-proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: Theme): bool =
+proc drawNoiseSettings(st: AppState; s: var NoiseSettings;
+    rows: array[SettingsOption, OptionDoc]; marks: var Marks; t: Theme): bool =
   ## The noisy-trace test's choice of exclusion area; true when it changed.
   igSeparatorText("Noisy traces: the area left out of the judgement")
   marks.mark("settings.noise")
@@ -72,11 +60,12 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: 
   igPopStyleColor(1)
   var typed = 0.0
   for c in NoiseChoice:
-    if igRadioButton_Bool(($c).cstring, s.choice == c) and s.choice != c:
+    let row = rows[c.settingsOption]
+    if igRadioButton_Bool(row.label.cstring, s.choice == c) and s.choice != c:
       s.choice = c
       result = true
     marks.mark("settings.noise choice " & NoiseChoiceNames[c])
-    tip(NoiseTips[c])
+    tip(row.explain)
     case c
     of ncAuto: discard
     of ncTime:
@@ -85,9 +74,9 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: 
         s.edgeMs = typed
         result = true
       marks.mark("settings.noise time")
-      tip(NoiseTips[ncTime])
+      tip(rows[soTimeBox].explain)
       igSameLine(0, -1)
-      igTextUnformatted("ms, on the first-break model", nil)
+      igTextUnformatted(rows[soTimeBox].label.cstring, nil)
       let note = noModelNote(st)
       if note.len > 0:
         igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
@@ -100,42 +89,36 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: 
         s.radius = typed
         result = true
       marks.mark("settings.noise radius")
-      tip(NoiseTips[ncRadius])
+      tip(rows[soRadiusBox].explain)
       igSameLine(0, -1)
-      igTextUnformatted("from the source, in the offsets' unit", nil)
+      igTextUnformatted(rows[soRadiusBox].label.cstring, nil)
     of ncSteps:
       igSameLine(0, -1)
       if numberBox("##noiseSteps", float64(s.steps), "%.0f", typed):
         s.steps = clamp(int(typed), 0, MaxStations)
         result = true
       marks.mark("settings.noise steps")
-      tip(NoiseTips[ncSteps])
+      tip(rows[soStepsBox].explain)
       igSameLine(0, -1)
-      igTextUnformatted("stations either side of the source", nil)
+      igTextUnformatted(rows[soStepsBox].label.cstring, nil)
   igSeparator()
-  if igCheckbox("Count on every line, not only the lines the shot reaches", addr s.allLines):
+  if igCheckbox(rows[soAllLines].label.cstring, addr s.allLines):
     result = true
   marks.mark("settings.noise all lines")
-  tip("For a count of stations: every receiver line is counted on its own. Off, a line " &
-    "counts only when the shot is loud on it. The automatic choice falls back to the " &
-    "count (default 8) when it has neither a model nor offsets.")
+  tip(rows[soAllLines].explain)
   if s.choice == ncAuto:
-    var n = float64(s.steps)
-    igTextUnformatted("Fallback count when nothing better is known:", nil)
+    let n = float64(s.steps)
+    igTextUnformatted(rows[soFallback].label.cstring, nil)
     igSameLine(0, -1)
     if numberBox("##noiseFallback", n, "%.0f", typed):
       s.steps = clamp(int(typed), 0, MaxStations)
       result = true
     marks.mark("settings.noise fallback steps")
-    tip(NoiseTips[ncSteps])
-  if igCheckbox("Only inside the template, when a relation file gives one",
-      addr s.templateOnly):
+    tip(rows[soFallback].explain)
+  if igCheckbox(rows[soTemplate].label.cstring, addr s.templateOnly):
     result = true
   marks.mark("settings.noise template only")
-  tip("With a relation file, the record's template is the stations it plans for the " &
-    "record. Traces outside it are not judged for noise, and do not count in what the " &
-    "others are judged against. Off, every trace is judged. Without a relation file " &
-    "there is no template, and every trace is judged.")
+  tip(rows[soTemplate].explain)
   if st.inProject and st.project.doc.qcLimits.hasNoise:
     let line = noiseOverrideWords(st.project.doc.qcLimits.noiseSet) &
       " Change these in Project > Project..., QC limits. This window sets the program's values."
@@ -148,31 +131,29 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: 
     "motion traces.")
   igPopStyleColor(1)
 
-proc drawThreads(s: var Settings; marks: var Marks): bool =
+proc drawThreads(s: var Settings; row: OptionDoc; marks: var Marks): bool =
   ## The threads the folder reports read files with; true when the choice changed.
-  igTextUnformatted("Threads for folder reports", nil)
+  igTextUnformatted(row.label.cstring, nil)
   marks.mark("settings.threads")
   igSameLine(0, -1)
-  let label = if s.itemThreads == 0: "Automatic (" & $defaultItemThreads() & ")"
-              else: $s.itemThreads
+  let label = settingsThreadDoc(s.itemThreads, s.itemThreads).label
   igSetNextItemWidth(round(igCalcTextSize("Automatic (00)", nil, false, -1).x +
     2 * igGetStyle().FramePadding.x + igGetFrameHeight()))
   if igBeginCombo("##threads", label.cstring, 0):
     for n in 0 .. MaxItemThreads:
-      let name = if n == 0: "Automatic (" & $defaultItemThreads() & ")" else: $n
-      if igSelectable_Bool(name.cstring, s.itemThreads == n, 0, ImVec2_c(x: 0, y: 0)) and
+      let entry = settingsThreadDoc(n, s.itemThreads)
+      if igSelectable_Bool(entry.label.cstring, s.itemThreads == n, 0, ImVec2_c(x: 0, y: 0)) and
           s.itemThreads != n:
         s.itemThreads = n
         result = true
       marks.mark("settings.threads " & (if n == 0: "auto" else: $n))
+      tip(entry.explain)
     igEndCombo()
   marks.mark("settings.threads choice")
-  tip("How many files the folder reports (Missing traces, Trace quality and Vibrator QC of " &
-    "a folder) read at once. More is faster and uses more memory; 1 reads one file at a " &
-    "time. The result is the same whatever the number. A report already running keeps the " &
-    "number it started with.")
+  tip(row.explain)
 
-proc drawAgent(ui: var SettingsUi; st: AppState; marks: var Marks; t: Theme): seq[Command] =
+proc drawAgent(ui: var SettingsUi; st: AppState; rows: array[SettingsOption, OptionDoc];
+    marks: var Marks; t: Theme): seq[Command] =
   ## The Agent section: one radio per level; picking one is a `ckAgentLevel`.
   igTextUnformatted(AgentSection.cstring, nil)
   marks.mark("settings.agent")
@@ -181,13 +162,15 @@ proc drawAgent(ui: var SettingsUi; st: AppState; marks: var Marks; t: Theme): se
     ui.toAgent = false
   igTextWrapped(AgentIntro.cstring)
   for level in AgentLevel:
-    if igRadioButton_Bool(levelLabel(level).cstring, st.agentLevel == level) and
+    let row = rows[level.settingsOption]
+    if igRadioButton_Bool(row.label.cstring, st.agentLevel == level) and
         st.agentLevel != level:
       result.add Command(kind: ckAgentLevel, agentLevel: level)
     marks.mark("settings.agent " & agentLevelWord(level))
+    tip(row.explain)
     igSameLine(0, -1)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-    igTextUnformatted(levelLine(level).cstring, nil)
+    igTextUnformatted(row.explain.cstring, nil)
     igPopStyleColor(1)
   let started = startedAtLine(st.agentLevel, st.settings.agent.level)
   if started.len > 0:
@@ -211,20 +194,19 @@ proc drawSettingsWindow*(ui: var SettingsUi; st: AppState; t: Theme; marks: var 
   var open = true
   if igBegin(Title.cstring, addr open, 0):
     marks.markWindow("settings")
-    igTextUnformatted("Units", nil)
+    let rows = st.settings.settingsDocs(st.agentLevel)
+    igTextUnformatted(rows[soUnits].label.cstring, nil)
     marks.mark("settings.units")
-    tip("How the Vibrator window shows masses (kg or lb) and forces (N or lbf), and how a " &
-      "mass box reads what you type. What is saved stays in kilograms and newtons. " &
-      "Distances, offsets and velocities are not changed by it.")
+    tip(rows[soUnits].explain)
     var s = st.settings
     var changed = false
     for u in UnitSystem:
-      if igRadioButton_Bool(systemName(u).cstring, s.units == u) and s.units != u:
+      let row = rows[u.settingsOption]
+      if igRadioButton_Bool(row.label.cstring, s.units == u) and s.units != u:
         s.units = u
         changed = true
       marks.mark("settings.unit " & systemName(u))
-      tip(if u == usMetric: "Kilograms, metres per second, newtons (the default)"
-          else: "Pounds, feet per second, pounds-force")
+      tip(row.explain)
     if changed: result.add Command(kind: ckSettings, settings: s)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
     igTextWrapped("Changes masses and forces in the Vibrator window (kg and N, or lb and " &
@@ -234,12 +216,12 @@ proc drawSettingsWindow*(ui: var SettingsUi; st: AppState; t: Theme; marks: var 
       "so the mass does not change.")
     igPopStyleColor(1)
     igSeparator()
-    if drawThreads(s, marks): result.add Command(kind: ckSettings, settings: s)
+    if drawThreads(s, rows[soThreads], marks): result.add Command(kind: ckSettings, settings: s)
     var noise = s.noise
-    if drawNoiseSettings(st, noise, marks, t):
+    if drawNoiseSettings(st, noise, rows, marks, t):
       s.noise = noise
       result.add Command(kind: ckSettings, settings: s)
     igSeparator()
-    result.add ui.drawAgent(st, marks, t)
+    result.add ui.drawAgent(st, rows, marks, t)
   igEnd()
   if not open: ui.shown = false
