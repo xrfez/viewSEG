@@ -1977,9 +1977,10 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   (`withoutPickMark`). A file of ours at version 0 with no schema yet
   (schema cookie 0: another open is making it, or one stopped before its first schema step
   was committed) is new, not older: `schemaVersion` says so and `open` makes its schema.
-  A read-write `open` reads the version and the table count in one transaction, so two
-  opens of a new file at once see that creation whole or not at all, and the one that
-  does not see it yet waits as for a busy file instead of refusing it as older.
+  In `open`, one SELECT reads the application id, schema version, total number of schema
+  objects and number of tables. A concurrent creation cannot leave the reader seeing
+  version 0 alongside the new tables. A writer that sees an empty schema checks the
+  version again after acquiring the write lock.
   A project that cannot be written is refused before it opens.
   A file this process already holds is not judged again. A header that cannot be read is
   not called older.

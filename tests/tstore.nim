@@ -59,11 +59,13 @@
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped"; with
 ## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen";
-## with `BEGIN`/`COMMIT` taken out of `readVersionAndTables`, a creation committed
-## between the two reads is refused, "creation_between_reads: ... older than the program
-## (schema 0, needs 2); it is left as it is".
+## the old split query fails "schema_snapshot: expected four columns". Removing the table
+## filter counts the view, ignoring schema objects misses the foreign view, and dropping
+## the version or table count misses the newer or older refusal. With a separate table
+## query delayed 50 ms on the main thread, concurrent_creation refused the new database
+## as older (schema 0, needs 2).
 
-import std/[algorithm, atomics, macros, math, os, strutils, times]
+import std/[algorithm, assertions, atomics, macros, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
 when defined(posix):
@@ -217,12 +219,31 @@ proc count(d: Database; table: string): int =
   doAssert st.step()
   result = int(st.columnInt(0))
 
-var racePath {.threadvar.}: string
+macro schemaSql(opener: typed): untyped =
+  # Run the actual statement prepared by open's private read without exporting it.
+  proc findCall(node: NimNode; name: string): NimNode =
+    if node.kind == nnkCall and node[0].eqIdent(name):
+      return node
+    for child in node:
+      result = findCall(child, name)
+      if result != nil:
+        return result
 
-proc commitCreation() {.gcsafe.} =
-  ## The second connection: commits the schema while the first open is between
-  ## its version read and its table count.
-  discard open(racePath, AppId, Steps, busyMs = 2000)
+  let read = findCall(opener.getImpl, "read")
+  let prepare = findCall(read[0].getImpl, "prepare")
+  result = prepare[2]
+
+proc checkSchema(d: Database; id, version, objects, tables: int64) =
+  let st = d.prepare(schemaSql(db.open))
+  doAssert st.columnCount == 4, "schema_snapshot: expected four columns"
+  doAssert st.step()
+  doAssert st.columnInt(0) == id and st.columnInt(1) == version
+  doAssert st.columnInt(2) == objects, "schema_snapshot: wrong schema count"
+  doAssert st.columnInt(3) == tables, "schema_snapshot: wrong table count"
+  doAssert not st.step()
+
+proc createSchema(path: string) {.thread.} =
+  discard open(path, AppId, Steps)
 
 # ---------------------------------------------------------- threads ---
 
@@ -510,26 +531,45 @@ proc main*() =
         doAssert d.inTransaction, "inTransaction: false inside a transaction"
       doAssert not d.inTransaction, "inTransaction: true after the commit"
 
-    block creation_between_reads:
-      # a second connection commits the new file's schema between this open's
-      # version read and its table count. Those two reads share one snapshot, so
-      # the creation is seen whole or not at all, and this open does not refuse
-      # the file as older.
-      let path = dir / "between.db"
+    block schema_snapshot:
+      let path = dir / "snapshot.db"
+      writeFile(path, "")
       block:
-        let claimed = open(path, AppId, []) # id and the write-ahead log, version 0, no tables
-        let mode = claimed.prepare("PRAGMA journal_mode")
-        doAssert mode.step() and mode.columnText(0) == "wal"
-        let ver = claimed.prepare("PRAGMA user_version")
-        doAssert ver.step() and ver.columnInt(0) == 0
-      racePath = path
-      betweenSchemaReads = commitCreation
-      let e = raisesStore(proc () = discard open(path, AppId, Steps, busyMs = 2000))
-      betweenSchemaReads = nil
-      doAssert e == nil, "creation_between_reads: " &
-        (if e == nil: "opened" else: e.msg)
-      let d = open(path, AppId, Steps)
-      doAssert d.count("t") == 0 and d.count("u") == 0
+        let empty = open(path, AppId, [], dmReadOnly)
+        empty.checkSchema(0, 0, 0, 0)
+      let d = open(path, AppId, [])
+      d.checkSchema(AppId, 0, 0, 0)
+      # Keep changes in the WAL so the main header passes and open must vet the row.
+      d.exec "PRAGMA wal_autocheckpoint=0"
+      d.exec "CREATE VIEW v AS SELECT 1"
+      d.exec "PRAGMA application_id=0"
+      d.checkSchema(0, 0, 1, 0)
+      let foreign = raisesStore(proc () = discard open(path, AppId, Steps))
+      doAssert foreign != nil and "application id 0" in foreign.msg,
+        "schema_snapshot: missed a foreign view"
+      d.exec "PRAGMA application_id=" & $AppId
+      # A view counts for vet but does not make our version-zero file older.
+      discard open(path, AppId, Steps)
+      d.exec "CREATE TABLE extra(x)"
+      d.checkSchema(AppId, Steps.len, 4, 3)
+      d.exec "PRAGMA user_version=3"
+      let newer = raisesStore(proc () = discard open(path, AppId, Steps))
+      doAssert newer != nil and "newer" in newer.msg, "schema_snapshot: missed a newer version"
+      d.exec "PRAGMA user_version=0"
+      let older = raisesStore(proc () = discard open(path, AppId, Steps))
+      doAssert older != nil and "older" in older.msg, "schema_snapshot: missed existing tables"
+
+    block concurrent_creation:
+      for i in 0..<12:
+        let path = dir / ("creation" & $i & ".db")
+        discard open(path, AppId, []) # claimed WAL file, no schema yet
+        var creator: Thread[string]
+        createThread(creator, createSchema, path)
+        try:
+          let d = open(path, AppId, Steps)
+          doAssert d.count("t") == 0 and d.count("u") == 0
+        finally:
+          joinThread(creator)
 
     block migrate_from_older:
       let path = dir / "m1.db"

@@ -557,11 +557,9 @@ proc settle(db: Database; mode: DatabaseMode; busyMs: int) =
   db.exec "PRAGMA foreign_keys=OFF"
   db.exec "PRAGMA trusted_schema=OFF"
 
-proc vet(id: int64; version: int; hasTables: bool; appId: int32; newest: int) =
-  ## Raises for a foreign file (another application id, or none and tables or a
-  ## schema version: a file of ours without its id is new and empty), for a negative
-  ## schema version (no step makes one) and for one made by a newer program.
-  if id == 0 and (hasTables or version != 0) or id != 0 and id != int64(appId):
+proc vet(id: int64; version: int; hasObjects: bool; appId: int32; newest: int) =
+  # An unclaimed file must have version zero and no schema objects, even views.
+  if id == 0 and (hasObjects or version != 0) or id != 0 and id != int64(appId):
     raise storeError(0, "this is not a database of this program (application id " &
       $id & ")")
   if version < 0:
@@ -571,18 +569,21 @@ proc vet(id: int64; version: int; hasTables: bool; appId: int32; newest: int) =
     raise storeError(0, "this database was made by a newer version of the program " &
       "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
 
-proc read(db: Database; appId: int32; newest: int): int =
-  ## The schema version of an existing file, after checking that it is ours:
-  ## raises for a foreign file and for one made by a newer program. One statement,
-  ## so one snapshot: another connection that makes the file meanwhile is not seen
-  ## half way (its id not yet, its tables already).
-  let st = db.prepare("SELECT (SELECT application_id FROM pragma_application_id), " &
-    "(SELECT user_version FROM pragma_user_version), " &
-    "(SELECT count(*) FROM sqlite_schema)")
-  discard st.step() # a SELECT of values always gives its row
+type SchemaInfo = object
+  version, tables: int
+
+proc read(db: Database; appId: int32; newest: int): SchemaInfo =
+  # One statement sees one snapshot even if another connection commits the schema
+  # while we look. Any schema object matters to vet, but only tables count for creation.
+  let st = db.prepare("""
+    SELECT (SELECT application_id FROM pragma_application_id),
+           (SELECT user_version FROM pragma_user_version),
+           count(*), count(*) FILTER (WHERE type = 'table')
+    FROM sqlite_schema""")
+  discard st.step() # an aggregate without GROUP BY always gives one row
   let version = int(st.columnInt(1))
   vet(st.columnInt(0), version, st.columnInt(2) > 0, appId, newest)
-  result = version
+  result = SchemaInfo(version: version, tables: int(st.columnInt(3)))
 
 proc journalHasPages(path: string): bool =
   ## Whether the rollback journal `path` holds pages to put back: its header is the
@@ -756,40 +757,6 @@ proc fileUri(path: string): string =
     else: result.add c
   result.add "?immutable=1"
 
-var betweenSchemaReads* {.threadvar.}: proc () {.nimcall, gcsafe.}
-  ## Called from a read-write `open` after the schema version is read and before
-  ## the table count, inside that read transaction (a test's hook). Nil unless set
-  ## on this thread. Cleared before the call, so it is not re-entered.
-
-proc readVersionAndTables(db: Database; appId: int32; newest: int):
-    tuple[version, tables: int] =
-  ## The schema version and the table count in one deferred read transaction
-  ## (`BEGIN`, not `BEGIN IMMEDIATE`: a write lock is not taken just to look).
-  ## A creation's schema steps commit only after `settle` has set
-  ## `journal_mode=WAL`. In that mode a read transaction sees one snapshot from
-  ## its first read until it ends: another connection's commit in between is not
-  ## visible (SQLite, "Isolation In SQLite"; WAL, "Concurrency"). Two autocommit
-  ## statements can straddle that commit (version 0, then tables already there)
-  ## and refuse a new file as older. A retry of that refusal is not used: the
-  ## same sentence refuses a file that is older, and this read does not produce
-  ## the false pair. Seen not at all, the caller takes the write lock, which
-  ## waits as for a busy database, and reads the version again.
-  db.exec "BEGIN"
-  var done = false
-  try:
-    result.version = db.read(appId, newest)
-    if betweenSchemaReads != nil:
-      let hook = betweenSchemaReads
-      betweenSchemaReads = nil
-      hook()
-    result.tables = int(db.queryInt(
-      "SELECT count(*) FROM sqlite_schema WHERE type = 'table'"))
-    db.exec "COMMIT"
-    done = true
-  finally:
-    if not done:
-      db.rollbackQuietly()
-
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 30_000; immutable = false): Database =
   ## Opens (read-write: creates) the database file `path`.
@@ -800,11 +767,10 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## no tables), in one transaction. An existing file whose version is older is
   ## refused untouched: it is not converted in place. A file whose version is newer
   ## than `migrations` holds is refused untouched.
-  ## A read-write open reads the version and the table count in one deferred read
-  ## transaction, so a creation another connection commits in that window is seen
-  ## whole or not at all. Seen not at all, this open waits for that connection's
-  ## lock as it does for a busy database, then reads the version again under its
-  ## own write lock, instead of refusing the file as older.
+  ## One SELECT reads the application id, version, schema object count and table
+  ## count from the same snapshot. A concurrent creation cannot pair version 0 with
+  ## newly committed tables and make the file look older. Before creating a missing
+  ## schema, a read-write open takes the write lock and checks the version again.
   ## A file that is not ours is refused from its size and first bytes, read through
   ## SQLite's handle before any statement runs: a foreign file's hot journal or WAL
   ## is not recovered, checkpointed or given a `-shm` (an empty or missing file is
@@ -878,8 +844,9 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     # SQLite opens a write-protected file read-only without a word
     raise storeError(StoreReadonly, "open " & path & ": the file is write-protected")
   try:
+    let schema = result.read(appId, migrations.len)
+    let version = schema.version
     if mode == dmReadOnly:
-      let version = result.read(appId, migrations.len)
       if version < migrations.len:
         raise storeError(0, "this database is older than the program (schema " &
           $version & ", needs " & $migrations.len & ") and is open read-only")
@@ -887,11 +854,7 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     else:
       # an existing older file is never converted in place. Only a new file
       # (version 0, no tables) gets its schema created. The refusal is before any write.
-      # version and tables come from one read transaction: a creation committed
-      # between the two reads is seen whole or not at all.
-      let looked = result.readVersionAndTables(appId, migrations.len)
-      let version = looked.version
-      let tables = looked.tables
+      let tables = schema.tables
       if version < migrations.len and (version > 0 or tables > 0):
         raise storeError(0, "this database is older than the program (schema " &
           $version & ", needs " & $migrations.len & "); it is left as it is")
@@ -904,7 +867,7 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
           "open does not convert an older file in place"
         result.transaction:
           # again inside the lock: another process may have migrated meanwhile
-          let now = result.read(appId, migrations.len)
+          let now = result.read(appId, migrations.len).version
           for n in now ..< migrations.len:
             result.exec migrations[n]
             result.exec "PRAGMA user_version=" & $(n + 1)
