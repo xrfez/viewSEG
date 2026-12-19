@@ -631,6 +631,19 @@ Killed, dead and auxiliary traces, a record that could not be read and one the t
 judge are tested for neither. A Noisy or Weak cell is empty where no trace was tested for
 it. The scan judges the samples as recorded, with your kills and noise settings, but
 without the per-trace filters, reversals or shifts the map applies to the record shown.
+
+**Tested (SNR)** counts traces tested at each station. **Low SNR** counts the ones below
+the minimum. Click either heading to sort. In ascending order blank cells come first. Set
+**Minimum SNR (dB)** in **Project > Project... > QC limits** to test each measured
+trace. A value strictly below the minimum counts as low. Each trace of a node shares
+the node's measurement and counts separately. The noise exclusion area has no effect
+on this test. Low SNR adds nothing to **Bad**. Both counts are blank without a minimum
+or when no SNR was measured. A zero in **Low SNR** means every tested trace passed.
+The figures above the table give both counts across all stations and the minimum used.
+With no minimum, the report says "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."
+With a minimum and no measurements it says "SNR not measured". Changing the minimum
+refreshes **File**. In **Folder**, "Minimum SNR changed. Run again." replaces the old results.
+
 With a relation file loaded and **Only inside the template** ticked in Project > Settings
 (the default), a record is measured only at the stations its template lists (a shot's X
 record, a receiver gather's O records, found by the station, as the map's template check
@@ -668,13 +681,8 @@ how many; **Unread** opens that list, each with the reason.
 **statistics in a second file** also writes the figures beside the one you save, with
 `-statistics` before the extension.
 
-Both CSVs give **Tested (SNR)** and **Low SNR** for the scan. The comments give the
-minimum in dB when you started the scan and the result for the whole side. Set
-**Minimum SNR (dB)** in **Project > Project... > QC limits** to test each measured
-trace. A value strictly below the minimum counts as low. Each trace of a node shares
-the node's measurement and counts separately. The noise exclusion area has no effect
-on this test. Low SNR adds nothing to **Bad**. Both counts are blank without a minimum
-or when no SNR was measured. A zero in **Low SNR** means every tested trace passed.
+Both CSVs include the SNR columns. Their comments give the minimum in dB when you
+started the scan and the result for the whole side.
 
 ## Vibrator QC of a folder
 

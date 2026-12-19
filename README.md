@@ -98,7 +98,7 @@ the model or off their neighbours, on shot records and receiver gathers. It show
 signal-to-noise ratios for traces and complete unrotated nodes, including nodes with unnamed
 axes, and measures correlated views too.
 The map can flag traces below the [project's minimum SNR](docs/project.md#the-projects-qc-limits).
-[Trace quality](docs/user/QUICKSTART.md#trace-quality) reports the counts by station.
+[Trace quality](docs/user/QUICKSTART.md#trace-quality) shows the counts by station and for the whole scan.
 With [agent control](docs/agent-control.md), you can keep a verdict or override and
 its reason for a specific trace once the file is identified, the project's database is
 active and the picks for the current guide are ready.

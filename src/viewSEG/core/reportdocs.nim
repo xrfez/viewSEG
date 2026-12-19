@@ -297,6 +297,8 @@ const
     ## Header of a station table column.
   QualityColWeak* = "Weak"
     ## Header of a station table column.
+  QualityColSnrTested* = "Tested (SNR)" ## Traces tested against the project minimum.
+  QualityColLowSnr* = "Low SNR"         ## Traces below that minimum.
   QualityLineTip* = "The line of the station: the receiver of a shot gather's traces, the source " &
     "of a receiver gather's."
     ## Tooltip of a station table column header.
@@ -340,6 +342,13 @@ const
   QualityWeakTip* = "Of the traces tested for weak, those much quieter than the others of their " &
     "record. Not counted as bad. Empty when no trace was tested for weak. " & ScanJudgesTip
     ## Tooltip of a station table column header.
+  QualitySnrTestedTip* = "Traces with a measured signal-to-noise ratio tested against " &
+    "Minimum SNR (dB) in Project > QC limits. Each trace of a node counts. The noise " &
+    "exclusion area does not apply. Empty when no trace was tested."
+    ## Tooltip for the number of traces tested for low SNR.
+  QualityLowSnrTip* = "Tested traces below the minimum SNR used for this scan. " &
+    "These do not count as bad. Empty when no trace was tested."
+    ## Tooltip for the number of traces below the minimum.
   QualityKilledTip* = "Traces an edit killed. They are counted as killed, not as bad, and " &
     "are not measured."
     ## Tooltip of a station table column header.
@@ -367,6 +376,8 @@ func headerTip*(name: string): string =
   of QualityColNoisy: QualityNoisyTip
   of QualityColWeakTested: QualityWeakTestedTip
   of QualityColWeak: QualityWeakTip
+  of QualityColSnrTested: QualitySnrTestedTip
+  of QualityColLowSnr: QualityLowSnrTip
   else: ""
 
 const
@@ -375,11 +386,11 @@ const
     QualityColLackFiles, QualityColSeen, QualityColKilled, QualityColBad, QualityColHeaderDead,
     QualityColAllZero, QualityColConstant, QualityColClipped,
     QualityColSpiky, QualityColDcOffset, QualityColNonFinite, QualityColNoisyTested,
-    QualityColNoisy, QualityColWeakTested, QualityColWeak]
+    QualityColNoisy, QualityColWeakTested, QualityColWeak, QualityColSnrTested, QualityColLowSnr]
     ## Sortable station headings in draw order.
   ColumnIds: array[StationSortColumn, string] = ["line", "point", "lacking", "lackfiles",
     "traces", "killed", "bad", "dead", "zero", "constant", "clipped", "spiky", "offset",
-    "nonfinite", "noisytested", "noisy", "weaktested", "weak"]
+    "nonfinite", "noisytested", "noisy", "weaktested", "weak", "snrtested", "lowsnr"]
 
 func relationsLayer*(st: AppState): int =
   ## The loaded layer the Missing traces report reads: the first with X records, else the

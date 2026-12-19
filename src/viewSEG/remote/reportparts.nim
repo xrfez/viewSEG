@@ -7,7 +7,7 @@
 ## numbers as numbers and `null` for a value the window leaves empty. Nothing here changes the
 ## state or reads a file.
 
-import std/[json, math, os]
+import std/[json, math, options, os]
 import ../core/[jobs, missingjobs, qualityjobs, qualityreport, state, vibfolderconf,
   vibfolderjobs, vibfolderqc]
 from ../core/missingreport import ssReceivers
@@ -79,7 +79,8 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
 func snrCount(tested, count: int): JsonNode =
   if tested == 0: newJNull() else: %count
 
-proc qualityRun*(run: FolderRun; page: Page): JsonNode =
+proc qualityRun*(run: FolderRun; page: Page; minSnrDb: Option[float64]): JsonNode =
+  ## Hides stale rows and totals when the current minimum differs from the scan's.
   ## The Trace quality folder run: its state and, when done, the stations of the side with
   ## more traces (named by `side`), plus the notes the window shows for a mix, for files
   ## taken or left out, and for files that could not be read. The summary gives the applied
@@ -91,8 +92,9 @@ proc qualityRun*(run: FolderRun; page: Page): JsonNode =
     result.failed(if sink == nil: "the scan gave no result" else: sink.result.reason)
     return
   let answered = addr sink.result
-  if answered.mixed.len > 0:
-    result.noRows(answered.mixed)
+  let note = if answered.minSnrDb != minSnrDb: SnrChanged else: answered.mixed
+  if note.len > 0:
+    result.noRows(note)
     return
   if answered.taken.len > 0: result["taken"] = %answered.taken
   let leftOut = notCheckedNote(answered.notChecked)

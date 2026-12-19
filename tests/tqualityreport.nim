@@ -8,6 +8,8 @@
 ## saw 4 rows. With the lacking set computed from the first file's notes only,
 ## `a_station_lacking_a_component_is_listed_and_counted` saw no lacking station.
 
+## Omitting the minimum for an unmeasured record hid the applied dB value.
+## Sorting raw low counts tied the untested station with a measured zero.
 ## Omitting the SNR columns left both CSV headers short. Removing the unmeasured case
 ## gave a tested count where the report should say SNR not measured.
 
@@ -269,11 +271,19 @@ proc main*() =
     let report = qualityReport(b)
     let t = report.totals
     doAssert t.bad == 0 and t.snrTested == 4 and t.lowSnr == 1, "SNR merge"
+    var rows = report.stations
+    sortStations(rows, @[(column: ssLowSnr, descending: false)])
+    doAssert rows[0].point == 3 and rows[1].point == 2, "untested before zero"
+    sortStations(rows, @[(column: ssSnrTested, descending: true)])
+    doAssert rows[2].point == 3, "tested order"
     let lines = stationsCsv(report.stations).splitLines
     doAssert lines[1].endsWith(",2,1") and lines[2].endsWith(",2,0") and
       lines[3].endsWith(",,"), "blank versus zero"
     doAssert totalsCsv(t, ssSources, some(-2.5)).splitLines[1].endsWith(",4,1,-2.5")
     doAssert t.snrNote(some(6.0)) == "Low SNR 1 of 4 tested (below 6 dB)", "tested words"
+    let unmeasured = statisticLines(Totals(), ssSources, true, some(-2.5))
+    doAssert "SNR not measured" in unmeasured and "Minimum SNR -2.5 dB" in unmeasured,
+      "unmeasured minimum"
     doAssert Totals().snrNote(some(0.0)) == "SNR not measured", "unmeasured words"
     doAssert Totals().snrNote(none(float64)) ==
       "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.", "unchecked words"
@@ -334,7 +344,8 @@ proc main*() =
       "Traces: 5, 1 killed, 4 measured",
       "Bad traces: 2 (50% of the measured)",
       "Receiver stations with a bad trace: 2 of 4 (50%)",
-      "Dead: 1, all zero: 1, constant: 1, clipped: 0, spiky: 0, DC offset: 0, not finite: 0"],
+      "Dead: 1, all zero: 1, constant: 1, clipped: 0, spiky: 0, DC offset: 0, not finite: 0",
+      "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."],
       $statisticLines(t, ssReceivers, true)
     doAssert statisticLines(t, ssSources, false)[0] == "Source stations in the file: 4"
     doAssert countsLine(t, true) == "2 files, 5 traces" and countsLine(t, false) == "5 traces"
@@ -344,7 +355,7 @@ proc main*() =
     # failed.
     for name in [ColSeen, ColKilled, ColBad, ColHeaderDead, ColAllZero, ColConstant,
         ColClipped, ColSpiky, ColDcOffset, ColNonFinite, ColNoisyTested, ColNoisy,
-        ColWeakTested, ColWeak, ColLine, ColPoint, ColLacking]:
+        ColWeakTested, ColWeak, ColSnrTested, ColLowSnr, ColLine, ColPoint, ColLacking]:
       doAssert headerTip(name).len > 0, name & " has no tooltip"
 
   block absorbing_a_part_is_adding_its_notes_one_by_one:

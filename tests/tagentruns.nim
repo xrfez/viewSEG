@@ -34,6 +34,7 @@
 ## save queued after it has a separate flushed snapshot (`ckLayout`): with `tree` instead of
 ## `filesOf` there, "a pending layout save escaped the final flush".
 
+## Without the comparison to the current minimum the old summary survived a limit change.
 ## Without SNR in the run summary, the unchecked scan lost its reason and null counts.
 
 import std/[algorithm, assertions, json, options, os, sequtils, strutils]
@@ -192,6 +193,18 @@ proc main*() =
         summary["lowSnr"] == %0, "measured zero"
       for key in ["snrTested", "lowSnr"]:
         doAssert run["rows"][0][columns.find(key)] == summary[key], key
+      proc stale(st: var AppState) =
+        let old = st.runOf("quality", %*{"rows": 1})
+        doAssert old{"note"}.getStr == "Minimum SNR changed. Run again." and
+          old["rows"].len == 0 and not old.hasKey("summary"), "stale read"
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
+      st.stale()
+      st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+      st.stale()
+      let unchecked = st.runQuality(folder)
+      doAssert unchecked["summary"]["snrTested"].kind == JNull
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 0)
+      st.stale()
   block missingAndQuality:
     withFixtures fx:
       let sps = fx.mapSps()

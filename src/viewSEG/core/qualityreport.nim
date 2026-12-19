@@ -105,7 +105,7 @@ type
     ## A column of `StationRow`.
     ssLine, ssPoint, ssLacking, ssLackFiles, ssSeen, ssKilled, ssBad,
     ssHeaderDead, ssAllZero, ssConstant, ssClipped, ssSpiky, ssDcOffset,
-    ssNonFinite, ssNoisyTested, ssNoisy, ssWeakTested, ssWeak
+    ssNonFinite, ssNoisyTested, ssNoisy, ssWeakTested, ssWeak, ssSnrTested, ssLowSnr
 
   SortSpec*[C] = seq[tuple[column: C, descending: bool]]
     ## Sort keys, first one most significant. A tie keeps the rows' order.
@@ -199,6 +199,8 @@ func cmpStation(a, b: StationRow; column: StationSortColumn): int =
   of ssBad: cmp(a.bad, b.bad)
   of ssNoisyTested: cmp(a.noisyTested, b.noisyTested)
   of ssNoisy: cmp(known(a.noisyTested, a.noisy), known(b.noisyTested, b.noisy))
+  of ssSnrTested: cmp(a.snrTested, b.snrTested)
+  of ssLowSnr: cmp(known(a.snrTested, a.lowSnr), known(b.snrTested, b.lowSnr))
   of ssWeakTested: cmp(a.weakTested, b.weakTested)
   of ssWeak: cmp(known(a.weakTested, a.weak), known(b.weakTested, b.weak))
   of ssHeaderDead, ssAllZero, ssConstant, ssClipped, ssSpiky, ssDcOffset, ssNonFinite:
@@ -500,6 +502,8 @@ proc qualityReport*(b: QualityBuild): QualityReport =
     done.closeFile()
     tableOf(done)
   else: tableOf(b)
+
+const SnrChanged* = "Minimum SNR changed. Run again." ## A folder report used another limit.
 
 func minimumText*(minSnrDb: Option[float64]): string =
   ## The applied dB value without units, blank when no minimum was set.

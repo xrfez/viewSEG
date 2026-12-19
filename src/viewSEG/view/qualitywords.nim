@@ -1,7 +1,7 @@
 ## Words for the Trace quality window and the Reports menu. Drawing lives in
 ## the frontend; this module holds the sentences.
 
-import std/strutils
+import std/[options, strutils]
 import ../core/[missingreport, qualityreport, reportdocs]
 from ../core/reportside import unreadNote, notCheckedNote
 from missingwords import stationNoun
@@ -66,6 +66,8 @@ const
   ColNoisy* = QualityColNoisy
   ColWeakTested* = QualityColWeakTested
   ColWeak* = QualityColWeak
+  ColSnrTested* = QualityColSnrTested ## Heading for the measured traces tested.
+  ColLowSnr* = QualityColLowSnr       ## Heading for traces below the minimum.
   LineTip* = QualityLineTip
   PointTip* = QualityPointTip
   LackingTip* = QualityLackingTip
@@ -136,7 +138,9 @@ func wholeLine*(t: Totals; side: StationSide): string =
   else: $whole & " " & many & " were measured whole: their template is not known (" &
     why.join(", ") & ")"
 
-func statisticLines*(t: Totals; side: StationSide; folder: bool): seq[string] =
+func statisticLines*(t: Totals; side: StationSide; folder: bool;
+    minSnrDb = none(float64)): seq[string] =
+  ## Includes the SNR result against the scan minimum, or why it was unavailable.
   ## One line for each figure, worded for what is counted, in the words of the column
   ## headers. Counts are traces except the stations. Killed is not bad. The noisy and weak
   ## lines only when some trace was tested for them, the component line only when the data
@@ -167,6 +171,9 @@ func statisticLines*(t: Totals; side: StationSide; folder: bool): seq[string] =
   if t.weakTested > 0:
     result.add "Weak: " & $t.weak & " of " & $t.weakTested & " tested (" &
       percentOf(t.weak, t.weakTested) & "%)"
+  result.add t.snrNote(minSnrDb)
+  if t.snrTested == 0 and minSnrDb.isSome:
+    result.add "Minimum SNR " & minimumText(minSnrDb) & " dB"
   if t.components > 1:
     result.add $t.lacking & " " & noun.toLowerAscii & " " &
       (if t.lacking == 1: "station lacks" else: "stations lack") & " a component" &

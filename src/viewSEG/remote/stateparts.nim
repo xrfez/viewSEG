@@ -1368,7 +1368,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
     r["quality"] = optionsJson(state.qualityDocs(overview = parts == nil))
-    r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page)
+    r["quality"]["run"] = qualityRun(state.folderRun(frQuality), table.page,
+      snrLimitOf(state.inProject, state.project.doc.qcLimits))
   if parts != nil and "missingOptions" in wanted:
     r["missingOptions"] = optionsJson(state.missingDocs)
   if "missing" in wanted:

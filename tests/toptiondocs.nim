@@ -100,7 +100,7 @@ proc main*() =
   block qualityWindowOptions:
     let st = initAppState()
     let rows = st.qualityDocs
-    doAssert rows.len == 42 and st.qualityDocs(overview = true).len == 10
+    doAssert rows.len == 44 and st.qualityDocs(overview = true).len == 10
     for row in rows:
       if row.id.startsWith("quality.sort."):
         doAssert row.explain == headerTip(row.label) and row.value == "" and

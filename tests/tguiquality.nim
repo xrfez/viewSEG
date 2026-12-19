@@ -35,6 +35,9 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+## With paragraph spacing between each figure the fourth station dropped out of view.
+## Without the SNR statistics, File lost the unchecked message. Omitting the check against
+## the scan minimum left Folder without its warning on setting, changing or clearing it.
 ## Leaving the SNR comments out of either CSV lost the applied limit or the reason.
 
 import std/[assertions, json, math, monotimes, options, os, strutils]
@@ -233,6 +236,9 @@ proc main*() =
     proc fileStats(f: FrameInfo): bool =
       result = f.has("quality.ready") and f.has("quality.header Line") and f.has("quality.addjob")
       if result:
+        doAssert f.has("quality.stat Low SNR not checked. Set Minimum SNR (dB) " &
+          "in Project > QC limits."),
+          "unchecked File"
         for line in ["Receiver stations in the file: 3", "Traces: 5, 0 killed, 5 measured",
             "Bad traces: 1 (20% of the measured)",
             "Receiver stations with a bad trace: 1 of 3 (33.33%)",
@@ -568,6 +574,57 @@ proc main*() =
       f.has("quality.message folder") and f.has("quality.folderpath " & noiseFolder))
     step("Folder shows its noisy-trace count", run, proc (f: FrameInfo): bool =
       f.has("quality.counts 1 file, 64 traces") and noisyCountShown(f))
+
+    proc stale(f: FrameInfo): bool =
+      doAssert f.has("quality.message Minimum SNR changed. Run again.") and
+        not f.has("quality.ready") and not f.has("quality.scanning") and
+        f.markNames("quality.station ").len == 0, "stale Folder"
+      result = f.has("quality.run")
+    step("set the minimum", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)), stale)
+    step("run with the minimum", run, proc (f: FrameInfo): bool =
+      result = f.has("quality.ready")
+      if result:
+        doAssert f.markNames("quality.stat Low SNR 0 of ").len == 1, "tested zero")
+    step("change the minimum", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)), stale)
+    proc allLow(f: FrameInfo): bool =
+      result = f.has("quality.ready")
+      if result:
+        let lines = f.markNames("quality.stat Low SNR ")
+        doAssert lines.len == 1 and lines[0].endsWith(" tested (below 100 dB)") and
+          "Low SNR 0 of " notin lines[0], "low traces"
+    step("run with the higher minimum", run, allLow)
+    step("File rescans at the higher minimum", selectFileTab, proc (f: FrameInfo): bool =
+      if f.has("quality.folderbutton") and wait mod 8 == 4: selectFileTab(f)
+      not f.has("quality.folderbutton") and allLow(f))
+    step("return to the folder", folderTab, proc (f: FrameInfo): bool =
+      if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
+      f.has("quality.folderbutton") and allLow(f))
+    step("clear the minimum", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), stale)
+    step("run without a minimum", run, proc (f: FrameInfo): bool =
+      f.has("quality.ready") and f.markNames("quality.stat Low SNR not checked.").len == 1)
+
+    step("hide before a folder run", proc (f: FrameInfo) =
+      f.click(f.tabCloseAt("quality")), proc (f: FrameInfo): bool =
+      awQuality in f.hiddenWindows and not f.windowPlace("quality").inSight)
+    proc runHidden(f: FrameInfo) =
+      f.apply Command(kind: ckRunQuality, origin: coAgent)
+    step("run while hidden", runHidden, proc (f: FrameInfo): bool =
+      f.core.folderRun(frQuality).stage == rsDone)
+    proc changeHidden(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
+      shownAgain = false
+    step("set a minimum before opening the report", changeHidden,
+      proc (f: FrameInfo): bool = f.core.project.doc.qcLimits.minSnrDb == some(6.0))
+    step("reopen after the run", showAgain, returned)
+    step("a completed run first shown after the change is stale", folderTab,
+      proc (f: FrameInfo): bool =
+      if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
+      f.has("quality.folderbutton") and stale(f))
+    step("run with the new minimum", run, proc (f: FrameInfo): bool =
+      f.has("quality.ready") and f.markNames("quality.stat Low SNR ").len == 1)
 
     proc widenNoiseArea(f: FrameInfo) =
       f.apply Command(kind: ckNoiseOptions, origin: coAgent,

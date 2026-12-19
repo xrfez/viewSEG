@@ -314,9 +314,6 @@ proc consider(ui: var QualityUi; st: var AppState) =
       folder & "|" & $st.settings.quality.subfolders & "|" & $st.settings.quality.untold & "|" &
         st.forcedKey & "|" & st.qualityInputsKey
     else: ""
-  if ui.folder.key.len > 0 and ui.folder.key != folderKey:
-    ui.folder.cancel(st, jcQualityFolder)
-    ui.shownKey = ["", ""]
   if ui.runAsked:
     ui.runAsked = false
     if folderKey.len > 0: discard st.runQuality
@@ -324,6 +321,13 @@ proc consider(ui: var QualityUi; st: var AppState) =
   if run.serial != ui.seenRun:
     ui.seenRun = run.serial
     ui.adopt(ui.folder, run, folderKey, st.shotLogsRevision)
+  # A run first seen after it finished may already have a different minimum from folderKey.
+  let stale = ui.folder.have and ui.folder.sink.result.minSnrDb != st.qualitySnrLimit
+  if stale or (ui.folder.key.len > 0 and ui.folder.key != folderKey):
+    ui.folder.cancel(st, jcQualityFolder)
+    ui.shownKey = ["", ""]
+    if stale:
+      ui.folder = Scan(key: folderKey, status: SnrChanged)
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
@@ -438,6 +442,10 @@ proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: strin
       tip(WeakTestedTip)
       numberCell(noiseCell(r.weakTested, r.weak))
       tip(WeakTip)
+      numberCell(noiseCell(r.snrTested, r.snrTested))
+      tip(QualitySnrTestedTip)
+      numberCell(noiseCell(r.snrTested, r.lowSnr))
+      tip(QualityLowSnrTip)
       if int(i) < 8: marks.mark(stationMark(r))
       igPopID()
   ImGuiListClipper_End(clipper)
@@ -483,6 +491,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
   if not s.have:
     igPushTextWrapPos(0)
     igTextUnformatted(s.status.cstring, nil)
+    marks.mark("quality.message " & s.status)
     igPopTextWrapPos()
     return
   marks.mark("quality.ready")
@@ -533,10 +542,13 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     igTextUnformatted(subtotal.cstring, nil)
     igPopTextWrapPos()
     marks.mark("quality.subtotal " & subtotal)
-  for line in statisticLines(report.totals, side, folderTab):
+  # Keep the figures together as lines of one text block, leaving room for the table.
+  igPushStyleVar_Vec2(ImGui_StyleVar_ItemSpacing.cint, ImVec2_c(x: igGetStyle().ItemSpacing.x))
+  for line in statisticLines(report.totals, side, folderTab, r.minSnrDb):
     igTextUnformatted(line.cstring, nil)
     marks.mark("quality.stat " & line)
     tip(FiguresTip)
+  igPopStyleVar(1)
   let exportWhy = if report.totals.traces == 0: QualityNoTraces else: ""
   igBeginDisabled(exportWhy.len > 0)
   if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):

@@ -989,8 +989,9 @@ tooltip explains why. Clearing the minimum leaves an enabled filter visible so y
 untick it. Changing the minimum updates the Map filter.
 
 [Trace quality](user/QUICKSTART.md#trace-quality) uses the minimum in effect when the scan
-starts. The station and statistics CSVs retain that minimum and the counts of traces
-tested and below it. Changing or clearing the minimum leaves stored job counts alone.
+starts. Setting, changing or clearing the minimum after a folder scan displays
+"Minimum SNR changed. Run again." The station and statistics CSVs retain the original
+minimum and the counts of traces tested and below it. Changing or clearing the minimum leaves stored job counts alone.
 
 ### The project's job counts
 
