@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-The job tables now store SNR totals. **A writable open sets the entire older records
-database aside and starts empty**, even for schema 5 without the new SNR columns.
+The job tables now store SNR totals and the sum of absolute dB for SNR errors.
+**A writable open sets the entire older records database aside and starts empty**,
+even for schema 5 without all the SNR columns.
 Messages shows where to find the old file. Nothing carries over, including the survey,
 shot log, job counts and fold, edits and kills, Treat as choices, station moves, trace
 rules and first-break picks. Reimport the survey and shot log, then recount the files.

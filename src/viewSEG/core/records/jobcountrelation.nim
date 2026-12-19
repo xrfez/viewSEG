@@ -64,7 +64,7 @@ proc chargeRow(db: Database; table, expected, where: string; line, point: float6
   var cols = "id, " & expected & ", " & whole & ", " & (if table == "job_source":
     "loaded_receivers, error_loaded" else: "loaded_sources, error_loaded") &
     ", error_expected"
-  for m in MovedFigures: cols.add ", " & m.r & ", " & m.err
+  for m in MovedFigures: cols.add ", " & m.chargeColumn & ", " & m.err
   let rows = db.prepare("SELECT " & cols & " FROM " & table & " WHERE " & where &
     " AND " & expected & " IS NOT NULL")
   if removed >= 0:

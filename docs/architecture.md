@@ -592,10 +592,10 @@ pairs. Each timed shot is judged against that shared plan. Unclassified codes
 contribute to aggregate totals.
 
 Each row also sums the signal-to-noise ratio (dB) of its measured units and counts them.
-The records database keeps the signed sum, count and both errors per shot and receiver
-and in their component rows. Untouched values are NULL. A counted row without a
-measurement stores zero for both the sum and the count. The record's first-break
-judgement on the scan's thread measures the ratio (`core/snrwindows`) and tags which trace
+The records database keeps the signed sum, count, both errors and the sum of absolute
+dB per shot and receiver and in their component rows. Untouched values are NULL. A
+counted row without a measurement stores zero for both sums and the count. The record's
+first-break judgement on the scan's thread measures the ratio (`core/snrwindows`) and tags which trace
 carries each unit's value (`SnrCarry`), so a unit counts once: a node of named axes by its
 vertical, in All alone; a node of three unnamed components by the one copy of their shared
 physical component the reducer keeps, in All alone; a hydrophone or a rotated axis in All
@@ -627,7 +627,10 @@ figure, in that figure's units. A field with C occurrences in E opportunities is
 k × C/E for k changed ones, or k itself when E is zero. A shot-status change moves a count
 only where the totals determine it, and only while it carries no error. A relation change
 moves no value, only errors. An RMS sum and its weight move together or not at all.
-`jobcountstatus` uses it for a receiver's loaded count.
+`jobcountstatus` uses it for a receiver's loaded count. Job rows and their component
+parts store the signed SNR sum, measured-unit count and sum of absolute dB. The
+absolute sum supplies the exposure for SNR sum errors, so +10 dB and −10 dB still
+contribute 20 dB of exposure when their attribution is uncertain.
 
 ## Job counts on a shot-status change
 
@@ -652,10 +655,11 @@ the measured shots a write moves; a write sent without their calls writes nothin
 answers `needCalls`, and the worker asks again with them (at most `CallRounds` times).
 The shot's own totals make a move exact (present at every call or at none; a whole
 template supplied moves its traces, components and fold exactly; a figure it did not have
-moves nothing). A one-call shot moves its signed SNR sum and measured-unit count with
-its RMS figures. Each component's part row moves by the same rule (a row left all
-zeros is not stored); otherwise the receivers keep their counts and carry the estimate in their
-errors, and a partial shot's plan moves in its bins with the unknown share in each bin's
+moves nothing). A one-call shot moves its signed SNR sum, measured-unit count and
+sum of absolute dB with its RMS figures. Each component's part row moves by the same
+rule (a row left all zeros is not stored). For ambiguous moves each receiver's absolute dB sum supplies
+its SNR exposure per opportunity. The receivers carry the estimate in their errors,
+and a partial shot's plan moves in its bins with the unknown share in each bin's
 signed balance, which the inverse change takes back. A bin never goes below zero: one that
 holds less than a void takes stays at zero and its balance keeps the deficit, which a
 restore onto a bin at zero leaves off, so it gives back what the void took. A bin's row is
@@ -681,7 +685,8 @@ longer make. The store remembers every identity it accepted (`meta`, `relations-
 and it is the side the project counts by; without the old plans every counted row is charged
 for its stored plan total. A call lost or gained, when the fill has the stored grid and
 the preplot positions, charges that bin's `error_fold` and leaves its fold; the map tooltip
-reads that error. A station that only gained a call is not charged on its R or S row. Each
+reads that error. Each changed R or S row's absolute dB sum supplies its SNR exposure
+for calls lost. A station that only gained a call is not charged on its R or S row. Each
 charge advances the count revision.
 
 ## Job count switches

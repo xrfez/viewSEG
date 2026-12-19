@@ -28,13 +28,13 @@ type
     weightError*: float64 ## Add to the weight's error, in traces.
     basis*: JobErrorBasis ## Why. The sum and the weight move together or not at all.
 
-  JobTraceErrors* = object ## The error of each field of `JobTraceCounts`, in the same order.
+  JobTraceErrors* = object ## The stored uncertainties of the figures in `JobTraceCounts`.
     traces*, unusable*, nonKilled*: float64
     faults*: array[Finding, float64]
     rmsSum*, rmsCount*: float64
     noisyTested*, noisy*, weakTested*, weak*, missingComponents*: float64
-    snrSum*, snrCount*: float64
-      ## Stored errors of the signed dB sum and the measured-unit count, respectively.
+    snrSum*: float64       ## Error of the signed dB sum, charged from the absolute dB sum.
+    snrCount*: float64     ## Error of the measured-unit count.
 
   JobRowErrors* = object ## The error of each field of `JobCountRow`, in the same order.
     expected*, loaded*: float64

@@ -60,7 +60,7 @@ proc figures(expected, loaded, traces: int64; rms = 0.0; weight = 0'i64): JobCou
 
 func measured(expected: int64; db: float64): JobCountRow =
   result = JobCountRow(expected: expected, loaded: 1)
-  result.all = JobTraceCounts(traces: 1, nonKilled: 1, snrSum: db, snrCount: 1)
+  result.all = JobTraceCounts(traces: 1, nonKilled: 1, snrSum: db, snrCount: 1, snrAbsSum: abs(db))
   result.components[ckVertical] = result.all
 
 proc seen(expected, loaded, traces: int64): JobCountRow =
@@ -206,7 +206,8 @@ proc main*() =
       doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 0
       for table in Tables:
         doAssert d.flt("SELECT sum(snr_sum) FROM " & table) == 0 and
-          d.scalar("SELECT sum(snr_count) FROM " & table) == 1, table & " kept removed SNR"
+          d.scalar("SELECT sum(snr_count) FROM " & table) == 1 and
+          d.flt("SELECT sum(snr_abs_sum) FROM " & table) == 0, table & " kept removed SNR"
       let partX = take(x, first.owners, destinations = first.destinations)
       doAssert d.removeJobFiles(JobFileRemove(files: @[partX]))[0].status == jfsApplied
       doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 0,
@@ -324,6 +325,7 @@ proc main*() =
       var counts = figures(2, 4, 4)
       counts.all.snrSum = -3.25
       counts.all.snrCount = 2
+      counts.all.snrAbsSum = 40.75
       counts.components[ckVertical] = counts.all
       doAssert d.commitJobFile(shotFile(1, 1, 2, b, 1000, counts,
         switches = switches)).status == jfsApplied
@@ -337,7 +339,7 @@ proc main*() =
       doAssert d.flt("SELECT error_loaded FROM job_source") == 4.0
       for table in ["job_source", "job_source_part"]:
         doAssert d.scalar("SELECT count(*) FROM " & table & " WHERE snr_sum=-3.25 AND " &
-          "snr_count=2 AND error_snr_sum=3.25 AND error_snr_count=2") == 1,
+          "snr_count=2 AND snr_abs_sum=40.75 AND error_snr_sum=40.75 AND error_snr_count=2") == 1,
           table & " lost the mixed SNR charge"
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " &
         $int64(b)) == 0

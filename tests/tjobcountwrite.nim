@@ -13,8 +13,8 @@
 ## after Clear did not count"; without Clear dropping the SNR columns, "the same
 ## shot file added after Clear doubled its receiver's SNR"; with the commit answered and
 ## not applied, "rows, errors, reaches and bins disagree". Without the transaction,
-## "a failure after the owner side left rows". With destination rows credited whatever their owner decided, "the
-## same shot file added again credited its receiver"; with bins added the same way,
+## "a failure after the owner side left rows". With destination rows credited whatever their
+## owner decided, "the same shot file added again credited its receiver"; with bins added the same way,
 ## "a shot that skipped its file added its bins". With the first replaced shot's
 ## share taken for every destination, "a re-exported two-shot file took one shot's
 ## share off for both". Without the old bins under an overwrite of the other side,
@@ -42,6 +42,8 @@
 ## Checking only single calls let a replacement debit a void two-call shot a second time.
 ## Debiting every replacement took a void shot's RMS off a receiver that held none of it.
 ## Reaching receivers on a void shot's first add reset another shot's SNR on overwrite.
+## Omitting the magnitude from replacement shares, subtraction or part storage lost SNR
+## exposure. Charging the signed sum missed the error from cancelling measurements.
 
 import std/[assertions, options, os, sets, strutils, tables]
 import parseSEG
@@ -257,6 +259,8 @@ proc checkCounts[T: JobTraceCounts | JobTraceErrors](got, want: T; where: string
   doAssert got.rmsCount == want.rmsCount, where & ".rmsCount"
   doAssert got.snrSum == want.snrSum, where & ".snrSum"
   doAssert got.snrCount == want.snrCount, where & ".snrCount"
+  when T is JobTraceCounts:
+    doAssert got.snrAbsSum == want.snrAbsSum, where & ".snrAbsSum"
   for f in Faults:
     doAssert got.faults[f] == want.faults[f], where & ".faults " & $f
 
@@ -329,14 +333,15 @@ proc main*() =
       let a = d.content(1)
       let b = d.content(2)
       var row = JobCountRow(expected: 1, loaded: 1)
-      row.all = JobTraceCounts(traces: 1, nonKilled: 1, snrSum: -2.5, snrCount: 1)
+      row.all = JobTraceCounts(traces: 1, nonKilled: 1, snrSum: -2.5, snrCount: 1, snrAbsSum: 2.5)
       row.components[ComponentKind.ckVertical] = row.all
       var file = fileOf(1, 0, 1, a, 0, @[JobKeyedRow(shot: 1000, counts: row)],
         @[JobKeyedRow(line: 1, point: 1, counts: row)], @[])
       const Tables = ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]
       for table in ["job_source", "job_receiver"]:
         doAssert d.scalar("SELECT count(*) FROM " & table & " WHERE snr_sum IS NULL AND " &
-          "snr_count IS NULL AND error_snr_sum IS NULL AND error_snr_count IS NULL") == 1
+          "snr_count IS NULL AND error_snr_sum IS NULL AND error_snr_count IS NULL " &
+          "AND snr_abs_sum IS NULL") == 1
       doAssert d.commitJobFile(file).status == jfsApplied
       doAssert d.commitJobFile(file).again
       file.token = 2
@@ -344,6 +349,7 @@ proc main*() =
       file.token = 3
       file.content = b
       row.all.snrSum = 0
+      row.all.snrAbsSum = 0
       row.components[ComponentKind.ckVertical] = row.all
       file.owners[0].counts = row
       file.destinations[0].counts = row
@@ -352,13 +358,15 @@ proc main*() =
         discard d.commitJobFile(file)
       for table in Tables:
         doAssert d.scalar("SELECT count(*) FROM " & table &
-          " WHERE snr_sum=-2.5 AND snr_count=1 AND error_snr_sum=0 AND error_snr_count=0") == 1,
+          " WHERE snr_sum=-2.5 AND snr_count=1 AND snr_abs_sum=2.5 " &
+          "AND error_snr_sum=0 AND error_snr_count=0") == 1,
           table & " lost or doubled SNR"
       file.failAfter = 0
       doAssert d.commitJobFile(file).status == jfsApplied
       for table in Tables:
         doAssert d.scalar("SELECT count(*) FROM " & table &
-          " WHERE snr_sum=0 AND snr_count=1 AND error_snr_sum=0 AND error_snr_count=0") == 1,
+          " WHERE snr_sum=0 AND snr_count=1 AND snr_abs_sum=0 " &
+          "AND error_snr_sum=0 AND error_snr_count=0") == 1,
           table & " lost measured zero"
       file.token = 4
       file.content = a
@@ -369,8 +377,39 @@ proc main*() =
       doAssert d.commitJobFile(file).status == jfsApplied
       for table in Tables:
         doAssert d.scalar("SELECT count(*) FROM " & table &
-          " WHERE snr_sum=0 AND snr_count=0 AND error_snr_sum=0 AND error_snr_count=0") == 1,
+          " WHERE snr_sum=0 AND snr_count=0 AND snr_abs_sum=0 " &
+          "AND error_snr_sum=0 AND error_snr_count=0") == 1,
           table & " lost counted zero"
+
+    block snrReplacementChargesMagnitude:
+      for level in [1.0, 10.0, 20.0]:
+        let d = open(dir / ("snr-replace-" & $level & ".vsdb"), RecordsAppId, Migrations)
+        d.shot(1000)
+        d.station(1, 1)
+        d.station(1, 2)
+        var total = JobCountRow(expected: 2, loaded: 2,
+          all: JobTraceCounts(traces: 2, nonKilled: 2, snrCount: 2, snrAbsSum: 2 * level))
+        total.components[ComponentKind.ckVertical] = total.all
+        var destinations: seq[JobKeyedRow] = @[]
+        for (point, dbValue) in [(1.0, level), (2.0, -level)]:
+          var row = JobCountRow(expected: 1, loaded: 1,
+            all: JobTraceCounts(traces: 1, nonKilled: 1, snrSum: dbValue, snrCount: 1,
+              snrAbsSum: level))
+          row.components[ComponentKind.ckVertical] = row.all
+          destinations.add JobKeyedRow(line: 1, point: point, counts: row)
+        var file = fileOf(1, 0, 1, d.content(1), 0, @[JobKeyedRow(shot: 1000, counts: total)],
+          destinations, @[])
+        doAssert d.commitJobFile(file).status == jfsApplied
+        file.content = d.content(2)
+        file.token = 2
+        file.owners[0].counts = JobCountRow(expected: 2, loaded: 2)
+        for row in file.destinations.mitems:
+          row.counts = JobCountRow(expected: 1, loaded: 1)
+        doAssert d.commitJobFile(file).status == jfsApplied
+        for table in ["job_receiver", "job_receiver_part"]:
+          doAssert d.scalar("SELECT count(*) FROM " & table &
+            " WHERE snr_count=0 AND snr_abs_sum=0 AND error_snr_sum=" & $level) == 2,
+            table & " lost the cancelling file's magnitude share or charge"
 
     block snrOnlyParts:
       let d = open(dir / "snrparts.vsdb", RecordsAppId, Migrations)
@@ -383,6 +422,9 @@ proc main*() =
       d.writeRow(0, 1, stored, RowNulls())
       doAssert d.scalar("SELECT count(*) FROM job_source_part") == 4, "lost SNR-only part"
       doAssert d.readRow(0, 1).row == stored
+      stored.counts.components[ComponentKind.ckVertical] = JobTraceCounts(snrAbsSum: 0.75)
+      d.writeRow(0, 1, stored, RowNulls())
+      doAssert d.readRow(0, 1).row == stored, "lost magnitude-only part"
 
     block unmeasuredLeft:
       # A part add writes the figures it measured and leaves an unmeasured expectation NULL.
@@ -650,7 +692,7 @@ proc main*() =
       let log = ShotInput(rows: @[ShotRow(inputRow: 1, timeUtcUs: some(1000'i64), valid: 1)])
       var counts = JobCountRow(expected: 1, loaded: 1,
         all: JobTraceCounts(traces: 1, nonKilled: 1, rmsSum: 6, rmsCount: 1,
-          snrSum: -2.5, snrCount: 1))
+          snrSum: -2.5, snrCount: 1, snrAbsSum: 2.5))
       counts.components[ComponentKind.ckVertical] = counts.all
       var file = recvOf(1, 0, 1, x, 8, 9, @[x], counts, @[JobKeyedRow(shot: 1000, counts: counts)])
       file.switches.receivers = jswAppend
@@ -823,7 +865,7 @@ proc main*() =
         d.station(3, 4)
         let id = d.lastInsertRowId
         var credited = JobCountRow(expected: 1, loaded: 1,
-          all: JobTraceCounts(traces: 1, snrSum: -2.5, snrCount: 1))
+          all: JobTraceCounts(traces: 1, snrSum: -2.5, snrCount: 1, snrAbsSum: 2.5))
         credited.components[ComponentKind.ckVertical] = credited.all
         var switches = defaultSwitches(jgkShot)
         switches.receivers = receivers
@@ -854,6 +896,7 @@ proc main*() =
       var measured = figures(1, 1, 1)
       measured.all.snrSum = -4.5
       measured.all.snrCount = 3
+      measured.all.snrAbsSum = 4.5
       let one = fileOf(1, 0, 1, a, g, @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1))],
         @[JobKeyedRow(line: 3.0, point: 4.0, counts: measured, bin: 1)], @[])
       doAssert d.commitJobFile(one).status == jfsApplied
@@ -865,7 +908,8 @@ proc main*() =
       again.shotRevision = d.scalar("SELECT shot_revision FROM job_meta WHERE id = 1")
       doAssert d.commitJobFile(again).status == jfsApplied
       doAssert d.flt("SELECT snr_sum FROM job_receiver") == -4.5 and
-        d.scalar("SELECT snr_count FROM job_receiver") == 3,
+        d.scalar("SELECT snr_count FROM job_receiver") == 3 and
+        d.flt("SELECT snr_abs_sum FROM job_receiver") == 4.5,
         "the same shot file added after Clear doubled its receiver's SNR"
       discard d
 
@@ -1191,14 +1235,14 @@ proc main*() =
       d.exec "UPDATE job_source_part SET fault_clipped = NULL WHERE component = 1"
       for table in ["job_source", "job_source_part"]:
         d.exec "UPDATE " & table & " SET snr_sum=NULL, snr_count=NULL, " &
-          "error_snr_sum=NULL, error_snr_count=NULL"
+          "error_snr_sum=NULL, error_snr_count=NULL, snr_abs_sum=NULL"
       let gone = d.removeJobFiles(JobFileRemove(files: @[JobRemoveFile(content: b,
         readable: true, path: "b.sgy", owners: @[JobKeyedRow(shot: 1000, counts: owner)])]))
       doAssert gone[0].status == jfsApplied, $gone[0]
       doAssert d.isNull("SELECT fault_clipped FROM job_source_part WHERE component = 1"),
         "a rewritten part measured an unmeasured fault"
       for table in ["job_source", "job_source_part"]:
-        for col in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]:
+        for col in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count", "snr_abs_sum"]:
           doAssert d.isNull("SELECT " & col & " FROM " & table), table & "." & col & " changed"
       doAssert d.scalar("SELECT traces FROM job_source_part WHERE component = 1") == 2
       discard d
@@ -1209,10 +1253,12 @@ proc main*() =
       d.shot(1000)
       doAssert d.commitJobFile(fileOf(1, 0, 1, a, 0,
         @[JobKeyedRow(shot: 1000, counts: figures(2, 1, 1))], @[], @[])).status == jfsApplied
-      d.exec "UPDATE job_source SET expected_receivers=NULL, snr_sum=NULL, snr_count=NULL"
+      d.exec "UPDATE job_source SET expected_receivers=NULL, snr_sum=NULL, snr_count=NULL, " &
+        "snr_abs_sum=NULL"
       var counts = figures(2, 1, 1)
       counts.all.snrSum = -1.25
       counts.all.snrCount = 1
+      counts.all.snrAbsSum = 1.25
       counts.components[ComponentKind.ckVertical] = counts.all
       let gone = d.removeJobFiles(JobFileRemove(files: @[JobRemoveFile(content: a,
         readable: true, path: "a.sgy",
@@ -1221,6 +1267,8 @@ proc main*() =
       for table in ["job_source", "job_source_part"]:
         doAssert d.flt("SELECT snr_sum FROM " & table) == 1.25, "subtracted SNR sum stayed NULL"
         doAssert d.scalar("SELECT snr_count FROM " & table) == -1, "subtracted count stayed NULL"
+        doAssert d.flt("SELECT snr_abs_sum FROM " & table) == -1.25,
+          "subtracted SNR magnitude stayed NULL or had the wrong sign"
       doAssert d.isNull("SELECT error_snr_sum FROM job_source_part")
       doAssert d.isNull("SELECT error_snr_count FROM job_source_part")
       doAssert not d.isNull("SELECT expected_receivers FROM job_source"),

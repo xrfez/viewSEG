@@ -223,7 +223,7 @@ type
     traces, unusable, nonKilled: bool
     faults: array[Finding, bool]
     rmsSum, rmsCount: bool
-    snrSum, snrCount: bool
+    snrSum, snrCount, snrAbsSum: bool
 
   SideNulls = object
     expected, loaded: bool
@@ -252,6 +252,7 @@ func missingFields(): FieldNulls =
   result.rmsCount = true
   result.snrSum = true
   result.snrCount = true
+  result.snrAbsSum = true
 
 proc takeInt(st: Statement; at: var int; missing: var bool): int64 =
   missing = st.columnIsNull(at)
@@ -273,7 +274,7 @@ proc readFaultErr(st: Statement; at: var int; missing: var array[Finding, bool])
   for f in Faults:
     result[f] = st.takeFloat(at, missing[f])
 
-const SnrColumns = "snr_sum, snr_count, error_snr_sum, error_snr_count"
+const SnrColumns = "snr_sum, snr_count, error_snr_sum, error_snr_count, snr_abs_sum"
 
 proc readSnr(st: Statement; at: var int; counts: var JobTraceCounts; errors: var JobTraceErrors;
     nc, ne: var FieldNulls) =
@@ -281,6 +282,7 @@ proc readSnr(st: Statement; at: var int; counts: var JobTraceCounts; errors: var
   counts.snrCount = st.takeInt(at, nc.snrCount)
   errors.snrSum = st.takeFloat(at, ne.snrSum)
   errors.snrCount = st.takeFloat(at, ne.snrCount)
+  counts.snrAbsSum = st.takeFloat(at, nc.snrAbsSum)
 
 proc readRow(db: Database; side, id: int64): StoredRead =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
@@ -378,6 +380,7 @@ proc putSnr(st: Statement; at: var int; counts: JobTraceCounts; errors: JobTrace
   st.putInt(at, counts.snrCount, nc.snrCount)
   st.putFloat(at, errors.snrSum, ne.snrSum)
   st.putFloat(at, errors.snrCount, ne.snrCount)
+  st.putFloat(at, counts.snrAbsSum, nc.snrAbsSum)
 
 proc putFaults(st: Statement; at: var int; faults: array[Finding, int64];
     missing: array[Finding, bool]) =
@@ -413,6 +416,8 @@ func unchangedFields[T: JobTraceCounts | JobTraceErrors](missing: FieldNulls;
   result.rmsCount = missing.rmsCount and before.rmsCount == after.rmsCount
   result.snrSum = missing.snrSum and before.snrSum == after.snrSum
   result.snrCount = missing.snrCount and before.snrCount == after.snrCount
+  when T is JobTraceCounts:
+    result.snrAbsSum = missing.snrAbsSum and before.snrAbsSum == after.snrAbsSum
   for f in Faults:
     result.faults[f] = missing.faults[f] and before.faults[f] == after.faults[f]
 
@@ -440,6 +445,8 @@ func unchangedNulls(missing: RowNulls; before, after: JobStoredRow): RowNulls =
 func partClear[T: JobTraceCounts | JobTraceErrors](c: T): bool =
   if c.traces != 0 or c.unusable != 0 or c.rmsCount != 0 or c.rmsSum != 0: return false
   if c.snrCount != 0 or c.snrSum != 0: return false
+  when T is JobTraceCounts:
+    if c.snrAbsSum != 0: return false
   for f in Faults:
     if c.faults[f] != 0: return false
   result = true
@@ -457,7 +464,7 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
     "error_all_zero=?27, error_constant=?28, error_clipped=?29, error_spiky=?30, " &
     "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34, " &
     "non_killed=?35, error_non_killed=?36, snr_sum=?37, snr_count=?38, " &
-    "error_snr_sum=?39, error_snr_count=?40 WHERE id=?41")
+    "error_snr_sum=?39, error_snr_count=?40, snr_abs_sum=?41 WHERE id=?42")
   var at = 1
   st.putInt(at, row.counts.expected, missing.counts.expected)
   st.putInt(at, row.counts.loaded, missing.counts.loaded)
@@ -494,7 +501,7 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
     "error_traces, error_unusable, error_header_dead, error_all_zero, error_constant, " &
     "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
     "error_rms_count, " & SnrColumns & ") VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12," &
-    "?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)")
+    "?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)")
   for i, kind in CompKinds:
     let c = row.counts.components[kind]
     let e = row.errors.components[kind]
@@ -743,7 +750,7 @@ proc charge(stored: var JobStoredRow; incoming: JobCountRow) =
       err.faults[f] += abs(c.faults[f].float64)
     err.rmsSum += abs(c.rmsSum)
     err.rmsCount += abs(c.rmsCount.float64)
-    err.snrSum += abs(c.snrSum)
+    err.snrSum += abs(c.snrAbsSum)
     err.snrCount += abs(c.snrCount.float64)
   one(stored.errors.all, incoming.all)
   for kind in CompKinds:
@@ -763,6 +770,7 @@ proc negated(row: JobCountRow): JobCountRow =
     c.rmsCount = -c.rmsCount
     c.snrSum = -c.snrSum
     c.snrCount = -c.snrCount
+    c.snrAbsSum = -c.snrAbsSum
   one(result.all)
   for kind in CompKinds:
     one(result.components[kind])
@@ -937,8 +945,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
   JobFileResult(status: jfsApplied, revision: rev)
 
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
-  ## Commits `file` in one transaction, including the signed SNR sum, measured
-  ## count and their errors per row and component. A failure after the owner side and before
+  ## Commits `file` in one transaction with the SNR sums, measured count and
+  ## their errors per row and component. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
   ## count twice. A void shot's file can update its own row and file links
   ## but leaves receiver rows and fold unchanged under both Append and Overwrite.

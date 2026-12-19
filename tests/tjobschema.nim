@@ -29,6 +29,7 @@
 ## Dropping the P1 reference checks lost current parts or hit a foreign key constraint.
 ## Without the legacy-part check a header-only file was deleted, and without the
 ## kind filter on the final deletion current parts were lost.
+## Omitting snr_abs_sum from step 5 left the job tables without their SNR magnitude.
 
 import std/[assertions, options, os, strutils]
 import viewSEG/core/store/db
@@ -39,7 +40,7 @@ const
     "fault_spiky", "fault_dc_offset", "fault_non_finite"]
   FaultErrors = ["error_header_dead", "error_all_zero", "error_constant",
     "error_clipped", "error_spiky", "error_dc_offset", "error_non_finite"]
-  SnrCols = @["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]
+  SnrCols = @["snr_sum", "snr_count", "error_snr_sum", "error_snr_count", "snr_abs_sum"]
   SourceCols = @[
     "id", "time_utc_us", "source_line", "shot_point", "point_index",
     "valid", "status_text", "status_known", "sequence",
@@ -190,8 +191,8 @@ proc main*() =
       for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
         doAssert d.scalar("SELECT count(*) FROM pragma_table_info('" & table &
           "') WHERE [notnull]=0 AND dflt_value IS NULL AND ((name='snr_count' AND " &
-          "type='INTEGER') OR (name IN ('snr_sum','error_snr_sum','error_snr_count') " &
-          "AND type='REAL'))") == 4, table & " lacks nullable SNR figures"
+          "type='INTEGER') OR (name IN ('snr_sum','error_snr_sum','error_snr_count','snr_abs_sum') " &
+          "AND type='REAL'))") == 5, table & " lacks nullable SNR figures"
       doAssert d.columns("job_source") == SourceCols, $d.columns("job_source")
       doAssert d.columns("job_source_text") == @TextCols
       doAssert d.columns("shot_column") == @ColumnCols

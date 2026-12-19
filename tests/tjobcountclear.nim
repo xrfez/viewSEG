@@ -63,6 +63,7 @@ proc figures(expected, loaded, traces: int64): JobCountRow =
   result.all.rmsCount = 2
   result.all.snrSum = -2.5
   result.all.snrCount = 1
+  result.all.snrAbsSum = 2.5
   result.components[ckHydrophone] = result.all
   result.all.faults[qfClipped] = 1
 
@@ -77,7 +78,8 @@ proc fileOf(token: int64; content: ContentId; grid: int64; generation: int64): J
 proc counted(d: Database): bool =
   for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
     doAssert d.scalar("SELECT count(*) FROM " & table & " WHERE snr_sum=-2.5 AND " &
-      "snr_count=1 AND error_snr_sum=0 AND error_snr_count=0") == 1, table & " lost SNR"
+      "snr_count=1 AND snr_abs_sum=2.5 AND error_snr_sum=0 AND error_snr_count=0") == 1,
+      table & " lost SNR"
   result = not d.isNull("SELECT expected_receivers FROM job_source") and
     d.scalar("SELECT expected_receivers FROM job_source") == 8 and
     d.scalar("SELECT loaded_receivers FROM job_source") == 5 and
@@ -90,7 +92,7 @@ proc counted(d: Database): bool =
 
 proc cleared(d: Database): bool =
   for table in ["job_source", "job_receiver"]:
-    for col in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]:
+    for col in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count", "snr_abs_sum"]:
       doAssert d.isNull("SELECT " & col & " FROM " & table), table & "." & col & " survived Clear"
   const Nulls = ["template_receivers", "expected_receivers", "loaded_receivers",
     "traces", "unusable", "non_killed", "comp_hydrophone", "comp_vertical",

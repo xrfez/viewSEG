@@ -3,6 +3,7 @@
 ## and its error. Treating SNR uncertainty as a trace error changed the trace charge.
 ## Without the weight check a zero weight gave an invalid share. Without the
 ## one-call check an exact replacement was charged.
+## Charging signed SNR instead of the stored absolute dB missed opposite-sign exposure.
 ## The R and S switches of an add and the signed row changes they give.
 ## Seen to fail when: bytes already taken, or already counted, were counted
 ## again; an unreached row was written or a row was reset twice; a share larger
@@ -100,12 +101,14 @@ proc take(m: var Model; other: JobSwitch; i: int; d: JobDecision) =
 
 proc main*() =
   block everyFieldHasAnError:
-    # The row arithmetic pairs counts and errors by name.
+    # The row arithmetic pairs counts and errors by name. The absolute dB tally
+    # supplies the exposure for the signed sum's error.
     for name, _ in JobTraceCounts().fieldPairs:
-      var found = false
-      for other, _ in JobTraceErrors().fieldPairs:
-        if name == other: found = true
-      doAssert found, name
+      when name != "snrAbsSum":
+        var found = false
+        for other, _ in JobTraceErrors().fieldPairs:
+          if name == other: found = true
+        doAssert found, name
 
   block defaults:
     doAssert defaultSwitches(jgkShot) == JobSwitches(receivers: jswAppend, sources: jswOverwrite)
@@ -439,47 +442,54 @@ proc main*() =
     var owner = cleanRow(row(4, 4, rms = 2))
     owner.counts.all.snrSum = -7.5
     owner.counts.all.snrCount = 3
+    owner.counts.all.snrAbsSum = 7.5
     owner.counts.components[ckVertical].snrSum = -2.5
     owner.counts.components[ckVertical].snrCount = 1
+    owner.counts.components[ckVertical].snrAbsSum = 2.5
     for i in 0..1:
       let share = oldShare(owner, 2, i)
       let axis = share.counts.components[ckVertical]
       doAssert axis.snrCount == i and axis.snrSum == -2.5 * i.float64,
         "a component lost the SNR weight"
-      # Each measured unit exposes at least 10 dB: 1 unit over 4 opportunities, 3 units.
-      doAssert share.errors.components[ckVertical].snrSum == 2.5
+      doAssert axis.snrAbsSum == 2.5 * i.float64, "a component lost its SNR magnitude"
+      doAssert share.errors.components[ckVertical].snrSum == 0.625
       doAssert share.counts.all.snrCount == i + 1 and
         share.counts.all.snrSum == -2.5 * (i + 1).float64, "All lost node SNR"
-      doAssert share.errors.all.snrCount == 0.75 and share.errors.all.snrSum == 7.5
+      doAssert share.counts.all.snrAbsSum == 2.5 * (i + 1).float64,
+        "All lost its SNR magnitude"
+      doAssert share.errors.all.snrCount == 0.75 and share.errors.all.snrSum == 1.875
     owner.errors.all.snrSum = 0.5
     owner.errors.all.snrCount = 0.125
     let charged = oldShare(owner, 2, 1)
-    doAssert charged.errors.all.snrSum == 7.625 and charged.errors.all.snrCount == 0.78125
+    doAssert charged.errors.all.snrSum == 2.0 and charged.errors.all.snrCount == 0.78125
     var single = cleanRow(row(1, 1))
     single.counts.all.snrSum = -2.5
     single.counts.all.snrCount = 1
+    single.counts.all.snrAbsSum = 2.5
     let exact = oldShare(single, 1, 0)
     doAssert exact.counts == single.counts and exact.errors == JobRowErrors(),
       "one measured node did not come off exactly"
 
   block cancellingSnrIsCharged:
-    # Receivers at +10 and -10 dB sum to 0 over 2 measured units; at +10 and
-    # -9.8 dB to 0.2. Each call's real share is off by about 10 dB, so each is
-    # charged from the count, not from the signed sum.
-    for sum in [0.0, 0.2]:
+    # Substituting the signed sum for the magnitude made opposite signs cancel the charge.
+    for (positive, negative) in [(1.0, -1.0), (10.0, -10.0), (20.0, -20.0), (10.0, -9.5)]:
+      let sum = positive + negative
+      let magnitude = positive - negative
       var owner = cleanRow(row(2, 2))
       owner.counts.all.snrSum = sum
       owner.counts.all.snrCount = 2
+      owner.counts.all.snrAbsSum = magnitude
       for position in 0..1:
         let share = oldShare(owner, 2, position)
         doAssert share.counts.all.snrSum == sum / 2 and share.counts.all.snrCount == 1
-        doAssert share.errors.all.snrSum == 10, "a cancelling SNR sum was charged " &
+        doAssert share.counts.all.snrAbsSum == magnitude / 2
+        doAssert share.errors.all.snrSum == magnitude / 2, "a cancelling SNR sum was charged " &
           $share.errors.all.snrSum
-    var negative = cleanRow(row(2, 2))
-    negative.counts.all.snrSum = -50
-    negative.counts.all.snrCount = 2
-    doAssert oldShare(negative, 2, 0).errors.all.snrSum == 25,
-      "a sum past the count's exposure was not charged whole"
+    var estimate = cleanRow(row(2, 2))
+    estimate.counts.all.snrAbsSum = -12.0
+    estimate.counts.all.snrCount = 2
+    doAssert oldShare(estimate, 2, 0).errors.all.snrSum == 6,
+      "an estimated SNR balance reduced the error"
 
   block sharesSumToTheOwner:
     # The calls it is given add back to the owner, not the expected slots.

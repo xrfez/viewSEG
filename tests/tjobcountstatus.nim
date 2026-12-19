@@ -35,6 +35,13 @@
 ## Omitting the ownership reset left a receiver marked as a mixed append after Clear.
 ## Leaving SNR out of the status moves kept a voided shot's signed total and weight.
 ## Applying the count floor to the signed sum lost negative dB on restore.
+## Using signed sums to charge partial moves lost the SNR error on cancellation.
+## Checking only the signed sum and counts for emptiness lost a part's remaining exposure.
+## Using only the signed sum and weight to detect credit left exposure behind on a void.
+## Updating a sum on a magnitude-only move wrote zero to an unmeasured signed sum.
+## Charging an unmeasured receiver wrote a zero error where the field should stay NULL.
+## Reading a NULL magnitude as a value kept an empty part. Writing it as a value raised
+## an UnpackDefect.
 
 import std/[assertions, atomics, math, options, os, times]
 import parseSEG
@@ -424,7 +431,8 @@ proc main*() =
       var (d, g) = seeded(path)
       d.exec "UPDATE job_receiver SET template_sources = 3, owned = 1, mixed_append = 1, " &
         "content_id = (SELECT id FROM content), contribution_rev = 2, reset_rev = 1"
-      d.exec "UPDATE job_receiver SET snr_sum = -4.5, snr_count = 3, error_snr_sum = 0.5, " &
+      d.exec "UPDATE job_receiver SET snr_sum = -4.5, snr_count = 3, snr_abs_sum = 4.5, " &
+        "error_snr_sum = 0.5, " &
         "error_snr_count = 0.25 WHERE point = 1"
       let before = d.everything
       d.close()
@@ -439,7 +447,7 @@ proc main*() =
         "OR loaded_sources IS NOT NULL OR traces IS NOT NULL OR error_clipped IS NOT NULL") == 0,
         "Clear left the receivers' shot counts"
       doAssert d.num("SELECT count(*) FROM job_receiver WHERE snr_sum IS NOT NULL OR " &
-        "snr_count IS NOT NULL OR error_snr_sum IS NOT NULL OR " &
+        "snr_count IS NOT NULL OR snr_abs_sum IS NOT NULL OR error_snr_sum IS NOT NULL OR " &
         "error_snr_count IS NOT NULL") == 0, "Clear left the receivers' SNR totals"
       doAssert d.num("SELECT count(*) FROM job_bin") == 0, "Clear left the fold"
       doAssert d.num("SELECT count(*) FROM job_owner_file WHERE side = 1") == 0,
@@ -453,24 +461,86 @@ proc main*() =
     block signedSnrMoves:
       for dbValue in [-2.5, 0.0, 2.5]:
         var (d, _) = seeded(dir / ("signed-snr-" & $dbValue & ".vsdb"))
-        d.exec "UPDATE job_source SET expected_receivers = 1, snr_sum = " & $dbValue &
-          ", snr_count = 1 WHERE time_utc_us = 1000"
-        d.exec "UPDATE job_receiver SET snr_sum = " & $dbValue & ", snr_count = 1 WHERE point = 1"
-        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count) " &
-          "VALUES(" & $d.idOf(1000) & ", 1, " & $dbValue & ", 1)"
-        d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count) " &
-          "SELECT id, 1, snr_sum, snr_count FROM job_receiver WHERE point = 1"
+        let magnitude = abs(dbValue)
+        let estimated = if dbValue > 0: magnitude + 1 else: magnitude
+        d.exec "UPDATE job_source SET expected_receivers = 1, loaded_receivers = 1, snr_sum = " &
+          $dbValue & ", snr_count = 1, snr_abs_sum = " & $magnitude & " WHERE time_utc_us = 1000"
+        d.exec "UPDATE job_receiver SET snr_sum = " & $dbValue & ", snr_count = 1, snr_abs_sum = " &
+          $magnitude & " WHERE point = 1"
+        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum) " &
+          "VALUES(" & $d.idOf(1000) & ", 1, " & $dbValue & ", 1, " & $magnitude & ")"
+        d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, " &
+          "snr_abs_sum) SELECT id, 1, snr_sum, snr_count, " & $estimated &
+          " FROM job_receiver WHERE point = 1"
         let calls = ShotCallSet(shots: @[
           ShotCalls(time: 1000, line: 10, point: 1, viaX: @[call(1, 0)])])
         doAssert d.setStatus(1000, "0", calls).done
         doAssert d.rcv(1, "snr_sum") == 0 and d.rcv(1, "snr_count") == 0,
           "void left the shot's signed SNR on its receiver"
-        doAssert d.partAt(1, 1, "snr_count").isNaN, "void left the shot's SNR part"
+        doAssert d.rcv(1, "snr_abs_sum") == 0, "void left the shot's SNR magnitude"
+        if estimated > magnitude:
+          doAssert d.partAt(1, 1, "snr_abs_sum") == 1.0, "void lost the remaining magnitude"
+        else:
+          doAssert d.partAt(1, 1, "snr_count").isNaN, "void left the shot's SNR part"
         doAssert d.setStatus(1000, "1", calls).done
         doAssert d.rcv(1, "snr_sum") == dbValue and d.rcv(1, "snr_count") == 1,
           "restore lost the receiver's signed SNR"
         doAssert d.partAt(1, 1, "snr_sum") == dbValue and d.partAt(1, 1, "snr_count") == 1,
           "restore lost the component's signed SNR"
+        doAssert d.rcv(1, "snr_abs_sum") == magnitude and
+          d.partAt(1, 1, "snr_abs_sum") == estimated, "restore lost the SNR magnitude"
+        d.close()
+
+    block magnitudeOnlySnrMoves:
+      var (d, _) = seeded(dir / "snr-magnitude-only.vsdb")
+      d.exec "UPDATE job_source SET expected_receivers = 1, loaded_receivers = 1, " &
+        "snr_abs_sum = 2.5 WHERE time_utc_us = 1000"
+      d.exec "UPDATE job_receiver SET snr_abs_sum = 2.5 WHERE point = 1"
+      d.exec "INSERT INTO job_source_part(source_id, component, snr_abs_sum) VALUES(" &
+        $d.idOf(1000) & ", 1, 2.5)"
+      d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_abs_sum) " &
+        "SELECT id, 1, 2.5 FROM job_receiver WHERE point = 1"
+      let calls = ShotCallSet(shots: @[
+        ShotCalls(time: 1000, line: 10, point: 1, viaX: @[call(1, 0)])])
+      doAssert d.setStatus(1000, "0", calls).done
+      doAssert d.rcv(1, "snr_abs_sum") == 0, "void left a magnitude-only receiver balance"
+      doAssert d.partAt(1, 1, "snr_abs_sum").isNaN, "void left a magnitude-only part balance"
+      doAssert d.setStatus(1000, "1", calls).done
+      doAssert d.rcv(1, "snr_abs_sum") == 2.5 and d.partAt(1, 1, "snr_abs_sum") == 2.5,
+        "restore lost a magnitude-only balance"
+      doAssert d.rcv(1, "snr_sum").isNaN and d.partAt(1, 1, "snr_sum").isNaN,
+        "restore wrote an unmeasured signed sum"
+      d.close()
+
+    block snrCancellationChargesStatus:
+      for level in [1.0, 10.0, 20.0]:
+        var (d, g) = seeded(dir / ("snr-partial-" & $level & ".vsdb"))
+        d.exec "UPDATE job_source SET expected_receivers = 3, snr_sum = 0, " &
+          "snr_count = 2, snr_abs_sum = " &
+          $(2 * level) & " WHERE time_utc_us = 1000"
+        d.exec "UPDATE job_receiver SET expected_sources = 2, snr_sum = 0, snr_count = 2, " &
+          "snr_abs_sum = " & $(2 * level) & " WHERE point IN (1, 2)"
+        d.exec "INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum) " &
+          "SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_source WHERE time_utc_us = 1000"
+        d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, " &
+          "snr_abs_sum) SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_receiver " &
+          "WHERE point IN (1, 2)"
+        d.exec "INSERT INTO job_receiver_part(receiver_id, component, fault_clipped) " &
+          "SELECT id, 1, 1 FROM job_receiver WHERE point = 3"
+        var calls = callsOf(g)
+        calls.shots[0].viaX.add call(3, 2)
+        for (status, charge) in [("0", level), ("1", 2 * level)]:
+          doAssert d.setStatus(1000, status, calls).done
+          for point in 1..2:
+            doAssert d.rcv(point, "error_snr_sum") == charge,
+              "status lost the SNR magnitude charge"
+            doAssert d.partAt(point, 1, "error_snr_sum") == charge,
+              "status lost the component SNR magnitude charge"
+            doAssert d.rcv(point, "snr_sum") == 0 and d.rcv(point, "snr_count") == 2 and
+              d.rcv(point, "snr_abs_sum") == 2 * level
+          doAssert d.rcv(3, "error_snr_sum").isNaN, "status wrote an unmeasured receiver error"
+          doAssert d.partAt(3, 1, "error_snr_sum").isNaN,
+            "status wrote an unmeasured part error"
         d.close()
 
     block partMoves:

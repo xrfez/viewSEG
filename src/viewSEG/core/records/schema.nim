@@ -462,21 +462,25 @@ ALTER TABLE job_source ADD COLUMN snr_sum REAL;
 ALTER TABLE job_source ADD COLUMN snr_count INTEGER;
 ALTER TABLE job_source ADD COLUMN error_snr_sum REAL;
 ALTER TABLE job_source ADD COLUMN error_snr_count REAL;
+ALTER TABLE job_source ADD COLUMN snr_abs_sum REAL;
 
 ALTER TABLE job_receiver ADD COLUMN snr_sum REAL;
 ALTER TABLE job_receiver ADD COLUMN snr_count INTEGER;
 ALTER TABLE job_receiver ADD COLUMN error_snr_sum REAL;
 ALTER TABLE job_receiver ADD COLUMN error_snr_count REAL;
+ALTER TABLE job_receiver ADD COLUMN snr_abs_sum REAL;
 
 ALTER TABLE job_source_part ADD COLUMN snr_sum REAL;
 ALTER TABLE job_source_part ADD COLUMN snr_count INTEGER;
 ALTER TABLE job_source_part ADD COLUMN error_snr_sum REAL;
 ALTER TABLE job_source_part ADD COLUMN error_snr_count REAL;
+ALTER TABLE job_source_part ADD COLUMN snr_abs_sum REAL;
 
 ALTER TABLE job_receiver_part ADD COLUMN snr_sum REAL;
 ALTER TABLE job_receiver_part ADD COLUMN snr_count INTEGER;
 ALTER TABLE job_receiver_part ADD COLUMN error_snr_sum REAL;
 ALTER TABLE job_receiver_part ADD COLUMN error_snr_count REAL;
+ALTER TABLE job_receiver_part ADD COLUMN snr_abs_sum REAL;
 
 """ & AddPickMark]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
@@ -534,8 +538,9 @@ ALTER TABLE job_receiver_part ADD COLUMN error_snr_count REAL;
   ## tables become held points keyed by canonical line and point, index and code.
   ## Each row refers to the survey file that supplied it. Step 5 adds the signed
   ## SNR sum in dB, measured-unit count and their errors to both job tables and
-  ## both component tables. Untouched fields are NULL. A counted row with no
-  ## measured units has zero sum and count. Step 5 also adds
+  ## both component tables, with the sum of absolute dB for charging the sum's
+  ## error. Untouched fields are NULL. A counted row with no measured units has
+  ## zero sums and count. Step 5 also adds
   ## `pick_mark`, one judgement or override per content, zero-based trace and
   ## source (user or agent), removed with the content. A database from before
   ## the current step or missing a required table, column, index or trigger is

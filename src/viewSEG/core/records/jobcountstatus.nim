@@ -29,7 +29,8 @@
 ## - traces, unusable, non-killed, components, faults, RMS and SNR, and each component's
 ##   part row: a figure the shot did not have (0) moves nothing, and a shot with one
 ##   call moves its whole figure there. Otherwise each called receiver carries its
-##   own share per opportunity in that figure's error. A part row left all zeros is
+##   own share per opportunity in that figure's error. For the signed SNR sum, the
+##   exposure is the stored sum of absolute dB. A part row left all zeros is
 ##   not stored (a read of it is NULL). The source's part rows stay.
 ## - fold (D440): exact when the shot supplied its whole template (every call present,
 ##   each named component it has on every call, no other trace); a shot without a
@@ -43,14 +44,14 @@
 ##   onto a bin at zero whose balance holds a whole unit of partial shots' shares is
 ##   held back by it, and the bin's error says so.)
 ##
-## The SNR sum stays signed. A count that would go below zero stays at zero
-## and the deficit goes to its error
-## (a fold bin's to its balance). A figure no move changes is not written, so an
-## unmeasured one stays NULL. A receiver row never credited (its expected count NULL,
+## The SNR sum stays signed. A count that would go below zero stays at zero and the
+## deficit goes to its error (a fold bin's to its balance). A figure no move changes
+## is not written, so an unmeasured one stays NULL. A receiver row never credited (its
+## expected count NULL,
 ## as a survey fill leaves it) takes nothing of a void and gives nothing of a restore:
 ## the next count fills it.
 
-import std/[math, sets, tables]
+import std/[math, options, sets, tables]
 import parseSEG
 import ../store/db
 import ./jobcounterrors
@@ -132,8 +133,13 @@ const
   Traces = 0 ## `MovedFigures` index of traces
   NonKilled = 2 ## of non_killed
   FirstComponent = 3 ## of comp_hydrophone; four in a row
+  SnrAbsSumColumn = "snr_abs_sum"
 
-func hasFigure(m: Moved; value, snrCount: float64): bool =
+func chargeColumn*(m: Moved): string {.inline.} =
+  ## The column that measures the magnitude used to charge this figure's error.
+  if m.signed: SnrAbsSumColumn else: m.r
+
+func hasFigure(m: Moved; value, snrCount: float64): bool {.inline.} =
   value != 0 or (m.signed and snrCount != 0)
 
 func keyOf(line, point: float64): (float64, float64) {.inline.} =
@@ -225,6 +231,7 @@ type
   ShotFigures = object
     expected, loaded: float64
     figures: array[MovedFigures.len, float64]
+    snrAbsSum: float64
 
   Put = object
     column: string
@@ -237,12 +244,13 @@ proc optFloat(st: Statement; i: int): float64 {.inline.} =
 proc shotFigures(db: Database; time: int64): ShotFigures =
   var sql = "SELECT expected_receivers, loaded_receivers"
   for m in MovedFigures: sql.add ", " & m.s
-  let st = db.prepare(sql & " FROM job_source WHERE time_utc_us = ?1")
+  let st = db.prepare(sql & ", " & SnrAbsSumColumn & " FROM job_source WHERE time_utc_us = ?1")
   st.bindInt(1, time)
   doAssert st.step(), "a measured shot is gone"
   result.expected = st.optFloat(0)
   result.loaded = st.optFloat(1)
   for i in 0 ..< MovedFigures.len: result.figures[i] = st.optFloat(2 + i)
+  result.snrAbsSum = st.optFloat(2 + MovedFigures.len)
 
 proc write(db: Database; id: int64; puts: openArray[Put]) =
   if puts.len == 0: return
@@ -296,7 +304,7 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
   ## One called receiver's move for one shot; see the module's rules.
   var sql = "SELECT expected_sources, loaded_sources, error_expected, error_loaded"
   for m in MovedFigures: sql.add ", " & m.r & ", " & m.err
-  let st = db.prepare(sql & " FROM job_receiver WHERE id = ?1")
+  let st = db.prepare(sql & ", " & SnrAbsSumColumn & " FROM job_receiver WHERE id = ?1")
   st.bindInt(1, id)
   doAssert st.step()
   # a receiver never credited (NULL) has nothing of this shot to give back, and the void
@@ -312,6 +320,7 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
   if puts[^1].column != "error_expected" and errExpected != st.optFloat(2):
     puts.add Put(column: "error_expected", real: true, value: errExpected)
   let loaded = st.optFloat(1)
+  let snrAbsSum = st.optFloat(4 + 2 * MovedFigures.len)
   if shot.loaded > 0:
     if shot.loaded == shot.expected:
       puts.moveCount("loaded_sources", "error_loaded", false, loaded, st.optFloat(3), sign)
@@ -326,14 +335,21 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
         puts.add Put(column: "error_loaded", real: true, value: st.optFloat(3) + c.error)
   for i, m in MovedFigures:
     let had = shot.figures[i]
-    if m.hasFigure(had, shot.figures[^1]):
+    let hasValue = m.hasFigure(had, shot.figures[^1])
+    if hasValue or (m.signed and shot.snrAbsSum != 0):
       let (at, err) = (4 + 2 * i, 5 + 2 * i)
       let value = st.optFloat(at)
       let share = shot.exactShare(i, perCall, calls)
       if share == share:
-        puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share, m.signed)
-      elif counted > 0 and value != 0:
-        puts.add Put(column: m.err, real: true, value: st.optFloat(err) + abs(value) / counted)
+        if hasValue:
+          puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share, m.signed)
+        if m.signed:
+          puts.add Put(column: SnrAbsSumColumn, real: true,
+            value: snrAbsSum + sign * shot.snrAbsSum)
+      elif counted > 0:
+        let magnitude = abs(if m.signed: snrAbsSum else: value)
+        if magnitude != 0:
+          puts.add Put(column: m.err, real: true, value: st.optFloat(err) + magnitude / counted)
   st.reset()
   db.write(id, puts)
 
@@ -421,13 +437,16 @@ type
     countSet: array[PartN, bool]
     err: array[PartN, float64]
     errSet: array[PartN, bool]
+    snrAbsSum: Option[float64]
 
 proc partList(prefix: string): string =
   result = prefix
   for m in PartFigures: result.add ", " & m.r
   for m in PartFigures: result.add ", " & m.err
+  result.add ", " & SnrAbsSumColumn
 
 func partEmpty(p: PartRow): bool =
+  if p.snrAbsSum.get(0.0) != 0: return false
   result = true
   for i in 0 ..< PartN:
     if p.count[i] != 0 or p.err[i] != 0: return false
@@ -442,6 +461,9 @@ proc takePart(st: Statement): PartRow =
     if not st.columnIsNull(1 + PartN + i):
       result.err[i] = st.columnFloat(1 + PartN + i)
       result.errSet[i] = true
+  let magnitude = 1 + 2 * PartN
+  if not st.columnIsNull(magnitude):
+    result.snrAbsSum = some(st.columnFloat(magnitude))
 
 proc readParts(db: Database; table, idCol: string; id: int64): seq[PartRow] =
   let st = db.prepare("SELECT " & partList("component") & " FROM " & table &
@@ -477,15 +499,16 @@ proc writePart(db: Database; id: int64; row: PartRow) =
         if i > 0: sql.add ", "
         sql.add m.r & " = ?" & $(i + 1)
       for i, m in PartFigures: sql.add ", " & m.err & " = ?" & $(PartN + i + 1)
-      sql.add " WHERE receiver_id = ?" & $(2 * PartN + 1) & " AND component = ?" &
-        $(2 * PartN + 2)
+      sql.add ", " & SnrAbsSumColumn & " = ?" & $(2 * PartN + 1)
+      sql.add " WHERE receiver_id = ?" & $(2 * PartN + 2) & " AND component = ?" &
+        $(2 * PartN + 3)
       db.prepare(sql)
     else:
       var sql = "INSERT INTO job_receiver_part(receiver_id, component"
       for m in PartFigures: sql.add ", " & m.r
       for m in PartFigures: sql.add ", " & m.err
-      sql.add ") VALUES(?1, ?2"
-      for i in 0 ..< 2 * PartN: sql.add ", ?" & $(i + 3)
+      sql.add ", " & SnrAbsSumColumn & ") VALUES(?1, ?2"
+      for i in 0 ..< 2 * PartN + 1: sql.add ", ?" & $(i + 3)
       sql.add ")"
       db.prepare(sql)
   var at = 1
@@ -500,6 +523,9 @@ proc writePart(db: Database; id: int64; row: PartRow) =
   for i in 0 ..< PartN:
     st.bindErr(at, i, row)
     inc at
+  if row.snrAbsSum.isSome: st.bindFloat(at, row.snrAbsSum.get)
+  else: st.bindNull(at)
+  inc at
   if row.found:
     st.bindInt(at, id)
     inc at
@@ -510,21 +536,29 @@ proc sharePart(shot: PartRow; row: var PartRow; sign, calls, expected, counted: 
   ## The parent rule on one component: one call moves the whole figure, otherwise the
   ## receiver's own figure is charged. A figure the shot's part does not have stays.
   let exact = expected == 1.0 and calls == 1.0
+  let snrAbsSum = row.snrAbsSum.get(0.0)
+  let shotSnrAbsSum = shot.snrAbsSum.get(0.0)
   for i, m in PartFigures:
-    if m.hasFigure(shot.count[i], shot.count[^1]):
+    let hasValue = m.hasFigure(shot.count[i], shot.count[^1])
+    if hasValue or (m.signed and shotSnrAbsSum != 0):
       if exact:
-        let after = row.count[i] + sign * shot.count[i]
-        if m.signed or after >= 0: row.count[i] = after
-        else:
-          row.count[i] = 0
-          row.err[i] = row.err[i] - after
+        if hasValue:
+          let after = row.count[i] + sign * shot.count[i]
+          if m.signed or after >= 0: row.count[i] = after
+          else:
+            row.count[i] = 0
+            row.err[i] = row.err[i] - after
+            row.errSet[i] = true
+          row.countSet[i] = true
+        if m.signed:
+          row.snrAbsSum = some(snrAbsSum + sign * shotSnrAbsSum)
+        result = true
+      elif counted > 0:
+        let magnitude = abs(if m.signed: snrAbsSum else: row.count[i])
+        if magnitude != 0:
+          row.err[i] += magnitude / counted
           row.errSet[i] = true
-        row.countSet[i] = true
-        result = true
-      elif counted > 0 and row.count[i] != 0:
-        row.err[i] = row.err[i] + abs(row.count[i]) / counted
-        row.errSet[i] = true
-        result = true
+          result = true
 
 proc moveParts(db: Database; time: int64; ids: openArray[int64]; sign: float64;
     calls: int; expected: float64) =
@@ -601,6 +635,7 @@ func resetCreditSql(expected, loaded: string; source: bool): string =
   for m in MovedFigures:
     let column = if source: m.s else: m.r
     result.add ", " & column & " = NULL, " & m.err & " = NULL"
+  result.add ", " & SnrAbsSumColumn & " = NULL"
 
 const
   ResetSourceCreditSql* = resetCreditSql("expected_receivers", "loaded_receivers", true)

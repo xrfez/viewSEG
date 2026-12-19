@@ -1016,15 +1016,16 @@ leaves stored job counts alone.
 
 ### Records database upgrade
 
-The job tables now keep SNR totals. Even a schema 5 database made before those columns
-were added is incompatible. On the first writable open, viewSEG sets the entire old
-database aside beside the working file and starts empty. Messages gives the old file's
-location. Nothing carries over, including the survey, shot log, job counts and fold,
-edits and kills, Treat as choices, station moves, trace rules and first-break picks.
+The job tables now keep SNR totals and the sum of absolute dB. A schema 5 database
+that lacks any of these columns is incompatible. On the first writable open,
+viewSEG sets the entire old database aside beside the working file and starts empty.
+Messages gives the old file's location. Nothing carries over, including the survey,
+shot log, job counts and fold, edits and kills, Treat as choices, station moves, trace rules
+and first-break picks.
 Reimport the survey and shot log, then recount the files. The user's own records
-database (no project open) holds none of the project's tables, so its message names only
-edits and kills, Treat as choices and first-break picks. The whole schema is checked
-before anything is written, so the set-aside file keeps its old tables. A read-only open
+database (no project open) holds no project data, so its message names only
+edits and kills, Treat as choices and first-break picks. The upgrade checks the
+whole schema and preserves the set-aside database's tables and data. A read-only open
 leaves the incompatible database untouched and unavailable. Import leaves an incompatible backup
 untouched.
 
@@ -1034,6 +1035,9 @@ Each counted shot and receiver keeps the signed sum of measured SNR values in dB
 the number of measured units and the error of each figure, overall and by component.
 A node contributes once to the overall figures only. A count of zero means no unit
 was measured. A measured zero dB contributes one to the count.
+A switch, status change or template edit that leaves attribution uncertain charges
+the SNR sum's error from the sum of absolute dB per opportunity. Opposite signs
+both contribute to the charge.
 A one-call shot's SNR follows its RMS when you void or restore it. Adding or
 replacing a void shot's file updates the shot row and leaves its receivers alone.
 Clearing the shot table drops the receivers' totals and errors so a new add starts fresh.

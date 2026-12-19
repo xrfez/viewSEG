@@ -52,6 +52,7 @@ type
       ## Sum of the signed SNR (dB) of the measured units: a node once, in All alone; any other
       ## unit in All and its component's group.
     snrCount*: int64 ## Measured units in `snrSum`. An unmeasured unit adds to neither.
+    snrAbsSum*: float64 ## Sum of the measured units' absolute dB for attribution errors.
 
   JobCountRow* = object ## Called and present stations, with their trace totals.
     owned*: bool
@@ -474,6 +475,7 @@ proc tally(counts: var JobTraceCounts; m: Measurement) =
 
 proc tallySnr(counts: var JobTraceCounts; db: float64) =
   counts.snrSum += db
+  counts.snrAbsSum += abs(db)
   inc counts.snrCount
 
 proc tally(row: var JobCountRow; kind: ComponentKind; m: Measurement) =

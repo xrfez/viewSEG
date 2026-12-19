@@ -10,6 +10,7 @@
 ## With `pick_mark` added before the other gaps were checked, "the set-aside file was
 ## written before it was set aside". With the project's words said for the user's own
 ## database, "the user's database named Reimport".
+## Opening for writes before the compatibility check changed the older file's journal mode.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
@@ -434,7 +435,7 @@ proc main*() =
         var old = open(path, RecordsAppId, Migrations)
         old.exec "INSERT INTO job_receiver(line, point, traces) VALUES(1, 2, 37)"
         for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
-          for column in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]:
+          for column in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count", "snr_abs_sum"]:
             if old.prepare("SELECT 1 FROM pragma_table_info('" & table &
                 "') WHERE name='" & column & "'").step():
               old.exec "ALTER TABLE " & table & " DROP COLUMN " & column
@@ -461,6 +462,32 @@ proc main*() =
       doAssert not fresh.prepare("SELECT 1 FROM job_receiver").step()
       fresh.close()
       doAssert "older version" notin secondOpen(path).said
+
+    block beforeSnrMagnitude:
+      let dir = fx.dir / "before-snr-magnitude"
+      createDir(dir)
+      let path = dir / RecordsFile
+      block:
+        var old = open(path, RecordsAppId, Migrations)
+        old.exec "INSERT INTO job_receiver(line, point, snr_sum, snr_count) VALUES(1, 2, -2.5, 1)"
+        old.exec "ALTER TABLE job_receiver_part DROP COLUMN snr_abs_sum"
+        old.exec "PRAGMA journal_mode=DELETE"
+        old.close()
+      let bytes = readFile(path)
+      let ro = secondOpen(path, mode = dmReadOnly)
+      doAssert ro.state == ssUnavailable and "snr_abs_sum" in ro.why,
+        "read-only accepted schema 5 without the SNR magnitude"
+      doAssert readFile(path) == bytes and asideNames(dir).len == 0
+      let writable = secondOpen(path)
+      doAssert writable.state == ssReady and "job_receiver_part.snr_abs_sum" in writable.said,
+        writable.why & writable.said
+      let aside = oldSchemaName(Migrations.len, 1)
+      doAssert asideNames(dir) == @[aside]
+      doAssert readFile(dir / aside) == bytes, "the older database changed before set-aside"
+      var fresh = open(path, RecordsAppId, Migrations, dmReadOnly)
+      doAssert fresh.schemaGaps(Migrations).len == 0
+      doAssert not fresh.prepare("SELECT 1 FROM job_receiver").step()
+      fresh.close()
 
     block beforeSnrAndMarks:
       # A step-5 database from before both `pick_mark` and the SNR columns is set

@@ -256,22 +256,23 @@ proc main*() =
       doAssert names(fetched) == listing and readFile(path) == bytes
       removeFile(path)
 
-    block missingSnrError:
-      let path = fetched / "before-snr.vsdb"
-      copyFile(fetched / "incoming-1.vsdb", path)
-      var copy = open(path, RecordsAppId, Migrations, dmReadOnly)
-      let present = copy.scalar("SELECT count(*) FROM pragma_table_info('job_receiver_part') " &
-        "WHERE name='error_snr_count'") == 1
-      copy.close()
-      if present:
-        tweak(path, "ALTER TABLE job_receiver_part DROP COLUMN error_snr_count")
-      let bytes = readFile(path)
-      let listing = names(fetched)
-      let r = inspectCopy(path)
-      doAssert r.problem == cpOlder, "accepted backup without SNR count error"
-      doAssert "job_receiver_part.error_snr_count" in r.words, r.words
-      doAssert readFile(path) == bytes and names(fetched) == listing
-      removeFile(path)
+    block missingSnrFigure:
+      for column in ["error_snr_count", "snr_abs_sum"]:
+        let path = fetched / "before-snr.vsdb"
+        copyFile(fetched / "incoming-1.vsdb", path)
+        var copy = open(path, RecordsAppId, Migrations, dmReadOnly)
+        let present = copy.scalar("SELECT count(*) FROM pragma_table_info('job_receiver_part') " &
+          "WHERE name='" & column & "'") == 1
+        copy.close()
+        if present:
+          tweak(path, "ALTER TABLE job_receiver_part DROP COLUMN " & column)
+        let bytes = readFile(path)
+        let listing = names(fetched)
+        let r = inspectCopy(path)
+        doAssert r.problem == cpOlder, "accepted backup without " & column
+        doAssert "job_receiver_part." & column in r.words, r.words
+        doAssert readFile(path) == bytes and names(fetched) == listing
+        removeFile(path)
 
     block incomplete_copy_is_held:
       # the current version, made by an earlier build of the step: a table is missing

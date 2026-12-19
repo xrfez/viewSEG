@@ -158,11 +158,6 @@ func destinationAction*(switch: JobSwitch; inFile, reached: bool; called = true)
   elif called: jraAdd
   else: jraAddPart
 
-const SnrUnitDb = 10.0
-  ## The dB each measured unit is taken to hold when a switch charges a signed
-  ## SNR sum: the job keeps the sum and the count, not the units' magnitudes, so
-  ## a sum whose signs cancel (+10 and -10 dB) still exposes its units.
-
 func finite(x: float64): float64 =
   if x != x or abs(x) == Inf:
     raise newException(ValueError, "job figure exceeds the finite range")
@@ -255,8 +250,8 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
   ## none does, comes off exactly. Otherwise each destination is charged the
   ## field's rate. Without a rate nothing comes off and each call is charged one
   ## opportunity. Each RMS or signed SNR sum follows its measured weight.
-  ## The SNR sum's error is charged from its measured count, each unit at least
-  ## `SnrUnitDb`, so a sum whose signs cancel is still charged.
+  ## The SNR error uses the sum of absolute dB, so measurements of opposite
+  ## signs both contribute to the charge.
   let opportunities = owner.counts.expected
   if opportunities <= 0:
     result.errors.expected = 1
@@ -283,19 +278,12 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
     if error == 0 and (amount == 0 or (calls == 1 and opportunities == 1)): 0.0
     else: finite((amount + error) / opportunities.float64)
 
-  func snrCharge(sum: float64; count: int64; error: float64): float64 =
-    # Only the signed sum is kept, not its units' magnitudes: the count tells
-    # how much was exposed, even when the signs cancel.
-    if error == 0 and (count == 0 and sum == 0 or calls == 1 and opportunities == 1): 0.0
-    else:
-      let exposed = max(abs(sum), abs(count.float64) * SnrUnitDb)
-      finite((exposed + error) / opportunities.float64)
-
   template splitSums(share, charged, held, errors: untyped) =
     share.rmsSum = weighted(held.rmsSum, share.rmsCount, held.rmsCount)
     charged.rmsSum = sumCharge(held.rmsSum, errors.rmsSum)
     share.snrSum = weighted(held.snrSum, share.snrCount, held.snrCount)
-    charged.snrSum = snrCharge(held.snrSum, held.snrCount, errors.snrSum)
+    share.snrAbsSum = weighted(held.snrAbsSum, share.snrCount, held.snrCount)
+    charged.snrSum = sumCharge(abs(held.snrAbsSum), errors.snrSum)
 
   splitSums(result.counts.all, result.errors.all, owner.counts.all, owner.errors.all)
   var classified = 0'i64
@@ -317,6 +305,7 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
       zipFields(errors, result.errors.components[kind], addTo)
     counts.snrSum = result.counts.all.snrSum
     counts.snrCount = result.counts.all.snrCount
+    counts.snrAbsSum = result.counts.all.snrAbsSum
     errors.snrSum = result.errors.all.snrSum
     errors.snrCount = result.errors.all.snrCount
     result.counts.all = counts

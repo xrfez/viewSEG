@@ -22,6 +22,7 @@
 ## or taking the value of a killed, dead or undecoded copy, "a skipped copy was counted";
 ## with the first copy's value kept over a better copy's, "the winning copy's value";
 ## with the failed copy's SNR group kept, "receiver 3 vertical: 0.0 dB over 0".
+## Omitting the absolute dB tally lost the negative node's exposure.
 
 import std/[assertions, importutils, options, os, sets, strutils, tables]
 import parseSEG
@@ -601,26 +602,30 @@ proc main*() =
       result = trace(receiver, sensor)
       result.snrDb = some(db)
     var b = initJobCountBuild("snr.sgy", scratch)
-    b.addShotGather(plan, shot, calls, [named(1, 13), named(1, 12, some(10.0)), named(1, 14),
+    b.addShotGather(plan, shot, calls, [named(1, 13), named(1, 12, some(-10.0)), named(1, 14),
       unnamed(2, 3, 4.0), unnamed(2, 1, 4.0), unnamed(2, 2, 4.0), own(3, 1, 4.0)])
     b.addShotGather(plan, query(Again, 1), calls, [own(1, 2, 8.0)])
     let r = b.finishJobCountRows(plan)
     let s = r.sources[First]
-    doAssert s.all.snrCount == 3 and s.all.snrSum == 18.0,
+    doAssert s.all.snrCount == 3 and s.all.snrSum == -2.0,
       "each unit once: " & $s.all.snrSum & " over " & $s.all.snrCount
+    doAssert s.all.snrAbsSum == 18.0, "the absolute dB tally lost the negative node"
     for kind in ckHydrophone .. ckCrossline:
       let want = if kind == ckHydrophone: (4.0, 1'i64) else: (0.0, 0'i64)
       doAssert (s.components[kind].snrSum, s.components[kind].snrCount) == want,
         "a node in a group: " & $kind & " " & $s.components[kind].snrCount
-    for (point, db) in [(1.0, 10.0), (2.0, 4.0), (3.0, 4.0)]:
+    for (point, db) in [(1.0, -10.0), (2.0, 4.0), (3.0, 4.0)]:
       let all = r.receivers[at(point)].all
       doAssert all.snrCount == (if point == 1: 2 else: 1) and
         all.snrSum == (if point == 1: db + 8 else: db),
         "receiver " & $point & ": " & $all.snrSum & " over " & $all.snrCount
+      doAssert all.snrAbsSum == (if point == 1: abs(db) + 8 else: abs(db)),
+        "a receiver lost its absolute dB tally"
     let rotated = r.sources[Again]
     let axis = rotated.components[ComponentKind.ckVertical]
     doAssert rotated.all.snrCount == 1 and axis.snrCount == 1 and axis.snrSum == 8.0,
       "a rotated axis is its own group's"
+    doAssert axis.snrAbsSum == 8.0, "a component lost its absolute dB tally"
 
   block snrUnmeasuredAddsNothing:
     # -80 and 0 dB and an unmeasured shot at one receiver: -80 over two, in both tallies.

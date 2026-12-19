@@ -464,13 +464,30 @@ proc addMarks(s: var Slot): bool =
     s.why = "the first-break marks table could not be added to the records database (" &
       e.msg & "), so it is not used"
 
+proc retireIncompleteBeforeWrite(w: var Worker; s: var Slot): bool =
+  # A writable open can change the journal mode. Check a readable existing file
+  # before that, so saving an incomplete schema preserves the old file.
+  let gap = block:
+    var probe = Slot(path: s.path)
+    var code = 0
+    if not probe.openOnce(dmReadOnly, code):
+      # The ordinary open handles recovery and reports any remaining failure.
+      return true
+    defer: probe.db.close()
+    try:
+      let gaps = probe.db.schemaGaps(Migrations).withoutPickMark
+      if gaps.len > 0: gaps[0] else: ""
+    except StoreError:
+      ""
+  result = gap.len == 0 or w.putAside(s, Migrations.len, gap)
+
 proc retireIncomplete(w: var Worker; s: var Slot; mode: DatabaseMode; code: var int): bool =
   ## True when the opened database of `s` holds the whole current schema, or when
   ## it did not and was set aside (as an older one is, D305) and a new one opened
   ## in its place. A read-only one is not renamed: it is closed and not used.
   ## A missing `pick_mark` alone is allowed: a writable open then adds it
-  ## (`addMarks`) and a read-only open works without it. Every gap is checked
-  ## before anything is written, so a database set aside is left as it was.
+  ## (`addMarks`) and a read-only open works without it. The whole schema is checked
+  ## before adding the marks table.
   let gap = s.lacking()
   if gap.len == 0:
     if mode == dmReadWrite and s.noMarks:
@@ -502,7 +519,8 @@ proc openStore(w: var Worker; q: Queued) =
       fs.createDir(s.path.parentDir) # (its folder, under the configuration)
     except OSError, IOError:
       discard # the open says why it cannot be made
-  if not w.retireOlder(s, q.req.mode):
+  if not w.retireOlder(s, q.req.mode) or
+      (q.req.mode == dmReadWrite and not isNew and not w.retireIncompleteBeforeWrite(s)):
     let at = w.find(s.id)
     if at >= 0: w.slots.delete at
     w.status(s)

@@ -11,6 +11,7 @@
 ## check, "an X change was charged in a receiver-gather job"; without the accepted-identity
 ## check, "the same relations charged again"; without the measured-row filter, a store error
 ## on an unmeasured row.
+## Charging the signed SNR sum lost the error from cancelling measurements.
 
 import std/[math, options, os, tables]
 import parseSEG
@@ -161,6 +162,25 @@ proc main*() =
       doAssert d.errors == charged, "older relations arriving again charged"
       doAssert d.values == values
       d.close()
+
+    block snrCancellationChargesRelations:
+      for (positive, negative) in [(1.0, -1.0), (10.0, -10.0), (20.0, -20.0), (10.0, -9.5)]:
+        var d = counted(dir / ("snr-template-" & $positive & "-" & $negative & ".vsdb"), "shot")
+        let sum = positive + negative
+        let magnitude = positive - negative
+        let counts = "snr_sum = " & $sum & ", snr_count = 2, snr_abs_sum = " & $magnitude
+        d.exec "UPDATE job_source SET " & counts
+        d.exec "UPDATE job_receiver SET " & counts & " WHERE point = 1"
+        d.accept(relationChangeOf(nil, addr ab[], JobContext()))
+        d.accept(swap)
+        for (table, where) in [("job_source", ""), ("job_receiver", " WHERE point = 1")]:
+          doAssert d.num("SELECT error_snr_sum FROM " & table & where) == magnitude / 2,
+            "template change lost the SNR magnitude charge"
+          doAssert d.num("SELECT error_snr_count FROM " & table & where) == 1
+          doAssert d.num("SELECT snr_sum FROM " & table & where) == sum and
+            d.num("SELECT snr_count FROM " & table & where) == 2 and
+            d.num("SELECT snr_abs_sum FROM " & table & where) == magnitude
+        d.close()
 
     block delayedO:
       # In a receiver-gather job the O side counts: a delayed O is charged once, the X
