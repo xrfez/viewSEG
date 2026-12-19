@@ -284,10 +284,10 @@ template withFixtureProject(st: var AppState; path: string; body: untyped) =
       if st.inProject:
         st.apply Command(kind: ckCloseProject)
       let closed = st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.flushFiles()
       # A failed body keeps its own failure: only a passed body must leave the project closed.
       if bodyPassed:
         doAssert closed, "the fixture project stayed open"
-      st.flushFiles()
     st.apply Command(kind: ckNewProject, projectPath: path)
     doAssert st.settle(st.inProject), "the fixture project was not made"
     body
@@ -474,6 +474,7 @@ proc listParts() =
     let config = fx.dir / "config"
     createDir(config)
     var st = initAppState()
+    defer: st.shutdown()
     st.rememberFilesIn(config)
     proc ask(arguments: string): JsonNode =
       let answer = st.stateReport(Frontend(), arguments)
@@ -577,7 +578,6 @@ proc listParts() =
       let p = part(name)
       doAssert StillOpeningWords in p["notes"].elems.mapIt(it.getStr),
         name & " while opening: " & $p
-    st.shutdown()
 
 proc projectSettings() =
   ## The `project` part gives the project's own settings under the commands' field names.
