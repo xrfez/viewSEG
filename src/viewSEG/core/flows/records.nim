@@ -1001,6 +1001,7 @@ proc pickMarksStore(state: AppState): StoreId =
     result = state.recordsStore
 
 type PickReadTarget = object
+  gather: Session
   content: ContentId
   whyNot: string
 
@@ -1013,26 +1014,31 @@ func pickReadTarget(state: AppState; panel: int; store: StoreId): PickReadTarget
   if not state.panels[panel].layers[0].display.firstBreaks:
     return PickReadTarget(whyNot: "the first-break overlay is off")
   let file = state.sessions[i]
-  if file.derived:
+  if file.derived and not file.gathered:
     return PickReadTarget(whyNot: "stored marks are read on a record as recorded")
   if store == NoStore:
     return PickReadTarget(whyNot: "the project's records database is not available")
+  if file.gathered: return PickReadTarget(gather: file)
   let r = state.rememberedAt(file.path)
   if r < 0 or state.remembered[r].state != rsConfirmed or state.remembered[r].verifying:
     return PickReadTarget(whyNot: "the shown file has no confirmed content")
   result = PickReadTarget(content: state.remembered[r].content)
 
-type MarkSource = object
-  path: string
-  fileTrace: int = -1
-  remembered: int = -1
-  content: ContentId
-  standing: FileStanding = fsSession
-  why: string
+type
+  SourceProblem = enum
+    spNone, spChanged, spUnknown
 
-func openMarkSource(state: AppState; path: string): MarkSource =
-  let r = state.rememberedAt(path)
-  result = MarkSource(path: path, remembered: r)
+  MarkSource = object
+    path: string
+    fileTrace: int = -1
+    remembered: int = -1
+    content: ContentId
+    standing: FileStanding = fsSession
+    problem: SourceProblem
+    why: string
+
+func openMarkSource(state: AppState; r: int): MarkSource =
+  result = MarkSource(remembered: r)
   if r >= 0:
     let file {.cursor.} = state.remembered[r]
     result.content = file.content
@@ -1045,39 +1051,52 @@ func openMarkSource(state: AppState; path: string): MarkSource =
         of rsReading, rsLookingUp, rsChecking: fsIdentifying
         of rsSession: fsSession
 
+func sourceMarks(state: AppState; look: SourceLook): MarkSource =
+  result = state.openMarkSource(state.rememberedAt(look.path))
+  if result.remembered >= 0:
+    let file {.cursor.} = state.remembered[result.remembered]
+    if file.state != rsReading and not look.showsOpen(file.identity):
+      result.problem = spChanged
+  else:
+    let content = state.gatherEdits.contentFor(look)
+    if content.isNone:
+      result.problem = spChanged
+    elif content.get != NoContent:
+      result.standing = fsConfirmed
+      result.content = content.get
+    else:
+      result.problem = spUnknown
+
 func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource =
-  # Resolve only the named trace. The gather's source list can hold thousands of files.
   let g = if trace < gather.base: -1 else: trace - gather.base
   let f = gather.gatherSourceIndex(g)
   let looks {.cursor.} = state.gatherSources.sourcesOf(gather.path)
   let ft = gather.gatherSourceTrace(g)
   if ft < 0 or f notin 0..<looks.len: return MarkSource()
   let look {.cursor.} = looks[f]
-  result = state.openMarkSource(look.path)
+  result = state.sourceMarks(look)
+  result.path = look.path
   result.fileTrace = ft
   let name = look.path.extractFilename
-  let changed = name & " has changed on disk since this gather read it: gather again"
-  if result.remembered >= 0:
-    let file {.cursor.} = state.remembered[result.remembered]
-    if file.state != rsReading and not look.showsOpen(file.identity):
-      result.why = changed
-  else:
-    let content = state.gatherEdits.contentFor(look)
-    if content.isNone:
-      result.why = changed
-    elif content.get != NoContent:
-      result.standing = fsConfirmed
-      result.content = content.get
-    else:
-      result.why = case look.standing
-        of ssUnconfirmed:
-          name & " is not yet known to be a remembered content: open it to check " &
-            "(command open file), call wait and send it again"
-        of ssUnread, ssNotLooked:
-          "what is remembered of " & name & " is not known (" & look.why & ")"
-        of ssNothing, ssChanged, ssRemembered:
-          name & " has no content in the records database yet: open it (command open file) " &
-            "and send it again"
+  case result.problem
+  of spNone: discard
+  of spChanged:
+    result.why = name & " has changed on disk since this gather read it: gather again"
+  of spUnknown:
+    result.why = case look.standing
+      of ssUnconfirmed:
+        name & " is not yet known to be a remembered content: open it to check " &
+          "(command open file), call wait and send it again"
+      of ssUnread, ssNotLooked:
+        "what is remembered of " & name & " is not known (" & look.why & ")"
+      of ssNothing, ssChanged, ssRemembered:
+        name & " has no content in the records database yet: open it (command open file) " &
+          "and send it again"
+
+func gatherContent(state: AppState; look: SourceLook): ContentId =
+  let source = state.sourceMarks(look)
+  if source.problem == spNone and source.standing == fsConfirmed:
+    result = source.content
 
 proc pickVerdict*(state: var AppState; cmd: Command) =
   ## Keep a verdict with the panel's picks on the source file trace. Only an open
@@ -1088,11 +1107,12 @@ proc pickVerdict*(state: var AppState; cmd: Command) =
   let source =
     if file.isNil: MarkSource()
     elif file.gathered: state.sourceMarkTarget(file, cmd.trace)
-    else: state.openMarkSource(file.path)
+    else: state.openMarkSource(state.rememberedAt(file.path))
+  let path = if file.isNil or file.gathered: source.path else: file.path
   let target = markTarget(state.inProject, state.tableAccess.store, state.recordsState,
     state.recordsWhy, cmd.panel, k >= 0, file, source.standing, source.content,
     i >= 0 and state.panels[k].layers[0].display.firstBreaks, i >= 0 and state.breaksIndex(k) >= 0,
-    (if i < 0: FirstBreaks() else: state.shownBreaks(k)), source.path, source.fileTrace, source.why)
+    (if i < 0: FirstBreaks() else: state.shownBreaks(k)), path, source.fileTrace, source.why)
   let why = state.verdicts.verdict(state.records, cmd, target, nsOf(getTime()))
   if why.len > 0:
     state.ignore(cmd, why)
@@ -1103,16 +1123,23 @@ proc pickVerdict*(state: var AppState; cmd: Command) =
     if source.standing == fsNew:
       let r = source.remembered
       state.makeContent(r)
-      state.verdicts.awaitContent(source.path, state.keyOf(source.path), state.remembered[r].making,
+      state.verdicts.awaitContent(path, state.keyOf(path), state.remembered[r].making,
         state.log)
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
-  ## The marks for the currently shown and confirmed content, or why they cannot be read.
-  ## `pmReading` has empty rows. `panel` is its index in the panels, or -1 for no panel.
+  ## Marks of the shown record or gather, or why they cannot be read. Ready gather
+  ## sources stay visible during other sources' first reads. `panel` is the panel index.
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(panel, store)
-  result = if target.whyNot.len > 0: unavailableMarks(target.whyNot)
-           else: state.verdicts.marksFor(store, target.content)
+  if target.whyNot.len > 0:
+    result = unavailableMarks(target.whyNot)
+  elif target.gather.isNil:
+    result = state.verdicts.marksFor(store, target.content)
+  else:
+    let looks {.cursor.} = state.gatherSources.sourcesOf(target.gather.path)
+    var contents = newSeq[ContentId](target.gather.gatherSources.len)
+    for i, look in looks: contents[i] = state.gatherContent(look)
+    result = state.verdicts.gatherMarks(store, target.gather, contents)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from
@@ -1139,10 +1166,15 @@ proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
 proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.
   let store = state.pickMarksStore()
-  var shown: seq[ContentId] = @[]
+  var shown: HashSet[int64]
   for panel in 0..<state.panels.len:
     let target = state.pickReadTarget(panel, store)
-    if target.content != NoContent: shown.add target.content
+    if target.content != NoContent:
+      shown.incl int64(target.content)
+    elif not target.gather.isNil:
+      for look in state.gatherSources.sourcesOf(target.gather.path):
+        let content = state.gatherContent(look)
+        if content != NoContent: shown.incl int64(content)
   state.verdicts.followMarks(state.records, store, shown)
 
 proc followRecords*(state: var AppState) =
@@ -1172,7 +1204,6 @@ proc takePickAnswer(state: var AppState; m: var Msg): bool =
   of mkRecordsPage:
     let content = state.verdicts.readContent(m.recAnswer)
     if content != NoContent:
-      state.followPickMarks()
       state.verdicts.takeRead(content, move m.recAnswer)
       result = true
   else: discard

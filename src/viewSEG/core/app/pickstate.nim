@@ -12,13 +12,14 @@
 ##   and the shot record. Both use the picks of the panel where the verdict was given.
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
-## - Stored marks are read for confirmed contents shown with the overlay on. Reads share
+## - Stored marks are read for confirmed contents shown with the overlay on, including the
+##   sources of receiver gathers. Reads share
 ##   one cache per content. A refresh keeps the last completed snapshot visible while the
 ##   same content is read again. A failed read is asked again once before its reason is kept.
 ##   Replacement answers need a fresh snapshot. `waitsOn` matches outstanding writes by
 ##   content and file trace.
 
-import std/[math, options, os, strutils, tables]
+import std/[algorithm, math, options, os, sets, strutils, tables]
 from ../stationmoves import cleanNote
 import ../[breakmodel, command, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
@@ -66,14 +67,16 @@ type
     key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
 
-  PickStanding* = enum ## Whether stored marks are available for the shown content.
+  PickStanding* = enum ## Whether the shown record or gather has a completed marks read.
     pmReading          ## a read is due or in flight
     pmReady            ## `rows` holds the last completed read, including during a refresh
     pmWhyNot           ## the marks cannot be shown: `whyNot` says why
 
-  PickMarks* = object ## The stored marks of a content, as far as a read has got.
+  PickMarks* = object ## Stored marks keyed to the shown record or gather trace numbers.
     standing: PickStanding
     rows: seq[PickMark]
+    unknown: seq[int]
+    note: string
     whyNot: string
 
   Replaced* = object
@@ -92,6 +95,9 @@ type
     handed: seq[HandedMark] ## oldest first
     readStore: StoreId
     reads: Table[int64, MarkRead]
+    readRequests: Table[uint64, ContentId]
+
+const MaxNamed = 5 ## Gather source names in the marks note before counting the rest.
 
 const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
 
@@ -108,8 +114,20 @@ func whyNot*(marks: PickMarks): string {.inline.} =
   marks.whyNot
 
 func rows*(marks: PickMarks): lent seq[PickMark] {.inline.} =
-  ## The stored marks of a completed read, in file order, user before agent; none otherwise.
+  ## Completed marks in displayed-file trace order, user before agent.
   marks.rows
+
+func unknown*(marks: PickMarks): lent seq[int] {.inline.} =
+  ## Gather trace ordinals whose marks are unavailable or still being read, in order.
+  marks.unknown
+
+func note*(marks: PickMarks): lent string {.inline.} =
+  ## Names the gather sources whose marks could not be read.
+  marks.note
+
+func firstMark*(marks: seq[PickMark]; trace: int): int {.inline.} =
+  ## Lower bound of `trace` in marks ordered by trace ordinal.
+  marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
 
 func known*(r: Replaced): bool {.inline.} =
   ## Whether the marks were read, so `mark` is the whole answer; `Replaced()` is not known.
@@ -139,6 +157,42 @@ func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
         if mark.trace == trace and mark.source == psAgent:
           return Replaced(standing: pmReady, mark: some(mark))
 
+func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[ContentId]): PickMarks =
+  ## Re-key each source's completed marks to the gather's trace ordinals. Supply a content
+  ## ID per gather source, zero when unconfirmed. Other sources' marks remain visible
+  ## while a read is pending or when a source cannot be read.
+  result = PickMarks(standing: pmReady)
+  var unavailableFiles: HashSet[int]
+  var names: seq[string] = @[]
+  for g in 0..<s.len:
+    let f = s.gatherSourceIndex(g)
+    let trace = s.gatherSourceTrace(g)
+    let id = int64(contents[f])
+    var standing = pmWhyNot
+    if id != 0 and trace >= 0:
+      standing = pmReading
+      if p.readStore == store and id in p.reads:
+        let snapshot {.cursor.} = p.reads[id].snapshot
+        standing = snapshot.standing
+        var i = snapshot.rows.firstMark(trace)
+        while i < snapshot.rows.len and snapshot.rows[i].trace == trace:
+          var mark = snapshot.rows[i]
+          mark.trace = g
+          result.rows.add mark
+          inc i
+    if standing != pmReady: result.unknown.add g
+    case standing
+    of pmReady: discard
+    of pmReading: result.standing = pmReading
+    of pmWhyNot:
+      if not unavailableFiles.containsOrIncl(f) and names.len < MaxNamed:
+        names.add s.gatherSources[f].extractFilename
+  if names.len > 0:
+    result.note = "Stored marks are unknown for " & names.join(", ")
+    if unavailableFiles.len > names.len:
+      result.note.add " and " & $(unavailableFiles.len - names.len) & " more"
+    result.note.add "."
+
 proc refresh(p: var PickState; content: int64) =
   template read: untyped = p.reads[content]
   read.dirty = true
@@ -152,36 +206,41 @@ proc changed*(p: var PickState; change: StoreChange) =
       if change.overflow or ContentId(id) in change.ids: p.refresh(id)
 
 proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
-    shown: seq[ContentId]) =
+    shown: HashSet[int64]) =
   ## Keep only the confirmed contents still shown, and send each due read once.
   if p.readStore != store:
     p.reads.clear()
+    p.readRequests.clear()
     p.readStore = store
   var hidden: seq[int64] = @[]
   for id in p.reads.keys:
-    if ContentId(id) notin shown: hidden.add id
-  for id in hidden: p.reads.del(id)
-  for content in shown:
-    discard p.reads.mgetOrPut(int64(content), MarkRead(dirty: true))
+    if id notin shown: hidden.add id
+  for id in hidden:
+    p.readRequests.del(uint64(p.reads[id].request))
+    p.reads.del(id)
+  for id in shown:
+    discard p.reads.mgetOrPut(id, MarkRead(dirty: true))
   for id, read in p.reads.mpairs:
     if read.dirty and read.request == NoRequest:
       read.request = th.send(picksReadRequest(store, ContentId(id)))
       read.dirty = false
       if read.request == NoRequest:
         read.snapshot = unavailableMarks("the records database's thread has stopped")
+      else:
+        p.readRequests[uint64(read.request)] = ContentId(id)
 
 func readContent*(p: PickState; ans: Answer): ContentId =
   ## The content whose outstanding read got this answer, or zero when it is another reply.
-  if ans.store == p.readStore and ans.request != NoRequest:
-    for id, read in p.reads.pairs:
-      if read.request == ans.request: return ContentId(id)
+  if ans.store == p.readStore:
+    result = p.readRequests.getOrDefault(uint64(ans.request))
 
 proc takeRead*(p: var PickState; content: ContentId; ans: sink Answer) =
-  ## Take a matching read answer after reconciling which contents are still shown. A
-  ## failed read is asked again once, on the next `followMarks`, before its reason is kept.
+  ## Take a matching read answer. A failed read is asked again once, on the next
+  ## `followMarks`, before its reason is kept.
   let id = int64(content)
   if id in p.reads and p.reads[id].request == ans.request:
     template read: untyped = p.reads[id]
+    p.readRequests.del(uint64(ans.request))
     read.request = NoRequest
     if not read.dirty:
       if ans.kind == akOk:
@@ -415,6 +474,7 @@ proc restart*(p: var PickState; log: var MessageLog) =
       " may not have been kept before the records database changed.")
   p.handed.setLen(0)
   p.reads.clear()
+  p.readRequests.clear()
   p.readStore = NoStore
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =

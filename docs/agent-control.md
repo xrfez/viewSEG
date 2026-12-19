@@ -788,16 +788,24 @@ first read is due or in flight, or `whyNot` with the reason in `marks.whyNot`. A
 the same content keeps the last completed read visible until the refresh answers. If the
 marks are unchanged, the rows and revision stay the same. An empty cell in a ready table
 means the read found no marks for that trace. Only confirmed content is read, so a changed
-file has no marks from the previous content. Stored marks are available for records as recorded.
+file has no marks from the previous content. Receiver gathers read stored marks from their
+source files.
 
 #### Verdicts on a gather
 
 For `pick verdict`, send the gather row's `trace`. The program takes its numbers from the
 gather and keeps the mark on the trace identified by `sourceFile` and `sourceTrace`.
 A verdict on that shot record replaces the gather verdict and vice versa. The answer and
-`wait` name both traces, for example `trace 82 (trace 5 of shot.sgy)`. The gather's
-`picks` table still shows no stored marks. To read them, show the shot record. The
-answer's `replaced` field needs a current read of that source content.
+`wait` name both traces, for example `trace 82 (trace 5 of shot.sgy)`. The answer's
+`replaced` field needs a current read of that source content.
+
+The gather's `picks` table places each source mark on its gather row. A basis mismatch
+says the mark was judged with other pick settings or on another view of the trace.
+`only: "marked"` includes those marks when paging. While a source's first read is due,
+`marks.state` is `reading` and other sources' completed marks remain visible. A source
+whose marks are still being read or unavailable has `marks: null` on its rows. The table
+notes name the unavailable sources. When a source's marks become available, the
+table's `revision` changes, even if the read found no marks.
 
 An open source must match what the gather read. Otherwise, gather again. For a source
 that is closed, the program uses the content known from gather edits or the gather's

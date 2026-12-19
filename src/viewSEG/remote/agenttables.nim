@@ -42,7 +42,8 @@ import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
-from ../core/app/pickstate import basisOf, PickMarks, PickStanding, rows, standing, whyNot
+from ../core/app/pickstate import basisOf, firstMark, note, PickMarks, PickStanding, rows, standing,
+    unknown, whyNot
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
 from ../core/records/pickstore import PickMark
@@ -356,22 +357,22 @@ func flagsOf(b: FirstBreaks; skip: Skip; i: int): JsonNode =
   if b.rule.beyond.at(i): result.add %"beyondRange"
   if not b.pickOf(b.first + i).isNaN and b.faintOf(b.first + i): result.add %"faint"
 
-func firstMark(marks: seq[PickMark]; trace: int): int {.inline.} =
-  marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
-
-func staleWords(mark: PickMark; basis: uint64; live: float64): string =
+func staleWords(mark: PickMark; basis: uint64; live: float64; gathered: bool): string =
   if mark.basis != basis:
-    "the pick settings changed"
+    if gathered: "judged with other pick settings or on another view of the trace"
+    else: "the pick settings changed"
   elif mark.algorithmMs != (if live.isNaN: none(float64) else: some(live)):
     "the live pick changed"
   else: ""
 
-proc marksOf(marks: seq[PickMark]; trace: int; basis: uint64; live: float64): JsonNode =
+proc marksOf(marks: PickMarks; trace: int; basis: uint64; live: float64; gathered: bool): JsonNode =
+  if marks.unknown.binarySearch(trace) >= 0: return newJNull()
+  let rows {.cursor.} = marks.rows
   result = newJArray()
-  var i = marks.firstMark(trace)
-  while i < marks.len and marks[i].trace == trace:
-    let m = marks[i]
-    let stale = m.staleWords(basis, live)
+  var i = rows.firstMark(trace)
+  while i < rows.len and rows[i].trace == trace:
+    let m = rows[i]
+    let stale = m.staleWords(basis, live, gathered)
     result.add %*{"source": $m.source, "verdict": $m.verdict, "pickMs": num(m.pickMs.get(NaN)),
       "reason": m.reason, "judgedPickMs": num(m.algorithmMs.get(NaN)),
       "judgedModelMs": num(m.modelMs.get(NaN)), "residualMs": num(m.residualMs.get(NaN)),
@@ -389,7 +390,7 @@ proc shiftsOf(b: FirstBreaks; e: FileEdits; c: PickContext; i: int): tuple[align
   (b.shiftOf(t), displayShiftMs(e, t, c.dtMs, c.ruleKilled.binarySearch(t) >= 0))
 
 proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickContext;
-    skip: Skip; i: int; marks: seq[PickMark]; basis: uint64): JsonNode =
+    skip: Skip; i: int; basis: uint64): JsonNode =
   let t = b.first + i
   let k = keyAt(keys, t)
   let (pick, model) = (b.pickOf(t), b.modelOf(t))
@@ -413,7 +414,8 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
     num(edit), (if pick.isNaN: newJNull() else: num(pick + align + edit)),
     (if model.isNaN: newJNull() else: num(model + align)),
     (if pick.isNaN: newJNull() else: num(b.confidenceOf(t))), num(snr), flagsOf(b, skip, i),
-    (if why.len > 0: %why.join("; ") else: newJNull()), marksOf(marks, t, basis, pick)]
+    (if why.len > 0: %why.join("; ") else: newJNull()), marksOf(c.marks, t, basis, pick,
+        c.file.gathered)]
 
 proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
     marks: seq[PickMark]; basis: uint64): int =
@@ -430,6 +432,7 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
   # The marks themselves, not whether a read is under way: a refresh that finds the same marks
   # leaves the revision as it was.
   h = h !& hash(c.marks.whyNot) !& hash(basis)
+  if c.marks.unknown.len > 0: h = h !& hash(c.marks.unknown)
   var i = marks.firstMark(b.first)
   while i < marks.len and marks[i].trace < b.first + b.pickMs.len:
     let m = marks[i]
@@ -528,7 +531,7 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   let rows = pageOf(kept.len, page)
   let basis = if marks.len == 0: 0'u64 else: basisOf(b)
   var list = newJArray()
-  for r in rows: list.add pickRow(b, keys, edits, ctx, skips[kept[r]], kept[r], marks, basis)
+  for r in rows: list.add pickRow(b, keys, edits, ctx, skips[kept[r]], kept[r], basis)
   var notes: seq[string] = @[]
   if only == "marked" and ctx.marks.standing == pmReading:
     notes.add "stored marks are being read"
@@ -538,6 +541,7 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
   elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
     $kept.len & " rows)"
+  if ctx.marks.note.len > 0: notes.add ctx.marks.note
   if not b.hasModel: notes.add b.modelNote
   if ctx.file.gathered: notes.add GatherNote
   elif ctx.file.derived: notes.add DerivedNote
@@ -561,6 +565,8 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
       "the break, constant samples before the first break, constant samples after the first " &
       "break, another component of its node is not measured, its node is not three " &
       "components, one on each axis, its node's components name no axis, ...)"}}
+  if ctx.file.gathered:
+    result["nulls"]["marks"] = %"the source trace's marks are unavailable or still being read"
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 func positionsOf(shown: openArray[int]; first, count: int): seq[int] =

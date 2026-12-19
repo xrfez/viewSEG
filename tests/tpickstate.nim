@@ -66,7 +66,15 @@
 ## unconfirmed mark. Subtracting the gather base before the lower bound check overflowed.
 ## Forcing the previous override's `pickMs` to null lost its 120 ms time.
 
-import std/[assertions, json, math, options, os, sequtils, strutils, tables, times]
+## Receiver gather reads: without the source confirmation or identity check, an unconfirmed
+## or changed source exposed marks. Omitting the source trace, cache lookup or store check
+## lost its unknown status or took another store's marks. Without the reading state, the
+## gather said ready with reads due. Omitting the name deduplication or the note's bounds
+## named the same failed source twice or said that zero more files were unknown.
+## Omitting request removal on eviction, completion, store switch or restart let a stale
+## reply still match. The 20,000-content fixture follows and then evicts half its contents.
+
+import std/[assertions, json, math, options, os, sequtils, sets, strutils, tables, times]
 from std/importutils import privateAccess
 import parseSEG
 from processSEG/synth import addNoise, addRicker
@@ -257,25 +265,29 @@ proc kept(dir: string; shot: Session) =
     doAssert again.len == 2 and again[1].verdict == pvBad and again[1].pickMs.isNone,
       "a second verdict did not replace the first: " & $again
 
+  let shown = [int64(content)].toHashSet
+
   block oneReadAndLateAnswer:
     var cache = PickState()
-    cache.followMarks(th, store, @[content, content])
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
+    cache.followMarks(th, store, shown)
     let reads = th.readAnswers(box, store)
     doAssert reads.len == 1, "the two panels asked for more than one read"
     let read = reads[0]
     doAssert cache.readContent(read) == content
     doAssert cache.readContent(Answer(store: NoStore, request: read.request)) == ContentId(0),
       "a reply from another store matched a read"
-    cache.followMarks(th, store, @[])
+    cache.followMarks(th, store, default(HashSet[int64]))
+    doAssert cache.readContent(read) == ContentId(0), "a hidden content kept its request"
     cache.takeRead(content, read)
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
     cache.takeRead(content, read)
     doAssert cache.marksFor(store, content).standing == pmReading,
       "a late answer reached a reopened content"
     let reopened = th.readAnswers(box, store)
     doAssert reopened.len == 1, "a reopened content did not get its own read"
     cache.takeRead(content, reopened[0])
+    doAssert cache.readContent(reopened[0]) == ContentId(0), "a completed read stayed in flight"
     doAssert cache.marksFor(store, content).rows.len == 2
     doAssert cache.agentMarkAt(store, content, 3).known and
       cache.agentMarkAt(store, content, 3).mark.get.trace == 3,
@@ -292,18 +304,18 @@ proc kept(dir: string; shot: Session) =
     let unchanged = cache.marksFor(store, content)
     doAssert unchanged.standing == pmReady and unchanged.rows.len == 2,
       "an unrelated change cleared marks"
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
     doAssert th.readAnswers(box, store).len == 0, "an unchanged content was read again"
     cache.changed(StoreChange(store: store, ids: @[content]))
     doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
       "a refresh due supplied a replacement snapshot"
     doAssert not cache.agentMarkAt(store, content, 3, fresh = true).known,
       "the direct lookup supplied a stale mark during refresh"
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
     doAssert cache.marksFor(store, content, fresh = true).standing == pmReading,
       "a refresh in flight supplied a replacement snapshot"
     cache.changed(StoreChange(store: store, overflow: true))
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
     let changed = th.readAnswers(box, store)
     doAssert changed.len == 1, "two reads were in flight for the same content"
     var superseded = changed[0]
@@ -311,36 +323,100 @@ proc kept(dir: string; shot: Session) =
     cache.takeRead(content, superseded)
     doAssert cache.marksFor(store, content).rows.len == 2,
       "a superseded read became visible"
-    cache.followMarks(th, store, @[content])
+    cache.followMarks(th, store, shown)
     let refreshed = th.readAnswers(box, store)
     doAssert refreshed.len == 1, "the change during a read was lost"
     cache.takeRead(content, refreshed[0])
     doAssert cache.marksFor(store, content).rows.len == 2
     doAssert cache.readContent(Answer(store: store)) == ContentId(0),
       "an answer without a request matched a completed read"
+    cache.changed(StoreChange(store: store, ids: @[content]))
+    cache.followMarks(th, store, shown)
+    let departing = th.readAnswers(box, store)
+    doAssert departing.len == 1
     let other = StoreId(9999)
-    cache.followMarks(th, other, @[content])
+    cache.followMarks(th, other, shown)
+    doAssert cache.readContent(Answer(store: other, request: departing[0].request)) == ContentId(0),
+      "a store switch kept the old read request"
     let failed = th.readAnswers(box, store)
     doAssert failed.len == 1 and failed[0].kind == akUnavailable,
       "a store switch did not ask the new store"
     cache.takeRead(content, failed[0])
     doAssert cache.marksFor(other, content).standing == pmReading,
       "a failed read was kept without a second try"
-    cache.followMarks(th, other, @[content])
+    cache.followMarks(th, other, shown)
     let second = th.readAnswers(box, store)
     doAssert second.len == 1, "a failed read was not asked again"
     cache.takeRead(content, second[0])
     doAssert cache.marksFor(other, content).whyNot == second[0].why,
       "the marks did not give the read failure's reason"
-    cache.followMarks(th, other, @[content])
+    cache.followMarks(th, other, shown)
     doAssert th.readAnswers(box, store).len == 0, "a failed read was asked a third time"
     cache.changed(StoreChange(store: other, ids: @[content]))
     doAssert cache.marksFor(other, content).standing == pmReading,
       "a refresh kept the previous read's refusal"
 
+  block restartDropsRequest:
+    var cache: PickState
+    cache.followMarks(th, store, shown)
+    let departing = th.readAnswers(box, store)
+    doAssert departing.len == 1
+    cache.restart(log)
+    doAssert cache.readContent(Answer(store: NoStore, request: departing[0].request)) ==
+      ContentId(0), "a restart kept the old read request"
+
+  block partialGatherRead:
+    let gather = gatherSession([1, 0, 2])
+    gather.gatherFile[2] = 1
+    defer: discard gather.close()
+    let other = ContentId(int64(content) + 1)
+    let contents = @[content, other, ContentId(0)]
+    let both = [int64(content), int64(other)].toHashSet
+    var cache: PickState
+    cache.followMarks(th, store, default(HashSet[int64]))
+    let due = cache.gatherMarks(store, gather, contents)
+    doAssert due.standing == pmReading and due.unknown == @[0, 1, 2],
+      "a gather with reads due did not show unknown marks"
+    cache.followMarks(th, store, both)
+    for ans in th.readAnswers(box, store):
+      if cache.readContent(ans) == content: cache.takeRead(content, ans)
+      else:
+        var failed = ans
+        failed.kind = akUnavailable
+        failed.why = "read failed"
+        cache.takeRead(other, failed)
+    let reading = cache.gatherMarks(store, gather, contents)
+    doAssert reading.standing == pmReading and reading.unknown == @[1, 2],
+      "the gather did not show one source still reading"
+    doAssert reading.rows.len == 1 and reading.rows[0].trace == 0,
+      "a pending source hid the completed source's marks"
+    let differentDb = cache.gatherMarks(StoreId(9999), gather, contents)
+    doAssert differentDb.standing == pmReading and differentDb.rows.len == 0,
+      "a gather read exposed another store's marks"
+    gather.gatherTrace[1] = -1
+    let sameContent = @[content, content, ContentId(0)]
+    let missingTrace = cache.gatherMarks(store, gather, sameContent)
+    doAssert missingTrace.unknown == @[1],
+      "a gather row whose source trace is missing was treated as known"
+    gather.gatherTrace[1] = int32(shotTrace(0))
+    doAssert cache.gatherMarks(store, gather, sameContent).note.len == 0,
+      "the gather named unknown sources when its marks were ready"
+    cache.followMarks(th, store, both)
+    let retry = th.readAnswers(box, store)
+    doAssert retry.len == 1 and cache.readContent(retry[0]) == other
+    var failed = retry[0]
+    failed.kind = akUnavailable
+    failed.why = "read failed again"
+    cache.takeRead(other, failed)
+    let ready = cache.gatherMarks(store, gather, contents)
+    doAssert ready.standing == pmReady and ready.rows.len == 1 and ready.unknown == @[1, 2],
+      "a failed source read hid the completed source's marks"
+    doAssert ready.note == "Stored marks are unknown for shot-01.sgy.",
+      "the failed source was not named once: " & ready.note
+
   block stoppedRead:
     var cache = PickState()
-    cache.followMarks(StoreThread(), store, @[content])
+    cache.followMarks(StoreThread(), store, shown)
     doAssert "thread has stopped" in cache.marksFor(store, content).whyNot,
       "a read that could not be queued still said reading"
 
@@ -820,8 +896,12 @@ proc throughTheTool(malformed = false) =
       let k = st.findPanel(MainPanel)
       doAssert st.settle(st.shownFile(k) >= 0 and st.sessions[st.shownFile(k)].gathered),
         "the receiver gather was not shown"
-      doAssert "as recorded" in st.picks(){"marks", "whyNot"}.getStr,
-        "the receiver gather did not say why stored marks are unavailable"
+      doAssert st.settle(st.picks()["available"].getBool)
+      let picks = st.picks()
+      let columns = picks["columns"].elems.mapIt(it.getStr)
+      let marksCol = columns.find("marks")
+      doAssert picks["rows"][0][marksCol].kind == JNull and
+        "receiver.sgd" in $picks["notes"], "the unread source's marks were not named"
       expectRefusal(parseJson(verdictJson(st.sessions[st.shownFile(k)].base)),
         "receiver.sgd has no content in the records database yet: open it (command open file)" &
         " and send it again")
@@ -841,6 +921,9 @@ proc throughTheTool(malformed = false) =
       privateAccess(AppState)
       let kept = st.records.ask(picksReadRequest(st.recordsStore, bound.get.id), WaitMs).picks
       doAssert kept.len == 1 and kept[0].trace == 0 and kept[0].reason == "no signal", $kept
+      doAssert st.settle(st.picks("marked")["total"].getInt == 1),
+        "the read did not follow the content bound by the gather edit"
+      doAssert st.picks("marked")["rows"][0][marksCol][0]["reason"].getStr == "no signal"
       for ms in [0.0, 204.0]:
         expectRefusal(%*{"kind": "pick verdict", "trace": g, "pickMs": ms,
           "reason": "check padding"}, "outside the samples of trace " & $g &
@@ -1088,6 +1171,10 @@ proc gatherVerdicts() =
       doAssert st.pickWritesOut.len == 0
     proc marks(id: ContentId): seq[PickMark] =
       result = st.records.ask(picksReadRequest(store, id), WaitMs).picks
+    proc readMarks(g: int): JsonNode =
+      let table = st.picks()
+      let col = table["columns"].elems.mapIt(it.getStr).find("marks")
+      result = table["rows"][g][col]
 
     block openSource:
       let named = "trace " & $(gather.base + 3) & " (trace 5 of shot.sgy)"
@@ -1114,7 +1201,9 @@ proc gatherVerdicts() =
       doAssert st.settle(st.replacedPick(MainPanel, gather.base + 3).known)
       let latest = marks(id)
       doAssert latest.len == 1 and latest[0].reason == "again", $latest
+      doAssert readMarks(3){0}{"reason"}.getStr == "again", "the open source's mark was missing"
       st.remembered[r].verifying = true
+      doAssert readMarks(3).kind == JNull, "an unconfirmed source exposed marks"
       doAssert not st.replacedPick(MainPanel, gather.base + 3).known, "unconfirmed source mark"
       refused(3, "shot.sgy is still being identified")
       st.remembered[r].verifying = false
@@ -1122,6 +1211,7 @@ proc gatherVerdicts() =
       refused(3, "nothing about shot.sgy is remembered in this run")
       st.remembered[r].state = rsConfirmed
       inc st.remembered[r].identity.quick
+      doAssert readMarks(3).kind == JNull, "a source that changed exposed marks"
       doAssert not st.replacedPick(MainPanel, gather.base + 3).known, "stale source mark"
       refused(3, "shot.sgy has changed on disk since this gather read it: gather again")
       dec st.remembered[r].identity.quick
@@ -1142,9 +1232,12 @@ proc gatherVerdicts() =
       discard submit(1, "held")
       doAssert st.settle(busy(st, fe).len == 0)
       doAssert marks(remembered)[0].reason == "held"
+      doAssert st.settle(readMarks(1){0}{"reason"}.getStr == "held"),
+        "the read did not follow the content held by the gather edit"
       var newer = looks[1]
       inc newer.identity.quick
       st.gatherEdits.seen([newer], st.edits, st.parked)
+      doAssert readMarks(1).kind == JNull, "a newer gather made this source unknown"
       refused(1, "shot-02.sgy has changed on disk since this gather read it: gather again")
 
     block unknownSource:
@@ -1163,9 +1256,28 @@ proc gatherVerdicts() =
             "(command open file) and send it again")
         else: refused(2, "what is remembered of shot-03.sgy is not known (lookup failed)")
 
+proc manyShownContents() =
+  const Count = 20_000
+  let store = StoreId(1)
+  var shown: HashSet[int64]
+  for id in 1..Count: shown.incl int64(id)
+  var cache: PickState
+  cache.followMarks(StoreThread(), store, shown)
+  cache.followMarks(StoreThread(), store, shown)
+  for id in shown:
+    doAssert cache.marksFor(store, ContentId(id)).standing == pmWhyNot,
+      "a shown content was missed"
+  for id in 1..Count div 2: shown.excl int64(id)
+  cache.followMarks(StoreThread(), store, shown)
+  doAssert cache.marksFor(store, ContentId(1)).standing == pmReading,
+    "a hidden content was retained"
+  doAssert cache.marksFor(store, ContentId(Count)).standing == pmWhyNot,
+    "a still-shown content was evicted"
+
 proc main*() =
   ## Checks refusals, the basis and stored marks, then drives the command on a
   ## project record through the tool, including database changes and an unreadable id.
+  manyShownContents()
   gatherVerdicts()
   for outcome in FirstVerdict: firstVerdict(outcome)
   pendingMakes()

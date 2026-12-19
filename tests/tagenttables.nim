@@ -1,3 +1,8 @@
+## With the gather read refused or its target removed, both source marks missed their rows.
+## With unknown rows rendered as arrays or their file note omitted, the unknown-source check
+## failed. Omitting the revision's unknown ordinals hid a source becoming known with no
+## marks. Without the name cap, the note named the sixth source instead of counting it.
+##
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -244,11 +249,15 @@ from viewSEG/core/outputbinary import BinaryEntry, OutputBinary
 from viewSEG/core/outputnames import NamePart, OutputPattern, npStem, nsDot
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/project import MaxOutputTexts, VibJobWeights
-import viewSEG/core/app/[listsync, projectdbs, shottable]
+import viewSEG/core/app/[gathersources, listsync, projectdbs, shottable]
+from viewSEG/core/appstate import AppState
+from viewSEG/core/flows/geometry import takeGathered
+from viewSEG/core/records/pickstore import PickMark, psAgent, pvCannotJudge
 import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 from viewSEG/remote/schema import toJson
 import utils/[breakfiles, chosenref, fixtures, listprojects, sigfiles, vibfiles, waiting]
+from utils/gatherfiles import gatherSession, shotTrace
 from utils/records import recordsReady
 
 const
@@ -1017,7 +1026,77 @@ proc refuseList(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foList and path.endsWith("projects"):
     raise newException(OSError, "the folder went away")
 
+proc gatherPickRows() =
+  privateAccess(AppState)
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady)
+    let store = st.recordsStore
+    let made = st.records.ask(writeRequest(store, @[
+      contentOp(100, 1, none(uint64), Traces, 10),
+      contentOp(100, 2, none(uint64), Traces, 10),
+      contentOp(100, 3, none(uint64), Traces, 10)]), 30_000)
+    doAssert made.kind == akOk and made.results.len == 3, made.why
+    let gather = gatherSession([8, 3, 6, 4, 0, 1, 2, 5])
+    var looks: seq[SourceLook] = @[]
+    for path in gather.gatherSources:
+      looks.add SourceLook(path: path, standing: ssNothing, traces: Traces)
+    for i, shot in [8, 3]:
+      let content = made.results[i].id
+      looks[i].standing = ssRemembered
+      looks[i].content = content
+      let mark = PickMark(trace: shotTrace(shot), source: psAgent, verdict: pvCannotJudge,
+        reason: "shot " & $shot, madeAt: 100)
+      var unrelated = mark
+      unrelated.trace = 0
+      unrelated.reason = "another trace"
+      let written = st.records.ask(picksWriteRequest(store, content, @[unrelated, mark]), 30_000)
+      doAssert written.kind == akOk, written.why
+    st.takeGathered(Msg(kind: mkGathered, gathered: gather, gatherLooks: looks))
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    var display = st.panel(MainPanel).layers[0].display
+    display.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+    let fe = Frontend()
+    doAssert st.settle(busy(st, fe).len == 0)
+    proc picks(only = "all"; offset = 0; rows = 4): JsonNode =
+      let ask = %*{"parts": ["picks"], "only": only, "offset": offset, "rows": rows}
+      result = st.stateReport(fe, $ask).body["picks"]
+    doAssert st.records.ask(fenceRequest(store), 30_000).kind == akOk
+    discard st.drainInbox()
+    let table = picks()
+    let marks = table.col("marks")
+    doAssert table.rowsOf[0][marks]{0}{"reason"}.getStr == "shot 8" and
+      table.rowsOf[1][marks]{0}{"reason"}.getStr == "shot 3",
+      "source marks did not land on the gather rows"
+    doAssert "on another view" in table.rowsOf[0][marks][0]["stale"].getStr
+    doAssert table["marks"]["state"].getStr == "ready", $table["marks"]
+    doAssert table.rowsOf[2][marks].kind == JNull and
+      table.rowsOf[3][marks].kind == JNull, "unknown gather marks were not null"
+    doAssert table["notes"].elems.anyIt("shot-07.sgy" in it.getStr and
+      "shot-05.sgy" in it.getStr and "1 more" in it.getStr and
+      "shot-06.sgy" notin it.getStr), "the marks note did not name the first five unknown sources"
+    let first = picks("marked", rows = 1)
+    let next = picks("marked", offset = first["next"].getInt, rows = 1)
+    doAssert first["total"].getInt == 2 and first["next"].getInt == 1 and
+      next["next"].kind == JNull and first["revision"] == next["revision"]
+    doAssert first.rowsOf[0] == table.rowsOf[0] and next.rowsOf[0] == table.rowsOf[1],
+      "marked pages did not keep the marked gather rows"
+    looks[2].standing = ssRemembered
+    looks[2].content = made.results[2].id
+    st.gatherSources.bindGather(gather.path, looks)
+    doAssert st.settle(picks().rowsOf[2][marks].kind == JArray)
+    let known = picks()
+    doAssert known.rowsOf[2][marks].len == 0 and known.rowsOf[3][marks].kind == JNull
+    doAssert known["revision"] != table["revision"], "known empty marks kept the old revision"
+    doAssert known["notes"].elems.allIt("shot-07.sgy" notin it.getStr),
+      "the note still named a known source"
+
 proc main*() =
+  gatherPickRows()
   block traceQualityOptions:
     var st = initAppState()
     defer: st.shutdown()
