@@ -251,7 +251,8 @@ from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputbinary import BinaryEntry, OutputBinary
 from viewSEG/core/outputnames import NamePart, OutputPattern, npStem, nsDot
 from viewSEG/core/outputtextdocs import NothingToDelete
-from viewSEG/core/project import MaxOutputTexts, VibJobWeights
+from viewSEG/core/outputbinarydocs import BinNothingToDelete
+from viewSEG/core/project import MaxOutputBinaries, MaxOutputTexts, VibJobWeights
 import viewSEG/core/app/[gathersources, listsync, projectdbs, shottable]
 from viewSEG/core/appstate import AppState
 from viewSEG/core/flows/geometry import takeGathered
@@ -1580,6 +1581,86 @@ proc main*() =
       doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
         "adds the template" notin full.row("save")["change"].getStr,
         "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
+
+  block outputBinaryOptionsNamed:
+    ## Seen to fail: removing the `row.whyNot = st.binaryWhy` line of `binaryDocs`
+    ## (core/outputbinarydocs.nim) leaves Save available with no project and fails
+    ## "Save was offered without a project". Seen to fail: with the cap test taken out of
+    ## Save's change, "Save at the cap still offers a new name". Seen to fail: Delete
+    ## without the empty-catalog reason fails "Delete was offered with an empty catalog".
+    var st = initAppState()
+    defer: st.shutdown()
+    const named = """{"parts":["outputBinaryOptions"]}"""
+    let fe = Frontend()
+    proc readRows(): JsonNode =
+      let answer = st.stateReport(fe, named)
+      doAssert not answer.isError, "the named Binary header read was refused"
+      result = answer.body["outputBinaryOptions"]["options"]
+
+    proc row(rows: JsonNode; id: string): JsonNode =
+      for item in rows:
+        if item["id"].getStr == "outputBinary." & id: return item
+      doAssert false, "missing Binary header row " & id
+
+    let rows = readRows()
+    let controls = @["name", "filter", "onlyset", "value", "save", "save.new", "delete",
+      "cancel"]
+    doAssert rows.elems.mapIt(it["id"].getStr) == controls.mapIt("outputBinary." & it),
+      "Binary header controls out of draw order"
+    for item in rows:
+      doAssert item["label"].getStr.len > 0 and item["explain"].getStr.len > 0, $item
+      doAssert item.hasKey("change") != item.hasKey("refused"), $item
+    for id in ["name", "filter", "onlyset", "value", "cancel"]:
+      let item = rows.row(id)
+      doAssert item["value"].getStr == "" and "user's draft" in item["refused"].getStr, $item
+    for id in ["save", "save.new", "delete"]:
+      let item = rows.row(id)
+      doAssert not item["available"].getBool and item["whyNot"] ==
+        %"Open or make a writable project to keep binary header sets.",
+        "Save was offered without a project: " & id
+      doAssert item["value"] == %"none kept" and item["change"].getStr.startsWith("command"), $item
+    doAssert "binaryAction \"delete\"" in rows.row("delete")["change"].getStr
+    doAssert not st.stateReport(fe, "{}").body.hasKey("outputBinaryOptions"),
+      "the named Binary header read appeared in the overview"
+    doAssert not st.stateReport(fe, """{"parts":["program"]}""").body.hasKey(
+      "outputBinaryOptions"), "the Binary header read appeared in an unrelated named read"
+    doAssert "outputBinaryOptions" in toolList(),
+      "the Binary header read is missing from the tool list"
+    withFixtures fx:
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "binary project")
+      doAssert st.settle(st.inProject), "no Binary header project"
+      let emptyDelete = readRows().row("delete")
+      doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
+        emptyDelete{"whyNot"}.getStr == BinNothingToDelete,
+        "Delete was offered with an empty catalog"
+      proc keep(name: string) =
+        st.apply Command(kind: ckOutputBinary, binaryAction: obaSave,
+          binarySet: OutputBinary(name: name,
+            entries: @[BinaryEntry(field: "jobId", value: "3")]))
+      keep("Field")
+      doAssert st.settle(st.outputBinariesInEffect.len == 1), "the set was not kept"
+      for level in [alKeep, alChange]:
+        st.agentLevel = level
+        for id in ["save", "save.new", "delete"]:
+          let item = readRows().row(id)
+          doAssert item["available"].getBool and not item.hasKey("whyNot") and
+            item["value"] == %"1 kept", $level & ": " & $item
+        doAssert "adds the set" in readRows().row("save")["change"].getStr,
+          "Save below the cap no longer offers a new name"
+      for i in 1 ..< MaxOutputBinaries: keep("Field " & $i)
+      doAssert st.settle(st.outputBinariesInEffect.len == MaxOutputBinaries),
+        "the catalog is not full"
+      for level in [alKeep, alChange]:
+        st.agentLevel = level
+        let full = readRows()
+        let saveNew = full.row("save.new")
+        doAssert saveNew["value"] == %($MaxOutputBinaries & " kept") and
+          not saveNew["available"].getBool and saveNew{"whyNot"}.getStr == outputBinaryCap(),
+          "Save as new was offered at the set limit"
+        doAssert full.row("save")["available"].getBool, "Save cannot replace a kept set"
+        doAssert "only replaces a kept name" in full.row("save")["change"].getStr and
+          "adds the set" notin full.row("save")["change"].getStr,
+          "Save at the cap still offers a new name: " & full.row("save")["change"].getStr
 
   block seismicOptionsNamed:
     var st = initAppState()

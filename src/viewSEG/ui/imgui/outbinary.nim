@@ -4,7 +4,7 @@
 import std/[options, os]
 from parseSEG import SeismicFile
 import imguin/cimgui
-import ../../core/[jobs, outputbinary, outputdocs, state]
+import ../../core/[jobs, outputbinary, outputbinarydocs, outputdocs, state]
 import ../../view/[outputbinaryedit, outputtextedit, theme]
 import fittext, marks, outputparts, style
 
@@ -149,26 +149,26 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
   if igBegin(BinaryWindowTitle.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
     marks.markWindow("output.binary.window")
     let focused = igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint)
-    igSetNextItemWidth(min(max(igGetFontSize() * 14, textWidth(BinaryNameHint) +
+    igSetNextItemWidth(min(max(igGetFontSize() * 14, textWidth(boName.binaryLabel) +
       igGetStyle().FramePadding.x * 2 + 8), igGetContentRegionAvail().x))
-    discard igInputTextWithHint("##binary.name", BinaryNameHint.cstring,
+    discard igInputTextWithHint("##binary.name", boName.binaryLabel.cstring,
       cast[cstring](addr ui.binNameBuf[0]), csize_t(ui.binNameBuf.len), 0, nil, nil)
     ui.binEdit.name = bufText(ui.binNameBuf)
     marks.mark("output.binary.name")
     if ui.binEdit.name.len > 0: marks.mark("output.binary.name " & ui.binEdit.name)
-    tip(BinaryNameTip)
+    tip(boName.binaryTip)
     ui.refreshShown(st)
     igSetNextItemWidth(igGetFontSize() * 12)
-    discard igInputTextWithHint("##binary.filter", BinaryFilterHint.cstring,
+    discard igInputTextWithHint("##binary.filter", boFilter.binaryLabel.cstring,
       cast[cstring](addr ui.binFilterBuf[0]), csize_t(ui.binFilterBuf.len), 0, nil, nil)
     ui.binEdit.filter = bufText(ui.binFilterBuf)
     marks.mark("output.binary.filter")
-    tip(BinaryFilterTip)
+    tip(boFilter.binaryTip)
     igSameLine(0, -1)
-    discard igCheckbox((BinaryOnlySetLabel & "##binary").cstring, addr ui.binEdit.onlySet)
+    discard igCheckbox((boOnlySet.binaryLabel & "##binary").cstring, addr ui.binEdit.onlySet)
     marks.mark("output.binary.onlyset")
     if ui.binEdit.onlySet: marks.mark("output.binary.onlyset.on")
-    tip(BinaryOnlySetTip)
+    tip(boOnlySet.binaryTip)
     let problem = ui.binEdit.problem
     let footer = igGetFrameHeightWithSpacing() * 2 + igGetTextLineHeightWithSpacing() * 2 +
       igGetStyle().ItemSpacing.y * 2
@@ -205,7 +205,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
             nil)
           ui.binEdit.values[i] = bufText(ui.binValueBufs[i])
           marks.mark("output.binary.value " & f.name)
-          tip(BinaryValueTip)
+          tip(boValue.binaryTip)
           discard igTableNextColumn()
           if ui.binFilled and i < ui.binValues.len and ui.binValues[i].len > 0:
             igTextDisabled("%s", ui.binValues[i].cstring)
@@ -250,7 +250,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     if igButton((SaveButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): save = true
     igEndDisabled()
     marks.mark("output.binary.save")
-    tip(if saveWhy.len > 0: saveWhy else: BinSaveTip)
+    tip(if saveWhy.len > 0: saveWhy else: boSave.binaryTip)
     if saveWhy.len > 0: marks.mark("output.binary.save.dim " & saveWhy)
     igSameLine(0, -1)
     let newWhy = if saveWhy.len > 0: saveWhy elif taken: BinNameTaken else: ""
@@ -258,7 +258,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     if igButton((SaveNewButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
     igEndDisabled()
     marks.mark("output.binary.savenew")
-    tip(if newWhy.len > 0: newWhy else: BinSaveNewTip)
+    tip(if newWhy.len > 0: newWhy else: boSaveNew.binaryTip)
     if newWhy.len > 0: marks.mark("output.binary.savenew.dim " & newWhy)
     igSameLine(0, -1)
     let dropWhy = if why.len > 0: why elif not taken: BinNothingToDelete else: ""
@@ -266,11 +266,11 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     if igButton((DeleteButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): drop = true
     igEndDisabled()
     marks.mark("output.binary.delete")
-    tip(if dropWhy.len > 0: dropWhy else: BinDeleteTip)
+    tip(if dropWhy.len > 0: dropWhy else: boDelete.binaryTip)
     igSameLine(0, -1)
     if igButton((CancelButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): cancel = true
     marks.mark("output.binary.cancel")
-    tip(BinCancelTip)
+    tip(boCancel.binaryTip)
     if focused:
       if igIsKeyPressed_Bool(ImGui_Key_Escape, false): cancel = true
       elif igIsKeyPressed_Bool(ImGui_Key_Enter, false) and igGetIO_Nil().KeyCtrl and

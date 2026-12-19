@@ -4,8 +4,8 @@
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputdocs, outputtextdocs,
-  plotdocs, properties, reopendocs,
+  filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs, outputdocs,
+  outputtextdocs, plotdocs, properties, reopendocs,
   reportdocs,
   seismicdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
@@ -77,6 +77,9 @@ const
     StatePart(name: "outputTextOptions",
       about: "The Text header template editor's controls and kept template count, only when " &
         "named. See project.textHeaders.items for the templates."),
+    StatePart(name: "outputBinaryOptions",
+      about: "The Binary header set editor's controls and kept set count, only when " &
+        "named. See project.binaryHeaders.items for the sets."),
     StatePart(name: "files",
       about: "The open files, each with the survey-wide id of its first trace."),
     StatePart(name: "panels",
@@ -1364,6 +1367,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["outputOptions"] = optionsJson(state.outputDocs)
   if parts != nil and "outputTextOptions" in wanted:
     r["outputTextOptions"] = optionsJson(state.textDocs)
+  if parts != nil and "outputBinaryOptions" in wanted:
+    r["outputBinaryOptions"] = optionsJson(state.binaryDocs)
   if parts != nil and "qualityOptions" in wanted:
     r["qualityOptions"] = optionsJson(state.qualityDocs)
   if "quality" in wanted:
@@ -1434,8 +1439,9 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.
-  ## `qualityOptions`, `missingOptions`, `headersOptions`, `outputOptions` and
-  ## `outputTextOptions` give each window's controls when named, independently of the frontend.
+  ## `qualityOptions`, `missingOptions`, `headersOptions`, `outputOptions`,
+  ## `outputTextOptions` and `outputBinaryOptions` give each window's controls when named,
+  ## independently of the frontend.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.

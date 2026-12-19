@@ -72,7 +72,7 @@
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[agentlevel, command, filesdocs, foldjobs, headersdocs, mapdocs, mapkinds,
   optiondocs, outputdocs,
-  outputtextdocs,
+  outputbinarydocs, outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, sigtypes, spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
@@ -148,6 +148,27 @@ proc main*() =
     for id in ["outputText.save", "outputText.save.new"]:
       doAssert "project.textHeaders.items" in rows.rowOf(id).change,
         id & " does not name the whole template's location"
+
+  block outputBinaryWindowOptions:
+    ## Seen to fail: giving the Save as new row the Save words made the label check fail.
+    ## Seen to fail: changing the Filter row's words in `Words` (core/outputbinarydocs.nim)
+    ## made the row differ from `binaryTip`; Save as new naming no whole set loses its location.
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.binaryDocs
+    doAssert rows.len == ord(high(BinaryOption)) + 1, "a Binary header control is not described"
+    for option in BinaryOption:
+      let row = rows.rowOf("outputBinary." & $option)
+      doAssert row.label == option.binaryLabel and row.explain == option.binaryTip, $row
+      doAssert (row.change.len > 0) != (row.refused.len > 0), "change or refused: " & $row
+      if row.change.len > 0:
+        doAssert row.change.offeredKind and row.refused.len == 0, $row
+    doAssert rows.rowOf("outputBinary.filter").label == "Filter the fields"
+    doAssert rows.rowOf("outputBinary.save.new").label == "Save as new"
+    doAssert rows.rowOf("outputBinary.save").change != rows.rowOf("outputBinary.save.new").change
+    for id in ["outputBinary.save", "outputBinary.save.new"]:
+      doAssert "project.binaryHeaders.items" in rows.rowOf(id).change,
+        id & " does not name the whole set's location"
 
   block headersWindowOptions:
     var st = initAppState()

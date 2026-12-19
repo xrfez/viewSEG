@@ -220,6 +220,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `headersOptions` | no | Headers controls and their values, plus saved and default column arrays, only when named. |  |
 | `outputOptions` | no | The Output window's controls and the write choices the application holds, only when named. |  |
 | `outputTextOptions` | no | The Text header template editor's controls and kept template count, only when named. See project.textHeaders.items for the templates. |  |
+| `outputBinaryOptions` | no | The Binary header set editor's controls and kept set count, only when named. See project.binaryHeaders.items for the sets. |  |
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
@@ -539,6 +540,14 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   and are refused. Save and Save as new are the `output text` command's `save` action with the
   whole template (see `project.textHeaders.items`). Delete is its `delete`
   action. The read works with the editor open, closed or never opened.
+- Request `{"parts":["outputBinaryOptions"]}` for the Binary header set editor's controls
+  and tooltips (ids `outputBinary.*`). Save, Save as new and Delete hold how many sets the
+  project keeps and say why they are unavailable without a writable project. Delete is
+  unavailable when the catalog is empty. At 32 kept sets, Save as new is unavailable and
+  Save can still replace a kept set. The name, the filter, Only fields that are set, the
+  value boxes and Cancel are the user's draft and are refused. Save and Save as new are the
+  `output binary` command's `save` action with the whole set (see `project.binaryHeaders.items`).
+  Delete is its `delete` action. The read works with the editor open, closed or never opened.
 - The overview gives ten `quality.*` rows and nine `missing.*` rows. Both include the
   File and Folder tabs, folder, subfolders, Run, untold choice, Export CSV, statistics
   checkbox and filter. Only Trace quality includes the station-side choice.

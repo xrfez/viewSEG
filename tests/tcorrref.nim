@@ -619,7 +619,8 @@ proc main*() =
     var files = @[
       "core/references.nim", "core/state.nim", "core/appstate.nim", "core/command.nim",
       "core/analysisreader.nim", "core/analysis.nim", "core/vibdocs.nim",
-      "core/outputdocs.nim", "core/outputtextdocs.nim", "core/outputjobs.nim",
+      "core/outputdocs.nim", "core/outputtextdocs.nim", "core/outputbinarydocs.nim",
+      "core/outputjobs.nim",
       "core/referencejobs.nim", "core/optiondocs.nim",
       "view/outputwords.nim", "view/cutwords.nim", "ui/imgui/references.nim",
       "ui/imgui/refoutput.nim", "ui/imgui/refstore.nim", "ui/imgui/refarchive.nim",

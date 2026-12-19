@@ -24,6 +24,7 @@
 ## Replacing the drawn Trace quality tooltip with different words fails its named-read comparison.
 ## Replacing the drawn Same sweep tooltip with "x" fails the same comparison.
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
+## Replacing the drawn Binary header Filter tooltip with "Find" fails the named-read comparison.
 ## With BinShownTip omitted, "the shown binary value draws its tooltip did not happen".
 ## Shortening the Results header, Undo import or enabled Delete tooltip fails the
 ## named-read comparison for that control.
@@ -65,6 +66,7 @@ import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
 from viewSEG/core/outputtext import OutputText
+from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/project import MaxOutputTexts
 from viewSEG/core/reportdocs import relationsLayer
@@ -1096,6 +1098,24 @@ proc main*() =
         let mark = f.markNames("output.binary.shown jobId ")[0]
         f.moveMouse(f.markOf(mark).centre),
         proc (f: FrameInfo): bool = drawsTooltip(BinShownTip, "Binary shown value", cutFrames))
+    for (id, mark) in [("name", "output.binary.name"), ("filter", "output.binary.filter"),
+        ("onlyset", "output.binary.onlyset"), ("value", "output.binary.value jobId")]:
+      reportTip("Binary header", "outputBinary", id, mark)
+    click("output.binary.name")
+    step("the binary name box has the keyboard", noop, proc (f: FrameInfo): bool = f.typing)
+    step("a binary name is typed", proc (f: FrameInfo) = f.typeText("Survey set"),
+      proc (f: FrameInfo): bool = f.markNames("output.binary.save.dim").len == 0)
+    for (id, mark) in [("save", "output.binary.save"), ("save.new", "output.binary.savenew"),
+        ("cancel", "output.binary.cancel")]:
+      reportTip("Binary header", "outputBinary", id, mark)
+    block:
+      var cutFrames = 0
+      step("Binary header delete tooltip says no set is kept", proc (f: FrameInfo) =
+        let rect = f.markOf("output.binary.delete")
+        doAssert rect.size.x > 0, "output.binary.delete is not shown"
+        f.moveMouse(rect.centre),
+        proc (f: FrameInfo): bool =
+          drawsTooltip(BinNothingToDelete, "Binary header delete", cutFrames))
     click("output.binary.cancel")
     step("the binary editor closes", noop, proc (f: FrameInfo): bool =
       f.markOf("output.binary.cancel").size.x == 0)

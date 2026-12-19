@@ -13,14 +13,6 @@ export BinaryAsSource, BinShownTip
 
 const
   BinaryWindowTitle* = "Binary header set###output.binary"
-  BinaryNameHint* = "Name of this set"
-  BinaryNameTip* = "The name the project keeps this set by."
-  BinaryFilterHint* = "Filter the fields"
-  BinaryFilterTip* = "Show only the fields whose name has these letters in it."
-  BinaryOnlySetLabel* = "Only fields that are set"
-  BinaryOnlySetTip* = "Hide the fields with no value."
-  BinaryValueTip* = "A number. Empty: the field is not set, and the file keeps the value of " &
-    "its source or the library's."
   BinColField* = "Field"
   BinColBytes* = "Bytes"
   BinColValue* = "Value"
@@ -28,13 +20,6 @@ const
   BinColNote* = "Note"
   BinShownReading* = "The shown file's values are being read."
   BinShownNone* = "No SEG-Y file is shown."
-  BinSaveTip* = "Keep this set in the project under this name, replacing the one of that " &
-    "name, and use it."
-  BinSaveNewTip* = "Keep this set as a new one and use it. The name must be new."
-  BinDeleteTip* = "Remove the set of this name from the project."
-  BinCancelTip* = "Close without changing the project. Esc does the same."
-  BinNameTaken* = "A set of this name is kept already; Save replaces it."
-  BinNothingToDelete* = "No set of this name is kept."
   BinNoFieldsShown* = "No field matches."
   Rev2Note* = "SEG-Y revision 2 only"
   ValueCapacity* = 40 ## characters a value box holds
