@@ -97,15 +97,21 @@ func surveyRefusal*(state: AppState): SurveyRefusal =
   elif state.survey.askingHeld: result = srfChecking
   else: result = srfNone
 
+func surveyWorkRefusal*(state: AppState; busyAtOpen = srfNone): string =
+  ## The reason a survey request must wait, captured at file open or checked now.
+  ## Empty when the request can go ahead.
+  let reason = if busyAtOpen == srfNone: state.surveyRefusal else: busyAtOpen
+  case reason
+  of srfNone: ""
+  of srfWorking: SurveyBusyWords
+  of srfChecking: SurveyCheckWords
+
 proc refuseSurveyWork*(state: var AppState; busyAtOpen = srfNone): bool =
   ## Logs a refusal captured when the file was named, or the current reason.
   ## Returns whether the request was refused.
-  let reason = if busyAtOpen == srfNone: state.surveyRefusal else: busyAtOpen
-  result = reason != srfNone
-  case reason
-  of srfNone: discard
-  of srfWorking: state.log.add(sevWarning, "commands", SurveyBusyWords)
-  of srfChecking: state.log.add(sevWarning, "commands", SurveyCheckWords)
+  let why = state.surveyWorkRefusal(busyAtOpen)
+  result = why.len > 0
+  if result: state.log.add(sevWarning, "commands", why)
 
 proc surveyOpen*(state: AppState): ref SurveyOpen =
   ## Captures the survey refusal when a file is named, before its kind is known.

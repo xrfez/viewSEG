@@ -320,11 +320,15 @@ proc failed*(state: var AppState; path: string) =
     state.files.failed.add path
     inc state.files.revision
 
+func jobCountCommitRefusal*(state: AppState): string =
+  ## Why a command that needs finished job-count writes must wait, or empty when idle.
+  if state.jobCounts.writing: "job counts are being committed" else: ""
+
 proc busyJobCounts*(state: var AppState; cmd: Command): bool =
   ## True when a job-count commit is running: `cmd` is ignored and not applied.
-  if not state.jobCounts.writing: return false
-  state.ignore(cmd, "job counts are being committed")
-  true
+  let why = state.jobCountCommitRefusal
+  result = why.len > 0
+  if result: state.ignore(cmd, why)
 
 proc rememberEarlier(offers: var seq[FileRecord]; c: FileRecord) =
   for offer in offers.mitems:

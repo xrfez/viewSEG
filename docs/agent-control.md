@@ -605,7 +605,12 @@ values in draw order, the rows it draws now: with no project open only the coord
 and the sensors, with one also the data folders, the survey, the QC limits, the job counts and
 Close project. Each row has `change` (the command, its fields and the level it needs)
 or `refused` (the user's: the Raw amplitude choice, and applying or forgetting an earlier
-output's edits). A control that is dimmed has `available` false and its reason in `whyNot`.
+output's edits). Survey rows use the same availability and refusal reasons as their commands.
+Their `change` text gives the required level. Locate takes `folderWas` from the missing row's
+`absolute` or `path` in `project.dataFolders` and `folderPath` from its new location.
+The job-count switches offer "by the files" until the Job counts section has read a gather kind.
+While that section reads the counts, the window dims the gather-kind controls. The commands
+can select the kind before that read finishes.
 The limits' values are also in `project.qcLimits`, the sensors in `project.sensors` and the
 weights in `project.vibWeights`, as in effect (what an agent holds at change, else the
 project file's), with `sensorsStored` and `vibWeightsStored` for what the file holds.

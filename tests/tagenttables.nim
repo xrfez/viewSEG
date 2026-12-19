@@ -237,6 +237,7 @@ import std/[assertions, atomics, importutils, json, math, monotimes, options, os
 import parseSEG
 import parseSSDAT
 import parseSSVIB
+from viewSEG/core/agentask import aaOnce, answer, takeAsks
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
   pickstrip, session, state,
@@ -266,8 +267,9 @@ from viewSEG/core/outputbinary import BinaryEntry, OutputBinary
 from viewSEG/core/outputnames import NamePart, OutputPattern, npStem, nsDot
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
-from viewSEG/core/project import MaxOutputBinaries, MaxOutputTexts, VibJobWeights
-import viewSEG/core/app/[gathersources, listsync, projectdbs, shottable]
+from viewSEG/core/project import MaxOutputBinaries, MaxOutputTexts, OriginalLook, osChanged,
+  placeOf, psFound, psMissing, SurveyEntry, VibJobWeights
+import viewSEG/core/app/[gathersources, jobcountsstate, listsync, projectdbs, shottable]
 from viewSEG/core/appstate import AppState, Remembered, rsLookingUp, rsNew, rsSession
 from viewSEG/core/pathlist import `[]`, add, len, removeAt
 from viewSEG/core/flows/geometry import takeGathered
@@ -669,6 +671,9 @@ proc projectOptionsNamed() =
       for id in wanted:
         doAssert id in ids, "the Project read dropped " & id & " " & where
       doAssert inProject or "project.close" notin ids, "Close project is offered with no project"
+      for side in ["receivers", "sources"]:
+        doAssert inProject or "project.job." & side & ".files" notin ids,
+          "by-the-files is offered with no project"
     st.agentLevel = alLook
     check("at look with no project", false)
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "rows")
@@ -698,6 +703,129 @@ proc projectOptionsNamed() =
     for row in readRows(): ids.add row["id"].getStr
     doAssert "project.sensor.value.2" in ids and "project.sensor.remove.2" in ids,
       "the held sensor has no rows"
+
+proc projectCommandRows() =
+  ## Keeping the original Project rows advertises Clear at change and Locate without folderWas.
+  ## With survey availability read from the restore state, the busy, committing and unavailable
+  ## rows disagree with their commands. Offering both defaults after setting a gather kind leaves
+  ## the by-the-files rows in the read.
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    let original = fx.dir / "original" / "field"
+    let moved = fx.dir / "moved" / "field"
+    createDir(original)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project",
+      dataFolders: @[original])
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+    st.apply Command(kind: ckCloseProject)
+    doAssert st.settle(not st.inProject)
+    createDir(moved.parentDir)
+    moveDir(original, moved)
+    st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0 and
+      st.project.folders.len == 1 and st.project.folders[0].state == psMissing),
+      "the original folder was not marked missing"
+
+    let fe = Frontend()
+    proc readRows(): JsonNode =
+      let response = st.stateReport(fe, """{"parts":["projectOptions"]}""")
+      doAssert not response.isError, response
+      result = response.body["projectOptions"]["options"]
+    proc row(id: string): JsonNode =
+      for entry in readRows():
+        if entry["id"].getStr == id: return entry
+      result = newJNull()
+    proc send(command: JsonNode): string =
+      var applied = false
+      result = st.runCommand(fe, $command, applied)
+
+    var failures: seq[string] = @[]
+    let locate = row("project.folder.locate.0")
+    let project = st.stateReport(fe, """{"parts":["project"]}""").body["project"]
+    let folder = project["dataFolders"][0]
+    let change = locate["change"].getStr
+    var request = %*{"kind": "project folder", "folderAction": "locate", "folderPath": moved}
+    if "folderWas" in change: request["folderWas"] = folder["absolute"]
+    st.agentLevel = alKeep
+    let located = send(request)
+    if located.isError or "project.dataFolders" notin change or
+        not st.settle(st.project.folders[0].state == psFound and st.project.folders[0].path == moved):
+      failures.add "Locate did not identify its original folder: " & change & " " & located
+
+    let survey = fx.surveySps()
+    st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+    doAssert st.settle(st.project.surveyHeld and st.jobs.active.len == 0),
+      "the survey was not kept"
+    privateAccess(AppState)
+    privateAccess(ProjectState)
+    privateAccess(JobCountsState)
+    # Keep all three controls in view while changing only the command's blocker.
+    st.project.offer = true
+    st.project.originals[0] = OriginalLook(state: osChanged, path: survey.r)
+    st.project.doc.unheld.add SurveyEntry(kind: jkP1, original: placeOf(st.project.dir,
+      fx.dir / "missing.p1"))
+    const SurveyRows = [
+      ("project.survey.clear", "clear survey"), ("project.update", "update survey"),
+      ("project.survey.again", "import survey again")]
+    st.agentLevel = alChange
+    let clear = row(SurveyRows[0][0])
+    let lower = send(%*{"kind": SurveyRows[0][1]})
+    doAssert lower.isError and "needs keep" in lower and st.project.surveyHeld, lower
+    if not clear["change"].getStr.endsWith("Requires keep."):
+      failures.add "Clear advertised change when the agent command needed keep"
+
+    st.agentLevel = alKeep
+    proc blocked(first: int; why: string) =
+      for (id, kind) in SurveyRows[first..^1]:
+        let shown = row(id)
+        let reply = send(%*{"kind": kind})
+        doAssert reply.isError and why in reply,
+          kind & " command did not refuse with " & why & ": " & reply
+        if shown["available"].getBool or shown{"whyNot"}.getStr != why:
+          failures.add kind & " row did not refuse with " & why & ": " & $shown
+
+    st.project.survey = srKeeping
+    blocked(0, "Survey work is running: try again when it ends")
+    st.project.survey = srLoaded
+    st.jobCounts.commitOn = true
+    blocked(1, "job counts are being committed")
+    st.jobCounts.commitOn = false
+    let recordsPath = st.recordsPath
+    let recordsState = st.recordsState
+    st.recordsState = ssUnavailable
+    blocked(1, "the project's records database is unavailable")
+    st.recordsState = recordsState
+    st.recordsPath = st.userRecordsPath
+    blocked(1, "the project's records database is unavailable")
+    st.recordsPath = recordsPath
+
+    let cleared = send(%*{"kind": "clear survey"})
+    doAssert not cleared.isError and not st.project.surveyHeld, cleared
+    doAssert st.settle(st.jobs.active.len == 0), "Clear did not finish"
+    for side in ["receivers", "sources"]:
+      let id = "project.job." & side & ".files"
+      doAssert row(id)["value"].getStr == "on", "the unset kind lost " & id
+      let changed = send(%*{"kind": "job switches",
+        (if side == "receivers": "jobReceivers" else: "jobSources"): "default"})
+      doAssert not changed.isError, changed
+    let asked = send(%*{"kind": "clear job counts", "jobSetKind": true, "jobKind": "shot"})
+    doAssert asked.body{"status"}.getStr == "asked" and
+      st.answer(asked.body["ask"].getStr, aaOnce).len == 0, asked
+    st.takeAsks()
+    doAssert st.settle(st.jobs.active.len == 0), "the gather kind was not set"
+    st.refreshJobLook()
+    doAssert st.settle(st.jobCounts.job.have and st.jobCounts.job.page.kind == "shot"),
+      "the Project window did not read the shot gather kind"
+    for side in ["receivers", "sources"]:
+      let prefix = "project.job." & side
+      let chosen = if side == "receivers": ".append" else: ".overwrite"
+      doAssert row(prefix & chosen)["value"].getStr == "on",
+        "the shot gather kind did not set append for " & side
+      if row(prefix & ".files").kind != JNull:
+        failures.add "by-the-files row was offered for counted shot gathers: " & side
+    doAssert failures.len == 0, failures.join("\n")
 
 proc heldCatalogs() =
   ## An agent at change holds catalogs the project file does not store.
@@ -3960,6 +4088,7 @@ proc main*() =
   shotColumnsRows()
   projectSettings()
   projectOptionsNamed()
+  projectCommandRows()
   heldCatalogs()
   storedBesideHeld()
   jobCountTables()

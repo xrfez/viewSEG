@@ -668,6 +668,8 @@ proc submitSurveyClear*(state: var AppState) =
     surveyClearWork(access, state.inbox.poster))
   state.survey.surveyDbJobs.add id
 
+const SurveyDatabaseUnavailable = "the project's records database is unavailable"
+
 proc projectSurveyAccess(state: AppState): RecordsAccess =
   # The store's open request is enqueued before a restore can ask for its pages.
   if state.recordsPath == state.recordsWanted and state.recordsPath != state.userRecordsPath:
@@ -750,7 +752,7 @@ proc fileReads(state: AppState; files: var openArray[JoinFile];
     specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
   initSurveyRequest(specs)
 
-proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
+proc projectImportProblem(state: AppState; request: SurveyKeep): string =
   # Validate only the interrupted entries or the originals that changed.
   template p: untyped = state.project
   var inputs: seq[JoinFile] = @[]
@@ -764,7 +766,10 @@ proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
       var file = entry.joinFile
       file.path = entry.original.displayName
       inputs.add file
-  let problem = state.fileReads(inputs).relationProblem
+  result = state.fileReads(inputs).relationProblem
+
+proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
+  let problem = state.projectImportProblem(request)
   result = problem.len > 0
   if result:
     state.log.add(sevWarning, "commands", problem)
@@ -860,7 +865,7 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
   template p: untyped = state.project
   let access = state.projectSurveyAccess
   if access.isNone:
-    state.ignore(cmd, "the project's records database is unavailable")
+    state.ignore(cmd, SurveyDatabaseUnavailable)
     return
   var specs: seq[SurveyFileSpec] = @[]
   var places = initTable[string, FilePlace]()
@@ -1236,34 +1241,40 @@ proc takeJoined*(state: var AppState; m: Msg) =
       state.log.add(sevWarning, j.name, "The import changed " & plural(m.changed, "trace") &
         " where " & $j.plan.changes & " were expected (parseSEG: " & $m.stats & ").")
 
-proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
-  ## `ckUpdateSurvey`: merge the changed originals using their latest saved reading choices.
-  ## Stations they omit stay in the held survey and are counted. Ignored, with its line in the log,
-  ## while a job-count commit runs, with no project, or no original changed.
-  ## `ckImportAgain` merges missing originals when offered for a missing survey or SEG P1
-  ## files. It requires a writable records database.
-  if state.busyJobCounts(cmd): return
-  template p: untyped = state.project
-  if not state.inProject: state.ignore(cmd, "no project is open")
-  elif cmd.kind == ckImportAgain:
-    if state.surveyNotice.len == 0:
-      state.ignore(cmd, "the project has no missing survey to import")
-    elif state.recordsState != ssReady or state.projectSurveyAccess.isNone:
-      state.ignore(cmd, "the project's records database is unavailable")
-    else:
-      let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
-        joinUnits: p.doc.units)
-      state.startHeldImport(@[], request, NoSession, again = true)
-  elif not p.originals.anyIt(it.state == osChanged):
-    state.ignore(cmd, "no survey file of the project changed since it was imported")
+proc surveyUpdateRefusal*(state: AppState; kind: CommandKind): string =
+  ## Why Update survey or Import survey again cannot run after the survey work check.
+  ## Empty when the operation can go ahead.
+  result = state.jobCountCommitRefusal
+  if result.len > 0: return
+  if not state.inProject: return "no project is open"
+  if kind == ckImportAgain:
+    if state.surveyNotice.len == 0: return "the project has no missing survey to import"
   else:
-    if state.refuseProjectImport(SurveyKeep(update: true)): return
+    if not state.project.originals.anyIt(it.state == osChanged):
+      return "no survey file of the project changed since it was imported"
+    result = state.projectImportProblem(SurveyKeep(update: true))
+    if result.len > 0: return
+  if state.recordsState != ssReady or state.projectSurveyAccess.isNone:
+    result = SurveyDatabaseUnavailable
+
+proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
+  ## `ckUpdateSurvey` merges changed originals using their saved reading choices.
+  ## Stations they omit stay in the held survey. `ckImportAgain` merges missing originals.
+  ## Both require a ready project database.
+  let why = state.surveyUpdateRefusal(cmd.kind)
+  if why.len > 0:
+    state.ignore(cmd, why)
+    return
+  template p: untyped = state.project
+  let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
+    joinUnits: p.doc.units)
+  if cmd.kind == ckImportAgain:
+    state.startHeldImport(@[], request, NoSession, again = true)
+  else:
     var files: seq[JoinFile] = @[]
     for i, original in p.originals:
       if original.state == osChanged and i < p.doc.survey.len:
         files.add p.doc.survey[i].joinFile(original.path)
-    let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,
-      joinUnits: p.doc.units)
     state.startHeldImport(files, request, NoSession)
 
 proc applyCmdJoin*(state: var AppState; cmd: Command) =

@@ -14,6 +14,8 @@ import command, components, noisearea, optiondocs, project, qclimits, sensors, s
   units
 from app/lifecycle import CloseProjectHelp
 from app/crsstate import CrsLockedWords
+from flows/files import surveyWorkRefusal
+from flows/survey import surveyUpdateRefusal
 
 type
   ProjectOption* = enum ## The Project window's fixed controls, in draw order.
@@ -112,8 +114,7 @@ func presentComponents*(st: AppState): seq[uint8] =
 func limitOption(label, explain, value, change: string; unit = ""): OptionDoc =
   OptionDoc(label: label, explain: explain, value: value, unit: unit, change: change)
 
-func jobDocs(st: AppState; result: var array[ProjectOption, OptionDoc];
-    off: var set[ProjectOption]) =
+func jobDocs(st: AppState; result: var array[ProjectOption, OptionDoc]) =
   ## The Job counts section's rows: what is read of the job, and the switches of the adds to come.
   let view = st.jobCounts.job
   let why = clearRefusal(st.jobCounts.writing, true)
@@ -125,8 +126,6 @@ func jobDocs(st: AppState; result: var array[ProjectOption, OptionDoc];
     let now = chosenSwitches(if kind == "receiver": jgkReceiver else: jgkShot, choice)
     shown = JobSwitchChoice(receivers: some(now.receivers), sources: some(now.sources))
   # while the window has not read the counts it dims the choice; the command does not need them
-  if why.len > 0: off.incl {poJobShot, poJobReceiver}
-  if why.len > 0: off.incl poJobClear
   let kindChange = "command \"" & $ckClearJobCounts & "\": jobSetKind true and jobKind." & KeepOnly
   let switchChange = "command \"" & $ckJobSwitches & "\": jobReceivers or jobSources." & KeepOnly
   result[poJobShot] = OptionDoc(label: "Shot gathers", value: onOff(kind == "shot"),
@@ -156,7 +155,7 @@ func jobDocs(st: AppState; result: var array[ProjectOption, OptionDoc];
     change: "command \"" & $ckClearJobCounts & "\": jobConfirmed is ignored for an agent." &
       KeepOnly)
 
-func projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
+proc projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
   ## The window's fixed rows with their state now. A row the window does not draw now (Update
   ## when no original changed, Clear for a limit the project does not keep) still has its
   ## words; `projectRows` lists only those drawn.
@@ -165,11 +164,7 @@ func projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
   let n = st.noiseInEffect
   let crs = st.mapCrs
   let locked = st.crsLocked
-  let keeping = st.project.survey == srKeeping
   let noise = n.noiseDocs(ndSettings)
-  var off: set[ProjectOption]
-  if keeping: off.incl {poImportAgain, poUpdate}
-  if locked: off.incl {poCrsChange, poCrsClear}
   let useProgram = "Give this group back to the program. The project no longer keeps it, and " &
     "a later change of the program's value is followed."
   result[poImportAgain] = OptionDoc(label: "Import again",
@@ -183,7 +178,7 @@ func projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
     explain: "Another folder of the job's seismic files",
     change: FolderChange & "add, folderPath." & KeepOnly)
   result[poSurveyClear] = OptionDoc(label: ClearSurveyWords, explain: ClearSurveyHelp,
-    change: "command \"" & $ckClearSurvey & "\": none. Requires change.")
+    change: "command \"" & $ckClearSurvey & "\": none." & KeepOnly)
   result[poCrsChange] = OptionDoc(label: (if crs.isSome: "Change..." else: "Choose..."),
     explain: "Choose the system from the list of systems the coordinate library holds",
     whyNot: (if locked: CrsLockedWords else: ""),
@@ -259,12 +254,17 @@ func projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
     QcCommand & "qcSetSnr true and qcMinSnrDb." & KeepOnly, "dB")
   result[poClearSnr] = OptionDoc(label: "Clear", explain: "Remove the project's minimum SNR.",
     change: QcCommand & "qcClearSnr true." & KeepOnly)
-  st.jobDocs(result, off)
+  let surveyWork = st.surveyWorkRefusal
+  result[poSurveyClear].whyNot = surveyWork
+  for (option, kind) in [(poImportAgain, ckImportAgain), (poUpdate, ckUpdateSurvey)]:
+    result[option].whyNot =
+      if surveyWork.len > 0: surveyWork else: st.surveyUpdateRefusal(kind)
+  st.jobDocs(result)
   result[poClose] = OptionDoc(label: "Close project", explain: CloseProjectHelp,
     change: "command \"" & $ckCloseProject & "\": none." & KeepOnly)
   for option in ProjectOption:
     result[option].id = $option
-    result[option].available = option notin off
+    result[option].available = result[option].whyNot.len == 0
     if result[option].change.len == 0 and result[option].refused.len == 0:
       result[option].refused = ProjectDocsRefusal
 
@@ -298,8 +298,8 @@ func folderDocs*(st: AppState; i: int): array[FolderPart, OptionDoc] =
     change: FolderChange & "remove, folderPath." & KeepOnly)
   result[fpLocate] = OptionDoc(id: id & "locate." & $i, label: "Locate...", available: true,
     explain: "Say where this folder is now; the folders that were beside it are looked for " &
-      "beside it there", change: FolderChange & "locate, folderPath (where it is now)." &
-      KeepOnly)
+      "beside it there", change: FolderChange & "locate, folderWas (the original absolute " &
+      "path or path in project.dataFolders), and folderPath (where it is now)." & KeepOnly)
   result[fpList] = OptionDoc(id: id & "list." & $i, label: "List", available: true,
     explain: "List this folder in Files and show its first seismic file",
     change: "command \"" & $ckBrowse & "\": paths (the folder), showFirst true. Requires change.")
@@ -352,7 +352,12 @@ proc optionDrawn(st: AppState; option: ProjectOption): bool =
   case option
   of poImportAgain: st.inProject and st.surveyNotice.len > 0
   of poUpdate: st.inProject and st.project.offer
-  of poAddFolder, poClose, poTolerance, poMinSnr, poJobShot..poJobClear: st.inProject
+  of poReceiversFiles, poSourcesFiles:
+    let job = st.jobCounts.job
+    st.inProject and (not job.have or job.page.kind notin ["shot", "receiver"])
+  of poAddFolder, poClose, poTolerance, poMinSnr, poJobShot, poJobReceiver,
+      poReceiversAppend, poReceiversOverwrite, poSourcesAppend, poSourcesOverwrite, poJobClear:
+    st.inProject
   of poUseTolerance: st.inProject and own.hasPositionTolerance
   of poClearSnr: st.inProject and own.minSnrDb.isSome
   of poSurveyClear: st.inProject and st.project.surveyHeld
