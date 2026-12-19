@@ -1097,10 +1097,9 @@ func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource 
 when defined(testPickCount):
   var sourceResolutions* {.threadvar.}: int ## Gather contents resolved on this thread in tests.
 
-proc gatherContent(state: AppState; look: SourceLook): ContentId =
+proc gatherContent(source: MarkSource): ContentId =
   when defined(testPickCount):
     inc sourceResolutions
-  let source = state.sourceMarks(look)
   if source.problem == spNone and source.standing == fsConfirmed:
     result = source.content
 
@@ -1134,7 +1133,8 @@ proc pickVerdict*(state: var AppState; cmd: Command) =
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
   ## Marks of the shown record or gather, or why they cannot be read. Ready gather
-  ## sources stay visible during other sources' first reads. `panel` is the panel index.
+  ## sources stay visible during other sources' first reads. Notes name unavailable
+  ## sources and give the reason when known. `panel` is the panel index.
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(panel, store)
   if target.whyNot.len > 0:
@@ -1143,9 +1143,16 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
     result = state.verdicts.marksFor(store, target.content)
   else:
     let looks {.cursor.} = state.gatherSources.sourcesOf(target.gather.path)
-    var contents = newSeq[ContentId](target.gather.gatherSources.len)
-    for i, look in looks: contents[i] = state.gatherContent(look)
-    result = state.verdicts.gatherMarks(store, target.gather, contents)
+    var contents = newSeq[ContentId](looks.len)
+    var reasons: Table[int, string]
+    for i, look in looks:
+      let source = state.sourceMarks(look)
+      contents[i] = source.gatherContent
+      case source.problem
+      of spNone: discard
+      of spChanged: reasons[i] = "gather again"
+      of spUnknown: reasons[i] = look.why
+    result = state.verdicts.gatherMarks(store, target.gather, contents, reasons)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from
@@ -1191,7 +1198,7 @@ proc followPickMarks(state: var AppState) =
     if state.verdicts.resumeGather(state.records, store, inputs): return
     for key in gathers:
       for look in state.gatherSources.sourcesOf(key):
-        let content = state.gatherContent(look)
+        let content = state.sourceMarks(look).gatherContent
         if content != NoContent: shown.incl int64(content)
   state.verdicts.followMarks(state.records, store, shown, inputs)
 

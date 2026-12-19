@@ -1,3 +1,5 @@
+## Dropping the source read failure or the advice to gather again left a null marks
+## cell without the reason beside the affected file.
 ## With the gather read refused or its target removed, both source marks missed their rows.
 ## With unknown rows rendered as arrays or their file note omitted, the unknown-source check
 ## failed. Omitting the revision's unknown ordinals hid a source becoming known with no
@@ -1095,6 +1097,19 @@ proc gatherPickRows() =
     doAssert known["revision"] != table["revision"], "known empty marks kept the old revision"
     doAssert known["notes"].elems.allIt("shot-07.sgy" notin it.getStr),
       "the note still named a known source"
+
+    inc looks[0].identity.quick
+    looks[3].standing = ssUnread
+    looks[3].why = "could not read source bytes"
+    st.gatherSources.bindGather(gather.path, looks)
+    let unavailable = picks()
+    doAssert unavailable.rowsOf[0][marks].kind == JNull and
+      unavailable.rowsOf[3][marks].kind == JNull
+    doAssert unavailable["notes"].elems.anyIt("shot-09.sgy (gather again)" in it.getStr),
+      "changed source lost gather again"
+    doAssert unavailable["notes"].elems.anyIt(
+      "shot-05.sgy (could not read source bytes)" in it.getStr),
+      "unreadable source lost its reason"
 
 proc main*() =
   gatherPickRows()

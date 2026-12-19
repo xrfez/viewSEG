@@ -804,8 +804,10 @@ says the mark was judged with other pick settings or on another view of the trac
 `only: "marked"` includes those marks when paging. While a source's first read is due,
 `marks.state` is `reading` and other sources' completed marks remain visible. A source
 whose marks are still being read or unavailable has `marks: null` on its rows. The table
-notes name the unavailable sources. When a source's marks become available, the
-table's `revision` changes, even if the read found no marks.
+notes name up to five unavailable sources and count the rest. A named source includes
+the read failure when known, or `gather again` if the file has changed since the gather.
+When a source's marks become available, the table's `revision` changes, even if the read
+found no marks.
 
 An open source must match what the gather read. Otherwise, gather again. For a source
 that is closed, the program uses the content known from gather edits or the gather's

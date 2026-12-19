@@ -75,6 +75,8 @@
 ## reply still match. The 20,000-content fixture follows and then evicts half its contents.
 ## Comparing an unstamped session with the gather's stamp called the source changed.
 ## Restoring the old refusal claimed the database had no content for a now-known source.
+## Without the content count assertion a gather accepted an extra content. Dropping
+## the final read failure left only the file name after the retry.
 ## Without the spans assertion, asGathered accepted one span for a two-trace gather.
 ## Skipping visible gathers missed the initial read. Ignoring the store missed a database
 ## switch, and ignoring the inputs kept an old source after rebinding the same gather.
@@ -420,7 +422,7 @@ proc kept(dir: string; shot: Session) =
     let ready = cache.gatherMarks(store, gather, contents)
     doAssert ready.standing == pmReady and ready.rows.len == 1 and ready.unknown == @[1, 2],
       "a failed source read hid the completed source's marks"
-    doAssert ready.note == "Stored marks are unknown for shot-01.sgy.",
+    doAssert ready.note == "Stored marks are unknown for shot-01.sgy (read failed again).",
       "the failed source was not named once: " & ready.note
 
   block stoppedRead:
@@ -1288,6 +1290,8 @@ proc gatherSpans() =
   when compileOption("assertions"):
     let gather = gatherSession([0, 1])
     defer: discard gather.close()
+    doAssertRaises AssertionDefect:
+      discard PickState().gatherMarks(StoreId(1), gather, newSeq[ContentId](3))
     doAssertRaises AssertionDefect:
       gather.asGathered("Receiver gather", @["first.sgy", "second.sgy"], @[0'i32, 1],
         spans = @[0.0 .. 100.0])

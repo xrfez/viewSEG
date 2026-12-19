@@ -136,7 +136,7 @@ func unknown*(marks: PickMarks): lent seq[int] {.inline.} =
   marks.unknown
 
 func note*(marks: PickMarks): lent string {.inline.} =
-  ## Names the gather sources whose marks could not be read.
+  ## Names unavailable gather sources with their reasons when known.
   marks.note
 
 func firstMark*(marks: seq[PickMark]; trace: int): int {.inline.} =
@@ -171,10 +171,13 @@ func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
         if mark.trace == trace and mark.source == psAgent:
           return Replaced(standing: pmReady, mark: some(mark))
 
-func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[ContentId]): PickMarks =
+func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[ContentId];
+    reasons = default(Table[int, string])): PickMarks =
   ## Re-key each source's completed marks to the gather's trace ordinals. Supply a content
-  ## ID per gather source, zero when unconfirmed. Other sources' marks remain visible
-  ## while a read is pending or when a source cannot be read.
+  ## ID per gather source, zero when unconfirmed. `reasons` maps source indices to
+  ## lookup failures or advice. A failed marks read supplies its own reason.
+  ## Other sources' marks remain visible while a read is pending or fails.
+  assert contents.len == s.gatherSources.len
   result = PickMarks(standing: pmReady)
   var unavailableFiles: HashSet[int]
   var names: seq[string] = @[]
@@ -183,11 +186,13 @@ func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[Conten
     let trace = s.gatherSourceTrace(g)
     let id = int64(contents[f])
     var standing = pmWhyNot
+    var why = ""
     if id != 0 and trace >= 0:
       standing = pmReading
       if p.readStore == store and id in p.reads:
         let snapshot {.cursor.} = p.reads[id].snapshot
         standing = snapshot.standing
+        why = snapshot.whyNot
         var i = snapshot.rows.firstMark(trace)
         while i < snapshot.rows.len and snapshot.rows[i].trace == trace:
           var mark = snapshot.rows[i]
@@ -200,7 +205,9 @@ func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[Conten
     of pmReading: result.standing = pmReading
     of pmWhyNot:
       if not unavailableFiles.containsOrIncl(f) and names.len < MaxNamed:
+        let reason = reasons.getOrDefault(f, why)
         names.add s.gatherSources[f].extractFilename
+        if reason.len > 0: names[^1].add " (" & reason & ")"
   if names.len > 0:
     result.note = "Stored marks are unknown for " & names.join(", ")
     if unavailableFiles.len > names.len:
