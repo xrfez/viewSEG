@@ -1482,7 +1482,7 @@ program.
   (`viewSEG --paths` shows the default).
 - *another program listens on ...*: another viewSEG has agent control on with that socket;
   give this one `--mcp=<another socket>`.
-- *the socket path ... is longer than the 107 bytes*: give a shorter `--mcp=<socket>`.
+- *the socket path ... (N bytes) is longer than the 107 bytes*: give a shorter `--mcp=<socket>`.
 - *... is not a socket*: a file of that name is in the way; viewSEG leaves it alone.
 - *the program listening on ... runs as another user*: the socket is not your viewSEG's
   (another user's program listens there); give your own `--mcp=<socket>` on both sides, in

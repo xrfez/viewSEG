@@ -127,8 +127,10 @@ type
       ## shot 1: source X and Y written as 0 (parseSEG reads (0, 0) back as NaN)
 
   Fixtures* = object
-    ## A temporary folder of fixture files. `remove` deletes it.
+    ## A temporary folder of fixture files, and a short folder for agent sockets
+    ## (`socketPath`). `remove` deletes both.
     dir*: string
+    sockDir*: string
 
   SpsPaths* = tuple[s, r, x: string]
 
@@ -148,8 +150,16 @@ type
       ## (1 to 8) and no line end
 
 proc newFixtures*(): Fixtures =
-  ## A new, empty temporary folder.
-  Fixtures(dir: createTempDir("viewseg-fixtures-", ""))
+  ## A new, empty temporary folder, and a new one for sockets under /tmp: a
+  ## unix socket's name is at most 107 bytes, and TMPDIR sets how long
+  ## `getTempDir()` is.
+  let root = if defined(windows) or not dirExists("/tmp"): getTempDir() else: "/tmp"
+  Fixtures(dir: createTempDir("viewseg-fixtures-", ""),
+    sockDir: createTempDir("vsock-", "", root))
+
+proc socketPath*(fx: Fixtures; name = "agent.sock"): string =
+  ## A socket's path in the short folder, whatever TMPDIR is.
+  fx.sockDir / name
 
 when defined(windows):
   from std/winlean import nil
@@ -201,6 +211,7 @@ proc remove*(fx: Fixtures) =
       when defined(windows):
         removeDirLinks(fx.dir)
       removeDir(fx.dir)
+      removeDir(fx.sockDir)
       return
     except OSError:
       if getMonoTime() > deadline: raise

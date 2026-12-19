@@ -67,7 +67,7 @@ proc main*() =
     createDir(folder)
     copyFile(fx.surveySegy(), folder / "one.sgy")
     let fresh = fx.twoSetSegd()
-    let socket = fx.dir / "s" # leave room for a long temporary directory
+    let socket = fx.socketPath("s")
     var
       step = sMain
       since = getMonoTime()

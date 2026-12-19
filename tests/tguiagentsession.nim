@@ -103,7 +103,7 @@ proc main*() =
     copyFile(fx.longSpreadSegy(), theirs)
     let config = fx.dir / "config"
     let logs = fx.dir / "logs"
-    let socket = fx.dir / "agent.sock"
+    let socket = fx.socketPath()
     let settingsFile = config / SettingsFileName
     var before: Settings # kept when the agent connected
 

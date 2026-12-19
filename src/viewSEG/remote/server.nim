@@ -452,8 +452,9 @@ proc startServer*(path, toolList, version: string; toolNames: seq[string];
     if path.len == 0:
       return (result[0], "no socket path was given")
     if path.len > SocketNameLimit:
-      return (result[0], "the socket path " & path & " is longer than the " &
-        $SocketNameLimit & " bytes a socket's name may have; give a shorter one with --mcp=<path>")
+      return (result[0], "the socket path " & path & " (" & $path.len &
+        " bytes) is longer than the " & $SocketNameLimit &
+        " bytes a socket's name may have; give a shorter one with --mcp=<path>")
     let dir = path.parentDir
     if dir.len > 0 and not dirExists(dir):
       try:

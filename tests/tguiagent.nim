@@ -272,7 +272,7 @@ proc main*() =
   withFixtures fx:
     let path = fx.surveySegy()
     let before = (readFile(path), getLastModificationTime(path))
-    let socket = fx.dir / "agent.sock"
+    let socket = fx.socketPath()
 
     block offByDefault:
       var frame = 0

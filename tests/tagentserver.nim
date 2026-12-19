@@ -103,9 +103,6 @@ proc logHas(st: AppState; text: string): bool =
   for e in st.log:
     if text in e.text: return true
 
-proc socketPath(fx: Fixtures; name: string): string =
-  ## Keep the socket name short even when the fixture directory is deeply nested.
-  relativePath(fx.dir / name, getCurrentDir())
 var answered: Atomic[int]
 var shellExit: Atomic[int]
 
@@ -755,8 +752,9 @@ proc main*() =
       writeFile(plain, "keep me")
       doAssert not other.start(st, plain, "test") and readFile(plain) == "keep me"
       doAssert st.logHas("is not a socket")
-      doAssert not other.start(st, fx.dir / repeat("x", 120) / "a.sock", "test")
-      doAssert st.logHas("is longer than")
+      let long = fx.dir / repeat("x", 120) / "a.sock"
+      doAssert not other.start(st, long, "test")
+      doAssert st.logHas("(" & $long.len & " bytes) is longer than")
       # a socket left behind by a run that ended without removing it
       let stale = socketPath(fx, "stale.sock")
       let fd = socket(AF_UNIX, SOCK_STREAM, 0)
