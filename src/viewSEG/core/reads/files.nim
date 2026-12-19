@@ -656,3 +656,9 @@ func reversedOwnOrRule*(state: AppState; s: Session; t: int): bool =
   ## counting reverse-all): the pilot's own reversal a correlation applies.
   state.editsAt(s.path).has(teReversed, t) or
     (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkReversed))
+
+func recordingFacts*(state: AppState): RecordingFacts {.inline.} =
+  ## What the shown file is as a recording, once `watchRecording` has had it
+  ## read; not `ready` before that.
+  if state.recHave: state.recFacts.applied(state.treatInForce(state.recPath))
+  else: RecordingFacts()

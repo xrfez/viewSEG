@@ -1,10 +1,12 @@
 ## What a project window reads of the open project and of how this run was
 ## started: the records page, relaunch, grid folders, output catalogs, own
-## position, and whether the project can be written. Writers stay in
-## `core/state`.
+## position, and whether the project can be written. Slice and shot-log SPS export
+## status, and status of the recording facts and vendor field reads, are here too.
 
 import std/importutils
 import ../appstate
+from ../app/shottable import view
+from ../panels import MainPanel
 import ../app/[plotchoices, recordspage]
 import std/sequtils
 
@@ -354,3 +356,80 @@ func noOutputBinary*(name: string): string =
   "no binary header set is named \"" & name & "\""
 
 
+
+const
+  CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
+  CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
+    "the recording is sliced."
+  CutNeedBoth* = "Show a seismic file and load a shot log first."
+  CutRunning* = "A slice is already running."
+  CutDerived* = "The window shows a correlated view: show the file itself to slice it."
+  CutSignature* = "A signature file is not a recording that can be sliced."
+  CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
+
+func shotTableListed(state: AppState): bool =
+  # Slicing needs a nonempty shot table.
+  let table = state.shotTable.view
+  table != nil and table.view.rows.len > 0
+
+func cutMenuProblem*(state: AppState): string =
+  ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
+  ## window needs a shot log, not a file: the file is chosen in the window.
+  if not state.shotTableListed: CutNeedLog
+  elif state.cutJob != NoJob: CutRunning
+  else: ""
+
+func cutProblem*(state: AppState): string =
+  ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
+  let shown = state.shownFile(state.findPanel(MainPanel))
+  let haveFile = shown >= 0
+  let haveLog = state.shotTableListed
+  if not haveFile and not haveLog: CutNeedBoth
+  elif not haveFile: CutNeedFile
+  elif not haveLog: CutNeedLog
+  elif state.sessions[shown].gathered: CutGathered
+  elif state.sessions[shown].derived: CutDerived
+  elif state.sessions[shown].isSignature: CutSignature
+  elif state.cutJob != NoJob: CutRunning
+  else: ""
+
+func spsRunning*(state: AppState): bool {.inline.} =
+  ## Whether an SPS export of a shot log is under way.
+  state.spsJob != NoJob
+
+func spsOutcome*(state: AppState): string {.inline.} =
+  ## The last SPS export's outcome in a few sentences; "" before any.
+  state.spsOutcome
+
+func spsOutcomeRevision*(state: AppState): int64 {.inline.} =
+  ## The shot table's revision the last export (or one under way) wrote; -1 before any.
+  state.spsRevision
+
+func spsWritten*(state: AppState): string {.inline.} =
+  ## The file the last SPS export wrote; "" when it wrote none.
+  state.spsPath
+
+func recordingWhy*(state: AppState): string {.inline.} =
+  ## Why the shown file has no ready facts once the job has ended: no live trace
+  ## with a start time, or what failed; "" while it is read or when they are ready.
+  if state.recHave: state.recWhy else: ""
+
+func vendorFieldsBusy*(state: AppState): bool {.inline.} =
+  ## The vendor fields of a shown file are being listed.
+  state.vfJob != NoJob
+
+func recordingBusy*(state: AppState): bool {.inline.} =
+  ## The shown file is being read as a recording.
+  state.recJob != NoJob
+
+func cutRunning*(state: AppState): bool {.inline.} =
+  ## Whether a slice by shot log is under way.
+  state.cutJob != NoJob
+
+func cutOutcome*(state: AppState): string {.inline.} =
+  ## The last slice's outcome in a sentence; "" before any.
+  state.cutOutcome
+
+func cutWritten*(state: AppState): string {.inline.} =
+  ## The file the last slice wrote; "" when it wrote none.
+  state.cutPath

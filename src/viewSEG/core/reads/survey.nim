@@ -1,11 +1,13 @@
 ## What the survey, its joins and the map show of the open project: derived
 ## receivers, relations, spreads, copies and places, vendor folders, the leave
 ## ask, first-break filters, the keys an open file holds, whether a survey
-## import is under way, and the coordinate system the map is in. Writers stay
-## in `core/state`.
+## import is under way, and the coordinate system the map is in. The survey header
+## checks, units, coordinate systems, underlays and import reports are read here too.
 
 import std/importutils
 import ../appstate
+from ../app/joinreports import JoinReport, imported
+from ../crsrows import CrsCatalog
 import ../correlatejobs
 import ../edits
 import ../command
@@ -732,3 +734,57 @@ func pilotShownKey*(state: AppState): string =
   ## dialog's pilot preview must follow.
   let (i, g) = state.shownRecord
   if i < 0: "" else: state.sessions[i].path & "#" & $g
+
+func surveyHead*(state: AppState; path: string): int {.inline.} =
+  ## Index in `heads` for this path, or -1 if never requested.
+  state.crs.surveyHead(path)
+
+func unitChoices*(state: AppState): lent ImportUnits {.inline.} =
+  ## The units the user chose by hand (`ckChooseUnit`): per survey (its
+  ## files) and per seismic file; what the headers say never replaces them.
+  state.crs.unitChoices
+
+func crsCatalog*(state: AppState): lent CrsCatalog {.inline.} =
+  ## The coordinate systems the library lists, for the chooser: `catIdle` until
+  ## `needCrsCatalog` asked, `catLoading` while the job reads them, then
+  ## `catReady` with the rows or `catUnavailable` with the reason (`retry`: a later
+  ## ask tries again).
+  state.crs.catalog
+
+func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
+  ## The systems the user chose by hand for survey files (`ckChooseCrs`); what the headers
+  ## say never replaces them.
+  state.crs.crsChoices
+
+func crsSerial*(state: AppState): int {.inline.} =
+  ## The number of the last CRS lookup asked for or voided.
+  state.crs.crsSerial
+
+func runCrs*(state: AppState): lent Option[CrsDef] {.inline.} =
+  ## The coordinate system chosen for this run without a project.
+  state.crs.runCrs
+
+func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
+  ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
+  ## false while a file's job runs.
+  state.crs.heads
+
+func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
+  ## The pictures under the map, the top one first, with how each opened.
+  state.underlays
+
+func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
+  ## What a project keeps of the underlays. With a project open, that list. A writable
+  ## project's list is the kept rows on the map, in that order; a session-only row is
+  ## not in it. With none, the user's underlays in the session.
+  if state.inProject: return state.project.doc.underlays
+  for r in state.underlays:
+    if not r.sessionOnly: result.add r.kept
+
+func joinReport*(state: AppState): lent JoinReport {.inline.} =
+  ## How the last join ended (its `serial` goes up with each).
+  state.survey.joinReport
+
+func surveyImportReport*(state: AppState): lent JoinReport {.inline.} =
+  ## The direct import report that supplies the flagged-stations table.
+  state.survey.joinReports.imported

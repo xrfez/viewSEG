@@ -106,8 +106,9 @@ the shot table's sort step write, so they stay in `core/state`.
 `core/reads/settings.nim` reads the log and settings file paths, themes, layouts and the window
 book, the arrangement, the item threads, and whether each saved document is due or saving.
 It also reads whether a command keeps or stores what is saved, what an agent below keep
-is told, which layers hold O records, how to recognise a generated O layer, and
-which vibrator QC profile is in effect.
+is told, which layers hold O records and how to recognise a generated O layer. It reads
+the live, kept and default settings, along with the sensors, output catalogs and vibrator
+QC profile and weights in effect.
 `core/reads/files.nim` reads file memory as the windows show it: the records database (its
 status, path and access, whether an import or a backup runs, what is not written yet), the
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
@@ -120,7 +121,8 @@ and those the record's template does not list (`hiddenOf`), and whether a trace 
 or reversed by the file's own edit or by a rule; and whether the shown file's facts, read
 whole, tell a row of Files its kind and trace order (`openTells`). Whenever the read ended
 before the probe did (also before the folder was listed), `takeKinds` uses those facts to fill
-the row and cache when the probe answers. The user's **Treat as** choices still take precedence.
+the row and cache when the probe answers. The user's **Treat as** choices still take precedence,
+including when reading the shown file's recording facts (`recordingFacts`).
 `core/reads/panels.nim` reads what a window names of the log, selection, compare slots,
 spectra, inspector, panels, sessions, jobs, file list, survey, map and notices, the project
 and its survey, the QC limits in effect, the shot table, its imports and the shot follow
@@ -147,9 +149,13 @@ asked again for.
 relations, spreads, copies and places, vendor folders, the leave ask, first-break filters,
 the keys an open file holds, whether a survey import is under way, the coordinate system
 the map is in, and the station moves that position one receiver station (`movesAppliedTo`).
+It also reads the survey header checks, unit and CRS choices and catalog, underlays,
+and the join and survey import reports.
 `core/reads/project.nim` reads what a project window shows of the open project and of how
 this run was started: the records page, relaunch, grid folders, output catalogs, own
-position, and whether the project can be written.
+position, and whether the project can be written. It also reads slice availability and
+results, shot-log SPS export status and results, and whether recording facts or vendor
+fields are being read.
 Plot and vibrator reads of a file's map are in `core/flows/plots.nim`, not in `core/reads/`:
 `core/reads/` and `core/flows/` are scanned as UI-thread code, and that scan forbids a map
 read but the ones it lists (`MapReadsOnUi` in `tests/tfilesystem.nim`). A `traceKeys` of one

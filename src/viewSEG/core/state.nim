@@ -114,7 +114,7 @@ from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
   correlatejobs,
-  crashlogs, crsdef, crsrows,
+  crashlogs, crsdef,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreaks, identity, inbox, inspector, jobs,
@@ -163,6 +163,7 @@ import reads/settings as readSettings
 import reads/files as readFiles
 import reads/panels as readPanels
 import reads/survey as readSurvey
+import reads/project as readProject
 from reads/helpers import onTheMap, plural, usable, utcWords
 export utcWords
 from reads/files import auxPositionOf, gatherOf, pilotOfRecord, recordText, canonical,
@@ -308,6 +309,22 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 export readSurvey.stationMoves, readSurvey.crsLocked
 export readPanels.shownBreaks
 export readPanels.shownBreaksKept
+export readSurvey.surveyHead, readSurvey.unitChoices, readSurvey.crsCatalog,
+  readSurvey.crsChoices, readSurvey.heads, readSurvey.underlays, readSurvey.keptUnderlays,
+  readSurvey.joinReport, readSurvey.surveyImportReport
+export readSettings.settings, readSettings.sensors, readSettings.outputPatternsInEffect,
+  readSettings.outputPatternInEffect, readSettings.outputTextsInEffect,
+  readSettings.outputTextInEffect, readSettings.outputBinariesInEffect,
+  readSettings.outputBinaryInEffect, readSettings.vibWeightsInEffect, readSettings.keptSettings,
+  readSettings.defaultSettings
+export readProject.CutNeedFile, readProject.CutNeedLog, readProject.CutNeedBoth,
+  readProject.CutRunning, readProject.CutDerived, readProject.CutSignature,
+  readProject.CutGathered, readProject.cutMenuProblem, readProject.cutProblem,
+  readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRevision,
+  readProject.spsWritten, readProject.recordingWhy, readProject.vendorFieldsBusy,
+  readProject.recordingBusy, readProject.cutRunning, readProject.cutOutcome,
+  readProject.cutWritten
+export readFiles.recordingFacts
 # What does not answer, and the reads of it: moved to reads/panels, passed on whole.
 export readPanels.WaitKind, readPanels.Waiting, readPanels.tiles, readPanels.sorting,
   readPanels.windowTitle, readPanels.watchLook, readPanels.reopening, readPanels.waiting,
@@ -948,14 +965,6 @@ func reportRunsOf*(state: var AppState): var ReportRuns {.inline.} =
 
 
 const
-  CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
-  CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
-    "the recording is sliced."
-  CutNeedBoth* = "Show a seismic file and load a shot log first."
-  CutRunning* = "A slice is already running."
-  CutDerived* = "The window shows a correlated view: show the file itself to slice it."
-  CutSignature* = "A signature file is not a recording that can be sliced."
-  CutGathered* = "The window shows a receiver gather, made in memory: show a file to slice it."
   GatherReadOnly* = "a receiver gather takes no list of edits: import it into each source " &
     "file itself (an edit made on the gather's traces is made in their files)"
   GatherNoReopen* = "a receiver gather is made in memory: it is no file, so it has no " &
@@ -1041,10 +1050,6 @@ proc shotSortStep*(state: AppState; sort: SortBuild; batch: int): bool =
   if state.shotTable.view == nil: return true
   sort.advanceTableSort(state.shotTable.view, state.shotTableMap, batch)
 
-func surveyHead*(state: AppState; path: string): int {.inline.} =
-  ## Index in `heads` for this path, or -1 if never requested.
-  state.crs.surveyHead(path)
-
 func hasPrepared*(state: AppState; path: string): bool =
   ## Whether the file `path` is prepared: decoded or opened in the background, not yet shown.
   not state.prepared.session.isNil and state.prepared.session.path == path
@@ -1073,104 +1078,16 @@ func pairText*(state: AppState; path: string): string =
   else:
     result = "not looked for yet"
 
-func unitChoices*(state: AppState): lent ImportUnits {.inline.} =
-  ## The units the user chose by hand (`ckChooseUnit`): per survey (its
-  ## files) and per seismic file; what the headers say never replaces them.
-  state.crs.unitChoices
-
-func crsCatalog*(state: AppState): lent CrsCatalog {.inline.} =
-  ## The coordinate systems the library lists, for the chooser: `catIdle` until
-  ## `needCrsCatalog` asked, `catLoading` while the job reads them, then
-  ## `catReady` with the rows or `catUnavailable` with the reason (`retry`: a later
-  ## ask tries again).
-  state.crs.catalog
-
-func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
-  ## The systems the user chose by hand for survey files (`ckChooseCrs`); what the headers
-  ## say never replaces them.
-  state.crs.crsChoices
-
 func crsSerial(state: AppState): int {.inline.} =
-  state.crs.crsSerial
+  readSurvey.crsSerial(state)
 
 func runCrs(state: AppState): lent Option[CrsDef] {.inline.} =
-  state.crs.runCrs
-
-func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
-  ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
-  ## false while a file's job runs.
-  state.crs.heads
-
-func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
-  ## The pictures under the map, the top one first, with how each opened.
-  state.underlays
-
-func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
-  ## What a project keeps of the underlays. With a project open, that list. A writable
-  ## project's list is the kept rows on the map, in that order; a session-only row is
-  ## not in it. With none, the user's underlays in the session.
-  if state.inProject: return state.project.doc.underlays
-  for r in state.underlays:
-    if not r.sessionOnly: result.add r.kept
-
-func joinReport*(state: AppState): lent JoinReport {.inline.} =
-  ## How the last join ended (its `serial` goes up with each).
-  state.survey.joinReport
-
-func surveyImportReport*(state: AppState): lent JoinReport {.inline.} =
-  ## The direct import report that supplies the flagged-stations table.
-  state.survey.joinReports.imported
+  readSurvey.runCrs(state)
 
 func joinUnderWay*(state: AppState): tuple[job: JobId; step: JoinStep; session: SessionId] =
   ## The join under way: its job (`NoJob` for none), what it does, and the
   ## file it joins to.
   state.survey.joinUnderWay
-
-func settings*(state: AppState): lent Settings {.inline.} =
-  ## The settings in effect (`core/settings`): the user's, with what agents
-  ## changed this session.
-  state.settings
-
-func sensors*(state: AppState): SensorTable =
-  ## The sensors in effect: the session overlay when one is set, else the document.
-  if state.sensorOverlay.on: state.sensorOverlay.value
-  else: state.project.doc.sensors
-
-func outputPatternsInEffect*(state: AppState): seq[OutputPattern] =
-  ## The name patterns in effect. A copy: a conditional `lent` would borrow a temporary.
-  if state.patternOverlay.on: state.patternOverlay.value.items
-  else: state.project.doc.outputPatterns
-
-func outputPatternInEffect*(state: AppState): string =
-  ## The name pattern chosen, in effect.
-  if state.patternOverlay.on: state.patternOverlay.value.chosen
-  else: state.project.doc.outputPattern
-
-func outputTextsInEffect*(state: AppState): seq[OutputText] =
-  ## The text header templates in effect. A copy.
-  if state.textOverlay.on: state.textOverlay.value.items
-  else: state.project.doc.outputTexts
-
-func outputTextInEffect*(state: AppState): string =
-  ## The text header template chosen, in effect.
-  if state.textOverlay.on: state.textOverlay.value.chosen
-  else: state.project.doc.outputText
-
-func outputBinariesInEffect*(state: AppState): seq[OutputBinary] =
-  ## The binary header sets in effect. A copy.
-  if state.binaryOverlay.on: state.binaryOverlay.value.items
-  else: state.project.doc.outputBinaries
-
-func outputBinaryInEffect*(state: AppState): string =
-  ## The binary header set chosen, in effect.
-  if state.binaryOverlay.on: state.binaryOverlay.value.chosen
-  else: state.project.doc.outputBinary
-
-func vibWeightsInEffect*(state: AppState): VibJobWeights =
-  ## The vibrator weights in effect. A copy.
-  if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value
-  elif state.inProject: state.project.doc.vibJobWeights
-  else: VibJobWeights()
 
 proc takeNotKept*(state: var AppState): bool =
   ## Whether the command just applied was a keep or a write that was not
@@ -1178,87 +1095,11 @@ proc takeNotKept*(state: var AppState): bool =
   result = state.notKept
   state.notKept = false
 
-func keptSettings*(state: AppState): lent Settings {.inline.} =
-  ## Saved window edits and keep-level map filters, report options and noise options.
-  state.kept
-
-func defaultSettings*(state: AppState): lent Settings {.inline.} =
-  ## What a reset of the settings goes back to.
-  state.defaults
-
-func cutMenuProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
-  ## window needs a shot log, not a file: the file is chosen in the window.
-  if not state.shotTableListed: CutNeedLog
-  elif state.cutJob != NoJob: CutRunning
-  else: ""
-
-func cutProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
-  let shown = state.shownFile(state.findPanel(MainPanel))
-  let haveFile = shown >= 0
-  let haveLog = state.shotTableListed
-  if not haveFile and not haveLog: CutNeedBoth
-  elif not haveFile: CutNeedFile
-  elif not haveLog: CutNeedLog
-  elif state.sessions[shown].gathered: CutGathered
-  elif state.sessions[shown].derived: CutDerived
-  elif state.sessions[shown].isSignature: CutSignature
-  elif state.cutJob != NoJob: CutRunning
-  else: ""
-
-func spsRunning*(state: AppState): bool {.inline.} =
-  ## Whether an SPS export of a shot log is under way.
-  state.spsJob != NoJob
-
-func spsOutcome*(state: AppState): string {.inline.} =
-  ## The last SPS export's outcome in a few sentences; "" before any.
-  state.spsOutcome
-
-func spsOutcomeRevision*(state: AppState): int64 {.inline.} =
-  ## The shot table's revision the last export (or one under way) wrote; -1 before any.
-  state.spsRevision
-
-func spsWritten*(state: AppState): string {.inline.} =
-  ## The file the last SPS export wrote; "" when it wrote none.
-  state.spsPath
-
-func recordingFacts*(state: AppState): RecordingFacts {.inline.} =
-  ## What the shown file is as a recording, once `watchRecording` has had it
-  ## read; not `ready` before that.
-  if state.recHave: state.recFacts.applied(state.treatInForce(state.recPath))
-  else: RecordingFacts()
-
-func recordingWhy*(state: AppState): string {.inline.} =
-  ## Why the shown file has no ready facts once the job has ended: no live trace
-  ## with a start time, or what failed; "" while it is read or when they are ready.
-  if state.recHave: state.recWhy else: ""
-
 func vendorFields*(state: AppState; session: SessionId): Option[VendorFieldList] =
   ## The vendor fields open file `session` has under the vendor maps in force, once
   ## `watchVendorFields` has had them listed; none before that (the menu says it is reading).
   for l in state.vfLists:
     if l.session == session and l.vendors == state.vendor.gen: return some(l)
-
-func vendorFieldsBusy*(state: AppState): bool {.inline.} =
-  ## The vendor fields of a shown file are being listed.
-  state.vfJob != NoJob
-
-func recordingBusy*(state: AppState): bool {.inline.} =
-  ## The shown file is being read as a recording.
-  state.recJob != NoJob
-
-func cutRunning*(state: AppState): bool {.inline.} =
-  ## Whether a slice by shot log is under way.
-  state.cutJob != NoJob
-
-func cutOutcome*(state: AppState): string {.inline.} =
-  ## The last slice's outcome in a sentence; "" before any.
-  state.cutOutcome
-
-func cutWritten*(state: AppState): string {.inline.} =
-  ## The file the last slice wrote; "" when it wrote none.
-  state.cutPath
 
 func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
