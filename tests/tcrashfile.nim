@@ -157,10 +157,13 @@ proc runChild(args: seq[string]): Child =
   process.close()
   result.output = reader.text
 
-proc leftBehind(session: string): string =
+proc leftBehind(session: string; output = ""): string =
   ## What a child that did not end left: the crash file's text, cut to a few
   ## hundred bytes, and the dump's size. A missing file is "no crash file" or
-  ## "no dump", so a red run names which way the child stuck.
+  ## "no dump", so a red run names which way the child stuck. A run with a
+  ## pipe writes its line to the pipe, not to a crash file: with no crash file
+  ## the text is the `output` it captured (the line and its dump sentence), cut
+  ## the same way.
   const Kept = 400
   let crash = session.changeFileExt("crash")
   let dump = session.changeFileExt("dmp")
@@ -169,6 +172,8 @@ proc leftBehind(session: string): string =
     let whole = readFile(crash)
     text = if whole.len > Kept: whole[0 ..< Kept] else: whole
     if text.len == 0: text = "0 bytes"
+  elif output.len > 0:
+    text = "output: " & (if output.len > Kept: output[0 ..< Kept] else: output)
   let dumpText = if fileExists(dump): $getFileSize(dump) & " bytes" else: "no dump"
   result = text & "; " & dumpText
 
@@ -183,7 +188,13 @@ proc checkLeftBehind(dir: string) =
   writeFile(session.changeFileExt("dmp"), "MDMP")
   doAssert leftBehind(session) == long[0 ..< 400] & "; 4 bytes", leftBehind(session)
   removeFile(session.changeFileExt("crash"))
+  # A pipe run: no crash file, the captured output stands in, cut to 400 bytes.
+  let said = "Fault: nil store\nNo crash dump: not finished within 10 s\n"
+  doAssert leftBehind(session, said) == "output: " & said & "; 4 bytes", leftBehind(session, said)
+  doAssert leftBehind(session, long) == "output: " & long[0 ..< 400] & "; 4 bytes",
+    leftBehind(session, long)
   removeFile(session.changeFileExt("dmp"))
+  doAssert leftBehind(session, said) == "output: " & said & "; no dump", leftBehind(session, said)
 
 proc report(mode, expected, path, exitText, output, problem: string): string =
   ## The block one failed mode adds to the failure list: what failed, what was
@@ -326,7 +337,11 @@ when defined(windows) and not defined(console):
 
   proc wineOverflow(): int {.noinline, stackTrace: off.} =
     ## Main-thread overflow under wine. The pad stays live across the recursion
-    ## so the faulting frame is not the one in the last page.
+    ## so the faulting frame is not the one in the last page. Without it the
+    ## parent's "overflow" never ended under wine (8 of 8 runs); with it, it
+    ## ended in 8 of 8. Under wine this checks only that the overflow ends the
+    ## process with a report; it does not measure where the frame lands, so it
+    ## says nothing of the handlers' stack room (Windows runs "overflow" as is).
     var pad {.volatile.}: array[4992, byte]
     pad[0] = 1
     result = overflow[2048](0) + int(pad[0])
@@ -384,7 +399,9 @@ when defined(windows) and not defined(console):
     nilStore()
 
   proc heapHolder() {.thread.} =
-    if waitForSingleObject(released, EndsWithin) != WAIT_OBJECT_0: return
+    # Shorter than the parent's kill, so a worker that never starts ends the
+    # process with this exit code instead of "did not end by itself".
+    if waitForSingleObject(released, EndsWithin div 2) != WAIT_OBJECT_0: return
     discard heapLock(getProcessHeap())
     discard setEvent(arrived)
     sleepFor(60_000) # holds it until the process ends
@@ -461,6 +478,8 @@ when defined(windows) and not defined(console):
       discard closeHandle(process.hProcess)
     if waitForSingleObject(process.hProcess, EndsWithin) != WAIT_OBJECT_0:
       discard terminateProcess(process.hProcess, 1) # the other modes still run
+      # terminateProcess does not wait: let a dump still being written finish.
+      discard waitForSingleObject(process.hProcess, 5000)
       doAssert false, mode & " did not end by itself: " & leftBehind(session)
     doAssert getExitCodeProcess(process.hProcess, result) != 0
 
@@ -620,7 +639,8 @@ when defined(windows) and not defined(console):
         text = readFile(session.changeFileExt("crash"))
       else:
         let run = runChild(@[mode, session])
-        doAssert run.ended, mode & " did not end by itself: " & leftBehind(session)
+        doAssert run.ended, mode & " did not end by itself: " &
+          leftBehind(session, run.output)
         (code, text) = (run.code, run.output)
       let took = (getMonoTime() - start).inSeconds
       doAssert took < within, mode & " took " & $took & " s"
@@ -1006,7 +1026,8 @@ proc main*() =
         exitText = if run.ended: $run.code
           else: "none: the test ended the child after " & $EndsWithin & " ms"
         output = run.output
-        doAssert run.ended, mode & " did not end by itself: " & leftBehind(session)
+        doAssert run.ended, mode & " did not end by itself: " &
+          leftBehind(session, output)
         if mode == "open":
           doAssert "ordinary diagnostic" in output, "lost console output"
           doAssert "still open" in output, "closed console"
