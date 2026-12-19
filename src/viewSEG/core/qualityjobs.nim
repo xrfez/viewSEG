@@ -159,6 +159,9 @@ type
     folderInputs: FolderQualityInputs # set before submission, never written by the worker
     folderMoves: StationMoves
     projectRevision: int
+    movesSeen: int = -1 # the project revision whose moves were last compared with the scan's
+    movesSame: bool # that comparison's answer
+    movesCompared: int # how many comparisons were made
   QualitySink* = ref QualitySinkObj
 
   JobCountInputsObj* = object of RootObj
@@ -1128,15 +1131,30 @@ proc folderQualityInputs(st: AppState; folder: string; subfolders: bool;
     survey: surveySignature(st.survey), join: st.joinOptions, vendorGen: st.vendorGen,
     project: st.project.dir, rules: killRulesId(st.traceRules))
 
+proc movesMatch(sink: QualitySink; st: AppState): bool =
+  ## Whether the moves in effect are the scan's. A project revision also changes with Minimum
+  ## SNR, so the moves are compared when the revision is not the scan's, once for each revision.
+  if sink.projectRevision == st.project.revision: return true
+  if sink.movesSeen != st.project.revision:
+    sink.movesSame = sink.folderMoves == st.stationMoves
+    sink.movesSeen = st.project.revision
+    inc sink.movesCompared
+  result = sink.movesSame
+
 proc qualityFolderMatches*(st: AppState; run: FolderRun): bool =
   ## Whether the latest Folder scan used the current folder and non-SNR inputs.
   ## Safe while the worker runs because only the submission's inputs are read here.
   let sink = QualitySink(run.sink)
   let choice = st.settings.quality
-  # Project revisions also change with Minimum SNR. Compare the moves when needed.
   result = sink != nil and sink.folderInputs ==
     st.folderQualityInputs(choice.folder, choice.subfolders, choice.untold) and
-    (sink.projectRevision == st.project.revision or sink.folderMoves == st.stationMoves)
+    sink.movesMatch(st)
+
+proc movesCompared*(run: FolderRun): int =
+  ## How many times the station moves were compared with those of the Folder scan `run`
+  ## (at most once for each project revision).
+  let sink = QualitySink(run.sink)
+  if sink != nil: result = sink.movesCompared
 
 proc binningOf(x0, y0, azimuth, along, across, firstInline, firstCrossline: float64;
     inlines, crosslines: int): Binning =

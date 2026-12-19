@@ -18,7 +18,8 @@
 ## the job without ownership of the picks. Omitting the limit from the job key kept the old
 ## count on a limit change. Adding low SNR to the amplitude filters started a separate pass.
 ## Removing the no-measurement result reported a noise record as checked.
-## Dropping a failed pick still used by Low SNR restarted its check on an auxiliary-only record.
+## Dropping a failed pick the record check still owns (noisy filter, auxiliary-only record)
+## restarted its check without end; Low SNR alone is checked once too. Dropping it restarted its check on an auxiliary-only record.
 ## Skipping receiver-gather SNR left no measured traces flagged. Using raw samples for a
 ## correlated view made its SNR match the uncorrelated record.
 
@@ -176,6 +177,19 @@ proc main*() =
         st.setFilters({})
         doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
           "a failed pick stayed after Low SNR was disabled"
+        if auxiliary:
+          # the noisy filter owns the failed pick with no limit set, and checks the record once
+          st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+          let queuedBefore = st.queued
+          st.setFilters({mfNoisy})
+          doAssert st.settle(st.recordQc.job == NoJob and st.queued > queuedBefore)
+          let settled = st.queued
+          st.frames(25)
+          doAssert st.queued == settled, "a record whose pick failed was checked again for Noisy"
+          doAssert st.firstBreaks.anyIt(it.state == bkFailed), "the failed pick was dropped"
+          st.setFilters({})
+          doAssert st.settle(st.firstBreaks.allIt(it.state != bkFailed)),
+            "a failed pick stayed after Noisy was disabled"
         st.apply Command(kind: ckClose, file: st.sessions[0].id)
         doAssert st.settle(st.sessions.len == 0)
 

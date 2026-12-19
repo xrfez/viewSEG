@@ -140,8 +140,7 @@ proc followFirstBreaks(state: var AppState) =
   var kept: seq[FirstBreaks]
   for b in state.breaks.mitems:
     var superseded = state.findSession(b.key.file) < 0
-    var wantedNow = b.state == bkFailed and state.recordQc.key.minSnrDb.isSome and
-      b.key == state.recordQc.pickKey
+    var wantedNow = b.state == bkFailed and b.key == state.recordQc.pickKey
     for (key, _) in wanted:
       if key == b.key: wantedNow = true
       elif b.key.supersededBy(key):

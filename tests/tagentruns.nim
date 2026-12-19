@@ -247,6 +247,17 @@ proc main*() =
       st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveX: 200, moveY: 400)
       st.checkOtherInputs("changed station moves")
       st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveForget: true)
+      block movesComparedOnce:
+        # a revision with the scan's moves (a minimum change) compares them once, not per read
+        let run = st.folderRun(frQuality)
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 7)
+        let before = run.movesCompared
+        for _ in 0 ..< 50:
+          discard st.qualityFolderMatches(run)
+          discard st.runOf("quality", %*{"rows": 1})
+        doAssert run.movesCompared - before == 1, "the station moves were compared " &
+          $(run.movesCompared - before) & " times for one revision"
+        st.apply Command(kind: ckQcLimits, qcClearSnr: true)
       st.apply Command(kind: ckNoiseOptions, origin: coAgent,
         noiseOptions: NoiseOptions(choice: nocRadius, radius: 2000))
       st.checkOtherInputs("changed exclusion radius")

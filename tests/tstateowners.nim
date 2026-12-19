@@ -255,7 +255,7 @@ const
     ("core/flows/files.nim", "startCorrelate", 63),
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 144),
-    ("core/flows/mapqc.nim", "followFirstBreaks", 86),
+    ("core/flows/mapqc.nim", "followFirstBreaks", 85),
     ("core/flows/mapqc.nim", "filterHits", 74),
     ("core/flows/mapqc.nim", "followRecordQc", 89)]
   # (module.Type, its exported fields). Shrinks only.

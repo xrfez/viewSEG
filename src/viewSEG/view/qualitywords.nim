@@ -144,8 +144,8 @@ func statisticLines*(t: Totals; side: StationSide; folder: bool;
   ## headers. Counts are traces except the stations. Killed is not bad. The noisy and weak
   ## lines only when some trace was tested for them, the component line only when the data
   ## has more than one component, the lines of the traces left out at no station and of the
-  ## records measured whole only when there are some (`noStationLine`, `wholeLine`). Includes the SNR result against the scan minimum, or why
-  ## it was unavailable.
+  ## records measured whole only when there are some (`noStationLine`, `wholeLine`). Includes
+  ## the SNR result against the scan minimum, or why it was unavailable.
   let noun = side.stationNoun
   let where = if folder: "the files" else: "the file"
   let measured = t.traces - t.killed

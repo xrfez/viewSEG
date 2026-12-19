@@ -95,7 +95,7 @@ proc qualityRun*(st: AppState; page: Page): JsonNode =
   let answered = addr sink.result
   # The Folder tab also matches the submitted selection, kinds, QC settings and survey.
   # Both readers then compare the minimum by value so setting it back serves the same scan.
-  let note = if not st.qualityFolderMatches(run): "Folder scan inputs changed. Run again."
+  let note = if not st.qualityFolderMatches(run): InputsChanged
     elif st.qualitySnrChanged(sink.result): SnrChanged
     else: answered.mixed
   if note.len > 0:

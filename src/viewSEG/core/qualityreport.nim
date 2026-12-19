@@ -504,6 +504,8 @@ proc qualityReport*(b: QualityBuild): QualityReport =
   else: tableOf(b)
 
 const SnrChanged* = "Minimum SNR changed. Run again." ## A folder report used another limit.
+const InputsChanged* = "Folder scan inputs changed. Press Run."
+  ## A folder report used other files or settings: the window and the agent both say it.
 
 func minimumText*(minSnrDb: Option[float64]): string =
   ## The applied dB value without units, blank when no minimum was set.
@@ -536,8 +538,8 @@ proc stationsCsv*(rows: openArray[StationRow]): string =
 
 proc totalsCsv*(t: Totals; side = ssReceivers; minSnrDb = none(float64)): string =
   ## One header and one totals line. The records measured whole are receiver gathers for
-  ## `ssSources` (the receiver gathers' report). Includes the applied minimum in dB and leaves untested
-  ## SNR counts blank.
+  ## `ssSources` (the receiver gathers' report). Includes the applied minimum in dB and
+  ## leaves untested SNR counts blank.
   let whole = if side == ssSources: "receiver gathers measured whole: "
               else: "records measured whole: "
   result = csvLine("files", "traces", "killed", "bad", "stations", "stations with a bad trace",

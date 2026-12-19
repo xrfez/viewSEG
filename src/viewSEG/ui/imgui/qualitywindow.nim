@@ -476,7 +476,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     return
   if display == fdOtherInputs:
     igTextUnformatted((if st.settings.quality.folder.len == 0: NeedFolder
-      else: "Press Run to measure " & st.settings.quality.folder & ".").cstring, nil)
+      else: InputsChanged).cstring, nil)
     marks.mark("quality.message folder")
     return
   if s.running:
