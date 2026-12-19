@@ -1096,16 +1096,15 @@ display presets*. With the box ticked, the new project keeps the presets in effe
 when it is created, including temporary changes. With the box clear, the new project
 starts without display presets. New always copies the plot filters in effect, including
 temporary filter edits. New always starts with a fitted first-break model.
-Raw starts off on a fresh layer. A project is open at every
-moment (the default project at least, below), so the project
-is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
-open and the survey loaded now are not taken along (import the survey again in the new
-project). A data folder selected twice is kept once, with its first spelling. If New is
+Raw starts off on a fresh layer. Creation runs as a job. When a project is already open,
+viewSEG starts again in the new project as for Open project below. The new project starts
+with no files open or survey loaded. With no project open, the new project opens in place.
+A data folder selected twice is kept once, with its first spelling. If New is
 refused, one sentence says why and the current project stays open.
 The window's labels and tooltips come from the same table as the agent's
 `projectOptions` rows `project.new.name`, `.place`, `.adddata`, `.presets`, `.make` and
-`.cancel`, which are listed with a project open, with none and while a job holds the project.
-The rows' `change` is the `new project` command; Cancel is the user's.
+`.cancel`. Cancel applies to the user's draft in the window. The other rows give the full
+`new project` command.
 New writes the current docking, floating windows, sizes and visibility to the new project's
 `layout.nif` when an arrangement is available. The new project starts with an empty window
 book. Automatic creation of the default project starts with unfiltered plots and skips

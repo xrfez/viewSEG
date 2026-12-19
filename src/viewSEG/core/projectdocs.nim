@@ -106,10 +106,14 @@ const
   SensorChange = "command \"" & $ckSensor & "\": sensorComponent, sensorValue, sensorUnit." &
     KeepOnly
   FolderChange = "command \"" & $ckProjectFolder & "\": folderAction "
-  NewProjectCommand = "command \"" & $ckNewProject & "\": "
-  NewProjectRestart = " The program then starts again in the new project, so the " &
-    "connection ends: read state again."
   WriteOnly = " Requires write."
+  NewProjectChange = "command \"" & $ckNewProject & "\": projectPath (required, the folder " &
+    "to create), projectName (optional, defaults to the folder name), dataFolders " &
+    "(optional, defaults to the folder listed in Files) and takePresets (optional, defaults " &
+    "to false)." & WriteOnly & " The values in the window are the user's draft. " &
+    "Send your own values. The program starts again in the new project when a project is " &
+    "already open, and the connection ends. Read state again after reconnecting. " &
+    "With no project open, the new project opens in place."
   GatherLead = "Counts are read from the files of each add. "
 
 func onOff(on: bool): string {.inline.} =
@@ -326,25 +330,23 @@ func folderDocs*(st: AppState; i: int): array[FolderPart, OptionDoc] =
 func newProjectDocs*(): array[NewProjectOption, OptionDoc] =
   ## The New project window's rows. They hold with a project open, with none and while a job
   ## holds the project: a command sent then is answered by a log line, not by a dim control.
+  ## The field rows give the whole Make command with the agent's own arguments.
   ## The window dims Make the project itself until it has a name and a place that fit.
   result[npName] = OptionDoc(label: "Name",
     explain: "The project's name: its folder is made under this name",
-    change: NewProjectCommand & "projectName (empty: the folder's name)." & WriteOnly)
+    change: NewProjectChange)
   result[npPlace] = OptionDoc(label: "Made in",
     explain: "The folder the project's folder is made in",
-    change: NewProjectCommand & "projectPath (the folder to make: its place and its name)." &
-      WriteOnly)
+    change: NewProjectChange)
   result[npAddData] = OptionDoc(label: "Add a data folder...",
     explain: "A folder of the job's seismic files (several can be added)",
-    change: NewProjectCommand & "dataFolders (all of them; none: the folder the file list " &
-      "lists)." & WriteOnly)
+    change: NewProjectChange)
   result[npPresets] = OptionDoc(label: "Take my display presets",
     explain: "Copy the display presets in effect into the new project",
-    change: NewProjectCommand & "takePresets." & WriteOnly)
+    change: NewProjectChange)
   result[npMake] = OptionDoc(label: "Make the project",
     explain: "Make the folder, then start viewSEG again in the project",
-    change: NewProjectCommand & "projectPath, and projectName, dataFolders and takePresets " &
-      "as above." & WriteOnly & NewProjectRestart)
+    change: NewProjectChange)
   result[npCancel] = OptionDoc(label: "Cancel", explain: "Make nothing",
     refused: "Only the user can do this, in the New project window: a command makes nothing " &
       "until it is sent.")

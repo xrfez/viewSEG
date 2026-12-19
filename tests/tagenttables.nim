@@ -20,8 +20,10 @@
 ## New project: without its rows in the read, "the Project read dropped project.new.make";
 ## with the rows dim during a job or with no project, "Project project.new.make unavailable
 ## while a job holds the project"; with Make's restart sentence dropped, "Make did not say
-## New restarts". With Update's relation-file refusal logged as an ignored command, "Update did not keep
-## the relation-file sentence". With Apply's whyNot left empty when the counts differ,
+## New restarts". The field-only changes fail after Allow once with "no folder was named for
+## the project" or start creation without the restart consequence. With Update's relation-file
+## refusal logged as an ignored command, "Update did not keep the relation-file sentence".
+## With Apply's whyNot left empty when the counts differ,
 ## "an earlier output that does not fit gave no reason".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
@@ -642,6 +644,49 @@ proc projectSettings() =
       p["textHeaders"]["items"][0]["lines"][0] == %"C01 ONE", $p["textHeaders"]
     doAssert p.hasKey("crsCode") and p.hasKey("binaryHeaders") and p.hasKey("namePatterns"),
       "the settings' names: " & $p
+
+proc newProjectCommands() =
+  # Submit the field named by each row, plus the destination if that row calls for it.
+  var failures: seq[string]
+  for (suffix, field) in [("name", "projectName"), ("place", "projectPath"),
+      ("adddata", "dataFolders"), ("presets", "takePresets")]:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.relaunchOnProjectChange(true)
+      st.useLiveAgentLevel(alWrite)
+      let fe = Frontend()
+      let id = "project.new." & suffix
+      let rows = st.stateReport(fe, """{"parts":["projectOptions"]}""").body[
+        "projectOptions"]["options"]
+      var change = ""
+      for row in rows:
+        if row["id"].getStr == id: change = row{"change"}.getStr
+      doAssert change.startsWith("command \"new project\"") and field in change, id & ": " & change
+      let projectPath = fx.dir / "New"
+      let folder = fx.dir / "Field"
+      createDir(folder)
+      let values = %*{"projectPath": projectPath, "projectName": "New job",
+        "dataFolders": [folder], "takePresets": true}
+      let command = %*{"kind": "new project", field: values[field]}
+      if "projectPath" in change: command["projectPath"] = values["projectPath"]
+      var applied = false
+      let asked = st.runCommand(fe, $command, applied)
+      doAssert not applied and asked.body{"status"}.getStr == "asked", id & ": " & asked
+      doAssert st.answer(asked.body["ask"].getStr, aaOnce).len == 0, id & ": " & asked
+      st.takeAsks()
+      const NoFolder = "no folder was named for the project"
+      if st.log.anyIt(NoFolder in it.text):
+        failures.add id & ": " & NoFolder
+      else:
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.jobs.active.len == 0),
+          id & ": the approved project did not open"
+        doAssert st.project.dir == projectPath and not st.relaunchWanted,
+          id & ": first creation should open in place"
+        if "when a project is already open" notin change or "connection ends" notin change:
+          failures.add id & ": creation started without the restart consequence"
+  doAssert failures.len == 0, failures.join("\n")
 
 proc projectOptionsNamed() =
   ## The Project window's rows in the named read, with no project and at each agent level, and
@@ -4226,6 +4271,7 @@ proc main*() =
   flaggedShotRow()
   shotColumnsRows()
   projectSettings()
+  newProjectCommands()
   projectOptionsNamed()
   projectCommandRows()
   updateRelationRow()

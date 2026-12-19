@@ -30,7 +30,8 @@ If the call times out or you turn off agent control while the check is running,
 viewSEG cancels the check and keeps the current project open. Another Open can proceed.
 At level `write`, New returns `status=asked` and an ask ID when it needs the user's
 approval. If the user already allowed New in that parent folder for this run, the command
-returns the ordinary result. Once creation succeeds, the program restarts in the new project.
+returns the ordinary result. Once creation succeeds, the program restarts in the new project
+when a project is already open. With no project open, the new project opens in place.
 New project locks the destination and checks that it is empty before writing the project.
 It saves the current window arrangement, when available, to the new project's `layout.nif`
 with an empty window book.
@@ -603,12 +604,17 @@ checkbox and the live agent level are changed by the user.
 Request `{"parts":["projectOptions"]}` for the Project window's labels, tooltips and current
 values in draw order, the rows it draws now: with no project open only the coordinate system
 and the sensors, with one also the data folders, the survey, the QC limits, the job counts and
-Close project. The New project window's rows (`project.new.name`, `.place`, `.adddata`,
-`.presets`, `.make`, `.cancel`) come last and are listed whether or not a project is open or a
-job holds it; Make the project names the restart of the program and the end of the connection,
-and Cancel is the user's. Each row has `change` (the command, its fields and the level it needs)
-or `refused` (the user's: the Raw amplitude choice, and applying or forgetting an earlier
-output's edits). Survey rows use the same availability and refusal reasons as their commands.
+Close project. The New project rows (`project.new.name`, `.place`, `.adddata`, `.presets`,
+`.make`, `.cancel`) come last. The window's draft belongs to the user, who can Cancel.
+The other five rows give the same `new project` command
+as Make the project. Send your own required `projectPath` and any of the optional
+`projectName`, `dataFolders` and `takePresets` fields. Creation requires `write`. The program
+restarts in the new project when a project is already open, and the connection ends. With no
+project open, the new project opens in place.
+
+Each row has `change` (the command, its fields and the level it needs) or `refused` (the user
+controls it, as with the Raw amplitude choice and applying or forgetting an earlier output's
+edits). Survey rows use the same availability and refusal reasons as their commands.
 Their `change` text gives the required level. Locate takes `folderWas` from the missing row's
 `absolute` or `path` in `project.dataFolders` and `folderPath` from its new location.
 The job-count switches offer "by the files" until the Job counts section has read a gather kind.
@@ -684,7 +690,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `plot display` | `plot` (the window's id), `plotParams`, `plotFrozen` | An analysis window's settings, and whether it keeps what it shows. The options of its kind are what a new window of that kind opens with (for the session, as an agent's changes are; `open plot` with no `plotParams`, or the built-in ones, takes them) |
 | `plot cursor` | `plot`, `plotCursor` (`held`, `x`, `y`: an image's column and row) | Where its cursor is held, as its keys hold it; `held` false lets it go |
 | `close plot` | `plot` | Closes it, dropping its work |
-| `new project` | `projectPath` (the project's folder, made), `projectName` ("" for the folder's), `dataFolders` (none: the folder the file list lists), `useSurvey` (no effect when the program starts again in the new project, as it does with a project open: the survey is not taken along), `bringMemory` (accepted, and brings nothing, true or false: a project's records start empty; records made with the project open in an earlier version are in the program's own database and are not shown in the project, they are shown with no project open; edits made with no project are not brought into a new project), `takePresets` | Makes a project as Project > New project does; once it is made the program starts again in it and the connection ends. With `takePresets` true the new project keeps the display presets in effect at execution, including temporary edits. False or omitted starts with none. New always copies the plot filters in effect at execution, including temporary edits. The first-break model starts fitted. If creation fails, the Messages say why and the current project stays open. At `write`, the initial answer is `status=asked` with an ask ID if approval is needed. A grant for the parent folder for this run gives the ordinary command result. Below `write`, the level sentence refuses it. It writes only a new project folder (docs/project.md) |
+| `new project` | `projectPath` (the project's folder, made), `projectName` ("" for the folder's), `dataFolders` (none: the folder the file list lists), `useSurvey` (no effect when the program starts again in the new project, as it does with a project open: the survey is not taken along), `bringMemory` (accepted, and brings nothing, true or false: a project's records start empty; records made with the project open in an earlier version are in the program's own database and are not shown in the project, they are shown with no project open; edits made with no project are not brought into a new project), `takePresets` | Makes a project as Project > New project does. When a project is already open, the program starts again in the new project and the connection ends. With no project open, the new project opens in place. With `takePresets` true the new project keeps the display presets in effect at execution, including temporary edits. False or omitted starts with none. New always copies the plot filters in effect at execution, including temporary edits. The first-break model starts fitted. If creation fails, the Messages say why and the current project stays open. At `write`, the initial answer is `status=asked` with an ask ID if approval is needed. A grant for the parent folder for this run gives the ordinary command result. Below `write`, the level sentence refuses it. It writes only a new project folder (docs/project.md) |
 | `new project`, `open project`, `close project` while writing | | Refused while work the user ordered that writes is running or waiting (docs/project.md): the answer names it and nothing changes; `new project` is refused before the user is asked to approve it. Wait for it, or stop it with `cancel job` (survey steps cannot be stopped), then ask again |
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Checks the folder as Project > Open project does. If the check succeeds, the answer's `restarting` names the destination and the socket connection ends. Once the new copy is listening, call `wait`, then read `state`'s `project`. If the check fails, the reply, status line and Messages give the reason and the current project stays open. If the 60-second call deadline expires while checking, viewSEG cancels the check and keeps the current project open. Another Open can proceed. The new copy checks the destination again at startup. An agent's project choice lasts for the session. Asking for the project already open changes nothing |
 | `close project` | (none) | Closes the current project as Project > Close project does. The program starts again in the default project, recreating it if missing, and the connection ends. Only an immediate restart sets `restarting` in the reply. An accepted Close deferred by survey work waits for that work to finish. The reply's `messages` and the Messages window say "Closes once survey work ends". In the default project, Close keeps it open and says so in Messages (docs/project.md) |
