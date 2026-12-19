@@ -94,6 +94,7 @@
 ## With backslashes in the source prefix, Windows counted every long routine of
 ## core/state.nim under IncludedLong and reported it missing from LongRoutines.
 ## Without the records flow's endMemoryWork entry, its 67 lines failed FlowLong.
+## Without the records flow's takeImported entry, its 61 lines failed FlowLong.
 ## Without the mapqc-to-plots pair, the import rule refused the calls that refresh and
 ## resample panels when the first-break model changes.
 ## With either QC storage pair removed on its own, importsPointDown named mapqc's import
@@ -235,7 +236,6 @@ const
   LongRoutines = [
     ("shutdown", 104),
     ("followInspect", 184),
-    ("takeImported", 61),
     ("onFinished", 187),
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
@@ -251,6 +251,7 @@ const
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "endMemoryWork", 67),
+    ("core/flows/records.nim", "takeImported", 61),
     ("core/flows/records.nim", "takeMade", 66),
     ("core/flows/geometry.nim", "underlayCommand", 99),
     ("core/flows/geometry.nim", "takeUnderlay", 64),

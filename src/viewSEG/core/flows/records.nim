@@ -20,6 +20,7 @@
 ## (`linkSame`) and the contents the user asked to forget (`forgetFiles`).
 ## File memory retries unanswered lookups, refuses edits while the file is being checked,
 ## lists remembered files and checks their locations, and handles the end of those jobs.
+## Kept edits can be exported to a file. Imported lists and earlier offers apply as one undo step.
 ## Store replies update bindings and revisions, merge conflicting edits, join duplicate
 ## content, apply the answers for gather edits, and report write failures.
 ##
@@ -32,7 +33,8 @@ import parseSEG
 from ../firstbreaks import FirstBreaks
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
   log, panels, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
-from ../memoryjobs import listMemoryWork, LookFolder, lookWork
+from ../diskio import replace
+from ../memoryjobs import exportEditsWork, importEditsWork, listMemoryWork, LookFolder, lookWork
 from ../shotfollowtarget import drop
 from ../shotselect import ShotRows
 from ../survey import findShotLog, layers, remove
@@ -48,12 +50,12 @@ from ../reads/files import boundPath, checkingWords, editsAt, importRunning, key
     recordsAccess,
   recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor, tableAccess, unwritten
 from ../reads/settings import keeps, stores
-from ../reads/helpers import utcWords
+from ../reads/helpers import plural, utcWords
 from ../reads/panels import breaksIndex, moveDistanceWords, shownBreaks
 from ../reads/project import readRow, spared
 from ../reads/survey import stationMoves, stationWords
-from base import EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere, offer,
-  pushKept, sendRecords
+from base import diskIo, EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere,
+  logProblems, offer, pushKept, refusedWrite, sendRecords
 from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify, lostRecords
 from geometry as flowGeometry import queueOpenMoves
 from plots import resample
@@ -773,6 +775,171 @@ proc endMemoryWork*(state: var AppState; job: JobInfo): bool =
       state.log.add(sevError, "edits", "Cannot export the edits: " & job.error & ".")
     return true
   false
+
+const
+  GatherReadOnly* = ## Why edit lists are imported into source files of a gather.
+    "a receiver gather takes no list of edits: import it into each source " &
+    "file itself (an edit made on the gather's traces is made in their files)"
+
+proc exportEdits*(state: var AppState; cmd: Command) =
+  ## `ckExportEdits`: writes the kept edits of the file `cmd.panel` shows to
+  ## `cmd.listPath` (`.csv` or NIF). Refuses while those edits wait for a check.
+  ## A job adds record and channel from the keys, then the disk thread writes
+  ## the list. Reports session-only edits left out of the export.
+  let k = state.findPanel(cmd.panel)
+  let i = if k >= 0: state.shownFile(k) else: -1
+  if i < 0:
+    state.ignore(cmd, $cmd.panel & " shows no file")
+    return
+  if state.refusedWrite(cmd, cmd.listPath): return
+  var s = state.sessions[i]
+  if s.derived:
+    var oi = -1
+    for j, x in state.sessions:
+      if not x.derived and x.diskPath == s.diskPath: oi = j
+    if oi < 0:
+      state.ignore(cmd, "the file on disk is not open")
+      return
+    s = state.sessions[oi]
+  let disk = s.diskPath
+  if state.refusesEdits(cmd, disk): return
+  template e: untyped = state.editsAt(disk)
+  # What is kept, as the next run shows it: an export is handed on and
+  # outlives the session, which an agent's edit does not.
+  var r = FileRecord(name: s.name, path: disk, opened: getTime(), modified: s.modified,
+    edits: e.kept)
+  let left = e.shown.minus(e.kept).count
+  let hidden = e.kept.minus(e.shown).count
+  if left > 0 or hidden > 0:
+    var said = "The export of the edits of " & s.name
+    if left > 0:
+      said.add " leaves out " & plural(left, "edit") & " shown for this session only " &
+        "(made through agent control: not remembered; make them yourself to keep them)"
+    if hidden > 0:
+      said.add (if left > 0: ", and" else: "") & " holds " & plural(hidden, "remembered edit") &
+        " that agent control hid for this session"
+    state.log.add(sevInfo, s.name, said & ".")
+  let at = state.rememberedAt(disk)
+  if at >= 0 and state.remembered[at].state notin {rsReading, rsSession}:
+    r.identity = state.remembered[at].identity
+  else: r.identity.size = s.size
+  state.exports.add state.jobs.submit(JobSpec(title: "Export the edits of " & s.name,
+    lane: jlInteractive, userWrite: true, reads: @[disk]), exportEditsWork(s.filePtr, r,
+    cmd.listPath,
+    state.inbox.poster))
+
+proc takeEditsList*(state: var AppState; m: sink Msg) =
+  ## An export's text, handed to the disk thread.
+  state.diskIo.replace(m.listDest, move m.listText, "the edits of " & m.listName,
+    done = "The edits of " & m.listName & " are written in " & m.listDest & ".")
+
+proc applyOffer(state: var AppState; cmd: Command; path: string; c: FileRecord) =
+  ## Applies the edits of an offer (`earlierOf`) to the open file at `path` as one step (Undo
+  ## takes it back): with `cmd.replaceEdits` they become the file's edits (`setTo`: edits
+  ## nothing proved were made on this content, as the user left them), else they are added
+  ## (`takeIn`: an earlier output's).
+  let target = path.extractFilename
+  let label = "the edits made on " & (if c.name.len > 0: c.name else: target) & " on " &
+    (if c.opened == Time(): "an earlier day" else: c.opened.local.format("yyyy-MM-dd HH:mm"))
+  template e: untyped = state.edits.mgetOrPut(state.keyOf(path), FileEdits())
+  let given = c.edits.minus(e.shown).count
+  let takenOff = e.shown.minus(c.edits).count
+  let n = if cmd.replaceEdits: e.setTo(c.edits, label, keeps(cmd.origin))
+          else: e.takeIn(c.edits, label, keeps(cmd.origin))
+  if n == 0:
+    state.log.add(sevInfo, "edits", "The edits of " & label & " were on " & target & " already.")
+  else:
+    state.log.add(sevInfo, target, (if cmd.replaceEdits: target & "'s edits became " & label &
+      ": " & plural(given, "edit") & " given, " & plural(takenOff, "edit") &
+      " taken off. Edit > Undo takes it back." else: e.undoText.capitalizeAscii & "."))
+    state.editsChanged(path, e.nextUndo)
+
+proc importEdits*(state: var AppState; cmd: Command) =
+  ## `ckImportEdits`: reads and takes apart `cmd.listPath` on a job
+  ## (`importEditsWork`), for the file `cmd.panel` shows (`takeImported`); a `listPath` that is
+  ## the key of an offer of that file (`earlierOf`) applies the offer's edits (`applyOffer`).
+  ## Refused while the file's edits wait (`refusesEdits`).
+  let k = state.findPanel(cmd.panel)
+  if k < 0 or state.shownFile(k) < 0:
+    state.ignore(cmd, $cmd.panel & " shows no file")
+  elif cmd.listPath.len == 0: state.ignore(cmd, "no file was named")
+  else:
+    let path = state.sessions[state.shownFile(k)].diskPath
+    if state.sessions[state.shownFile(k)].gathered:
+      state.ignore(cmd, GatherReadOnly)
+      return
+    if state.refusesEdits(cmd, path): return
+    for c in state.earlier.getOrDefault(path):
+      if c.doc == cmd.listPath:
+        state.applyOffer(cmd, path, c)
+        return
+    let job = state.jobs.submit(JobSpec(title: "Import the edits in " &
+      cmd.listPath.extractFilename, lane: jlInteractive, userWrite: true), importEditsWork(
+      cmd.listPath, path.extractFilename,
+      state.sessions[state.shownFile(k)].len, state.inbox.poster))
+    state.editImports.add (job, path, cmd.origin, cmd.replaceEdits, "")
+
+proc takeImported*(state: var AppState; m: sink Msg) =
+  ## Applies a list read by an edit-import job to its target file. Adds or replaces
+  ## edits in one undo step.
+  var w = -1
+  for j, x in state.editImports:
+    if x.job == m.job: w = j
+  if w < 0: return
+  let (_, path, by, replace, label) = state.editImports[w]
+  state.editImports.delete w
+  let disk = diskOf(path)
+  let name = m.importedList.extractFilename
+  let target = disk.extractFilename
+  if m.importFailure.len > 0:
+    state.log.add(sevError, "edits", "Cannot import the edits in " & m.importedList & ": " &
+      m.importFailure & ". Nothing was changed.")
+    return
+  var problems = move m.importProblems
+  let id = m.importIdentity
+  let hasId = m.importHasIdentity
+  var l = move m.importedEdits
+  state.logProblems("edits", problems)
+  let i = block:
+    var at = -1
+    for j, s in state.sessions:
+      if not s.derived and s.diskPath == disk: at = j
+    at
+  if i < 0:
+    state.log.add(sevWarning, "edits", target & " was closed before its edits in " & name &
+      " were read: nothing was changed.")
+    return
+  let s = state.sessions[i]
+  var outside = m.importOutside # left out by the job: past the last trace
+  for edit in TraceEdit: # a file of that name opened again since, shorter
+    let before = l.lists[edit].len
+    l.lists[edit].keepItIf(it < s.len)
+    outside += before - l.lists[edit].len
+  if outside > 0:
+    state.log.add(sevWarning, "edits", plural(outside, "trace") & " of " & name &
+      " are past the last trace of " & target & " (" & $s.len & "): left out.")
+  let words = state.checkingWords(disk)
+  if words.len > 0:
+    state.log.add(sevWarning, "edits", "The edits in " & name & " were not applied: " & words &
+      ". Import them again once that is done.")
+    return
+  let at = state.rememberedAt(path)
+  if hasId and (id.size != s.size or (id.quick != 0 and at >= 0 and
+      state.remembered[at].state notin {rsReading, rsSession} and
+      not sameData(id, state.remembered[at].identity))):
+    state.log.add(sevWarning, "edits", name & (if id.size != s.size: "'s stored file size"
+      else: "'s file identity") & " differs from " & target & ". Edit > Undo takes it back.")
+  template e: untyped = state.edits.mgetOrPut(state.keyOf(path), FileEdits())
+  let what = if replace and label.len > 0: label else: name
+  let n = if replace: e.setTo(l, what, keeps(by)) else: e.takeIn(l, what, keeps(by))
+  let sizeOnly = hasId and
+    (id.quick == 0 or at < 0 or state.remembered[at].state in {rsReading, rsSession})
+  if n == 0:
+    let said = "Every edit in " & name & " was on " & target & " already"
+    state.log.add(sevInfo, "edits", importSaid(said, sizeOnly))
+  else:
+    state.log.add(sevInfo, target, importSaid(e.undoText, sizeOnly))
+    state.editsChanged(path, e.nextUndo)
 
 proc listMemory*(state: var AppState) =
   ## `ckFileMemory`: lists what is remembered, on a job (`memoryList`).
