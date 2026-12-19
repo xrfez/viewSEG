@@ -401,7 +401,10 @@ from flows/references import closeRefView, deleteReference, generateReference,
   storeReference, takeReferences, viewReference
 
 import flows/shotlog as flowShotlog
-export flowShotlog.followAnswer, flowShotlog.shotSortStep
+export flowShotlog.followAnswer, flowShotlog.shotSortStep, flowShotlog.ShotLogNotStored,
+  flowShotlog.ShotLogNotKept, flowShotlog.ColumnsAsLast
+from flows/shotlog import dropEndedStores, holdShotWrites, shotTableEnded, takeShotLog,
+  tookShotMerge
 
 # Records store hand-over, project edit lists and what is remembered of each open file.
 import flows/records as flowRecords
@@ -2005,15 +2008,9 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 # arrangement. Its jobs are `core/projectjobs`.
 
 const
-  ShotLogNotStored* = "The shot log is shown for this run only and not kept: no project " &
-    "is open."
-  ShotLogNotKept* = "The shot log is shown for this run only and not kept: the project's " &
-    "database is not open."
   ShotEditNeedsTable* = "The cell was not changed: the shot table holds no shots."
     ## a cell edit, undo or redo with no shot table to write: the file is input only
-  ColumnsAsLast* = "Columns set as in the last shot log."
 
-proc holdShotWrites(state: AppState)
 
 proc importShotLogCmd(state: var AppState; cmd: Command) =
   if state.busyJobCounts(cmd): return
@@ -2142,75 +2139,10 @@ proc redoShotEditCmd(state: var AppState; cmd: Command) =
   if state.shotTableListed: redoShotTableEdit(state)
   else: state.log.add(sevWarning, "shot log", ShotEditNeedsTable)
 
-proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
-  ## Remembers the column map a shot log ended with. With no project, nothing
-  ## is remembered. A file with a header name longer than a shot
-  ## log's name, after trimming, is not remembered.
-  if not state.inProject: return
-  if log.headerTooLong: return
-  var kept = LastShotMap()
-  if state.project.doc.lastShotMap.isSome:
-    kept = state.project.doc.lastShotMap.get
-  state.project.doc.lastShotMap = some(LastShotMap(map: map,
-    headers: headerNamesOf(log, map), mapLater: kept.mapLater, later: kept.later))
-  state.projectChanged()
 
-proc holdShotWrites(state: AppState) =
-  ## The edit and any staged import just asked: their workers read the calls source by
-  ## address, so it stays until each job's work is back.
-  let edit = state.shotTable.pendingEdit
-  state.holdShotCalls(edit.job, edit.calls)
-  for held in state.shotImport.pendingImports:
-    state.holdShotCalls(held.job, held.calls)
 
-proc tookShotImport(state: var AppState; w: ShotLogWork) =
-  ## A read import goes to the shot table's merge and its question when the project's
-  ## table can take it (`core/app/shotimport`). In a project whose database is not
-  ## open, or with no project, it fills a table for this run only, said
-  ## in Messages; a map with no time is refused, as for the merge.
-  state.shotTable.noteRead(w.source)
-  let access = state.shotTableAccess
-  if access.isNone:
-    let r = w.sink.result
-    if not mappedTime(r.map):
-      state.log.add(sevError, "shot log", noTime(w.name))
-      return
-    if not state.inProject: state.log.add(sevInfo, "shot log", ShotLogNotStored)
-    else: state.log.add(sevWarning, "shot log", ShotLogNotKept)
-    let table = ShotTableSink()
-    let shown = state.shotTable.holdSessionTable(state.jobs, r.staged, table)
-    state.holdRef(shown, w.sink) # staged lives here; not written while that job reads it
-    state.holdRef(shown, table) # the job fills it through its address
-    state.shotTable.noteFound(r.found, r.foundCount)
-    state.settleShotMap(r.log, r.map)
-    if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
-  else:
-    var pins: seq[JobHeld] = @[]
-    state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
-      state.jobs, state.log, pins, w.showMap, w.answer, state.shotCallSource)
-    state.pinHeld pins
-    state.holdShotWrites()
 
-proc submitShotTotals(state: var AppState)
 
-proc tookShotMerge(state: var AppState; job: JobInfo): bool =
-  ## An import's ask of the shot table ended; true when `job` was one. A committed
-  ## merge remembers its column map, reads the table again (its edit history no longer
-  ## names the table's cells) and asks the template totals of the shots it added.
-  var done: seq[ShotImported] = @[]
-  var pins: seq[JobHeld] = @[]
-  result = state.shotImport.ended(job, state.jobs, state.log, done, pins)
-  state.pinHeld pins
-  state.holdShotWrites()
-  for d in done:
-    state.shotTable.noteLeftOut(d.left)
-    state.shotTable.noteFound(d.read.found, d.read.foundCount)
-    state.settleShotMap(d.read.log, d.read.map)
-    if d.read.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
-  if done.len > 0:
-    state.shotTable.clearShotHistory()
-    state.pinHeld(state.shotTable.loadShotTable(state.jobs, state.tableAccess))
-    state.submitShotTotals()
 
 proc answerShotImportCmd(state: var AppState; cmd: Command) =
   var pins: seq[JobHeld] = @[]
@@ -2219,27 +2151,7 @@ proc answerShotImportCmd(state: var AppState; cmd: Command) =
   state.holdShotWrites()
   if why.len > 0: state.ignore(cmd, why)
 
-proc dropEndedStores(state: var AppState) =
-  var live: seq[JobId] = @[]
-  for id in state.shotStoreJobs:
-    let info = state.jobs.info(id)
-    if info.isSome and info.get.state in {jsQueued, jsRunning}: live.add id
-  state.shotStoreJobs = live
 
-proc submitShotTotals(state: var AppState) =
-  ## One background ask of the shot table's template totals from the survey geometry
-  ## loaded now (`templateTotalsWork`), after an import's merge committed. Nothing is
-  ## submitted when no geometry is loaded, when that database is not the one open, or
-  ## when the project is not a writable one with an id.
-  if state.project.geometry.isNil: return
-  let access = state.shotTableAccess
-  if access.isNone: return
-  state.dropEndedStores()
-  let id = state.jobs.submit(templateTotalsSpec(state.recordsPath),
-    templateTotalsWork(addr state.project.geometry[], access, state.inbox.poster))
-  state.holdGeometry(id, state.project.geometry)
-  state.shotStoreJobs.add id
-  state.shotTable.reloadAfter(id)
 
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
     before, after: string): string {.discardable.} =
@@ -2272,40 +2184,7 @@ proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
   state.holdShotWrites()
   if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
-proc adoptShotTable(state: var AppState; before: ref ShotTableView) =
-  ## The shot table's view changed. Follow and the map read it; a choice of its rows
-  ## is carried by time onto the new revision.
-  let now = state.shotTableView
-  if now == nil or now == before: return
-  inc state.shotLogsRev
-  if now.view.rows.len == 0:
-    state.follow.drop(ShotTableLogId)
-    let at = state.survey.layers.findShotLog(ShotTableLogId)
-    if at >= 0: discard state.survey.layers.remove(state.survey.layers.layers[at].id)
-    return
-  state.follow.keep(ShotTableLogId, now.index)
-  let old = state.survey.layers.findShotLog(ShotTableLogId)
-  if now.layer == nil:
-    if old >= 0: discard state.survey.layers.remove(state.survey.layers.layers[old].id)
-  else:
-    var layer = now.layer[]
-    layer.shotLog = ShotTableLogId
-    layer.path = ShotTablePath
-    layer.name = "Shot table"
-    discard state.survey.layers.add(layer)
-    if old < 0: state.adoptMapFile(loShotLog, ShotTablePath)
-  if before != nil and state.shotRows.log == ShotTableLogId:
-    let carried = carryRows(state.shotRows, before.view, now.view)
-    state.selectShotRows(carried.rows, false)
 
-proc shotTableEnded(state: var AppState; job: JobInfo): bool =
-  let before = state.shotTableView
-  let access = state.tableAccess
-  var pins: seq[JobHeld] = @[]
-  result = state.shotTable.tookShotTable(job, state.jobs, access, state.log, pins) or
-    state.shotTable.tookShotEdit(job, state.jobs, access, state.log, pins)
-  state.pinHeld pins
-  if result and state.shotTableView != before: state.adoptShotTable(before)
 
 proc submitShotTableClear(state: var AppState) =
   ## One background clear of the project's shot table. Nothing is submitted when
@@ -2319,23 +2198,6 @@ proc submitShotTableClear(state: var AppState) =
   state.shotStoreJobs.add id
   state.shotTable.reloadAfter(id)
 
-proc takeShotLog(state: var AppState; job: JobInfo): bool =
-  ## A shot log's job ended. The sink is read only here, after the job ended.
-  ## A cancel leaves it unread. True when `job` was one.
-  var at = -1
-  for i, w in state.shotWork:
-    if w.job == job.id: at = i
-  if at < 0: return false
-  result = true
-  let w = state.shotWork[at]
-  state.shotWork.delete(at)
-  if job.state == jsCancelled: return
-  if job.state != jsDone or w.sink == nil or not w.sink.result.ok:
-    let why = if w.sink != nil and w.sink.result.reason.len > 0: w.sink.result.reason
-              elif job.error.len > 0: job.error else: "The shot log could not be read."
-    state.log.add(sevError, "shot log", if why.endsWith('.'): why else: why & ".")
-    return
-  state.tookShotImport(w)
 
 proc takeChosenRecords(state: var AppState) =
   ## The question of `core/app/dbfind` is answered: the project's records database opens,

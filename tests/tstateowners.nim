@@ -192,10 +192,14 @@ const
     ("core/flows/references", "core/flows/files"),
     ("core/flows/references", "core/flows/plots"),
     ("core/flows/references", "core/flows/survey"),
-    # The shot log shows records, pins the trace-map job's inputs and stops obsolete maps.
+    # The shot log shows records, pins the trace-map job's inputs and stops obsolete maps;
+    # what its jobs bring back is held through the records flow's pins and the survey flow's
+    # holds, and marks the project document changed.
     ("core/flows/shotlog", "core/flows/base"),
     ("core/flows/shotlog", "core/flows/files"),
     ("core/flows/shotlog", "core/flows/project"),
+    ("core/flows/shotlog", "core/flows/records"),
+    ("core/flows/shotlog", "core/flows/survey"),
     # Replacing a file closes unused sessions and keeps files used by analysis windows.
     ("core/flows/files", "core/flows/base"),
     ("core/flows/files", "core/flows/plots"),

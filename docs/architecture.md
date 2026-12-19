@@ -347,8 +347,14 @@ the commands and job replies.
 selected file to a shot-table row. It advances the table's sort and maps selected rows to
 survey points and to traces of the file shown. It uses `base` to show a record and pin a trace
 map's job inputs, `files` to replace the shown file and `project` to stop an obsolete trace
-map. `core/state` passes on `followAnswer` and `shotSortStep` and routes selection and trace
-map completion to the flow.
+map. It also takes back what the shot log's jobs return: a read import (kept in the shot table
+or, with no open database, for this run only, with the column map the project remembers), an
+import's merge, and the shot table's own reads and edits, whose new view follow, the map and the
+chosen rows adopt; it holds the calls source of a write until its job is back and asks the
+template totals after a merge. It uses `records` to pin what a job was given and `survey` to
+hold the calls' source, mark the project document changed and add a layer to the map.
+`core/state` passes on `followAnswer`, `shotSortStep` and the shot log's three sentences, and
+routes selection, trace map and shot job completion to the flow.
 
 `core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
 record's noise check and the map filters. It starts and cancels pick jobs, takes their
