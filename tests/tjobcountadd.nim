@@ -79,15 +79,20 @@
 ## Linux has and a copy on Windows has not: seen to fail with the copies given their
 ## source's time to the nanosecond (`touch -r`, what a Windows copy keeps), "the add did not
 ## hash".
+## File and Folder Add in both reports, and Add by command, carry the preview's SNR
+## tallies for each station and component group in both gather directions.
+## Seen to fail with SNR dropped on the Add rescan: shot 1/99 had zero instead of four units.
 
-import std/[atomics, math, options, os, strutils, tables, times]
+import std/[assertions, atomics, math, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[agentask, filesystem, foldjobs, jobs, joinedsurvey, qualityjobs,
+from processSEG/synth import addNoise
+import viewSEG/core/[agentask, components, filesystem, foldjobs, jobs, joinedsurvey, qualityjobs,
   shotlog, state]
 import viewSEG/core/app/[foldcopy, jobcountadd, jobcountcommit, jobcountpark, jobcountsstate,
   mapfold]
-from viewSEG/core/records/jobcountrows import JobCountRow, JobFileRows, JobOwner
+from viewSEG/core/records/jobcountrows import JobCountRow, JobCountRows, JobFileRows, JobOwner,
+  JobTraceCounts, `[]`, contains
 from viewSEG/core/records/jobqueries import ShotColumn
 import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
   queries, schema, storeprotocol, storethread]
@@ -926,6 +931,141 @@ proc projectWith(name: string): tuple[st: AppState; dir: string] =
 proc rosterOf(): seq[StationKey] =
   for p in 1 .. 4: result.add stationKey(10, float64(p), 0)
 
+type
+  SnrTally = object
+    sum: float64
+    count: int64
+  StationSnr = object
+    all: SnrTally
+    groups: array[ckHydrophone..ckCrossline, SnrTally]
+  GatherSnr = object
+    shot: StationSnr
+    receivers: array[1..4, StationSnr]
+
+# One scan at a time sends its rows to this tap. The test waits for job completion
+# before reading or resetting the captured values.
+var tappedShotTime: int64
+var tappedSnr: GatherSnr
+
+func snrOf(counts: JobTraceCounts): SnrTally =
+  SnrTally(sum: counts.snrSum, count: counts.snrCount)
+
+func snrOf(row: JobCountRow): StationSnr =
+  result = StationSnr(all: snrOf(row.all))
+  for group in ckHydrophone..ckCrossline:
+    result.groups[group] = snrOf(row.components[group])
+
+proc tapSnr(rows: JobCountRows) {.nimcall, gcsafe.} =
+  tappedSnr.shot = snrOf(rows.sources[tappedShotTime])
+  for p in low(tappedSnr.receivers)..high(tappedSnr.receivers):
+    let key = stationKey(10, float64(p), 0)
+    if key in rows.receivers:
+      tappedSnr.receivers[p] = snrOf(rows.receivers[key])
+
+proc writeSnrGather(path: string; kind: JobGatherKind) =
+  # The first-break fit needs a spread of arrivals. Only the listed receivers of
+  # the shot gather, or the first sliced trace's logged shot, count towards the job.
+  const Time = 1_700_000_000.0
+  let receiver = kind == jgkReceiver
+  let record = if receiver: 1.0 else: 7.0
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 1000, time: Time, receiverGather: receiver))
+  var samples: array[1000, float32]
+  for p in 1..48:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs) = (record, float64(p), 2000.0)
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 99.0, 1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 1.0, 1'i16)
+    (k.component, k.sensorType) = (1'u8, 1'u8)
+    k.status = tsLive
+    k.offset = 50.0 + 50.0 * float64(p)
+    (k.srcX, k.srcY, k.rcvX, k.rcvY) = (500.0, 1000.0, 500.0, 1000.0)
+    if receiver:
+      k.srcPoint += float64(p - 1)
+      k.srcX += k.offset
+      k.time = Time + 10.0 * float64(p - 1)
+    else:
+      k.rcvPoint = float64(p)
+      k.rcvX += k.offset
+    let firstBreak = 20.0 + 0.4 * k.offset
+    for i in 0..<samples.len:
+      let t = float64(i) * 2.0 - firstBreak
+      samples[i] = if t >= 0: float32(1.4 * sin(2.0 * PI * 25.0 * t / 1000.0)) else: 0.0'f32
+    samples.addNoise(0.1, int64(p))
+    w.writeTrace(k, samples)
+  doAssert w.close().len == 0, "file was not written: " & path
+
+proc assertStationSnr(got, want: StationSnr; label: string) =
+  doAssert got.all == want.all, label & " All: " & $got.all & " vs preview " & $want.all
+  for group in ckHydrophone..ckCrossline:
+    let (added, preview) = (got.groups[group], want.groups[group])
+    doAssert added == preview, label & " " & $group & ": " & $added & " vs preview " & $preview
+
+proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = false) =
+  let label = $kind & " " & (if byCommand: "Add by command" else: $consumer)
+  let opened = projectWith("snr")
+  var st = opened.st
+  try:
+    let receiver = kind == jgkReceiver
+    let traces = if receiver: 1 else: 4
+    let folder = opened.dir / "gathers"
+    createDir(folder)
+    let path = folder / "snr.sgd"
+    writeSnrGather(path, kind)
+    let time = shotTime(path)
+    seedShot(st.recordsFile, time)
+    let x = st.qcRelations(rdSource)[0]
+    if receiver:
+      let ops = opened.dir / "data" / "door.o"
+      let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+      doAssert writeSps(SpsFile(headers: @[header], relations: x[].receiverRelations()), ops).len == 0
+      st.apply Command(kind: ckLoadSurvey, paths: @[ops])
+      doAssert st.settled(st.jobs.active.len == 0 and st.qcRelations(rdReceiver)[0] != nil),
+        "the O records did not load"
+    let o = st.qcRelations(rdReceiver)[0]
+    let log = ShotView(rows: @[shotlog.Shot(timeUtcUs: some(time), sourceLine: 1, shotPoint: 99)])
+    let inputs = tableInputs(log, rosterOf(), x, o, st.jobFoldGrid, opened.dir / "scratch")
+    tappedShotTime = time
+    tappedSnr = GatherSnr()
+    jobRowsTap = tapSnr
+    let sink = if consumer in {jcMissingFolder, jcQualityFolder}:
+        st.requestJobCountPreview(consumer, inputs, "snr", folder = folder)
+      else:
+        st.requestJobCountPreview(consumer, inputs, "snr", @[path])
+    doAssert st.settled(st.jobCounts.previewStatus(consumer) == psReady and st.jobs.active.len == 0),
+      label & " preview did not finish"
+    let sides = sink.result.sides
+    doAssert (sides.shots, sides.receivers) == (ord(not receiver), ord(receiver)),
+      label & " preview used the wrong gather direction: " & $sides
+    doAssert sink.result.jobCounts.traces == traces, label & " preview: " & sink.result.jobCountsWhy
+    let preview = tappedSnr
+    doAssert preview.shot.all.count == traces, label & " preview shot: " & $preview.shot.all
+    for p in 1..traces:
+      let row = preview.receivers[p]
+      doAssert row.all.count == 1 and row.all.sum > 0 and row.groups[ckHydrophone] == row.all,
+        label & " preview receiver 10/" & $p & ": " & $row
+
+    tappedSnr = GatherSnr()
+    if byCommand:
+      st.useLiveAgentLevel(alKeep)
+      var applied = false
+      let reply = st.runCommand(Frontend(), """{"kind":"add job counts"}""", applied)
+      doAssert not applied and st.openAsks.len == 1, label & " did not ask: " & reply
+      doAssert st.answer(st.openAsks[0].id, aaOnce).len == 0
+      st.takeAsks()
+    else:
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(consumer) + 1)
+    doAssert st.settled(st.jobCounts.commitRun.applied and st.jobs.active.len == 0),
+      label & " did not land: " & st.jobCounts.commitRun.why & " " &
+          $st.jobCounts.commitRun.outcomes
+    assertStationSnr(tappedSnr.shot, preview.shot, label & " shot 1/99")
+    for p in low(preview.receivers)..high(preview.receivers):
+      assertStationSnr(tappedSnr.receivers[p], preview.receivers[p], label & " receiver 10/" & $p)
+  finally:
+    discard st.shutdown()
+    jobRowsTap = nil
+    removeDir(opened.dir)
+
 proc noLog() =
   ## No loaded log. The shot table's seeded row is what the add counts.
   let opened = projectWith("nolog")
@@ -1433,6 +1573,10 @@ proc main*() =
   nothingSelected()
   unreadableMiddle()
   windowed()
+  for kind in JobGatherKind:
+    for consumer in JobCountConsumer:
+      snrAddParity(kind, consumer)
+    snrAddParity(kind, jcQuality, byCommand = true)
   echo "tjobcountadd: ok"
 
 when isMainModule:

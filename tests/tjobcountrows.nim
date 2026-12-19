@@ -20,7 +20,8 @@
 ## Each measured unit's SNR is summed and counted once. Seen to fail: with a node's value
 ## counted in its vertical's group, "a node in a group: vertical 1"; without the finite check,
 ## or taking the value of a killed, dead or undecoded copy, "a skipped copy was counted";
-## with the first copy's value kept over a better copy's, "the winning copy's value".
+## with the first copy's value kept over a better copy's, "the winning copy's value";
+## with the failed copy's SNR group kept, "receiver 3 vertical: 0.0 dB over 0".
 
 import std/[assertions, importutils, options, os, sets, strutils, tables]
 import parseSEG
@@ -655,7 +656,11 @@ proc main*() =
     doAssert one.snrSum == -80.0 and one.snrCount == 2,
       "-80, 0 and unmeasured: " & $one.snrSum & " over " & $one.snrCount
     doAssert f.rows.receivers[at(2)].all.snrCount == 0, "a skipped copy was counted"
-    doAssert f.rows.receivers[at(3)].all.snrSum == 7.0, "the winning copy's value"
+    let replaced = f.rows.receivers[at(3)]
+    doAssert replaced.all.snrSum == 7.0, "the winning copy's value"
+    let vertical = replaced.components[ComponentKind.ckVertical]
+    doAssert vertical.snrSum == 7.0 and vertical.snrCount == 1,
+      "receiver 3 vertical: " & $vertical.snrSum & " dB over " & $vertical.snrCount
     var calledSum = 0.0
     var calledCount = 0'i64
     for call in f.calls:
