@@ -39,6 +39,7 @@
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
 ##   `state.nim`, with the file, and `FlowLong` for every module of `core/flows/`. One that
 ##   is new, longer, shorter or gone fails, so a change in length shows in the diff.
+## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
 ## The 296-line allowance failed after the idle drawing command added a line.
 ##
 ## A routine is a line that starts with `proc`, `func`, `template`, `iterator`, `method`,
@@ -237,7 +238,7 @@ const
     ("shutdown", 104),
     ("followInspect", 184),
     ("onFinished", 187),
-    ("takeWatched", 62), ("editTraces", 112),
+    ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
     ("treatAs", 67), ("applyCommand", 282),
@@ -251,6 +252,7 @@ const
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "endMemoryWork", 67),
+    ("core/flows/records.nim", "editTraces", 112),
     ("core/flows/records.nim", "takeImported", 61),
     ("core/flows/records.nim", "takeMade", 66),
     ("core/flows/geometry.nim", "underlayCommand", 99),

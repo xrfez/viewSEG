@@ -408,6 +408,10 @@ these operations. It also retries unanswered lookups (`followLookups`), refuses 
 a file is being checked (`refusesEdits`), and handles completion of file-memory, edit-import
 and edit-export jobs (`endMemoryWork`). It lists remembered files on a job (`listMemory`,
 `takeMemoryList`) and checks their locations by folder (`takeLooked`, `followMemoryLook`).
+The records flow handles edits to the traces shown in a panel (`editTraces`). For a
+receiver gather, it applies edits to the source files and queues kept edits together
+(`editGather`). During each inbox drain, it checks for changes to source edits and
+refreshes open receiver gathers (`followGatherSources`).
 The records flow exports kept edits to a file (`exportEdits`, `takeEditsList`) and applies
 imported lists or earlier offers to the open file in one undo step (`importEdits`,
 `takeImported`).

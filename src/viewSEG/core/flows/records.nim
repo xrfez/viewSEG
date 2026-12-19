@@ -20,6 +20,8 @@
 ## (`linkSame`) and the contents the user asked to forget (`forgetFiles`).
 ## File memory retries unanswered lookups, refuses edits while the file is being checked,
 ## lists remembered files and checks their locations, and handles the end of those jobs.
+## Trace edits update the shown file or the source files of a receiver gather. Open receiver
+## gathers follow edits made to their source files.
 ## Kept edits can be exported to a file. Imported lists and earlier offers apply as one undo step.
 ## Store replies update bindings and revisions, merge conflicting edits, join duplicate
 ## content, apply the answers for gather edits, and report write failures.
@@ -47,8 +49,10 @@ from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConfl
 import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, listsync, mapcounts,
   mapfold, pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
-from ../reads/files import boundPath, checkingWords, editsAt, importRunning, keyOf, pendingParts,
-  recordsAccess, recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, storeFor,
+from ../reads/files import boundPath, checkingWords, editsAt, editsWaitWords, importRunning, keyOf,
+    pendingParts,
+  recordsAccess, recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, showsOpen,
+      storeFor,
   tableAccess, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
@@ -57,9 +61,10 @@ from ../reads/project import readRow, spared
 from ../reads/survey import stationMoves, stationWords
 from base import diskIo, EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere,
   logProblems, offer, pushKept, refusedWrite, sendRecords
-from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify, lostRecords
+from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify,
+  lostRecords, mirrorGather
 from geometry as flowGeometry import queueOpenMoves
-from plots import resample
+from plots import resample, traceDtMs
 from survey as flowSurvey import askHeldSurvey, projectChanged, takeHeldAsk
 
 privateAccess(AppState)
@@ -775,6 +780,183 @@ const
   GatherReadOnly* = ## Why edit lists are imported into source files of a gather.
     "a receiver gather takes no list of edits: import it into each source " &
     "file itself (an edit made on the gather's traces is made in their files)"
+
+proc followGatherSources*(state: var AppState) =
+  ## Refreshes open receiver gathers when source edits change since the last check.
+  ## Compares the sum of `shownChangesHere` and `editsMoved` each frame.
+  if not state.gatherSources.behind(shownChangesHere() + state.editsMoved): return
+  for i in 0 ..< state.sessions.len:
+    if state.sessions[i].gathered: state.mirrorGather(i)
+  state.gatherSources.saw(shownChangesHere() + state.editsMoved)
+
+proc editGather(state: var AppState; cmd: Command; i, k: int) =
+  # An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
+  # source files (`gatheredits.ask`), or refused with words. A kept edit goes to the records
+  # database in ONE request, each file open in this run bound as for its own write.
+  # An agent's edit is kept from level keep up (`stores`), at change not written. A file whose
+  # kept edits are unchanged since they were last written is left out of the request.
+  let looks = state.gatherSources.sourcesOf(state.sessions[i].path)
+  var facts: seq[SourceFacts]
+  var keys, paths: seq[string]
+  for look in looks:
+    let r = state.rememberedAt(look.path)
+    facts.add SourceFacts(opened: r >= 0, same: r >= 0 and state.showsOpen(look),
+      wait: state.editsWaitWords(look.path))
+    keys.add state.keyOf(look.path)
+  let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
+    state.panels[k].layout.dtMs else: 0.0
+  var refused: bool
+  var said = state.gatherEdits.ask(cmd, state.sessions[i], looks, facts, dt,
+    stores(cmd.origin, knKeep, state.agentLevel), keys, state.edits, paths, refused)
+  if refused:
+    if said.len > 0: state.ignore(cmd, said)
+    return
+  let saving = paths.len > 0 and state.recordsOn and not state.importHold and
+    state.gatherEdits.writesKept
+  if saving: said.add " It is saved in the background. A file changed on disk since the " &
+    "gather read it will not take it."
+  if said.len > 0:
+    state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
+  for p in paths: state.editsChanged(p)
+  if not saving: return
+  var opened = newSeq[OpenedWrite](looks.len)
+  for f, look in looks:
+    let r = state.rememberedAt(look.path)
+    let c = if r >= 0: int64(state.remembered[r].content) else: 0
+    if r >= 0: opened[f].kind = okApart # (for this session only, or a write of its own going)
+    if r >= 0 and state.remembered[r].state == rsNew and state.remembered[r].making == NoRequest:
+      opened[f].kind = okNew
+    elif r >= 0 and state.remembered[r].state == rsConfirmed and c in state.bound and
+        not state.bound[c].unreadable and state.bound[c].writing == NoRequest:
+      opened[f] = OpenedWrite(kind: okBound, content: ContentId(c),
+        revision: state.bound[c].revision, extra: state.bound[c].extra,
+        savedRev: state.bound[c].savedRev)
+  var entries: seq[WriteEntry]
+  let ops = state.gatherEdits.writeOps(paths, looks, keys, opened, state.edits, entries)
+  let id = if ops.len == 0: NoRequest
+           else: state.records.send(writeRequest(state.recordsStore, ops, whole = true))
+  if id == NoRequest: return
+  state.recRequests[uint64(id)] = RecWrite(kind: rwGather)
+  for e in entries:
+    if e.opened and not e.make:
+      (state.bound[int64(e.content)].writing, state.bound[int64(e.content)].sent,
+        state.bound[int64(e.content)].sentRev) = (id, e.sent, e.sentRev)
+    for x in state.remembered.mitems:
+      if e.make and e.opened and x.state == rsNew and state.keyOf(x.path) == e.key: x.making = id
+  state.gatherEdits.noteSent(id, entries)
+
+proc editTraces*(state: var AppState; cmd: Command) =
+  ## Applies the trace edit command to the file shown in `cmd.panel` or to a receiver
+  ## gather's sources. For a single file, the step is kept with the
+  ## file when `stores` (an agent's from level keep up; at change it is for
+  ## the session only); the panels that show a gather the step touches make
+  ## their tiles again. Shifts use the panel interval or cached trace intervals.
+  let k = state.findPanel(cmd.panel)
+  let i = if k >= 0: state.shownFile(k) else: -1
+  if k < 0:
+    state.ignore(cmd, $cmd.panel & " does not exist")
+    return
+  if i < 0:
+    state.ignore(cmd, $cmd.panel & (if cmd.kind == ckReverseAll: " shows nothing"
+      else: " shows no file"))
+    return
+  let s = state.sessions[i]
+  if s.gathered:
+    state.editGather(cmd, i, k)
+    return
+  if state.refusesEdits(cmd, s.diskPath): return
+  let keep = stores(cmd.origin, knKeep, state.agentLevel)
+  var changed = EditStep()
+  var said = ""
+  template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
+  case cmd.kind
+  of ckEdit:
+    var traces: seq[int]
+    for t in cmd.edited:
+      if t in s: traces.add t - s.base
+    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
+    elif traces.len < cmd.edited.len:
+      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
+        $cmd.edited.len & " are not in " & s.name)
+    var n = 0
+    if traces.len > 0 and not cmd.on and (cmd.alsoDrop != {} or cmd.alsoFilter or
+        cmd.alsoShift):
+      var kinds = cmd.alsoDrop
+      kinds.incl cmd.edit
+      n = e.dropEdits(traces, kinds, cmd.alsoFilter, keep, shifts = cmd.alsoShift)
+    elif traces.len > 0:
+      n = e.change(cmd.edit, traces, cmd.on, keep)
+    if n > 0:
+      changed = e.nextUndo
+      said = describe(changed).capitalizeAscii & "."
+  of ckOwnFilter:
+    var traces: seq[int]
+    for t in cmd.edited:
+      if t in s: traces.add t - s.base
+    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
+    elif traces.len < cmd.edited.len:
+      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
+        $cmd.edited.len & " are not in " & s.name)
+    let n = if cmd.on: e.setOwnFilters(traces, bounded(OwnFilter(spec: cmd.processing,
+      place: cmd.filterPlace)), keep)
+            else: e.clearOwnFilters(traces, keep)
+    if n > 0:
+      changed = e.nextUndo
+      said = describe(changed).capitalizeAscii & "."
+  of ckTimeShift:
+    var traces: seq[int]
+    for t in cmd.edited:
+      if t in s: traces.add t - s.base
+    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
+    elif traces.len < cmd.edited.len:
+      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
+        $cmd.edited.len & " are not in " & s.name)
+    var dt = 0.0
+    if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
+      dt = state.panels[k].layout.dtMs
+    if not (dt > 0) and traces.len > 0 and s.filePtr != nil:
+      let f = s.filePtr
+      for t in traces:
+        if t in 0 ..< f[].len and isSeismic(f[].index, t):
+          dt = s.traceDtMs(t)
+          if dt > 0: break
+    if traces.len > 0 and cmd.on and not shiftStorable(cmd.ms):
+      state.ignore(cmd, shiftRefusal(cmd.ms))
+    elif traces.len > 0 and cmd.on and not (dt > 0):
+      state.ignore(cmd, "the sample interval is not known")
+    elif traces.len > 0:
+      let n = if cmd.on: e.setTimeShifts(traces, cmd.ms, dt, keep)
+              else: e.clearTimeShifts(traces, keep)
+      let snapped = if cmd.on: e.shiftOf(traces[0]) else: 0.0
+      let text = if snapped == trunc(snapped) and abs(snapped) < 1e15: $int64(snapped)
+                 else: formatFloat(snapped, ffDecimal, 3)
+      said = "Shifted " & plural(traces.len, "trace") & " by " & text & " ms."
+      if n > 0:
+        changed = e.nextUndo
+  of ckReverseAll:
+    if e.setAllReversed(cmd.reverse, keep):
+      changed = e.nextUndo
+      said = describe(changed).capitalizeAscii & "."
+  of ckUndoEdit:
+    if state.keyOf(s.path) in state.edits: changed = state.edits[state.keyOf(s.path)].undo(keep)
+    said = if changed.kind == skNone: "Nothing to undo."
+           else: "Undone: " & describe(changed) & "."
+  of ckRedoEdit:
+    if state.keyOf(s.path) in state.edits: changed = state.edits[state.keyOf(s.path)].redo(keep)
+    said = if changed.kind == skNone: "Nothing to redo."
+           else: "Redone: " & describe(changed) & "."
+  of ckClearEdits:
+    if state.keyOf(s.path) in state.edits and state.edits[state.keyOf(s.path)].clearAll(keep):
+      changed = state.edits[state.keyOf(s.path)].nextUndo
+      said = "All edits cleared: the traces are shown as the file has them (Edit > Undo, " &
+        "Ctrl+Z, brings the edits back)."
+    else: said = "No edits to clear."
+  else: discard
+  if said.len > 0:
+    state.log.add(sevInfo, s.name, said & (if keep or changed.kind == skNone: ""
+      else: " (For this session only: " & AgentSessionEdit & " with the file.)"))
+  if changed.kind != skNone:
+    state.editsChanged(s.diskPath, changed)
 
 proc exportEdits*(state: var AppState; cmd: Command) =
   ## `ckExportEdits`: writes the kept edits of the file `cmd.panel` shows to

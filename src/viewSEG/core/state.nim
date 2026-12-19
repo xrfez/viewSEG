@@ -102,7 +102,7 @@
 ## and the window's edits of moves and roles. A rule step restores the live
 ## and kept copies exactly, including an entry held for this session.
 
-import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables,
+import std/[algorithm, hashes, monotimes, options, os, sequtils, sets, strutils, tables,
   times]
 from std/unicode import runeSubStr, cmpRunesIgnoreCase
 import parseSEG
@@ -149,7 +149,8 @@ import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
 import app/mapfold
-import app/[gathersources, gatheredits, layoutreads, plotchoices, vibchoices]
+from app/gatheredits import AgentSessionEdit
+import app/[layoutreads, plotchoices, vibchoices]
 import app/[dbfind, joinreports, listsync, pickstate, projectdbs, recordspage, surveycount,
   surveygrids, surveypreview, surveyrequest, surveywork]
 import app/refindexask
@@ -166,9 +167,9 @@ import reads/project as readProject
 from reads/helpers import onTheMap, plural, usable, utcWords
 export utcWords
 from reads/files import auxPositionOf, gatherOf, recordText, canonical,
-  checkingWords, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
+  checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
   gatherEditsWait, openTells, pendingShotEdit, seismicAt,
-  shotTableState, showsOpen, surveyLoaded, treatOf,
+  shotTableState, surveyLoaded, treatOf,
   reversedOwnOrRule, traceKilled, traceReversed
 from reads/settings import isMadePath, keeps, stores, layoutPending, hasVibProfileInEffect,
   vibProfileInEffect
@@ -434,7 +435,6 @@ privateAccess(Asked)
 privateAccess(LiveKey)
 privateAccess(Remembered)
 privateAccess(Bound)
-privateAccess(RecWrite)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
 privateAccess(SaveTrack)
@@ -1466,70 +1466,6 @@ proc stopCorrelate(state: var AppState) =
   let id = state.sessions[i].id
   state.showRawOf(state.sessions[i].diskPath)
   state.closeIfUnused(id)
-
-proc followGatherSources(state: var AppState) =
-  ## The receiver gathers open follow their files' edits when any file's changed since the
-  ## last look (`shownChangesHere`, `editsMoved`): one sum compared each frame.
-  if not state.gatherSources.behind(shownChangesHere() + state.editsMoved): return
-  for i in 0 ..< state.sessions.len:
-    if state.sessions[i].gathered: state.mirrorGather(i)
-  state.gatherSources.saw(shownChangesHere() + state.editsMoved)
-
-proc editGather(state: var AppState; cmd: Command; i, k: int) =
-  ## An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
-  ## source files (`gatheredits.ask`), or refused with words. A kept edit goes to the records
-  ## database in ONE request, each file open in this run bound as for its own write.
-  ## An agent's edit is kept from level keep up (`stores`), at change not written. A file whose
-  ## kept edits are unchanged since they were last written is left out of the request.
-  let looks = state.gatherSources.sourcesOf(state.sessions[i].path)
-  var facts: seq[SourceFacts]
-  var keys, paths: seq[string]
-  for look in looks:
-    let r = state.rememberedAt(look.path)
-    facts.add SourceFacts(opened: r >= 0, same: r >= 0 and state.showsOpen(look),
-      wait: state.editsWaitWords(look.path))
-    keys.add state.keyOf(look.path)
-  let dt = if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
-    state.panels[k].layout.dtMs else: 0.0
-  var refused: bool
-  var said = state.gatherEdits.ask(cmd, state.sessions[i], looks, facts, dt,
-    stores(cmd.origin, knKeep, state.agentLevel), keys, state.edits, paths, refused)
-  if refused:
-    if said.len > 0: state.ignore(cmd, said)
-    return
-  let saving = paths.len > 0 and state.recordsOn and not state.importHold and
-    state.gatherEdits.writesKept
-  if saving: said.add " It is saved in the background. A file changed on disk since the " &
-    "gather read it will not take it."
-  if said.len > 0:
-    state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
-  for p in paths: state.editsChanged(p)
-  if not saving: return
-  var opened = newSeq[OpenedWrite](looks.len)
-  for f, look in looks:
-    let r = state.rememberedAt(look.path)
-    let c = if r >= 0: int64(state.remembered[r].content) else: 0
-    if r >= 0: opened[f].kind = okApart # (for this session only, or a write of its own going)
-    if r >= 0 and state.remembered[r].state == rsNew and state.remembered[r].making == NoRequest:
-      opened[f].kind = okNew
-    elif r >= 0 and state.remembered[r].state == rsConfirmed and c in state.bound and
-        not state.bound[c].unreadable and state.bound[c].writing == NoRequest:
-      opened[f] = OpenedWrite(kind: okBound, content: ContentId(c),
-        revision: state.bound[c].revision, extra: state.bound[c].extra,
-        savedRev: state.bound[c].savedRev)
-  var entries: seq[WriteEntry]
-  let ops = state.gatherEdits.writeOps(paths, looks, keys, opened, state.edits, entries)
-  let id = if ops.len == 0: NoRequest
-           else: state.records.send(writeRequest(state.recordsStore, ops, whole = true))
-  if id == NoRequest: return
-  state.recRequests[uint64(id)] = RecWrite(kind: rwGather)
-  for e in entries:
-    if e.opened and not e.make:
-      (state.bound[int64(e.content)].writing, state.bound[int64(e.content)].sent,
-        state.bound[int64(e.content)].sentRev) = (id, e.sent, e.sentRev)
-    for x in state.remembered.mitems:
-      if e.make and e.opened and x.state == rsNew and state.keyOf(x.path) == e.key: x.making = id
-  state.gatherEdits.noteSent(id, entries)
 
 proc notePicks(state: var AppState; origin: string) =
   ## Once, that first-break picks of this file are not drawn on the correlated record.
@@ -2623,119 +2559,6 @@ proc goToGather(state: var AppState; cmd: Command) =
       plural(s.gathers.len, "gather") & ", from 0")
   elif cmd.gather != shown.gather:
     state.show(cmd.panel, shown.file, cmd.gather)
-
-proc editTraces(state: var AppState; cmd: Command) =
-  ## `ckEdit`, `ckTimeShift`, `ckReverseAll`, `ckUndoEdit`, `ckRedoEdit`, `ckClearEdits`
-  ## on the file `cmd.panel` shows: a step of its history, kept with the
-  ## file when `stores` (an agent's from level keep up; at change it is for
-  ## the session only); the panels that show a gather the step touches make
-  ## their tiles again. Shifts use the panel interval or cached trace intervals.
-  let k = state.findPanel(cmd.panel)
-  let i = if k >= 0: state.shownFile(k) else: -1
-  if k < 0:
-    state.ignore(cmd, $cmd.panel & " does not exist")
-    return
-  if i < 0:
-    state.ignore(cmd, $cmd.panel & (if cmd.kind == ckReverseAll: " shows nothing"
-      else: " shows no file"))
-    return
-  let s = state.sessions[i]
-  if s.gathered:
-    state.editGather(cmd, i, k)
-    return
-  if state.refusesEdits(cmd, s.diskPath): return
-  let keep = stores(cmd.origin, knKeep, state.agentLevel)
-  var changed = EditStep()
-  var said = ""
-  template e: untyped = state.edits.mgetOrPut(state.keyOf(s.path), FileEdits())
-  case cmd.kind
-  of ckEdit:
-    var traces: seq[int]
-    for t in cmd.edited:
-      if t in s: traces.add t - s.base
-    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
-    elif traces.len < cmd.edited.len:
-      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
-        $cmd.edited.len & " are not in " & s.name)
-    var n = 0
-    if traces.len > 0 and not cmd.on and (cmd.alsoDrop != {} or cmd.alsoFilter or
-        cmd.alsoShift):
-      var kinds = cmd.alsoDrop
-      kinds.incl cmd.edit
-      n = e.dropEdits(traces, kinds, cmd.alsoFilter, keep, shifts = cmd.alsoShift)
-    elif traces.len > 0:
-      n = e.change(cmd.edit, traces, cmd.on, keep)
-    if n > 0:
-      changed = e.nextUndo
-      said = describe(changed).capitalizeAscii & "."
-  of ckOwnFilter:
-    var traces: seq[int]
-    for t in cmd.edited:
-      if t in s: traces.add t - s.base
-    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
-    elif traces.len < cmd.edited.len:
-      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
-        $cmd.edited.len & " are not in " & s.name)
-    let n = if cmd.on: e.setOwnFilters(traces, bounded(OwnFilter(spec: cmd.processing,
-      place: cmd.filterPlace)), keep)
-            else: e.clearOwnFilters(traces, keep)
-    if n > 0:
-      changed = e.nextUndo
-      said = describe(changed).capitalizeAscii & "."
-  of ckTimeShift:
-    var traces: seq[int]
-    for t in cmd.edited:
-      if t in s: traces.add t - s.base
-    if cmd.edited.len == 0: state.ignore(cmd, "no trace was named")
-    elif traces.len < cmd.edited.len:
-      state.ignore(cmd, plural(cmd.edited.len - traces.len, "trace") & " of " &
-        $cmd.edited.len & " are not in " & s.name)
-    var dt = 0.0
-    if state.panels[k].laidOut and not state.panels[k].layout.noInterval:
-      dt = state.panels[k].layout.dtMs
-    if not (dt > 0) and traces.len > 0 and s.filePtr != nil:
-      let f = s.filePtr
-      for t in traces:
-        if t in 0 ..< f[].len and isSeismic(f[].index, t):
-          dt = s.traceDtMs(t)
-          if dt > 0: break
-    if traces.len > 0 and cmd.on and not shiftStorable(cmd.ms):
-      state.ignore(cmd, shiftRefusal(cmd.ms))
-    elif traces.len > 0 and cmd.on and not (dt > 0):
-      state.ignore(cmd, "the sample interval is not known")
-    elif traces.len > 0:
-      let n = if cmd.on: e.setTimeShifts(traces, cmd.ms, dt, keep)
-              else: e.clearTimeShifts(traces, keep)
-      let snapped = if cmd.on: e.shiftOf(traces[0]) else: 0.0
-      let text = if snapped == trunc(snapped) and abs(snapped) < 1e15: $int64(snapped)
-                 else: formatFloat(snapped, ffDecimal, 3)
-      said = "Shifted " & plural(traces.len, "trace") & " by " & text & " ms."
-      if n > 0:
-        changed = e.nextUndo
-  of ckReverseAll:
-    if e.setAllReversed(cmd.reverse, keep):
-      changed = e.nextUndo
-      said = describe(changed).capitalizeAscii & "."
-  of ckUndoEdit:
-    if state.keyOf(s.path) in state.edits: changed = state.edits[state.keyOf(s.path)].undo(keep)
-    said = if changed.kind == skNone: "Nothing to undo."
-           else: "Undone: " & describe(changed) & "."
-  of ckRedoEdit:
-    if state.keyOf(s.path) in state.edits: changed = state.edits[state.keyOf(s.path)].redo(keep)
-    said = if changed.kind == skNone: "Nothing to redo."
-           else: "Redone: " & describe(changed) & "."
-  of ckClearEdits:
-    if state.keyOf(s.path) in state.edits and state.edits[state.keyOf(s.path)].clearAll(keep):
-      changed = state.edits[state.keyOf(s.path)].nextUndo
-      said = "All edits cleared: the traces are shown as the file has them (Edit > Undo, " &
-        "Ctrl+Z, brings the edits back)."
-    else: said = "No edits to clear."
-  else: discard
-  if said.len > 0:
-    state.log.add(sevInfo, s.name, said & (if keep or changed.kind == skNone: ""
-      else: " (For this session only: " & AgentSessionEdit & " with the file.)"))
-  if changed.kind != skNone:
-    state.editsChanged(s.diskPath, changed)
 
 # ---------------------------------------------------------------- changes --
 
@@ -4694,7 +4517,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckProcessing: state.applyCmdProcessing(cmd)
   of ckEdit, ckReverseAll, ckUndoEdit, ckRedoEdit, ckClearEdits, ckOwnFilter, ckTimeShift:
     # Reversing every trace is an edit of the file, so not a setting: kept with it.
-    state.editTraces(cmd)
+    flowRecords.editTraces(state, cmd)
   of ckExportEdits: state.exportEdits(cmd)
   of ckImportEdits: state.importEdits(cmd)
   of ckFileMemory: state.listMemory()
@@ -5160,7 +4983,7 @@ proc drainInbox*(state: var AppState): bool =
   state.followMapWork()
   state.followMemoryLook()
   state.followLookups()
-  state.followGatherSources()
+  flowRecords.followGatherSources(state)
   flowRecords.followRecords(state)
   state.followProject()
   state.noteScales()
