@@ -1480,7 +1480,9 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
   component in the open files (H, Z, X, Y, or the component's number). Type the sensitivity
   from the data sheet and choose its unit: V/(m/s) or V/(in/s) for a geophone, V/(m/s²) or V/g
   for an accelerometer, V/bar, V/Pa or µV/Pa for a hydrophone. The figure is kept exactly as
-  typed, in the unit it was typed in, whatever the Units setting says. **Remove** takes a row
+  typed, in the unit it was typed in, whatever the Units setting says. If you change the unit
+  before typing a sensitivity, the combo marks it `(draft)` until you keep the sensitivity.
+  **Remove** takes a row
   away. With no project open the table holds for this run only; a project made next keeps it.
 - **Type the sensitivity as wired.** A data sheet's figure is usually the open-circuit
   sensitivity, and a damping shunt lowers it: use the figure for your shunt.

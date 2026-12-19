@@ -611,6 +611,10 @@ Their `change` text gives the required level. Locate takes `folderWas` from the 
 The job-count switches offer "by the files" until the Job counts section has read a gather kind.
 While that section reads the counts, the window dims the gather-kind controls. The commands
 can select the kind before that read finishes.
+When Close would leave the project during an ordered write, its row is unavailable and
+`whyNot` gives the same reason as the command. Closing the default project keeps it open.
+The sensor unit rows give the units in effect. A unit picked in the window before entering
+a sensitivity is a window draft.
 The limits' values are also in `project.qcLimits`, the sensors in `project.sensors` and the
 weights in `project.vibWeights`, as in effect (what an agent holds at change, else the
 project file's), with `sensorsStored` and `vibWeightsStored` for what the file holds.

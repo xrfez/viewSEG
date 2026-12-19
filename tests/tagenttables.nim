@@ -827,6 +827,60 @@ proc projectCommandRows() =
         failures.add "by-the-files row was offered for counted shot gathers: " & side
     doAssert failures.len == 0, failures.join("\n")
 
+var projectWriteGate: Gate
+
+proc projectCloseRow() =
+  ## The original row stayed available when the agent's Close command refused.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let project = fx.dir / "project"
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    st.keepDefaultProjectIn(config)
+    st.openDefaultProject()
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+    st.apply Command(kind: ckNewProject, projectPath: project)
+    doAssert st.settle(st.project.dir == project and st.jobs.active.len == 0)
+    st.useLiveAgentLevel(alKeep)
+    st.askBeforeLeaving(true)
+    let fe = Frontend()
+    proc closeRow(): JsonNode =
+      let report = st.stateReport(fe, """{"parts":["projectOptions"]}""").body
+      for row in report["projectOptions"]["options"]:
+        if row["id"].getStr == "project.close": return row
+      doAssert false, "the Close project row is missing"
+    proc sendClose(): string =
+      var applied = false
+      result = st.runCommand(fe, """{"kind":"close project"}""", applied)
+    proc writeWork() =
+      projectWriteGate.close()
+      discard st.jobs.submit(JobSpec(title: "Write files", lane: jlBackground, ordered: true,
+        userWrite: true), proc (ctx: JobContext) {.gcsafe.} = projectWriteGate.waitAt(ctx))
+    defer: projectWriteGate.open()
+
+    writeWork()
+    let row = closeRow()
+    let refused = sendClose()
+    doAssert refused.isError and "work is still writing (Write files)" in refused and
+      st.project.dir == project and not st.leaveAsking, refused
+    doAssert not row["available"].getBool and row{"whyNot"}.getStr.len > 0 and
+      refused.body["messages"][0]["text"].getStr ==
+        "Ignored \"close project\": " & row["whyNot"].getStr & ".",
+      "Close project row did not give the command's ordered-write refusal: " & $row
+
+    st.apply Command(kind: ckCloseProject)
+    doAssert st.leaveAsking, "the window could not ask before leaving"
+    st.answerLeave(false)
+    projectWriteGate.open()
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert closeRow()["available"].getBool, "Close stayed dimmed after the write"
+    doAssert not sendClose().isError
+    doAssert st.settle(st.project.dir == st.defaultProjectDir and st.jobs.active.len == 0)
+    writeWork()
+    doAssert closeRow()["available"].getBool and not sendClose().isError,
+      "Close was refused in the default project while writing"
+
 proc heldCatalogs() =
   ## An agent at change holds catalogs the project file does not store.
   ## Seen to fail: with projectSettingsJson reading the document, "Held was not
@@ -4089,6 +4143,7 @@ proc main*() =
   projectSettings()
   projectOptionsNamed()
   projectCommandRows()
+  projectCloseRow()
   heldCatalogs()
   storedBesideHeld()
   jobCountTables()

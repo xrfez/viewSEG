@@ -1107,7 +1107,8 @@ read by `core/app/lifecycle`, passed on by `core/app/leaveask`); the program's o
 reading and scanning does not. An agent's
 `open project`, `new project` and `close project` are not asked about: they are refused,
 naming the work, until it has ended or been stopped; `new project` is refused before the
-user is asked to approve it.
+user is asked to approve it. The agent's Close project row gives the command's refusal
+reason while that work is running or waiting. The window's Close button still asks.
 A quit wins over a change: if you close the window or quit just as viewSEG is ready to
 start again (for New, as the project is finished), it quits and stays closed. A project
 already made stays on disk.
@@ -1185,6 +1186,8 @@ the project), Update from the original when an original changed, and Close proje
 The survey buttons give the command's reason when survey work already runs. Update from
 the original and Import again also wait for a job-count commit and need the project's
 records database.
+In **Sensors**, picking a different unit before typing a sensitivity shows the unit with
+`(draft)` in the combo until the sensitivity is kept.
 
 ## Two programs, one project
 

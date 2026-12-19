@@ -44,10 +44,12 @@
 ## Without the notice the Project window did not offer Import again.
 ## Replacing any Forget count case changes the tooltip for that many marks. Without the
 ## Apply note or separate row wording, the pick marks read as edits that Apply copies.
+## Using the raw unit as the combo preview loses the draft label.
 ## Without the confirmed row's marks wording, its pick marks read as edits in the same list.
-import std/[assertions, math, monotimes, options, os, strutils, times]
+import std/[assertions, json, math, monotimes, options, os, strutils, times]
 import imguin/cimgui
 from viewSEG/core/project import ProjectFileName, documentOf
+from viewSEG/core/projectdocs import sensorDocs, spUnit
 from viewSEG/core/projectnif import projectDocument, readProject
 import parseSEG
 import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
@@ -59,6 +61,7 @@ from viewSEG/core/records/schema import RecordsAppId, Migrations
 import viewSEG/core/records/storethread
 from viewSEG/core/records/travelnames import WorkingName, canonicalFolder, localDir, projectKey
 import viewSEG/core/store/db
+from viewSEG/remote/tools import Frontend, stateReport
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
 import utils/[fixtures, listprojects, records, waiting]
@@ -170,6 +173,17 @@ proc earlierTooltips(fx: Fixtures) =
     for i, offer in offers:
       rows[offer.marks] = i
       doAssert offer.unconfirmed == (offer.marks == 2)
+    var forgetRows = 0
+    let reply = parseJson(f.core.stateReport(Frontend(), """{"parts":["projectOptions"]}"""))
+    doAssert not reply["isError"].getBool, $reply
+    let named = parseJson(reply["content"][0]["text"].getStr)["projectOptions"]["options"]
+    for row in named:
+      if row["id"].getStr.startsWith("project.earlier.forget."):
+        let count = offers[forgetRows].marks
+        doAssert row["explain"].getStr == ForgetText & ForgetSuffixes[count] &
+          " (said in Messages)", "the named read used the wrong earlier output: " & $row
+        inc forgetRows
+    doAssert forgetRows == offers.len, "the named read missed an earlier output"
     result = true)
   proc hover(button: string; count: int) =
     let name = "project.earlier." & button & "."
@@ -258,7 +272,58 @@ proc listMarks(fx: Fixtures) =
     userThemeDir: some(fx.dir / "no-user-themes"),
     assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
 
+proc sensorPreview(fx: Fixtures) =
+  const
+    UnitMark = "project.sensor.unit.2"
+    PreviewMark = "project.sensor.unit.preview.2:"
+    DraftUnit = "V/(in/s)"
+  let path = fx.threeComponentSegd()
+  let project = fx.dir / "project"
+  makeProject(project, fx.dir / "maker")
+  var steps: seq[Step] = @[]
+  proc noop(f: FrameInfo) = discard
+  steps.add Step(name: "the file is shown", act: noop,
+    done: proc (f: FrameInfo): bool = f.core.inProject and f.core.sessions.len > 0)
+  steps.add Step(name: "open the Project window", act: noop, done: proc (f: FrameInfo): bool =
+    if f.markOf("project.sensors").size.x > 0: return true
+    if wait mod 8 == 3:
+      let item = f.markOf("menu.Project...")
+      f.click(if item.size.x > 0: item.centre else: f.markOf("menu.Project").centre)
+    result = false)
+  steps.add Step(name: "show sensor units", act: noop, done: proc (f: FrameInfo): bool =
+    if f.markOf(UnitMark).size.x > 0: return true
+    if wait mod 8 == 3: f.click(f.markOf("project.sensors").centre)
+    result = false)
+  steps.add Step(name: "select another unit without a sensitivity", act: noop,
+    done: proc (f: FrameInfo): bool =
+    let choice = f.markOf("project.sensor.unit.choice.2:" & DraftUnit)
+    if wait mod 8 == 3:
+      f.click(if choice.size.x > 0: choice.centre else: f.markOf(UnitMark).centre)
+    result = f.markNames(PreviewMark).len == 1 and
+      f.markNames(PreviewMark)[0].startsWith(PreviewMark & DraftUnit))
+  steps.add Step(name: "mark the unit as a draft", act: noop, done: proc (f: FrameInfo): bool =
+    doAssert f.markNames(PreviewMark) == @[PreviewMark & DraftUnit & " (draft)"],
+      "the selected unit was shown without a draft label"
+    doAssert f.core.sensors.len == 0, "choosing a draft unit stored a sensor"
+    result = true)
+  proc saveUnit(f: FrameInfo) =
+    f.apply Command(kind: ckSensor, sensorComponent: 2, sensorValue: 80, sensorUnit: DraftUnit)
+  steps.add Step(name: "show a saved unit using the row label", act: saveUnit,
+    done: proc (f: FrameInfo): bool =
+    if f.core.project.doc.sensors.len == 0: return false
+    let label = f.core.sensorDocs(2)[spUnit].label
+    doAssert f.markNames(PreviewMark) == @[PreviewMark & label],
+      "the saved unit preview ignored the row's label"
+    result = true)
+  runSteps(steps, RunOptions(project: some(project), openPaths: @[path], windowSize: (1400, 900),
+      theme: forceDark,
+    persist: true, configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
+    indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+    assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
+
 proc main*() =
+  withFixtures sensorsFx:
+    sensorPreview(sensorsFx)
 
   withFixtures outputsFx:
     earlierTooltips(outputsFx)

@@ -12,8 +12,8 @@ import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport
   surveycount, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
 from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
-from ../reads/project import lastFolderAfterRemove, lastFolderStart, livePresets, liveProcessing,
-  writingWork
+from ../reads/project import lastFolderAfterRemove, lastFolderStart, leaveRefusal, livePresets,
+  liveProcessing, writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
 from ../diskio import replace, statCopies
 from ../mapstate import MapLayerKey
@@ -595,13 +595,22 @@ proc reloadVendorMaps*(state: var AppState; loud = false; prepare = "") =
     lane: jlPeeks),
     vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
 
+func projectCloseDisposition(state: AppState): CloseDisposition =
+  closeDisposition(state.inProject, state.projectGap.isDefault(state.project.dir),
+    state.surveyWorkRuns, state.relaunch.on)
+
+proc projectCloseRefusal*(state: AppState): string =
+  ## Why an agent's Close project would be refused while work writes, or empty when
+  ## Close can go ahead or the default project would stay open.
+  if state.projectCloseDisposition.leaves:
+    result = state.leaveRefusal(Command(kind: ckCloseProject, origin: coAgent))
+
 proc closeProject*(state: var AppState; cmd: Command; dropOldJoins: DropOldJoins) =
   ## `ckCloseProject`: leaves the open project for the default one, here or by a
   ## new start of the program, or once survey work ends (`closeDisposition`). The
   ## default project stays open. A close that leaves may be held for the user's
   ## answer, or refused for an agent, first (`holdsLeave`).
-  let d = closeDisposition(state.inProject, state.projectGap.isDefault(state.project.dir),
-    state.surveyWorkRuns, state.relaunch.on)
+  let d = state.projectCloseDisposition
   if d.leaves and state.holdsLeave(cmd): return
   case d
   of ccNotOpen: state.ignore(cmd, "no project is open")

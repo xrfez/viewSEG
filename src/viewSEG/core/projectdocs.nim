@@ -1,6 +1,6 @@
 ## The Project window's labels, tooltips and current values: one table that the window
-## draws its controls from and the agent's `projectOptions` read gives, so the two cannot
-## differ. The fixed controls are `ProjectOption` rows (`projectDocs`); a sensor, a data
+## draws its controls from and the agent's `projectOptions` read gives.
+## The fixed controls are `ProjectOption` rows (`projectDocs`); a sensor, a data
 ## folder and an earlier output each have rows of their own (`sensorDocs`, `folderDocs`,
 ## `earlierDocs`). `projectRows` lists the rows the window draws now, in draw order.
 ## The noise rows take their words from `noiseDocs` and from `settingsdocs`, the limits'
@@ -15,6 +15,7 @@ import command, components, noisearea, optiondocs, project, qclimits, sensors, s
 from app/lifecycle import CloseProjectHelp
 from app/crsstate import CrsLockedWords
 from flows/files import surveyWorkRefusal
+from flows/project import projectCloseRefusal
 from flows/survey import surveyUpdateRefusal
 
 type
@@ -268,9 +269,11 @@ proc projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
     if result[option].change.len == 0 and result[option].refused.len == 0:
       result[option].refused = ProjectDocsRefusal
 
-func sensorDocs*(st: AppState; component: uint8): array[SensorPart, OptionDoc] =
+func sensorDocs*(st: AppState; component: uint8;
+    draftUnit = none(SensitivityUnit)): array[SensorPart, OptionDoc] =
   ## The rows of one component's sensor: its sensitivity, its unit and Remove. Remove is
-  ## only drawn for a sensor that is kept.
+  ## only drawn for a sensor that is kept. A different draft unit changes the combo
+  ## label while the row's value still gives the unit in effect.
   let have = st.sensors.get(component)
   let units = unitsFor(kindOf(component), st.settings.units == usImperial)
   let unit = if have.isSome: have.get.unit else: units[0]
@@ -280,7 +283,8 @@ func sensorDocs*(st: AppState; component: uint8): array[SensorPart, OptionDoc] =
     explain: "The sensitivity as wired, in the unit beside it, as typed: it is kept as typed " &
       "and never shown in another unit. Press Enter, or click elsewhere, to keep it.",
     change: SensorChange)
-  result[spUnit] = OptionDoc(id: id & "unit." & $component, label: $unit, value: $unit,
+  let label = if draftUnit.isSome and draftUnit.get != unit: $draftUnit.get & " (draft)" else: $unit
+  result[spUnit] = OptionDoc(id: id & "unit." & $component, label: label, value: $unit,
     available: true,
     explain: "Changing the unit keeps the number as typed; it is not converted.",
     change: SensorChange)
@@ -310,15 +314,9 @@ func folderMissing*(st: AppState; i: int): bool =
   ## Data folder `i` is missing, so its row has Locate... and not List.
   i < st.project.folders.len and st.project.folders[i].state == psMissing
 
-func earlierDocs*(st: AppState; i: int): array[EarlierPart, OptionDoc] =
-  ## The rows of earlier output `i` of the file the plot shows: Apply them and Forget them.
+func earlierDocs*(st: AppState; s: Session; c: FileRecord; i: int): array[EarlierPart, OptionDoc] =
+  ## The Apply and Forget rows for earlier output c at index i of the shown file s.
   ## Both are the user's.
-  let shown = st.shownFile(st.findPanel(MainPanel))
-  if shown < 0: return
-  let s = st.sessions[shown]
-  let earlier = st.earlierOf(s.path)
-  if i >= earlier.len: return
-  let c = earlier[i]
   let checking = st.checkingWords(s.path)
   let fits = c.traces > 0 and c.traces == s.len
   let (given, takenOff) = st.replaceCounts(s.path, c.edits)
@@ -374,14 +372,17 @@ proc optionDrawn(st: AppState; option: ProjectOption): bool =
   of poCrsChange, poAmpCounts..poAmpPhysical: true
 
 iterator projectRows*(st: AppState): OptionDoc =
-  ## The rows the window draws now, in draw order: the earlier outputs of the file shown, the
-  ## survey buttons, the data folders, the coordinate system, the sensors, the QC limits, the
-  ## job counts and Close project.
-  let fixed = st.projectDocs
+  ## The Project controls in draw order for the agent's named read. Sensor rows give the
+  ## units in effect. Close project gives the reason an agent would be refused.
+  var fixed = st.projectDocs
+  let closeWhy = st.projectCloseRefusal
+  fixed[poClose].whyNot = closeWhy
+  fixed[poClose].available = closeWhy.len == 0
   let shown = st.shownFile(st.findPanel(MainPanel))
   if shown >= 0:
-    for i in 0 ..< st.earlierOf(st.sessions[shown].path).len:
-      let rows = st.earlierDocs(i)
+    let s = st.sessions[shown]
+    for i, c in st.earlierOf(s.path):
+      let rows = st.earlierDocs(s, c, i)
       for part in EarlierPart: yield rows[part]
   for option in poImportAgain..poUpdate:
     if st.optionDrawn(option): yield fixed[option]

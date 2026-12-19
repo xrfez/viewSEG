@@ -241,8 +241,6 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     let on = if c.name.len > 0: c.name else: s.name
     let marksKept =
       if c.marks > 0: ". " & keptWords(EditLists(), c.marks) & " kept." else: ""
-    let applyNote =
-      if c.marks > 0: ". Its pick marks stay with the old content." else: ""
     let rowText = if c.unconfirmed:
       "Edits you made on " & on & " on " & made & ", not confirmed as made " &
         "on this content: " & keptWords(c.edits) & marksKept
@@ -253,7 +251,7 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igPopTextWrapPos()
     marks.mark("project.earlier." & $i)
     marks.mark("project.earlier.text." & $i & " " & rowText)
-    let rows = st.earlierDocs(i)
+    let rows = st.earlierDocs(s, c, i)
     if rows[epApply].button("", "project.earlier.apply." & $i, marks) and
         ui.focusProject.acts:
       res.commands.add Command(kind: ckImportEdits, panel: MainPanel, listPath: c.doc,
@@ -265,7 +263,7 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igPopID()
 
 proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
-    res: var ProjectOutput) =
+    res: var ProjectOutput; fixed: array[ProjectOption, OptionDoc]) =
   ## The sensors: one row per component present in the open files or already typed, its
   ## sensitivity as wired and its unit, and what is converted.
   let open = igCollapsingHeader_TreeNodeFlags("Sensors##sensors", 0)
@@ -283,7 +281,6 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   t.dim("Physical units divide volts by this one number. That is right in the sensor's flat " &
     "band, above its natural frequency; the sensor's response is not removed.")
   igTextUnformatted("Raw amplitude in:", nil)
-  let fixed = st.projectDocs
   for a in AmplitudeIn:
     igSameLine(0, 8)
     let row = fixed[[poAmpCounts, poAmpVolts, poAmpPhysical][ord(a)]]
@@ -297,12 +294,12 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     t.dim("Open a seismic file to list its components here.")
   for c in comps:
     igPushID_Int(cint(c))
-    let rows = st.sensorDocs(c)
     let have = st.sensors.get(c)
     let units = unitsFor(kindOf(c), imperial)
     var unit = units[0]
     if have.isSome: unit = have.get.unit
     elif ui.unitPicked[c] in 0'i8 ..< int8(units.len): unit = units[ui.unitPicked[c]]
+    let rows = st.sensorDocs(c, some(unit))
     igTextUnformatted(rows[spValue].label.cstring, nil)
     igSameLine(max(igGetFontSize() * 13, 0), -1)
     var v = if ui.editing == c: ui.draft elif have.isSome: have.get.value else: 0.0
@@ -314,13 +311,18 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     marks.mark("project.sensor.value." & $c)
     tip(rows[spValue].help, addr marks, "project.sensor.value." & $c)
     igSameLine(0, 6)
-    igSetNextItemWidth(igGetFontSize() * 8)
     var picked = unit
-    if igBeginCombo("##unit", ($unit).cstring, 0):
+    let preview = rows[spUnit].label
+    let font = igGetFontSize()
+    igSetNextItemWidth(max(font * 8, igCalcTextSize(preview.cstring, nil, false, -1).x + font * 2))
+    if igBeginCombo("##unit", preview.cstring, 0):
       for u in units:
-        if igSelectable_Bool(($u).cstring, u == unit, 0, ImVec2_c(x: 0, y: 0)): picked = u
+        let label = $u
+        if igSelectable_Bool(label.cstring, u == unit, 0, ImVec2_c(x: 0, y: 0)): picked = u
+        marks.mark("project.sensor.unit.choice." & $c & ":" & label)
       igEndCombo()
     marks.mark("project.sensor.unit." & $c)
+    marks.mark("project.sensor.unit.preview." & $c & ":" & preview)
     tip(rows[spUnit].help, addr marks, "project.sensor.unit." & $c)
     if picked != unit:
       ui.unitPicked[c] = int8(units.find(picked))
@@ -573,7 +575,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
         "No project is open. Project > New project... makes one; Project > Open project... opens " &
         "one.").cstring)
       ui.drawCrs(st, t, marks, res)
-      ui.drawSensors(st, t, marks, res)
+      ui.drawSensors(st, t, marks, res, rows)
     else:
       igTextUnformatted((IconFolder & "  " & p.doc.name).cstring, nil)
       t.dim(p.dir)
@@ -672,7 +674,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           igTextDisabled("None")
           marks.mark("project.underlays none")
       ui.drawCrs(st, t, marks, res)
-      ui.drawSensors(st, t, marks, res)
+      ui.drawSensors(st, t, marks, res, rows)
       ui.drawQcLimits(st, t, marks, res)
       let job = drawJobSection(st, t, marks, rows)
       res.readJob = job.read
