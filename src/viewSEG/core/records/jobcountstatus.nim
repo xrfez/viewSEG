@@ -30,8 +30,10 @@
 ##   part row: a figure the shot did not have (0) moves nothing, and a shot with one
 ##   call moves its whole figure there. Otherwise each called receiver carries its
 ##   own share per opportunity in that figure's error. For the signed SNR sum, the
-##   exposure is the stored sum of absolute dB. A part row left all zeros is
-##   not stored (a read of it is NULL). The source's part rows stay.
+##   exposure is the stored sum of absolute dB. If a void takes more than the row
+##   holds, this exposure stops at zero and the deficit adds to the SNR sum's error.
+##   A part row left all zeros is not stored (a read of it is NULL). The source's
+##   part rows stay.
 ## - fold (D440): exact when the shot supplied its whole template (every call present,
 ##   each named component it has on every call, no other trace); a shot without a
 ##   non-killed trace moves nothing. Otherwise the template's plan moves in each of its
@@ -344,8 +346,8 @@ proc moveReceiver(db: Database; id: int64; shot: ShotFigures; sign: float64;
         if hasValue:
           puts.moveCount(m.r, m.err, m.real, value, st.optFloat(err), sign * share, m.signed)
         if m.signed:
-          puts.add Put(column: SnrAbsSumColumn, real: true,
-            value: snrAbsSum + sign * shot.snrAbsSum)
+          puts.moveCount(SnrAbsSumColumn, m.err, true, snrAbsSum, st.optFloat(err),
+            sign * shot.snrAbsSum)
       elif counted > 0:
         let magnitude = abs(if m.signed: snrAbsSum else: value)
         if magnitude != 0:
@@ -551,7 +553,12 @@ proc sharePart(shot: PartRow; row: var PartRow; sign, calls, expected, counted: 
             row.errSet[i] = true
           row.countSet[i] = true
         if m.signed:
-          row.snrAbsSum = some(snrAbsSum + sign * shotSnrAbsSum)
+          var after = snrAbsSum + sign * shotSnrAbsSum
+          if after < 0:
+            row.err[i] -= after
+            row.errSet[i] = true
+            after = 0
+          row.snrAbsSum = some(after)
         result = true
       elif counted > 0:
         let magnitude = abs(if m.signed: snrAbsSum else: row.count[i])
@@ -598,6 +605,8 @@ proc moveParts(db: Database; time: int64; ids: openArray[int64]; sign: float64;
 proc applyFlips*(db: Database; flips: openArray[ShotFlip]; calls: ShotCallSet) =
   ## Moves each of `flips` on the R rows and the fold, with its calls from `calls`
   ## (the project's gather kind chooses X or O calls), and moves the count revision.
+  ## The signed SNR sum moves in full on a single call. Any deficit in the sum
+  ## of absolute dB goes to the SNR sum's error on the receiver and its parts.
   ## Caller holds the transaction, has checked `missingCalls`, and writes the status
   ## change after, so a removed shot's figures are still there to read.
   if flips.len == 0: return

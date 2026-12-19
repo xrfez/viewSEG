@@ -44,6 +44,8 @@
 ## Reaching receivers on a void shot's first add reset another shot's SNR on overwrite.
 ## Omitting the magnitude from replacement shares, subtraction or part storage lost SNR
 ## exposure. Charging the signed sum missed the error from cancelling measurements.
+## Without the magnitude floor a replacement or removal stored a negative absolute
+## sum and lost the deficit from the SNR error.
 
 import std/[assertions, options, os, sets, strutils, tables]
 import parseSEG
@@ -1267,13 +1269,37 @@ proc main*() =
       for table in ["job_source", "job_source_part"]:
         doAssert d.flt("SELECT snr_sum FROM " & table) == 1.25, "subtracted SNR sum stayed NULL"
         doAssert d.scalar("SELECT snr_count FROM " & table) == -1, "subtracted count stayed NULL"
-        doAssert d.flt("SELECT snr_abs_sum FROM " & table) == -1.25,
-          "subtracted SNR magnitude stayed NULL or had the wrong sign"
-      doAssert d.isNull("SELECT error_snr_sum FROM job_source_part")
+        doAssert d.flt("SELECT snr_abs_sum FROM " & table) == 0,
+          table & " removal left negative magnitude"
+        doAssert d.flt("SELECT error_snr_sum FROM " & table) == 1.25,
+          table & " removal lost the SNR deficit"
       doAssert d.isNull("SELECT error_snr_count FROM job_source_part")
       doAssert not d.isNull("SELECT expected_receivers FROM job_source"),
         "a subtracted row left a measured figure unmeasured"
       discard d
+
+    block replacementAfterReceiverOverwrite:
+      let d = open(dir / "snr-debit.vsdb", RecordsAppId, Migrations)
+      d.shot(1000)
+      d.station(1, 1)
+      var row = JobCountRow(expected: 1, loaded: 1,
+        all: JobTraceCounts(traces: 1, nonKilled: 1, snrSum: -10, snrCount: 1, snrAbsSum: 10))
+      row.components[ComponentKind.ckVertical] = row.all
+      var file = fileOf(1, 0, 1, d.content(1), 0, @[JobKeyedRow(shot: 1000, counts: row)],
+        @[JobKeyedRow(line: 1, point: 1, counts: row)], @[])
+      doAssert d.commitJobFile(file).status == jfsApplied
+      for table in ["job_receiver", "job_receiver_part"]:
+        d.exec "UPDATE " & table & " SET snr_sum=3, snr_abs_sum=3, error_snr_sum=0.5"
+      file.content = d.content(2)
+      file.token = 2
+      file.owners[0].counts = JobCountRow(expected: 1, loaded: 1)
+      file.destinations[0].counts = file.owners[0].counts
+      doAssert d.commitJobFile(file).status == jfsApplied
+      for table in ["job_receiver", "job_receiver_part"]:
+        doAssert d.flt("SELECT snr_abs_sum FROM " & table) == 0,
+          table & " replacement left negative magnitude"
+        doAssert d.flt("SELECT error_snr_sum FROM " & table) == 7.5
+        doAssert d.flt("SELECT snr_sum FROM " & table) == 13
 
     block inputsChecked:
       # The project's gather kind and the shot table's revision at commit.

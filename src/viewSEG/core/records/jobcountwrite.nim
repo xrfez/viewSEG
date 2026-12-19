@@ -376,11 +376,19 @@ proc putFloat(st: Statement; at: var int; value: float64; missing: bool) =
 
 proc putSnr(st: Statement; at: var int; counts: JobTraceCounts; errors: JobTraceErrors;
     nc, ne: FieldNulls) =
+  # A file debit can exceed the magnitude left after a reset.
+  var magnitude = counts.snrAbsSum
+  var sumError = errors.snrSum
+  var missingError = ne.snrSum
+  if magnitude < 0:
+    sumError -= magnitude
+    missingError = false
+    magnitude = 0
   st.putFloat(at, counts.snrSum, nc.snrSum)
   st.putInt(at, counts.snrCount, nc.snrCount)
-  st.putFloat(at, errors.snrSum, ne.snrSum)
+  st.putFloat(at, sumError, missingError)
   st.putFloat(at, errors.snrCount, ne.snrCount)
-  st.putFloat(at, counts.snrAbsSum, nc.snrAbsSum)
+  st.putFloat(at, magnitude, nc.snrAbsSum)
 
 proc putFaults(st: Statement; at: var int; faults: array[Finding, int64];
     missing: array[Finding, bool]) =
@@ -946,9 +954,11 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
 
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
   ## Commits `file` in one transaction with the SNR sums, measured count and
-  ## their errors per row and component. A failure after the owner side and before
-  ## the fold leaves nothing. The same token, step and content sent again does not
-  ## count twice. A void shot's file can update its own row and file links
+  ## their errors per row and component. A replacement that takes more absolute
+  ## dB than the row holds leaves zero and adds the deficit to the SNR sum's error.
+  ## A failure after the owner side and before the fold leaves nothing. Sending
+  ## the same token, step and content again counts the file only once. A void
+  ## shot's file can update its own row and file links
   ## but leaves receiver rows and fold unchanged under both Append and Overwrite.
   ## A file of the other gather kind than the project counts, or read
   ## against another revision of the shot table, or read at another generation of
@@ -1068,7 +1078,8 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
 proc removeJobFiles*(db: Database; group: JobFileRemove): seq[JobFileResult] =
   ## Takes each file of `group` off in its own transaction. A mixed append or
   ## a later destination reset charges the magnitude of the file's SNR figures
-  ## to the corresponding errors. Only owners
+  ## to the corresponding errors. A debit that exceeds the stored sum of absolute
+  ## dB leaves zero and adds the deficit to the SNR sum's error. Only owners
   ## `job_owner_file` attributes the file to are debited, and a file that debits
   ## one moves the count revision. An unreadable file and
   ## bytes that are not a counted file change nothing. Not called from inside a

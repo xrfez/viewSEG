@@ -35,6 +35,8 @@
 ## Omitting the ownership reset left a receiver marked as a mixed append after Clear.
 ## Leaving SNR out of the status moves kept a voided shot's signed total and weight.
 ## Applying the count floor to the signed sum lost negative dB on restore.
+## Subtracting the full magnitude after a receiver overwrite left −7 dB on the receiver
+## and its component. Omitting the deficit from either error lost 7 dB.
 ## Using signed sums to charge partial moves lost the SNR error on cancellation.
 ## Checking only the signed sum and counts for emptiness lost a part's remaining exposure.
 ## Using only the signed sum and weight to detect credit left exposure behind on a void.
@@ -490,6 +492,31 @@ proc main*() =
         doAssert d.rcv(1, "snr_abs_sum") == magnitude and
           d.partAt(1, 1, "snr_abs_sum") == estimated, "restore lost the SNR magnitude"
         d.close()
+
+    block voidAfterReceiverOverwrite:
+      var (d, _) = seeded(dir / "snr-overwrite.vsdb")
+      # Shot 1000 gave its only receiver −10 dB. Overwrite left just one +3 dB unit.
+      d.exec """
+UPDATE job_source SET expected_receivers = 1, loaded_receivers = 1,
+  snr_sum = -10, snr_count = 1, snr_abs_sum = 10 WHERE time_utc_us = 1000;
+UPDATE job_receiver SET snr_sum = 3, snr_count = 1, snr_abs_sum = 3 WHERE point = 1;
+INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum)
+  SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_source WHERE time_utc_us = 1000;
+INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, snr_abs_sum,
+  error_snr_sum)
+  SELECT id, 1, snr_sum, snr_count, snr_abs_sum, 0.5 FROM job_receiver WHERE point = 1;
+"""
+      let calls = ShotCallSet(shots: @[
+        ShotCalls(time: 1000, line: 10, point: 1, viaX: @[call(1, 0)])])
+      doAssert d.setStatus(1000, "0", calls).done
+      let magnitude = d.rcv(1, "snr_abs_sum")
+      doAssert magnitude == 0, "void left receiver magnitude " & $magnitude
+      doAssert d.rcv(1, "error_snr_sum") == 7, "void lost receiver deficit"
+      doAssert d.rcv(1, "snr_sum") == 13 and d.rcv(1, "snr_count") == 0
+      let part = d.partAt(1, 1, "snr_abs_sum")
+      doAssert part == 0, "void left component magnitude " & $part
+      doAssert d.partAt(1, 1, "error_snr_sum") == 7.5, "void lost component deficit"
+      doAssert d.partAt(1, 1, "snr_sum") == 13 and d.partAt(1, 1, "snr_count") == 0
 
     block magnitudeOnlySnrMoves:
       var (d, _) = seeded(dir / "snr-magnitude-only.vsdb")

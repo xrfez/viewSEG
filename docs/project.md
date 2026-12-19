@@ -1037,7 +1037,9 @@ A node contributes once to the overall figures only. A count of zero means no un
 was measured. A measured zero dB contributes one to the count.
 A switch, status change or template edit that leaves attribution uncertain charges
 the SNR sum's error from the sum of absolute dB per opportunity. Opposite signs
-both contribute to the charge.
+both contribute to the charge. If voiding a shot, replacing a file or removing one
+takes more absolute dB than a row holds, the absolute sum stops at zero. The
+shortfall adds to the SNR sum's error. The SNR sum itself stays signed.
 A one-call shot's SNR follows its RMS when you void or restore it. Adding or
 replacing a void shot's file updates the shot row and leaves its receivers alone.
 Clearing the shot table drops the receivers' totals and errors so a new add starts fresh.

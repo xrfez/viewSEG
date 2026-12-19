@@ -634,7 +634,9 @@ moves no value, only errors. An RMS sum and its weight move together or not at a
 `jobcountstatus` uses it for a receiver's loaded count. Job rows and their component
 parts store the signed SNR sum, measured-unit count and sum of absolute dB. The
 absolute sum supplies the exposure for SNR sum errors, so +10 dB and −10 dB still
-contribute 20 dB of exposure when their attribution is uncertain.
+contribute 20 dB of exposure when their attribution is uncertain. A status change
+or file debit that would make the absolute sum negative stores zero and adds the
+deficit to the signed sum's error, separately for the row and each component.
 
 ## Job counts on a shot-status change
 
