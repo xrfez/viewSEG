@@ -16,6 +16,8 @@
 ## With `stopXvfb` waiting 5 ms, `aStoppedServerTidiesUp` fails.
 ## With the fake X11 sockets under a 90-byte TMPDIR, `takenDisplaysAreSkipped`
 ## failed with "socket path too long".
+## With the smoke tool's agent socket under the long TMPDIR, `nim smoke` failed
+## because the agent interface did not answer.
 ##
 ## Not on Windows: there is no X server, and `tools/smoke` is POSIX code.
 
@@ -155,7 +157,8 @@ proc main*() =
       removeDir(dir)
   for run in [takenDisplaysAreSkipped, theRunnerSeesEveryEntry]:
     withFixtures fx:
-      run(fx.socketPath(".X11-unix").parentDir)
+      let socketDir = fx.socketPath("X").parentDir # Use the folder for the fake X server entries.
+      run(socketDir)
 
 when isMainModule:
   main()

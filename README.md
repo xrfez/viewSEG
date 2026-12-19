@@ -182,7 +182,7 @@ also leaves a small [crash dump](docs/windows.md#crash-dumps) when one was writt
 Messages shows that path, or the line that the dump is missing, on startup until you
 view the warning and exit normally.
 
-To build it yourself, see [docs/building.md](docs/building.md).
+For build instructions and the start-up smoke check, see [docs/building.md](docs/building.md).
 
 ## What is coming
 

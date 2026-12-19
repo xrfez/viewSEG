@@ -86,9 +86,12 @@ checks that `--version` prints the three versions, that the program stays up for
 seconds and answers on its agent interface (`state` names the file, and a screenshot of the
 window is not blank), and that it leaves on Ctrl+C with exit code 0 and no "Internal display
 error" or start-up failure in its output or log folder (`tools/smoke.nim`). It runs on a
-private Xvfb display with a private home, XDG folders and agent socket, on a copy of the
-binary in a folder of its own: it opens no window on the desktop and touches neither your
-settings nor a running viewSEG. It needs Xvfb.
+private Xvfb display with a private home and XDG folders, on a copy of the binary. The
+agent socket uses a separate short private directory so long `TMPDIR` paths work. The
+socket directory is removed afterwards. If the agent interface fails to answer, the check
+reports the socket path, its byte length and any socket start-up error from viewSEG. The
+check opens no window on the desktop and touches neither your settings nor a running
+viewSEG. It needs Xvfb.
 
 **Portable mode.** While `config/` next to the executable exists and is writable, viewSEG
 writes everything (settings, `logs/`, `cache/`) inside its own folder. Without it, or in a

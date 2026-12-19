@@ -73,6 +73,8 @@
 ## stored as float32, so the formula and the file agree exactly.
 
 import std/[algorithm, math, monotimes, options, os, sequtils, strutils, tempfiles, times]
+when not defined(windows):
+  import ../../tools/socketdirs
 import parseSEG
 import parseSEG/io/diskio # openDiskSink, for a raw SEG-D record
 import parseSEG/segd/blocks # encoded, for its general and trace header blocks
@@ -151,30 +153,15 @@ proc newFixtures*(): Fixtures =
   ## Creates the fixture files' directory. `socketPath` creates its own directory on demand.
   result = Fixtures(dir: createTempDir("viewseg-fixtures-", ""))
 
-when not defined(windows):
-  proc createSocketDir(): string =
-    const
-      Prefix = "vs-"
-      UnixPathLimit = 103 # Leave room for the terminator on macOS as well as Linux.
-      NameBytes = 16
-    let roots = [absolutePath(getTempDir()), "/tmp", "/var/tmp"]
-    var failure = ""
-    for root in roots:
-      if genTempPath(Prefix, "", root).len + 1 + NameBytes <= UnixPathLimit:
-        try:
-          return createTempDir(Prefix, "", root)
-        except OSError as e:
-          failure = " (" & e.msg & ")"
-    raise newException(OSError, "cannot create a test socket directory within " &
-      $UnixPathLimit & " bytes under " & roots.join(", ") & failure)
-
 proc socketPath*(fx: var Fixtures; name = "agent.sock"): string =
   ## Returns a path for a relative socket name up to 16 bytes, creating the Unix
-  ## socket directory on first use. On Windows, where agent control is unavailable,
+  ## socket directory on first use. Asserts on longer Unix names. On Windows,
   ## returns a placeholder in the fixture files' directory without a socket length limit.
   when defined(windows):
     result = fx.dir / name
   else:
+    doAssert name.len <= SocketNameBytes, "socket name " & name & " (" & $name.len &
+      " bytes) exceeds " & $SocketNameBytes & " bytes"
     if fx.sockDir.len == 0:
       fx.sockDir = createSocketDir()
     result = fx.sockDir / name

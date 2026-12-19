@@ -17,6 +17,8 @@
 ## `socketFolders` found an eager socket directory with the old constructor.
 ## Removing the length check let it use the long TMPDIR. Removing the reuse check
 ## changed the directory between calls. Removing the fallback raised OSError.
+## Removing the name-length assertion let a 17-byte name through.
+## With `createTempDir` under umask 022, the socket directory was not owner-only.
 
 import std/[math, os, sequtils]
 when not defined(windows):
@@ -59,8 +61,20 @@ proc main*() =
           sockDir = first.parentDir
           doAssert first.len <= 103, "socket path used the long TMPDIR"
           doAssert dirExists(sockDir)
+          doAssert getFilePermissions(sockDir) == {fpUserRead, fpUserWrite, fpUserExec},
+            "socket directory is not owner-only"
           writeFile(first, "first socket placeholder")
           doAssert fx.socketPath("b.sock").parentDir == sockDir, "socket folder changed"
+          let longestName = repeat('s', 16)
+          doAssert fx.socketPath(longestName) == sockDir / longestName
+          let tooLongName = longestName & "s"
+          var refusal = ""
+          try:
+            discard fx.socketPath(tooLongName)
+          except AssertionDefect as e:
+            refusal = e.msg
+          doAssert tooLongName in refusal and "17 bytes" in refusal,
+            "17-byte socket name was not refused with its name and length"
           withFixtures other:
             putEnv("TMPDIR", sockDir / "missing")
             let otherDir = other.socketPath().parentDir

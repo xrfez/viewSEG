@@ -13,13 +13,14 @@
 ##   error" or a start-up failure.
 ##
 ## Nothing here reaches the real desktop or the user's own files: the checks run
-## on a private X server (Xvfb, no Wayland, a display number from `Displays`), with a private HOME and XDG
-## folders, on a copy of the binary in a private folder (so that the program's
-## own folder is left alone) with its own agent socket under that folder. The
-## folder is removed at the end. Needs Xvfb on the PATH and a built binary.
+## on a private X server (Xvfb, no Wayland, a display number from `Displays`),
+## with private HOME and XDG folders and a copy of the binary. The agent socket
+## goes in its own short private folder. Both folders are removed at the end.
+## Needs Xvfb on the PATH and a built binary.
 
 import std/[monotimes, os, osproc, posix, streams, strtabs, strutils, tables, times]
 import stb_image/read as stb
+import socketdirs
 
 const
   Fixtures = ["", "samples/land/shots.sgy", "samples/land/shots.sgd"]
@@ -128,12 +129,11 @@ proc call(exe, socket: string; env: StringTableRef; tool: string; args = "{}";
   if png.len > 0: a.add "--png=" & png
   runIn(exe, a, env, 60)
 
-proc smokeRun(exe, root, name, file: string; pairs: seq[(string, string)]) =
+proc smokeRun(exe, root, socket, name, file: string; pairs: seq[(string, string)]) =
   echo "start-up ", name
   let (xvfb, display) = startXvfb()
   defer: stopXvfb(xvfb)
   let env = envTable(pairs, display)
-  let socket = root / "run" / "agent.sock"
   let log = root / ("run-" & name & ".log")
   var args = @["--mcp=" & socket]
   if file.len > 0: args.add absolutePath(file)
@@ -141,15 +141,13 @@ proc smokeRun(exe, root, name, file: string; pairs: seq[(string, string)]) =
   let p = startProcess("/bin/sh", args = @["-c", "exec \"$0\" \"$@\" > " & quoteShell(log) &
     " 2>&1", exe] & args, env = env, options = {poUsePath})
   var answered = false
-  var stateText = ""
+  var probeOutput = ""
   let began = getMonoTime()
   while p.running and not answered and (getMonoTime() - began).inSeconds < StartTimeout:
     sleep 500
-    let (text, code) = call(exe, socket, env, "state", """{"parts": ["files", "panels"]}""")
-    if code == 0:
-      answered = true
-      stateText = text
-  check answered, name & ": the agent interface did not answer in " & $StartTimeout & " s"
+    let (output, code) = call(exe, socket, env, "state", """{"parts": ["files", "panels"]}""")
+    answered = code == 0
+    probeOutput = output
   if answered:
     sleep 3000 # up for a few seconds
     check p.running, name & ": the program left by itself"
@@ -164,15 +162,15 @@ proc smokeRun(exe, root, name, file: string; pairs: seq[(string, string)]) =
     check pcode == 0 and fileExists(png), name & ": screenshot: " & shot
     if pcode == 0 and fileExists(png):
       check notBlank(png), name & ": the screenshot is blank"
-  var code = -1
+  let pid = p.processID
   if p.running:
-    discard posix.kill(Pid(p.processID), SIGINT)
+    discard posix.kill(Pid(pid), SIGINT)
     let quitBegan = getMonoTime()
     while p.running and (getMonoTime() - quitBegan).inSeconds < QuitTimeout: sleep 50
     if p.running:
       fail name & ": the program did not leave in " & $QuitTimeout & " s"
       p.kill()
-  code = p.waitForExit(5)
+  let code = p.waitForExit(5)
   p.close()
   check code == 0, name & ": exit code " & $code
   let output = if fileExists(log): readFile(log) else: ""
@@ -180,9 +178,18 @@ proc smokeRun(exe, root, name, file: string; pairs: seq[(string, string)]) =
   check "startup-failure" notin output, name & ": output holds a start-up failure"
   for f in walkDirRec(root / "home" / "state"):
     if f.extractFilename == "startup-failure.log": fail name & ": " & f & " was written"
+  var reason = probeOutput.strip
   for f in walkDirRec(root / "home" / "state"):
-    if f.endsWith(".log") and "Internal display error" in readFile(f):
-      fail name & ": " & f & " holds an Internal display error"
+    if f.endsWith(".log"):
+      let logText = readFile(f)
+      if "Internal display error" in logText:
+        fail name & ": " & f & " holds an Internal display error"
+      if f.endsWith("-" & $pid & ".log"):
+        for line in logText.splitLines:
+          if "Agent control could not be turned on:" in line:
+            reason = line
+  check answered, name & ": the agent interface did not answer in " & $StartTimeout &
+    " s at " & socket & " (" & $socket.len & " bytes)\n  " & reason
 
 proc main() =
   let arg = if paramCount() >= 1: paramStr(1) else: ""
@@ -203,6 +210,9 @@ proc main() =
   setFilePermissions(work / "run", {fpUserRead, fpUserWrite, fpUserExec})
   for d in ["config", "data", "cache", "state"]: createDir(work / "home" / d)
   try:
+    let socketDir = createSocketDir()
+    defer: removeDir(socketDir)
+    let socket = socketDir / "agent.sock"
     # a copy of the binary in a folder of its own, with the assets it looks for beside it:
     # nothing is written next to the program under test
     createDir(work / "app")
@@ -223,9 +233,9 @@ proc main() =
     echo "  ", coords.strip.splitLines.join("\n  ")
     check ccode == 0, "--coords-check: exit code " & $ccode
     check "500000.000 0.000" in coords, "--coords-check does not print the transform: " & coords
-    smokeRun(exe, work, "no-file", "", pairs)
-    smokeRun(exe, work, "shots-sgy", root / Fixtures[1], pairs)
-    smokeRun(exe, work, "shots-sgd", root / Fixtures[2], pairs)
+    smokeRun(exe, work, socket, "no-file", "", pairs)
+    smokeRun(exe, work, socket, "shots-sgy", root / Fixtures[1], pairs)
+    smokeRun(exe, work, socket, "shots-sgd", root / Fixtures[2], pairs)
   finally:
     removeDir(work)
   if failures.len > 0:
