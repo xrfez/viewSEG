@@ -45,6 +45,13 @@
 ## The refusals said "this project folder's records directory" of the aside, and the No message
 ## promised the offer while the project's database holds no records; the check type was
 ## private and the move had no raises list (takeChecked did not compile).
+## Seen to fail before the shared source check: a kept database with a subfolder was offered
+## and Yes refused it ("offered a source Yes refuses"). The No message promised an offer an
+## aside with rows blocks ("No promised an offer the aside blocks"). Each removed alone: the
+## source check in `findGoneDb` (the same), the unreadable arm of the destination check
+## (an unreadable aside "holds records now"), the aside path in its refusal ("cannot clear an
+## earlier move's folder: injected rename failure"), and README's earlier wording restored
+## ("README promises a cleanup confirmation").
 ## Ignoring which tree is the project changed its id ("the renamed project's survey is gone").
 ## Without assigning an absent id, "Plain did not get an id".
 
@@ -103,6 +110,10 @@ proc blockRestore(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].}
       raise newException(OSError, e.msg)
     raise newException(OSError, "injected rename failure")
 
+proc listFault(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foList and path == refusedPath:
+    raise newException(OSError, "injected listing failure")
+
 proc unreachableFolder(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foStat and path.lastPathPart == "Job":
     raiseOSError(OSErrorCode(13), path)
@@ -112,7 +123,7 @@ proc answer(st: var AppState; yes: bool) =
   doAssert st.settle(not st.dbFind.asking and not st.dbFind.taking and st.recordsReady and
     not st.surveyBusy and st.jobs.active.len == 0), "the answer did not end"
 
-proc noRecords(path: string; logged: bool): bool {.nimcall.} = false
+proc noRecords(path: string; logged: bool): DbContent {.nimcall.} = dcEmpty
 
 proc takeChecked(dir, dest: string): bool {.raises: [IOError, OSError].} =
   # Names the exported check type and holds the move to its raises list.
@@ -165,8 +176,8 @@ proc main*() =
       doAssert not st.project.surveyHeld, "no took the old database"
       doAssert fileExists(oldDb), "no moved the old database"
       doAssert st.said("This project uses a new empty records database")
-      doAssert st.said("is offered again while this project's records folder holds only " &
-        "its empty database."), "the No message promised the offer while records are absent"
+      doAssert st.said("The one kept for " & job & " stays where it is on this computer " &
+        "and may be offered again at the next open."), "the No message"
       doAssert st.projectPart["recordsQuestion"].getStr == ""
       st.shutdown()
 
@@ -206,9 +217,16 @@ proc main*() =
       let archive = own.parentDir / "records-old-schema-1.vsdb"
       let nested = oldDb.parentDir / "inside"
       createDir(nested)
+      doAssert findGoneDb(config, id, renamed).gone == 0, "offered a source Yes refuses"
+      st = start(config)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "asked though Yes refuses the source"
+      st.shutdown()
+      removeDir(nested)
       st = start(config)
       st.openProject(renamed)
       doAssert st.dbFind.asking
+      createDir(nested)
       copyFile(oldDb, archive)
       let saved = readFile(archive)
       st.answer(yes = true)
@@ -317,6 +335,57 @@ proc main*() =
       doAssert findGoneDb(config, id, renamed).gone == 0, "offered over an unreadable aside"
       removeDir(aside)
       doAssert findGoneDb(config, id, renamed).gone == 1, "not offered without the aside"
+
+    block asideErrorsKeepThePath:
+      let own = dbOf(config, renamed)
+      let aside = own.parentDir & ".before-take"
+      let main = aside / WorkingName
+      createDir(aside)
+      writeFile(main, "unreadable")
+      let unreadable = moveProjectDb(config, offered, keyOf(renamed)).why
+      doAssert unreadable == "cannot clear an earlier move's folder: the records database in " &
+        aside & " cannot be read", unreadable
+      copyFile(own, main)
+      proc refusedWith(hook: FsHook; path: string): string =
+        refusedPath = path
+        setFsHook(hook)
+        try:
+          result = moveProjectDb(config, offered, keyOf(renamed)).why
+        finally:
+          setFsHook(nil)
+          refusedPath = ""
+        doAssert fileExists(oldDb) and fileExists(own) and fileExists(main)
+      let removal = refusedWith(moveFault, main)
+      doAssert removal == "cannot clear an earlier move's folder " & aside &
+        ": injected rename failure", removal
+      let listing = refusedWith(listFault, aside)
+      doAssert listing == "cannot clear an earlier move's folder " & aside &
+        ": injected listing failure", listing
+      removeDir(aside)
+
+    block noWithAsideRows:
+      let privateConfig = fx.dir / "no over rows"
+      let source = localDir(privateConfig, offered.key)
+      let aside = dbOf(privateConfig, renamed).parentDir & ".before-take"
+      createDir(source)
+      copyFile(oldDb, source / WorkingName)
+      createDir(aside)
+      copyFile(oldDb, aside / WorkingName)
+      st = start(privateConfig)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking, "not asked though Yes is a plain rename"
+      st.answer(yes = false)
+      doAssert not st.said("is offered again"), "No promised an offer the aside blocks"
+      st.shutdown()
+      st = start(privateConfig)
+      st.openProject(renamed)
+      doAssert not st.dbFind.asking, "asked over an aside with rows"
+      doAssert fileExists(source / WorkingName) and fileExists(aside / WorkingName)
+      st.shutdown()
+
+    block docsPromiseNoCleanup:
+      const readme = staticRead("../README.md")
+      doAssert "and any cleanup" notin readme, "README promises a cleanup confirmation"
 
     block asideWithoutDestination:
       let privateConfig = fx.dir / "no destination"

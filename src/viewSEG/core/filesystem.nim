@@ -1443,11 +1443,16 @@ proc renameDbDir(dir, dest: string): bool {.raises: [IOError, OSError].} =
       result = true
 
 type
-  RecordsCheck* = proc (path: string; logged: bool): bool {.nimcall, gcsafe, raises: [].}
-    ## Tells whether the database at `path` holds records, read with its WAL when `logged`.
-    ## Returns true for a missing or unreadable database, so that it is never replaced.
+  DbContent* = enum
+    ## What a records check found in a database.
+    dcEmpty      ## no records: the database may be replaced
+    dcRecords    ## a row beyond what its schema makes: never replaced
+    dcUnreadable ## missing or unreadable: never replaced
 
-proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] =
+  RecordsCheck* = proc (path: string; logged: bool): DbContent {.nimcall, gcsafe, raises: [].}
+    ## Tells what the database at `path` holds, read with its WAL when `logged`.
+
+proc checkedDbFiles(dir, name: string; contentOf: RecordsCheck): seq[string] =
   # A missing folder needs no replacement. An existing one must have a readable main file.
   result = @[]
   if not sidePresent(dir): return
@@ -1462,42 +1467,59 @@ proc checkedDbFiles(dir, name: string; holdsRecords: RecordsCheck): seq[string] 
       raise newException(IOError, dir & " also contains " & file)
     requireClosed(path, false)
     logged = logged or file == wal
-  if holdsRecords(dir / name, logged):
+  case contentOf(dir / name, logged)
+  of dcEmpty: discard
+  of dcRecords:
     raise newException(IOError, "the records database in " & dir & " holds records now")
+  of dcUnreadable:
+    raise newException(IOError, "the records database in " & dir & " cannot be read")
   # A read of the WAL can create the SHM. Removal of an absent side file is harmless.
   result = @allowed
 
 proc asideOf(dest: string): string {.inline.} = dest & ".before-take"
 
-const AsideRefusal = "cannot clear an earlier move's folder: "
+proc asideRefusal(aside: string): ref IOError =
+  # The error being handled, said of the earlier move's folder; the folder is named unless
+  # the error names it or a file in it.
+  let why = getCurrentExceptionMsg()
+  result = newException(IOError, "cannot clear an earlier move's folder" &
+    (if aside in why: ": " else: " " & aside & ": ") & why)
 
-proc checkedAside(aside, name: string; holdsRecords: RecordsCheck): seq[string] =
+proc checkedAside(aside, name: string; contentOf: RecordsCheck): seq[string] =
   try:
-    result = checkedDbFiles(aside, name, holdsRecords)
+    result = checkedDbFiles(aside, name, contentOf)
   except OSError, IOError:
-    raise newException(IOError, AsideRefusal & getCurrentExceptionMsg())
+    raise asideRefusal(aside)
 
 proc checkDbDestination*(_: FileSystem; dest, workingName: string;
-    holdsRecords: RecordsCheck) =
+    contentOf: RecordsCheck) =
   ## Checks the destination as `moveDbFolder` does before replacing it. Raises if the
   ## folder exists and does not contain just an empty working database and its optional
   ## WAL and SHM, or cannot be checked. When the folder exists, a previous take's
   ## `.before-take` folder must pass the same checks. Removes and renames nothing.
-  if checkedDbFiles(dest, workingName, holdsRecords).len > 0:
-    discard checkedAside(asideOf(dest), workingName, holdsRecords)
+  if checkedDbFiles(dest, workingName, contentOf).len > 0:
+    discard checkedAside(asideOf(dest), workingName, contentOf)
 
-proc clearStaleAside(aside, name: string; holdsRecords: RecordsCheck) =
-  let files = checkedAside(aside, name, holdsRecords)
+proc clearStaleAside(aside, name: string; contentOf: RecordsCheck) =
+  let files = checkedAside(aside, name, contentOf)
   try:
     for file in files:
       fs.removeClosedDb(aside / file)
     if files.len > 0 and not fs.tryRemoveEmptyDir(aside):
       raise newException(IOError, "cannot remove " & aside)
   except OSError, IOError:
-    raise newException(IOError, AsideRefusal & getCurrentExceptionMsg())
+    raise asideRefusal(aside)
+
+proc checkDbSource*(_: FileSystem; dir: string) {.raises: [IOError, OSError].} =
+  ## Checks the folder of a database to move as `moveDbFolder` does before it moves it.
+  ## Raises if an entry is not a plain file, a database file is open, or the folder cannot
+  ## be listed. Renames nothing.
+  for kind, path in fs.walkDirChecked(dir):
+    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
+    if hasDbName(path): requireClosed(path, false)
 
 proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
-    holdsRecords: RecordsCheck): bool {.raises: [IOError, OSError].} =
+    contentOf: RecordsCheck): bool {.raises: [IOError, OSError].} =
   ## Renames a closed database's folder and syncs its parent. Every source entry must be
   ## a plain file, and every database file must be closed. Raises when a check or rename
   ## fails. Returns false if the destination exists at the rename.
@@ -1505,21 +1527,19 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
   ## Only a working database and its WAL and SHM may be replaced in the destination or
   ## cleared from a previous take's `.before-take` folder, which is looked at only when
   ## the destination exists to be set aside. Neither folder may be a link.
-  ## `holdsRecords` checks the main file with its WAL if present and must return true
-  ## for a missing or unreadable database. A failed take restores the previous folder
-  ## or keeps it aside and reports both failures if it cannot be put back.
+  ## `contentOf` checks the main file with its WAL if present and must return
+  ## `dcUnreadable` for a missing or unreadable database. A failed take restores the
+  ## previous folder or keeps it aside and reports both failures if it cannot be put back.
   ##
   ## The caller serialises database opens and moves for both folders. The move never copies.
-  for kind, path in fs.walkDirChecked(dir):
-    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
-    if hasDbName(path): requireClosed(path, false)
-  let files = checkedDbFiles(dest, workingName, holdsRecords)
+  fs.checkDbSource(dir)
+  let files = checkedDbFiles(dest, workingName, contentOf)
   if files.len == 0:
     enter(foWrite, dest)
     result = renameDbDir(dir, dest)
   else:
     let aside = asideOf(dest)
-    clearStaleAside(aside, workingName, holdsRecords)
+    clearStaleAside(aside, workingName, contentOf)
     enter(foWrite, aside)
     if not renameDbDir(dest, aside):
       raise newException(IOError, aside & " exists already")

@@ -348,7 +348,8 @@ proc main*() =
       writeFile(target / name, "kept")
       createSymlink(target, dest)
       doAssertRaises(IOError):
-        discard fs.moveDbFolder(source, dest, name, proc (path: string; logged: bool): bool = false)
+        discard fs.moveDbFolder(source, dest, name,
+          proc (path: string; logged: bool): DbContent = dcEmpty)
       doAssert symlinkExists(dest) and readFile(target / name) == "kept"
       doAssert readFile(source / name) == "offered"
 

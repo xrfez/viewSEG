@@ -59,8 +59,10 @@ to put the empty database back fail, Messages gives both reasons and the path to
 database set aside. If the destination folder exists and an earlier move left a folder
 ending in `.before-take` beside it, viewSEG asks only when that folder holds an empty
 working database and nothing else except its WAL and SHM, and **Use it here** clears it
-before setting the destination aside. If that folder changes after the question, the move
-stops and Messages names the folder. Without a destination folder the move is a plain
+before setting the destination aside. If that folder fails this check again at the move, the
+move stops and Messages names the folder (a database there that cannot be read is said to be
+unreadable). A kept database whose folder holds anything but plain files (a subfolder, a
+link) is not offered, since the move would refuse it. Without a destination folder the move is a plain
 rename and leaves a `.before-take` folder alone. A database whose folder is still there (a copy of
 the project), or one whose folder does not answer, is not
 offered; a project just given an id asks nothing. An agent sees the question in the `project`

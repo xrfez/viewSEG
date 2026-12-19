@@ -283,11 +283,10 @@ proc removeProjectDb*(config, key: string): DbRemoval =
 
 # ------------------------------------------------- a folder renamed or moved ---
 
-proc holdsRecords(path: string; logged: bool): bool {.raises: [].} =
+proc recordsIn(path: string; logged: bool): DbContent {.raises: [].} =
   # Whether the database at `path` holds a row in a table other than `meta` and
-  # `job_meta` (one row the schema makes), read as `readMeta` reads; one that cannot be read
-  # holds some.
-  result = true
+  # `job_meta` (one row the schema makes), read as `readMeta` reads.
+  result = dcUnreadable
   try:
     # `open` lists no raises: it calls SQLite's file methods and a test hook through
     # pointers that carry none, and none of them raises anything else.
@@ -299,31 +298,41 @@ proc holdsRecords(path: string; logged: bool): bool {.raises: [].} =
       var tables: seq[string] = @[]
       let names = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       while names.step(): tables.add names.columnText(0)
-      result = false
+      result = dcEmpty
       for t in tables:
         if t notin ["meta", "job_meta"] and not t.startsWith("sqlite_"):
           let rows = c.prepare("SELECT EXISTS (SELECT 1 FROM \"" & t & "\")")
-          if rows.step() and rows.columnInt(0) != 0: return true
+          if rows.step() and rows.columnInt(0) != 0: return dcRecords
     finally:
       c.close()
   except CatchableError:
+    result = dcUnreadable
+
+proc movable(dir: string): bool {.raises: [].} =
+  # Whether `moveDbFolder` would move the database folder `dir`, by its own source check.
+  try:
+    fs.checkDbSource(dir)
     result = true
+  except OSError, IOError:
+    result = false
 
 proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   ## The database under `config` of the project `id` that the project folder `folder` may
   ## take: one whose recorded folder (its meta's) is gone, `dpGone`. Of several, the last
   ## opened is offered and `gone` counts them. None when `id` is not a project id, when
   ## the destination exists and contains anything beyond an empty working database and
-  ## its WAL and SHM, or when no database of `id` records a folder
+  ## its WAL and SHM, or the earlier move's folder beside it (`.before-take`) does, or
+  ## when no database of `id` records a folder
   ## that is gone: one that does not answer in `limit` is not gone, and a database that
-  ## records no folder, whose folder's name is not a key, or that already has this
-  ## folder's key is not offered. Reads the databases read-only. Never raises.
+  ## records no folder, whose folder's name is not a key, whose folder holds anything but
+  ## plain files (`checkDbSource`), or that already has this folder's key is not offered.
+  ## Reads the databases read-only. Never raises.
   result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
   let root = config / RecordsFolder / ProjectsFolder
   if not fs.dirExists(root): return
   var keys: seq[string] = @[]
   try:
-    fs.checkDbDestination(localDir(config, result.into), WorkingName, holdsRecords)
+    fs.checkDbDestination(localDir(config, result.into), WorkingName, recordsIn)
     for kind, path in fs.walkDirChecked(root):
       let key = path.lastPathPart
       if kind == pcDir and key != result.into and isProjectKey(key) and key.startsWith(id & "-"):
@@ -334,7 +343,7 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   var dbs: seq[ProjectDb] = @[]
   for key in keys:
     let main = localDir(config, key) / WorkingName
-    if fs.fileExists(main):
+    if fs.fileExists(main) and movable(localDir(config, key)):
       var d = ProjectDb(key: key)
       d.readMeta(main)
       if d.folder.len > 0: dbs.add d
@@ -383,7 +392,7 @@ proc moveProjectDb*(config: string; offered: ProjectDb; into: string): DbMove =
   of rGone: discard
   let dest = localDir(config, into)
   try:
-    if not fs.moveDbFolder(source, dest, WorkingName, holdsRecords):
+    if not fs.moveDbFolder(source, dest, WorkingName, recordsIn):
       result.why = "this project folder has a records database already"
   except CatchableError as e:
     result.why = e.msg
