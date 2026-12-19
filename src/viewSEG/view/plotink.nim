@@ -37,9 +37,10 @@ type
     ## The colours a plot is drawn in.
     background*: Rgba
     wiggle*: WiggleInk
-    breakModel*, breakPick*: Rgba
+    breakModel*, breakPick*, breakKept*: Rgba
       ## the first-break overlay's bars: where the model expects the break and
-      ## where it was picked, each readable on `background`
+      ## where it was picked, each readable on `background`; and the stored marks' ink,
+      ## a third hue (never the pick's)
 
 func readableOn*(c, background: Rgba; ratio = MinContrast): Rgba {.inline.} =
   ## `c`, darkened on a light background or lightened on a dark one, just
@@ -135,6 +136,7 @@ func plotInk*(t: Theme; d: DisplaySettings): PlotInk =
   ## The colours of a layer drawn with `d` in theme `t`; the overlay's bars in the
   ## colours the user chose, as chosen, else in the theme's, tuned to read.
   result = inkOf(t, d)
+  result.breakKept = tuned(t.roles[rlOk], result.background, VividContrast)
   if d.breakModelColour.a != 0: result.breakModel = opaque(d.breakModelColour)
   if d.breakPickColour.a != 0: result.breakPick = opaque(d.breakPickColour)
 

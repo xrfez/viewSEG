@@ -652,6 +652,22 @@ survey) beside it. Hover it for everything else: the model's velocity or velocit
 intercept, crossover, the record's median of pick less model, the counts, and where the
 offsets came from.
 
+**Stored marks.** A mark kept in the project's records database (an agent's `pick verdict`,
+or a hand-pick later) is drawn on the record's trace with the overlay on and its picks shown,
+in a third colour, never the pick's. A verdict sits on the trace's pick: **kept** (good) is
+two short ticks along time at the ends of the pick's bar, **refused** (bad) one tick across its
+centre, **cannot judge** one half as long. An override (the time the mark gives instead of the
+pick's) is its own bar at that time, moved by a time-shift edit as the pick is, and not drawn
+on a killed trace. A mark is drawn in outline when it no longer matches the shown picks: the
+pick settings, the guide model or the killed traces changed since it was made, or the live
+pick differs from the one judged; a verdict whose trace has no pick now sits, in outline, at
+the time it judged. Polarity is never drawn. With the picks hidden, or the overlay off, no
+mark is drawn; where the traces are closer than three pixels each marked trace is drawn on its
+own, up to 2000 of them. When the record has stored marks the key ends in a swatch and
+"marked N", their number; it is as it was without any. Stored marks are drawn on a record,
+not yet on a receiver gather. The agent's strip (`screenshot` with `strip`) paints them too.
+A frame with no stored marks costs one table lookup.
+
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
 this receiver's gather, and the same rule, with the traces beside a trace taken as the

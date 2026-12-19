@@ -127,7 +127,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, underlays, underlaystate, vendorfieldlist,
   vendormaps, vibprofile, viewport, watch, windowbook, zoom
-import records/[jobcountread, schema, storeprotocol, storethread]
+import records/[jobcountread, pickstore, schema, storeprotocol, storethread]
 import records/queries except JoinOutcome
 from inboxshutdown import drainForShutdown
 from writeest import sizeWords
@@ -2800,6 +2800,10 @@ func pickWritesOut*(state: AppState): seq[string] {.inline.} =
 proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
   ## Cached marks or refusal for panel index `panel`, including known gather sources.
   flowRecords.shownPickMarks(state, panel)
+
+proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] {.inline.} =
+  ## The cached marks of the record panel index `panel` shows, borrowed; empty on a gather.
+  flowRecords.shownPickRows(state, panel)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced {.inline.} =
   ## What a verdict on survey-wide `trace` in `panel` would replace on its source file trace.

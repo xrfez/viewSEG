@@ -15,13 +15,15 @@ func blend(dst: var Rgba; src: Rgba; alpha: float32) =
   dst.a = 255
 
 proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: BreakSize;
-    scale: float32; showPicks, showModel: bool; pick, model: Rgba) =
+    scale: float32; showPicks, showModel: bool; pick, model, kept: Rgba) =
   ## Paints the marks of `g` (in the pixels of the `w` by `h` picture `pixels`, rows from the
   ## top) with `pick` and `model`, as the overlay draws them: a bar `barThickness * scale`
   ## pixels thick (`scale`: the overlay's interface scale in the picture's pixels), a flagged
   ## trace's link in the pick's colour at 0.55, a weak pick (`faint`) at 0.45, a mark that
   ## `showPicks` and `showModel` do not ask for left out. Extents are rounded to the nearest
   ## pixel (at least one), so a bar is as long and as thick as the overlay's to within a pixel.
+  ## A stored mark is painted in `kept`, never in `pick`; when it is `stale` only its outline
+  ## (one `scale` pixels wide) is painted.
   if pixels.len != w * h: return
   for m in g.marks:
     if m.kind.shows(showPicks, showModel):
@@ -32,11 +34,13 @@ proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: Break
       else: (x0, x1) = (x0 - t / 2, x1 + t / 2) # a bar along time
       let (px0, py0) = (int(round(x0)), int(round(y0)))
       let (px1, py1) = (max(px0 + 1, int(round(x1))), max(py0 + 1, int(round(y1))))
-      let colour = if m.kind == bmModel: model else: pick
+      let colour = if m.kind == bmModel: model elif m.kind.isStored: kept else: pick
+      let edge = max(1, int(round(scale)))
       let alpha = case m.kind
         of bmLink: 0.55'f32
         of bmPick: (if m.faint: 0.45'f32 else: 1'f32)
-        of bmModel: 1'f32
+        of bmModel, bmKept, bmRefused, bmUnjudged, bmOverride: 1'f32
       for y in max(0, py0) ..< min(h, py1):
         for x in max(0, px0) ..< min(w, px1):
-          pixels[y * w + x].blend(colour, alpha)
+          let hollow = m.stale and x in px0 + edge ..< px1 - edge and y in py0 + edge ..< py1 - edge
+          if not hollow: pixels[y * w + x].blend(colour, alpha)

@@ -30,7 +30,9 @@
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, orientation, state, viewport]
 import viewSEG/ui/imgui/app
-import utils/[breakfiles, fixtures, waiting]
+import viewSEG/core/[command, session]
+import viewSEG/core/records/pickstore
+import utils/[breakfiles, defaultproj, fixtures, waiting]
 
 var waited = 0 ## frames since the step's action
 
@@ -272,6 +274,51 @@ proc main*() =
           doAssert f.markOf("plot.first break note").size.x > 0,
             "the key does not say why there is no model")
       runSteps("no offsets", opts, steps)
+
+  block storedMarksOnThePlot:
+    ## A stored verdict (the agent's `pick verdict`) is drawn on the trace's pick, named
+    ## "plot.first break kept N"; not with the overlay off.
+    withFixtures fx:
+      let file = fx.shotSegy("marks.sgy", gHeaderOffset)
+      let config = fx.dir / "config-marks"
+      let proj = makeDefaultProject(config)
+      let opts = RunOptions(openPaths: @[file], windowSize: (1400, 900), theme: forceDark,
+        persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
+        indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+        assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
+        project: some(proj))
+      var steps: seq[Step]
+      proc toggle(f: FrameInfo; on: bool) =
+        var d = f.panel.layers[0].display
+        d.firstBreaks = on
+        f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+      steps.add Step(name: "overlay on", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        if not f.ready: return false
+        if not f.core.breaksOn(MainPanel):
+          f.toggle(true)
+          return false
+        result = f.shown and f.markOf("plot.first break pick 1").size.x > 0
+        if result:
+          doAssert f.markNames("plot.first break kept").len == 0, "a mark with none stored"
+          doAssert f.markOf("plot.first break key marked").size.x == 0)
+      steps.add Step(name: "a verdict is kept and drawn", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        let k = f.core.findPanel(MainPanel)
+        if waited mod 15 == 1 and f.core.pickWritesOut.len == 0 and
+            f.core.shownPickRows(k).len == 0:
+          f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
+            trace: f.core.sessions[f.core.shownFile(k)].base + 1, verdict: pvGood,
+            reason: "a clear break"))
+        result = f.markOf("plot.first break kept 1").size.x > 0
+        if result:
+          doAssert f.markOf("plot.first break pick 1").size.x > 0, "the pick is gone")
+      steps.add Step(name: "overlay off", act: proc (f: FrameInfo) = f.toggle(false),
+        done: proc (f: FrameInfo): bool =
+        result = not f.core.breaksOn(MainPanel) and f.ready
+        if result: doAssert f.markNames("plot.first break").len == 0,
+          "bars or marks drawn with the overlay off")
+      runSteps("stored marks", opts, steps)
 
   echo "tguifirstbreaks: ok"
 

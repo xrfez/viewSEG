@@ -312,7 +312,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
           if d.firstBreaks:
             let unit = st.breakOffsetUnit(pk)
             let chosen = drawBreakKey(shownBreaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks)
+              plotInk(t, d), t, icon, marks, st.shownPickRows(pk).len)
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:

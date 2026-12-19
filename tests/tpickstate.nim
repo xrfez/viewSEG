@@ -350,6 +350,8 @@ proc kept(dir: string; shot: Session) =
     cache.takeRead(content, reopened[0])
     doAssert cache.readContent(reopened[0]) == ContentId(0), "a completed read stayed in flight"
     doAssert cache.marksFor(store, content).rows.len == 2
+    doAssert cache.markRows(store, content).len == 2 and cache.markRows(store, ContentId(99)).len == 0 and
+      cache.markRows(NoStore, content).len == 0, "the borrowed rows are not the cached ones"
     doAssert cache.agentMarkAt(store, content, 3).known and
       cache.agentMarkAt(store, content, 3).mark.get.trace == 3,
       "the cached agent-mark lookup missed a ready mark"

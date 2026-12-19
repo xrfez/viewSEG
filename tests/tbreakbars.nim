@@ -16,7 +16,9 @@
 import std/[math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
   viewport]
+import std/options
 import viewSEG/view/breakbars
+import viewSEG/core/records/pickstore
 
 proc markY(g: BreakGeometry; kind: MarkKind; position: int): float32 =
   result = NaN
@@ -239,6 +241,92 @@ proc main*() =
     doAssert b.pickOf(9) == 60.0 and b.pickMs[9] == 180.0, "the stored first-pass pick changed"
     doAssert "pick 68.0 ms" in b.readoutText(9, e), b.readoutText(9, e)
     doAssert overlayKey(e, traces).killed == @[8], "the key stored more than the kill"
+
+  block storedMarks:
+    ## A stored mark sits on its trace's live pick (a verdict) or at its own time (an
+    ## override), both moved as the pick is, in outline when `staleOf` says so.
+    var b = made(60)
+    var shown = newSeq[int](60)
+    for i in 0 ..< 60: shown[i] = i
+    let layout = PanelLayout(traces: 60, samples: 1000, dtMs: 2, t0Ms: 0)
+    let view = Viewport(traces: Span(lo: -0.5, hi: 59.5), timeMs: Span(lo: 0, hi: 2000),
+      columns: 600, rows: 400)
+    const basis = 7'u64
+    func mark(trace: int; verdict: PickVerdict; b: FirstBreaks; pickMs = none(float64);
+        basis = basis; algo = float64.low): PickMark =
+      PickMark(trace: int64(trace), source: psAgent, verdict: verdict, pickMs: pickMs,
+        reason: "r", basis: basis,
+        algorithmMs: some(if algo == float64.low: b.pickOf(trace) else: algo))
+    func ofKind(g: BreakGeometry; kind: MarkKind; position: int): seq[BreakMark] =
+      for m in g.marks:
+        if m.kind == kind and m.position == position: result.add m
+    let plain = breakGeometry(b, shown, layout, view, TimeDown, plot)
+    for m in plain.marks: doAssert not m.kind.isStored, "a stored kind without stored marks"
+    # kept: two ticks along time at the ends of the pick's bar; refused one across its
+    # centre; cannot judge a half-length one
+    let rows = @[mark(3, pvGood, b), mark(4, pvBad, b), mark(5, pvCannotJudge, b)]
+    let g = breakGeometry(b, shown, layout, view, TimeDown, plot, stored = rows, basis = basis)
+    let pickBar = g.ofKind(bmPick, 3)[0]
+    let kept = g.ofKind(bmKept, 3)
+    doAssert kept.len == 2 and not kept[0].stale, "a kept mark is two ticks: " & $kept.len
+    doAssert abs(kept[0].a.x - pickBar.a.x) < 0.01 and abs(kept[1].a.x - pickBar.b.x) < 0.01,
+      "the ticks are not at the ends of the pick's bar"
+    doAssert abs((kept[0].a.y + kept[0].b.y) / 2 - pickBar.a.y) < 0.01, "not on the pick"
+    doAssert kept[0].a.x == kept[0].b.x, "a tick runs along time"
+    let refused = g.ofKind(bmRefused, 4)
+    doAssert refused.len == 1 and abs(refused[0].a.x - (g.ofKind(bmPick, 4)[0].a.x +
+      g.ofKind(bmPick, 4)[0].b.x) / 2) < 0.01, "a refusal is one tick across the centre"
+    let unjudged = g.ofKind(bmUnjudged, 5)
+    doAssert unjudged.len == 1 and abs(abs(unjudged[0].b.y - unjudged[0].a.y) * 2 -
+      abs(refused[0].b.y - refused[0].a.y)) < 0.01, "cannot judge is half a refusal's length"
+    # stale: another basis, or another live pick, is outlined
+    let other = breakGeometry(b, shown, layout, view, TimeDown, plot, stored = rows,
+      basis = basis + 1)
+    doAssert other.ofKind(bmKept, 3)[0].stale, "another basis is not stale"
+    let moved = @[mark(3, pvGood, b, algo = 5000.0)]
+    doAssert breakGeometry(b, shown, layout, view, TimeDown, plot, stored = moved,
+      basis = basis).ofKind(bmKept, 3)[0].stale, "another live pick is not stale"
+    # no live pick: the verdict sits at the time it judged, stale
+    var noPick = made(60)
+    noPick.pickMs[3] = NaN
+    let lost = @[mark(3, pvBad, b)]
+    let gl = breakGeometry(noPick, shown, layout, view, TimeDown, plot, stored = lost,
+      basis = basis)
+    doAssert gl.ofKind(bmRefused, 3).len == 1 and gl.ofKind(bmRefused, 3)[0].stale,
+      "a verdict without a live pick is not drawn stale"
+    # an override: its own bar, moved by the edit shift as the pick is, none on a killed trace
+    var e: FileEdits
+    discard e.setTimeShifts([5, 8, 9], 8.0, 2.0)
+    discard e.change(teKilled, [8], true)
+    let over = @[mark(5, pvGood, b, some(150.0)), mark(6, pvNone, b, some(150.0)),
+      mark(8, pvNone, b, some(150.0)), mark(9, pvNone, b, some(150.0))]
+    let go = breakGeometry(b, shown, layout, view, TimeDown, plot, edits = e, killed = @[9],
+      stored = over, basis = basis)
+    doAssert abs(go.ofKind(bmOverride, 5)[0].a.y - float32((150.0 + 8.0) * 400 / 2000)) < 0.5,
+      "the override is not moved by the shift"
+    doAssert abs(go.ofKind(bmOverride, 6)[0].a.y - float32(150.0 * 400 / 2000)) < 0.5,
+      "an unshifted override is not at its own time"
+    doAssert go.ofKind(bmOverride, 8).len == 0, "an override on a killed trace"
+    doAssert go.ofKind(bmOverride, 9).len == 0, "an override on a trace a rule kills"
+    # picks hidden: no stored kind is shown; the overlay's other switches leave them be
+    for k in bmKept .. bmOverride:
+      doAssert not k.shows(false, true) and k.shows(true, false), "a stored mark and the picks"
+    # a line (3000 traces in 600 pixels) draws a marked trace on its own, to a cap
+    const n = 3000
+    let big = made(n)
+    var all = newSeq[int](n)
+    for i in 0 ..< n: all[i] = i
+    var many: seq[PickMark]
+    for i in 0 ..< n: many.add mark(i, pvGood, big)
+    let lay = PanelLayout(traces: n, samples: 1000, dtMs: 2, t0Ms: 0)
+    let vw = Viewport(traces: Span(lo: -0.5, hi: n.float64 - 0.5),
+      timeMs: Span(lo: 0, hi: 2000), columns: 600, rows: 400)
+    let gm = breakGeometry(big, all, lay, vw, TimeDown, plot, stored = many, basis = basis)
+    doAssert gm.lines
+    var ticks = 0
+    for m in gm.marks:
+      if m.kind == bmKept: inc ticks
+    doAssert ticks == 2 * MaxLineMarks, "line mode draws " & $ticks & " ticks, wanted the cap"
 
   echo "tbreakbars: ok"
 

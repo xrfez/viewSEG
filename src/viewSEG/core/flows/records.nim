@@ -48,7 +48,7 @@ from ../memoryjobs import exportEditsWork, importEditsWork, listMemoryWork, Look
 from ../shotfollowtarget import drop
 from ../shotselect import ShotRows
 from ../survey import findShotLog, layers, remove
-import ../records/[storeprotocol, storethread]
+import ../records/[pickstore, storeprotocol, storethread]
 from ../records/travelnames import isProjectId
 from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
@@ -1717,6 +1717,16 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
       contents[i] = source.gatherContent
       reasons[i] = source.markNote(look)
     result = state.verdicts.gatherMarks(store, target.gather, contents, reasons)
+
+proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] =
+  ## The marks read for the record panel index `panel` shows, borrowed from the cache (the
+  ## plot asks each frame, `shownPickMarks` copies); empty on a gather, with the overlay
+  ## off, or while nothing was read.
+  let store = state.pickMarksStore()
+  let target = state.pickReadTarget(panel, store)
+  let usable = target.whyNot.len == 0 and target.gather.isNil
+  result = state.verdicts.markRows(if usable: store else: NoStore,
+    if usable: target.content else: NoContent)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from

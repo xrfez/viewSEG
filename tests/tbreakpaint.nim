@@ -6,7 +6,9 @@
 ## mark that `showPicks` or `showModel` hides is not painted.
 ##
 ## Seen to fail: with the scale left out of the thickness, "scale 2: 4 rows, wanted 6.8"; with
-## the link painted opaque, "the link is not 0.55 of the pick's colour: 0".
+## the link painted opaque, "the link is not 0.55 of the pick's colour: 0"; with a stored mark
+## painted in `pick`, "bmKept is not painted in the stored ink"; with the stale outline left
+## out (`hollow` never true), "bmKept stale is filled".
 
 import std/math
 import viewSEG/core/[geometry, panels]
@@ -21,7 +23,7 @@ proc painted(g: BreakGeometry; scale: float32; picks = true; model = true): seq[
   result = newSeq[Rgba](W * H)
   for p in result.mitems: p = Rgba(r: 255, g: 255, b: 255, a: 255)
   result.paintMarks(W, H, g, bzMedium, scale, picks, model, Rgba(r: 0, g: 0, b: 0, a: 255),
-    Rgba(r: 0, g: 0, b: 255, a: 255))
+    Rgba(r: 0, g: 0, b: 255, a: 255), Rgba(r: 0, g: 255, b: 0, a: 255))
 
 proc inked(px: seq[Rgba]): tuple[cols, rows: int] =
   ## The width and the height of the painted pixels' extent.
@@ -63,6 +65,21 @@ proc main*() =
     px[40 * W + 20] == Rgba(r: 0, g: 0, b: 0, a: 255)
   doAssert both.painted(1, picks = false)[40 * W + 20] == Rgba(r: 255, g: 255, b: 255, a: 255)
   doAssert both.painted(1, model = false)[20 * W + 20] == Rgba(r: 255, g: 255, b: 255, a: 255)
+  # a stored mark is in its own ink, never the pick's; stale, only its outline; hidden with
+  # the picks
+  let green = Rgba(r: 0, g: 255, b: 0, a: 255)
+  let white = Rgba(r: 255, g: 255, b: 255, a: 255)
+  for kind in bmKept .. bmOverride:
+    let solid = BreakGeometry(marks: @[bar(kind, Vec2(x: 30, y: 10), Vec2(x: 30, y: 40))])
+    let sp = solid.painted(1)
+    doAssert sp[25 * W + 30] == green, $kind & " is not painted in the stored ink"
+    doAssert solid.painted(1, picks = false)[25 * W + 30] == white, $kind & " with picks hidden"
+    var hollow = solid
+    hollow.marks[0].stale = true
+    let hp = hollow.painted(1)
+    doAssert hp[25 * W + 30] == white, $kind & " stale is filled"
+    doAssert hp[10 * W + 30] == green or hp[11 * W + 30] == green, $kind & " stale has no outline"
+    doAssert hp[25 * W + 28] == green or hp[25 * W + 27] == green, $kind & " stale has no side"
 
 when isMainModule:
   main()

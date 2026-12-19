@@ -102,6 +102,7 @@ import ../../core/[components, editmarks, explain, geometry, openchoice, state,
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, editwait, plotink,
   theme, timeaxis]
+from ../../core/app/pickstate import basisOf
 from ../../core/optiondocs import OptionDoc
 from ../../core/seismicdocs import seismicDocs
 from plotfilters import filterKeys
@@ -1266,10 +1267,11 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let bi = st.breaksIndex(k)
       let derived = source >= 0 and not st.sessions[source].findsFirstBreaks
       if layer.display.firstBreaks and bi >= 0 and not derived:
+        let stored {.cursor.} = st.shownPickRows(k) # borrowed: nothing is copied per frame
         let g = breakGeometry(st.shownBreaks(k), p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
           max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
-          st.cachedEffective(k).killed)
+          st.cachedEffective(k).killed, stored, basisOf(st.shownBreaks(k)))
         drawBreakMarks(g, ink, layer.display, marks)
     if edited:
       let path = if source >= 0: st.sessions[source].path else: ""

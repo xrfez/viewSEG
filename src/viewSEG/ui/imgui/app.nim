@@ -55,6 +55,7 @@ import ../../core/[agentask, crashlogs, explain, geometry, leapfile, pickstrip,
 import ../../core/state except stopAsked
 from ../../core/vibfolderqc import FolderRow
 import ../../core/app/relaunch
+from ../../core/app/pickstate import basisOf
 import ../../platform/[diskspace, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
@@ -671,9 +672,10 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
   let scale = max(1'f32, igGetFontSize() / 15) * igGetIO_Nil().DisplayFramebufferScale.x
   let g = breakGeometry(breaks, ui.core.panels[k].shown, ui.core.panels[k].layout, view,
     layer.display.turn, plot, layer.display.breakSize, scale, layer.display.breakShowWeak,
-    ui.core.editsOf(k), ui.core.cachedEffective(k).killed)
+    ui.core.editsOf(k), ui.core.cachedEffective(k).killed, ui.core.shownPickRows(k),
+    basisOf(breaks))
   pixels.paintMarks(w, h, g, layer.display.breakSize, scale, layer.display.breakShowPicks,
-    layer.display.breakShowModel, ink.breakPick, ink.breakModel)
+    layer.display.breakShowModel, ink.breakPick, ink.breakModel, ink.breakKept)
   var cut = newSeq[Rgba](region.w * region.h)
   for y in 0 ..< region.h:
     for x in 0 ..< region.w:

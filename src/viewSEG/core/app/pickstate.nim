@@ -111,6 +111,8 @@ type
 
 const MaxNamed = 5 ## Gather source names in the marks note before counting the rest.
 
+let NoRows = default(seq[PickMark]) ## what `markRows` lends when nothing is cached
+
 const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
 
 func unavailableMarks*(why: string): PickMarks =
@@ -156,6 +158,15 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
     let read {.cursor.} = p.reads[int64(content)]
     if fresh and (read.dirty or read.request != NoRequest): return PickMarks()
     result = read.snapshot
+
+proc markRows*(p: PickState; store: StoreId; content: ContentId): lent seq[PickMark] =
+  ## The cached completed marks of `content`, in file trace order, borrowed (no copy, for a
+  ## caller that asks every frame); empty when none are cached or were read. Not `fresh`:
+  ## the last snapshot stays while it is read again.
+  if p.readStore == store and int64(content) in p.reads:
+    result = p.reads[int64(content)].snapshot.rows
+  else:
+    result = NoRows
 
 func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
     fresh = false): Replaced =
