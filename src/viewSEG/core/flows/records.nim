@@ -1094,7 +1094,12 @@ func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource 
         name & " is not known to this gather: open it (command open file) " &
           "and send it again"
 
-func gatherContent(state: AppState; look: SourceLook): ContentId =
+when defined(testPickCount):
+  var sourceResolutions* {.threadvar.}: int ## Gather contents resolved on this thread in tests.
+
+proc gatherContent(state: AppState; look: SourceLook): ContentId =
+  when defined(testPickCount):
+    inc sourceResolutions
   let source = state.sourceMarks(look)
   if source.problem == spNone and source.standing == fsConfirmed:
     result = source.content
@@ -1168,15 +1173,27 @@ proc followPickMarks(state: var AppState) =
   ## Follow confirmed contents in panels with the first-break overlay on.
   let store = state.pickMarksStore()
   var shown: HashSet[int64]
+  var gathers: HashSet[string]
   for panel in 0..<state.panels.len:
     let target = state.pickReadTarget(panel, store)
     if target.content != NoContent:
       shown.incl int64(target.content)
     elif not target.gather.isNil:
-      for look in state.gatherSources.sourcesOf(target.gather.path):
+      gathers.incl target.gather.path
+  var inputs: GatherFollow
+  if gathers.len > 0:
+    inputs = initGatherFollow(gathers, shown, state.gatherSources.bindingRevision,
+      state.gatherEdits.contentRevision)
+    for i in 0..<state.remembered.len:
+      let file = state.remembered[i]
+      inputs.addFile(file.path, file.identity.size, file.identity.quick, file.content,
+        state.openMarkSource(i).standing)
+    if state.verdicts.resumeGather(state.records, store, inputs): return
+    for key in gathers:
+      for look in state.gatherSources.sourcesOf(key):
         let content = state.gatherContent(look)
         if content != NoContent: shown.incl int64(content)
-  state.verdicts.followMarks(state.records, store, shown)
+  state.verdicts.followMarks(state.records, store, shown, inputs)
 
 proc followRecords*(state: var AppState) =
   ## Reconcile the shown marks and hand over the frame's accumulated edits.

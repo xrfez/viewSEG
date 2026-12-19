@@ -117,6 +117,7 @@ type
     ## The edits made on the receiver gathers open: their history by the gather's key, and the
     ## write under way.
     history: Table[string, History]
+    contentRevision: int
     binds: Table[string, SourceBind] ## by path: source files not open, as last written
     held: Table[string, Held] ## by path: source files not open whose edits a gather made
     departed: Table[string, ContentId]
@@ -164,6 +165,10 @@ func current(ge: GatherEdits; look: SourceLook): bool =
   let id = ge.looked.getOrDefault(look.path, look.identity)
   id.size == look.identity.size and id.quick == look.identity.quick and ge.holds(look)
 
+func contentRevision*(ge: GatherEdits): int {.inline.} =
+  ## Changes when a source identity, held edit or write answer can change `contentFor`.
+  ge.contentRevision
+
 func contentFor*(ge: GatherEdits; look: SourceLook): Option[ContentId] =
   ## The content of a source that is not open. A newer look at different content gives
   ## none. A current source with no binding, held content or confirmed look gives zero.
@@ -198,6 +203,7 @@ proc seen*(ge: var GatherEdits; path: string; holding: FileIdentity;
   ## `holding`: the gather's edits are its own from now on when it is the content the gather
   ## read, else they leave it (`leave`), so it opens clean, as at the next start. An edit on an
   ## older gather that read other content of it is refused from now on.
+  inc ge.contentRevision
   ge.looked[path] = holding
   if path in ge.held:
     if ge.held[path].reads(holding): ge.held.del path
@@ -209,6 +215,7 @@ proc seen*(ge: var GatherEdits; looks: openArray[SourceLook];
   ## open leave it (`leave`) when it reads other content now, so the gather shows it, and
   ## writes its edits, for the content it reads. An edit on an older gather that read other
   ## content of a file is refused from now on.
+  inc ge.contentRevision
   let flying = ge.flight
   for look in looks:
     ge.looked[look.path] = look.identity
@@ -390,6 +397,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     if traces[f].len > 0:
       let k = keys[f]
       if k notin edits and f < facts.len and not facts[f].opened:
+        inc ge.contentRevision
         ge.held[looks[f].path] = Held(key: k, identity: looks[f].identity, content:
           if looks[f].standing == ssRemembered: looks[f].content else: ContentId(0))
       edits.seeded(k, looks[f])
@@ -510,6 +518,7 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
       "): it is shown for this session only."
     ge.dropDeparted(w)
     return
+  inc ge.contentRevision
   if who.len > 0:
     result.refused = true
     template takeBackEdits(e: var FileEdits) =

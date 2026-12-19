@@ -1930,6 +1930,11 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Outstanding writes are matched to the previous mark by content and file trace
   across panels. The picks table keeps its last completed marks snapshot while the
   same content refreshes. Replacement answers need a current read of that content.
+  With a receiver gather on display, the frame loop reuses the contents in the
+  marks read table while the database, visible gather keys and shot contents,
+  source binding and gather edit content revisions, and opened files' paths,
+  identities, contents and confirmation states match. A refresh or retry can
+  still send a read on that frame. Answers find their content by request id.
   An override must lie within the source trace's sample times. A shot record uses
   its in-memory index. A receiver gather keeps each trace's original span alongside
   the source file trace number before padding, cutting or shifting the samples.

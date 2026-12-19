@@ -76,8 +76,13 @@
 ## Comparing an unstamped session with the gather's stamp called the source changed.
 ## Restoring the old refusal claimed the database had no content for a now-known source.
 ## Without the spans assertion, asGathered accepted one span for a two-trace gather.
+## Skipping visible gathers missed the initial read. Ignoring the store missed a database
+## switch, and ignoring the inputs kept an old source after rebinding the same gather.
+## Resolving an unchanged gather visited all 20,000 sources again. Skipping due reads
+## on reuse lost a refresh. Replacing the request index with a scan compared 20,000
+## requests for one answer. Using a sequence for membership made 200,010,000 comparisons.
 
-import std/[assertions, json, math, options, os, sequtils, sets, strutils, tables, times]
+import std/[assertions, hashes, json, math, options, os, sequtils, sets, strutils, tables, times]
 from std/importutils import privateAccess
 import parseSEG
 from processSEG/synth import addNoise, addRicker
@@ -86,15 +91,16 @@ import viewSEG/core/[breakmodel, edits, firstbreaks, inbox, log, panels, project
 from viewSEG/core/receivergather import sfSegd
 import viewSEG/core/session {.all.}
 import viewSEG/core/state {.all.}
-import viewSEG/core/app/[dbfind, pickstate]
+import viewSEG/core/app/dbfind
+import viewSEG/core/app/pickstate {.all.} except `==`
 from viewSEG/core/app/gatheredits import WriteEntry, noteSent, seen
 import viewSEG/core/app/gathersources
 from utils/gatherfiles import gatherSession, shotTrace
 from viewSEG/core/appstate import RecWrite, Remembered, rwGather
-from viewSEG/core/pathlist import `[]`
-from viewSEG/core/reads/files import rememberedAt
+from viewSEG/core/pathlist import `[]`, add, removeAt
+from viewSEG/core/reads/files import rememberedAt, recordsWanted
 from viewSEG/core/flows/files import identify
-from viewSEG/core/flows/records import adoptRecords, handOverRecords
+from viewSEG/core/flows/records import adoptRecords, handOverRecords, followRecords, sourceResolutions
 from viewSEG/core/records/projectdbfiles import FoundDb, ProjectDb
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread, travelnames]
 import viewSEG/core/store/db
@@ -1286,6 +1292,81 @@ proc gatherSpans() =
       gather.asGathered("Receiver gather", @["first.sgy", "second.sgy"], @[0'i32, 1],
         spans = @[0.0 .. 100.0])
 
+proc manyGatherSources() =
+  privateAccess(AppState)
+  privateAccess(Remembered)
+  const Count = 20_000
+  let gather = gatherSession([0])
+  defer: discard gather.close()
+  var st: AppState
+  st.project.dir = getCurrentDir()
+  st.project.doc.id = repeat('a', 32)
+  st.recordsHome = st.project.dir
+  st.recordsPath = st.recordsWanted
+  st.recordsState = ssReady
+  st.recordsStore = StoreId(1)
+  st.sessions = @[gather]
+  st.panels = @[Panel(layers: @[recordLayer(gather.id, 0)])]
+  st.panels[0].layers[0].display.firstBreaks = true
+  var looks = newSeq[SourceLook](Count)
+  gather.gatherPaths.setLen(Count)
+  for i in 0..<Count:
+    let path = "shot-" & $i & ".sgy"
+    gather.gatherPaths[i] = path
+    looks[i] = SourceLook(path: path, standing: ssRemembered, content: ContentId(i + 1))
+  st.gatherSources.bindGather(gather.path, looks)
+  sourceResolutions = 0
+  st.followRecords()
+  doAssert sourceResolutions == Count, "first follow resolved " & $sourceResolutions
+  sourceResolutions = 0
+  st.followRecords()
+  doAssert sourceResolutions == 0, "unchanged follow resolved " & $sourceResolutions
+
+  template checkVisible(id: int; visible: bool; why: string) =
+    st.followRecords()
+    let marks = st.verdicts.marksFor(st.recordsStore, ContentId(id))
+    doAssert (marks.standing == pmWhyNot) == visible, why
+
+  looks[0].content = ContentId(Count + 1)
+  st.gatherSources.bindGather(gather.path, looks)
+  checkVisible(1, false, "old look retained")
+  st.remembered.add Remembered(path: looks[0].path, state: rsConfirmed, content: ContentId(1))
+  checkVisible(1, true, "open source missed")
+  st.remembered[0].verifying = true
+  checkVisible(1, false, "verifying source retained")
+  st.remembered[0].verifying = false
+  checkVisible(1, true, "confirmed source missed")
+  inc st.remembered[0].identity.quick
+  checkVisible(1, false, "rewritten source retained")
+  st.remembered.removeAt(0)
+  checkVisible(Count + 1, true, "closed source missed")
+  var newer = looks[0]
+  inc newer.identity.quick
+  st.gatherEdits.seen([newer], st.edits, st.parked)
+  checkVisible(Count + 1, false, "newer gather ignored")
+  st.gatherEdits.seen(looks[0].path, looks[0].identity, st.edits, st.parked)
+  checkVisible(Count + 1, true, "new identity ignored")
+  st.panels[0].layers[0].display.firstBreaks = false
+  checkVisible(Count, false, "hidden gather retained")
+  st.panels[0].layers[0].display.firstBreaks = true
+  checkVisible(Count, true, "reshown gather missed")
+  st.recordsStore = StoreId(2)
+  checkVisible(Count, true, "new database missed")
+  st.verdicts.changed(StoreChange(store: st.recordsStore, ids: @[ContentId(Count)]))
+  st.followRecords()
+  doAssert st.verdicts.marksFor(st.recordsStore, ContentId(Count)).standing == pmWhyNot,
+    "unchanged follow skipped a due read"
+
+type CountedId = distinct int64
+
+var comparisons {.threadvar.}: int
+
+proc `==`(a, b: CountedId): bool =
+  inc comparisons
+  result = int64(a) == int64(b)
+
+func hash(id: CountedId): Hash {.inline.} = hash(int64(id))
+
 proc manyShownContents() =
   const Count = 20_000
   let store = StoreId(1)
@@ -1293,6 +1374,14 @@ proc manyShownContents() =
   for id in 1..Count: shown.incl int64(id)
   var cache: PickState
   cache.followMarks(StoreThread(), store, shown)
+  var counted: HashSet[CountedId]
+  for id in shown: counted.incl CountedId(id)
+  comparisons = 0
+  cache.reconcile(counted)
+  doAssert comparisons in Count..4 * Count, "membership comparisons " & $comparisons
+  requestComparisons = 0
+  doAssert cache.readContent(Answer(store: store, request: RequestId(1))) == ContentId(0)
+  doAssert requestComparisons == 0, "read comparisons " & $requestComparisons
   cache.followMarks(StoreThread(), store, shown)
   for id in shown:
     doAssert cache.marksFor(store, ContentId(id)).standing == pmWhyNot,
@@ -1309,6 +1398,7 @@ proc main*() =
   ## project record through the tool, including database changes and an unreadable id.
   gatherSpans()
   manyShownContents()
+  manyGatherSources()
   gatherVerdicts()
   for outcome in FirstVerdict: firstVerdict(outcome)
   pendingMakes()

@@ -90,9 +90,23 @@ type
     retried: bool ## a failed read was already asked again
     snapshot: PickMarks
 
+  PickFile = object
+    path: string
+    size: int64
+    quick: uint64
+    content: ContentId
+    standing: FileStanding
+
+  GatherFollow* = object ## Inputs to the last reconciliation of shown gather marks.
+    gathers: HashSet[string]
+    records: HashSet[int64]
+    looks, edits: int
+    files: seq[PickFile]
+
   PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
     pending: OrderedTable[string, PendingFile]
     handed: seq[HandedMark] ## oldest first
+    followed: GatherFollow
     readStore: StoreId
     reads: Table[int64, MarkRead]
     readRequests: Table[uint64, ContentId]
@@ -205,21 +219,18 @@ proc changed*(p: var PickState; change: StoreChange) =
     for id in p.reads.keys:
       if change.overflow or ContentId(id) in change.ids: p.refresh(id)
 
-proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
-    shown: HashSet[int64]) =
-  ## Keep only the confirmed contents still shown, and send each due read once.
-  if p.readStore != store:
-    p.reads.clear()
-    p.readRequests.clear()
-    p.readStore = store
+proc reconcile[T](p: var PickState; shown: HashSet[T]) =
+  # The test key counts comparisons made by membership checks.
   var hidden: seq[int64] = @[]
   for id in p.reads.keys:
-    if id notin shown: hidden.add id
+    if T(id) notin shown: hidden.add id
   for id in hidden:
     p.readRequests.del(uint64(p.reads[id].request))
     p.reads.del(id)
   for id in shown:
-    discard p.reads.mgetOrPut(id, MarkRead(dirty: true))
+    discard p.reads.mgetOrPut(int64(id), MarkRead(dirty: true))
+
+proc sendDue(p: var PickState; th: StoreThread; store: StoreId) =
   for id, read in p.reads.mpairs:
     if read.dirty and read.request == NoRequest:
       read.request = th.send(picksReadRequest(store, ContentId(id)))
@@ -228,6 +239,45 @@ proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
         read.snapshot = unavailableMarks("the records database's thread has stopped")
       else:
         p.readRequests[uint64(read.request)] = ContentId(id)
+
+func initGatherFollow*(gathers: HashSet[string]; records: HashSet[int64];
+    looks, edits: int): GatherFollow =
+  ## Start a comparison with the visible gather keys and shot contents, the gather
+  ## source binding revision and the gather edit content revision.
+  GatherFollow(gathers: gathers, records: records, looks: looks, edits: edits)
+
+proc addFile*(inputs: var GatherFollow; path: string; size: int64; quick: uint64;
+    content: ContentId; standing: FileStanding) =
+  ## Include each opened file's quick identity and confirmation in path-list order.
+  inputs.files.add PickFile(path: path, size: size, quick: quick, content: content,
+    standing: standing)
+
+proc resumeGather*(p: var PickState; th: StoreThread; store: StoreId;
+    inputs: GatherFollow): bool =
+  ## Reuse the visible contents when the same gathers and records are still shown.
+  ## Refreshes and retries remain due even when no source needs resolving.
+  result = p.readStore == store and p.followed == inputs
+  if result: p.sendDue(th, store)
+
+proc followMarks*(p: var PickState; th: StoreThread; store: StoreId;
+    shown: HashSet[int64]; inputs: sink GatherFollow = GatherFollow()) =
+  ## Keep only the confirmed contents still shown, and send each due read once.
+  ## For gathers, supply the inputs that produced `shown` for the next `resumeGather`.
+  if p.readStore != store:
+    p.reads.clear()
+    p.readRequests.clear()
+    p.readStore = store
+  p.followed = inputs
+  p.reconcile(shown)
+  p.sendDue(th, store)
+
+when defined(testPickCount):
+  var requestComparisons {.threadvar.}: int
+
+  func `==`(a, b: RequestId): bool =
+    {.cast(noSideEffect).}:
+      inc requestComparisons
+    result = uint64(a) == uint64(b)
 
 func readContent*(p: PickState; ans: Answer): ContentId =
   ## The content whose outstanding read got this answer, or zero when it is another reply.
@@ -475,6 +525,7 @@ proc restart*(p: var PickState; log: var MessageLog) =
   p.handed.setLen(0)
   p.reads.clear()
   p.readRequests.clear()
+  p.followed = GatherFollow()
   p.readStore = NoStore
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =

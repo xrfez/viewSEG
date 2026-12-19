@@ -62,6 +62,7 @@ type
 
   GatherSources* = object
     ## The source files of each receiver gather open, by the gather's key.
+    bindingRevision: int
     byGather: Table[string, seq[SourceLook]]
     none: seq[SourceLook] ## always empty: what `sourcesOf` gives for a key not bound
     seen: int             ## what the edits stood at when the gathers last followed them (`behind`)
@@ -99,14 +100,20 @@ proc noteSessionChange*(look: var SourceLook; madeOn: FileIdentity; hasEdits: bo
   if hasEdits and look.standing != ssUnread and not look.showsOpen(madeOn):
     look.standing = ssChanged
 
+func bindingRevision*(g: GatherSources): int {.inline.} =
+  ## Changes when the source looks of a gather are bound, replaced or dropped.
+  g.bindingRevision
+
 proc bindGather*(g: var GatherSources; key: string; looks: sink seq[SourceLook]) =
   ## Binds the gather of key `key` to its source files, `looks` in the order of its
   ## `gatherSources`.
   g.byGather[key] = looks
+  inc g.bindingRevision
 
 proc drop*(g: var GatherSources; key: string) =
   ## Forgets the source files of the gather of key `key` (it was closed).
   g.byGather.del key
+  inc g.bindingRevision
 
 func sourcesOf*(g: GatherSources; key: string): lent seq[SourceLook] =
   ## The source files of the gather of key `key`, in the order of its `gatherSources`; none
