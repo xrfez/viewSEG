@@ -591,8 +591,10 @@ half the seen stations. Source component coverage uses distinct line and point
 pairs. Each timed shot is judged against that shared plan. Unclassified codes
 contribute to aggregate totals.
 
-Each row also sums the signal-to-noise ratio (dB) of its measured units and counts them,
-in memory only (the records database does not hold them yet). The record's first-break
+Each row also sums the signal-to-noise ratio (dB) of its measured units and counts them.
+The records database keeps the signed sum, count and both errors per shot and receiver
+and in their component rows. Untouched values are NULL. A counted row without a
+measurement stores zero for both the sum and the count. The record's first-break
 judgement on the scan's thread measures the ratio (`core/snrwindows`) and tags which trace
 carries each unit's value (`SnrCarry`), so a unit counts once: a node of named axes by its
 vertical, in All alone; a node of three unnamed components by the one copy of their shared
@@ -2022,7 +2024,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   `core/flows/records` by its request id; a failed write is said in Messages, `wait`
   names a verdict waiting for content or a write answer. A switch of the database
   reports that each unconfirmed write may not have been kept and stops tracking it.
-  A step-5 database made before `pick_mark` gains the table on its first writable
+  A step-5 database missing only `pick_mark` gains the table on its first writable
   open, in place (no version change, nothing set aside); a read-only open or a
   folder copy's check uses it without the table. Its pick reads find no marks and
   its content rows and removal plan count zero marks.

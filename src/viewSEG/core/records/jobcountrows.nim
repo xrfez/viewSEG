@@ -5,7 +5,7 @@
 ## distinguishes the component. A build given a grid also reduces the called traces
 ## to fold at their joined survey positions (`jobcountfold`, D440). Each measured unit's
 ## signal-to-noise ratio (dB) is summed and counted once (`JobTraceObservation.snrDb`,
-## `JobTraceCounts.snrSum`), in memory only.
+## `JobTraceCounts.snrSum`). The job tables keep the totals and their errors.
 
 import std/[algorithm, math, options, sequtils, sets, tables]
 import parseSEG
@@ -50,7 +50,7 @@ type
     missingComponents*: int64      ## Component gaps among present stations for this file.
     snrSum*: float64
       ## Sum of the signed SNR (dB) of the measured units: a node once, in All alone; any other
-      ## unit in All and its component's group. Kept in memory only, not stored.
+      ## unit in All and its component's group.
     snrCount*: int64 ## Measured units in `snrSum`. An unmeasured unit adds to neither.
 
   JobCountRow* = object ## Called and present stations, with their trace totals.

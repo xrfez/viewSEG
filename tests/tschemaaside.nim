@@ -5,6 +5,8 @@
 ## rename leaves the old file. A real database of the step before the shot table was
 ## keyed by time is set aside once over two opens, and the new one starts empty. So is
 ## one of the current version that lacks a table of it.
+## Without the SNR columns in step 5 an older database was accepted read-only and
+## writable. Without the warning, the log omitted what the empty database loses.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
@@ -16,7 +18,7 @@
 ## the check of the opened schema, "a step-4 database without job_owner_file was opened
 ## as current".
 
-import std/[algorithm, os, sequtils, strutils]
+import std/[algorithm, assertions, os, sequtils, strutils]
 import viewSEG/core/inbox
 import viewSEG/core/state {.all.}
 import viewSEG/core/[project, projectnif]
@@ -116,9 +118,9 @@ proc dropDb(path: string) =
   for ext in ["", "-wal", "-shm", "-journal"]:
     if fileExists(path & ext): removeFile(path & ext)
 
-proc secondOpen(path: string; kind = skProject):
+proc secondOpen(path: string; kind = skProject; mode = dmReadWrite):
     tuple[state: StoreState; why, said: string; rows: int] =
-  ## A read-write open of `path` on a store thread of its own, while another
+  ## An open of `path` on a store thread of its own, while another
   ## open in this process may still hold the file.
   var box = initInbox()
   let th = newStoreThread(box.poster)
@@ -127,7 +129,7 @@ proc secondOpen(path: string; kind = skProject):
   var said = ""
   var rows = -1
   try:
-    let id = th.openStore(path, kind)
+    let id = th.openStore(path, kind, mode)
     if id == NoStore:
       return (ssUnavailable, "the store thread has stopped", "", -1)
     discard waitUntil(block:
@@ -417,6 +419,42 @@ proc main*() =
         doAssert st.columnInt(1) == 1, "the new database has no time key"
       finally:
         fresh.close()
+
+    block beforeSnr:
+      let dir = fx.dir / "before-snr"
+      createDir(dir)
+      let path = dir / RecordsFile
+      block:
+        var old = open(path, RecordsAppId, Migrations)
+        old.exec "INSERT INTO job_receiver(line, point, traces) VALUES(1, 2, 37)"
+        for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
+          for column in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]:
+            if old.prepare("SELECT 1 FROM pragma_table_info('" & table &
+                "') WHERE name='" & column & "'").step():
+              old.exec "ALTER TABLE " & table & " DROP COLUMN " & column
+        old.exec "PRAGMA journal_mode=DELETE"
+        old.close()
+      let bytes = readFile(path)
+      let ro = secondOpen(path, mode = dmReadOnly)
+      doAssert ro.state == ssUnavailable and "read-only" in ro.why,
+        "read-only accepted step 5 without SNR"
+      doAssert readFile(path) == bytes and asideNames(dir).len == 0
+      let first = secondOpen(path)
+      doAssert first.state == ssReady, first.why
+      doAssert first.said.count("The old file is now at") == 1, first.said
+      for words in ["snr_sum", "starts empty", "survey", "shot log", "job counts", "fold",
+          "edits", "Treat as", "station moves", "trace rules", "first-break", "recount"]:
+        doAssert words in first.said, first.said
+      let aside = oldSchemaName(Migrations.len, 1)
+      doAssert asideNames(dir) == @[aside]
+      var saved = open(dir / aside, RecordsAppId, Migrations, dmReadOnly)
+      doAssert saved.prepare("SELECT 1 FROM job_receiver WHERE traces=37").step()
+      saved.close()
+      var fresh = open(path, RecordsAppId, Migrations, dmReadOnly)
+      doAssert fresh.schemaGaps(Migrations).len == 0
+      doAssert not fresh.prepare("SELECT 1 FROM job_receiver").step()
+      fresh.close()
+      doAssert "older version" notin secondOpen(path).said
 
     block stepFourIncomplete:
       # the current version, made by an earlier build of step 4 (no `job_owner_file`)

@@ -1,6 +1,7 @@
 ## The file steps of a records database copy in a project folder
 ## (`core/records/travelstore`): the stamp that makes a snapshot of the open database a folder
 ## copy, and the reading of a copy fetched from the folder.
+## Without the SNR columns in step 5 a backup missing a part error was accepted.
 ##
 ## - a stamped snapshot reads back with generation 1, a new copy id each time, the project's
 ##   id, the rollback-journal mode, the working-only rows gone and no side file beside it; the
@@ -25,7 +26,7 @@
 ## the header read of an open store file allowed, "a file open in the store"; with a link
 ## followed, "a link is read".
 
-import std/[algorithm, monotimes, os, osproc, streams, strutils, sysrand, times]
+import std/[algorithm, assertions, monotimes, os, osproc, streams, strutils, sysrand, times]
 when defined(posix):
   from std/posix import TPollfd, poll, POLLIN
 import viewSEG/core/store/db
@@ -253,6 +254,23 @@ proc main*() =
       doAssert r.problem == cpOlder, "older: " & r.words
       doAssert "older version" in r.words
       doAssert names(fetched) == listing and readFile(path) == bytes
+      removeFile(path)
+
+    block missingSnrError:
+      let path = fetched / "before-snr.vsdb"
+      copyFile(fetched / "incoming-1.vsdb", path)
+      var copy = open(path, RecordsAppId, Migrations, dmReadOnly)
+      let present = copy.scalar("SELECT count(*) FROM pragma_table_info('job_receiver_part') " &
+        "WHERE name='error_snr_count'") == 1
+      copy.close()
+      if present:
+        tweak(path, "ALTER TABLE job_receiver_part DROP COLUMN error_snr_count")
+      let bytes = readFile(path)
+      let listing = names(fetched)
+      let r = inspectCopy(path)
+      doAssert r.problem == cpOlder, "accepted backup without SNR count error"
+      doAssert "job_receiver_part.error_snr_count" in r.words, r.words
+      doAssert readFile(path) == bytes and names(fetched) == listing
       removeFile(path)
 
     block incomplete_copy_is_held:

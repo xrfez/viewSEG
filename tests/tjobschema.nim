@@ -9,6 +9,7 @@
 ## negative time and NULL against zero read back as written. `schemaGaps` names a
 ## table and a column of the current steps a database lacks. Deleting an owner row
 ## deletes its file links.
+## Without the SNR columns in step 5 the job tables lack nullable sums, counts and errors.
 ##
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
@@ -38,6 +39,7 @@ const
     "fault_spiky", "fault_dc_offset", "fault_non_finite"]
   FaultErrors = ["error_header_dead", "error_all_zero", "error_constant",
     "error_clipped", "error_spiky", "error_dc_offset", "error_non_finite"]
+  SnrCols = @["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]
   SourceCols = @[
     "id", "time_utc_us", "source_line", "shot_point", "point_index",
     "valid", "status_text", "status_known", "sequence",
@@ -49,7 +51,7 @@ const
     "error_template", "error_expected", "error_loaded", "error_traces", "error_unusable",
     "error_non_killed", "error_hydrophone", "error_vertical", "error_inline",
     "error_crossline"] &
-    @FaultErrors & @["error_rms_sum", "error_rms_count"]
+    @FaultErrors & @["error_rms_sum", "error_rms_count"] & SnrCols
   TextCols = ["source_id", "column_id", "value", "sort_class", "sort_num", "sort_exact"]
   ColumnCols = ["id", "role", "name"]
   ReceiverCols = @[
@@ -61,10 +63,10 @@ const
     "content_id", "expected_sources", "traces", "unusable", "rms_sum", "rms_count",
     "owned", "mixed_append", "contribution_rev", "reset_rev", "error_expected",
     "error_traces", "error_unusable", "error_rms_sum", "error_rms_count", "non_killed",
-    "error_non_killed"]
+    "error_non_killed"] & SnrCols
   PartCols = @["traces", "unusable"] & @Faults & @["rms_sum", "rms_count",
     "error_traces", "error_unusable"] & @FaultErrors & @["error_rms_sum",
-    "error_rms_count"]
+    "error_rms_count"] & SnrCols
   GridCols = ["id", "projection", "x0", "y0", "azimuth_deg", "bin_along", "bin_across",
     "first_inline", "first_crossline", "inlines", "crosslines", "made_at"]
   BinCols = ["grid_id", "inline", "crossline", "fold", "error_fold", "balance"]
@@ -185,6 +187,11 @@ proc main*() =
         doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
           table & "' AND strict = 1") == 1, table & " is absent or not strict"
       doAssert d.scalar("PRAGMA user_version") == 5
+      for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
+        doAssert d.scalar("SELECT count(*) FROM pragma_table_info('" & table &
+          "') WHERE [notnull]=0 AND dflt_value IS NULL AND ((name='snr_count' AND " &
+          "type='INTEGER') OR (name IN ('snr_sum','error_snr_sum','error_snr_count') " &
+          "AND type='REAL'))") == 4, table & " lacks nullable SNR figures"
       doAssert d.columns("job_source") == SourceCols, $d.columns("job_source")
       doAssert d.columns("job_source_text") == @TextCols
       doAssert d.columns("shot_column") == @ColumnCols

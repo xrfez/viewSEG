@@ -223,6 +223,7 @@ type
     traces, unusable, nonKilled: bool
     faults: array[Finding, bool]
     rmsSum, rmsCount: bool
+    snrSum, snrCount: bool
 
   SideNulls = object
     expected, loaded: bool
@@ -249,6 +250,8 @@ func missingFields(): FieldNulls =
     result.faults[f] = true
   result.rmsSum = true
   result.rmsCount = true
+  result.snrSum = true
+  result.snrCount = true
 
 proc takeInt(st: Statement; at: var int; missing: var bool): int64 =
   missing = st.columnIsNull(at)
@@ -270,6 +273,15 @@ proc readFaultErr(st: Statement; at: var int; missing: var array[Finding, bool])
   for f in Faults:
     result[f] = st.takeFloat(at, missing[f])
 
+const SnrColumns = "snr_sum, snr_count, error_snr_sum, error_snr_count"
+
+proc readSnr(st: Statement; at: var int; counts: var JobTraceCounts; errors: var JobTraceErrors;
+    nc, ne: var FieldNulls) =
+  counts.snrSum = st.takeFloat(at, nc.snrSum)
+  counts.snrCount = st.takeInt(at, nc.snrCount)
+  errors.snrSum = st.takeFloat(at, ne.snrSum)
+  errors.snrCount = st.takeFloat(at, ne.snrCount)
+
 proc readRow(db: Database; side, id: int64): StoredRead =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
   let loaded = if side == 0: "loaded_receivers" else: "loaded_sources"
@@ -280,7 +292,8 @@ proc readRow(db: Database; side, id: int64): StoredRead =
     "error_loaded, error_traces, error_unusable, error_hydrophone, error_vertical, " &
     "error_inline, error_crossline, error_header_dead, error_all_zero, error_constant, " &
     "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
-    "error_rms_count, non_killed, error_non_killed FROM " & tableOf(side) & " WHERE id = ?1")
+    "error_rms_count, non_killed, error_non_killed, " & SnrColumns & " FROM " &
+    tableOf(side) & " WHERE id = ?1")
   st.bindInt(1, id)
   if not st.step():
     return
@@ -307,11 +320,13 @@ proc readRow(db: Database; side, id: int64): StoredRead =
   result.row.errors.all.rmsCount = st.takeFloat(at, result.missing.errors.all.rmsCount)
   result.row.counts.all.nonKilled = st.takeInt(at, result.missing.counts.all.nonKilled)
   result.row.errors.all.nonKilled = st.takeFloat(at, result.missing.errors.all.nonKilled)
+  st.readSnr(at, result.row.counts.all, result.row.errors.all,
+    result.missing.counts.all, result.missing.errors.all)
   let parts = db.prepare("SELECT component, traces, unusable, fault_header_dead, " &
     "fault_all_zero, fault_constant, fault_clipped, fault_spiky, fault_dc_offset, " &
     "fault_non_finite, rms_sum, rms_count, error_traces, error_unusable, " &
     "error_header_dead, error_all_zero, error_constant, error_clipped, error_spiky, " &
-    "error_dc_offset, error_non_finite, error_rms_sum, error_rms_count FROM " &
+    "error_dc_offset, error_non_finite, error_rms_sum, error_rms_count, " & SnrColumns & " FROM " &
     partTable(side) & " WHERE " & idColumn(side) & " = ?1")
   parts.bindInt(1, id)
   var seen: array[4, bool]
@@ -342,6 +357,8 @@ proc readRow(db: Database; side, id: int64): StoredRead =
       parts.takeFloat(p, result.missing.parts[kind].errors.rmsSum)
     result.row.errors.components[kind].rmsCount =
       parts.takeFloat(p, result.missing.parts[kind].errors.rmsCount)
+    parts.readSnr(p, result.row.counts.components[kind], result.row.errors.components[kind],
+      result.missing.parts[kind].counts, result.missing.parts[kind].errors)
   for i, kind in CompKinds:
     if not seen[i]:
       result.missing.parts[kind].counts = missingFields()
@@ -354,6 +371,13 @@ proc putInt(st: Statement; at: var int; value: int64; missing: bool) =
 proc putFloat(st: Statement; at: var int; value: float64; missing: bool) =
   if missing: st.bindNull(at) else: st.bindFloat(at, value)
   inc at
+
+proc putSnr(st: Statement; at: var int; counts: JobTraceCounts; errors: JobTraceErrors;
+    nc, ne: FieldNulls) =
+  st.putFloat(at, counts.snrSum, nc.snrSum)
+  st.putInt(at, counts.snrCount, nc.snrCount)
+  st.putFloat(at, errors.snrSum, ne.snrSum)
+  st.putFloat(at, errors.snrCount, ne.snrCount)
 
 proc putFaults(st: Statement; at: var int; faults: array[Finding, int64];
     missing: array[Finding, bool]) =
@@ -387,6 +411,8 @@ func unchangedFields[T: JobTraceCounts | JobTraceErrors](missing: FieldNulls;
   result.nonKilled = missing.nonKilled and before.nonKilled == after.nonKilled
   result.rmsSum = missing.rmsSum and before.rmsSum == after.rmsSum
   result.rmsCount = missing.rmsCount and before.rmsCount == after.rmsCount
+  result.snrSum = missing.snrSum and before.snrSum == after.snrSum
+  result.snrCount = missing.snrCount and before.snrCount == after.snrCount
   for f in Faults:
     result.faults[f] = missing.faults[f] and before.faults[f] == after.faults[f]
 
@@ -411,17 +437,12 @@ func unchangedNulls(missing: RowNulls; before, after: JobStoredRow): RowNulls =
     result.parts[kind].errors = unchangedFields(missing.parts[kind].errors,
       before.errors.components[kind], after.errors.components[kind])
 
-func countsClear(c: JobTraceCounts): bool =
+func partClear[T: JobTraceCounts | JobTraceErrors](c: T): bool =
   if c.traces != 0 or c.unusable != 0 or c.rmsCount != 0 or c.rmsSum != 0: return false
+  if c.snrCount != 0 or c.snrSum != 0: return false
   for f in Faults:
     if c.faults[f] != 0: return false
-  true
-
-func errorsClear(e: JobTraceErrors): bool =
-  if e.traces != 0 or e.unusable != 0 or e.rmsCount != 0 or e.rmsSum != 0: return false
-  for f in Faults:
-    if e.faults[f] != 0: return false
-  true
+  result = true
 
 proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNulls) =
   let expected = if side == 0: "expected_receivers" else: "expected_sources"
@@ -435,7 +456,8 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
     "error_vertical=?23, error_inline=?24, error_crossline=?25, error_header_dead=?26, " &
     "error_all_zero=?27, error_constant=?28, error_clipped=?29, error_spiky=?30, " &
     "error_dc_offset=?31, error_non_finite=?32, error_rms_sum=?33, error_rms_count=?34, " &
-    "non_killed=?35, error_non_killed=?36 WHERE id=?37")
+    "non_killed=?35, error_non_killed=?36, snr_sum=?37, snr_count=?38, " &
+    "error_snr_sum=?39, error_snr_count=?40 WHERE id=?41")
   var at = 1
   st.putInt(at, row.counts.expected, missing.counts.expected)
   st.putInt(at, row.counts.loaded, missing.counts.loaded)
@@ -459,6 +481,7 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
   st.putFloat(at, row.errors.all.rmsCount, missing.errors.all.rmsCount)
   st.putInt(at, row.counts.all.nonKilled, missing.counts.all.nonKilled)
   st.putFloat(at, row.errors.all.nonKilled, missing.errors.all.nonKilled)
+  st.putSnr(at, row.counts.all, row.errors.all, missing.counts.all, missing.errors.all)
   st.bindInt(at, id)
   discard st.step()
   let del = db.prepare("DELETE FROM " & partTable(side) & " WHERE " & idColumn(side) &
@@ -470,12 +493,12 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
     "fault_clipped, fault_spiky, fault_dc_offset, fault_non_finite, rms_sum, rms_count, " &
     "error_traces, error_unusable, error_header_dead, error_all_zero, error_constant, " &
     "error_clipped, error_spiky, error_dc_offset, error_non_finite, error_rms_sum, " &
-    "error_rms_count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16," &
-    "?17,?18,?19,?20,?21,?22,?23,?24)")
+    "error_rms_count, " & SnrColumns & ") VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12," &
+    "?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)")
   for i, kind in CompKinds:
     let c = row.counts.components[kind]
     let e = row.errors.components[kind]
-    if countsClear(c) and errorsClear(e):
+    if partClear(c) and partClear(e):
       continue
     let nc = missing.parts[kind].counts
     let ne = missing.parts[kind].errors
@@ -493,6 +516,7 @@ proc writeRow(db: Database; side, id: int64; row: JobStoredRow; missing: RowNull
     ins.putFaultErr(p, e.faults, ne.faults)
     ins.putFloat(p, e.rmsSum, ne.rmsSum)
     ins.putFloat(p, e.rmsCount, ne.rmsCount)
+    ins.putSnr(p, c, e, nc, ne)
     discard ins.step()
 
 proc flagOf(db: Database; side, id: int64; column: string): int64 =
@@ -719,6 +743,8 @@ proc charge(stored: var JobStoredRow; incoming: JobCountRow) =
       err.faults[f] += abs(c.faults[f].float64)
     err.rmsSum += abs(c.rmsSum)
     err.rmsCount += abs(c.rmsCount.float64)
+    err.snrSum += abs(c.snrSum)
+    err.snrCount += abs(c.snrCount.float64)
   one(stored.errors.all, incoming.all)
   for kind in CompKinds:
     one(stored.errors.components[kind], incoming.components[kind])
@@ -735,6 +761,8 @@ proc negated(row: JobCountRow): JobCountRow =
       c.faults[f] = -c.faults[f]
     c.rmsSum = -c.rmsSum
     c.rmsCount = -c.rmsCount
+    c.snrSum = -c.snrSum
+    c.snrCount = -c.snrCount
   one(result.all)
   for kind in CompKinds:
     one(result.components[kind])
@@ -909,7 +937,8 @@ proc commitInside(db: Database; given: JobFileCommit): JobFileResult =
   JobFileResult(status: jfsApplied, revision: rev)
 
 proc commitJobFile*(db: Database; file: JobFileCommit): JobFileResult =
-  ## Commits `file` in one transaction. A failure after the owner side and before
+  ## Commits `file` in one transaction, including the signed SNR sum, measured
+  ## count and their errors per row and component. A failure after the owner side and before
   ## the fold leaves nothing. The same token, step and content sent again does not
   ## count twice. A void shot's file can update its own row and file links
   ## but leaves receiver rows and fold unchanged under both Append and Overwrite.
@@ -1029,7 +1058,9 @@ proc removeInside(db: Database; file: JobRemoveFile; grid: int64): JobFileResult
   JobFileResult(status: jfsApplied, revision: db.bumpRevision)
 
 proc removeJobFiles*(db: Database; group: JobFileRemove): seq[JobFileResult] =
-  ## Takes each file of `group` off in its own transaction. Only owners
+  ## Takes each file of `group` off in its own transaction. A mixed append or
+  ## a later destination reset charges the magnitude of the file's SNR figures
+  ## to the corresponding errors. Only owners
   ## `job_owner_file` attributes the file to are debited, and a file that debits
   ## one moves the count revision. An unreadable file and
   ## bytes that are not a counted file change nothing. Not called from inside a
@@ -1071,6 +1102,7 @@ const
     "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
     "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
     "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
+    "snr_sum = NULL, snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL, " &
     ResetOwnershipSql & ", error_template = NULL, error_expected = NULL, " &
     "error_loaded = NULL, error_traces = NULL, error_unusable = NULL, " &
     "error_non_killed = NULL, error_hydrophone = NULL, error_vertical = NULL, " &
@@ -1085,6 +1117,7 @@ const
     "fault_header_dead = NULL, fault_all_zero = NULL, fault_constant = NULL, " &
     "fault_clipped = NULL, fault_spiky = NULL, fault_dc_offset = NULL, " &
     "fault_non_finite = NULL, rms_sum = NULL, rms_count = NULL, " &
+    "snr_sum = NULL, snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL, " &
     ResetOwnershipSql & ", error_template = NULL, error_loaded = NULL, " &
     "error_expected = NULL, error_traces = NULL, error_unusable = NULL, " &
     "error_rms_sum = NULL, error_rms_count = NULL, error_non_killed = NULL, " &
@@ -1124,7 +1157,7 @@ proc clearInside(db: Database; clear: JobCountClear): JobClearResult =
     result.kind = st.columnText(2)
 
 proc clearJobCounts*(db: Database; clear: JobCountClear): JobClearResult =
-  ## Zeros every stored job count, its planned total, its RMS and its field error,
+  ## Resets stored counts, planned totals, RMS, SNR and their field errors to NULL,
   ## and empties the owned links, the reached keys, the applied steps and the fold
   ## bins, in one transaction. Survey stations, the shot log's rows, text and
   ## validity, and the preplots stay. Counts are unstarted and the generation and

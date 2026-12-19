@@ -249,7 +249,8 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
   ## to the owner even when that is not `expected`. A field every call holds, or
   ## none does, comes off exactly. Otherwise each destination is charged the
   ## field's rate. Without a rate nothing comes off and each call is charged one
-  ## opportunity.
+  ## opportunity. Each RMS or signed SNR sum follows its measured weight.
+  ## The SNR error uses the magnitude of the old sum, in dB.
   let opportunities = owner.counts.expected
   if opportunities <= 0:
     result.errors.expected = 1
@@ -268,29 +269,44 @@ func oldShare*(owner: JobStoredRow; calls: Positive; position: Natural): JobShar
 
   zipRows(result.counts, result.errors, split)
 
-  template splitRms(share, charged, held, errors: untyped) =
-    # Only the mean is known, so a sum is exact only when one call takes it all.
-    share.rmsSum =
-      if held.rmsCount > 0: held.rmsSum * (share.rmsCount.float64 / held.rmsCount.float64)
-      else: 0.0
-    charged.rmsSum =
-      if errors.rmsSum == 0 and (held.rmsSum == 0 or (calls == 1 and opportunities == 1)): 0.0
-      else: finite((held.rmsSum + errors.rmsSum) / opportunities.float64)
+  func weighted(sum: float64; weight, total: int64): float64 {.nimcall.} =
+    if total > 0: sum * (weight.float64 / total.float64) else: 0.0
 
-  splitRms(result.counts.all, result.errors.all, owner.counts.all, owner.errors.all)
+  func sumCharge(amount, error: float64): float64 =
+    # Only the mean is known, so a nonzero sum is exact only for a single call.
+    if error == 0 and (amount == 0 or (calls == 1 and opportunities == 1)): 0.0
+    else: finite((amount + error) / opportunities.float64)
+
+  template splitSums(share, charged, held, errors: untyped) =
+    share.rmsSum = weighted(held.rmsSum, share.rmsCount, held.rmsCount)
+    charged.rmsSum = sumCharge(held.rmsSum, errors.rmsSum)
+    share.snrSum = weighted(held.snrSum, share.snrCount, held.snrCount)
+    charged.snrSum = sumCharge(abs(held.snrSum), errors.snrSum)
+
+  splitSums(result.counts.all, result.errors.all, owner.counts.all, owner.errors.all)
   var classified = 0'i64
   for kind in ckHydrophone .. ckCrossline:
-    splitRms(result.counts.components[kind], result.errors.components[kind],
+    splitSums(result.counts.components[kind], result.errors.components[kind],
       owner.counts.components[kind], owner.errors.components[kind])
     classified = plus(classified, owner.counts.components[kind].traces)
   # With every trace in a named component the aggregate is their sum, so fully
   # supplied components come off exactly although the total is several per call.
-  if classified == owner.counts.all.traces and owner.errors.all == JobTraceErrors():
-    result.counts.all = JobTraceCounts()
-    result.errors.all = JobTraceErrors()
+  # A node's SNR belongs to All alone even when its axes are classified.
+  # Its uncertainty must not affect any of the trace figures.
+  let snrOnly = JobTraceErrors(snrSum: owner.errors.all.snrSum,
+    snrCount: owner.errors.all.snrCount)
+  if classified == owner.counts.all.traces and owner.errors.all == snrOnly:
+    var counts = JobTraceCounts()
+    var errors = JobTraceErrors()
     for kind in ckHydrophone .. ckCrossline:
-      zipFields(result.counts.all, result.counts.components[kind], addTo)
-      zipFields(result.errors.all, result.errors.components[kind], addTo)
+      zipFields(counts, result.counts.components[kind], addTo)
+      zipFields(errors, result.errors.components[kind], addTo)
+    counts.snrSum = result.counts.all.snrSum
+    counts.snrCount = result.counts.all.snrCount
+    errors.snrSum = result.errors.all.snrSum
+    errors.snrCount = result.errors.all.snrCount
+    result.counts.all = counts
+    result.errors.all = errors
 
 func foldChange*(action: JobFoldAction; incoming: Table[int, int64]; owner = JobStoredRow();
     oldBins: openArray[int] = []): Table[int, JobBinChange] =

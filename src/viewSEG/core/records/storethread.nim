@@ -58,7 +58,8 @@
 ## and a new empty one starts; a newer one is left for `db.open` to refuse. One of
 ## the current version that lacks a table, column, index or trigger of it (an
 ## earlier build of the same step made it) is closed and renamed aside the same way
-## after the open. A missing `pick_mark` is the exception. A writable open adds
+## after the open. The log names the saved file and what the new database lacks.
+## A missing `pick_mark` alone is the exception. A writable open adds
 ## it in place and a read-only open treats it as empty. A read-only database
 ## with any other gap is refused without renaming it. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
@@ -397,7 +398,10 @@ proc putAside(w: var Worker; s: var Slot; version: int; lacking: string): bool =
     return false
   w.say("The records database was made by an older version (" & what &
     "). The old file is now at " & aside &
-    ". Records are read again as files are opened.")
+    ". The new database starts empty. Nothing carries over, including the survey, shot log, " &
+    "job counts and fold, edits and kills, Treat as choices, station moves, trace rules and " &
+    "first-break picks. Reimport the survey and shot log, then recount the files. " &
+    "Records are read again as files are opened.")
   true
 
 proc retireOlder(w: var Worker; s: var Slot; mode: DatabaseMode): bool =

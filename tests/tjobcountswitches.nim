@@ -1,3 +1,8 @@
+## Without splitting signed SNR by measured count a replacement debited the full
+## sum on each call. Rebuilding All from the axes lost the node's measurement
+## and its error. Treating SNR uncertainty as a trace error changed the trace charge.
+## Without the weight check a zero weight gave an invalid share. Without the
+## one-call check an exact replacement was charged.
 ## The R and S switches of an add and the signed row changes they give.
 ## Seen to fail when: bytes already taken, or already counted, were counted
 ## again; an unreached row was written or a row was reset twice; a share larger
@@ -408,6 +413,51 @@ proc main*() =
       doAssert share.errors.expected == 0 and share.errors.all.rmsSum == 1.5
       doAssert share.counts.all.rmsSum == 3.0 * share.counts.all.rmsCount.float64
     doAssert loaded == 2 and spiky == 1 and sum == 6, "the old file comes off once"
+
+  block snrWithoutWeight:
+    var owner = cleanRow(row(1, 1))
+    owner.counts.all.snrSum = -0.5
+    let share = oldShare(owner, 1, 0)
+    doAssert share.counts.all.snrSum == 0, "split SNR without weight"
+    owner.counts.all.snrCount = 1
+    let exact = oldShare(owner, 1, 0)
+    doAssert exact.errors.all.snrSum == 0, "charged exact SNR"
+
+  block snrDoesNotChangeOtherFigures:
+    var owner = cleanRow(JobCountRow(expected: 2, loaded: 2))
+    owner.counts.all = JobTraceCounts(traces: 4, nonKilled: 4)
+    for kind in [ckHydrophone, ckVertical]:
+      owner.counts.components[kind] = JobTraceCounts(traces: 2, nonKilled: 2)
+    owner.errors.all.snrSum = 0.5
+    let share = oldShare(owner, 2, 0)
+    doAssert share.errors.all.traces == 0, "SNR changed the trace error"
+    doAssert share.errors.all.snrSum == 0.25, "lost SNR error"
+
+  block signedSnrShares:
+    var owner = cleanRow(row(4, 4, rms = 2))
+    owner.counts.all.snrSum = -7.5
+    owner.counts.all.snrCount = 3
+    owner.counts.components[ckVertical].snrSum = -2.5
+    owner.counts.components[ckVertical].snrCount = 1
+    for i in 0..1:
+      let share = oldShare(owner, 2, i)
+      let axis = share.counts.components[ckVertical]
+      doAssert axis.snrCount == i and axis.snrSum == -2.5 * i.float64,
+        "a component lost the SNR weight"
+      doAssert share.errors.components[ckVertical].snrSum == 0.625
+      doAssert share.counts.all.snrCount == i + 1 and
+        share.counts.all.snrSum == -2.5 * (i + 1).float64, "All lost node SNR"
+      doAssert share.errors.all.snrCount == 0.75 and share.errors.all.snrSum == 1.875
+    owner.errors.all.snrSum = 0.5
+    owner.errors.all.snrCount = 0.125
+    let charged = oldShare(owner, 2, 1)
+    doAssert charged.errors.all.snrSum == 2 and charged.errors.all.snrCount == 0.78125
+    var single = cleanRow(row(1, 1))
+    single.counts.all.snrSum = -2.5
+    single.counts.all.snrCount = 1
+    let exact = oldShare(single, 1, 0)
+    doAssert exact.counts == single.counts and exact.errors == JobRowErrors(),
+      "one measured node did not come off exactly"
 
   block sharesSumToTheOwner:
     # The calls it is given add back to the owner, not the expected slots.

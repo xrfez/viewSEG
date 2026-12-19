@@ -1,3 +1,5 @@
+## Without SNR subtraction the removed part stayed. Without charging its magnitude
+## a mixed append left the SNR error at zero.
 ## Removing a file group (`removeJobFiles`). Only owners the child table attributes
 ## are debited. One part of a split receiver comes off exactly, on its shots too. A
 ## moved copy is taken off; changed bytes and an unreadable file are not. A
@@ -10,9 +12,9 @@
 ## destination debited, "a remove debited the calls of a shot another file replaced
 ## since". Without the revision moved, "a remove did not move the count revision".
 
-import std/[os, tables]
+import std/[assertions, os]
 import viewSEG/core/store/db
-import viewSEG/core/[components, qualityreport]
+import viewSEG/core/components
 import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
 
 proc tempFolder(): string =
@@ -55,6 +57,11 @@ proc figures(expected, loaded, traces: int64; rms = 0.0; weight = 0'i64): JobCou
   result.all.nonKilled = traces
   result.all.rmsSum = rms
   result.all.rmsCount = weight
+
+func measured(expected: int64; db: float64): JobCountRow =
+  result = JobCountRow(expected: expected, loaded: 1)
+  result.all = JobTraceCounts(traces: 1, nonKilled: 1, snrSum: db, snrCount: 1)
+  result.components[ckVertical] = result.all
 
 proc seen(expected, loaded, traces: int64): JobCountRow =
   ## `figures` with every trace in one named component, as the stored row keeps them.
@@ -177,22 +184,29 @@ proc main*() =
       d.station(8.0, 9.0)
       d.shot(1000)
       d.shot(2000)
-      var first = recvFile(1, 0, 2, x, 8.0, 9.0, figures(2, 1, 1), @[x, b])
-      first.destinations = @[JobKeyedRow(shot: 1000, counts: figures(1, 1, 1)),
+      var first = recvFile(1, 0, 2, x, 8.0, 9.0, measured(2, 0), @[x, b])
+      first.destinations = @[JobKeyedRow(shot: 1000, counts: measured(1, 0)),
         JobKeyedRow(shot: 2000, counts: figures(1, 0, 0))]
-      var second = recvFile(1, 1, 2, b, 8.0, 9.0, figures(2, 1, 1), @[x, b])
+      var second = recvFile(1, 1, 2, b, 8.0, 9.0, measured(2, -2.5), @[x, b])
       second.destinations = @[JobKeyedRow(shot: 1000, counts: figures(1, 0, 0)),
-        JobKeyedRow(shot: 2000, counts: figures(1, 1, 1))]
+        JobKeyedRow(shot: 2000, counts: measured(1, -2.5))]
       doAssert d.commitJobFile(first).status == jfsApplied
       doAssert d.commitJobFile(second).status == jfsApplied
       doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 2
       doAssert d.scalar("SELECT sum(loaded_receivers) FROM job_source") == 2
+      const Tables = ["job_receiver", "job_receiver_part", "job_source", "job_source_part"]
+      for table in Tables:
+        doAssert d.flt("SELECT sum(snr_sum) FROM " & table) == -2.5
+        doAssert d.scalar("SELECT sum(snr_count) FROM " & table) == 2
       let partB = take(b, second.owners, destinations = second.destinations)
       doAssert d.removeJobFiles(JobFileRemove(files: @[partB]))[0].status == jfsApplied
       doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 2,
         "removing one part of a split receiver took the called pairs off its shots"
       doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 1000") == 1
       doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE time_utc_us = 2000") == 0
+      for table in Tables:
+        doAssert d.flt("SELECT sum(snr_sum) FROM " & table) == 0 and
+          d.scalar("SELECT sum(snr_count) FROM " & table) == 1, table & " kept removed SNR"
       let partX = take(x, first.owners, destinations = first.destinations)
       doAssert d.removeJobFiles(JobFileRemove(files: @[partX]))[0].status == jfsApplied
       doAssert d.scalar("SELECT sum(expected_receivers) FROM job_source") == 0,
@@ -307,16 +321,24 @@ proc main*() =
       let switches = JobSwitches(sources: jswAppend, receivers: jswAppend)
       doAssert d.commitJobFile(shotFile(1, 0, 2, a, 1000, figures(2, 3, 3),
         switches = switches)).status == jfsApplied
-      doAssert d.commitJobFile(shotFile(1, 1, 2, b, 1000, figures(2, 4, 4),
+      var counts = figures(2, 4, 4)
+      counts.all.snrSum = -3.25
+      counts.all.snrCount = 2
+      counts.components[ckVertical] = counts.all
+      doAssert d.commitJobFile(shotFile(1, 1, 2, b, 1000, counts,
         switches = switches)).status == jfsApplied
       doAssert d.scalar("SELECT mixed_append FROM job_source") == 1
       doAssert d.scalar("SELECT loaded_receivers FROM job_source") == 7
-      let mixed = take(b, @[JobKeyedRow(shot: 1000, counts: figures(2, 4, 4))])
+      let mixed = take(b, @[JobKeyedRow(shot: 1000, counts: counts)])
       let gone = d.removeJobFiles(JobFileRemove(files: @[mixed]))
       doAssert gone[0].status == jfsApplied, $gone[0]
       doAssert d.scalar("SELECT loaded_receivers FROM job_source") == 7,
         "a mixed append was taken off exactly"
       doAssert d.flt("SELECT error_loaded FROM job_source") == 4.0
+      for table in ["job_source", "job_source_part"]:
+        doAssert d.scalar("SELECT count(*) FROM " & table & " WHERE snr_sum=-3.25 AND " &
+          "snr_count=2 AND error_snr_sum=3.25 AND error_snr_count=2") == 1,
+          table & " lost the mixed SNR charge"
       doAssert d.scalar("SELECT count(*) FROM job_owner_file WHERE content_id = " &
         $int64(b)) == 0
       discard d

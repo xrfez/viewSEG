@@ -1014,7 +1014,23 @@ back shows the same report when the other scan inputs match. Both CSVs state the
 the scan used and the counts of traces tested and below it. Changing or clearing the minimum
 leaves stored job counts alone.
 
+### Records database upgrade
+
+The job tables now keep SNR totals. Even a schema 5 database made before those columns
+were added is incompatible. On the first writable open, viewSEG sets the entire old
+database aside beside the working file and starts empty. Messages gives the old file's
+location. Nothing carries over, including the survey, shot log, job counts and fold,
+edits and kills, Treat as choices, station moves, trace rules and first-break picks.
+Reimport the survey and shot log, then recount the files. A read-only open leaves the
+incompatible database untouched and unavailable. Import leaves an incompatible backup
+untouched.
+
 ### The project's job counts
+
+Each counted shot and receiver keeps the signed sum of measured SNR values in dB,
+the number of measured units and the error of each figure, overall and by component.
+A node contributes once to the overall figures only. A count of zero means no unit
+was measured. A measured zero dB contributes one to the count.
 
 The **Project** window's collapsed **Job counts** section (only with a project open) says
 whether counts are stored and of which gathers, and has the receiver and source switches of

@@ -7,11 +7,13 @@
 ##
 ## Seen to fail: without the generation check, "a writer from before Clear was
 ## counted". Without the transaction, "a failed kind change left the new kind".
+## Without the SNR reset, a count survived Clear. Without SNR bindings the same
+## bytes failed to restore their signed sum and weight on both sides.
 ## Without keeping the shot text, "the shot log's text was cleared".
 
-import std/[os, strutils]
+import std/[assertions, os, strutils]
 import viewSEG/core/store/db
-import viewSEG/core/qualityreport
+import viewSEG/core/[components, qualityreport]
 import viewSEG/core/records/[jobcountrows, jobcountswitches, jobcountwrite, queries, schema]
 
 proc tempFolder(): string =
@@ -59,6 +61,9 @@ proc figures(expected, loaded, traces: int64): JobCountRow =
   result.all.nonKilled = traces
   result.all.rmsSum = 10.0
   result.all.rmsCount = 2
+  result.all.snrSum = -2.5
+  result.all.snrCount = 1
+  result.components[ckHydrophone] = result.all
   result.all.faults[qfClipped] = 1
 
 proc fileOf(token: int64; content: ContentId; grid: int64; generation: int64): JobFileCommit =
@@ -70,7 +75,10 @@ proc fileOf(token: int64; content: ContentId; grid: int64; generation: int64): J
     bins: @[JobBinDelta(bin: 1, fold: 2)])
 
 proc counted(d: Database): bool =
-  not d.isNull("SELECT expected_receivers FROM job_source") and
+  for table in ["job_source", "job_receiver", "job_source_part", "job_receiver_part"]:
+    doAssert d.scalar("SELECT count(*) FROM " & table & " WHERE snr_sum=-2.5 AND " &
+      "snr_count=1 AND error_snr_sum=0 AND error_snr_count=0") == 1, table & " lost SNR"
+  result = not d.isNull("SELECT expected_receivers FROM job_source") and
     d.scalar("SELECT expected_receivers FROM job_source") == 8 and
     d.scalar("SELECT loaded_receivers FROM job_source") == 5 and
     d.scalar("SELECT traces FROM job_source") == 5 and
@@ -81,6 +89,9 @@ proc counted(d: Database): bool =
     d.scalar("SELECT count(*) FROM job_owner_file") == 1
 
 proc cleared(d: Database): bool =
+  for table in ["job_source", "job_receiver"]:
+    for col in ["snr_sum", "snr_count", "error_snr_sum", "error_snr_count"]:
+      doAssert d.isNull("SELECT " & col & " FROM " & table), table & "." & col & " survived Clear"
   const Nulls = ["template_receivers", "expected_receivers", "loaded_receivers",
     "traces", "unusable", "non_killed", "comp_hydrophone", "comp_vertical",
     "comp_inline", "comp_crossline", "fault_clipped", "rms_sum", "rms_count",

@@ -36,8 +36,8 @@ CREATE TABLE IF NOT EXISTS pick_mark(
   PRIMARY KEY(content_id, trace, source)
 ) STRICT, WITHOUT ROWID;
 """
-  ## `pick_mark`, the last table of step 5. A writable open runs it on a database a build
-  ## of step 5 from before the table made, so it is added in place: no version change,
+  ## `pick_mark`, the last table of step 5. A writable open adds it in place when
+  ## it is the only missing table and all required columns are present. No version change,
   ## nothing set aside (`storethread`).
 
 const Migrations* = @[
@@ -458,6 +458,26 @@ CREATE TABLE preplot_source(
 CREATE INDEX preplot_receiver_file ON preplot_receiver(file, n);
 CREATE INDEX preplot_source_file ON preplot_source(file, n);
 
+ALTER TABLE job_source ADD COLUMN snr_sum REAL;
+ALTER TABLE job_source ADD COLUMN snr_count INTEGER;
+ALTER TABLE job_source ADD COLUMN error_snr_sum REAL;
+ALTER TABLE job_source ADD COLUMN error_snr_count REAL;
+
+ALTER TABLE job_receiver ADD COLUMN snr_sum REAL;
+ALTER TABLE job_receiver ADD COLUMN snr_count INTEGER;
+ALTER TABLE job_receiver ADD COLUMN error_snr_sum REAL;
+ALTER TABLE job_receiver ADD COLUMN error_snr_count REAL;
+
+ALTER TABLE job_source_part ADD COLUMN snr_sum REAL;
+ALTER TABLE job_source_part ADD COLUMN snr_count INTEGER;
+ALTER TABLE job_source_part ADD COLUMN error_snr_sum REAL;
+ALTER TABLE job_source_part ADD COLUMN error_snr_count REAL;
+
+ALTER TABLE job_receiver_part ADD COLUMN snr_sum REAL;
+ALTER TABLE job_receiver_part ADD COLUMN snr_count INTEGER;
+ALTER TABLE job_receiver_part ADD COLUMN error_snr_sum REAL;
+ALTER TABLE job_receiver_part ADD COLUMN error_snr_count REAL;
+
 """ & AddPickMark]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -512,12 +532,15 @@ CREATE INDEX preplot_source_file ON preplot_source(file, n);
   ##
   ## Step 5 adds survey file provenance, headers and packed parts. The preplot
   ## tables become held points keyed by canonical line and point, index and code.
-  ## Each row refers to the survey file that supplied it. Step 5 also adds
+  ## Each row refers to the survey file that supplied it. Step 5 adds the signed
+  ## SNR sum in dB, measured-unit count and their errors to both job tables and
+  ## both component tables. Untouched fields are NULL. A counted row with no
+  ## measured units has zero sum and count. Step 5 also adds
   ## `pick_mark`, one judgement or override per content, zero-based trace and
   ## source (user or agent), removed with the content. A database from before
   ## the current step or missing a required table, column, index or trigger is
   ## set aside whole on its first writable open (`storethread`), except a step-5
-  ## one without `pick_mark`: `AddPickMark` adds it there, and a read-only open
+  ## one missing only `pick_mark`. A writable open adds it with `AddPickMark`. A read-only open
   ## uses the database without it (`withoutPickMark`).
 
 const
