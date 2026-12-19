@@ -41,6 +41,9 @@
 ## that did not end said only "did not end by itself". Without the worker
 ## saying it runs before the holder takes the heap lock, a holder that locked
 ## while the worker was still starting left it stuck before its fault.
+## Without the holder's timeout ending the process, a worker that never starts
+## still quit 7 only when main's wait expired, racing the parent's kill
+## ("worker that never starts: ended=true code=7 in 20069 ms").
 ## Windows' own job runs this test too: the "heapheld" and "quitlocked" runs
 ## are the check that the dump cannot leave the program hanging there.
 ## With the faulting thread removing the file of a dump not finished in time
@@ -399,9 +402,9 @@ when defined(windows) and not defined(console):
     nilStore()
 
   proc heapHolder() {.thread.} =
-    # Shorter than the parent's kill, so a worker that never starts ends the
-    # process with this exit code instead of "did not end by itself".
-    if waitForSingleObject(released, EndsWithin div 2) != WAIT_OBJECT_0: return
+    # Shorter than the parent's kill. Returning here left main's quit(7) racing
+    # that kill (exit 7 at 20069 ms); the timeout itself must end the process.
+    if waitForSingleObject(released, EndsWithin div 2) != WAIT_OBJECT_0: quit(7)
     discard heapLock(getProcessHeap())
     discard setEvent(arrived)
     sleepFor(60_000) # holds it until the process ends
@@ -652,6 +655,27 @@ when defined(windows) and not defined(console):
       if late and underWine:
         doAssert "\nNo crash dump: not finished within 10 s\n" in text, mode & ": " & text
 
+  proc checkNeverStarts(dir: string) =
+    ## A worker that never signals must exit 7 from the holder's shorter wait,
+    ## before the parent's kill, on the pipe and from Explorer.
+    const bound = (EndsWithin div 2 + 3_000).int64
+    block pipe:
+      let session = dir / "nostart.log"
+      let start = getMonoTime()
+      let run = runChild(@["nostart", session])
+      let took = (getMonoTime() - start).inMilliseconds
+      doAssert run.ended and run.code == 7 and took < bound,
+        "worker that never starts: ended=" & $run.ended & " code=" & $run.code &
+        " in " & $took & " ms: " & leftBehind(session, run.output)
+    block desktop:
+      let session = dir / "desktop-nostart.log"
+      let start = getMonoTime()
+      let code = launch("nostart", session)
+      let took = (getMonoTime() - start).inMilliseconds
+      doAssert code == 7 and took < bound,
+        "desktop worker that never starts: exit " & $code & " in " & $took & " ms: " &
+        leftBehind(session)
+
   proc checkHeld(dir: string) =
     ## A fault in the handlers while the run returns normally: the file keeps
     ## its line and the system ends the process.
@@ -863,6 +887,10 @@ proc child(mode, session: string) =
       if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
       discard setEvent(gate)
       joinThread(worker)
+    of "nostart": # the worker never signals: the holder's shorter wait must exit 7
+      var holder: Thread[void]
+      createThread(holder, heapHolder)
+      if waitForSingleObject(arrived, EndsWithin) != WAIT_OBJECT_0: quit(7)
     of "heaplater": # a worker faults with the loader lock; another thread then takes the heap
       var worker, third: Thread[void]
       createThread(third, heapThenLoader)
@@ -937,6 +965,7 @@ proc main*() =
     checkHeld(dir)
     checkEnds(dir, "quitlocked", QuitEndsWithin)
     checkEnds(dir, "heapheld", EndsWithin div 1000)
+    checkNeverStarts(dir)
     checkEnds(dir, "heaplater", EndsWithin div 1000, late = true)
     checkLate(dir)
     checkWarning(dir)
