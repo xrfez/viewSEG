@@ -17,11 +17,11 @@
 ## Project: without the named part, "the named Project read was refused". With Close project
 ## drawn with no project open, "Close project is offered with no project". With the project
 ## part reading the document's sensors, "the held sensor was not in project.sensors".
-## New project: without its rows in the read, "the Project read dropped project.new.make";
-## with the rows dim during a job or with no project, "Project project.new.make unavailable
-## while a job holds the project"; with Make's restart sentence dropped, "Make did not say
-## New restarts". The field-only changes fail after Allow once with "no folder was named for
-## the project" or start creation without the restart consequence. With Update's relation-file
+## New project: dropping or moving a row fails "New project rows are out of order". Dimming
+## a row with no project or during a job fails the availability check. Giving Cancel a
+## change fails "project.new.cancel must be user-only". The field-only changes fail after
+## Allow once with "no folder was named for the project" or start creation without the
+## restart consequence. With Update's relation-file
 ## refusal logged as an ignored command, "Update did not keep the relation-file sentence".
 ## With Apply's whyNot left empty when the counts differ,
 ## "an earlier output that does not fit gave no reason".
@@ -714,9 +714,7 @@ proc projectOptionsNamed() =
         doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
         doAssert row.hasKey("change") != row.hasKey("refused"), $row
         doAssert id.startsWith("project."), id
-      var wanted = @["project.new.name", "project.new.place", "project.new.adddata",
-        "project.new.presets", "project.new.make", "project.new.cancel",
-        "project.crs.change", "project.amplitude.counts",
+      var wanted = @["project.crs.change", "project.amplitude.counts",
         "project.amplitude.volts", "project.amplitude.physical"]
       if inProject:
         wanted.add ["project.adddata", "project.qc.clip-run", "project.qc.noise.choice.auto",
@@ -724,6 +722,27 @@ proc projectOptionsNamed() =
           "project.job.kind.shot", "project.job.clear", "project.close"]
       for id in wanted:
         doAssert id in ids, "the Project read dropped " & id & " " & where
+      let newIds = @["project.new.name", "project.new.place", "project.new.remove",
+        "project.new.adddata", "project.new.presets", "project.new.make", "project.new.cancel"]
+      let start = ids.len - newIds.len
+      doAssert start >= 0 and ids[start..^1] == newIds, "New project rows are out of order: " & $ids
+      let make = rows[rows.len - 2]["change"].getStr
+      for i, id in newIds:
+        let row = rows[start + i]
+        doAssert row["value"] == %"", "New project exposed the user's draft: " & $row
+        case id
+        of "project.new.remove", "project.new.cancel":
+          doAssert "Only the user" in row{"refused"}.getStr, id & " must be user-only"
+        else:
+          let change = row{"change"}.getStr
+          doAssert change == make, id & " differs from Make: " & change
+          doAssert change.startsWith("command \"new project\": projectPath (required"),
+            id & " must require projectPath: " & change
+          for field in ["projectName", "dataFolders", "takePresets"]:
+            doAssert field & " (optional" in change, id & " must describe " & field & ": " & change
+          doAssert "Requires write" in change and "the user's draft" in change and
+            "when a project is already open" in change and "connection ends" in change,
+            id & " is missing the draft, level or restart consequence: " & change
       doAssert inProject or "project.close" notin ids, "Close project is offered with no project"
       for side in ["receivers", "sources"]:
         doAssert inProject or "project.job." & side & ".files" notin ids,
@@ -743,9 +762,6 @@ proc projectOptionsNamed() =
       st.project.job = JobId(1)
       check("while a job holds the project", true)
       st.project.job = held
-    for row in readRows():
-      if row["id"].getStr == "project.new.make":
-        doAssert "starts again" in row["change"].getStr, "Make did not say New restarts: " & $row
     let reply = st.stateReport(fe, "{}")
     doAssert not reply.body.hasKey("projectOptions"), "the overview includes Project options"
     doAssert "projectOptions" in toolList(), "the Project part is missing from the tool list"

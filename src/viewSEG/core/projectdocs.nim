@@ -3,7 +3,8 @@
 ## The fixed controls are `ProjectOption` rows (`projectDocs`); a sensor, a data
 ## folder and an earlier output each have rows of their own (`sensorDocs`, `folderDocs`,
 ## `earlierDocs`); the New project window's controls are `NewProjectOption` rows
-## (`newProjectDocs`). `projectRows` lists the rows the window draws now, in draw order.
+## (`newProjectDocs`). `projectRows` lists the current Project controls in draw order,
+## followed by the New project rows, even with that window closed and all its values empty.
 ## The noise rows take their words from `noiseDocs` and from `settingsdocs`, the limits'
 ## ranges from `qclimits`.
 
@@ -67,6 +68,7 @@ type
   NewProjectOption* = enum ## The New project window's controls, in draw order.
     npName = "project.new.name"
     npPlace = "project.new.place"
+    npRemove = "project.new.remove"
     npAddData = "project.new.adddata"
     npPresets = "project.new.presets"
     npMake = "project.new.make"
@@ -95,7 +97,7 @@ const
     "it (counts), volts at the recorder's input, or ground motion or pressure through the " &
     "sensors below. Choosing volts or physical units adds the raw amplitude to the status bar."
     ## The tooltip of each of the three Raw amplitude in choices.
-  ChoosePlaceWords* = "Choose..."           ## The label of the New project window's button for its place.
+  ChoosePlaceWords* = "Choose..."           ## The New project window's place button label.
   ProjectDocsRefusal = "Only the user can do this, in the Project window."
   KeepOnly = " Requires keep."
   QcCommand = "command \"" & $ckQcLimits & "\": "
@@ -177,7 +179,8 @@ func jobDocs(st: AppState; result: var array[ProjectOption, OptionDoc]) =
 proc projectDocs*(st: AppState): array[ProjectOption, OptionDoc] =
   ## The window's fixed rows with their state now. A row the window does not draw now (Update
   ## when no original changed, Clear for a limit the project does not keep) still has its
-  ## words; `projectRows` lists only those drawn.
+  ## words. `projectRows` lists those drawn, followed by the New project rows with empty
+  ## values even when New project is closed.
   let own = st.project.doc.qcLimits
   let a = st.amplitudeInEffect
   let n = st.noiseInEffect
@@ -328,16 +331,18 @@ func folderDocs*(st: AppState; i: int): array[FolderPart, OptionDoc] =
   else: result[fpList].available = false
 
 func newProjectDocs*(): array[NewProjectOption, OptionDoc] =
-  ## The New project window's rows. They hold with a project open, with none and while a job
-  ## holds the project: a command sent then is answered by a log line, not by a dim control.
-  ## The field rows give the whole Make command with the agent's own arguments.
-  ## The window dims Make the project itself until it has a name and a place that fit.
+  ## The New project controls in draw order. The rows are always read with empty values.
+  ## The user's draft stays in the window, where each data folder has a Remove button and
+  ## Make the project is dimmed until the name and place fit.
   result[npName] = OptionDoc(label: "Name",
     explain: "The project's name: its folder is made under this name",
     change: NewProjectChange)
   result[npPlace] = OptionDoc(label: "Made in",
     explain: "The folder the project's folder is made in",
     change: NewProjectChange)
+  result[npRemove] = OptionDoc(label: "Remove",
+    explain: "Remove this folder from the draft data folders",
+    refused: "Only the user can remove a data folder from the draft in the New project window.")
   result[npAddData] = OptionDoc(label: "Add a data folder...",
     explain: "A folder of the job's seismic files (several can be added)",
     change: NewProjectChange)
@@ -418,8 +423,9 @@ proc optionDrawn(st: AppState; option: ProjectOption): bool =
   of poCrsChange, poAmpCounts..poAmpPhysical: true
 
 iterator projectRows*(st: AppState): OptionDoc =
-  ## The Project controls in draw order for the agent's named read. Sensor rows give the
-  ## units in effect. Close project gives the reason an agent would be refused.
+  ## The Project controls in draw order for the agent's named read, followed by the New
+  ## project rows even when New project is closed. All New project row values are empty.
+  ## Sensor rows give the units in effect. Close project gives the reason for a refusal.
   var fixed = st.projectDocs
   let closeWhy = st.projectCloseRefusal
   fixed[poClose].whyNot = closeWhy

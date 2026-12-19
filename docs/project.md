@@ -1102,9 +1102,9 @@ with no files open or survey loaded. With no project open, the new project opens
 A data folder selected twice is kept once, with its first spelling. If New is
 refused, one sentence says why and the current project stays open.
 The window's labels and tooltips come from the same table as the agent's
-`projectOptions` rows `project.new.name`, `.place`, `.adddata`, `.presets`, `.make` and
-`.cancel`. Cancel applies to the user's draft in the window. The other rows give the full
-`new project` command.
+`projectOptions` rows `project.new.name`, `.place`, `.remove`, `.adddata`, `.presets`,
+`.make` and `.cancel`. The rows are always listed with empty values. Remove and Cancel
+apply to the user's draft in the window. The other rows give the full `new project` command.
 New writes the current docking, floating windows, sizes and visibility to the new project's
 `layout.nif` when an arrangement is available. The new project starts with an empty window
 book. Automatic creation of the default project starts with unfiltered plots and skips
@@ -1117,7 +1117,7 @@ It holds the lock through cleanup. On Windows the exclusive handle prevents safe
 the lock file during cleanup, so the file stays and can be reused on retry. The error names
 any new files or folders that viewSEG could not remove.
 
-**A project change is a new start of the program.** **Project > Open project...** (a folder
+**Changing an open project starts viewSEG again.** **Project > Open project...** (a folder
 dialog), **Project > Recent projects**, a drop of a project folder, **Project > New project**
 and **Project > Close project** do what quitting does: survey work finishes, other running jobs are asked to stop, and
 the settings, window layout, project and edits are written within the quit's usual time

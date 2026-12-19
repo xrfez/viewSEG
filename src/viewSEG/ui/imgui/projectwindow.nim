@@ -139,6 +139,7 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
       "once, never again), its filters, presets and windows. Copy the folder to hand the job " &
       "over. Data folders are never written to.")
     igTextUnformatted(rows[npName].label.cstring, nil)
+    marks.mark("newproject.name.label")
     igSameLine(igGetFontSize() * 7, -1)
     igSetNextItemWidth(-1)
     discard igInputText("##projectname", cast[cstring](addr ui.name[0]), csize_t(ui.name.len),
@@ -147,6 +148,7 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     tip(rows[npName].help, addr marks, "newproject.name")
     let name = ($cast[cstring](addr ui.name[0])).strip
     igTextUnformatted(rows[npPlace].label.cstring, nil)
+    marks.mark("newproject.place.label")
     igSameLine(igGetFontSize() * 7, -1)
     igTextUnformatted((if ui.place.len > 0: ui.place else: "(choose a place)").cstring, nil)
     igSameLine(0, -1)
@@ -159,7 +161,10 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
       igPushID_Int(cint(i))
       igTextUnformatted((IconFolder & "  " & d).cstring, nil)
       igSameLine(0, -1)
-      if igSmallButton("Remove"): gone = i
+      if igSmallButton(rows[npRemove].label.cstring): gone = i
+      let mark = "newproject.remove." & $i
+      marks.mark(mark)
+      tip(rows[npRemove].help, addr marks, mark)
       igPopID()
     if gone >= 0: ui.data.delete(gone)
     if ui.data.len == 0: igTextDisabled("None yet: add the folders the job's records are in.")

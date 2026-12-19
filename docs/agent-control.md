@@ -15,10 +15,9 @@ program you run, on your own computer, that connects to a socket file.
   listens on the socket you name instead of the default one.
 - Or, in a running program: **Tools > Agent control**. Click it again to turn it off.
 
-It stays on for that run only; the next start has it off again. A project change, the
-agent's or the user's, quits the program and starts it again in the project chosen
-(docs/project.md): when agent control is on then, the new start has it on, at the same socket
-and the same level. To an agent, a project change ends this instance and starts a new one.
+It stays on for that run only. When a project is already open, a change of project quits
+the program and starts it again in the project chosen (docs/project.md). The new start keeps
+agent control on at the same socket and level if it was on when the project changed.
 The sure sign is the connection closing, or a call answered that viewSEG is closing or not
 running; a reply's `restarting` says it is coming. Then call again until it answers and read
 `state` again: `project` names the one open. Nothing else means a restart.
@@ -241,7 +240,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `compare` | no | The compare window: slots A and B, the correlation table and the Explain texts. |  |
 | `compareOptions` | no | The Compare two traces controls and display settings, only when named. |  |
 | `settingsOptions` | no | The Settings window controls and their current values, only when named. |  |
-| `projectOptions` | no | The Project window controls and their current values, only when named. |  |
+| `projectOptions` | no | The current Project controls and the New project rows with empty values even when New project is closed. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -604,9 +603,10 @@ checkbox and the live agent level are changed by the user.
 Request `{"parts":["projectOptions"]}` for the Project window's labels, tooltips and current
 values in draw order, the rows it draws now: with no project open only the coordinate system
 and the sensors, with one also the data folders, the survey, the QC limits, the job counts and
-Close project. The New project rows (`project.new.name`, `.place`, `.adddata`, `.presets`,
-`.make`, `.cancel`) come last. The window's draft belongs to the user, who can Cancel.
-The other five rows give the same `new project` command
+Close project. The New project rows come last in draw order (`project.new.name`, `.place`,
+`.remove`, `.adddata`, `.presets`, `.make`, `.cancel`). They are always listed with empty
+values, even while the window is closed. The window's draft belongs to the user, who can
+Remove a draft data folder or Cancel. The other five rows give the same `new project` command
 as Make the project. Send your own required `projectPath` and any of the optional
 `projectName`, `dataFolders` and `takePresets` fields. Creation requires `write`. The program
 restarts in the new project when a project is already open, and the connection ends. With no

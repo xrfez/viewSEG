@@ -122,7 +122,8 @@ const
     StatePart(name: "settingsOptions",
       about: "The Settings window controls and their current values, only when named."),
     StatePart(name: "projectOptions",
-      about: "The Project window controls and their current values, only when named."),
+      about: "The current Project controls and the New project rows with empty values " &
+        "even when New project is closed. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1466,7 +1467,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## independently of the frontend. `compareOptions` gives the Compare controls and
   ## its `compareShow` object in the form the display command takes, only when named.
   ## `settingsOptions` gives the Settings controls and the command-ready `noiseOptions`.
-  ## `projectOptions` gives the Project window's controls as it draws them now.
+  ## `projectOptions` gives the current Project controls, followed by the New project rows
+  ## with empty values even while New project is closed.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.

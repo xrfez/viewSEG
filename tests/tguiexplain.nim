@@ -70,6 +70,8 @@
 ## Changing the New project Make the project help in the table while drawing its old words
 ## fails "New project project.new.make tooltip cut"; changing its label in the table while
 ## drawing the old one fails "New project project.new.make label differs from the named read".
+## Drawing "Other" in place of Name or Remove fails "New project project.new.name label differs
+## from the named read" or "New project project.new.remove label differs from the named read".
 ##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
@@ -94,6 +96,7 @@ import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
+from viewSEG/ui/imgui/icons import IconOpenFolder
 from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/maplayers
@@ -202,12 +205,12 @@ proc drawsTooltip(text, name: string; cutFrames: var int): bool =
     " glyph vertices drawn of " & $expectedFull & " expected"
   result = false
 
-proc drawsButtonLabel(draw: ptr ImDrawList; rect: Rect; text: string): bool =
-  let pad = igGetStyle().FramePadding
+proc drawsLabel(draw: ptr ImDrawList; rect: Rect; text: string;
+    inset = igGetStyle().FramePadding): bool =
   let scale = igGetIO_Nil().DisplayFramebufferScale
   let origin = igGetMainViewport().Pos
-  let pos = ImVec2_c(x: origin.x + rect.pos.x / scale.x + pad.x,
-    y: origin.y + rect.pos.y / scale.y + pad.y)
+  let pos = ImVec2_c(x: origin.x + rect.pos.x / scale.x + inset.x,
+    y: origin.y + rect.pos.y / scale.y + inset.y)
   let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
   defer: ImDrawList_destroy(expected)
   expected.ImDrawList_ResetForNewFrame()
@@ -1203,7 +1206,7 @@ proc main*() =
           if row["id"].getStr == "outputBinary." & id:
             label = row["label"].getStr
         doAssert rect.size.x > 0 and label.len > 0, "the Binary header " & id & " button is missing"
-        doAssert drawsButtonLabel(window.DrawList, rect, label),
+        doAssert drawsLabel(window.DrawList, rect, label),
           "Binary header " & id & " label differs from the named read: " & label
     step("the binary button labels match the named read", binaryButtonLabels, after(2))
     for (id, mark) in [("save", "output.binary.save"), ("save.new", "output.binary.savenew"),
@@ -1363,6 +1366,10 @@ proc main*() =
       projectTip(id, mark)
     projectTip("project.adddata", "project.adddata")
 
+    # Keep the draft path short enough for Remove to fit at the window's default width.
+    step("browse the New project data folder", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[land.parentDir], showFirst: false)),
+      proc (f: FrameInfo): bool = f.core.fileList.folder == land.parentDir)
     click("menu.Project")
     click("menu.New project...")
     step("the New project window is drawn and in front", proc (f: FrameInfo) =
@@ -1372,21 +1379,35 @@ proc main*() =
       let window = igFindWindowByName("###newproject")
       doAssert window != nil, "the New project window is not shown"
       let part = f.report("""{"parts":["projectOptions"]}""")["projectOptions"]
-      for (id, mark) in [("project.new.make", "newproject.make"),
-          ("project.new.cancel", "newproject.cancel")]:
+      let style = igGetStyle()
+      let pad = style.FramePadding
+      let checkbox = ImVec2_c(x: igGetFrameHeight() + style.ItemInnerSpacing.x, y: pad.y)
+      for (suffix, mark, prefix, inset) in [
+          ("name", "name.label", "", ImVec2_c()),
+          ("place", "place.label", "", ImVec2_c()),
+          ("remove", "remove.0", "", ImVec2_c(x: pad.x)),
+          ("adddata", "adddata", IconOpenFolder & "  ", pad),
+          ("presets", "presets", "", checkbox),
+          ("make", "make", "", pad),
+          ("cancel", "cancel", "", pad)]:
+        let id = "project.new." & suffix
         var want = ""
         for row in part["options"]:
-          if row["id"].getStr == id: want = row["label"].getStr
-        let rect = f.markOf(mark)
+          if row["id"].getStr == id:
+            want = row["label"].getStr
+            doAssert row["value"] == %"", id & " exposed the user's draft"
+        let rect = f.markOf("newproject." & mark)
         doAssert rect.size.x > 0 and want.len > 0, "the New project " & id & " is missing"
-        doAssert drawsButtonLabel(window.DrawList, rect, want),
+        doAssert drawsLabel(window.DrawList, rect, prefix & want, inset),
           "New project " & id & " label differs from the named read: " & want
     step("the New project labels match the named read", newProjectLabels, after(2))
-    for (id, mark) in [("project.new.name", "newproject.name"),
-        ("project.new.place", "newproject.place"), ("project.new.adddata", "newproject.adddata"),
-        ("project.new.presets", "newproject.presets"), ("project.new.make", "newproject.make"),
-        ("project.new.cancel", "newproject.cancel")]:
-      reportTip("New project", "project", id, mark, rowId = id)
+    for (suffix, mark) in [("name", "name"), ("place", "place"), ("remove", "remove.0"),
+        ("adddata", "adddata"), ("presets", "presets"), ("make", "make"), ("cancel", "cancel")]:
+      let id = "project.new." & suffix
+      reportTip("New project", "project", id, "newproject." & mark, rowId = id)
+    click("newproject.remove.0")
+    step("Remove takes the data folder out of the draft", noop,
+      proc (f: FrameInfo): bool = f.projectWindows.data.len == 0)
 
     var at = 0
     var started = false
