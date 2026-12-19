@@ -6,7 +6,9 @@
 ## leaves out and why: the trace rules in effect, the traces a panel shows, the effective
 ## edits kept for it, the killed traces and those the record's template does not list.
 ## Also whether a trace is killed or reversed by the file's own edit or by a rule, and whether
-## the shown file's facts tell a row of Files its kind.
+## the shown file's facts tell a row of Files its kind. And the edits of a trace, its file's
+## and the project rules' (`traceEdits`), the own filters and time shifts a plot says it shows,
+## and a copy of the edits for a worker (`editsSnapshot`).
 ## Writers stay in `core/state` and `core/flows/`.
 
 import std/importutils
@@ -18,7 +20,7 @@ import ../[command, edits, filelist, filememory, identity, jobs, pathlist, proje
   recordingkind, references, session, survey, treatas, watch]
 import ../records/[storeprotocol, storethread]
 import ../records/queries except JoinOutcome
-import ../app/[listsync, refindexask, vibchoices]
+import ../app/[comparestate, listsync, refindexask, vibchoices]
 import ../appstate
 import ../join
 import ../app/gathersources
@@ -32,6 +34,11 @@ import ../surveyjobs
 import ../correlatejobs
 from ../correlatejobs import pilotInSpan
 from ../edits import FileEdits
+from ../compare import CompareSlot
+from ../editmarks import shiftNote
+from ../panels import Panel
+from ../processing import OwnFilter, changesSamples, ownShownWords
+from ../spectra import SpectrumWindow
 from ../references import PilotRule
 import ../tracerules
 from ../mapkinds import mfAuxiliary, mfUnlisted, fsDone
@@ -662,3 +669,186 @@ func recordingFacts*(state: AppState): RecordingFacts {.inline.} =
   ## read; not `ready` before that.
   if state.recHave: state.recFacts.applied(state.treatInForce(state.recPath))
   else: RecordingFacts()
+
+func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
+  ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
+  ## trace, a file that is not open, or no rules).
+  if state.traceRules.len == 0 or i < 0: return
+  let f = state.sessions[i].filePtr
+  if f == nil or not f[].hasKeys or t notin 0 ..< f[].len or not isSeismic(f[].index, t): return
+  let m = state.traceRules.markOf(f[].index.keys[t]) # (the index's keys, in memory)
+  if rkReversed in m.kinds: result.incl teReversed
+  if rkKilled in m.kinds: result.incl teKilled
+  if rkExcluded in m.kinds: result.incl teExcluded
+
+func traceFileEdits*(state: AppState; trace: int): set[TraceEdit] =
+  ## The edits of survey-wide trace `trace` that its file's own list holds, rules left out:
+  ## what a click on the trace's menu gives or takes away; none for a trace no open file has.
+  let i = state.findTrace(trace)
+  if i >= 0 and state.keyOf(state.sessions[i].path) in state.edits:
+    result = state.edits[state.keyOf(state.sessions[i].path)].editsOf(trace - state.sessions[i].base)
+
+func traceEdits*(state: AppState; trace: int): set[TraceEdit] =
+  ## The edits of survey-wide trace `trace` now, the file's own and the project's rules'
+  ## (`ruleEditsOf`): what the picture shows; none for a trace no open file has.
+  result = state.traceFileEdits(trace)
+  let i = state.findTrace(trace)
+  if i >= 0: result = result + state.ruleEditsOf(i, trace - state.sessions[i].base)
+
+proc editsRevision*(state: AppState): int =
+  ## Changes whenever what `editsAt` gives for any path may have changed: a file's edits shown
+  ## (`FileEdits.revision`), or an entry moved to another path or dropped. The UI thread's.
+  state.editsMoved + shownChangesHere()
+
+type
+  EditsSnapshot* = object
+    ## A copy of the per-file edits, for a worker. `byKey` is `edits`;
+    ## `alias` is `editKey` (a path opened under another name, to the key).
+    byKey*: Table[string, FileEdits]
+    alias*: Table[string, string]
+
+proc editsSnapshot*(state: AppState): EditsSnapshot =
+  ## Copies the edits and their path aliases. The UI thread takes this
+  ## before a job is submitted; the worker must not read `AppState`.
+  result.byKey = state.edits
+  result.alias = state.editKey
+
+func ownAt*(state: AppState; path: string; trace: int): tuple[has: bool; filter: OwnFilter] =
+  ## The own filter of file-index `trace` at `path`; none when the file has none.
+  if state.keyOf(path) in state.edits:
+    result = state.edits[state.keyOf(path)].ownOf(trace)
+
+proc shownOwnAt*(state: AppState; path: string; trace: int):
+    tuple[has: bool; filter: OwnFilter] =
+  ## The own filter of file-index `trace` at `path` as the plot runs it: `ownAt`'s, with a
+  ## project rule's filter on a trace the file gives none and a rule's exclusion (which runs
+  ## the trace's own filter instead of the plot's). The file's own when no rule edits the
+  ## trace or the file is not open.
+  result = state.ownAt(path, trace)
+  if state.traceRules.len == 0 or trace < 0: return
+  for s in state.sessions:
+    if s.path == path and s.filePtr != nil:
+      let eff = state.traceRules.effectiveEdits(s.filePtr[], state.editsAt(path),
+        trace .. trace)
+      if eff.ruled.len > 0:
+        result = (false, OwnFilter())
+        for f in eff.own:
+          if f.trace == trace: result = (true, f.filter)
+      return
+
+func shiftLine*(state: AppState; p: Panel): string =
+  ## What the plot says of the time shifts of the traces it shows, in the
+  ## place it names an own filter: "Trace 12: shifted +8 ms", or how many.
+  ## "" when none is shifted.
+  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
+  let i = state.findSession(p.layers[0].source.file)
+  if i < 0: return ""
+  let e = state.editsAt(state.sessions[i].path)
+  var ms = newSeq[float64](p.shown.len)
+  for k, t in p.shown:
+    ms[k] = e.shiftOf(t)
+  shiftNote(p.shown[0], ms)
+
+func traceIsSeismic*(state: AppState; id: int): bool =
+  ## Whether survey-wide trace `id` is seismic data. An auxiliary trace, or
+  ## one whose file is not open, is not.
+  let i = state.findTrace(id)
+  if i < 0: return false
+  let s = state.sessions[i]
+  let local = id - s.base
+  let f = s.filePtr
+  f != nil and local in 0 ..< f[].len and isSeismic(f[].index, local)
+
+func seismicIds*(state: AppState; ids: openArray[int]): seq[int] =
+  ## The seismic traces of `ids` (survey-wide). An auxiliary trace is left out.
+  for id in ids:
+    if state.traceIsSeismic(id): result.add id
+
+func shownShift*(state: AppState; id: int): float64 =
+  ## The time shift of survey-wide trace `id`, in milliseconds; 0 for none.
+  let i = state.findTrace(id)
+  if i < 0: return 0.0
+  let s = state.sessions[i]
+  state.editsAt(s.path).shiftOf(id - s.base)
+
+func firstAux*(state: AppState; file: int): int =
+  ## The file index of the first auxiliary trace of `sessions[file]`, or -1.
+  if file < 0 or file > state.sessions.high: return -1
+  let s = state.sessions[file]
+  let f = s.filePtr
+  if f == nil: return -1
+  for t in 0 ..< f[].len:
+    if not isSeismic(f[].index, t): return t
+  -1
+
+proc ownChangesSamples*(state: AppState; w: SpectrumWindow): bool =
+  ## Whether a trace `w` shows has an own filter that changes its samples
+  ## (a frequency filter, or one that runs instead of the plot's).
+  for t in w.traces:
+    let i = state.findTrace(t)
+    if i >= 0:
+      let s = state.sessions[i]
+      let (has, f) = state.shownOwnAt(s.path, t - s.base)
+      if has and f.changesSamples: return true
+  false
+
+func hasEditAt*(state: AppState; path: string; trace: int; edit: TraceEdit): bool =
+  ## Whether file-index `trace` at `path` has edit `edit`.
+  state.keyOf(path) in state.edits and state.edits[state.keyOf(path)].has(edit, trace)
+
+func editsOf*(state: AppState; panelIndex: int): lent FileEdits =
+  ## The edits of the file `panels[panelIndex]` shows; none when it shows
+  ## none or the file has none. Not a copy: the screen asks every frame, so
+  ## pass it on rather than keep it in a `let`, which copies.
+  # Not an `if` expression: Nim 2.4.2 copies its branch into a temporary
+  # and returns a view of that, freed on return.
+  let i = state.shownFile(panelIndex)
+  if i >= 0 and state.keyOf(state.sessions[i].path) in state.edits:
+    return state.edits[state.keyOf(state.sessions[i].path)]
+  state.noEdits
+
+func compareOnGather*(state: AppState; panelIndex: int): bool =
+  ## Whether a trace of the gather the panel shows fed a filled slot.
+  let (i, traces) = state.shownTraces(panelIndex)
+  if i < 0: return false
+  let path = state.sessions[i].path
+  template hit(slot: CompareSlot): bool =
+    slot.filled and slot.path == path and slot.trace >= 1 and (slot.trace - 1) in traces
+  hit(state.compare.compareA) or hit(state.compare.compareB)
+
+func keptEffectives*(state: AppState): int {.inline.} =
+  ## How many panels' effective edits are kept (a test's hook).
+  state.effective.len
+
+proc ownLine*(state: AppState; p: Panel): string =
+  ## What the plot says of the own filters of the traces it shows, in the
+  ## place it names its filters: "Trace 12: own filter, band-pass 10-60 Hz",
+  ## or "N traces have their own filter". "" when none change the samples.
+  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
+  let i = state.findSession(p.layers[0].source.file)
+  if i < 0: return ""
+  let pk = state.findPanel(p.id)
+  if pk < 0: return ""
+  let e = addr state.editsAt(state.sessions[i].path) # (no copy of the edits)
+  let eff = addr state.cachedEffective(pk) # (a rule's, cached; no copy)
+  var own = newSeq[OwnFilter](p.shown.len)
+  for k, t in p.shown:
+    var (has, f) = e[].ownOf(t)
+    if eff[].ruled.len > 0 and eff[].markAt(t).isSome: (has, f) = eff[].ownFilterAt(t)
+    if has: own[k] = f
+  ownShownWords(p.shown[0], own)
+
+func gatherEdited*(state: AppState; panelIndex: int): bool =
+  ## Whether a trace of the gather `panels[panelIndex]` shows has an edit,
+  ## shown or kept (an edit an agent hid for the session): then the display
+  ## header has a row for them.
+  let (i, traces) = state.shownTraces(panelIndex)
+  i >= 0 and ((state.keyOf(state.sessions[i].path) in state.edits and
+    (state.edits[state.keyOf(state.sessions[i].path)].anyIn(traces) or
+    state.edits[state.keyOf(state.sessions[i].path)].anyKeptIn(traces))) or
+    state.cachedEffective(panelIndex).ruled.len > 0) # (a project rule edits one)
+
+func traceReversed*(state: AppState; s: Session; t: int): bool =
+  ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
+  ## against reverse-all (`effectivelyReversed`'s rule).
+  state.reversedOwnOrRule(s, t) != state.editsAt(s.path).allReversed
