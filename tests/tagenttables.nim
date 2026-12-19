@@ -279,15 +279,19 @@ from utils/records import recordsReady
 
 template withFixtureProject(st: var AppState; path: string; body: untyped) =
   block:
+    var bodyPassed = false
     defer:
       if st.inProject:
         st.apply Command(kind: ckCloseProject)
-      doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
-        "the fixture project stayed open"
+      let closed = st.settle(not st.inProject and st.jobs.active.len == 0)
+      # A failed body keeps its own failure: only a passed body must leave the project closed.
+      if bodyPassed:
+        doAssert closed, "the fixture project stayed open"
       st.flushFiles()
     st.apply Command(kind: ckNewProject, projectPath: path)
     doAssert st.settle(st.inProject), "the fixture project was not made"
     body
+    bodyPassed = true
 
 const
   FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
@@ -1224,14 +1228,6 @@ proc gatherPickRows() =
       "the session-only source lost its reason"
 
 proc main*() =
-  let source = readFile(currentSourcePath())
-  for name in ["outputOptionsNamed", "outputTextOptionsNamed", "outputBinaryOptionsNamed"]:
-    let start = source.find("block " & name & ":")
-    doAssert start >= 0, "missing project options block " & name
-    let finish = source.find("\n  block ", start + 1)
-    let section = source[start ..< (if finish < 0: source.len else: finish)]
-    doAssert "withFixtureProject(st," in section and "Command(kind: ckNewProject" notin section,
-      name & " must make its fixture project with withFixtureProject"
   gatherPickRows()
   block traceQualityOptions:
     var st = initAppState()
@@ -1561,7 +1557,6 @@ proc main*() =
 
     withFixtures fx:
       withFixtureProject(st, fx.dir / "output project"):
-        doAssert st.settle(st.inProject), "no Output project"
         send(%*{"kind": "window settings", "window": "output",
           "windowPatch": {"output": {"format": "segy"}}})
         send(%*{"kind": "name pattern", "patternAction": "save",
@@ -1626,7 +1621,6 @@ proc main*() =
     doAssert "outputTextOptions" in toolList(), "the Text header read is missing from the tool list"
     withFixtures fx:
       withFixtureProject(st, fx.dir / "text project"):
-        doAssert st.settle(st.inProject), "no Text header project"
         let emptyDelete = readRows().row("delete")
         doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
           emptyDelete{"whyNot"}.getStr == NothingToDelete,
@@ -1850,7 +1844,6 @@ proc main*() =
       "the Binary header read is missing from the tool list"
     withFixtures fx:
       withFixtureProject(st, fx.dir / "binary project"):
-        doAssert st.settle(st.inProject), "no Binary header project"
         let emptyDelete = readRows().row("delete")
         doAssert emptyDelete["value"] == %"0 kept" and not emptyDelete["available"].getBool and
           emptyDelete{"whyNot"}.getStr == BinNothingToDelete,
