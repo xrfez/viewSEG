@@ -28,6 +28,8 @@
 ## Replacing the drawn Text header Save tooltip with "Keep" fails "Text header save tooltip cut".
 ## Changing the Binary header table's boValue label to "Edited value" while drawing the old
 ## Value header fails "Binary header Value label differs from the named read".
+## Changing boSave's label to "Keep set" while drawing the old Save label fails
+## "Binary header save label differs from the named read".
 ## Replacing the Filter tooltip at outbinary.nim's draw site with "Find" fails
 ## "Binary header filter tooltip cut".
 ## Replacing the enabled Delete tooltip at outbinary.nim's draw site with "Wrong" fails
@@ -120,7 +122,7 @@ proc tipOf(f: FrameInfo; mark: string): string =
   let prefix = mark & ".tip:"
   for n in f.markNames(prefix): return n[prefix.len .. ^1]
 
-proc sameTooltipGlyphs(got, want: ptr UncheckedArray[ImDrawVert]; first, count: int;
+proc sameTextGlyphs(got, want: ptr UncheckedArray[ImDrawVert]; first, count: int;
     spacing: float32): bool =
   var lineY = -1e30'f32
   var lineShift = 0'f32
@@ -177,7 +179,7 @@ proc drawsTooltip(text, name: string; cutFrames: var int): bool =
               (drawnShort, expectedFull) = (drawn, needed)
             else:
               enoughGlyphs = true
-              if drawn == needed and sameTooltipGlyphs(glyphs, want, first, needed, spacing):
+              if drawn == needed and sameTextGlyphs(glyphs, want, first, needed, spacing):
                 cutFrames = 0
                 return true
   # Allow the previous item's tooltip to linger while the pointer moves between rows.
@@ -187,6 +189,27 @@ proc drawsTooltip(text, name: string; cutFrames: var int): bool =
     cutFrames = 0
   doAssert cutFrames < 20, name & " tooltip cut: " & $drawnShort &
     " glyph vertices drawn of " & $expectedFull & " expected"
+  result = false
+
+proc drawsButtonLabel(draw: ptr ImDrawList; rect: Rect; text: string): bool =
+  let pad = igGetStyle().FramePadding
+  let scale = igGetIO_Nil().DisplayFramebufferScale
+  let origin = igGetMainViewport().Pos
+  let pos = ImVec2_c(x: origin.x + rect.pos.x / scale.x + pad.x,
+    y: origin.y + rect.pos.y / scale.y + pad.y)
+  let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+  defer: ImDrawList_destroy(expected)
+  expected.ImDrawList_ResetForNewFrame()
+  expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
+  expected.ImDrawList_AddText_FontPtr(igGetFont(), igGetFontSize(), pos, high(ImU32),
+    text.cstring, nil, 0, nil)
+  let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+  let got = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+  let count = expected.VtxBuffer.Size.int
+  if count == 0: return false
+  for first in 0..(draw.VtxBuffer.Size.int - count):
+    if sameTextGlyphs(got, want, first, count, 0):
+      return true
   result = false
 
 proc wheelDrawList(): ptr ImDrawList =
@@ -1155,6 +1178,21 @@ proc main*() =
     step("the binary name box has the keyboard", noop, proc (f: FrameInfo): bool = f.typing)
     step("a binary name is typed", proc (f: FrameInfo) = f.typeText("Survey set"),
       proc (f: FrameInfo): bool = f.markNames("output.binary.save.dim").len == 0)
+    proc binaryButtonLabels(f: FrameInfo) {.nimcall.} =
+      let window = igFindWindowByName(BinaryWindowTitle.cstring)
+      doAssert window != nil, "the Binary header editor is not shown"
+      let part = f.report("""{"parts":["outputBinaryOptions"]}""")["outputBinaryOptions"]
+      for (id, mark) in [("save", "save"), ("save.new", "savenew"), ("delete", "delete"),
+          ("cancel", "cancel")]:
+        let rect = f.markOf("output.binary." & mark)
+        var label = ""
+        for row in part["options"]:
+          if row["id"].getStr == "outputBinary." & id:
+            label = row["label"].getStr
+        doAssert rect.size.x > 0 and label.len > 0, "the Binary header " & id & " button is missing"
+        doAssert drawsButtonLabel(window.DrawList, rect, label),
+          "Binary header " & id & " label differs from the named read: " & label
+    step("the binary button labels match the named read", binaryButtonLabels, after(2))
     for (id, mark) in [("save", "output.binary.save"), ("save.new", "output.binary.savenew"),
         ("cancel", "output.binary.cancel")]:
       reportTip("Binary header", "outputBinary", id, mark)

@@ -58,7 +58,7 @@ const
       explain: "Close without changing the project. Esc does the same.")]
 
 func binaryLabel*(option: BinaryOption): string {.inline.} =
-  ## The words the control draws as its label (the name and filter boxes, as their hint).
+  ## The label drawn by the window. The name and filter boxes use it as their hint.
   Words[option].label
 
 func binaryTip*(option: BinaryOption): string {.inline.} =

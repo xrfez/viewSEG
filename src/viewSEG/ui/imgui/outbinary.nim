@@ -247,7 +247,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
       elif not taken and names.len >= MaxOutputBinaries: outputBinaryCap()
       else: ""
     igBeginDisabled(saveWhy.len > 0)
-    if igButton((SaveButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): save = true
+    if igButton((boSave.binaryLabel & "##binary").cstring, ImVec2_c(x: 0, y: 0)): save = true
     igEndDisabled()
     marks.mark("output.binary.save")
     tip(if saveWhy.len > 0: saveWhy else: boSave.binaryTip)
@@ -255,7 +255,7 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     igSameLine(0, -1)
     let newWhy = if saveWhy.len > 0: saveWhy elif taken: BinNameTaken else: ""
     igBeginDisabled(newWhy.len > 0)
-    if igButton((SaveNewButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
+    if igButton((boSaveNew.binaryLabel & "##binary").cstring, ImVec2_c(x: 0, y: 0)): saveNew = true
     igEndDisabled()
     marks.mark("output.binary.savenew")
     tip(if newWhy.len > 0: newWhy else: boSaveNew.binaryTip)
@@ -263,12 +263,12 @@ proc drawBinaryEditor*(ui: var BinaryEditorUi; st: AppState; t: Theme; marks: va
     igSameLine(0, -1)
     let dropWhy = if why.len > 0: why elif not taken: BinNothingToDelete else: ""
     igBeginDisabled(dropWhy.len > 0)
-    if igButton((DeleteButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): drop = true
+    if igButton((boDelete.binaryLabel & "##binary").cstring, ImVec2_c(x: 0, y: 0)): drop = true
     igEndDisabled()
     marks.mark("output.binary.delete")
     tip(if dropWhy.len > 0: dropWhy else: boDelete.binaryTip)
     igSameLine(0, -1)
-    if igButton((CancelButton & "##binary").cstring, ImVec2_c(x: 0, y: 0)): cancel = true
+    if igButton((boCancel.binaryLabel & "##binary").cstring, ImVec2_c(x: 0, y: 0)): cancel = true
     marks.mark("output.binary.cancel")
     tip(boCancel.binaryTip)
     if focused:
