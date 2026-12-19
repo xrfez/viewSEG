@@ -332,6 +332,13 @@ watch stops until the scan, which runs as a job, is done).
 `core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
 `partnerOf`, `surveyInEffect`, `indexCache`, `adoptDerived` and `watchRecording`.
 
+`core/flows/references.nim` coordinates storing, generating, selecting, deleting and renaming
+archive entries. It takes completed reference jobs, updates the archive and open views, and
+clears a selection when its entry is deleted. It uses `base` to apply selection and command
+rules, `survey` to mark the project document changed, `files` to restart correlation and
+`plots` to show when a deleted reference is no longer available. `core/state` dispatches
+the commands and job replies.
+
 `core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
 record's noise check and the map filters. It starts and cancels pick jobs, takes their
 results, and keeps track of the results and guides each panel uses. It calls `plots` to

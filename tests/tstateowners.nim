@@ -187,6 +187,11 @@ const
     ("core/flows/plots", "core/flows/base"),
     # a vibrator plot's roles and weights kept in the project's document are written later
     ("core/flows/plots", "core/flows/survey"),
+    # An archive choice marks the project changed, refreshes correlation and updates plots.
+    ("core/flows/references", "core/flows/base"),
+    ("core/flows/references", "core/flows/files"),
+    ("core/flows/references", "core/flows/plots"),
+    ("core/flows/references", "core/flows/survey"),
     # Replacing a file closes unused sessions and keeps files used by analysis windows.
     ("core/flows/files", "core/flows/base"),
     ("core/flows/files", "core/flows/plots"),
@@ -226,12 +231,13 @@ const
     ("takeWatched", 62), ("editTraces", 112),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
-    ("takeReferences", 79), ("treatAs", 67), ("applyCommand", 282),
+    ("treatAs", 67), ("applyCommand", 282),
     ("drainInbox", 247)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
+    ("core/flows/references.nim", "takeReferences", 79),
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "takeMade", 66),

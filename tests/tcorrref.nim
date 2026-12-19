@@ -606,7 +606,8 @@ proc main*() =
     # own stored keys "pilot" and "pilotAux" (a stored file's keys are not renamed) and the
     # format word of a SEG-D header (core/headers.nim, not scanned). Seen to fail with the
     # word back in `NoFilePilot` ("the pilot is taken from the record"), and with the literal
-    # "the pilot is gone" in `core/reads/files.nim` or `core/flows/base.nim`.
+    # "the pilot is gone" in `core/reads/files.nim`, `core/flows/base.nim`, or
+    # `core/flows/references.nim`, all reached by the folder scan below.
     for k in CommandKind:
       doAssert "pilot" notin ($k).toLowerAscii, "a command kind says pilot: " & $k
     let root = currentSourcePath().parentDir.parentDir
