@@ -8,7 +8,9 @@
 ## saves it at once, so the comparisons of `layout.nif` leave the arrangement out and keep the
 ## windows book byte for byte.
 ##
-## Seen to fail: with the size control not posting its patch, "the drag reaches the book"
+## Seen to fail: without waiting for the reopened project's survey check
+## (`surveyRefusal == srfNone`) the next step's load was refused under load and "the drawn
+## scale matches the book did not happen" (2 of 8 runs); with the size control not posting its patch, "the drag reaches the book"
 ## never happened; with the tick not posted, "the tick reaches the book" never happened.
 ## With the layout file looked up on the window's thread, the UI thread called the file
 ## system (`stat` of `layout.nif`) after the drag, the tick, the reopen and the quit.
@@ -19,6 +21,7 @@
 import std/[monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, project, state, windowbook]
 import viewSEG/ui/imgui/app
+import viewSEG/core/flows/files as flowFiles
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
 
@@ -152,7 +155,10 @@ proc main*() =
       f.apply Command(kind: ckOpenProject, projectPath: job)
       true
     proc reopened(f: FrameInfo): bool =
-      if not (f.core.inProject and f.core.project.dir == job and f.core.jobs.active.len == 0):
+      # The survey check of the reopened project still runs after its jobs are idle; a load
+      # asked of the program meanwhile is refused, not queued.
+      if not (f.core.inProject and f.core.project.dir == job and f.core.jobs.active.len == 0 and
+          f.core.surveyRefusal == srfNone):
         return false
       doAssert readFile(layoutPath).withoutArrangement == bytes.withoutArrangement,
         "opening the project again wrote layout.nif"
