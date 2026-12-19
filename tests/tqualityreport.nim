@@ -8,7 +8,10 @@
 ## saw 4 rows. With the lacking set computed from the first file's notes only,
 ## `a_station_lacking_a_component_is_listed_and_counted` saw no lacking station.
 
-import std/[assertions, math, strutils]
+## Omitting the SNR columns left both CSV headers short. Removing the unmeasured case
+## gave a tested count where the report should say SNR not measured.
+
+import std/[assertions, math, options, strutils]
 import processSEG/qc/amplitude
 import viewSEG/core/missingreport except StationRow, StationSortColumn, SortSpec
 import viewSEG/core/qualityreport
@@ -243,6 +246,9 @@ proc main*() =
     add(b, "two.sgd", 10, 1, 1, {qfClipped})
     let report = qualityReport(b)
     let stations = stationsCsv(report.stations)
+    doAssert stations.splitLines[0].endsWith(",tested (SNR),low SNR") and
+      totalsCsv(report.totals).splitLines[0].endsWith(",tested (SNR),low SNR,minimum SNR (dB)"),
+      "CSV lacks SNR"
     doAssert stations.splitLines[0].startsWith("line,point,lacking components,files lacking,seen,"), stations
     doAssert stations.splitLines[1].startsWith("10,1,,0,3,0,3,"), stations
     for line in stations.splitLines:
@@ -250,6 +256,27 @@ proc main*() =
     let totals = totalsCsv(report.totals)
     doAssert totals.startsWith("files,traces,killed,bad,stations,"), totals
     doAssert "\n2,3,0,3,1,1,0," in totals, totals
+
+  block snrAcrossFiles:
+    var b = initQualityBuild()
+    for file in ["a", "b"]:
+      var part = initQualityBuild()
+      part.addTrace(TraceNote(file: file, line: 1, point: 1, snrTested: true, lowSnr: file == "a"))
+      part.addTrace(TraceNote(file: file, line: 1, point: 2, snrTested: true))
+      part.addTrace(TraceNote(file: file, line: 1, point: 3, killed: true, snrTested: true,
+        lowSnr: true))
+      b.absorb(part)
+    let report = qualityReport(b)
+    let t = report.totals
+    doAssert t.bad == 0 and t.snrTested == 4 and t.lowSnr == 1, "SNR merge"
+    let lines = stationsCsv(report.stations).splitLines
+    doAssert lines[1].endsWith(",2,1") and lines[2].endsWith(",2,0") and
+      lines[3].endsWith(",,"), "blank versus zero"
+    doAssert totalsCsv(t, ssSources, some(-2.5)).splitLines[1].endsWith(",4,1,-2.5")
+    doAssert t.snrNote(some(6.0)) == "Low SNR 1 of 4 tested (below 6 dB)", "tested words"
+    doAssert Totals().snrNote(some(0.0)) == "SNR not measured", "unmeasured words"
+    doAssert Totals().snrNote(none(float64)) ==
+      "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.", "unchecked words"
 
   block noisy_and_weak_counts_and_empty_cells:
     var b = initQualityBuild()
@@ -275,10 +302,11 @@ proc main*() =
     doAssert t.noisyTested == 3 and t.noisy == 1 and t.weakTested == 5 and t.weak == 3 and
       t.bad == 0, $t
     let lines = stationsCsv(report.stations).splitLines
-    doAssert lines[0].endsWith(",tested (noisy),noisy,tested (weak),weak"), lines[0]
-    doAssert lines[1].endsWith(",3,1,4,2") and lines[2].endsWith(",0,,0,") and
-      lines[3].endsWith(",0,,1,1"), $lines
-    doAssert totalsCsv(report.totals).splitLines[1].endsWith(",3,1,5,3,0,0,0,0,0,0")
+    doAssert lines[0].endsWith(
+      ",tested (noisy),noisy,tested (weak),weak,tested (SNR),low SNR"), lines[0]
+    doAssert lines[1].endsWith(",3,1,4,2,,") and lines[2].endsWith(",0,,0,,,") and
+      lines[3].endsWith(",0,,1,1,,"), $lines
+    doAssert totalsCsv(report.totals).splitLines[1].endsWith(",3,1,5,3,0,0,0,0,0,0,,,")
     let words = statisticLines(t, ssReceivers, true)
     doAssert "Noisy: 1 of 3 tested (33.33%)" in words and "Weak: 3 of 5 tested (60%)" in words,
       $words
@@ -289,7 +317,7 @@ proc main*() =
     doAssert rows[0].point == 2 and rows[1].point == 4, $rows
     var empty = initQualityBuild()
     empty.noted("c.sgd", 3, false, false, false, false)
-    doAssert totalsCsv(qualityReport(empty).totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0")
+    doAssert totalsCsv(qualityReport(empty).totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0,,,")
     for line in statisticLines(qualityReport(empty).totals, ssReceivers, false):
       doAssert "Noisy" notin line and "Weak" notin line, line
 

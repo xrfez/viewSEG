@@ -27,6 +27,7 @@ type
   ExportAsk* = object
     rows*: seq[StationRow]
     totals*: Totals
+    minSnrDb*: Option[float64]        ## The scan minimum at the time the rows were selected.
     side*: StationSide
     taken*: ProtectedFiles            ## files the CSV must not replace
     withStats*, live*: bool
@@ -326,7 +327,8 @@ proc consider(ui: var QualityUi; st: var AppState) =
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
-  ## the statistics beside it when asked. `path` gains ".csv" when it has no extension.
+  ## the statistics beside it when asked. Both files state the scan minimum and SNR result.
+  ## `path` gains ".csv" when it has no extension.
   ## A file the scan read, one open in viewSEG, or one of the project's own (`exportTaken`)
   ## is not written: the window says so, and the file is left as it was.
   if not ui.ask.live: return
@@ -350,9 +352,10 @@ proc startExport*(ui: var QualityUi; st: AppState; path: string) =
     ctx.checkCancelled()
     if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
       raise newException(IOError, ExportIsData)
-    let head = "# " & ask.side.stationNoun & " stations\n"
+    let head = "# " & ask.side.stationNoun & " stations\n# Minimum SNR (dB)," &
+      minimumText(ask.minSnrDb) & "\n# " & ask.totals.snrNote(ask.minSnrDb) & "\n"
     writeCsv(dest, head & stationsCsv(ask.rows))
-    if ask.withStats: writeCsv(beside, head & totalsCsv(ask.totals, ask.side)))
+    if ask.withStats: writeCsv(beside, head & totalsCsv(ask.totals, ask.side, ask.minSnrDb)))
 
 proc pollExport(ui: var QualityUi; st: AppState) =
   if ui.exportJob == NoJob: return
@@ -542,7 +545,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     for i in filterStations(report.stations, text): rows.add report.stations[i]
     let taken = exportTaken(st, r.paths)
     ui.ask = ExportAsk(rows: rows, totals: report.totals, side: side, taken: taken,
-      withStats: ui.withStats, live: true)
+      minSnrDb: r.minSnrDb, withStats: ui.withStats, live: true)
     out0.exportAsked = true
     out0.exportPath = (if folderTab and st.settings.quality.folder.len > 0:
       st.settings.quality.folder else: st.shownPath.parentDir) / SuggestedName

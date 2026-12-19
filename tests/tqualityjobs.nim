@@ -29,12 +29,15 @@
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
-import std/[os, strutils, tables]
+## Dropping the minimum or including equality lost the count of three low traces.
+## Counting absent measurements tested a receiver gather with no first breaks.
+## Ignoring an unset limit tested a shot with no minimum.
+
+import std/[algorithm, assertions, math, os, strutils, tables]
 import parseSEG
 import processSEG/qc/amplitude
-import viewSEG/core/[cutfile, edits, filesystem, jobs, noisearea, qualityjobs, qualityreport,
-  recordingkind,
-  reportside, settings, state]
+import viewSEG/core/[cutfile, edits, filesystem, firstbreakjobs, jobs, noisearea, qualityjobs,
+  qualityreport, recordingkind, reportside, settings, state]
 import utils/[faultyfs, fixtures, noisefiles, waiting]
 
 proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
@@ -169,13 +172,14 @@ proc stationAt(rows: openArray[StationRow]; line, point: float64): StationRow =
     if r.line == line and r.point == point: return r
   doAssert false, "no station " & $line & ":" & $point
 
-proc runFolder(folder: string; subfolders: bool; cacheDir = ""):
+proc runFolder(folder: string; subfolders: bool; cacheDir = ""; minSnrDb = none(float64);
+    forced = initTable[string, RecordingKind]()):
     tuple[st: JobState; sink: QualitySink; error: string] =
   let jobs = initJobs()
   let sink = QualitySink()
   let note = QualityNote()
   let id = jobs.submit(qualitySpec(@[folder]), folderScan(folder, subfolders, cacheDir,
-    EditsSnapshot(), addr sink[], addr note[], NoiseSettings()))
+    EditsSnapshot(), addr sink[], addr note[], NoiseSettings(), forced, minSnrDb = minSnrDb))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the folder scan did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -222,6 +226,40 @@ proc main*() =
   createDir(dir)
   let none = initTable[string, FileEdits]()
 
+  block noMeasurement:
+    withFixtures fx:
+      let path = fx.dir / "short.sgd"
+      seismicFile(path, 1, @[
+        (line: 10.0, point: 1.0, component: 1'u8, status: tsLive, samples: zeros(32))])
+      let scan = runFolder(fx.dir, false, minSnrDb = some(6.0),
+        forced = [path].forcing(rkReceiverSliced))
+      let t = scan.sink.result.sources.totals
+      doAssert t.traces == 1 and t.snrTested == 0 and t.lowSnr == 0, "unmeasured SNR"
+
+  block oneLowNode:
+    withFixtures fx:
+      let path = fx.noisyShot("node.sgy", comps = 3)
+      var file = openSeismic(path, keys = true)
+      let br = breaksOfRecord(addr file, path, 0..<file.len, [])
+      file.close()
+      var measured: seq[float64] = @[]
+      for db in br.snrDb:
+        if not db.isNaN: measured.add db
+      measured.sort()
+      # At the second node's exact value only the three traces of the first are below it.
+      doAssert measured.len >= 6 and measured[0] == measured[2] and measured[2] < measured[3]
+      let limit = some(measured[3])
+      for kind in [rkShotGather, rkReceiverSliced]:
+        let scan = runFolder(fx.dir, false, minSnrDb = limit, forced = [path].forcing(kind))
+        doAssert scan.st == jsDone, scan.error
+        let r = scan.sink.result
+        let side = if kind == rkShotGather: r.receivers else: r.sources
+        doAssert r.minSnrDb == limit and side.totals.snrTested == measured.len and
+          side.totals.lowSnr == 3, "three low traces"
+        doAssert side.stations.len == 1 and side.stations[0].lowSnr == 3 and
+          side.stations[0].snrTested == measured.len, "node counts"
+      let unset = runFolder(fx.dir, false, forced = [path].forcing(rkShotGather))
+      doAssert unset.sink.result.receivers.totals.snrTested == 0, "no minimum"
   block spec_names_the_scan:
     let spec = qualitySpec(@["a.sgd", "b.sgd"])
     doAssert spec.title == "Trace quality", spec.title
@@ -548,9 +586,10 @@ proc main*() =
         report.totals.weakTested == 2 * a.weakTested and report.totals.weak == 1,
         $report.totals
       doAssert report.totals.bad == 0, "noisy and weak are not findings: " & $report.totals.bad
-      doAssert stationsCsv(report.stations).splitLines[0].endsWith(",noisy,tested (weak),weak")
+      doAssert stationsCsv(report.stations).splitLines[0].endsWith(
+        ",noisy,tested (weak),weak,tested (SNR),low SNR")
       doAssert totalsCsv(report.totals).splitLines[1].endsWith(",4," &
-        $report.totals.weakTested & ",1,0,0,0,0,0,0")
+        $report.totals.weakTested & ",1,0,0,0,0,0,0,,,")
 
   block a_trace_not_tested_leaves_its_cells_empty:
     withFixtures fx:
@@ -564,9 +603,9 @@ proc main*() =
       let report = got.sink.result.receivers
       doAssert report.totals.killed == NoisyTraces and report.totals.noisyTested == 0 and
         report.totals.weakTested == 0, $report.totals
-      doAssert totalsCsv(report.totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0"),
+      doAssert totalsCsv(report.totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0,,,"),
         "cells not empty"
-      doAssert stationsCsv(report.stations).splitLines[1].endsWith(",0,,0,"), "cells not empty"
+      doAssert stationsCsv(report.stations).splitLines[1].endsWith(",0,,0,,,"), "cells not empty"
 
   block measures_are_unchanged:
     # The figures below were taken from the scan before the table was by station, on this

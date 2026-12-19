@@ -11,7 +11,8 @@
 ## found per trace (`noisyTested`, `weakTested`, `noisy`, `weak`); they are
 ## counted apart from `bad`. Each has its own tested count: a trace inside the
 ## exclusion area is tested for weak but not for noisy. A count is shown only
-## where some trace was tested for it.
+## where some trace was tested for it. Low SNR counts measured traces below the minimum
+## separately from all three checks, including each component sharing a node value.
 ##
 ## A station is the line and point the caller gives a note (the receiver of a
 ## shot gather's traces, the source of a receiver gather's: the caller's rule).
@@ -28,7 +29,7 @@
 ## least half of them, have it.
 ## Unread files are not a total here.
 
-import std/[algorithm, hashes, math, sets, strutils, tables]
+import std/[algorithm, hashes, math, options, sets, strutils, tables]
 import processSEG/qc/amplitude
 from missingreport import StationSide, ssReceivers, ssSources
 from records import stationNumber
@@ -47,13 +48,14 @@ type
   TraceNote* = object
     ## One seismic trace. `file` is the path the caller named.
     file*: string
-    line*, point*: float64 ## The station; NaN when the headers name none.
+    line*, point*: float64    ## The station; NaN when the headers name none.
     component*: uint8
-    killed*: bool          ## A per-file edit killed it: counted as killed, not bad.
+    killed*: bool             ## A per-file edit killed it: counted as killed, not bad.
     findings*: set[Finding]
-    noisyTested*: bool     ## The noisy test ran on its record and judged this trace.
-    weakTested*: bool      ## The weak test did: as noisy, and inside the exclusion area too.
-    noisy*, weak*: bool    ## Only meaningful when `noisyTested`, `weakTested`.
+    noisyTested*: bool        ## The noisy test ran on its record and judged this trace.
+    weakTested*: bool         ## The weak test did: as noisy, and inside the exclusion area too.
+    snrTested*, lowSnr*: bool ## A measured SNR with a limit, and whether it fell below it.
+    noisy*, weak*: bool       ## Only meaningful when `noisyTested`, `weakTested`.
 
   StationRow* = object
     ## One station, over every file of the scan.
@@ -65,6 +67,7 @@ type
     counts*: array[Finding, int]
     noisyTested*, noisy*: int ## `noisy` of `noisyTested` traces; nothing shown when it is 0.
     weakTested*, weak*: int   ## The same for weak.
+    snrTested*, lowSnr*: int  ## Measured traces tested and those below the applied minimum.
 
   TemplateUnknown* = enum
     ## Why a record's template is not known, so that the record was measured whole.
@@ -92,6 +95,7 @@ type
     components*: int ## most components one file has
     counts*: array[Finding, int]
     noisyTested*, noisy*, weakTested*, weak*: int ## As in `StationRow`.
+    snrTested*, lowSnr*: int ## Sums over all rows, including traces with no station.
 
   QualityReport* = object
     stations*: seq[StationRow]
@@ -263,7 +267,7 @@ type
     stamp: int            ## the serial of the file `fileComps` is for
     seen, killed, bad: int
     counts: array[Finding, int]
-    noisyTested, noisy, weakTested, weak: int
+    noisyTested, noisy, weakTested, weak, snrTested, lowSnr: int
 
   QualityBuild* = object
     ## Notes gathered for `qualityReport`. Fields are private: add with
@@ -328,6 +332,8 @@ proc bump(acc: var StAcc; note: TraceNote; serial: int) =
     if note.findings != {}:
       inc acc.bad
       for f in note.findings: inc acc.counts[f]
+    acc.snrTested += int(note.snrTested)
+    acc.lowSnr += int(note.snrTested and note.lowSnr)
     if note.noisyTested:
       inc acc.noisyTested
       if note.noisy: inc acc.noisy
@@ -418,6 +424,8 @@ proc addCounts(dst: var StAcc; src: StAcc) =
   for f in Finding: dst.counts[f] += src.counts[f]
   dst.noisyTested += src.noisyTested
   dst.noisy += src.noisy
+  dst.snrTested += src.snrTested
+  dst.lowSnr += src.lowSnr
   dst.weakTested += src.weakTested
   dst.weak += src.weak
 
@@ -451,6 +459,7 @@ proc initQualityBuild*(): QualityBuild =
 proc tableOf(b: QualityBuild): QualityReport =
   ## `qualityReport` of a build whose last file is closed.
   var traces, killed, bad, noisyTested, noisy, weakTested, weak, badStations = 0
+  var snrTested, lowSnr = 0
   var counts: array[Finding, int]
   var lacking, stations = 0
   for key in b.stOrder:
@@ -459,7 +468,7 @@ proc tableOf(b: QualityBuild): QualityReport =
       components: acc.components, lacking: acc.lacking, lackFiles: acc.lackFiles,
       seen: acc.seen, killed: acc.killed, bad: acc.bad, counts: acc.counts,
       noisyTested: acc.noisyTested, noisy: acc.noisy, weakTested: acc.weakTested,
-      weak: acc.weak)
+      weak: acc.weak, snrTested: acc.snrTested, lowSnr: acc.lowSnr)
     traces += acc.seen
     killed += acc.killed
     bad += acc.bad
@@ -471,12 +480,14 @@ proc tableOf(b: QualityBuild): QualityReport =
     noisy += acc.noisy
     weakTested += acc.weakTested
     weak += acc.weak
+    snrTested += acc.snrTested
+    lowSnr += acc.lowSnr
     for f in Finding: counts[f] += acc.counts[f]
   result.totals = Totals(files: b.files, outside: b.outside, noStation: b.noStation,
     unknown: b.unknown, traces: traces, killed: killed, bad: bad, stations: stations,
     badStations: badStations, lacking: lacking,
     components: b.most, counts: counts, noisyTested: noisyTested, noisy: noisy,
-    weakTested: weakTested, weak: weak)
+    weakTested: weakTested, weak: weak, snrTested: snrTested, lowSnr: lowSnr)
   sortStations(result.stations, DefaultStationSort)
 
 proc qualityReport*(b: QualityBuild): QualityReport =
@@ -490,19 +501,37 @@ proc qualityReport*(b: QualityBuild): QualityReport =
     tableOf(done)
   else: tableOf(b)
 
+func minimumText*(minSnrDb: Option[float64]): string =
+  ## The applied dB value without units, blank when no minimum was set.
+  result = minSnrDb.map(proc (v: float64): string = $v).get("")
+  result.trimZeros()
+
+func snrNote*(t: Totals; minSnrDb: Option[float64]): string =
+  ## The whole side's Low SNR result, or why it has no counts.
+  if minSnrDb.isNone:
+    result = "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."
+  elif t.snrTested == 0:
+    result = "SNR not measured"
+  else:
+    result = "Low SNR " & $t.lowSnr & " of " & $t.snrTested & " tested (below " &
+      minimumText(minSnrDb) & " dB)"
+
 proc stationsCsv*(rows: openArray[StationRow]): string =
   ## A header and one line per station. Fields are quoted per RFC 4180.
+  ## Both SNR counts are blank where no trace was tested.
   result = csvLine("line", "point", "lacking components", "files lacking", "seen", "killed", "bad",
     $qfHeaderDead, $qfAllZero, $qfConstant, $qfClipped, $qfSpiky, $qfDcOffset,
-    $qfNonFinite, NoisyTestedCsv, "noisy", WeakTestedCsv, "weak")
+    $qfNonFinite, NoisyTestedCsv, "noisy", WeakTestedCsv, "weak", "tested (SNR)", "low SNR")
   for r in rows:
     result.add csvLine(lineText(r), pointText(r),
       componentList(r.lacking), $r.lackFiles, $r.seen, $r.killed, $r.bad, $r.counts[qfHeaderDead],
       $r.counts[qfAllZero], $r.counts[qfConstant], $r.counts[qfClipped],
       $r.counts[qfSpiky], $r.counts[qfDcOffset], $r.counts[qfNonFinite], $r.noisyTested,
-      noiseCell(r.noisyTested, r.noisy), $r.weakTested, noiseCell(r.weakTested, r.weak))
+      noiseCell(r.noisyTested, r.noisy), $r.weakTested, noiseCell(r.weakTested, r.weak),
+      noiseCell(r.snrTested, r.snrTested), noiseCell(r.snrTested, r.lowSnr))
 
-proc totalsCsv*(t: Totals; side = ssReceivers): string =
+proc totalsCsv*(t: Totals; side = ssReceivers; minSnrDb = none(float64)): string =
+  ## Includes the applied minimum in dB and leaves untested SNR counts blank.
   ## One header and one totals line. The records measured whole are receiver gathers for
   ## `ssSources` (the receiver gathers' report).
   let whole = if side == ssSources: "receiver gathers measured whole: "
@@ -511,11 +540,13 @@ proc totalsCsv*(t: Totals; side = ssReceivers): string =
     "stations lacking a component", $qfHeaderDead, $qfAllZero, $qfConstant, $qfClipped,
     $qfSpiky, $qfDcOffset, $qfNonFinite, NoisyTestedCsv, "noisy", WeakTestedCsv, "weak",
     "outside the template", "at no station", whole & $tuNoStation, whole & $tuNoSources,
-    whole & $tuNoRecord, whole & $tuByChannel)
+    whole & $tuNoRecord, whole & $tuByChannel,
+    "tested (SNR)", "low SNR", "minimum SNR (dB)")
   result.add csvLine($t.files, $t.traces, $t.killed, $t.bad, $t.stations, $t.badStations,
     $t.lacking, $t.counts[qfHeaderDead], $t.counts[qfAllZero], $t.counts[qfConstant],
     $t.counts[qfClipped], $t.counts[qfSpiky], $t.counts[qfDcOffset],
     $t.counts[qfNonFinite], $t.noisyTested, noiseCell(t.noisyTested, t.noisy),
     $t.weakTested, noiseCell(t.weakTested, t.weak), $t.outside, $t.noStation,
     $t.unknown[tuNoStation],
-    $t.unknown[tuNoSources], $t.unknown[tuNoRecord], $t.unknown[tuByChannel])
+    $t.unknown[tuNoSources], $t.unknown[tuNoRecord], $t.unknown[tuByChannel],
+    noiseCell(t.snrTested, t.snrTested), noiseCell(t.snrTested, t.lowSnr), minimumText(minSnrDb))

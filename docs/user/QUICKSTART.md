@@ -621,7 +621,7 @@ finding. **Lacks component** and **Files lacking** (shown when a file has more t
 component) are judged file by file: in a file, a station that has a trace there lacks the
 components that file has at other stations and it has none of. The first column lists the
 components lacked in any file, the second counts the files in which the station lacked one
-(it adds up across the files of a folder). A file of one component flags nobody. A component counts for a file only when at least two of its stations, and at least half of them, have it: one hydrophone on one node does not make every other station lack it. The last counts, **Noisy** and
+(it adds up across the files of a folder). A file of one component flags nobody. A component counts for a file only when at least two of its stations, and at least half of them, have it: one hydrophone on one node does not make every other station lack it. The counts **Noisy** and
 **Weak**, are the traces the map's noisy and weak filters show for each field record,
 found the same way (the exclusion area you chose in Project > Settings applies, and a
 record's first breaks are found for it, so a scan takes longer). They are not counted as
@@ -667,6 +667,14 @@ how many; **Unread** opens that list, each with the reason.
 **Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file the project imported, the project document. The window says the CSV was not written, and the file is left as it was.
 **statistics in a second file** also writes the figures beside the one you save, with
 `-statistics` before the extension.
+
+Both CSVs give **Tested (SNR)** and **Low SNR** for the scan. The comments give the
+minimum in dB when you started the scan and the result for the whole side. Set
+**Minimum SNR (dB)** in **Project > Project... > QC limits** to test each measured
+trace. A value strictly below the minimum counts as low. Each trace of a node shares
+the node's measurement and counts separately. The noise exclusion area has no effect
+on this test. Low SNR adds nothing to **Bad**. Both counts are blank without a minimum
+or when no SNR was measured. A zero in **Low SNR** means every tested trace passed.
 
 ## Vibrator QC of a folder
 

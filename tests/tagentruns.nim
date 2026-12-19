@@ -34,14 +34,16 @@
 ## save queued after it has a separate flushed snapshot (`ckLayout`): with `tree` instead of
 ## `filesOf` there, "a pending layout save escaped the final flush".
 
-import std/[algorithm, json, options, os, sequtils, strutils]
+## Without SNR in the run summary, the unchecked scan lost its reason and null counts.
+
+import std/[algorithm, assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
   state, vibfolderconf, vibfolderjobs]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/vibfolderwindow
 import viewSEG/view/[qualitywords, vibfolderwords]
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, noisefiles, sigfiles, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -172,6 +174,24 @@ proc runQuality(st: var AppState; folder: string): JsonNode =
   st.runOf("quality", %*{"rows": 50})
 
 proc main*() =
+  block measuredSnr:
+    withFixtures fx:
+      let folder = fx.dir / "snr"
+      createDir(folder)
+      let shot = fx.noisyShot("snr/shot.sgy")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+      st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "shot")
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100)
+      let run = st.runQuality(folder)
+      let summary = run["summary"]
+      let columns = run["columns"].mapIt(it.getStr)
+      doAssert summary["minSnrDb"].getFloat == -100 and summary["snrTested"].getInt > 0 and
+        summary["lowSnr"] == %0, "measured zero"
+      for key in ["snrTested", "lowSnr"]:
+        doAssert run["rows"][0][columns.find(key)] == summary[key], key
   block missingAndQuality:
     withFixtures fx:
       let sps = fx.mapSps()
@@ -219,6 +239,13 @@ proc main*() =
       let columns = first["columns"].mapIt(it.getStr)
       doAssert columns[0 .. 1] == @["line", "point"] and "clipped" in columns and
         "seen" in columns, $columns
+      let summary = first["summary"]
+      doAssert summary{"snrNote"}.getStr ==
+        "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.", "unchecked SNR"
+      for key in ["snrTested", "lowSnr"]:
+        doAssert summary[key].kind == JNull and first["rows"][0][columns.find(key)].kind == JNull,
+          "null SNR"
+      doAssert summary["minSnrDb"].kind == JNull
       let report = QualitySink(st.folderRun(frQuality).sink).result.receivers
       doAssert first["total"].getInt == report.stations.len and report.stations.len > 1
       doAssert first["rows"].len == 1 and first["next"].getInt == 1, $first

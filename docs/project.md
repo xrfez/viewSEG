@@ -988,6 +988,10 @@ first-break readout. If no trace was measured, the filter says **not checked** a
 tooltip explains why. Clearing the minimum leaves an enabled filter visible so you can
 untick it. Changing the minimum updates the Map filter.
 
+[Trace quality](user/QUICKSTART.md#trace-quality) uses the minimum in effect when the scan
+starts. The station and statistics CSVs retain that minimum and the counts of traces
+tested and below it. Changing or clearing the minimum leaves stored job counts alone.
+
 ### The project's job counts
 
 The **Project** window's collapsed **Job counts** section (only with a project open) says

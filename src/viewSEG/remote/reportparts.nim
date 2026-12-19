@@ -76,10 +76,14 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
     result["rows"] = rows
     for k, v in paging(side.rows.len, page, rows.len): result[k] = v
 
+func snrCount(tested, count: int): JsonNode =
+  if tested == 0: newJNull() else: %count
+
 proc qualityRun*(run: FolderRun; page: Page): JsonNode =
   ## The Trace quality folder run: its state and, when done, the stations of the side with
   ## more traces (named by `side`), plus the notes the window shows for a mix, for files
-  ## taken or left out, and for files that could not be read.
+  ## taken or left out, and for files that could not be read. The summary gives the applied
+  ## minimum SNR in dB. Both SNR counts are null wherever no trace was tested.
   result = runJson(run)
   if run.stage != rsDone: return
   let sink = QualitySink(run.sink)
@@ -105,13 +109,15 @@ proc qualityRun*(run: FolderRun; page: Page): JsonNode =
   let t = report.totals
   result["side"] = %(if receivers: "receivers" else: "sources")
   result["summary"] = %*{"files": t.files, "traces": t.traces, "killed": t.killed, "bad": t.bad,
-    "stations": t.stations, "badStations": t.badStations, "lacking": t.lacking}
+    "stations": t.stations, "badStations": t.badStations, "lacking": t.lacking,
+    "minSnrDb": answered.minSnrDb, "snrNote": t.snrNote(answered.minSnrDb),
+    "snrTested": snrCount(t.snrTested, t.snrTested), "lowSnr": snrCount(t.snrTested, t.lowSnr)}
   var columns = @["line", "point"]
   let lacking = t.components > 1 # the window shows these two only then
   if lacking: columns.add ["lacking", "lackFiles"]
   columns.add ["seen", "killed", "bad"]
   columns.add QualityKeys
-  columns.add ["noisyTested", "noisy", "weakTested", "weak"]
+  columns.add ["noisyTested", "noisy", "weakTested", "weak", "snrTested", "lowSnr"]
   result["columns"] = %columns
   var rows = newJArray()
   for i in pageOf(report.stations.len, page):
@@ -126,6 +132,8 @@ proc qualityRun*(run: FolderRun; page: Page): JsonNode =
     row.add(if r.noisyTested > 0: %r.noisy else: newJNull())
     row.add %r.weakTested
     row.add(if r.weakTested > 0: %r.weak else: newJNull())
+    row.add snrCount(r.snrTested, r.snrTested)
+    row.add snrCount(r.snrTested, r.lowSnr)
     rows.add row
   result["rows"] = rows
   for k, v in paging(report.stations.len, page, rows.len): result[k] = v

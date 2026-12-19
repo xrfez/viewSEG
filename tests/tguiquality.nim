@@ -35,7 +35,9 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[json, math, monotimes, options, os, strutils]
+## Leaving the SNR comments out of either CSV lost the applied limit or the reason.
+
+import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
 import viewSEG/core/records/schema
@@ -319,18 +321,26 @@ proc main*() =
     proc exportCsv(f: FrameInfo) =
       asked.setLen 0
       answer = @[outCsv]
+      f.click(f.markOf("quality.statsbox").centre)
     proc exported(f: FrameInfo): bool =
       if not exportClicked and wait >= 2:
         f.click(f.markOf("quality.export").centre)
         exportClicked = true
-      if not fileExists(outCsv): return false
+      let stats = fx.dir / "out" / "trace-quality-statistics.csv"
+      if not fileExists(outCsv) or not fileExists(stats): return false
       let rows = readFile(outCsv).splitLines
       doAssert rows[0] == "# Receiver stations", rows[0]
-      doAssert rows[1].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
+      let totals = readFile(stats).splitLines
+      for csv in [rows, totals]:
+        doAssert csv[1] == "# Minimum SNR (dB)," and
+          csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.",
+          "SNR export comments"
+      doAssert totals[4].endsWith(",,,") and rows[4].endsWith(",,")
+      doAssert rows[3].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
           rows[0]
-      doAssert rows[2].startsWith("40,1,2,2,2,0,2,"), rows[2]
-      doAssert rows[3].startsWith("90,1,,0,2,0,0,"), rows[3]
-      doAssert rows.len == 8 and rows[7] == "", $rows
+      doAssert rows[4].startsWith("40,1,2,2,2,0,2,"), rows[4]
+      doAssert rows[5].startsWith("90,1,,0,2,0,0,"), rows[5]
+      doAssert rows.len == 10 and rows[9] == "", $rows
       doAssert asked == @[dkExportQuality], "asked for " & $asked
       true
     step("Export CSV... writes the stations", exportCsv, exported)

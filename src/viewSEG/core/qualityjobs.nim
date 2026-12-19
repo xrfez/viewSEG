@@ -86,6 +86,7 @@ import components, cutfile, edits, filejobs, filesystem, firstbreakjobs, firstbr
 from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, finishMissingRun,
   initMissingRun, missingOfSession, missingRel, missingUnread, noteMissing
 from missingreport import StationSide
+from qclimits import snrLimitOf
 from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
 export JoinedSurvey, JoinedSurveyObj, newJoinedSurvey
@@ -107,6 +108,7 @@ type
     ## What the scan did. `ok` false: `reason` is a sentence, and `report`
     ## is empty. A cancel does not fill this.
     ok*: bool
+    minSnrDb*: Option[float64] ## Minimum SNR applied when the scan was submitted.
     receivers*, sources*: QualityReport ## by the side of the file each trace was in
     unread*: seq[tuple[path, why: string]]
     notChecked*: seq[tuple[path, why: string]]
@@ -254,8 +256,9 @@ proc killedSet(edits: Table[string, FileEdits]; path: string): HashSet[int] =
 
 proc noteTrace(b: var array[StationSide, QualityBuild]; path: string; k: TraceKeys;
     sides: set[StationSide]; killed: bool; flags: set[AmplitudeFlag];
-    noisyTested, weakTested: bool) =
+    noisyTested, weakTested: bool; snrDb: float64; minSnrDb: Option[float64]) =
   if not k.isSeismic: return
+  let snrTested = minSnrDb.isSome and snrDb.classify notin {fcNan, fcInf, fcNegInf}
   var findings: set[Finding] = {}
   if not killed:
     findings = findingsOf(flags, k.status == tsDead)
@@ -265,6 +268,7 @@ proc noteTrace(b: var array[StationSide, QualityBuild]; path: string; k: TraceKe
       point: if sources: k.srcPoint else: k.rcvPoint,
       component: componentOf(k), killed: killed, findings: findings,
       noisyTested: noisyTested, weakTested: weakTested,
+      snrTested: snrTested, lowSnr: snrDb < minSnrDb.get(NaN),
       noisy: noisyTested and afNoisy in flags, weak: weakTested and afWeak in flags))
 
 proc readWhy(trace: int; msg: string): string =
@@ -282,7 +286,8 @@ func cutShortWhy(f: SeismicFile): string =
 proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
     amps: var seq[TraceAmplitude]; unread: openArray[int]; killed: HashSet[int];
     noise: NoiseSettings; outside: openArray[bool]; noisyJudged, weakJudged: var HashSet[int];
-    workers: ptr ProcessPool; tick: BreakProgress; amplitude: AmplitudeParams): bool =
+    workers: ptr ProcessPool; tick: BreakProgress; amplitude: AmplitudeParams;
+    br: var FirstBreaks): bool =
   ## The map's noisy and weak test on the record `traces`, whose statistics are `amps`
   ## (`unread`: rows left out). Sets the flags in `amps`, and puts in `noisyJudged` the
   ## traces the test judged for noisy (not those in the exclusion area, ungrouped, of an
@@ -295,7 +300,7 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
   var off: seq[int] = @[]
   for t in traces:
     if t in killed: off.add t
-  var br = FirstBreaks()
+  # Keep the record's SNR even when the noise check declines the record.
   try:
     {.cast(gcsafe).}:
       br = breaksOfRecord(f, path, traces, off, tick, shared = workers)
@@ -408,7 +413,7 @@ proc jobFeed(f: ptr SeismicFile; g: Slice[int]; held: openArray[TraceAmplitude];
 proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: HashSet[int];
     b: var array[StationSide, QualityBuild];
     unread: var seq[tuple[path, why: string]]; gathers: seq[Gather];
-    noise: NoiseSettings; it: ItemContext; workers: ptr ProcessPool;
+    noise: NoiseSettings; minSnrDb: Option[float64]; it: ItemContext; workers: ptr ProcessPool;
     relation: ptr SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch;
     templates: bool; amplitude: AmplitudeParams; job: ptr JobCountInputsObj;
     survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; feeds: var seq[JobGatherFeed]) =
@@ -433,7 +438,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
   var unplacedAt = initHashSet[int]() # of those, the traces at no station
   var nextGather = 0
   var noted = 0 # traces before it are in `b`
-  template note(upTo: int) =
+  template note(upTo: int; breaks: FirstBreaks = FirstBreaks()) =
     # Counts the traces `noted` .. `upTo` from `held`, tested where the test judged them.
     for t in noted .. upTo:
       if t in missedAll: continue
@@ -449,7 +454,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
       let sampled = wantsSamples(k, t in killed)
       let flags = if sampled: held[t - heldFrom].flags else: {}
       noteTrace(b, path, k, sides, t in killed, flags, sampled and t in noisyAt,
-        sampled and t in weakAt)
+        sampled and t in weakAt, breaks.snrOf(t), minSnrDb)
       noisyAt.excl t
       weakAt.excl t
     held = held[(upTo + 1 - heldFrom) .. ^1]
@@ -507,13 +512,14 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
       let tick = proc (done, total: int): bool {.closure, gcsafe.} =
         it.fileProgress((last + 1 + g.a + g.len * done div max(total, 1)) div 2, n)
         true
+      var br = FirstBreaks()
       if judgeRecord(f, path, g, rec, skip, killed, noise, outside, noisyAt, weakAt, workers,
-          tick, amplitude):
+          tick, amplitude, br):
         for i in 0 ..< rec.len: held[g.a - heldFrom + i] = rec[i]
       if job != nil:
         feeds.add jobFeed(f, g, held.toOpenArray(g.a - heldFrom, g.b - heldFrom), missedAll,
           killed, noisyAt, weakAt, job, domain == rdSource, survey, receivers, traceMatch, it)
-      note(g.b)
+      note(g.b, br)
       it.fileProgress((last + 1 + noted) div 2, n)
     first = last + 1
   if noted < n: note(n - 1)
@@ -538,6 +544,7 @@ type
     files: seq[QualityFile]
     cacheDir: string
     noise: NoiseSettings
+    minSnrDb: Option[float64]
     amplitude: AmplitudeParams
     shotTemplate, receiverTemplate: ptr SurveyGeometry
       ## the relation records the shot gathers' X records and the receiver gathers' O records
@@ -692,7 +699,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
           let job = if fileSide.side in {rsShot, rsReceiver}: a.job else: nil
           var feeds: seq[JobGatherFeed] = @[]
           measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
-            a.noise, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
+            a.noise, a.minSnrDb, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
             a.traceMatch, a.templates, a.amplitude, job, a.survey, a.receiverRows, feeds)
           result.feeds = move feeds
           result.measured = true
@@ -840,7 +847,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
     relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
-    amplitude: AmplitudeParams; jobCounts: JobCountScan; folder = "";
+    amplitude: AmplitudeParams; jobCounts: JobCountScan; minSnrDb = none(float64);
+    folder = "";
     fileOut: ptr JobFileRows = nil; fileSide: ptr ReportSide = nil) =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
   ctx.checkCancelled()
@@ -877,7 +885,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       elif relations[].relationCount(rdSource) > 0: deriveFrom = relations
     # the files, each path once (compared normalised)
     var args = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
-      untold: untold, folderRun: folderRun, folder: folder, traceMatch: traceMatch,
+      minSnrDb: minSnrDb, untold: untold, folderRun: folderRun, folder: folder,
+      traceMatch: traceMatch,
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
@@ -901,7 +910,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
         st.takenAs = one
         st.taken = st.deferred.len
         var again = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
-          untold: untold, folderRun: folderRun, folder: folder, round: 1, takenAs: one,
+          minSnrDb: minSnrDb, untold: untold, folderRun: folderRun, folder: folder, round: 1,
+          takenAs: one,
           traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
@@ -914,8 +924,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     ctx.setPhase "reporting"
     ctx.checkCancelled()
     if into != nil:
-      into.result = QualityJobResult(ok: true, unread: st.unread, notChecked: st.notChecked,
-        sides: st.counts, paths: st.read.mapIt(it.normalizedPath),
+      into.result = QualityJobResult(ok: true, minSnrDb: minSnrDb, unread: st.unread,
+        notChecked: st.notChecked, sides: st.counts, paths: st.read.mapIt(it.normalizedPath),
         taken: takenNote(st.taken, st.takenAs, untold != ukNotChecked))
       if st.counts.isMixed:
         into.result.mixed = mixedNote(st.counts)
@@ -954,7 +964,9 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     folderRun = false; relations: ptr SurveyGeometry = nil;
     receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
-    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork {.jobMaker.} =
+    amplitude = AmplitudeParams(); jobCounts = JobCountScan();
+    minSnrDb = none(float64)): JobWork {.jobMaker.} =
+  ## Tests each measured trace SNR against `minSnrDb` when set, independently of noise.
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -991,7 +1003,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
   let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,
-      receivers, traceMatch, join, amplitude, jobCounts)
+      receivers, traceMatch, join, amplitude, jobCounts, minSnrDb)
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
@@ -1014,19 +1026,20 @@ proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: ptr QualitySin
     noise: NoiseSettings; forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork {.jobMaker.} =
+    jobCounts = JobCountScan(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
   ## The work of a job that scans the one file `path`, with the edits `snap` holds for it.
-  ## `sink`, `relations`, `receivers`, `join` and `jobCounts` as `scanQuality` reads them.
+  ## The minimum and other scan inputs have the same meaning as in `scanQuality`.
   scanQuality(@[path], editsFor([path], snap), sink, cacheDir, noise, forced, untold,
     relations = relations, receivers = receivers, traceMatch = traceMatch, join = join,
-    amplitude = amplitude, jobCounts = jobCounts)
+    amplitude = amplitude, jobCounts = jobCounts, minSnrDb = minSnrDb)
 
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: EditsSnapshot;
     sink: ptr QualitySinkObj; note: ptr QualityNoteObj; noise: NoiseSettings;
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
     traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
-    jobCounts = JobCountScan()): JobWork {.jobMaker.} =
+    jobCounts = JobCountScan(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
+  ## Applies the supplied minimum SNR throughout the scan, including deferred files.
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
   ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`,
   ## `join` and `jobCounts` reached in place as it reaches them). `note.capped` says the list
@@ -1047,7 +1060,7 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     if noted != nil: noted.capped = capped
     ctx.checkCancelled()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
-      relations, receivers, traceMatch, join, amplitude, jobCounts, folder)
+      relations, receivers, traceMatch, join, amplitude, jobCounts, minSnrDb, folder)
 
 proc relationsKey(st: AppState; domain: RelationDomain): string =
   ## Names the relation records of `domain` a scan is given (`qcRelations`), or for a receiver
@@ -1072,13 +1085,19 @@ proc forcedKindsKey(st: AppState): string =
   forced.sort()
   forced.join(";")
 
+proc qualitySnrLimit*(st: AppState): Option[float64] {.inline.} =
+  ## The project's optional Minimum SNR in dB for a new Trace quality scan.
+  snrLimitOf(st.inProject, st.project.doc.qcLimits)
+
 proc qualityInputsKey*(st: AppState): string =
   ## Names everything a scan's figures depend on apart from its files and their edits, cheaply
-  ## enough for every frame: the noise exclusion and amplitude limits in effect (the project's
+  ## enough for every frame: the SNR, noise exclusion and amplitude limits in effect (the project's
   ## when a part was set, else today's), how traces find their channels, the relation records
   ## of each side (`relationsKey`), the survey joined (`qualityJoinKey`) and the project's
   ## rules that kill. An answer whose key is not the one now is stale.
-  $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
+  let minimum = st.qualitySnrLimit
+  result = $minimum.isSome & "|" & $cast[uint64](minimum.get(0.0)) & "|" &
+    $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
     "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" &
     st.qualityJoinKey & killRulesId(st.traceRules) # (a rule that kills leaves traces out)
 
@@ -1241,16 +1260,17 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   let jobCounts = JobCountScan(inputs: addr inputs[],
     receiversDerived: st.survey.listedLayer(rdReceiver) < 0)
   let (xAt, oAt) = ((if x.isNil: nil else: addr x[]), (if o.isNil: nil else: addr o[]))
+  let minSnrDb = st.qualitySnrLimit
   let work = if folder.len > 0:
       folderScan(folder, subfolders, st.indexCache, st.editsSnapshot, addr sink[], addr note[],
         st.noiseInEffect, st.forcedKinds, choice, relations = xAt,
         receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
-        amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
+        amplitude = st.amplitudeInEffect, jobCounts = jobCounts, minSnrDb = minSnrDb)
     else:
       scanQuality(paths, editsFor(paths, st.editsSnapshot), addr sink[], st.indexCache,
         st.noiseInEffect, st.forcedKinds, choice, relations = xAt,
         receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
-        amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
+        amplitude = st.amplitudeInEffect, jobCounts = jobCounts, minSnrDb = minSnrDb)
   var spec = qualitySpec(if folder.len > 0: @[folder] else: paths)
   spec.title = title
   spec.auto = auto
