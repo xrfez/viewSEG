@@ -20,7 +20,7 @@ type
       ## what survey files' headers say of their unit, as read for the
       ## import's window (`ckSurveyUnits`), by path
     headJobs: seq[HeadJob]
-      ## the job reading each of `heads` that is not done
+      ## the job checking each head, with a recheck asked during it (`again`)
     catalog: CrsCatalog
       ## the coordinate systems the library lists, read once (`needCrsCatalog`)
     catalogJob: JobId = NoJob
@@ -426,9 +426,10 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
     else: crs.requestSurveyHead(f, jobs, inbox)
 
 proc endListJob*(crs: var CrsState; job: JobInfo; jobs: var Jobs; inbox: var Inbox): bool =
-  ## Whether `job` was the catalog's or a header read's; then it is let go of. One that ended
-  ## without posting (cancelled or failed) leaves the list unavailable, so a later ask tries
-  ## again, or its file's headers done with the reason they were not read.
+  ## Whether `job` was the catalog's or a header check's; then it is let go of. A check may
+  ## end without posting when its cached head is unchanged. A failed or cancelled read leaves
+  ## its file's headers done with the reason they were not read. A recheck asked during a job
+  ## starts again after it ends.
   if job.id == crs.catalogJob:
     crs.catalogJob = NoJob
     if crs.catalog.status == catLoading:

@@ -135,7 +135,7 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
         if f.path == p: known = true
       if not known:
         ui.added.add JoinFile(path: p, kind: kindByName(p))
-        ui.checkHeads = true
+      ui.checkHeads = true
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

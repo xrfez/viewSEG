@@ -238,7 +238,7 @@ matched and gets the clearing of old joins from `core/state` as a parameter, sin
 reopens files), the match of a file opened in a project to the project's survey
 (`startAutoJoin`, reading the project's own geometry, started by `followProject`), the look
 at the survey originals and at the project's folders (`lookAtOriginals`, `lookAgain`,
-`sayOriginals`) and the draining of the queue when the survey will not be matched
+`reviewOriginals`) and the draining of the queue when the survey will not be matched
 (`drainProjectMoves`).
 It also keeps the join the trace quality scans use (`qualityJoin`, made once for each
 `qualityJoinKey` and kept by `keepJoin`), pins the project's survey for a job (`holdSurvey`) and

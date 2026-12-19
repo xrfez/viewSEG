@@ -928,6 +928,7 @@ proc precheckImportFile*(spec: SurveyFileSpec) =
   ## Checks that a project import can open the original and recognise its prefix.
   ## Explicit SPS columns or record kinds let the reader decide if the rows fit.
   ## Raises on an unreadable original or an unrecognised format. Run on the worker.
+  assertWorkerThread()
   var f: File
   let info = checkedOpen(spec.path, f)
   defer: close(f)

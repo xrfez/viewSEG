@@ -10,6 +10,8 @@
 ##
 ## Seen to fail: with `assertWorkerThread()` taken out of `openSession`,
 ## `workerOnlyOnUi` opened the file on the UI thread without complaint; with
+## the assertion taken out of `precheckImportFile`, `importPrecheckOnUi`
+## opened the import file on the UI thread without complaint; with
 ## `clearCycleRoots` doing nothing, `handOverAfterOpen` found the list still
 ## full, and under `nim asan` releasing the file on the main thread wrote
 ## outside the main thread's list (heap-buffer-overflow).
@@ -19,7 +21,8 @@
 
 import std/[atomics, strutils]
 import parseSEG
-import viewSEG/core/[filejobs, inbox, jobs, session, threads]
+import viewSEG/core/[filejobs, inbox, jobs, session, threads, surveyjobs]
+import viewSEG/core/app/surveyrequest
 import utils/fixtures
 
 var
@@ -49,6 +52,17 @@ proc openAndHandOver(arg: (string, Poster)) {.thread.} =
   arg[1].post Msg(job: NoJob, kind: mkOpened, session: move s)
 
 proc main*() =
+
+  block importPrecheckOnUi:
+    when ThreadGuards:
+      markUiThread()
+      var message = ""
+      try:
+        precheckImportFile(initSurveyFileSpec("not-opened.s"))
+      except AssertionDefect as e:
+        message = e.msg
+      doAssert "surveyjobs.nim(" in message and "off the UI thread" in message and
+        "marked UI" in message, message
 
   block workerOnlyOnUi:
     withFixtures fx:

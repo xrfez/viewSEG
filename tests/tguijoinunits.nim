@@ -33,6 +33,7 @@
 ## import, "usft.s is listed twice".
 ## Without a recheck on opening, the reopened window kept its old units.
 ## Without a recheck on Add, adding the same file again kept its old units.
+## Without rechecking an already-listed path, Add after a disk rewrite kept its old units.
 ## With the preview keyed only by path, the watched rewrite kept its old lines.
 ## Ignoring a changed cached head kept the loaded row's old units. Looking up a loaded
 ## file with known units and no cached head read its header unnecessarily.
@@ -216,6 +217,7 @@ proc rewrittenUnits() =
     let answer = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[path] else: @[]
     var steps: seq[Step]
+    var frames = 0
     proc openImport(): Step =
       Step(name: "open Import survey", act: proc (f: FrameInfo) =
         f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
@@ -234,6 +236,13 @@ proc rewrittenUnits() =
     steps.add Step(name: "read the original units and preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
       f.shows(suUsFeet, "0.3048006096"))
+    steps.add Step(name: "Add the rewritten, still-listed file again", act: proc (f: FrameInfo) =
+      rewrite(metres)
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      inc frames
+      frames > 8)
+    steps.add Step(name: "show the rewritten units after adding the same path", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool = f.shows(suMetres, "1.0000000000"))
     steps.add Step(name: "close Import survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
       if f.markOf("join.add").size.x == 0:
