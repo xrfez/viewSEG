@@ -316,8 +316,8 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
     state.pinHeld pins
     state.holdShotWrites()
 
-proc dropEndedStores*(state: var AppState) =
-  ## Forgets the shot store jobs that ended; the live ones stay listed.
+proc dropEndedStores(state: var AppState) =
+  # Forgets the shot store jobs that ended; the live ones stay listed.
   var live: seq[JobId] = @[]
   for id in state.shotStoreJobs:
     let info = state.jobs.info(id)
@@ -471,10 +471,10 @@ proc importShotLogCmd*(state: var AppState; cmd: Command) =
 proc submitShotTableClear(state: var AppState)
 
 proc clearShotLogCmd*(state: var AppState; cmd: Command) =
-  ## `ckClearShotLog`: the shot log is taken away wherever it is held: a read under way
-  ## (cancelled, nothing of it applied later), the shot table's map layer, follow and row
-  ## choice, a table held for this run only, and the project's shot table, which is
-  ## emptied. The files the log was read from are never opened or changed.
+  ## `ckClearShotLog`: cancels an import under way and clears the shot table, its map
+  ## layer, follow and row choice. A session-only clear while the project database is
+  ## unavailable leaves the stored shots. With a writable project database, clearing
+  ## the project table empties it there too. The source files stay untouched.
   var reading = state.shotImport.busy
   for w in state.shotWork:
     if w.job != NoJob: reading = true
@@ -501,7 +501,8 @@ proc layOutShotTable(state: var AppState; layout: ShotLayout; storing: bool) =
       storing and state.inProject): state.projectChanged()
 
 proc shotLayoutCmd*(state: var AppState; cmd: Command) =
-  ## Lays the shot table's grid out: kept with a project, else for this run only.
+  ## Lays out the shot table grid for this run. With an open project, a change from the
+  ## window or from an agent at keep level or above also persists in the project.
   if not state.inProject and state.shotTable.view == nil:
     state.ignore(cmd, NoShotTable)
     return
@@ -518,9 +519,35 @@ proc shotLayoutCmd*(state: var AppState; cmd: Command) =
   state.layOutShotTable(layout, storing)
 
 proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
-  before, after: string): string {.discardable.}
-proc undoShotTableEdit*(state: var AppState): string {.discardable.}
-proc redoShotTableEdit*(state: var AppState): string {.discardable.}
+    before, after: string): string {.discardable.} =
+  ## Writes one cell of the shot table, by the shot's id and the column, through the
+  ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
+  var held: JobHeld
+  result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
+    before, after, state.tableMap, held, state.shotCallSource)
+  state.pinHeld held
+  state.holdShotWrites()
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
+
+proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
+  ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
+  ## Returns why it was refused, or "".
+  var held: JobHeld
+  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
+    held, state.shotCallSource)
+  state.pinHeld held
+  state.holdShotWrites()
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
+
+proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
+  ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
+  ## was refused, or "".
+  var held: JobHeld
+  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
+    held, state.shotCallSource)
+  state.pinHeld held
+  state.holdShotWrites()
+  if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc editShotCellCmd*(state: var AppState; cmd: Command) =
   ## A cell edit of the shot table: the shot named by `logTime`, or without one the shot of
@@ -558,37 +585,6 @@ proc answerShotImportCmd*(state: var AppState; cmd: Command) =
   state.pinHeld pins
   state.holdShotWrites()
   if why.len > 0: state.ignore(cmd, why)
-
-proc editShotTableCell*(state: var AppState; shot: int64; column: ShotColumn;
-    before, after: string): string {.discardable.} =
-  ## Writes one cell of the shot table, by the shot's id and the column, through the
-  ## store (`editShotTable`); a refusal is logged. Returns why it was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.editShotTable(state.jobs, state.tableAccess, shot, column,
-    before, after, state.tableMap, held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
-
-proc undoShotTableEdit*(state: var AppState): string {.discardable.} =
-  ## Takes the last shot table edit back (`undoShotTable`); a refusal is logged.
-  ## Returns why it was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.undoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
-
-proc redoShotTableEdit*(state: var AppState): string {.discardable.} =
-  ## Writes the last undone shot table edit again (`redoShotTable`). Returns why it
-  ## was refused, or "".
-  var held: JobHeld
-  result = state.shotTable.redoShotTable(state.jobs, state.tableAccess, state.tableMap,
-    held, state.shotCallSource)
-  state.pinHeld held
-  state.holdShotWrites()
-  if result.len > 0: state.log.add(sevWarning, "shot log", result)
 
 proc submitShotTableClear(state: var AppState) =
   ## One background clear of the project's shot table. Nothing is submitted when

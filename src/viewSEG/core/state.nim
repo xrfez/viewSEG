@@ -167,7 +167,7 @@ export utcWords
 from reads/files import auxPositionOf, gatherOf, recordText, canonical,
   checkingWords, editsAt, editsChecking, editsWaitWords, editsWriteWait, fileIdentifying,
   gatherEditsWait, openTells, pendingShotEdit, seismicAt,
-  shotTableAccess, shotTableState, showsOpen, surveyLoaded, tableAccess, treatOf,
+  shotTableState, showsOpen, surveyLoaded, treatOf,
   reversedOwnOrRule, traceKilled, traceReversed
 from reads/settings import isMadePath, keeps, stores, layoutPending, hasVibProfileInEffect,
   vibProfileInEffect
@@ -360,7 +360,7 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices,
-  closeProject, dropHeld, dropShotLogs, endProjectWork, forgetSaves, loadReferences,
+  closeProject, dropHeld, endProjectWork, forgetSaves, loadReferences,
   projectFolder, reloadVendorMaps, saveArrangement, saveProject, saveSettings,
   takeFolderCopy, takeOpened, takeProject, takeSaved
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
@@ -404,14 +404,14 @@ import flows/shotlog as flowShotlog
 export flowShotlog.followAnswer, flowShotlog.shotSortStep, flowShotlog.ShotLogNotStored,
   flowShotlog.ShotLogNotKept, flowShotlog.ColumnsAsLast, flowShotlog.ShotEditNeedsTable,
   flowShotlog.editShotTableCell, flowShotlog.undoShotTableEdit, flowShotlog.redoShotTableEdit
-from flows/shotlog import answerShotImportCmd, clearShotLogCmd, dropEndedStores,
-  editShotCellCmd, holdShotWrites, importShotLogCmd, redoShotEditCmd, shotLayoutCmd,
+from flows/shotlog import answerShotImportCmd, clearShotLogCmd, editShotCellCmd,
+  importShotLogCmd, redoShotEditCmd, shotLayoutCmd,
   shotTableEnded, takeShotLog, tookShotMerge, undoShotEditCmd
 
 # Records store hand-over, project edit lists and what is remembered of each open file.
 import flows/records as flowRecords
 from flows/records import adoptRecords, adoptRuleBaseline, followLookups, followMemoryLook,
-  forgetFileMemory, forgetFiles, handOverRecords, listMemory, pinHeld, refusesEdits,
+  forgetFileMemory, forgetFiles, handOverRecords, listMemory, refusesEdits,
   reopenIfImportClosed, takeHashed, takeIdentified, takeLooked
 export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTraceRules
 export flowRecords.lookupWait, flowRecords.replaceCounts
@@ -433,7 +433,6 @@ privateAccess(LiveKey)
 privateAccess(Remembered)
 privateAccess(Bound)
 privateAccess(RecWrite)
-privateAccess(ShotLogWork)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
 privateAccess(SaveTrack)
