@@ -124,8 +124,6 @@ envelope and others.
 New projects can copy the display presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the
 survey, edits, first-break marks, shot table and job counts, including SNR totals.
-[Older databases](docs/project.md#records-database-upgrade) are set aside on writable
-open and the new database starts empty.
 [File memory](docs/project.md)
 shows how many pick marks each file keeps before you remove records. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored

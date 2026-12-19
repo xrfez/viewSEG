@@ -1021,8 +1021,11 @@ were added is incompatible. On the first writable open, viewSEG sets the entire 
 database aside beside the working file and starts empty. Messages gives the old file's
 location. Nothing carries over, including the survey, shot log, job counts and fold,
 edits and kills, Treat as choices, station moves, trace rules and first-break picks.
-Reimport the survey and shot log, then recount the files. A read-only open leaves the
-incompatible database untouched and unavailable. Import leaves an incompatible backup
+Reimport the survey and shot log, then recount the files. The user's own records
+database (no project open) holds none of the project's tables, so its message names only
+edits and kills, Treat as choices and first-break picks. The whole schema is checked
+before anything is written, so the set-aside file keeps its old tables. A read-only open
+leaves the incompatible database untouched and unavailable. Import leaves an incompatible backup
 untouched.
 
 ### The project's job counts

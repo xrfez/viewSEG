@@ -7,6 +7,9 @@
 ## one of the current version that lacks a table of it.
 ## Without the SNR columns in step 5 an older database was accepted read-only and
 ## writable. Without the warning, the log omitted what the empty database loses.
+## With `pick_mark` added before the other gaps were checked, "the set-aside file was
+## written before it was set aside". With the project's words said for the user's own
+## database, "the user's database named Reimport".
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
@@ -266,6 +269,9 @@ proc main*() =
       doAssert readFile(db) != oldBytes, "the working file is still the old one"
       doAssert aside in again.saidText
       doAssert "read again as files are opened" in again.saidText
+      for words in ["Reimport", "survey", "shot log", "job counts", "station moves",
+          "trace rules"]:
+        doAssert words notin again.saidText, "the user's database named " & words
       doAssert again.recordsFile == db, again.recordsFile
       again.showFile(a)
       again.kill 4
@@ -455,6 +461,29 @@ proc main*() =
       doAssert not fresh.prepare("SELECT 1 FROM job_receiver").step()
       fresh.close()
       doAssert "older version" notin secondOpen(path).said
+
+    block beforeSnrAndMarks:
+      # A step-5 database from before both `pick_mark` and the SNR columns is set
+      # aside without the marks table added to it first.
+      let dir = fx.dir / "before-marks"
+      createDir(dir)
+      let path = dir / RecordsFile
+      block:
+        var old = open(path, RecordsAppId, Migrations)
+        old.exec "DROP TABLE pick_mark"
+        old.exec "ALTER TABLE job_receiver DROP COLUMN snr_sum"
+        old.close()
+      let first = secondOpen(path)
+      doAssert first.state == ssReady, first.why
+      doAssert "without job_receiver.snr_sum" in first.said, first.said
+      var saved = open(dir / oldSchemaName(Migrations.len, 1), RecordsAppId, Migrations,
+        dmReadOnly)
+      doAssert not saved.prepare("SELECT 1 FROM sqlite_master WHERE name = 'pick_mark'").step(),
+        "the set-aside file was written before it was set aside"
+      saved.close()
+      var fresh = open(path, RecordsAppId, Migrations, dmReadOnly)
+      doAssert fresh.schemaGaps(Migrations).len == 0, $fresh.schemaGaps(Migrations)
+      fresh.close()
 
     block stepFourIncomplete:
       # the current version, made by an earlier build of step 4 (no `job_owner_file`)

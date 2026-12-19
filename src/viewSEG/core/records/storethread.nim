@@ -396,11 +396,18 @@ proc putAside(w: var Worker; s: var Slot; version: int; lacking: string): bool =
     s.why = "the records database was made by an older version (" & what &
       ") and could not be set aside (" & e.msg & "), so it is not used"
     return false
+  # The user's own database holds no survey, shot log, job counts, station moves
+  # or trace rules: there is nothing of a project to reimport.
+  let lost =
+    if s.kind == skProject:
+      "the survey, shot log, job counts and fold, edits and kills, Treat as choices, " &
+        "station moves, trace rules and first-break picks. Reimport the survey and shot " &
+        "log, then recount the files. "
+    else:
+      "edits and kills, Treat as choices and first-break picks. "
   w.say("The records database was made by an older version (" & what &
     "). The old file is now at " & aside &
-    ". The new database starts empty. Nothing carries over, including the survey, shot log, " &
-    "job counts and fold, edits and kills, Treat as choices, station moves, trace rules and " &
-    "first-break picks. Reimport the survey and shot log, then recount the files. " &
+    ". The new database starts empty. Nothing carries over, including " & lost &
     "Records are read again as files are opened.")
   true
 
@@ -431,14 +438,14 @@ proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
     code = 0
     s.why = e.msg
 
-proc lacking(s: var Slot; mode: DatabaseMode): string =
+proc lacking(s: var Slot): string =
   ## The first table, column, index or trigger of the current schema the opened
   ## database lacks, "" when it holds them all. A database an earlier build of
-  ## the same step made has the current version and not all of it. A read-only one
-  ## without `pick_mark` is used without it (`noMarks`).
+  ## the same step made has the current version and not all of it. A missing
+  ## `pick_mark` is not named: it sets `noMarks` instead.
   try:
     let all = s.db.schemaGaps(Migrations)
-    let gaps = if mode == dmReadOnly: all.withoutPickMark else: all
+    let gaps = all.withoutPickMark
     s.noMarks = gaps.len < all.len
     if gaps.len > 0: gaps[0] else: ""
   except StoreError as e:
@@ -461,13 +468,16 @@ proc retireIncomplete(w: var Worker; s: var Slot; mode: DatabaseMode; code: var 
   ## True when the opened database of `s` holds the whole current schema, or when
   ## it did not and was set aside (as an older one is, D305) and a new one opened
   ## in its place. A read-only one is not renamed: it is closed and not used.
-  ## A missing `pick_mark` alone is allowed. A writable open adds it first
-  ## (`addMarks`) and a read-only open works without it.
-  if mode == dmReadWrite and not s.addMarks():
-    return false
-  let gap = s.lacking(mode)
+  ## A missing `pick_mark` alone is allowed: a writable open then adds it
+  ## (`addMarks`) and a read-only open works without it. Every gap is checked
+  ## before anything is written, so a database set aside is left as it was.
+  let gap = s.lacking()
   if gap.len == 0:
+    if mode == dmReadWrite and s.noMarks:
+      s.noMarks = false
+      return s.addMarks()
     return true
+  s.noMarks = false
   s.db.close()
   if mode != dmReadWrite:
     s.why = "the records database was made by an older version (schema " &
