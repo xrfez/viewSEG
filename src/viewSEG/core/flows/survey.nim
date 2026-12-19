@@ -1260,10 +1260,15 @@ proc surveyUpdateRefusal*(state: AppState; kind: CommandKind): string =
 proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   ## `ckUpdateSurvey` merges changed originals using their saved reading choices.
   ## Stations they omit stay in the held survey. `ckImportAgain` merges missing originals.
-  ## Both require a ready project database.
+  ## Both require a ready project database. Two relation files are a plain warning;
+  ## every other refusal is an ignored command.
   let why = state.surveyUpdateRefusal(cmd.kind)
   if why.len > 0:
-    state.ignore(cmd, why)
+    if cmd.kind != ckImportAgain and
+        why == state.projectImportProblem(SurveyKeep(update: true)):
+      state.log.add(sevWarning, "commands", why)
+    else:
+      state.ignore(cmd, why)
     return
   template p: untyped = state.project
   let request = Command(kind: ckJoin, origin: cmd.origin, joinOptions: p.doc.options,

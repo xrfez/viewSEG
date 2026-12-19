@@ -16,6 +16,8 @@
 ## Project: without the named part, "the named Project read was refused". With Close project
 ## drawn with no project open, "Close project is offered with no project". With the project
 ## part reading the document's sensors, "the held sensor was not in project.sensors".
+## With Update's relation-file refusal logged as an ignored command, "Update did not keep
+## the relation-file sentence".
 ## Output: on the base, tagenttables fails "the named Output read was refused".
 ## Removing either part-selection check exposes Output in the wrong read. Without the project
 ## check, the pattern loses its reason. Without the SEG-Y check, the header controls are
@@ -826,6 +828,43 @@ proc projectCommandRows() =
       if row(prefix & ".files").kind != JNull:
         failures.add "by-the-files row was offered for counted shot gathers: " & side
     doAssert failures.len == 0, failures.join("\n")
+
+proc updateRelationRow() =
+  ## Seen to fail: with the relation-file refusal logged as an ignored command,
+  ## "Update did not keep the relation-file sentence".
+  withFixtures fx:
+    let survey = fx.surveySps()
+    let folder = fx.dir / "relation"
+    let config = fx.dir / "config"
+    let (a, b) = (folder / "a.x", folder / "b.x")
+    let sentence = "Name one relation file: a.x and b.x both hold relations"
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckNewProject, projectPath: folder)
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+    st.apply Command(kind: ckJoin, joinFiles: @[
+      JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps)])
+    doAssert st.settle(st.project.surveyHeld and st.jobs.active.len == 0)
+    privateAccess(AppState)
+    privateAccess(ProjectState)
+    st.project.offer = true
+    st.project.originals = @[
+      OriginalLook(path: a, state: osChanged),
+      OriginalLook(path: b, state: osChanged)]
+    st.agentLevel = alKeep
+    let fe = Frontend()
+    var shown = newJNull()
+    let response = st.stateReport(fe, """{"parts":["projectOptions"]}""")
+    doAssert not response.isError, response
+    for entry in response.body["projectOptions"]["options"]:
+      if entry["id"].getStr == "project.update": shown = entry
+    doAssert shown{"whyNot"}.getStr == sentence,
+      "Update did not keep the relation-file sentence: " & $shown
+    var applied = false
+    let reply = st.runCommand(fe, """{"kind":"update survey"}""", applied)
+    doAssert sentence in reply and "Ignored" notin reply,
+      "Update did not keep the relation-file sentence: " & reply
 
 var projectWriteGate: Gate
 
@@ -4143,6 +4182,7 @@ proc main*() =
   projectSettings()
   projectOptionsNamed()
   projectCommandRows()
+  updateRelationRow()
   projectCloseRow()
   heldCatalogs()
   storedBesideHeld()
