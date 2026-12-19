@@ -87,6 +87,7 @@ from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, fin
   initMissingRun, missingOfSession, missingRel, missingUnread, noteMissing
 from missingreport import StationSide
 from qclimits import snrLimitOf
+from reads/survey import stationMovesRevision
 from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
 export JoinedSurvey, JoinedSurveyObj, newJoinedSurvey
@@ -158,8 +159,7 @@ type
     note*: QualityNote ## a preview's: whether its folder list stopped at the file limit
     folderInputs: FolderQualityInputs # set before submission, never written by the worker
     folderMoves: StationMoves
-    projectRevision: int
-    movesSeen: int = -1 # the project revision whose moves were last compared with the scan's
+    movesSeen: int # the station-moves revision last matched against the scan
     movesSame: bool # that comparison's answer
     movesCompared: int # how many comparisons were made
   QualitySink* = ref QualitySinkObj
@@ -1132,18 +1132,17 @@ proc folderQualityInputs(st: AppState; folder: string; subfolders: bool;
     project: st.project.dir, rules: killRulesId(st.traceRules))
 
 proc movesMatch(sink: QualitySink; st: AppState): bool =
-  ## Whether the moves in effect are the scan's. A project revision also changes with Minimum
-  ## SNR, so the moves are compared when the revision is not the scan's, once for each revision.
-  if sink.projectRevision == st.project.revision: return true
-  if sink.movesSeen != st.project.revision:
+  let revision = st.stationMovesRevision
+  if sink.movesSeen != revision:
     sink.movesSame = sink.folderMoves == st.stationMoves
-    sink.movesSeen = st.project.revision
+    sink.movesSeen = revision
     inc sink.movesCompared
   result = sink.movesSame
 
 proc qualityFolderMatches*(st: AppState; run: FolderRun): bool =
   ## Whether the latest Folder scan used the current folder and non-SNR inputs.
-  ## Safe while the worker runs because only the submission's inputs are read here.
+  ## Station moves are compared at most once per station-moves revision.
+  ## Safe while the worker runs. The submitted inputs and the memo belong to the UI thread.
   let sink = QualitySink(run.sink)
   let choice = st.settings.quality
   result = sink != nil and sink.folderInputs ==
@@ -1152,7 +1151,7 @@ proc qualityFolderMatches*(st: AppState; run: FolderRun): bool =
 
 proc movesCompared*(run: FolderRun): int =
   ## How many times the station moves were compared with those of the Folder scan `run`
-  ## (at most once for each project revision).
+  ## (at most once for each station-moves revision).
   let sink = QualitySink(run.sink)
   if sink != nil: result = sink.movesCompared
 
@@ -1313,7 +1312,8 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
   if folder.len > 0:
     sink.folderInputs = st.folderQualityInputs(folder, subfolders, choice)
     sink.folderMoves = joined.moves
-    sink.projectRevision = st.project.revision
+    sink.movesSeen = st.stationMovesRevision
+    sink.movesSame = true
   let join = QualityJoin(survey: addr joined[], rules: st.traceRules)
   # (no O file loaded: the O records are derived from the X records, as the Missing window says)
   let jobCounts = JobCountScan(inputs: addr inputs[],

@@ -3,6 +3,7 @@
 ## Seen to fail: with the Columns part omitted from the `state` tool description,
 ## "State does not describe the Columns options".
 ## Removing the folder Stop check for an active run leaves Stop available after cancellation.
+## With the scan allowed to finish between the Stop check and cancellation, the cancel was refused.
 ## Removing the missing-page or held-read-error check fails the Trace quality Database read.
 ## Giving Run the old result location fails "Run must name the part that holds quality.run".
 ##
@@ -254,9 +255,9 @@ const MapFilterGuide = staticRead("../docs/user/prompts/explain-map-filter.md")
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
 
-var writeGate: Gate
+var backgroundGate: Gate
 
-proc holdWrites(ctx: JobContext) {.gcsafe.} = writeGate.waitAt(ctx)
+proc holdBackground(ctx: JobContext) {.gcsafe.} = backgroundGate.waitAt(ctx)
 
 proc headers(st: var AppState; arguments: string): string =
   ## The `headers` tool's answer: at once when refused, else once its job
@@ -1028,9 +1029,9 @@ proc main*() =
       st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckNewProject, projectPath: project)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
-      writeGate.close()
-      defer: writeGate.open()
-      discard st.jobs.submit(JobSpec(title: "Hold writes", lane: jlBackground), holdWrites)
+      backgroundGate.close()
+      defer: backgroundGate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold writes", lane: jlBackground), holdBackground)
       let ask = BatchAsk(root: input, destRoot: dest,
         items: @[BatchItem(source: source, relative: source.extractFilename)],
         options: OutputOptions(format: ofSegy))
@@ -1052,7 +1053,7 @@ proc main*() =
               info.isSome and info.get.state == jsQueued):
             failures.add name & " with queuedOnly=" & $queuedOnly
       doAssert failures.len == 0, "waiting writes were not preserved: " & failures.join(", ")
-      writeGate.open()
+      backgroundGate.open()
       doAssert st.settle(st.jobs.active.len == 0), "the queued writes did not finish"
       let written = st.jobs.info(output).get
       doAssert written.state == jsDone and sink.result.written == 1 and
@@ -1919,6 +1920,10 @@ proc main*() =
         "reportOptions": {"folder": fx.dir}}
       doAssert not st.runCommand(fe, $setFolder, applied).isError
       doAssert row("run")["available"].getBool
+      backgroundGate.close()
+      defer: backgroundGate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold Trace quality", lane: jlBackground),
+        holdBackground)
       let started = st.runCommand(fe, run, applied)
       doAssert not started.isError, started
       let job = started.body["job"].getInt
@@ -1932,8 +1937,11 @@ proc main*() =
       doAssert row("folder.stop")["available"].getBool and
         "cancel job" in row("folder.stop")["change"].getStr
       let cancel = %*{"kind": "cancel job", "job": job}
-      doAssert not st.runCommand(fe, $cancel, applied).isError
+      let stopped = st.runCommand(fe, $cancel, applied)
+      doAssert not stopped.isError, stopped
+      backgroundGate.open()
       doAssert st.settle(st.jobs.active.len == 0), "the Trace quality scan did not end"
+      doAssert st.jobs.info(JobId(job)).get.state == jsCancelled
       doAssert not row("folder.stop")["available"].getBool
 
       st.rememberFilesIn(fx.dir / "config")

@@ -1032,7 +1032,8 @@ When the folder and other scan inputs match but the minimum differs, `note` says
 "Minimum SNR changed. Run again." and the run has an empty `rows` array and no `summary`.
 Setting the minimum back to the scan's serves the same results again. When the other scan
 inputs differ, `note` says "Folder scan inputs changed. Press Run." and the rows and summary
-are withheld.
+are withheld. Dropping temporary station moves by lowering agent access changes the scan
+inputs.
 
 When a `.vib` opens without computed ground force, its Vibrator QC row names the unavailable
 weight. The Vibrator window's entry in `plots` gives the same sentence in `problem` and

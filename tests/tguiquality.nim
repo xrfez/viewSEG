@@ -21,6 +21,8 @@
 ## stayed hidden, a wider exclusion could show old noisy counts, and clearing the minimum
 ## could show a closed-window run's counts under the new folder.
 ## Omitting them from the File key left "File still shows the old noisy-trace count".
+## Treating the first chosen folder as changed inputs hid its prompt to run.
+## Skipping the station-moves revision on access downgrade left the old rows visible.
 ##
 ## Missing traces reads the same preview of the file shown (one scan), a shot log brings the
 ## job subtotal line, and the Database tab shows stored counts by component, with the mean RMS
@@ -46,7 +48,9 @@
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
+from viewSEG/core/qualityreport import InputsChanged
 import viewSEG/core/records/schema
+from viewSEG/core/stationmoves import len
 import viewSEG/core/store/db
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
@@ -173,6 +177,7 @@ proc main*() =
 
     var steps: seq[Step]
     const StaleMinimum = "Minimum SNR changed. Run again."
+    const StaleInputs = "quality.message " & InputsChanged
     var folderFailures: seq[string] = @[]
     proc expectFolder(check: bool; message: string) =
       if not check: folderFailures.add message
@@ -276,7 +281,7 @@ proc main*() =
     proc folderIdle(f: FrameInfo): bool =
       if not f.has("quality.folderbutton") and wait mod 8 == 4:
         f.click(f.markOf("quality.tab Folder").centre)
-      result = f.has("quality.message folder") and f.has("quality.folderbutton")
+      result = f.has("quality.message " & NeedFolder) and f.has("quality.folderbutton")
       if result:
         doAssert not f.has("quality.scanning") and not f.has("quality.ready")
         for t in f.qualityJobs:
@@ -290,6 +295,8 @@ proc main*() =
     proc folderChosen(f: FrameInfo): bool =
       result = f.has("quality.folderpath " & folder)
       if result:
+        doAssert f.has("quality.message Press Run to measure this folder."),
+          "a folder with no prior scan must prompt for its first run"
         doAssert asked == @[dkQualityFolder], $asked
         doAssert f.row("folder")["value"].getStr == folder
         doAssert f.row("subfolders")["value"].getStr == "off"
@@ -315,7 +322,7 @@ proc main*() =
     proc tick(f: FrameInfo) = f.click(f.markOf("quality.subfolders").centre)
     proc dropped(f: FrameInfo): bool =
       result = f.core.settings.quality.subfolders and not f.has("quality.ready") and
-        f.has("quality.message folder")
+        f.has(StaleInputs)
     step("Include subfolders drops the answer", tick, dropped)
 
     proc withSub(f: FrameInfo): bool =
@@ -566,7 +573,7 @@ proc main*() =
       let shown = f.core.shownFile(f.core.findPanel(MainPanel))
       shown >= 0 and f.core.sessions[shown].diskPath == noisy and
         f.core.checkingWords(noisy).len == 0 and f.has("quality.folderpath " & noiseFolder) and
-        f.has("quality.message folder"))
+        f.has(StaleInputs))
     proc treatAsShot(f: FrameInfo) =
       # The fixture has no line and point, so name its recording kind for the reports.
       f.apply Command(kind: ckTreatAs, treatPath: noisy, treatKind: "shot")
@@ -586,7 +593,7 @@ proc main*() =
       false)
     step("switch to Folder to measure the same shot", folderTab, proc (f: FrameInfo): bool =
       if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
-      f.has("quality.message folder") and f.has("quality.folderpath " & noiseFolder))
+      f.has(StaleInputs) and f.has("quality.folderpath " & noiseFolder))
     step("Folder shows its noisy-trace count", run, proc (f: FrameInfo): bool =
       f.has("quality.counts 1 file, 64 traces") and noisyCountShown(f))
 
@@ -641,7 +648,7 @@ proc main*() =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: -100))
     step("another folder reading is not the scan's even at its minimum", subfoldersAndBack,
       proc (f: FrameInfo): bool =
-      result = f.has("quality.message folder")
+      result = f.has(StaleInputs)
       if result:
         doAssert not f.has("quality.ready"), "the report of other inputs was served")
     step("run again at the scan's minimum", run, proc (f: FrameInfo): bool =
@@ -665,6 +672,22 @@ proc main*() =
       f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), stale)
     step("run without a minimum", run, proc (f: FrameInfo): bool =
       f.has("quality.ready") and f.markNames("quality.stat Low SNR not checked.").len == 1)
+
+    step("make a temporary station move", proc (f: FrameInfo) =
+      f.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      f.apply(Command(kind: ckStationMove, origin: coAgent, moveLine: 100, movePoint: 101,
+        moveIndex: 1, moveX: 200, moveY: 400)), proc (f: FrameInfo): bool =
+      f.core.stationMoves.len == 1 and f.has(StaleInputs) and f.runsWithheld)
+    step("scan with the temporary move", run, noisyCountShown)
+    step("lower access and drop the temporary move", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckAgentLevel, agentLevel: alLook)), proc (f: FrameInfo): bool =
+      if f.core.stationMoves.len != 0: return false
+      expectFolder(f.has(StaleInputs) and f.runsWithheld,
+        "the Folder tab must withhold the scan after a temporary move is dropped")
+      true)
+    step("restore agent access", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckAgentLevel, agentLevel: alKeep)), proc (f: FrameInfo): bool =
+      f.core.agentLevel == alKeep)
 
     step("hide before a folder run", proc (f: FrameInfo) =
       f.click(f.tabCloseAt("quality")), proc (f: FrameInfo): bool =
@@ -717,7 +740,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
       doAssert f.core.noiseInEffect.radius == 2000
       let answer = f.agentQualityRun
-      expectFolder(f.has("quality.message folder") and f.runsWithheld and
+      expectFolder(f.has(StaleInputs) and f.runsWithheld and
         not answer.hasKey("summary") and answer["rows"].len == 0,
         "both reads must withhold the report after widening the noise exclusion")
       true)
@@ -741,13 +764,13 @@ proc main*() =
       if not f.has("quality.folderbutton"):
         if wait mod 8 == 4: folderTab(f)
         return false
-      expectFolder(f.has("quality.message folder") and f.runsWithheld,
+      expectFolder(f.has(StaleInputs) and f.runsWithheld,
         "the new folder must show Press Run before the minimum is cleared")
       true)
     step("clear the minimum while viewing the new folder", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcClearSnr: true)), proc (f: FrameInfo): bool =
       let answer = f.agentQualityRun
-      expectFolder(f.has("quality.folderpath " & mixed) and f.has("quality.message folder") and
+      expectFolder(f.has("quality.folderpath " & mixed) and f.has(StaleInputs) and
         f.runsWithheld and not answer.hasKey("summary") and answer["rows"].len == 0,
         "the new folder must never show the closed-window scan's counts")
       true)

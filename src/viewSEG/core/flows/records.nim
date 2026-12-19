@@ -72,11 +72,13 @@ proc writeLists*(state: var AppState; parts: set[ListPart]) =
 
 proc followMoves*(state: var AppState; docChanged: bool) =
   ## A station-move list changed: with a project open and `docChanged` (the document's list),
-  ## the project is marked changed and the lists are written; the open files take the moves.
+  ## the project is marked changed and the lists are written. Advances the moves revision
+  ## and queues the open files to take the moves.
   if docChanged and state.project.dir.len > 0:
     state.projectChanged()
     state.writeLists({lpMoves})
   inc state.project.revision
+  inc state.project.movesRevision
   state.queueOpenMoves()
 
 proc applyMoveEdit*(state: var AppState; origin: CommandOrigin;

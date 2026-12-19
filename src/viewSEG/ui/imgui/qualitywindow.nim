@@ -10,7 +10,8 @@
 ## is no longer running. File refreshes when its inputs change (`qualityInputsKey`).
 ## Folder shows the last run while its submitted folder and other scan inputs match
 ## (`qualityFolderMatches`). A different Minimum SNR hides its rows until the minimum
-## matches again. Withheld Folder results release the shared preview (`closeJobCounts`).
+## matches again. With a folder selected and no scan yet, the tab prompts for its first Run.
+## Withheld Folder results release the shared preview (`closeJobCounts`).
 ## Nothing here is looked up by a record number.
 
 import std/[algorithm, options, os, strutils, tables]
@@ -475,9 +476,11 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     marks.mark("quality.message " & NeedFile)
     return
   if display == fdOtherInputs:
-    igTextUnformatted((if st.settings.quality.folder.len == 0: NeedFolder
-      else: InputsChanged).cstring, nil)
-    marks.mark("quality.message folder")
+    let status = if st.settings.quality.folder.len == 0: NeedFolder
+      elif st.folderRun(frQuality).stage == rsNone: "Press Run to measure this folder."
+      else: InputsChanged
+    igTextUnformatted(status.cstring, nil)
+    marks.mark("quality.message " & status)
     return
   if s.running:
     marks.mark("quality.scanning")

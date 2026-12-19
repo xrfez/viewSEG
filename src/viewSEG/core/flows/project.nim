@@ -38,7 +38,8 @@ import base
 from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
 from plots import resample
-from records import DropOldJoins, adoptRecords, dropShotTableView, forgetFileMemory, writeLists
+from records import DropOldJoins, adoptRecords, dropShotTableView, followMoves, forgetFileMemory,
+  writeLists
 from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,
   projectChanged, resetDerived, sayOriginals, takeRestored
 
@@ -488,12 +489,14 @@ proc dropHeld*(state: var AppState; follow = true) =
   state.vibWeightsOverlay.on = false
   state.keptUndo.setLen 0
   state.keptRedo.setLen 0
-  if not follow: return
+  if not follow:
+    inc state.project.movesRevision, ord(moves)
+    return
   if rules:
     inc state.rulesRevision
     for j in 0 ..< state.panels.len:
       if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
-  if moves: state.queueOpenMoves()
+  if moves: state.followMoves(false)
 
 proc loadReferences*(state: var AppState; folder: string) =
   ## Reads the archive in `folder`, off this thread.
@@ -549,7 +552,8 @@ proc leaveProject(state: var AppState; dropOldJoins: DropOldJoins) =
   state.resetProjectWindows()
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
-    lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+    lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1,
+    movesRevision: p.movesRevision + 1)
   state.dropHeld(follow = false)
   state.forgetSaves()
   inc state.rulesRevision # (none now)
@@ -698,7 +702,8 @@ proc bindProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, by: by,
     surveyJob: NoJob,
-    lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+    lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1,
+    movesRevision: p.movesRevision + 1)
   p.doc.store = StoreInfo()
   state.dropHeld()
   state.crs.voidCrsAsks()
@@ -712,6 +717,7 @@ proc applyCarry(state: var AppState; carry: SessionCarry) =
   template p: untyped = state.project
   if carry.moves.len > 0:
     p.doc.stationMoves = carry.moves # (the open files already follow them)
+    inc p.movesRevision
     state.projectChanged()
   if carry.rules.len > 0:
     p.doc.traceRules = carry.rules

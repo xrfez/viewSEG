@@ -38,11 +38,15 @@
 ## Without SNR in the run summary, the unchecked scan lost its reason and null counts.
 ## With the minimum as the only comparison, changing the folder, subfolders, unknown kind,
 ## forced kind, station moves or exclusion radius served the earlier reading.
+## With the project revision as the memo key, lowering agent access served the scan
+## that used the dropped temporary station move.
+## Without memo reuse, every read compared the moves again at the same revision.
 
 import std/[algorithm, assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
-  state, vibfolderconf, vibfolderjobs]
+  state, stationmoves, vibfolderconf, vibfolderjobs]
+from viewSEG/core/flows/records import listsEditProblem
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/vibfolderwindow
 import viewSEG/view/[qualitywords, vibfolderwords]
@@ -177,6 +181,77 @@ proc runQuality(st: var AppState; folder: string): JsonNode =
   st.runOf("quality", %*{"rows": 50})
 
 proc main*() =
+  block droppedStationMove:
+    withFixtures fx:
+      let folder = fx.dir / "moves"
+      let project = fx.dir / "project"
+      createDir(folder)
+      discard fx.mapShotSegd(0, 0, name = "moves/shot.sgd")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0 and
+        st.listsEditProblem.len == 0)
+      st.apply Command(kind: ckNoiseOptions,
+        noiseOptions: NoiseOptions(choice: nocRadius, radius: 300))
+      let set = st.command(%*{"kind": "report options", "reportWindow": "quality",
+        "reportOptions": {"folder": folder}})
+      doAssert not set.isError, set
+      st.useLiveAgentLevel(alChange)
+      st.apply Command(kind: ckStationMove, origin: coAgent, moveLine: 100, movePoint: 101,
+        moveIndex: 1, moveX: 200, moveY: 400)
+      let moves = st.stationMoves
+      doAssert moves.len == 1
+      let ran = st.command(%*{"kind": "run trace quality"})
+      doAssert not ran.isError, ran
+      doAssert st.settle(st.ended("quality"))
+      let scanned = st.runOf("quality", %*{"rows": 50})
+      let noisyTested = scanned["columns"].elems.find(%"noisyTested")
+      doAssert noisyTested >= 0 and scanned["rows"].elems.anyIt(
+        it[0].getFloat == 100 and it[1].getFloat == 101 and it[noisyTested].getInt == 1),
+        "the scan must test the moved receiver: " & $scanned["rows"][0]
+      let run = st.folderRun(frQuality)
+      st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 7)
+      st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+      doAssert st.qualityFolderMatches(run)
+      st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+      doAssert st.stationMoves.len == 0
+      let old = st.runOf("quality", %*{"rows": 1})
+      let windowMatches = st.qualityFolderMatches(run)
+      doAssert not windowMatches and old{"note"}.getStr == InputsChanged and
+        not old.hasKey("summary") and old["rows"].len == 0,
+        "dropping a temporary move must withhold both readers"
+      st.useLiveAgentLevel(alChange)
+      let again = st.command(%*{"kind": "run trace quality"})
+      doAssert not again.isError, again
+      doAssert st.settle(st.ended("quality"))
+      let restored = st.runOf("quality", %*{"rows": 1})
+      doAssert restored["rows"][0][noisyTested].getInt == 0,
+        "a new scan must use the stored position"
+
+      st.useLiveAgentLevel(alKeep)
+      st.setStationMoves(moves, coWindow)
+      doAssert not st.qualityFolderMatches(st.folderRun(frQuality)) and
+        st.runOf("quality", %*{"rows": 1}){"note"}.getStr == InputsChanged,
+        "replacing the list must withhold the scan"
+      doAssert st.runQuality(folder).hasKey("summary")
+      let keptRun = st.folderRun(frQuality)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      doAssert not st.qualityFolderMatches(keptRun) and
+        st.runOf("quality", %*{"rows": 1}){"note"}.getStr == InputsChanged,
+        "closing the project must withhold the scan"
+      st.apply Command(kind: ckOpenProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.stationMoves == moves and st.jobs.active.len == 0),
+        "reopening must load the stored moves"
+      doAssert not st.qualityFolderMatches(keptRun) and
+        st.runOf("quality", %*{"rows": 1}){"note"}.getStr == InputsChanged,
+        "reopening the project must withhold its earlier scan"
+      let reopened = st.runQuality(folder)
+      doAssert reopened["rows"][0][noisyTested].getInt == 1,
+        "a new scan after reopening must use the stored move"
+
   block measuredSnr:
     withFixtures fx:
       let folder = fx.dir / "snr"
@@ -246,18 +321,22 @@ proc main*() =
       st.apply Command(kind: ckTreatAs, treatPath: shot, treatKind: "shot")
       st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveX: 200, moveY: 400)
       st.checkOtherInputs("changed station moves")
-      st.apply Command(kind: ckStationMove, moveLine: 1, movePoint: 1, moveForget: true)
       block movesComparedOnce:
-        # a revision with the scan's moves (a minimum change) compares them once, not per read
         let run = st.folderRun(frQuality)
-        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 7)
         let before = run.movesCompared
+        doAssert st.undoKeptEdit()
         for _ in 0 ..< 50:
-          discard st.qualityFolderMatches(run)
-          discard st.runOf("quality", %*{"rows": 1})
+          doAssert st.qualityFolderMatches(run), "undo must restore the scan's moves"
+          doAssert st.runOf("quality", %*{"rows": 1}).hasKey("summary")
         doAssert run.movesCompared - before == 1, "the station moves were compared " &
           $(run.movesCompared - before) & " times for one revision"
+        st.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 7)
+        st.stale()
+        doAssert run.movesCompared == before + 1, "Minimum SNR must not recompare the moves"
         st.apply Command(kind: ckQcLimits, qcClearSnr: true)
+        doAssert st.redoKeptEdit()
+        st.checkOtherInputs("redone station move")
+        doAssert st.undoKeptEdit()
       st.apply Command(kind: ckNoiseOptions, origin: coAgent,
         noiseOptions: NoiseOptions(choice: nocRadius, radius: 2000))
       st.checkOtherInputs("changed exclusion radius")

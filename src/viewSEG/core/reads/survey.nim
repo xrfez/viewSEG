@@ -54,6 +54,7 @@ import ../underlays
 import ../underlaystate
 import ../vendormaps
 privateAccess(AppState)
+privateAccess(ProjectState)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
 privateAccess(Overlay)
@@ -250,6 +251,10 @@ func stationMoves*(state: AppState): StationMoves =
   ## the document. A copy: a conditional `lent` would borrow a temporary.
   if state.moveOverlay.on: state.moveOverlay.value
   else: state.project.doc.stationMoves
+
+func stationMovesRevision*(state: AppState): int {.inline.} =
+  ## The revision of the station moves in effect, carried across project switches.
+  state.project.movesRevision
 
 func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
   ## The moves that position receiver station `key`: those of the first station the join
