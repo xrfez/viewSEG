@@ -44,10 +44,11 @@ new key: when this computer holds the database of the same project id whose reco
 is gone, the open asks one question, "This project's database was kept for <old folder>,
 which is gone. Use it here?" (of several such databases that could be used here, the one
 opened last, and the question says how many; one the move would refuse is neither offered
-nor counted). Use it here renames that database's folder to the new key and the
-project's survey and records come back; New empty database opens the project's own database,
-an empty one as before (or one that arrived while the question waited), leaves the kept one
-where it is, and the question can be asked again at the next open.
+nor counted). **Use it here** renames that database's folder to the new key and brings back
+its survey and records. **Use this folder's database** tries to open the project's own database,
+including one that arrived while the question waited, or creates an empty one if none is there.
+The kept database stays where it is and may be offered again at the next open. If the project's
+own database cannot be opened, Messages gives the reason and edits are kept for this run only.
 If the destination folder already exists, viewSEG asks only when it contains an empty
 working database and nothing else except its optional WAL and SHM files. An archive such
 as `records-old-schema-1.vsdb`, a subfolder or any other entry prevents the question.
@@ -63,8 +64,10 @@ ending in `.before-take` beside it, viewSEG asks only when that folder holds an 
 working database and nothing else except its WAL and SHM, and **Use it here** clears it
 before setting the destination aside. If that folder fails this check again at the move, the
 move stops and Messages names the folder (a database there that cannot be read is said to be
-unreadable). A kept database whose folder holds anything but plain files (a subfolder, a
-link, a file with a second name: a hard link) is not offered, since the move would refuse it. Without a destination folder the move is a plain
+unreadable). The kept database must be in a plain directory containing only plain files
+with one name. A source directory that becomes a link while the question waits blocks the move.
+If checking a source entry fails with an I/O error at confirmation, Messages gives the entry's
+path and the operating system's reason. Without a destination folder the move is a plain
 rename and leaves a `.before-take` folder alone. A database whose folder is still there (a copy of
 the project), or one whose folder does not answer, is not
 offered; a project just given an id asks nothing. An agent sees the question in the `project`

@@ -7,12 +7,11 @@
 ## While the question is open, and while the take its yes starts runs, the project's records
 ## database waits: none is open (`waits`). Yes renames the database's folder to this folder's
 ## key on a job (`moveProjectDb`, through `fs`), and the project's database opens then, its
-## survey and records with it. No opens the project's own database (a new empty one, unless
-## one arrived meanwhile); the one kept stays where it was and is offered again at a later
-## open while only the empty working database and its WAL and SHM are there, and an earlier
-## move's folder beside it (`.before-take`) holds no more. An archive or any other entry in
-## either blocks the offer, as does an entry of the kept database's folder that is not a
-## plain file. Of several databases of the project whose
+## survey and records with it. No tries to open the project's own database. The kept database
+## stays where it is and may be offered again at the next open. When the destination exists,
+## it and any earlier move's folder beside it (`.before-take`) may hold only an empty working
+## database and its optional WAL and SHM. The kept database must be in a plain directory
+## containing only plain files. Of several databases of the project whose
 ## folders are gone and that can be taken, the one opened last is offered: one the take would
 ## refuse is neither offered nor counted.
 ## Leaving the project drops the question. An agent sees it and cannot answer it: taking a
@@ -84,8 +83,8 @@ proc takeWork(config: string; found: FoundDb; to: Poster): JobWork {.jobMaker.} 
 
 proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var MessageLog;
     config: string): bool =
-  ## The user's answer to the question: yes starts the take, no ends the question. True when
-  ## the project's records database opens now (no). Nothing is done while nothing is asked.
+  ## Answers the question if it is open. Yes starts the take. No returns true so the caller
+  ## can try to open the project's own database.
   if not f.asking: return false
   inc f.revision
   if yes:
@@ -96,8 +95,9 @@ proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var Mess
       takeWork(config, f.found, to))
     result = false
   else:
-    log.add(sevInfo, LogSource, "This project uses its own records database. The one kept " &
-      "for " & f.found.offered.folder & " stays where it is on this computer and may be " &
+    log.add(sevInfo, LogSource, "This project will try to open its own records database. " &
+      "The one kept for " & f.found.offered.folder &
+      " stays where it is on this computer and may be " &
       "offered again at the next open.")
     f.dir = ""
     result = true

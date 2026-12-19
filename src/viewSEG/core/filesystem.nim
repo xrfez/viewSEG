@@ -1511,19 +1511,27 @@ proc clearStaleAside(aside, name: string; contentOf: RecordsCheck) =
     raise asideRefusal(aside)
 
 proc checkDbSource*(_: FileSystem; dir: string) {.raises: [IOError, OSError].} =
-  ## Checks the folder of a database to move as `moveDbFolder` does before it moves it.
-  ## Raises if an entry, a database file or any other, is not a plain file (`isPlainFile`:
-  ## a link, a folder or a file with another name is not), a database file is open, or the
-  ## folder cannot be listed. Renames nothing.
+  ## Validates the source of a database move without renaming it.
+  ## The source must be a plain directory containing plain files with one name.
+  ## Database files must be closed. A failed check reports the path and reason.
+  if fs.getFileInfo(dir, followSymlink = false).kind != pcDir:
+    raise newException(IOError, dir & " is not a plain directory")
   for _, path in fs.walkDirChecked(dir):
-    if not fs.isPlainFile(path): raise newException(IOError, path & " is not a plain file")
-    if hasDbName(path): requireClosed(path, false)
+    if hasDbName(path):
+      requireClosed(path, false)
+    else:
+      try:
+        enter(foStat, path)
+        if not lookAt(path).plain:
+          raise newException(IOError, path & " is not a plain file")
+      except OSError as e:
+        raise newException(IOError, "cannot look at " & path & ": " & e.msg)
 
 proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
     contentOf: RecordsCheck): bool {.raises: [IOError, OSError].} =
-  ## Renames a closed database's folder and syncs its parent. Every source entry must be
-  ## a plain file, and every database file must be closed. Raises when a check or rename
-  ## fails. Returns false if the destination exists at the rename.
+  ## Renames a closed database's folder and syncs its parent. The source must be a plain
+  ## directory of plain files with one name, and every database file must be closed.
+  ## Raises when a check or rename fails. Returns false if the destination exists at the rename.
   ##
   ## Only a working database and its WAL and SHM may be replaced in the destination or
   ## cleared from a previous take's `.before-take` folder, which is looked at only when

@@ -1,8 +1,8 @@
 ## The question a project opened with no records database of its own asks when this computer
-## holds the one of its id whose folder is gone (`core/app/dbfind`): Use it here takes it, New
-## empty database does not. It opens in the middle of the main window whenever the question is
-## asked, and stays until one of the two is clicked: the project's records database waits for
-## the answer. The answer is the user's click only: no command carries it.
+## holds the one of its id whose folder is gone (`core/app/dbfind`). Use it here takes it.
+## Use this folder's database tries to open the project's own database. The question opens in
+## the middle of the main window and stays until the user clicks a button. The project's records
+## database waits for the user's click.
 
 import imguin/cimgui
 import ../../core/state
@@ -21,11 +21,11 @@ type
 
 const
   DbFindUseWords = "Use it here"
-  DbFindNewWords = "New empty database"
+  DbFindOwnWords = "Use this folder's database"
   DbFindId = "Use this project's records database?###records.find"
 
 proc drawDbFind*(ui: var DbFindUi; st: AppState; marks: var Marks): DbFindAnswer =
-  ## Use it here answers yes, New empty database no; the question is fixed while it is open.
+  ## Use it here answers yes. Use this folder's database answers no.
   result = dfNone
   let find = st.dbFind
   if find.asking and find.revision != ui.shownRevision:
@@ -44,7 +44,7 @@ proc drawDbFind*(ui: var DbFindUi; st: AppState; marks: var Marks): DbFindAnswer
       igCloseCurrentPopup()
     marks.mark("records.find.use")
     igSameLine(0, -1)
-    if igButton(DbFindNewWords.cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton(DbFindOwnWords.cstring, ImVec2_c(x: 0, y: 0)):
       result = dfNew
       igCloseCurrentPopup()
     marks.mark("records.find.new")

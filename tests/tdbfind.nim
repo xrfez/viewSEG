@@ -4,7 +4,7 @@
 ##
 ## - renamed: the question names the old folder; no records database is open while it waits
 ##   and no job waits on it; the survey notice is quiet; the agent's project part shows it.
-##   No: a new empty database, the old one stays, and the next open asks again. Yes: the old
+##   No: the project's own database is tried, and the kept one may be offered again. Yes: the old
 ##   database is renamed to this folder's key (the empty one goes) and the survey is back; the
 ##   next open asks nothing (this folder's database holds records).
 ## - the old folder still present (a copy of the project): no question.
@@ -61,11 +61,16 @@
 ## named `extra"name` with a row) was cleared and the take went on.
 ## Ignoring which tree is the project changed its id ("the renamed project's survey is gone").
 ## Without assigning an absent id, "Plain did not get an id".
+## The old button and help promised an empty database after one arrived with a survey.
+## The old No message claimed an unreadable database was in use. Checking a source file
+## with `isPlainFile` lost its stat error. Without the plain-directory check, Yes moved
+## a link that replaced the source directory while the question waited.
 
 import std/[assertions, json, os, strutils, times]
 import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
 import viewSEG/core/app/dbfind
 import viewSEG/core/records/[projectdbfiles, travelnames]
+from viewSEG/core/records/storeprotocol import ssUnavailable
 from viewSEG/core/flows/files import surveyBusy
 from viewSEG/core/store/db import close, exec, open, dmReadWrite
 from viewSEG/core/records/schema import Migrations, RecordsAppId
@@ -108,6 +113,10 @@ proc moveFault(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foWrite and path == refusedPath:
     raise newException(OSError, "injected rename failure")
   if op == foList and path.lastPathPart == "not a folder": inc sourceLists
+
+proc plainFileStatFault(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foStat and path.lastPathPart == "plain.txt":
+    raise newException(OSError, "injected metadata read failure")
 
 proc blockRestore(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foWrite and not dirExists(path) and dirExists(path & ".before-take"):
@@ -182,7 +191,7 @@ proc main*() =
       doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
       doAssert not st.project.surveyHeld, "no took the old database"
       doAssert fileExists(oldDb), "no moved the old database"
-      doAssert st.said("This project uses its own records database.")
+      doAssert st.said("This project will try to open its own records database.")
       doAssert st.said("The one kept for " & job & " stays where it is on this computer " &
         "and may be offered again at the next open."), "the No message"
       doAssert st.projectPart["recordsQuestion"].getStr == ""
@@ -261,6 +270,24 @@ proc main*() =
         doAssert moved.why == notes & " is not a plain file", moved.why
         doAssert fileExists(oldDb) and readFile(notes) == "kept"
         removeFile(link)
+        removeFile(notes)
+
+    block sourceEntryStatFailure:
+      let notes = oldDb.parentDir / "plain.txt"
+      writeFile(notes, "kept")
+      st = start(config)
+      st.openProject(renamed)
+      doAssert st.dbFind.asking
+      setFsHook(plainFileStatFault)
+      try:
+        doAssert findGoneDb(config, id, renamed).gone == 0, "offered a source with a stat error"
+        st.answer(yes = true)
+        let reason = "cannot look at " & notes & ": injected metadata read failure"
+        doAssert st.said(reason), "Messages lost the source file's metadata error"
+        doAssert fileExists(oldDb) and readFile(notes) == "kept"
+      finally:
+        setFsHook(nil)
+        st.shutdown()
         removeFile(notes)
 
     block failedRenameRestores:
@@ -532,6 +559,33 @@ proc main*() =
       doAssert fileExists(own), "reopening after a take removed its own database"
       st.shutdown()
 
+    when defined(posix):
+      block linkedSourceWhileAsking:
+        let current = fx.dir / "Source became a link"
+        copyDir(renamed, current)
+        let privateConfig = fx.dir / "linked source config"
+        let source = localDir(privateConfig, offered.key)
+        createDir(source)
+        copyFile(oldDb, source / WorkingName)
+        st = start(privateConfig)
+        st.openProject(current)
+        doAssert st.dbFind.asking
+        let held = fx.dir / "Held source"
+        moveDir(source, held)
+        createSymlink(held, source)
+        let own = dbOf(privateConfig, current)
+        try:
+          st.answer(yes = true)
+          doAssert st.said(source & " is not a plain directory"),
+            "Yes did not refuse the linked source directory"
+          doAssert symlinkExists(source) and fileExists(held / WorkingName) and
+            not symlinkExists(own.parentDir)
+          doAssert not st.project.surveyHeld, "Yes opened the survey through the link"
+        finally:
+          st.shutdown()
+          if symlinkExists(source): removeFile(source)
+          if symlinkExists(own.parentDir): removeFile(own.parentDir)
+
     block unlistableSource:
       let source = fx.dir / "not a folder"
       let dest = fx.dir / "move destination"
@@ -539,11 +593,11 @@ proc main*() =
       sourceLists = 0
       setFsHook(moveFault)
       try:
-        doAssertRaises(OSError):
+        doAssertRaises(IOError):
           discard fs.moveDbFolder(source, dest, WorkingName, noRecords)
       finally:
         setFsHook(nil)
-      doAssert sourceLists == 1, "the move reported the source listing more than once"
+      doAssert sourceLists == 0, "the move tried to list a source that is a file"
       doAssert fileExists(source) and not fileExists(dest), "an unlistable source moved"
 
     block takeIntoRecords:
@@ -588,9 +642,34 @@ proc main*() =
       copyFile(oldDb, own)
       st.answer(yes = false)
       doAssert st.recordsFile == own and st.project.surveyHeld and fileExists(oldDb)
-      doAssert not st.said("new empty records database"), "No promised a new empty database"
-      doAssert st.said("This project uses its own records database. The one kept for " & job &
-        " stays where it is"), "the No message"
+      const
+        dialog = staticRead("../src/viewSEG/ui/imgui/dbfinddialog.nim")
+        help = staticRead("../docs/project.md")
+        label = "Use this folder's database"
+      doAssert "DbFindOwnWords = \"" & label & "\"" in dialog and
+        "igButton(DbFindOwnWords.cstring" in dialog and label in help,
+        "the No button or its help promises an empty database"
+      doAssert st.said("This project will try to open its own records database. The one kept " &
+        "for " & job & " stays where it is on this computer and may be offered again at the " &
+        "next open."), "the No message or its conditional reoffer changed"
+      st.shutdown()
+
+    block unreadableRecordsArrivedThenNo:
+      let current = fx.dir / "Unreadable records then no"
+      copyDir(renamed, current)
+      st = start(config)
+      st.openProject(current)
+      doAssert st.dbFind.asking
+      let own = dbOf(config, current)
+      let unreadable = repeat("not a records database", 20)
+      createDir(own.parentDir)
+      writeFile(own, unreadable)
+      st.answerDbFind(yes = false)
+      doAssert st.settle(not st.dbFind.asking and st.recordsStatus.state == ssUnavailable and
+        st.recordsStatus.path == own), "the project did not report its database unavailable"
+      doAssert readFile(own) == unreadable and fileExists(oldDb)
+      doAssert st.said("This project will try to open its own records database."),
+        "No said it uses the unreadable database"
       st.shutdown()
 
     block renamedYes:

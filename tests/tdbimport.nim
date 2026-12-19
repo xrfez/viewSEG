@@ -43,6 +43,8 @@
 ## the late close after it was not reopened ("refused"). Without the `importHold` check in
 ## `reopenIfImportClosed`, the second Import's own close reopened the old file under it
 ## (givenUpThenImport).
+## Cancelling a queued import in `whileTheOtherRuns` left the import running in state:
+## with the background lane held, the worker never posted "The import was stopped".
 
 ## Returning after a copy error or stop leaves the import job marked done.
 import parseSEG
@@ -480,19 +482,23 @@ proc main*() =
       finally:
         releaseAll()
       doAssert st.settle(not st.backupRunning)
-      fault(st.recordsFile.parentDir / "records.vsdb.", fkHang, {foWrite})
+      holdImport.close()
+      importHeld.close()
+      setJobHook(importHook)
+      let serial = st.log.nextSerial
       try:
         st.doImport()
-        doAssert waitUntil(st.importRunning), "the import did not start"
-        let serial = st.log.nextSerial
+        doAssert waitUntil(importHeld.isOpen), "the import did not reach the check"
         st.apply Command(kind: ckBackupDatabase)
         doAssert st.said("an import is already running", serial), st.saidText(serial)
         let id = importJob(st)
-        if id != NoJob: st.apply Command(kind: ckCancelJob, job: id)
-        releaseAll()
-        doAssert st.settle(not st.importRunning), st.saidText(serial)
+        doAssert id != NoJob
+        st.apply Command(kind: ckCancelJob, job: id)
       finally:
-        releaseAll()
+        setJobHook(nil)
+        holdImport.open()
+      doAssert st.settle(st.said("The import was stopped", serial) and not st.importRunning),
+        "the import did not finish after cancellation: " & st.saidText(serial)
       st.shutdown()
 
     block agentAsk:
