@@ -78,7 +78,8 @@ type
     reported: int               ## the join report shown last (its serial)
     selected: string            ## the file row selected: the preview is of it
     previewed: PreviewSource
-    checkHeads: bool            # recheck the rows once after opening or adding files
+    checkHeads: bool            # recheck the rows once after opening, adding files or an import
+    importSerial: int           # the join report serial the rows were last rechecked for
     previewJob: JobId = NoJob   # the request whose result belongs to the selected row
 
   JoinOutput* = object
@@ -579,6 +580,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.marked("join.options")
     # -- what the last import did
     let r {.cursor.} = st.joinReport
+    if r.serial != ui.importSerial:
+      # the import's layer has arrived: its file may have changed since Import's own read
+      ui.importSerial = r.serial
+      ui.checkHeads = true
     let id = if target >= 0: st.sessions[target].id else: NoSession
     if r.serial > 0 and r.session == id:
       igSeparatorText("Imported")

@@ -34,11 +34,12 @@
 ## Without a recheck on opening, the reopened window kept its old units.
 ## Without a recheck on Add, adding the same file again kept its old units.
 ## Without rechecking an already-listed path, Add after a disk rewrite kept its old units.
-## With the preview keyed only by path, the watched rewrite kept its old lines.
 ## Ignoring a changed cached head kept the loaded row's old units. Looking up a loaded
 ## file with known units and no cached head read its header unnecessarily.
 ## Importing after an out-of-folder rewrite used the older cached head for the
 ## loaded row instead of the stamp from the file Import just read.
+## Without the recheck when the import's layer arrives, a rewrite after the import job's
+## read left the loaded row on the older cached head.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -269,15 +270,18 @@ proc rewrittenUnits() =
     steps.add Step(name: "rewrite outside the watched folder", act: proc (f: FrameInfo) =
       rewrite(metres)
       f.moveMouse(vec2(4, 4)), done: proc (f: FrameInfo): bool = f.joinWindow.units.survey == suUsFeet)
+    var rewroteAfter = false
     steps.add Step(name: "Import reads the rewritten file", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
-      f.core.joinReport.serial > 0 and not f.core.importing and f.markOf("join.report").size.x > 0)
-    steps.add Step(name: "loaded row uses Import's newer head", act: proc (f: FrameInfo) = discard,
-      done: proc (f: FrameInfo): bool =
-      result = f.markOf("join.survey rewrite.s").size.x > 0 and
-        f.joinWindow.units.survey == suMetres and f.core.joinReport.outcome == joMapOnly
-      if result:
-        doAssert f.joinWindow.units.survey == suMetres)
+      if f.core.joinReport.serial > 0 and not f.core.importing and not rewroteAfter:
+        # the layer has just arrived: the file changes after Import's read
+        rewroteAfter = true
+        rewrite(original)
+      rewroteAfter and f.markOf("join.report").size.x > 0)
+    steps.add Step(name: "loaded row follows a rewrite after Import's read",
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      f.markOf("join.survey rewrite.s").size.x > 0 and
+        f.joinWindow.units.survey == suUsFeet and f.core.joinReport.outcome == joMapOnly)
     steps.add Step(name: "reuse the units of a file already loaded on the map",
       act: proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[onMap])),
       done: proc (f: FrameInfo): bool =
