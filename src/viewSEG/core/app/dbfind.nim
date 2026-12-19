@@ -7,12 +7,14 @@
 ## While the question is open, and while the take its yes starts runs, the project's records
 ## database waits: none is open (`waits`). Yes renames the database's folder to this folder's
 ## key on a job (`moveProjectDb`, through `fs`), and the project's database opens then, its
-## survey and records with it. No opens a new empty database; the one kept stays where it was
-## and is offered again at a later open while only the empty working database and its WAL
-## and SHM are there, and an earlier move's folder beside it (`.before-take`) holds no more.
-## An archive or any other entry in either blocks the offer, as does an entry of the kept
-## database's folder that is not a plain file. Of several databases of the project whose
-## folders are gone, the one opened last is offered.
+## survey and records with it. No opens the project's own database (a new empty one, unless
+## one arrived meanwhile); the one kept stays where it was and is offered again at a later
+## open while only the empty working database and its WAL and SHM are there, and an earlier
+## move's folder beside it (`.before-take`) holds no more. An archive or any other entry in
+## either blocks the offer, as does an entry of the kept database's folder that is not a
+## plain file. Of several databases of the project whose
+## folders are gone and that can be taken, the one opened last is offered: one the take would
+## refuse is neither offered nor counted.
 ## Leaving the project drops the question. An agent sees it and cannot answer it: taking a
 ## database is the user's click only, as deleting one is (`core/app/projectdbs`).
 
@@ -54,7 +56,7 @@ func question*(f: DbFind): string =
     ", which is gone. Use it here?"
   if f.found.gone > 1:
     result.add "\n\nThis computer holds " & $f.found.gone & " databases of this project " &
-      "whose folders are gone: this is the one opened last."
+      "whose folders are gone and that can be used here: this is the one of them opened last."
 
 proc offer*(f: var DbFind; dir: string; found: sink FoundDb; config, recordsPath: string) =
   ## Asks the question for the project folder `dir` just opened when its job `found` a
@@ -94,9 +96,9 @@ proc answer*(f: var DbFind; yes: bool; jobs: var Jobs; to: Poster; log: var Mess
       takeWork(config, f.found, to))
     result = false
   else:
-    log.add(sevInfo, LogSource, "This project uses a new empty records database. The one " &
-      "kept for " & f.found.offered.folder & " stays where it is on this computer and may " &
-      "be offered again at the next open.")
+    log.add(sevInfo, LogSource, "This project uses its own records database. The one kept " &
+      "for " & f.found.offered.folder & " stays where it is on this computer and may be " &
+      "offered again at the next open.")
     f.dir = ""
     result = true
 

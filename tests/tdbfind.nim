@@ -52,6 +52,13 @@
 ## (an unreadable aside "holds records now"), the aside path in its refusal ("cannot clear an
 ## earlier move's folder: injected rename failure"), and README's earlier wording restored
 ## ("README promises a cleanup confirmation").
+## Seen to fail before the last fixes: No said "a new empty records database" though the
+## project's own database had a survey ("No promised a new empty database"); a hard-linked
+## file beside the kept database was offered ("offered a hard-linked entry"); a failed rename
+## of the destination to its aside said only "injected rename failure"; the question counted
+## and called "the one opened last" without saying they are the databases usable here. With
+## the unreadable reset of `recordsIn` dropped, an aside whose table query fails (a table
+## named `extra"name` with a row) was cleared and the take went on.
 ## Ignoring which tree is the project changed its id ("the renamed project's survey is gone").
 ## Without assigning an absent id, "Plain did not get an id".
 
@@ -60,7 +67,7 @@ import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
 import viewSEG/core/app/dbfind
 import viewSEG/core/records/[projectdbfiles, travelnames]
 from viewSEG/core/flows/files import surveyBusy
-from viewSEG/core/store/db import close, open, dmReadWrite
+from viewSEG/core/store/db import close, exec, open, dmReadWrite
 from viewSEG/core/records/schema import Migrations, RecordsAppId
 from viewSEG/core/tracerules import len
 from viewSEG/remote/tools import Frontend, runCommand, stateReport
@@ -175,7 +182,7 @@ proc main*() =
       doAssert st.recordsFile == dbOf(config, renamed), st.recordsFile
       doAssert not st.project.surveyHeld, "no took the old database"
       doAssert fileExists(oldDb), "no moved the old database"
-      doAssert st.said("This project uses a new empty records database")
+      doAssert st.said("This project uses its own records database.")
       doAssert st.said("The one kept for " & job & " stays where it is on this computer " &
         "and may be offered again at the next open."), "the No message"
       doAssert st.projectPart["recordsQuestion"].getStr == ""
@@ -243,6 +250,19 @@ proc main*() =
         "the archive refusal changed the databases"
       removeFile(archive)
 
+    block hardLinkedSourceEntry:
+      when not defined(windows):
+        let notes = oldDb.parentDir / "notes.txt"
+        let link = fx.dir / "notes link"
+        writeFile(notes, "kept")
+        createHardlink(notes, link)
+        doAssert findGoneDb(config, id, renamed).gone == 0, "offered a hard-linked entry"
+        let moved = moveProjectDb(config, offered, keyOf(renamed))
+        doAssert moved.why == notes & " is not a plain file", moved.why
+        doAssert fileExists(oldDb) and readFile(notes) == "kept"
+        removeFile(link)
+        removeFile(notes)
+
     block failedRenameRestores:
       let own = dbOf(config, renamed)
       let empty = readFile(own)
@@ -256,6 +276,15 @@ proc main*() =
       doAssert fileExists(own), "the failed rename did not put back the empty database"
       doAssert readFile(own) == empty and readFile(oldDb) == saved,
         "the failed rename changed the databases"
+      let aside = own.parentDir & ".before-take"
+      refusedPath = aside
+      setFsHook(moveFault)
+      let setAside = moveProjectDb(config, offered, keyOf(renamed))
+      setFsHook(nil)
+      refusedPath = ""
+      doAssert setAside.why == "cannot set the empty records database aside as " & aside &
+        ": injected rename failure", setAside.why
+      doAssert readFile(own) == empty and readFile(oldDb) == saved and not dirExists(aside)
 
     block failedRestore:
       let own = dbOf(config, renamed)
@@ -345,6 +374,16 @@ proc main*() =
       let unreadable = moveProjectDb(config, offered, keyOf(renamed)).why
       doAssert unreadable == "cannot clear an earlier move's folder: the records database in " &
         aside & " cannot be read", unreadable
+      copyFile(own, main)
+      var c = open(main, RecordsAppId, Migrations, dmReadWrite)
+      c.exec("CREATE TABLE \"extra\"\"name\" (x)")
+      c.exec("INSERT INTO \"extra\"\"name\" VALUES (1)")
+      c.close()
+      let late = moveProjectDb(config, offered, keyOf(renamed)).why
+      doAssert late == "cannot clear an earlier move's folder: the records database in " &
+        aside & " cannot be read", late
+      doAssert fileExists(main) and fileExists(oldDb) and fileExists(own),
+        "a failed table query cleared the aside"
       copyFile(own, main)
       proc refusedWith(hook: FsHook; path: string): string =
         refusedPath = path
@@ -538,6 +577,22 @@ proc main*() =
       doAssert message == refusal, "the refusal promised an empty database: " & message
       st.shutdown()
 
+    block recordsArrivedThenNo:
+      let current = fx.dir / "Own records then no"
+      copyDir(renamed, current)
+      st = start(config)
+      st.openProject(current)
+      doAssert st.dbFind.asking
+      let own = dbOf(config, current)
+      createDir(own.parentDir)
+      copyFile(oldDb, own)
+      st.answer(yes = false)
+      doAssert st.recordsFile == own and st.project.surveyHeld and fileExists(oldDb)
+      doAssert not st.said("new empty records database"), "No promised a new empty database"
+      doAssert st.said("This project uses its own records database. The one kept for " & job &
+        " stays where it is"), "the No message"
+      st.shutdown()
+
     block renamedYes:
       let own = dbOf(config, renamed)
       let aside = own.parentDir & ".before-take"
@@ -598,6 +653,14 @@ proc main*() =
       c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: fx.dir / "nowhere",
         lastOpenedAt: (getTime() + initDuration(hours = 2)).toUnix * 1_000_000_000))
       c.close()
+      # and the newest gone one, with a subfolder the move refuses: neither offered nor counted
+      let nested = localDir(config, id & "-eeeeeeeeeeeeeeee")
+      createDir(nested / "inside")
+      copyFile(unnamed / WorkingName, nested / WorkingName)
+      c = open(nested / WorkingName, RecordsAppId, Migrations, dmReadWrite)
+      c.writeTravelMeta(TravelMeta(projectId: id, projectFolder: fx.dir / "gone too",
+        lastOpenedAt: (getTime() + initDuration(hours = 3)).toUnix * 1_000_000_000))
+      c.close()
       createDir(fx.dir / "aside")
       moveDir(renamed, fx.dir / "aside" / "Job renamed")
       moveDir(copy, third)
@@ -605,7 +668,10 @@ proc main*() =
       st.openProject(third)
       doAssert st.dbFind.asking
       let words = st.dbFind.question
-      doAssert ("kept for " & copy & ",") in words and "2 databases" in words, words
+      doAssert ("kept for " & copy & ",") in words, words
+      doAssert words.endsWith("\n\nThis computer holds 2 databases of this project whose " &
+        "folders are gone and that can be used here: this is the one of them opened last."), words
+      removeDir(nested)
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.recordsReady)
       doAssert not st.dbFind.asking, "the question outlived its project"

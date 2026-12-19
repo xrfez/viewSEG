@@ -1512,10 +1512,11 @@ proc clearStaleAside(aside, name: string; contentOf: RecordsCheck) =
 
 proc checkDbSource*(_: FileSystem; dir: string) {.raises: [IOError, OSError].} =
   ## Checks the folder of a database to move as `moveDbFolder` does before it moves it.
-  ## Raises if an entry is not a plain file, a database file is open, or the folder cannot
-  ## be listed. Renames nothing.
-  for kind, path in fs.walkDirChecked(dir):
-    if kind != pcFile: raise newException(IOError, path & " is not a plain file")
+  ## Raises if an entry, a database file or any other, is not a plain file (`isPlainFile`:
+  ## a link, a folder or a file with another name is not), a database file is open, or the
+  ## folder cannot be listed. Renames nothing.
+  for _, path in fs.walkDirChecked(dir):
+    if not fs.isPlainFile(path): raise newException(IOError, path & " is not a plain file")
     if hasDbName(path): requireClosed(path, false)
 
 proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
@@ -1540,9 +1541,12 @@ proc moveDbFolder*(_: FileSystem; dir, dest, workingName: string;
   else:
     let aside = asideOf(dest)
     clearStaleAside(aside, workingName, contentOf)
-    enter(foWrite, aside)
-    if not renameDbDir(dest, aside):
-      raise newException(IOError, aside & " exists already")
+    try:
+      enter(foWrite, aside)
+      if not renameDbDir(dest, aside): raise newException(IOError, "it exists already")
+    except OSError, IOError:
+      raise newException(IOError, "cannot set the empty records database aside as " & aside &
+        ": " & getCurrentExceptionMsg())
     var takeError = "the destination exists already"
     try:
       enter(foWrite, dest)
