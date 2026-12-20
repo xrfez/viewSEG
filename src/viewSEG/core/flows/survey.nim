@@ -22,7 +22,7 @@ import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, joinedsurv
   survey, surveycrs, surveyjobs, viewport, windowbook]
 import ../records/[jobqueries, storeprotocol, storethread, travelnames]
 import ../app/[crsstate, joinreports, shotcalls, surveycount, surveygrids, surveyrequest,
-  surveystate, surveywork]
+  surveystate]
 import ../appstate
 from ../filekinds import fkP1, fkSps
 from ../projectjobs/surveyimport import importSurveyWork
@@ -687,8 +687,6 @@ proc projectSurveyAccess(state: AppState): RecordsAccess =
   if state.recordsPath == state.recordsWanted and state.recordsPath != state.userRecordsPath:
     result = RecordsAccess(link: state.records.link, store: state.recordsStore)
 
-proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool
-
 proc submitRestore(state: var AppState; access: RecordsAccess; layers: bool) =
   template p: untyped = state.project
   p.survey = srLoading
@@ -703,8 +701,6 @@ proc restoreSurvey*(state: var AppState; layers: bool) =
   ## Reads the held survey for this project on a background job.
   let access = state.projectSurveyAccess
   if access.isNone: return
-  # Report invalid inputs in an interrupted import without replaying it.
-  discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
   state.submitRestore(access, layers)
 
 proc askHeldSurvey*(state: var AppState) =
@@ -715,7 +711,6 @@ proc askHeldSurvey*(state: var AppState) =
   if state.recordsState == ssOpening:
     state.survey.waitForHeldStore()
     return
-  discard state.refuseProjectImport(SurveyKeep(resume: state.project.doc.importing))
   let request = state.records.send(Request(store: access.store, kind: rqHeldSurveyFiles))
   state.survey.askedHeld(request)
   if request == NoRequest: state.submitRestore(access, layers = true)
@@ -764,27 +759,14 @@ proc fileReads(state: AppState; files: var openArray[JoinFile];
     specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
   initSurveyRequest(specs)
 
-proc projectImportProblem(state: AppState; request: SurveyKeep): string =
-  # Validate only the interrupted entries or the originals that changed.
+proc projectImportProblem(state: AppState): string =
   template p: untyped = state.project
   var inputs: seq[JoinFile] = @[]
-  if request.update:
-    for i in 0..<min(p.doc.survey.len, p.originals.len):
-      let original = p.originals[i]
-      if original.state == osChanged:
-        inputs.add p.doc.survey[i].joinFile(original.path)
-  else:
-    for entry in request.resume:
-      var file = entry.joinFile
-      file.path = entry.original.displayName
-      inputs.add file
+  for i in 0..<min(p.doc.survey.len, p.originals.len):
+    let original = p.originals[i]
+    if original.state == osChanged:
+      inputs.add p.doc.survey[i].joinFile(original.path)
   result = state.fileReads(inputs).relationProblem
-
-proc refuseProjectImport(state: var AppState; request: SurveyKeep): bool =
-  let problem = state.projectImportProblem(request)
-  result = problem.len > 0
-  if result:
-    state.log.add(sevWarning, "commands", problem)
 
 proc addHeldLayer(state: var AppState; layer: sink SurveyLayer) =
   ## Places a layer rebuilt from the held survey in the map's load order.
@@ -847,7 +829,6 @@ proc adoptHeld*(state: var AppState; news: var ProjectNews; imported: bool) =
     p.doc.options = news.importOptions
     p.doc.units = news.importUnits
     p.doc.imported = getTime()
-    p.doc.importing.setLen 0
     state.projectChanged()
 
 proc adoptSurveyOriginals*(state: var AppState; files: openArray[SurveyEntry]) =
@@ -1249,7 +1230,7 @@ proc surveyUpdateRefusal*(state: AppState; kind: CommandKind): string =
   else:
     if not state.project.originals.anyIt(it.state == osChanged):
       return "no survey file of the project changed since it was imported"
-    result = state.projectImportProblem(SurveyKeep(update: true))
+    result = state.projectImportProblem()
     if result.len > 0: return
   if state.recordsState != ssReady or state.projectSurveyAccess.isNone:
     result = SurveyDatabaseUnavailable
@@ -1262,7 +1243,7 @@ proc applyCmdUpdateSurvey*(state: var AppState; cmd: Command) =
   let why = state.surveyUpdateRefusal(cmd.kind)
   if why.len > 0:
     if cmd.kind != ckImportAgain and
-        why == state.projectImportProblem(SurveyKeep(update: true)):
+        why == state.projectImportProblem():
       state.log.add(sevWarning, "commands", why)
     else:
       state.ignore(cmd, why)

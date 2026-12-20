@@ -68,8 +68,7 @@ proc assertTwoXRefused(st: AppState; before: int; jobsBefore: seq[JobId]) =
     "the two-X import was not refused"
   doAssert not st.importing and st.jobs.list.allIt(it.id in jobsBefore),
     "the two-X import started work"
-  doAssert st.surveyFiles.len == 0 and st.project.doc.survey.len == 0 and
-    not (st.project.surveyHeld or st.project.doc.hasImport),
+  doAssert st.surveyFiles.len == 0 and not st.project.surveyHeld,
     "the refused import changed the survey"
 
 const SurveyBusy = "Survey work is running: try again when it ends"
@@ -200,8 +199,8 @@ proc main*() =
       JoinFile(path: ax, kind: jkSps)] & files)
     st.assertTwoXRefused(before, jobsBefore)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
-    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
-      not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
+    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld),
+        "not imported: " & st.project.surveyNote
     # (the O file made from the X records is the third file)
     doAssert st.keepSettled(st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
       "b.x" in st.surveyFiles and "c.r" in st.surveyFiles), $st.surveyFiles
@@ -297,8 +296,8 @@ proc main*() =
       JoinFile(path: ax, kind: jkSps), xFile])
     st.assertTwoXRefused(before, jobsBefore)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[xFile])
-    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
-      not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
+    doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld),
+        "not imported: " & st.project.surveyNote
     # (and the O file made from it)
     doAssert st.keepSettled(st.surveyFiles == @["b.x", "b.ops"]), $st.surveyFiles
     doAssert st.keepSettled(st.project.doc.survey.len == 2), "the project keeps " &
@@ -321,8 +320,7 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
         JoinFile(path: sv.s, kind: jkSps), JoinFile(path: sv.r, kind: jkSps),
         JoinFile(path: sv.x, kind: jkSps)])
-      doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld and
-        not st.project.doc.hasImport)
+      doAssert st.keepSettled(st.project.survey == srLoaded and st.project.surveyHeld)
       st.flushFiles()
       st.shutdown()
       var again = initAppState()

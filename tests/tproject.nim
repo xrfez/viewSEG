@@ -29,8 +29,7 @@
 ## shot logs' copies left out of `ownFiles`, that file "is not among the project's files";
 ## with `ownFiles` adding `candidates` for a survey original, "/jobs/plan.csv is among
 ## the project's files" (the station table was imported from /media/usb/plan.csv, and a
-## same-named file beside the project was taken for it); with `candidates` added for an
-## import original, "/jobs/shots.csv is among the project's files";
+## same-named file beside the project was taken for it);
 ## with `candidates` looking at the absolute place first, "a
 ## project copied with its data finds its own copy first" (it found the old
 ## folder);
@@ -70,7 +69,9 @@
 ## With the preset writer omitting breakShowPicks, "expected the preset to write breakShowPicks
 ## as true". Omitting the empty list left the project without its preset node.
 
-## With retirement disabled for either list, its CSV entries survived the read.
+## With the interrupted import still written, the next save contained (importing).
+## Accepting every child reported unrelated CSV data. Skipping the name check
+## reported an unnamed CSV file.
 ## With the retired kind read as a bad kind, a survey of CSV entries alone kept them as SPS.
 
 import std/[assertions, options, sequtils, strutils, times]
@@ -95,7 +96,10 @@ proc main*() =
     (file (kind sps) (path "land.r"))
     (file (kind p1) (path "marine.p1")))
   (importing
-    (file (kind sps) (path "land.s"))
+    (file (kind sps) (path "land.s") (quick "obsolete"))
+    (file (kind csv))
+    (file (role csv) (path "other.txt"))
+    (other (kind csv) (path "other.txt"))
     (file (kind csv) (role sources) (path "old/pending.txt"))
     (file (kind csv) (path "old/receivers.csv"))
     (file (kind p1) (path "pending.p1"))))
@@ -104,28 +108,32 @@ proc main*() =
     let back = readProject(legacy, "project.nif", problems)
     doAssert back.unheld.mapIt(it.original.path) == @["land.r", "marine.p1"],
       "the survey list retained a CSV entry"
-    doAssert back.importing.mapIt(it.original.path) == @["land.s", "pending.p1"],
-      "the importing list retained a CSV entry"
+    doAssert problems.len == 0, "checked interrupted import metadata"
+    doAssert "other.txt" notin back.retiredCsv, "reported unrelated CSV data"
+    doAssert "\"\"" notin back.retiredCsv, "reported an unnamed CSV file"
+    doAssert back.retiredCsv.count("old/pending.txt") == 1, "missing pending CSV warning"
+    doAssert back.retiredCsv.count("old/receivers.csv") == 1, "duplicate CSV warning"
+    doAssert "land.s" notin back.retiredCsv, "warned about an interrupted SPS import"
     let saved = projectDocument(back)
+    doAssert "(importing" notin saved, "the interrupted import survived the save"
     doAssert "old/" notin saved and "(role " notin saved, "the save retained a retired entry"
     let again = readProject(saved, "project.nif", problems)
-    doAssert again.unheld == back.unheld and again.importing == back.importing,
+    doAssert again.unheld == back.unheld,
       "the remaining survey files changed across a save"
 
   block csvOnlySurvey:
     # An older document whose survey lists CSV entries only: they go, its settings stay.
     let path = ProjectPath(path: "legacy.csv")
     let d = ProjectDoc(survey: @[SurveyEntry(kind: jkSps, original: path)],
-      importing: @[ImportFile(kind: jkSps, original: path)],
       options: JoinOptions(trailingDigits: true, lineNames: @[LineName(name: "CLT4960",
         line: 4960)]),
       units: JoinUnits(survey: suUsFeet, surveyFromHeaders: true),
       notes: @["Datum: local"], imported: initTime(1_763_240_400, 0))
     let legacy = projectDocument(d).replace("(kind sps)", "(kind csv)")
-    doAssert legacy.count("(kind csv)") == 2, legacy
+    doAssert legacy.count("(kind csv)") == 1, legacy
     var problems: seq[string] = @[]
     let back = readProject(legacy, "project.nif", problems)
-    doAssert back.unheld.len == 0 and back.importing.len == 0,
+    doAssert back.unheld.len == 0,
       "a survey of CSV entries only kept them"
     doAssert problems.len == 0, $problems
     doAssert back.retiredCsv == "Dropped CSV survey files from the project (\"legacy.csv\"). " &
@@ -554,10 +562,6 @@ proc main*() =
     d.survey.add SurveyEntry(original: placeOf(dir, h"/media/usb/plan.csv"))
     d.survey.add SurveyEntry(original: ProjectPath(path: "../field/old.s",
         absolute: h"/old/drive/old.s"))
-    d.importing.add ImportFile(original: ProjectPath(absolute: h"/jobs/field/plan.x"))
-    d.importing.add ImportFile(original: placeOf(dir, h"/media/usb/shots.csv"))
-    d.importing.add ImportFile(original: ProjectPath(path: "../field/old.x",
-      absolute: h"/old/drive/old.x"))
     let own = ownFiles(dir, d)
     for (what, path) in {"the project document": "/jobs/Land 2026/project.nif",
         "the windows' arrangement": "/jobs/Land 2026/layout.nif",
@@ -566,17 +570,12 @@ proc main*() =
         "a survey file's original": "/jobs/field/plan.s",
         "a survey original resolved in the project": "/jobs/field/old.s",
         "a survey original where it was found": "/old/drive/old.s",
-        "the imported station table": "/media/usb/plan.csv",
-        "the original of an interrupted import": "/jobs/field/plan.x",
-        "an import original resolved in the project": "/jobs/field/old.x",
-        "an import original where it was found": "/old/drive/old.x",
-        "an import original": "/media/usb/shots.csv"}:
+        "the imported station table": "/media/usb/plan.csv"}:
       doAssert h(path) in own, what & " is not among the project's files: " & $own
     doAssert h"/jobs/Land 2026/survey/files/plan.s" in own, "legacy copy unprotected"
     doAssert h"/jobs/Land 2026/survey/files/old/line.r" in own, "nested legacy copy unprotected"
     doAssert h"/jobs/Land 2026/survey/files2/plan.s" notin own, "unrelated folder protected"
     doAssert h"/jobs/plan.csv" notin own, "/jobs/plan.csv is among the project's files"
-    doAssert h"/jobs/shots.csv" notin own, "/jobs/shots.csv is among the project's files"
     doAssert h"/jobs/Land 2026/missing-traces.csv" notin own, "a new file in the folder"
     doAssert h"/survey/files/plan.s" notin ownFiles("", d), "no project holds no file"
   block outputNames:

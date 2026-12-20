@@ -81,7 +81,7 @@ proc main*() =
       discard held.jobs.release(held.recordsFile)
       gate.open()
       doAssert held.settle(held.project.survey == srLoaded and
-        not held.project.doc.hasImport and held.jobs.active.len == 0)
+        held.project.surveyHeld and held.jobs.active.len == 0)
       held.shutdown()
 
     block refusedPublication:

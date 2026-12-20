@@ -53,8 +53,9 @@
 ## without "ftUS".
 ## Using Jobs to cancel the ordered import reader left the import running.
 ## Without the request's relation-file check, two X files start an import.
-## Without the project request check, Update starts a job for two X files. Skipping
-## the check on reopen leaves the interrupted import without its refusal message.
+## Without the project request check, Update starts a job for two X files.
+## Checking the interrupted import on reopen warned about two obsolete X files.
+## Protecting b.x after reopen blocked export to that discarded original.
 
 import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -238,18 +239,23 @@ proc main*() =
         doAssert st.jobs.active.len > 0, "Update counted an unchanged original"
         doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
         doc = st.project.doc
-      block resume:
-        doc.importing = @[ImportFile(original: ProjectPath(absolute: a)),
-          ImportFile(original: ProjectPath(absolute: b))]
-        writeFile(folder / ProjectFileName, projectDocument(doc))
+      block reopen:
+        const interrupted = """
+(importing (file (path "a.x")) (file (path "b.x")))
+"""
+        let legacy = doc.projectDocument.replace("(project", "(project " & interrupted)
+        writeFile(folder / ProjectFileName, legacy)
         var st = initAppState()
         defer: st.shutdown()
         st.rememberFilesIn(config)
         st.apply Command(kind: ckOpenProject, projectPath: folder)
         doAssert st.settle(st.inProject and st.jobs.active.len == 0)
-        doAssert st.log.countIt(it.text == refusal) == 1, "resume did not refuse two X files once"
+        doAssert st.log.allIt(it.text != refusal), "reopen checked the interrupted import"
         doAssert st.project.survey == srLoaded and st.surveyFiles == 2 and
-          st.project.doc.survey == doc.survey, "resuming two X files changed the kept survey"
+          st.project.doc.survey == doc.survey, "reopen changed the kept survey"
+        doAssert "(importing" notin st.project.doc.projectDocument, "saved interrupted import"
+        let own = ownFiles(folder, st.project.doc)
+        doAssert b notin own, "the interrupted import still blocks export"
 
   block stationsJoined:
     withFixtures fx:

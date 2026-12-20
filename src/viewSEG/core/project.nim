@@ -79,16 +79,6 @@ type
     crsOfLater*: seq[NifNode]
       ## children of its `(of)` in `(surveycrs)` this version does not know, written back
 
-  ImportFile* = object
-    ## An interrupted import's original and reading choices, checked on reopen.
-    kind*: JoinFileKind  ## as the import told it (`SurveyEntry.kind`)
-    choices*: SpsChoices ## SPS reading choices recorded for the original.
-    original*: ProjectPath
-    known*: bool         ## the original's identity below was taken
-    size*: int64         ## the original's size when the import began
-    modified*: Time      ## its modification time then
-    quick*: uint64       ## its first and last 64 KiB's hash then (`quickIdentity`)
-
   VibJobWeights* = object
     ## The job's vibrator weights, once for the project, in kilograms. Not a file
     ## header's. NaN: that weight was not set.
@@ -136,7 +126,6 @@ type
     data*: seq[ProjectPath]             ## the data folders, the first listed when the project opens
     survey*: seq[SurveyEntry]           ## the files confirmed by the records database
     unheld*: seq[SurveyEntry]           ## document entries the local database has yet to confirm
-    importing*: seq[ImportFile]         ## entries of an interrupted import, checked on reopen
     retiredCsv*: string                 ## `readProject` names the omitted CSV survey entries; never saved
     options*: JoinOptions               ## the import's options
     units*: JoinUnits                   ## its units, as the user confirmed them or the headers said
@@ -419,10 +408,6 @@ func overwriteSurveyWords*(doc: ProjectDoc): string =
   if doc.survey.len == 0: "The project holds no survey yet."
   else: "Replaces the whole survey (" & heldWords(doc.store) & ")."
 
-func hasImport*(d: ProjectDoc): bool {.inline.} =
-  ## Whether the document lists an interrupted import.
-  d.importing.len > 0
-
 func projectDirOf*(path: string): string =
   ## The project folder `path` names: the folder itself, or the folder of a
   ## `project.nif` named. Touches no disk.
@@ -439,10 +424,6 @@ func partOf*(dir, part: string): string {.inline.} =
 func joinFile*(entry: SurveyEntry; path: string): JoinFile {.inline.} =
   ## The held file's reading choices with the original's resolved path.
   JoinFile(path: path, kind: entry.kind, choices: some(entry.choices))
-
-func joinFile*(f: ImportFile): JoinFile {.inline.} =
-  ## The interrupted entry's reading choices. The caller supplies the original's path.
-  JoinFile(kind: f.kind, choices: some(f.choices))
 
 func folderSpelling(path: string): string =
   result = path.replace('\\', '/')
@@ -587,8 +568,8 @@ func ownFiles*(dir: string; doc: ProjectDoc): ProtectedFiles =
   ## The files the project in `dir` holds and those its survey came from, each normalised:
   ## the project document and the windows' arrangement, the folder's copy of the records
   ## database, the legacy `survey.bin` and `survey/files/` tree, each listed original
-  ## (relative to the project and where it was last found), and the originals of an
-  ## interrupted import in the same way. A shot log is not copied into the project.
+  ## (relative to the project and where it was last found). A shot log is not copied into
+  ## the project.
   ## A file of the same name beside the project is not one of them. None for no project
   ## (`dir` ""). An export the user names a file for never writes over one of them.
   ## Touches no disk.
@@ -598,7 +579,6 @@ func ownFiles*(dir: string; doc: ProjectDoc): ProtectedFiles =
     result.paths = @[documentOf(dir), dir / ProjectLayoutName, dir / FolderCopyName,
       partOf(dir, SurveyStoreName)]
     for s in doc.listedFiles: result.paths.add s.original.originalPaths(dir)
-    for f in doc.importing: result.paths.add f.original.originalPaths(dir)
     for path in result.paths.mitems: path = normalizedPath(path)
 
 func moved*(p: ProjectPath; fromDir, toDir: string): ProjectPath =

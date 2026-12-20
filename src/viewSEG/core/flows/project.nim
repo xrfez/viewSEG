@@ -951,9 +951,6 @@ proc endProjectWork*(state: var AppState; job: JobInfo): bool =
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
     if job.state in {jsFailed, jsCancelled}:
-      if p.survey == srKeeping and p.doc.hasImport:
-        p.doc.importing.setLen 0
-        state.projectChanged()
       p.survey = if not p.geometry.isNil: srLoaded
                  elif job.state == jsFailed: srFailed
                  else: srNone

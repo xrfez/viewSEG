@@ -202,8 +202,8 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
         st.jobs.active.len == 0), "the held SPS survey did not return"
-      doAssert st.project.doc.unheld.mapIt(it.original.path) == @["marine.p1"] and
-        st.project.doc.importing.len == 0, "the project still listed a CSV original"
+      doAssert st.project.doc.unheld.mapIt(it.original.path) == @["marine.p1"],
+        "the project still listed a CSV original"
       doAssert st.project.doc.survey[0].original == held.original and
         st.project.doc.store.receivers == receivers and st.project.doc.store.sources == sources,
         "opening the legacy document changed the held survey"
@@ -220,8 +220,8 @@ proc main*() =
         "the log missed the single CSV warning"
       discard st.shutdown()
       let saved = readFile(path)
-      doAssert "receivers.csv" notin saved and "stations-é.txt" notin saved and "marine.p1" in
-          saved,
+      doAssert "receivers.csv" notin saved and "stations-é.txt" notin saved and
+        "marine.p1" in saved and "(importing" notin saved,
         "the next save still listed the retired files"
       doAssert readFile(csv) == contents and readFile(pending) == contents,
         "opening the project touched a retired original"

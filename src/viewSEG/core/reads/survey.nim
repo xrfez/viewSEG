@@ -328,8 +328,7 @@ func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =
   ## clear needs cannot: keep while the project keeps it, otherwise change. A window is
   ## not held to a level. `clear survey` refuses with these words, and the locked
   ## survey-file sentence uses them.
-  let kept = state.inProject and
-    (state.project.surveyHeld or state.project.doc.hasImport)
+  let kept = state.inProject and state.project.surveyHeld
   if origin != coWindow:
     let need =
       if kept: alKeep

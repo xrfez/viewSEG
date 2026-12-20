@@ -55,7 +55,7 @@ proc checkDocument() =
       choices: initSpsChoices(readAs = sraReceivers, headerLines = 14)),
     SurveyEntry(original: s, choices: picked())]
   let both = initSpsChoices(sps10, picked().pointColumns, some(specRelationColumns(sps21)), 3)
-  doc.importing = @[ImportFile(original: s, choices: both)]
+  doc.survey.add SurveyEntry(original: s, choices: both)
   let text = doc.projectDocument
   doAssert DefaultLine in text, "default entry changed"
   doAssert ForcedLine in text and PickedLine in text, "wrong SPS choices"
@@ -63,9 +63,9 @@ proc checkDocument() =
   var warnings: seq[string] = @[]
   let back = readProject(text, "project.nif", warnings)
   doAssert warnings.len == 0, $warnings
-  doAssert back.unheld == doc.survey and back.importing == doc.importing, "changed choices"
+  doAssert back.unheld == doc.survey, "changed choices"
   let p1 = readProject(text.replace("(kind sps)", "(kind p1)"), "project.nif", warnings)
-  doAssert p1.unheld[1].choices == SpsChoices() and p1.importing[0].choices == SpsChoices(),
+  doAssert p1.unheld[1].choices == SpsChoices() and p1.unheld[3].choices == SpsChoices(),
     "P1 kept SPS choices"
   for (old, bad) in [("(time)", "(unknown)"), ("(time)", ""), ("(time)", "(time) (time)"),
       ("(time)", "(line 2 17)"), ("(time)", "1"), ("(time)", "(time 0 0)"), ("(time)", "(time 75)"),
@@ -80,10 +80,10 @@ proc checkDocument() =
     doAssert warnings.len == 2, "expected one warning per entry for " & bad
     for warning in warnings:
       doAssert "columns kept for s.sps" in warning and "read by the specification" in warning
-    doAssert broken.unheld.len == 3 and broken.unheld[1] == doc.survey[1]
-    doAssert broken.unheld[2].original == doc.survey[2].original and broken.importing.len == 1
+    doAssert broken.unheld.len == 4 and broken.unheld[1] == doc.survey[1]
+    doAssert broken.unheld[2].original == doc.survey[2].original
     doAssert broken.unheld[2].choices == SpsChoices() and
-      broken.importing[0].choices == SpsChoices(), "partial choices for " & bad
+      broken.unheld[3].choices == SpsChoices(), "partial choices for " & bad
 
 const Headers = """
 H00 SPS format version num.     SPS V2.1;
@@ -134,7 +134,7 @@ proc start(config, job, field: string; reopen = false): AppState =
 
 proc expect(st: AppState; sample: Sample; count: int; choices: SpsChoices; stage: string; files = 1) =
   let d = st.project.doc
-  doAssert st.project.survey == srLoaded and d.survey.len == files and not d.hasImport,
+  doAssert st.project.survey == srLoaded and d.survey.len == files,
     stage & st.messages
   doAssert d.survey[^1].choices == choices, stage & " lost choices"
   let role = if sample == smP1: prSource else: prReceiver

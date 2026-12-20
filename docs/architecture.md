@@ -95,9 +95,9 @@ what to carry and whether to adopt the user records store. The decisions stay in
 It imports no other `core/app` module. `core/app/relaunch`,
 `core/app/leaveask` and `core/app/defaultproject` pass on their entry points.
 Each exposes only the `turn` or `dir` overloads for its own state type.
-`core/app/surveywork` exposes the survey leave operations from `lifecycle` and the
-inputs for checking relation files. Reopen checks interrupted entries before asking
-the database for the held survey. Update checks only changed originals.
+`core/app/surveywork` exposes the survey leave operations from `lifecycle`.
+Reopen asks the database for the held survey. Update checks only changed originals
+for conflicting relation files.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
 nothing that outlives the call (a `var` parameter they fill is the caller's). A per-thread
 diagnostic counter that only tests read is not state a read must leave alone. The pins that

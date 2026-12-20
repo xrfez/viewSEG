@@ -27,9 +27,9 @@
 ##
 ## A partly replaced SPS copy has an `(onlyKinds "RX")` field naming its accepted kinds.
 ## Without that field, all records in the copy are accepted.
-## An SPS file in `survey` or `importing` can also give its revision, readAs,
+## An SPS file in `survey` can also give its revision, readAs,
 ## headerLines and complete points and relations maps. Defaults are omitted.
-## Legacy CSV entries from either list are left out of the project.
+## Legacy CSV entries are left out of the project.
 ##
 ## The project's coordinate reference system is `(crs (code "EPSG:2278") (name "NAD83 /
 ## Texas South Central (ftUS)") (unit usFeet) (epsg "v13.102") (wkt "PROJCRS[...]"))`, beside
@@ -628,7 +628,7 @@ proc writeProject(d: ProjectDoc): NifWriter =
   w.close
   let files = toSeq(d.listedFiles)
   # the section also holds the join options, units, notes and time: they outlive the files
-  if files.len > 0 or d.importing.len > 0 or d.options != JoinOptions() or
+  if files.len > 0 or d.options != JoinOptions() or
       d.units != JoinUnits() or d.notes.len > 0 or d.imported != Time():
     w.open "survey"
     for f in files:
@@ -661,19 +661,6 @@ proc writeProject(d: ProjectDoc): NifWriter =
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
   w.writeSurveyCrs(d, files)
   if d.underlays.len > 0 or d.underlaysLater.len > 0: w.writeUnderlays d
-  if d.importing.len > 0:
-    w.open "importing"
-    for f in d.importing:
-      w.open "file"
-      w.choice("kind", KindNames[f.kind])
-      w.writeChoices(f.kind.choicesFor(f.choices))
-      w.place f.original
-      if f.known:
-        w.value("size", f.size)
-        w.modified f.modified
-        w.value("quick", hex(f.quick))
-      w.close
-    w.close
   w.value("referenceId", d.referenceId)
   for c in d.vibRoles: w.value("vibRole", c)
   for c in d.vibTops: w.value("vibTop", c)
@@ -735,7 +722,7 @@ type Reading = object
   csvListed: seq[int]
     ## the listed survey entries of the retired kind, dropped once the CRS is read
   csvImporting: seq[ProjectPath]
-    ## the originals of the importing entries of that kind, left out
+    ## CSV originals from interrupted imports, for the warning only
 
 proc problem(r: var Reading; n: NifNode; text: string) =
   inc r.said
@@ -1035,33 +1022,14 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
     d.unheld.add f
     r.legacyCopies.add legacyCopy
 
-proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
+proc retiredImports(r: var Reading; n: NifNode) =
+  # Only the CSV warning needs names from an interrupted import.
   for c in n.kids:
-    if c.isTree("file"):
-      var f = ImportFile()
-      var retired = false
-      for k in c.kids:
-        if k.kind != nkTree: r.problem(k, "(file) holds trees")
-        elif r.place(k, f.original): discard
-        elif k.tag == "kind":
-          if k.retiredKind: retired = true
-          else: r.choice(k, KindNames, f.kind)
-        elif k.tag == "size": r.integer(k, f.size)
-        elif k.tag == "modified":
-          if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
-              k.kids[1].intVal in 0 ..< 1_000_000_000:
-            f.modified = initTime(k.kids[0].intVal, int(k.kids[1].intVal))
-          else: r.problem(k, "(modified) needs seconds and nanoseconds")
-        elif k.tag == "quick":
-          r.hash(k, f.quick)
-          f.known = true
-      if f.original.path.len == 0 and f.original.absolute.len == 0:
-        r.problem(c, "an imported file names no original; it is left out")
-      elif retired: r.csvImporting.add f.original
-      elif d.importing.len < 4096:
-        f.choices = r.fileChoices(c, f.kind, f.original.displayName)
-        d.importing.add f
-    else: r.problem(c, "(importing) holds files")
+    if c.isTree("file") and c.kids.anyIt(it.isTree("kind") and it.retiredKind):
+      var original = ProjectPath()
+      for k in c.kids: discard r.place(k, original)
+      if original.path.len > 0 or original.absolute.len > 0:
+        r.csvImporting.add original
 
 proc units(r: var Reading; n: NifNode; u: var JoinUnits) =
   for k in n.kids:
@@ -2030,7 +1998,7 @@ func retiredName(original: ProjectPath): string {.inline.} =
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
   ## SPS and SEG P1 entries are listed in `unheld` until the records database confirms them.
-  ## Legacy CSV entries in both file lists are omitted and named in `retiredCsv`.
+  ## Interrupted imports are skipped. Only their CSV names are kept for the `retiredCsv` warning.
   ## Missing plot choices mean no presets, no filters and a fitted first-break model.
   ## Raises `NifError` when it is not a project document.
   var r = Reading(name: name)
@@ -2088,7 +2056,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         else:
           sawUnderlays = true
           r.readUnderlays(c, result)
-      of "importing": r.importFiles(c, result)
+      of "importing": r.retiredImports(c)
       of "processing":
         result.processing = readProcessing(c, name, Processing(), r.problems)
       of "displayPresets":

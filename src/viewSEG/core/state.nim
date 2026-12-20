@@ -2081,7 +2081,7 @@ proc dropKeys(state: var AppState; session: SessionId) =
 proc clearSurvey(state: var AppState; cmd: Command) =
   ## Clears the map, joins, document entries and database tables.
   template p: untyped = state.project
-  let keptInProject = state.inProject and (p.surveyHeld or p.doc.hasImport)
+  let keptInProject = state.inProject and p.surveyHeld
   let why = state.clearSurveyRefusal(cmd.origin)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
@@ -2103,7 +2103,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       if keptInProject:
         p.doc.survey.setLen 0
         p.doc.unheld.setLen 0
-        p.doc.importing.setLen 0
         p.doc.notes.setLen 0
         p.doc.units = JoinUnits()
         p.doc.imported = Time()

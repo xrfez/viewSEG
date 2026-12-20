@@ -274,10 +274,10 @@ this computer”. Those entries contribute no layers or counts. The old loose su
 generated O files and binary survey stay on disk. Opening the project reads survey records from
 the database alone.
 
-An older `project.nif` may list CSV station tables under the survey or an interrupted
-import. On open, Messages names the entries removed from both lists in one warning, said
-once. The next save omits them. The original files stay on disk, and the project keeps its
-SPS and SEG P1 entries, its records database and the rest of its survey section: join
+An older `project.nif` may list CSV station tables in the survey or in an interrupted
+import. Messages names those CSV files in one warning on open. The next save omits them.
+The original files stay on disk. The project keeps its listed SPS and SEG P1 survey
+entries, its records database and the rest of its survey section, including join
 options, confirmed units, header notes and imported time, even when only CSV entries were
 listed. A fresh SPS or SEG P1 import uses the options and units chosen in the Import survey
 dialog. CSV stations were held only for the import session. Import the survey as SPS or SEG
@@ -608,11 +608,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   repeated original the coordinate system's `of` also records its position among entries
   with those paths (`occurrence`, counting from one). Older
   documents may also contain copy names, which are dropped the next time the document is
-  saved. On reopen, viewSEG checks any interrupted import listed under `importing` for
-  conflicting relation files. It restores the held survey from the database without
-  replaying the interrupted import.
+  saved. Reopening restores the survey held in the database. An older project's
+  interrupted import is skipped and the next save drops its `importing` section.
+  Files named only there no longer block exports.
 
-  In both `survey` and `importing`, an SPS `file` can describe how to read its records.
+  In `survey`, an SPS `file` can describe how to read its records.
   With no extra fields, the reader detects the revision, uses its standard columns and
   reads the record letter in column one. The project writes only choices that differ
   from those defaults. For example, `(readAs receivers) (headerLines 14)` treats the

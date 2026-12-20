@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Opening an older project restores the survey held in its database. An interrupted
+survey import is no longer resumed, and the next save drops its file list.
+
 The job tables now store SNR totals and the sum of absolute dB for SNR errors.
 The Trace quality Database tab, its CSV and the agent's job counts show each row's
 SNR sum, measured units and mean SNR. The CSV and agent rows include the sum and
