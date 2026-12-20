@@ -2009,9 +2009,10 @@ coordinate reference system the seismic file gives, if any (SEG-Y Rev 2 stanza,
 SEG-D Rev 3 location data). Under **Coordinates the headers give**, keep the
 coordinates and fill gaps (the default), or replace them with the survey's.
 If every header coordinate is (0, 0), they all count as missing. The window remembers
-this choice. A unit warning (survey files that disagree, headers that cannot be read, a seismic
-file whose unit conflicts with the survey's) is shown above **Import** even while the section
-is closed.
+this choice. Unit conflicts, survey files that disagree, warnings from a file's own headers
+and unreadable headers appear in the footer directly above **Import**. The footer stays
+visible as the file list and preview scroll, even with **Coordinates and units** closed.
+It shows up to four warnings for unreadable headers.
 
 You enter a unit **once at most**. The survey's box starts at what its headers say; the
 seismic file's at what its own headers say, but where they say nothing, or only "feet"
@@ -2032,7 +2033,8 @@ Open **Line names and channels** to **Use the trailing digits of line names**
 as numbers** (`name = number`, one per line), or choose **several channels per
 station** when an X record's channel increment covers each station's components.
 Here you can also choose how Records matches traces to relation records (automatic
-by default). The window remembers these options.
+by default). The window remembers these options. Line-mapping problems also appear directly
+above **Import** and stay visible when **Line names and channels** is closed.
 
 The **Overwrite the whole survey** box is a project import. It is shown only while a
 project is open, and it is off each time the window opens. With the box off, Import

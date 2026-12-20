@@ -5,7 +5,8 @@
 ##
 ## After the survey files and preview, Match to names the open file whose
 ## traces to match. Coordinates and units and Line names and channels start
-## collapsed. Import uses their settings whether open or closed. Last import
+## collapsed. Import uses their settings whether open or closed. Warnings about
+## units, headers and line mappings stay in the footer above Import. Last import
 ## shows the report and offers "Select unmatched traces" for a partial match.
 ## The window opens in merge mode. While a project is open it offers overwrite
 ## and previews what that overwrite would replace.
@@ -68,6 +69,7 @@ type
     lineText: array[4096, char] ## the line names, as typed
     lineFrom: seq[LineName]     ## the settings' line names the text was made from
     lineProblems: seq[string]
+    footerHeight: cfloat        ## the height measured in the previous frame
     about: SessionId            ## the file `crs` and `fileUnits` are of
     crs: seq[char]              ## its CRS text, for a read-only box
     crsFormat: string
@@ -229,7 +231,7 @@ proc learn(ui: var JoinUi; st: AppState; i: int) =
   ui.crs = newSeq[char](text.len + 1)
   for k, c in text: ui.crs[k] = c
 
-proc drawLineOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Marks): bool =
+proc drawLineOptions(ui: var JoinUi; opts: var JoinOptions; marks: var Marks): bool =
   ## True when a line name, channel or trace matching option changed.
   if igCheckbox("Use the trailing digits of line names (CLT4960 is line 4960)",
       addr opts.trailingDigits):
@@ -250,7 +252,6 @@ proc drawLineOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var
       ui.lineFrom = names
       result = true
   marks.marked("join.line names")
-  for p in ui.lineProblems: wrapped(p, t.roles[rlWarning])
   if igCheckbox("Several channels per station (multi-component X records)",
       addr opts.multiComponent):
     result = true
@@ -311,9 +312,9 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         dim(preview, t)
         marks.mark("join.replacement")
         marks.mark("join.replacement:" & preview)
-    # The window's content scrolls; Import, Close and the progress stay below
-    # it, in sight. Tab goes through both (a flattened child).
-    let footer = igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y
+    # Reserve the measured footer below the scrolling content. Tab goes
+    # through both (a flattened child).
+    let footer = max(ui.footerHeight, igGetFrameHeightWithSpacing() + igGetStyle().ItemSpacing.y)
     discard igBeginChild_Str("##content", ImVec2_c(x: 0, y: -footer),
       ImGui_ChildFlags_NavFlattened.cint, 0)
     # -- the survey files
@@ -560,29 +561,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         else:
           dim("The file gives no coordinate reference system: the survey files' headers say " &
             "what the coordinates are (above).", t)
-    # Warnings stand outside the header: a closed header never hides one before Import.
-    for h in heads:
-      if h.done and h.problem.len > 0:
-        wrapped(h.file.path.extractFilename & ": " & h.problem & ".", t.roles[rlWarning])
-    if said.disagree.len > 0:
-      wrapped(said.disagree, t.roles[rlWarning])
-      marks.marked("join.survey disagree")
-    for w in said.warnings:
-      wrapped(w, t.roles[rlWarning])
-      marks.marked("join.survey warning")
-    if target >= 0:
-      let conflict = st.unitChoices.fileUnit(st.sessions[target].path, ui.fileUnits,
-        units.survey).conflict
-      if conflict.len > 0:
-        wrapped(conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
-          "\" to have the survey's coordinates everywhere." else: ""), t.roles[rlWarning])
-        marks.marked("join.file conflict")
     let lines = igCollapsingHeader_TreeNodeFlags("Line names and channels", 0)
     marks.marked("join.line options")
     tip("Choose how to read line names and match channels. Import uses these choices even " &
       "when this section is closed.")
     if lines:
-      if ui.drawLineOptions(opts, t, marks): changed = true
+      if ui.drawLineOptions(opts, marks): changed = true
     # -- what the last import did
     let r {.cursor.} = st.joinReport
     if r.serial != ui.importSerial:
@@ -616,8 +600,35 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           "plot and on the map")
     ui.drawn = units
     igEndChild()
-    # -- import
+    let footerTop = igGetCursorPosY()
     igSeparator()
+    let warning = t.roles[rlWarning]
+    if target >= 0:
+      let conflict = st.unitChoices.fileUnit(st.sessions[target].path, ui.fileUnits,
+        units.survey).conflict
+      if conflict.len > 0:
+        wrapped(conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
+          "\" to have the survey's coordinates everywhere." else: "") &
+          " See Coordinates and units.", warning)
+        marks.marked("join.file conflict")
+    if said.disagree.len > 0:
+      wrapped(said.disagree & " Set it under Coordinates and units.", warning)
+      marks.marked("join.survey disagree")
+    for w in said.warnings:
+      wrapped(w & " Check the survey units under Coordinates and units.", warning)
+      marks.marked("join.survey warning")
+    var unreadable = 0
+    for h in heads:
+      if h.done and h.problem.len > 0:
+        let name = h.file.path.extractFilename
+        wrapped(name & ": " & h.problem & ". Check the survey units under Coordinates and units.",
+          warning)
+        marks.mark("join.unreadable " & name)
+        inc unreadable
+        if unreadable == 4: break
+    for p in ui.lineProblems:
+      wrapped(p & ". Check Line names and channels.", warning)
+      marks.mark("join.line problem")
     let can = not busy and files.len > 0
     let sendOverwrite = sendsOverwrite(ui.overwrite, st.inProject)
     igBeginDisabled(not can)
@@ -668,6 +679,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           result.stopImport = true
         marks.marked("join.cancel")
         tip("Ask the import to stop")
+    ui.footerHeight = igGetCursorPosY() - footerTop
     if changed:
       var s = st.settings
       s.join = opts

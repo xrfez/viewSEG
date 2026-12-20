@@ -1,7 +1,7 @@
 ## The "Import survey" window's units in the running frontend, headless,
 ## driven by SDL events as the user's mouse sends them: an Import with no
 ## unit chosen sends the units the headers say, a unit chosen by hand is sent
-## with the section collapsed, and the unit warnings stand with it closed.
+## with the section collapsed, and warnings stay visible above Import.
 ##
 ## - Two files open: a SEG-D record whose headers say nothing of their
 ##   units, and a SEG-Y file whose binary header says feet, shown in the
@@ -26,9 +26,11 @@
 ##   and the map label their coordinates "ftUS", and nothing says the units
 ##   disagree; the files imported, now on the map, are listed once (with
 ##   the loaded files, ticked), no longer also as added.
-## - an R file whose H20 says feet beside an S file in metres, the section
-##   closed: the disagreement is drawn; the seismic file's unit
-##   conflict (metres chosen for the survey) likewise.
+## - S in metres, R in feet, X and a six-line preview with both sections closed:
+##   the disagreement and seismic unit conflict fit above Import, as does a
+##   line-mapping problem after closing its section.
+## - With a project and no seismic file, a file's own header warning and up to
+##   four unreadable-header warnings fit above Import.
 ## - Reopening the window and adding a file again refresh its units. A loaded
 ##   row follows the header read by each import, including files outside the
 ##   watched folder and a change from metres back to feet.
@@ -43,6 +45,11 @@
 ## unconditionally, the "start collapsed" checks found them open; with the
 ## unit warnings drawn only under the open header, "the disagreement is drawn"
 ## and "the file's unit conflict is still drawn" never came true.
+## Drawing the conflict or header warnings in the scrolling child put them
+## outside the footer. With line problems under their header, closing it hid
+## them. A fixed footer left the disagreement outside it. Without an initial
+## footer reservation, Import started outside the window. Without the cap, the
+## fifth unreadable-header warning appeared.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -62,6 +69,17 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
+func bottomRight(r: Rect): Vec2 = vec2(r.pos.x + r.size.x, r.pos.y + r.size.y)
+
+func aboveImport(f: FrameInfo; name: string): bool =
+  let window = f.markOf("join")
+  let button = f.markOf("join.run")
+  let warning = f.markOf(name)
+  let warningEnd = warning.bottomRight
+  warning.size.x > 0 and warning.size.y > 0 and button.size.y > 0 and
+    window.contains(warning.pos) and window.contains(warningEnd) and
+    window.contains(button.bottomRight) and warningEnd.y <= button.pos.y
+
 proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
   f.pressMouse(at, true)
@@ -80,8 +98,13 @@ proc drive(steps: seq[Step]; paths: seq[string]; dir: string; dialogs: DialogHoo
   var wait = 0
   var since = getMonoTime()
   var failed = ""
+  var opened = false
   proc onFrame(f: FrameInfo) =
     if f.index == 0: f.moveMouse(vec2(4, 4))
+    let button = f.markOf("join.run")
+    if not opened and button.size.y > 0:
+      doAssert f.markOf("join").contains(button.bottomRight), "Import is outside the first frame"
+      opened = true
     if at >= steps.len or failed.len > 0:
       f.stop()
       return
@@ -182,15 +205,18 @@ proc unitsOnce() =
         # The record follows the survey, as nobody chose its unit.
         doAssert f.joinWindow.units.file == suFeet # (its headers' feet: metres conflicts)
         f.shot("joinunits-2b-yours.png"))
-    step("collapsed: the file's unit conflict is still drawn", proc (f: FrameInfo) =
+    step("collapsed: the file's unit conflict is visible above Import", proc (f: FrameInfo) =
       f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
       result = f.markOf("join.survey units").size.x == 0 and
-        f.markOf("join.file conflict").size.x > 0
+        f.aboveImport("join.file conflict")
       if result:
         f.shot("joinunits-2c-conflict-closed.png"))
     step("open it again", proc (f: FrameInfo) =
       f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
-      f.markOf("join.survey units").size.x > 0)
+      let combo = f.markOf("join.survey units")
+      result = combo.size.y > 0 and combo.bottomRight.y < f.markOf("join.file conflict").pos.y
+      if not result and f.index mod 8 == 0:
+        f.scrollWheel(f.markOf("join.unit options").centre, -3))
     step("taken back: as the headers say", noop, proc (f: FrameInfo): bool =
       discard f.pickIn("join.survey units", "headers")
       result = f.joinWindow.units == both and f.markOf("join.survey yours").size.x == 0
@@ -251,9 +277,9 @@ proc unitsOnce() =
     echo "tguijoinunits: ", steps.len, " steps, no unit typed"
 
 proc warningsClosed() =
-  ## An R file whose H20 says feet beside an S file in metres, the header closed.
+  ## Both unit warnings and a line-mapping problem fit above Import.
   withFixtures fx:
-    let record = fx.stationsSegd()
+    let record = fx.surveySegy(measurementSystem = 2)
     let (s, x) = (fx.surveySpsIn("wm", "metres", "1"), fx.surveySpsIn("wf", "feet",
       "0.3048006096"))
     let answer = proc (kind: DialogKind; location: string): seq[string] =
@@ -261,7 +287,6 @@ proc warningsClosed() =
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
-    var frames = 0
     step("Project > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("menu.Import survey...")
@@ -269,16 +294,80 @@ proc warningsClosed() =
       f.markOf("join.add").size.x > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
     step("Add files...", proc (f: FrameInfo) = f.click(f.markOf("join.add").centre),
       proc (f: FrameInfo): bool =
-      inc frames
-      frames > 8)
-    step("the disagreement is drawn, the header closed", proc (f: FrameInfo) =
+      let preview = f.core.latestSurveyPreview
+      preview.isSome and preview.get.lines.len == 6 and
+        f.markOf("join.preview.box").size.y > 0 and
+        f.markOf("join.survey disagree").size.y > 0)
+    step("both unit warnings are visible with both headers closed", proc (f: FrameInfo) =
       discard, proc (f: FrameInfo): bool =
-      result = f.markOf("join.survey disagree").size.x > 0
+      doAssert f.markOf("join.survey units").size.y == 0, "Coordinates and units is open"
+      doAssert f.markOf("join.line names").size.y == 0, "Line names and channels is open"
+      doAssert f.aboveImport("join.survey disagree"), "survey disagreement is outside the footer"
+      doAssert f.aboveImport("join.file conflict"), "seismic unit conflict is outside the footer"
+      f.shot("joinunits-5-disagree-closed.png")
+      true)
+    step("scroll to Line names and channels", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      let header = f.markOf("join.line options")
+      result = header.size.y > 0 and header.pos.y + header.size.y <
+        f.markOf("join.file conflict").pos.y
+      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
+    step("open Line names and channels", proc (f: FrameInfo) =
+      f.click(f.markOf("join.line options").centre), proc (f: FrameInfo): bool =
+      let field = f.markOf("join.line names")
+      result = field.size.y > 0 and field.pos.y + field.size.y <
+        f.markOf("join.file conflict").pos.y
+      if not result: f.scrollWheel(f.markOf("join.line options").centre, -3))
+    step("focus the line names field", proc (f: FrameInfo) =
+      f.click(f.markOf("join.line names").centre), proc (f: FrameInfo): bool = true)
+    step("type an invalid line number", proc (f: FrameInfo) =
+      f.typeText("West = abc"), proc (f: FrameInfo): bool =
+      f.markOf("join.line problem").size.y > 0)
+    step("the mapping warning is visible with both headers closed", proc (f: FrameInfo) =
+      f.click(f.markOf("join.line options").centre), proc (f: FrameInfo): bool =
+      result = f.markOf("join.line names").size.y == 0
       if result:
-        doAssert f.markOf("join.survey units").size.x == 0, "the header is open"
-        f.shot("joinunits-5-disagree-closed.png"))
+        doAssert f.markOf("join.survey units").size.y == 0, "Coordinates and units is open"
+        doAssert f.aboveImport("join.line problem"), "line-mapping problem is outside the footer")
     drive(steps, @[record], fx.dir, answer)
-    echo "tguijoinunits: the unit warnings stand with the header closed"
+    echo "tguijoinunits: unit and line-mapping warnings are visible above Import"
+
+proc headerWarnings() =
+  withFixtures fx:
+    let survey = fx.surveySpsIn("conflicting", "metres", "0.3048")
+    let project = fx.dir / "project"
+    var missing: seq[string] = @[]
+    for i in 1..5:
+      missing.add fx.dir / ("missing" & $i & ".r")
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[survey.s] & missing else: @[]
+    var steps: seq[Step]
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+    step("make a project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: project)), proc (f: FrameInfo): bool =
+      f.core.inProject and f.core.project.dir == project)
+    step("open Import survey in the project", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
+      let item = f.markOf("menu.Import survey...")
+      if item.size.y > 0: f.click(item.centre)
+      f.markOf("join.overwrite").size.y > 0 and f.markOf("join.none").size.y > 0)
+    step("add files with conflicting or unreadable headers", proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), proc (f: FrameInfo): bool =
+      result = f.markOf("join.survey warning").size.y > 0
+      for path in missing:
+        let i = f.core.surveyHead(path)
+        result = result and i >= 0 and f.core.heads[i].done)
+    step("the header warnings fit above Import", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      doAssert f.aboveImport("join.survey warning"), "the survey header warning is hidden"
+      doAssert f.markOf("join.unreadable missing5.r").size.y == 0,
+        "the fifth unreadable-header warning appeared"
+      for i in 0..<4:
+        doAssert f.aboveImport("join.unreadable " & missing[i].extractFilename),
+          "unreadable-header warning is hidden for " & missing[i].extractFilename
+      true)
+    drive(steps, @[], fx.dir, answer)
 
 proc rewrittenKinds() =
   withFixtures fx:
@@ -532,9 +621,10 @@ proc landSurvey(dir: string) =
 
 proc main*() =
 
+  warningsClosed()
+  headerWarnings()
   rewrittenKinds()
   unitsOnce()
-  warningsClosed()
   rewrittenUnits()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
