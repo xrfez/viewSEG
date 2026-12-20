@@ -25,8 +25,9 @@
 ##   (`bmUnjudged`) a half-length one there, and an override (`bmOverride`) its own bar at
 ##   the stored time, moved as the pick is, joined to the live pick in the stored ink
 ##   (drawn with the picks, whether or not the model is). An override is not drawn on a
-##   killed trace; a verdict on one stays. A mark is `stale` (drawn in outline) when
-##   `staleOf` says so against `basis`.
+##   killed trace; a verdict on one stays. A mark is drawn in dimmed stored ink when
+##   `staleOf` says it is stale against `basis`. In line mode the stored marks follow the
+##   pick's lines in draw order.
 ##   Without a live pick a verdict sits at the time it judged, stale. Polarity is never
 ##   drawn.
 ## - A pick not compared with the model (`faintOf`: low confidence, or no break found) is
@@ -61,7 +62,7 @@ type
     trace*: int    ## the trace's number in its file (-1 for a line)
     faint*: bool   ## a pick of low confidence
     heavy*: bool   ## a pick that disagrees with the model
-    stale*: bool   ## a stored mark that no longer matches the shown picks (outline)
+    stale*: bool   ## a stored mark that no longer matches the shown picks
 
   BreakGeometry* = object
     marks*: seq[BreakMark]
@@ -98,6 +99,27 @@ func isStored*(k: MarkKind): bool {.inline.} =
   ## Whether `k` is a stored mark's kind (a third ink), not the model's, the pick's or a link.
   k in bmKept .. bmOverride
 
+func markOpacity*(m: BreakMark): float32 {.inline.} =
+  ## The opacity of a mark's ink in both renderers. A stale stored mark keeps its shape.
+  case m.kind
+  of bmLink: 0.55'f32
+  of bmPick: (if m.faint: 0.45'f32 else: 1'f32)
+  of bmModel: 1'f32
+  of bmKept, bmRefused, bmUnjudged, bmOverride: (if m.stale: 0.7'f32 else: 1'f32)
+
+func staleIn*(b: FirstBreaks; rows: openArray[PickMark]; traces: Slice[int]; basis: uint64): bool =
+  ## Whether any mark in the record's `traces` differs from the completed picks `b`.
+  ## `rows` are in file trace order and `basis` is the basis of `b`.
+  result = false
+  if b.state == bkDone:
+    var i = rows.lowerBound(int64(traces.a), proc (mark: PickMark; key: int64): int =
+      cmp(mark.trace, key))
+    while i < rows.len and rows[i].trace <= int64(traces.b):
+      let mark {.cursor.} = rows[i]
+      if mark.staleOf(basis, b.pickOf(int(mark.trace))) != msCurrent:
+        return true
+      inc i
+
 func shows*(k: MarkKind; picks, model: bool): bool {.inline.} =
   ## Whether a mark of kind `k` is drawn when the picks are shown (`picks`) and the model is
   ## (`model`): each bar by its own switch, the joining line only when both are; a stored
@@ -133,8 +155,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`killed`: the traces a project rule kills too, ascending).
   ## A reversal changes no time. `stored` are the record's stored marks in file trace order
   ## (`markRows`) and `basis` what the shown picks were made with (`basisOf`): each mark of
-  ## a trace in view is placed as the module's page says, `stale` by `staleOf`; none for an
-  ## empty `stored`, which costs nothing.
+  ## a trace in view is placed as the module's page says, `stale` by `staleOf`. Stored marks
+  ## follow the pick lines in line mode. An empty `stored` adds no marks.
   result = BreakGeometry()
   if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
   let ta = m.along[axTraces]
@@ -223,7 +245,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       for i in 0 ..< width:
         lo[k][i] = Inf
         hi[k][i] = -Inf
-    var flagged, marked = 0
+    var flagged = 0
     for p in vis.a .. min(vis.b, shown.high):
       let trace = shown[p]
       let (model, pick) = times(trace)
@@ -244,10 +266,6 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
           b: tb.other.at(c, ys[bmPick]), position: p, trace: trace)
         result.marks.add BreakMark(kind: bmPick, a: tb.other.at(c - 2, ys[bmPick]),
           b: tb.other.at(c + 2, ys[bmPick]), position: p, trace: trace, heavy: true)
-      if stored.len > 0 and marked < MaxLineMarks:
-        let before = result.marks.len
-        result.marks.addStored(stored, trace, p, c, 2)
-        if result.marks.len > before: inc marked
     for kind in bmModel .. bmPick:
       for col in 0 ..< width:
         if hi[kind][col] >= lo[kind][col]:
@@ -256,6 +274,13 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
           let x = plot.pos.along(ta) + float32(col) + 0.5
           result.marks.add BreakMark(kind: kind, a: tb.other.at(x, y0), b: tb.other.at(x, y1),
             position: -1, trace: -1)
+    if stored.len > 0:
+      var marked = 0
+      for p in vis.a .. min(vis.b, shown.high):
+        let before = result.marks.len
+        result.marks.addStored(stored, shown[p], p, centre(p), 2)
+        if result.marks.len > before: inc marked
+        if marked == MaxLineMarks: break
 
 proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;

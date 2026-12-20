@@ -1079,7 +1079,7 @@ proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
 
 proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts;
     marks: var Marks; res: var PanelOutput; ask: ViewAsk; ppi: float64;
-    rows: openArray[PickMark]) =
+    breaks: FirstBreaks; rows: openArray[PickMark]; basis: uint64) =
   ## The display header and the plot of `panels[k]`, and the mouse and keys
   ## over it, turned as its display says.
   # Aliases, not copies: a `let` would copy the panel's tiles every frame.
@@ -1274,8 +1274,6 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let bi = st.breaksIndex(k)
       let derived = source >= 0 and not st.sessions[source].findsFirstBreaks
       if layer.display.firstBreaks and bi >= 0 and not derived:
-        let breaks = st.shownBreaks(k)
-        let basis = if rows.len == 0: 0'u64 else: basisOf(breaks)
         let g = breakGeometry(breaks, p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
           max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
@@ -1372,7 +1370,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let bi = st.breaksIndex(k)
         if bi >= 0:
-          res.pick.breaks = st.shownBreaks(k).readoutText(res.pick.trace, st.editsOf(k),
+          res.pick.breaks = breaks.readoutText(res.pick.trace, st.editsOf(k),
             st.cachedEffective(k).killed.binarySearch(res.pick.trace) >= 0)
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
@@ -1515,6 +1513,8 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
     else:
       template p: untyped = st.panels[k]
       let rows {.cursor.} = borrowedRows(st, k)
+      let breaks = st.shownBreaks(k)
+      let basis = if rows.len == 0: 0'u64 else: basisOf(breaks)
       let mon = monitorOf(igGetWindowViewport())
       let ppi = st.settings.ppiFor(mon.name, mon.displayScale)
       var ask = ViewAsk()
@@ -1528,7 +1528,7 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
         discard igBeginChild_Str("##strip", ImVec2_c(x: 0,
           y: max(igGetFrameHeightWithSpacing(), room)), 0.ImGuiChildFlags, 0.ImGuiWindowFlags)
       let top = igGetCursorPosY()
-      tp.stripUi.drawControls(st, p, t, marks, result, ask, ppi, mon, tp.cur, rows)
+      tp.stripUi.drawControls(st, p, t, marks, result, ask, ppi, mon, tp.cur, breaks, rows, basis)
       tp.stripHeight = igGetCursorPosY() - top
       if cramped:
         igEndChild()
@@ -1581,7 +1581,7 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
       else:
         if wait.kind != wkNone:
           drawWaiting(wait, panel, t, marks, result, centred = false)
-        tp.drawPlot(st, k, t, fonts, marks, result, ask, ppi, rows)
+        tp.drawPlot(st, k, t, fonts, marks, result, ask, ppi, breaks, rows, basis)
         plotted = true
   tp.focus.settle()
   igEnd()

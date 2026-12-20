@@ -659,14 +659,15 @@ two short ticks along time at the ends of the pick's bar, **refused** (bad) one 
 centre, **cannot judge** one half as long. An override (the time the mark gives instead of the
 pick's) is its own bar at that time, joined to the live pick by a segment in the stored colour
 whether or not the model is shown, moved by a time-shift edit as the pick is, and not drawn
-on a killed trace (a verdict on a killed trace is still drawn). A mark is drawn in outline when it no longer matches the shown picks: the
-pick settings, the guide model or the killed traces changed since it was made, or the live
-pick differs from the one judged; a verdict whose trace has no pick now sits, in outline, at
-the time it judged. Polarity is never drawn. With the picks hidden, or the overlay off, no
-mark is drawn; where the traces are closer than three pixels each marked trace is drawn on its
-own, up to 2000 of them. When the record has stored marks the key ends in a swatch and
-"marked N", how many of them lie in that record's file trace range; it is as it was without any. Stored marks are drawn on a record,
-not yet on a receiver gather. The agent's strip (`screenshot` with `strip`) paints them too.
+on a killed trace (a verdict on a killed trace is still drawn). A stale mark uses a dimmed
+shade of the stored colour in both bar and line mode, including the override's join. A mark
+becomes stale if the pick settings, guide model or killed traces changed, or if the live pick
+differs from the one judged. A verdict whose trace has no live pick sits at the time it judged.
+Polarity is never drawn. With the picks hidden or the overlay off, no mark is drawn. Where the
+traces are closer than three pixels, up to 2000 marked traces keep their individual shapes
+over the pick lines. The key counts marks in the record's file trace range as "marked N" and
+says "marked N, stale" when any of those marks are stale. The agent's strip (`screenshot`
+with `strip`) uses the same shade on the record's marks.
 A frame with no stored marks costs one table lookup.
 
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and

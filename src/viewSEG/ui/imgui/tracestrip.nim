@@ -9,7 +9,7 @@ import ../../core/[components, geometry, state, wiggle]
 from ../../core/app/pickstate import markedIn
 from ../../core/records/pickstore import PickMark
 from ../../core/numbertext import toFloatGuarded
-import ../../view/[plotink, strip, theme]
+import ../../view/[breakbars, plotink, strip, theme]
 import breakdraw, chrome, dpi, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
   style, symbols
 
@@ -198,12 +198,13 @@ func templateCaption*(v: TemplateView): string =
 
 proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks: var Marks;
     res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; view: Viewport;
-    rows: openArray[PickMark]) =
+    breaks: FirstBreaks; rows: openArray[PickMark]; basis: uint64) =
   ## The strip at the top of the window, in groups that wrap onto more lines
   ## when the window is narrow. The gear stays at the right end of the first
   ## line: a group on that line wraps when it would reach the gear's place,
   ## and the gear does not move when other groups wrap. `view` is the plot's
-  ## viewport, which the scale boxes describe.
+  ## viewport, which the scale boxes describe. The overlay's key compares `rows` against
+  ## the displayed `breaks` and their `basis`.
   let icon = round(igGetFontSize() * IconScale + 2 * igGetStyle().FramePadding.y)
   let lift = round((icon - igGetFrameHeight()) / 2) # centres a text control on the symbols
   let origin = igGetCursorScreenPos()
@@ -305,24 +306,26 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
             res.commands.add Command(kind: ckFilter, panel: p.id, filter: nf)
         if caps.breaks:
           gap()
-          let shownBreaks = st.shownBreaks(pk)
           if symbolButton(syFirstBreaks, icon, t, marks, selected = d.firstBreaks,
               markPrefix = "plot.", turned = turned, note = breakTip(d.firstBreaks,
-              shownBreaks)):
+              breaks)):
             var nd = d
             nd.firstBreaks = not d.firstBreaks
             res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
           if d.firstBreaks:
             let unit = st.breakOffsetUnit(pk)
             var marked = 0
+            var stale = false
             if rows.len > 0:
               let i = st.shownFile(pk)
               if i >= 0 and p.layers.len > 0:
                 let g = p.layers[0].source.gather
                 if g in 0 ..< st.sessions[i].gathers.len:
-                  marked = rows.markedIn(st.sessions[i].gathers[g].traces)
-            let chosen = drawBreakKey(shownBreaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks, marked)
+                  let traces = st.sessions[i].gathers[g].traces
+                  marked = rows.markedIn(traces)
+                  stale = breaks.staleIn(rows, traces, basis)
+            let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
+              plotInk(t, d), t, icon, marks, marked, stale)
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:

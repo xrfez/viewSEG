@@ -7,8 +7,8 @@
 ##
 ## Seen to fail: with the scale left out of the thickness, "scale 2: 4 rows, wanted 6.8"; with
 ## the link painted opaque, "the link is not 0.55 of the pick's colour: 0"; with a stored mark
-## painted in `pick`, "bmKept is not painted in the stored ink"; with the stale outline left
-## out (`hollow` never true), "bmKept stale is filled".
+## painted in `pick`, "bmKept is not painted in the stored ink"; with the stale outline,
+## "bmKept has no dimmed stored ink".
 
 import std/math
 import viewSEG/core/[geometry, panels]
@@ -65,21 +65,26 @@ proc main*() =
     px[40 * W + 20] == Rgba(r: 0, g: 0, b: 0, a: 255)
   doAssert both.painted(1, picks = false)[40 * W + 20] == Rgba(r: 255, g: 255, b: 255, a: 255)
   doAssert both.painted(1, model = false)[20 * W + 20] == Rgba(r: 255, g: 255, b: 255, a: 255)
-  # a stored mark is in its own ink, never the pick's; stale, only its outline; hidden with
-  # the picks
+  # Every stored glyph keeps its footprint and uses the dimmed stored ink when stale.
   let green = Rgba(r: 0, g: 255, b: 0, a: 255)
   let white = Rgba(r: 255, g: 255, b: 255, a: 255)
-  for kind in bmKept .. bmOverride:
-    let solid = BreakGeometry(marks: @[bar(kind, Vec2(x: 30, y: 10), Vec2(x: 30, y: 40))])
-    let sp = solid.painted(1)
-    doAssert sp[25 * W + 30] == green, $kind & " is not painted in the stored ink"
-    doAssert solid.painted(1, picks = false)[25 * W + 30] == white, $kind & " with picks hidden"
-    var hollow = solid
-    hollow.marks[0].stale = true
-    let hp = hollow.painted(1)
-    doAssert hp[25 * W + 30] == white, $kind & " stale is filled"
-    doAssert hp[10 * W + 30] == green or hp[11 * W + 30] == green, $kind & " stale has no outline"
-    doAssert hp[25 * W + 28] == green or hp[25 * W + 27] == green, $kind & " stale has no side"
+  for lines in [false, true]:
+    for kind in bmKept .. bmOverride:
+      let solid = BreakGeometry(lines: lines,
+        marks: @[bar(kind, Vec2(x: 30, y: 10), Vec2(x: 30, y: 40))])
+      let current = solid.painted(1)
+      let centre = 25 * W + 30
+      doAssert current[centre] == green, $kind & " is not painted in the stored ink"
+      doAssert solid.painted(1, picks = false)[centre] == white, $kind & " with picks hidden"
+      var stale = solid
+      stale.marks[0].stale = true
+      let dimmed = stale.painted(1)
+      let shade = dimmed[centre]
+      doAssert shade.g == 255 and shade.r == shade.b and shade.r in 1'u8..254'u8,
+        $kind & " has no dimmed stored ink"
+      for i, pixel in current:
+        doAssert dimmed[i] == (if pixel == green: shade else: white),
+          $kind & " changes shape or shade when stale"
 
 when isMainModule:
   main()

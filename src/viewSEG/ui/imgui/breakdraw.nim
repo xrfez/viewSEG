@@ -6,8 +6,8 @@
 ## The bars are marked ("plot.first break model N", "plot.first break pick N",
 ## "plot.first break link N", and "plot.first break kept N", `refused`, `unjudged` and
 ## `override` for a stored mark, for the first few in view) for tests. The key adds the
-## stored marks' swatch and their count only when the record has some, and names that
-## count "plot.first break key marked".
+## stored marks' swatch and their count when the record has some, with "stale" when any
+## is stale. The count is named "plot.first break key marked".
 
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
@@ -33,23 +33,12 @@ proc onTime(v: Vec2; time: ScreenAxis): ImVec2_c {.inline.} =
   ## half a pixel back along the time axis `time`, so a bar is centred on its time.
   if time == saX: ImVec2_c(x: v.x - 0.5, y: v.y) else: ImVec2_c(x: v.x, y: v.y - 0.5)
 
-func markBox(mk: BreakMark; time: ScreenAxis; thick: float32): (ImVec2_c, ImVec2_c) =
-  ## The rectangle a mark's thick line covers, thickness `thick` across its length.
-  let a = mk.a.onTime(time)
-  let b = mk.b.onTime(time)
-  let (x0, x1) = (min(a.x, b.x), max(a.x, b.x))
-  let (y0, y1) = (min(a.y, b.y), max(a.y, b.y))
-  if y1 - y0 <= x1 - x0:
-    (ImVec2_c(x: x0, y: y0 - thick / 2), ImVec2_c(x: x1, y: y1 + thick / 2))
-  else:
-    (ImVec2_c(x: x0 - thick / 2, y: y0), ImVec2_c(x: x1 + thick / 2, y: y1))
-
 proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: var Marks) =
   ## The marks of `g` in the current plot's clip rectangle: the halo under
   ## each, then the mark in its colour; `d.breakSize` sets the thickness and the two
-  ## `d.breakShow...` switches hide a kind (`shows`). A stored mark is in `ink.breakKept`, in
-  ## outline when `stale`; it is named "plot.first break kept N" (or `refused`, `unjudged`,
-  ## `override`) like the others.
+  ## `d.breakShow...` switches hide a kind (`shows`). A stored mark is in `ink.breakKept`,
+  ## dimmed by `markOpacity` when stale. It is named "plot.first break kept N" (or
+  ## `refused`, `unjudged`, `override`) in either mode.
   if g.marks.len == 0: return
   let size = d.breakSize
   let dl = igGetWindowDrawList()
@@ -67,23 +56,14 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
         of bmPick: ink.breakPick
         of bmLink: ink.breakPick
         of bmKept, bmRefused, bmUnjudged, bmOverride: ink.breakKept
-      let shade = case mk.kind
-        of bmLink: 0.55'f32
-        of bmPick: (if mk.faint: 0.45'f32 else: 1'f32)
-        of bmModel, bmKept, bmRefused, bmUnjudged, bmOverride: 1'f32
       if pass == 0:
         if mk.kind != bmLink:
           ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), u32(halo),
             thick + 2.4 * u)
       else:
-        if mk.stale:
-          # outline: the mark's rectangle, a pixel (scaled) wide
-          let (lo, hi) = markBox(mk, time, thick)
-          ImDrawList_AddRect(dl, lo, hi, u32(mix(colour, shade)), 0, u, 0)
-        else:
-          ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time),
-            u32(mix(colour, shade)), thick)
-        if not g.lines and drawn < MarkedBars:
+        ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time),
+          u32(mix(colour, mk.markOpacity)), thick)
+        if (not g.lines or mk.kind.isStored) and drawn < MarkedBars:
           let (lo, hi) = (ImVec2_c(x: min(mk.a.x, mk.b.x) - 1, y: min(mk.a.y, mk.b.y) - 1),
             ImVec2_c(x: max(mk.a.x, mk.b.x) + 1, y: max(mk.a.y, mk.b.y) + 1))
           let name = case mk.kind
@@ -277,7 +257,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
   m = m.bounded
 
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
-    ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0):
+    ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false):
     tuple[changed: bool; display: DisplaySettings] =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
@@ -290,7 +270,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## on the rest (or on the wheel at its end) opens the popover: where the model comes from
   ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
   ## `d` changed. With `stored` marks on the record (above 0, and the picks shown) the key
-  ## ends in a swatch in their ink and "marked N"; without, the key is as it was.
+  ## adds a swatch in their ink and "marked N", with ", stale" when `stale` is true.
   result = (false, d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
@@ -312,6 +292,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   var storedW = 0'f32
   if stored > 0 and d.breakShowPicks:
     storedWords = "marked " & $stored
+    if stale: storedWords.add ", stale"
     storedW = swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
   let keyWidth = width + givenW + offW + storedW
   width = keyWidth
@@ -407,8 +388,10 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
       ImVec2_c(x: kx, y: y + h / 2 + 4 * u), u32(ink.breakKept), 3 * u)
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + swatch / 2 + 4 * u, y: y), u32(t.roles[rlText]),
       storedWords.cstring, nil)
-    marks.markRect("plot.first break key marked", ImVec2_c(x: x, y: top.y),
-      ImVec2_c(x: x + storedW, y: top.y + height))
+    let lo = ImVec2_c(x: x, y: top.y)
+    let hi = ImVec2_c(x: x + storedW, y: top.y + height)
+    marks.markRect("plot.first break key marked", lo, hi)
+    marks.markRect("plot.first break key " & storedWords, lo, hi)
     x += storedW
   marks.markRect(KeyMarks[0], top, ImVec2_c(x: top.x + keyWidth, y: top.y + height))
   if note.len > 0:

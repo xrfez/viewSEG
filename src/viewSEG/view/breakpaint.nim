@@ -22,9 +22,7 @@ proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: Break
   ## trace's link in the pick's colour at 0.55, a weak pick (`faint`) at 0.45, a mark that
   ## `showPicks` and `showModel` do not ask for left out. Extents are rounded to the nearest
   ## pixel (at least one), so a bar is as long and as thick as the overlay's to within a pixel.
-  ## A stored mark is painted in `kept`, never in `pick`; when it is `stale` only its outline
-  ## (one `scale` pixels wide) is painted. A stale mark thinner than that outline is grown on
-  ## its thin axis so the interior stays visible.
+  ## A stored mark is painted in `kept` at the shared `markOpacity`, dimmed when stale.
   if pixels.len != w * h: return
   for m in g.marks:
     if m.kind.shows(showPicks, showModel):
@@ -34,27 +32,12 @@ proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: Break
       let across = y1 - y0 <= x1 - x0
       if across: (y0, y1) = (y0 - t / 2, y1 + t / 2) # a bar across a trace
       else: (x0, x1) = (x0 - t / 2, x1 + t / 2) # a bar along time
-      var px0 = int(round(x0))
-      var py0 = int(round(y0))
-      var px1 = max(px0 + 1, int(round(x1)))
-      var py1 = max(py0 + 1, int(round(y1)))
+      let px0 = int(round(x0))
+      let py0 = int(round(y0))
+      let px1 = max(px0 + 1, int(round(x1)))
+      let py1 = max(py0 + 1, int(round(y1)))
       let colour = if m.kind == bmModel: model elif m.kind.isStored: kept else: pick
-      let edge = max(1, int(round(scale)))
-      if m.stale:
-        let need = 2 * edge + 1
-        if across and py1 - py0 < need:
-          let mid = (py0 + py1) div 2
-          py0 = mid - need div 2
-          py1 = py0 + need
-        elif not across and px1 - px0 < need:
-          let mid = (px0 + px1) div 2
-          px0 = mid - need div 2
-          px1 = px0 + need
-      let alpha = case m.kind
-        of bmLink: 0.55'f32
-        of bmPick: (if m.faint: 0.45'f32 else: 1'f32)
-        of bmModel, bmKept, bmRefused, bmUnjudged, bmOverride: 1'f32
+      let alpha = m.markOpacity
       for y in max(0, py0) ..< min(h, py1):
         for x in max(0, px0) ..< min(w, px1):
-          let hollow = m.stale and x in px0 + edge ..< px1 - edge and y in py0 + edge ..< py1 - edge
-          if not hollow: pixels[y * w + x].blend(colour, alpha)
+          pixels[y * w + x].blend(colour, alpha)

@@ -12,8 +12,9 @@
 ## 20.3 px, the shifted trace is drawn at 21.9"; with the first-pass pick gated
 ## on a confidence (`firstConf`) the stimulus does not set, "the far-off marker
 ## did not move" and "the first-pass marker did not move". With the override join
-## left out, "an override is not joined to its live pick". With the stale thin-axis
-## growth left out, "a stale line-mode override matches a current one".
+## left out, "an override is not joined to its live pick". With stale marks drawn
+## in outline, "a stale line-mode override has no dimmed ink".
+## With stored marks added before the pick lines, "a pick line covers a stored mark".
 
 import std/[math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
@@ -281,13 +282,19 @@ proc main*() =
     let unjudged = g.ofKind(bmUnjudged, 5)
     doAssert unjudged.len == 1 and abs(abs(unjudged[0].b.y - unjudged[0].a.y) * 2 -
       abs(refused[0].b.y - refused[0].a.y)) < 0.01, "cannot judge is half a refusal's length"
-    # stale: another basis, or another live pick, is outlined
+    # stale: another basis, or another live pick
     let other = breakGeometry(b, shown, layout, view, TimeDown, plot, stored = rows,
       basis = basis + 1)
     doAssert other.ofKind(bmKept, 3)[0].stale, "another basis is not stale"
     let moved = @[mark(3, pvGood, b, algo = 5000.0)]
     doAssert breakGeometry(b, shown, layout, view, TimeDown, plot, stored = moved,
       basis = basis).ofKind(bmKept, 3)[0].stale, "another live pick is not stale"
+    let mixed = @[rows[0], rows[1], mark(5, pvCannotJudge, b, basis = basis + 1)]
+    doAssert b.staleIn(mixed, 3..5, basis), "the key misses a stale mark at the record's end"
+    doAssert not b.staleIn(mixed, 3..4, basis), "the key sees a stale mark after this record"
+    doAssert not b.staleIn(mixed, 6..9, basis), "the key sees a stale mark before this record"
+    doAssert not FirstBreaks().staleIn(mixed, 3..5, basis), "the key judges unfinished picks"
+    doAssert b.staleIn(moved, 3..3, basis), "the key misses a changed live pick"
     # no live pick: the verdict sits at the time it judged, stale
     var noPick = made(60)
     noPick.pickMs[3] = NaN
@@ -346,8 +353,39 @@ proc main*() =
     var ticks = 0
     for m in gm.marks:
       if m.kind == bmKept: inc ticks
+      elif m.kind == bmPick:
+        doAssert ticks == 0, "a pick line covers a stored mark"
     doAssert ticks == 2 * MaxLineMarks, "line mode draws " & $ticks & " ticks, wanted the cap"
-    # real line-mode size: a 1.8 px override, scale 1, stale interior still visible
+    var partlyOut = big
+    for i in 0 ..< n - MaxLineMarks:
+      partlyOut.pickMs[i] = 5000
+    let visible = breakGeometry(partlyOut, all, lay, vw, TimeDown, plot, stored = many,
+      basis = basis)
+    ticks = 0
+    for m in visible.marks:
+      if m.kind == bmKept: inc ticks
+    doAssert ticks == 2 * MaxLineMarks, "off-screen verdicts consume the line-mode cap"
+    let verdicts = rows & @[mark(6, pvNone, b, some(350.0))]
+    for lines in [false, true]:
+      let (picks, order, layout, view) = if lines: (big, all, lay, vw) else: (b, shown, layout, view)
+      let current = breakGeometry(picks, order, layout, view, TimeDown, plot, stored = verdicts,
+        basis = basis)
+      let stale = breakGeometry(picks, order, layout, view, TimeDown, plot, stored = verdicts,
+        basis = basis + 1)
+      doAssert current.lines == lines and stale.lines == lines
+      var kinds: set[MarkKind]
+      var overrides = 0
+      for i, m in current.marks:
+        if m.kind.isStored:
+          kinds.incl m.kind
+          if m.kind == bmOverride: inc overrides
+          let old = stale.marks[i]
+          doAssert old.a == m.a and old.b == m.b, $m.kind & " changes shape when stale"
+          doAssert m.markOpacity == 1'f32 and old.markOpacity == 0.7'f32,
+            $m.kind & " does not use the stale shade"
+      doAssert kinds == {bmKept .. bmOverride} and overrides == 2,
+        "the verdicts, override and join must all be present"
+    # Real line-mode size: a 1.8 px override and its join, scale 1.
     let one = @[mark(1, pvNone, big, some(350.0))]
     let cur = breakGeometry(big, all, lay, vw, TimeDown, plot, stored = one, basis = basis)
     let old = breakGeometry(big, all, lay, vw, TimeDown, plot, stored = one, basis = basis + 1)
@@ -362,13 +400,11 @@ proc main*() =
     let now = cur.picture
     let was = old.picture
     let green = Rgba(r: 0, g: 255, b: 0, a: 255)
-    let paper = Rgba(r: 255, g: 255, b: 255, a: 255)
-    var differ, interior = false
+    var dimmed = false
     for i in 0 ..< now.len:
-      if now[i] != was[i]: differ = true
-      if now[i] == green and was[i] == paper: interior = true
-    doAssert differ, "a stale line-mode override matches a current one"
-    doAssert interior, "a stale line-mode override has no visible interior"
+      if now[i] == green and was[i].g == 255 and was[i].r in 1'u8..254'u8:
+        dimmed = true
+    doAssert dimmed, "a stale line-mode override has no dimmed ink"
 
   echo "tbreakbars: ok"
 

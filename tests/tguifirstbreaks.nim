@@ -25,14 +25,19 @@
 ## overlay off"; with the pick bar drawn at the model's time, "position 20 pick bar at
 ## 296.0, its time at 310.77". Without the key's marked rectangle, the count mark is
 ## absent after a verdict.
+## Without the stale suffix, "the key does not say marked 1, stale after a kill".
+## Without named line-mode stored marks, "the kept verdict is missing in line mode".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
+from parseSEG import TraceKeys
 import viewSEG/core/[geometry, orientation, state, viewport]
 import viewSEG/ui/imgui/app
 import viewSEG/core/[command, session]
+from viewSEG/core/app/pickstate import basisOf
 import viewSEG/core/records/pickstore
+import viewSEG/view/breakbars
 import utils/[breakfiles, defaultproj, fixtures, waiting]
 
 var waited = 0 ## frames since the step's action
@@ -280,7 +285,8 @@ proc main*() =
     ## A stored verdict (the agent's `pick verdict`) is drawn on the trace's pick, named
     ## "plot.first break kept N"; not with the overlay off.
     withFixtures fx:
-      let file = fx.shotSegy("marks.sgy", gHeaderOffset)
+      let file = fx.customShot("marks.sgy", 600, proc (i: int; k: var TraceKeys): float64 =
+        arrivalMs(k.offset))
       let config = fx.dir / "config-marks"
       let proj = makeDefaultProject(config)
       let opts = RunOptions(openPaths: @[file], windowSize: (1400, 900), theme: forceDark,
@@ -289,6 +295,7 @@ proc main*() =
         assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
         project: some(proj))
       var steps: seq[Step]
+      var currentBasis = 0'u64
       proc toggle(f: FrameInfo; on: bool) =
         var d = f.panel.layers[0].display
         d.firstBreaks = on
@@ -299,8 +306,11 @@ proc main*() =
         if not f.core.breaksOn(MainPanel):
           f.toggle(true)
           return false
-        result = f.shown and f.markOf("plot.first break pick 1").size.x > 0
+        result = f.shown
         if result:
+          let width = f.markOf("plot.data").size.x
+          doAssert width / float32(f.panel.view.traces.hi - f.panel.view.traces.lo) < LineBelow,
+            "the stored-mark record is not in line mode"
           doAssert f.markNames("plot.first break kept").len == 0, "a mark with none stored"
           doAssert f.markOf("plot.first break key marked").size.x == 0)
       steps.add Step(name: "a verdict is kept and drawn", act: proc (f: FrameInfo) = discard,
@@ -311,11 +321,36 @@ proc main*() =
           f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
             trace: f.core.sessions[f.core.shownFile(k)].base + 1, verdict: pvGood,
             reason: "a clear break"))
-        result = f.markOf("plot.first break kept 1").size.x > 0
+        result = f.core.shownPickRows(k).len == 1 and
+          f.markOf("plot.first break key marked").size.x > 0
         if result:
-          doAssert f.markOf("plot.first break pick 1").size.x > 0, "the pick is gone"
-          doAssert f.markOf("plot.first break key marked").size.x > 0,
-            "the key does not name the record's marks")
+          doAssert f.markOf("plot.first break kept 1").size.x > 0,
+            "the kept verdict is missing in line mode"
+          doAssert f.markOf("plot.first break key marked 1").size.x > 0,
+            "the key does not say marked 1 for a current verdict"
+          currentBasis = f.core.shownPickRows(k)[0].basis)
+      steps.add Step(name: "a kill makes the verdict stale", act: proc (f: FrameInfo) =
+        let k = f.core.findPanel(MainPanel)
+        let base = f.core.sessions[f.core.shownFile(k)].base
+        f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 2],
+          on: true)), done: proc (f: FrameInfo): bool =
+        let k = f.core.findPanel(MainPanel)
+        result = f.shown and basisOf(f.core.shownBreaks(k)) != currentBasis
+        if result:
+          doAssert f.markOf("plot.first break key marked 1, stale").size.x > 0,
+            "the key does not say marked 1, stale after a kill"
+          doAssert f.markOf("plot.first break kept 1").size.x > 0,
+            "the stale verdict is missing in line mode")
+      steps.add Step(name: "picks hidden", act: proc (f: FrameInfo) =
+        f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
+        result = not f.panel.layers[0].display.breakShowPicks
+        if result:
+          doAssert f.markOf("plot.first break key marked").size.x == 0
+          doAssert f.markOf("plot.first break kept 1").size.x == 0)
+      steps.add Step(name: "picks shown", act: proc (f: FrameInfo) =
+        f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
+        f.panel.layers[0].display.breakShowPicks and
+          f.markOf("plot.first break key marked 1, stale").size.x > 0)
       steps.add Step(name: "overlay off", act: proc (f: FrameInfo) = f.toggle(false),
         done: proc (f: FrameInfo): bool =
         result = not f.core.breaksOn(MainPanel) and f.ready
