@@ -5,11 +5,16 @@
 ## edits that change a list and keep it in the history (`applyMoveEdit`, `rememberRuleEdit`),
 ## what refuses an edit while the lists are opening or the database is imported
 ## (`listsEditProblem`), the lists written to the store (`writeLists`), the two calls that
-## replace a list (`setStationMoves`, `setTraceRules`) and the two commands that edit one
-## (`stationMove`, `traceRuleCommand`).
+## replace a list (`setStationMoves`, `setTraceRules`) and the commands that edit one
+## (`stationMove`, `traceRuleCommand`, `keptListCommand`, `traceRulesAction`). What a trace's
+## rules say (`traceRuleWords`), the keys copied while no job has the file (`keysHeld`), and
+## the shared undo of moves, rules and roles (`undoKeptEdit`, `redoKeptEdit`, `undoTraceRules`,
+## `redoTraceRules`) are here.
 ##
 ## Apply remembered treat-as choices and queue records writes for treat-as choices and
-## kept trace edits. Open paths that share content share their edits.
+## kept trace edits. A treat-as command (`treatAs`) forces the kind and the order and, when
+## the choice is kept, remembers it; the look-up's answer is `takeTreated`. Open paths that
+## share content share their edits.
 ##
 ## What is treated as what (`showTreat`, `loadTreat`, `storeTreat`), the content made at a
 ## file's first kept edit (`makeContent`), the kept edits written (`storeEdits`) and the
@@ -35,13 +40,16 @@ import std/[algorithm, importutils, math, monotimes, options, os, sequtils, sets
 import parseSEG
 from ../firstbreaks import FirstBreaks
 import ../[agentlevels, appstate, command, edits, filelist, filememory, identity, inbox, jobs,
-  log, panels, pathlist, project, session, stationindex, stationmoves, threads, tracerules, treatas]
+  log, panels, pathlist, project, recordingkind, session, stationindex, stationmoves, threads,
+  tracerules, treatas]
 from ../diskio import replace
-from ../memoryjobs import exportEditsWork, importEditsWork, listMemoryWork, LookFolder, lookWork
+from ../memoryjobs import exportEditsWork, importEditsWork, listMemoryWork, LookFolder,
+  lookWork, treatWork
 from ../shotfollowtarget import drop
 from ../shotselect import ShotRows
 from ../survey import findShotLog, layers, remove
 import ../records/[storeprotocol, storethread]
+from ../records/travelnames import isProjectId
 from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
   ewWritten, kcApart, Lookup, nsOf, OpenStamp, parseRecordKey, partValue, RecordKeyKind,
@@ -49,18 +57,20 @@ from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConfl
 import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, listsync, mapcounts,
   mapfold, pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
-from ../reads/files import boundPath, checkingWords, editsAt, editsWaitWords, importRunning, keyOf,
+from ../app/vibchoices import setRoles
+from ../reads/files import boundPath, canonical, checkingWords, editsAt, editsWaitWords,
+  importRunning, keyOf,
     pendingParts,
   recordsAccess, recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, showsOpen,
       storeFor,
-  tableAccess, unwritten
+  tableAccess, traceRules, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
 from ../reads/panels import breaksIndex, moveDistanceWords, shownBreaks
 from ../reads/project import readRow, spared
-from ../reads/survey import stationMoves, stationWords
+from ../reads/survey import keysInMemory, stationMoves, stationWords
 from base import diskIo, EditKept, KeptFit, NoContent, editOverlay, holdRef, ignore, keptWhere,
-  logProblems, offer, pushKept, refusedWrite, sendRecords
+  logProblems, offer, pushKept, refusedWrite, sendRecords, walkKeptHistory
 from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify,
   lostRecords, mirrorGather
 from geometry as flowGeometry import queueOpenMoves
@@ -1964,3 +1974,227 @@ proc takeRecords(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   of mkRecordsChanged:
     state.takeStoreChange(m.recChange)
   else: discard
+
+proc traceRuleWords*(state: AppState; id: int): seq[string] =
+  ## What the project's trace rules hold for survey-wide trace `id`, one sentence for each
+  ## (killed, polarity reversed, excluded from the plot's filters, filtered by its own
+  ## filter), each "... from <UTC time> on by a project rule"; none when no rule holds, the
+  ## file is not open or the trace is auxiliary. For the status bar and the Headers window,
+  ## beside what the file's own edits say.
+  let i = state.findTrace(id)
+  if i < 0 or state.traceRules.len == 0: return
+  let s = state.sessions[i]
+  let t = id - s.base
+  if s.filePtr != nil and s.filePtr[].hasKeys and t in 0 ..< s.filePtr[].len and
+      isSeismic(s.filePtr[].index, t):
+    result = state.traceRules.ruleWords(s.filePtr[].index.keys[t], utcWords)
+
+proc keysHeld*(state: AppState; trace: int): tuple[keys: Option[TraceKeys]; busy: bool] =
+  ## `keysInMemory`, copied only while no job has the file to itself (a job replaces its keys);
+  ## `busy` when one has, and then no keys.
+  result = (keys: none(TraceKeys), busy: false)
+  let i = state.findTrace(trace)
+  if i < 0: return
+  let path = state.sessions[i].path
+  if not state.jobs.hold(path):
+    result.busy = true
+    return
+  result.keys = state.keysInMemory(trace)
+  discard state.jobs.release(path)
+
+proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
+  case step.kind
+  of kuMoves:
+    let live = if back: step.moveLive0 else: step.moveLive1
+    let kept = if back: step.moveKept0 else: step.moveKept1
+    let on = if back: step.moveOn0 else: step.moveOn1
+    let docWas = state.project.doc.stationMoves
+    state.moveOverlay = Overlay[StationMoves](on: on, value: live)
+    state.project.doc.stationMoves = kept
+    state.followMoves(kept != docWas)
+  of kuRules:
+    state.followRules(restoreTraceRules(state.ruleOverlay.value, state.project.doc.traceRules,
+      state.ruleOverlay.on, step.ruleStep, back))
+  of kuRoles:
+    let live = if back: step.roleLive0 else: step.roleLive1
+    let kept = if back: step.roleKept0 else: step.roleKept1
+    if step.touchedKept:
+      state.project.doc.vibRoles = kept
+      state.projectChanged()
+    state.project.vib.setRoles(state.project.doc.vibRoles, live)
+
+proc undoKeptEdit*(state: var AppState): bool {.inline.} =
+  ## Restores the previous live and kept copies of the last move, rule or plot-role edit
+  ## recorded in the shared history.
+  state.walkKeptHistory(true, false, listsEditProblem, restoreKept)
+
+proc redoKeptEdit*(state: var AppState): bool {.inline.} =
+  ## Restores the live and kept copies of the edit most recently undone in the shared history.
+  state.walkKeptHistory(false, false, listsEditProblem, restoreKept)
+
+proc undoTraceRules*(state: var AppState): bool {.inline.} =
+  ## Undoes the newest trace-rule edit in the shared history, preserving moves and roles.
+  state.walkKeptHistory(true, true, listsEditProblem, restoreKept)
+
+proc redoTraceRules*(state: var AppState): bool {.inline.} =
+  ## Redoes the most recently undone rule edit, preserving moves and roles in the redo history.
+  state.walkKeptHistory(false, true, listsEditProblem, restoreKept)
+
+proc keptListCommand*(state: var AppState; cmd: Command) =
+  ## Applies a station-move or trace-rule command, or ignores it while the lists
+  ## cannot be edited.
+  let why = state.listsEditProblem()
+  if why.len > 0: state.ignore(cmd, why)
+  elif cmd.kind == ckStationMove: stationMove(state, cmd)
+  else: traceRuleCommand(state, cmd)
+
+proc traceRulesAction*(state: var AppState; cmd: Command) =
+  ## Applies one Trace rules window action, or ignores a command that is not from
+  ## that window, that the lists cannot take, or that names a stale revision.
+  let why = state.listsEditProblem()
+  if cmd.origin != coWindow:
+    state.ignore(cmd, "the user does this in the Trace rules window")
+  elif why.len > 0:
+    state.ignore(cmd, why)
+  elif cmd.rulesAction notin {traUndo, traRedo} and
+      cmd.rulesRevision != state.rulesRevision:
+    state.ignore(cmd, "the trace rules have changed, so select them again")
+  else:
+    case cmd.rulesAction
+    of traUndo:
+      if not state.undoTraceRules():
+        state.ignore(cmd, "no trace-rule edit to undo")
+    of traRedo:
+      if not state.redoTraceRules():
+        state.ignore(cmd, "no trace-rule edit to redo")
+    of traRemove, traSetOn, traSetOff:
+      let action = if cmd.rulesAction == traRemove: raRemove
+                   elif cmd.rulesAction == traSetOn: raSetOn
+                   else: raSetOff
+      let writable = state.inProject and isProjectId(state.project.doc.id) and
+        state.recordsStore != NoStore and state.recordsState == ssReady
+      var edit = editRuleGroup(state.ruleOverlay.value, state.project.doc.traceRules,
+        state.ruleOverlay.on, cmd.rulesKeys, action, writable)
+      var step = edit.takeStep()
+      if edit.problem.len > 0:
+        state.ignore(cmd, edit.problem)
+      elif step.isSome:
+        state.log.add(sevInfo, "project", edit.words & ".")
+        state.rememberRuleEdit(move step.get, cmd.origin)
+
+proc submitTreat(state: var AppState; path: string; hashing: bool) =
+  ## Starts the look-up of the content that keeps what the user forced for the file at `path`
+  ## (`treatWork`), made when there is none.
+  let job = state.jobs.submit(JobSpec(title: "Remember what " & path.extractFilename &
+    " is treated as", lane: if hashing: jlHashes else: jlInteractive, auto: true),
+    treatWork(path, state.recordsAccess, hashing, state.inbox.poster))
+  state.treatJobs[path] = job
+  state.memoryWork.add job
+
+proc rememberTreat(state: var AppState; path: string) =
+  ## Has the user's choice for the file at `path` kept with its content: at once for an open
+  ## file bound to one (made first for a new one); once it is decided for an open file being
+  ## checked (`confirm`, `becomeNew`); else by a look-up (`submitTreat`), unless one is under
+  ## way for the file, whose answer hands over the choice as it is then.
+  if not state.recordsOn: return
+  let i = state.rememberedAt(path)
+  if i >= 0 and state.remembered[i].state != rsSession:
+    case state.remembered[i].state
+    of rsConfirmed: state.storeTreat(state.remembered[i].content, path)
+    of rsNew: state.makeContent(i)
+    else: discard
+  elif path notin state.treatJobs: state.submitTreat(path, hashing = false)
+
+proc treatAs*(state: var AppState; cmd: Command) =
+  ## `ckTreatAs`: forces, or gives back to the file, the kind and the order a file is treated as,
+  ## and, when `stores` (not an agent's at change), has the choice remembered for the file (its
+  ## document in the store, found by its identity, made on demand: `treatWork`).
+  let path = canonical(cmd.treatPath)
+  let words = state.checkingWords(path)
+  if words.len > 0: # (a choice for a file not decided yet: on which content?)
+    state.ignore(cmd, "its choice waits: " & words)
+    return
+  # a seismic file of the list, or one open: known to be there and to be seismic without a look
+  # at the disk here
+  let listed = state.files.find(path)
+  if not (listed >= 0 and state.files.entries[listed].kind.isSeismic or
+      state.sessions.anyIt(it.path == path and not it.derived)):
+    state.ignore(cmd, path & " is not a seismic file listed in Files or open")
+    return
+  let kept = stores(cmd.origin, knKeep, state.agentLevel)
+  var t = (if kept: state.treatsKept else: state.treats).getOrDefault(path)
+  let before = t
+  var bad = ""
+  if cmd.treatKind == "automatic": t.kind = none(RecordingKind)
+  elif cmd.treatKind.len > 0:
+    var k: RecordingKind
+    if parseKindName(cmd.treatKind, k): t.kind = some k
+    else: bad = cmd.treatKind & " is not a kind (shot, continuous, sliced or automatic)"
+  if cmd.treatGrouping == "automatic": t.grouping = none(TraceGrouping)
+  elif cmd.treatGrouping.len > 0:
+    var g: TraceGrouping
+    if parseGroupingName(cmd.treatGrouping, g): t.grouping = some g
+    else: bad = cmd.treatGrouping & " is not a grouping (none, flag, component or automatic)"
+  if cmd.treatSubSort == "automatic": t.subSort = none(TraceSubSort)
+  elif cmd.treatSubSort.len > 0:
+    var s: TraceSubSort
+    if parseSubSortName(cmd.treatSubSort, s): t.subSort = some s
+    else: bad = cmd.treatSubSort & " is not a sort (station, time or automatic)"
+  if bad.len > 0:
+    state.ignore(cmd, bad)
+    return
+  if cmd.treatKind.len == 0 and cmd.treatGrouping.len == 0 and cmd.treatSubSort.len == 0:
+    state.ignore(cmd, "nothing was given to treat the file as")
+    return
+  # (a kept choice picked again after a session-only one: that one goes; and a kept one is
+  # written whatever this run knew: another viewSEG may have set the part since)
+  if t == before and state.treats.getOrDefault(path) == t and not kept: return
+  state.treatsTouched.incl path
+  var named: set[TreatPart] = {}
+  if cmd.treatKind.len > 0: named.incl tpKind
+  if cmd.treatGrouping.len > 0: named.incl tpGrouping
+  if cmd.treatSubSort.len > 0: named.incl tpSubSort
+  state.treatsOwn[path] = state.treatsOwn.getOrDefault(path) + named
+  if kept: state.treatsOwnKept[path] = state.treatsOwnKept.getOrDefault(path) + named
+  if path in state.treatsPending: # (what this command names is set now)
+    let rest = state.treatsPending[path].merged(TreatAs(), named)
+    if rest.isSet: state.treatsPending[path] = rest else: state.treatsPending.del path
+  if t.isSet: state.treats[path] = t else: state.treats.del path
+  if kept:
+    if t.isSet: state.treatsKept[path] = t else: state.treatsKept.del path
+  if listed >= 0:
+    state.showTreat(state.files.entries[listed])
+    state.files.changedAt(listed)
+  if kept:
+    var parts = state.treatParts.getOrDefault(path)
+    if cmd.treatKind.len > 0: parts.incl tpKind
+    if cmd.treatGrouping.len > 0: parts.incl tpGrouping
+    if cmd.treatSubSort.len > 0: parts.incl tpSubSort
+    state.treatParts[path] = parts
+    state.rememberTreat(path)
+
+proc takeTreated*(state: var AppState; m: sink Msg) =
+  ## Which content keeps what the user forced for a file (`treatWork`): the choice as it is
+  ## now is handed to the store thread (`storeTreat`); an open file of that stamp with no
+  ## content yet is bound to it. The hash of every byte, when it was needed, is taken on its
+  ## lane first.
+  let path = m.treatPath
+  let name = path.extractFilename
+  if state.treatJobs.getOrDefault(path) == m.job: state.treatJobs.del path
+  if m.treatHash:
+    if path notin state.treatJobs:
+      state.submitTreat(path, hashing = true)
+  elif m.treatFailure.len > 0:
+    state.log.add(sevWarning, name, "What " & name & " is treated as is kept for this session " &
+      "only: " & m.treatFailure & ".")
+  elif m.treatContent != NoContent:
+    let c = m.treatContent
+    let i = state.rememberedAt(path)
+    if i >= 0:
+      template r: untyped = state.remembered[i]
+      if r.state == rsNew and r.content == NoContent and r.making == NoRequest and
+          r.identity.size == m.treatIdentity.size and
+          r.identity.quick == m.treatIdentity.quick and r.modified == m.treatModified:
+        (r.state, r.content) = (rsConfirmed, c)
+        if int64(c) notin state.bound: state.bound[int64(c)] = Bound(savedRev: -1)
+    state.storeTreat(c, path)

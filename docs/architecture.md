@@ -390,12 +390,17 @@ traces again and, for a stored change, marks the project changed and writes the 
 the edit that changes the moves (`applyMoveEdit`) or the rules (`rememberRuleEdit`) and keeps it
 in the history, what refuses an edit while the lists are opening or the database is being
 imported (`listsEditProblem`), the two calls that replace a list (`setStationMoves`,
-`setTraceRules`) and the two commands that edit one (`stationMove`, `traceRuleCommand`). It uses `base` for the
+`setTraceRules`) and the commands that edit one (`stationMove`, `traceRuleCommand`,
+`keptListCommand`, `traceRulesAction`). It uses `base` for the
 overlay edit and the history, `geometry` to queue the open files' moves, `plots` to resample
-and `survey` to mark the project changed. `core/state` imports it as `flowRecords`, dispatches the two commands to it and passes
-on `setStationMoves` and `setTraceRules`. `utcWords` (a time in words) is in `reads/helpers`.
+and `survey` to mark the project changed. `core/state` imports it as `flowRecords`, dispatches
+the list commands and the treat-as command to it, and passes on `setStationMoves`,
+`setTraceRules`, `traceRuleWords`, `keysHeld`, `undoKeptEdit`, `redoKeptEdit`, `undoTraceRules`
+and `redoTraceRules`. `utcWords` (a time in words) is in `reads/helpers`.
 The records flow applies remembered Treat as choices to file entries and queues writes for
-the parts changed by a kept choice. It queues changed kept trace edits, creating content with
+the parts changed by a kept choice. A treat-as command (`treatAs`) forces the kind and the
+order; when the choice is kept, the look-up's answer (`takeTreated`) hands it to the store.
+It queues changed kept trace edits, creating content with
 its first edits when needed, and links open paths that share content so they share their
 edits. It uses the files flow to queue hashes for possible matches and refresh changed edits.
 The state module calls the records flow to report edits whose writes could not be confirmed.

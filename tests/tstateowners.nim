@@ -241,7 +241,7 @@ const
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
-    ("treatAs", 67), ("applyCommand", 282),
+    ("applyCommand", 282),
     ("drainInbox", 245)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
@@ -249,6 +249,7 @@ const
   FlowLong = [
     ("core/flows/references.nim", "takeReferences", 80),
     ("core/flows/shotlog.nim", "selectShotRows", 64),
+    ("core/flows/records.nim", "treatAs", 67),
     ("core/flows/records.nim", "stationMove", 77),
     ("core/flows/records.nim", "confirm", 63),
     ("core/flows/records.nim", "endMemoryWork", 67),
