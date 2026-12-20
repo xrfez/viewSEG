@@ -4,6 +4,7 @@
 ## Seen to fail with the revision check of `totals` removed ("totals of another revision"),
 ## with a stale page taken as the end of the rows, and with the refusal of empty counts and
 ## the removal of the temporary file left out (`jobcountexport`).
+## Dropping SNR fields from later CSV pages lost the first measured receiver on page two.
 
 import std/[options, os, strutils]
 import viewSEG/core/[filesystem, inbox, jobs]
@@ -68,7 +69,7 @@ proc main*() =
       doAssert view.take(totals)
       doAssert view.totals.isNone, "totals of another revision were given"
 
-    block snr_columns_cross_the_pages:
+    block source_snr_rows_pool:
       ## The CSV names the SNR columns, and the rows it writes pool to the same
       ## mean as one page: -80 dB and 0 dB, not the unmeasured shot.
       var d = open(path, RecordsAppId, Migrations)
@@ -99,8 +100,21 @@ proc main*() =
     seedManyReceivers(path, MaxCountPage + 10)
 
     block every_page_is_written:
+      let lastOnFirstPage = MaxCountPage - 4
+      var d = open(path, RecordsAppId, Migrations)
+      d.exec "UPDATE job_receiver SET snr_sum = -9, snr_count = 3, error_snr_sum = 1.5, " &
+        "error_snr_count = 0.25 WHERE line = 20 AND point = " & $lastOnFirstPage
+      d.exec "UPDATE job_receiver SET snr_sum = 10, snr_count = 4, error_snr_sum = 2.5, " &
+        "error_snr_count = 0.75 WHERE line = 20 AND point = " & $(lastOnFirstPage + 1)
+      d.close()
       doAssert written().state == jsDone
-      doAssert readFile(dest).strip.splitLines.len == 1 + 4 + MaxCountPage + 10
+      let lines = readFile(dest).strip.splitLines
+      doAssert lines.len == 1 + 4 + MaxCountPage + 10
+      for (i, snr) in [(MaxCountPage, @["-9.0", "3", "-3.0", "1.5", "0.25"]),
+          (MaxCountPage + 1, @["10.0", "4", "2.5", "2.5", "0.75"])]:
+        let cells = lines[i].split(',')
+        doAssert cells[0] == "20.0" and cells[1] == $(i - 4).float64
+        doAssert cells[^5..^1] == snr, "CSV receiver row " & $i & " lost SNR fields: " & lines[i]
       removeFile(dest)
 
     block a_change_between_pages_fails_the_export:

@@ -205,6 +205,7 @@
 ## before it is asked; without that check, "an add with no ready preview was not refused
 ## before its ask".
 ##
+## Including a zero-count SNR balance changed the jobCounts summary from −40 dB.
 ## Job counts, seen to fail: without the refusal before the ask, "a clear to no gather kind
 ## was asked"; without the project check, "switches with no project".
 ##
@@ -386,7 +387,8 @@ proc jobCountsPart() =
       "(11, 1700000000000011, 8, 8, 1, 'ok', 1, '', '', -80.0, 1), " &
       "(12, 1700000000000012, 8, 8, 0, 'void', 1, '', '', 100.0, 1), " &
       "(13, 1700000000000013, 8, 8, 1, 'ok', 1, '', '', 0.0, 1), " &
-      "(14, 1700000000000014, 8, 8, 1, '', 0, '', '', NULL, NULL)"
+      "(14, 1700000000000014, 8, 8, 1, '', 0, '', '', NULL, NULL), " &
+      "(15, 1700000000000015, 8, 8, 1, 'ok', 1, '', '', 13.0, 0)"
     snrDb.exec "UPDATE job_meta SET counts_started = 1, count_revision = count_revision + 1"
     snrDb.close()
     let snrAsk = %*{"parts": ["jobCounts"], "jobCounts": {"side": "sources", "rows": "all",
@@ -398,7 +400,7 @@ proc jobCountsPart() =
       $snrPage["summary"]
     var snrSum = 0.0
     var snrN = 0
-    var sawBlank = false
+    var sawBlank, sawBalance = false
     while true:
       let cols = snrPage["columns"].to(seq[string])
       let si = cols.find("snrSum")
@@ -406,7 +408,9 @@ proc jobCountsPart() =
       let mi = cols.find("snrMean")
       let vi = cols.find("valid")
       for row in snrPage["table"].elems:
-        if row[mi].kind == JNull: sawBlank = true
+        if row[mi].kind == JNull:
+          sawBlank = true
+          if row[ci] == %0 and row[si] == %13.0: sawBalance = true
         elif row[vi].getBool and row[ci].kind != JNull and row[ci].getInt > 0:
           snrSum += row[si].getFloat
           snrN += row[ci].getInt
@@ -416,6 +420,7 @@ proc jobCountsPart() =
       snrPage = st.jobCounts(follow, until = "page")
     doAssert sawBlank and snrN == 2 and abs(snrSum / float64(snrN) - (-40.0)) < 1e-9,
       "pages do not pool to -40: " & $snrSum & " / " & $snrN
+    doAssert sawBalance, "agent jobCounts lost the zero-count row's stored SNR sum"
     doAssert not mapOnly.hasKey("jobCounts"), "a read was sent unasked"
     doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
       "a job or a seismic file was opened"

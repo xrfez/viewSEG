@@ -41,6 +41,8 @@
 ## shot" (-60 over 7). With "not measured" left out, the cell was "nan". With the
 ## CSV mean written raw, the blank field was "nan".
 ## Pooling nonpositive counts and their balances changed the measured source station's SNR.
+## Leaving either SNR error out of rowOf lost its fractional value on the negative-mean shot.
+## Using the signed mean changed the tab's 10.5 dB mean error.
 
 import std/[math, options, os, strutils]
 import viewSEG/core/inbox
@@ -280,7 +282,7 @@ proc main*() =
       doAssert "Mean SNR: not measured" in qualityTotalsLine(cnReceivers, quiet),
         qualityTotalsLine(cnReceivers, quiet)
       d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
-        "snr_sum = -80.0, snr_count = 1, error_snr_sum = 1.0, error_snr_count = 0 " &
+        "snr_sum = -80.0, snr_count = 1, error_snr_sum = 0.5, error_snr_count = 0.125 " &
         "WHERE id = 1"
       d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
         "snr_sum = 100.0, snr_count = 1 WHERE id = 2"
@@ -292,6 +294,13 @@ proc main*() =
         "status_text, status_known, source_type, source_id, snr_sum, snr_count) VALUES" &
         "(9101, 7, 7, 1, '', 0, '', '', -80.0, 1), (9102, 7, 7, 1, '', 0, '', '', 0.0, 3)"
       let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll))
+      let measured = page.rows[2]
+      doAssert measured.id == 1 and measured.snrMean == -80.0
+      doAssert measured.errorSnrSum == some(0.5), "negative-mean shot lost its 0.5 dB sum error"
+      doAssert measured.errorSnrCount == some(0.125),
+        "negative-mean shot lost its 0.125 measured-unit count error"
+      let meanError = meanSnrErrorCell(measured)
+      doAssert meanError == "10.5", "negative-mean shot expected 10.5 dB mean error, got " & meanError
       let s = page.summary.get
       doAssert s.snrCount == 6 and abs(s.snrSum - (-160.0)) < 1e-9,
         "the summary counted an invalid or unmeasured shot: " & $s.snrSum & " / " & $s.snrCount
@@ -368,7 +377,10 @@ INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, error_snr_
           station.errorSnrSum == some(1.5) and station.errorSnrCount == some(0.25),
           "unmeasured source balances changed the station SNR: " & $station
         let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll, component: component))
-        doAssert page.rows[1].snrSum == some(1.25) and page.rows[1].snrCount == some(-1'i64)
+        let unmeasured = page.rows[1]
+        doAssert unmeasured.snrSum == some(1.25) and unmeasured.snrCount == some(-1'i64)
+        doAssert csvLine(cnSources, unmeasured).endsWith(",1.25,-1,,2.5,0.75"),
+          "CSV lost an unmeasured shot's stored SNR balances: " & csvLine(cnSources, unmeasured)
         let s = page.summary.get
         doAssert s.snrSum == -8.0 and s.snrCount == 1,
           "unmeasured source balances changed the summary SNR: " & $s

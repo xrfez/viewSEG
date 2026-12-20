@@ -3,8 +3,10 @@
 ## Unreleased
 
 The job tables now store SNR totals and the sum of absolute dB for SNR errors.
-The Trace quality Database tab, its CSV and the agent's job counts show each
-station's SNR sum, measured units, mean SNR and the error of that mean.
+The Trace quality Database tab, its CSV and the agent's job counts show each row's
+SNR sum, measured units and mean SNR. The CSV and agent rows include the sum and
+count errors. The tab calculates the mean error from those five figures as
+`(sum error + |mean| × count error) / count`.
 **A writable open sets the entire older records database aside and starts empty**,
 even for schema 5 without all the SNR columns.
 Messages shows where to find the old file. Nothing carries over, including the survey,

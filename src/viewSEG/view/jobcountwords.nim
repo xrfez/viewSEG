@@ -58,7 +58,8 @@ func meanSnrCell*(r: CountRow): string =
   if mean.isNaN: "not measured" else: formatFloat(mean, ffDefault, 5)
 
 func meanSnrErrorCell*(r: CountRow): string =
-  ## The error of the mean SNR, from the errors of its sum and its count; blank for none.
+  ## The SNR mean error in dB, calculated as (sum error + |mean| × count error) / count.
+  ## Blank when the mean is unavailable or the error is zero.
   let mean = snrMean(r)
   let error = r.errorSnrSum.get(0) + abs(mean) * r.errorSnrCount.get(0)
   if mean.isNaN or error == 0: ""

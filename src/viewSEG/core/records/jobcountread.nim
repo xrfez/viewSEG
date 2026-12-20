@@ -105,7 +105,10 @@ type
     errorRmsSum*, errorRmsCount*: Option[float64]
     snrSum*: Option[float64] ## Stored signed sum in dB, including any balance at zero count.
     snrCount*: Option[int64] ## Stored measured-unit count, including any debits.
-    errorSnrSum*, errorSnrCount*: Option[float64]
+    errorSnrSum*: Option[float64]
+      ## Stored sum error in dB, or none if absent.
+    errorSnrCount*: Option[float64]
+      ## Stored count error in measured units, or none if absent.
 
   CountSummary* = object
     ## The whole filtered table, added up. For shots, every figure counts valid
@@ -402,7 +405,10 @@ type
     errorRmsSum*, errorRmsCount*: Option[float64]
     snrSum*: Option[float64] ## Stored receiver balance or pooled signed source sum in dB.
     snrCount*: Option[int64] ## Stored receiver count or pooled count of measured source units.
-    errorSnrSum*, errorSnrCount*: Option[float64]
+    errorSnrSum*: Option[float64]
+      ## Sum error in dB, or none when no contributing error is stored.
+    errorSnrCount*: Option[float64]
+      ## Count error in measured units, or none when no contributing error is stored.
 
   StationPage* = object
     ## One page of stations, bound to `revision`.

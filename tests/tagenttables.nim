@@ -96,6 +96,7 @@
 ## command (seen: "sps.run for a table with no shot point").
 ## Seen to fail: with `snrDb` left out of `PickColumns`, the `picks` rows' `why` check (the
 ## columns shift); with `why` not saying "no SNR: " and the reason, the no-room row's check.
+## Leaving out the SNR row values or errors failed the measured jobCounts row's SNR check.
 ## Seen to fail: with the `shotLog` part not adding its `table` (the line in `stateReport`
 ## that calls `shotTablePart` switched off), "key not found: table" in `shotLogTable`;
 ## with `projectJson` not adding the settings of `projectSettingsJson`, "key not found: sensors"
@@ -409,7 +410,8 @@ proc jobCountTables() =
   doAssert page["summary"]["rmsMean"].getFloat == 1.5 and
     page["summary"]["missingPercent"].kind == JNull, $page["summary"]
   let measured = CountRow(id: 1, line: 8.0, point: 8.0, time: 11, valid: true, status: "ok",
-    snrSum: some(-80.0), snrCount: some(1'i64))
+    snrSum: some(-80.0), snrCount: some(1'i64), errorSnrSum: some(0.5),
+    errorSnrCount: some(0.125))
   let zero = CountRow(id: 3, line: 8.0, point: 8.0, time: 13, valid: true, status: "ok",
     snrSum: some(0.0), snrCount: some(1'i64))
   let blank = CountRow(id: 4, line: 8.0, point: 8.0, time: 14, valid: true, status: "")
@@ -420,8 +422,10 @@ proc jobCountTables() =
   doAssert cols[^5..^1] == @["snrSum", "snrCount", "snrMean", "errorSnrSum", "errorSnrCount"]
   doAssert pooled["summary"]["snrMean"].getFloat == -40.0, $pooled["summary"]
   doAssert pooled["table"][2][cols.find("snrMean")].kind == JNull, "an unmeasured mean was a number"
-  doAssert pooled["table"][0][cols.find("snrSum")].getFloat == -80.0 and
-    pooled["table"][1][cols.find("snrCount")].getInt == 1
+  let figures = pooled["table"][0].elems[^5..^1]
+  doAssert figures == (%*[-80.0, 1, -80.0, 0.5, 0.125]).elems,
+    "agent row lost the measured SNR figures: " & $figures
+  doAssert pooled["table"][1][cols.find("snrCount")].getInt == 1
   doAssert page["next"].getStr.startsWith("sources:all:station:all:"), page["next"].getStr
   var problems: seq[string]
   let back = countAskOf(%*{"after": page["next"].getStr, "side": "sources", "rows": "all",

@@ -24,6 +24,7 @@
 ## shot gathers".
 ## Leaving the stored SNR sum error out of the cell hid the 7 dB error on a zero-count row.
 ## Showing zero errors put an error beside the zero SNR sum.
+## Leaving Mean SNR out of the shot summary failed the check for its pooled −40 dB.
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
@@ -312,7 +313,8 @@ proc main*() =
         "snr_sum = 100.0, snr_count = 1 WHERE id = 2"
       d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
         "snr_sum = 0.0, snr_count = 1 WHERE id = 3"
-      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8 WHERE id = 4"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = 13.0, snr_count = 0 WHERE id = 4"
       d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
       d.close()
     step("SNR is stored", proc (f: FrameInfo) = seedSnr(f.core.recordsFile),
@@ -353,7 +355,9 @@ proc main*() =
       var blank = false
       for m in f.markNames("quality.db.row|"):
         if "not measured" in m: blank = true
-      "Mean SNR:" in totals and "-40" in totals and blank)
+      result = totals.startsWith("quality.db.totals Valid shots:") and blank
+      if result:
+        doAssert "Mean SNR: -40" in totals, "Trace quality shot summary expected -40 dB: " & totals)
     step("the Project window is back", noop, proc (f: FrameInfo): bool =
       if not f.projectWindows.shown and f.markOf("menu.Project...").size.x == 0 and
           wait mod 6 == 1:

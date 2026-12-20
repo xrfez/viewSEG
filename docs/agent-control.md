@@ -1130,15 +1130,16 @@ set, an enabled filter also reports `not checked` if the record has no SNR measu
 At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
 its records database: the receiver stations or the shots with the figures the Missing traces
 and Trace quality reports read (planned, expected, loaded and missing; traces, unusable, the
-seven fault counts, RMS as a sum and a count with its mean, and SNR as a sum, a
-measured-unit count and its mean (`snrSum`, `snrCount`, `snrMean`, `errorSnrSum`,
-`errorSnrCount`); each with its error), as
-columns and rows in the order of the reports' CSV. The page is read by the database's own
-thread, never while the program waits: the first call says `pending`; ask again with the same
-`jobCounts` and the page comes. Each later call with the same question gives the page read
-last, with its `revision`, and has it read again: an answer is at most one call behind, so
-after the counts change the next call still gives the older `revision` and the one after it
-the newer. Named in `parts`, it gives that page. A state request for all parts gives the
+seven fault counts, and the RMS sum, count and mean, with the stored field errors).
+Rows include `snrSum`, `snrCount`, `snrMean`, `errorSnrSum` and `errorSnrCount`. The Trace quality
+Database tab uses those five fields to calculate the mean error as
+`(sum error + |mean| × count error) / count`. The columns follow the order of the
+reports' CSV. The database's own thread reads the page. The first call says `pending`.
+Ask again with the same `jobCounts` to get the page. Each later call with the same
+question gives the page read last, with its `revision`, and has it read again.
+An answer is at most one call behind. After the counts change, the next call
+still gives the older `revision` and the one after it gives the newer one.
+Named in `parts`, it gives that page. A state request for all parts gives the
 summary of every receiver row and no rows (`notes` says so), in the same way: the summary
 read last, with its `revision`, at most one call behind; the first call after a project
 opens says `pending`. Each question keeps its own answer: the all-parts summary and a named
