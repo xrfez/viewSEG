@@ -65,6 +65,7 @@ proc refused(st: var AppState; paths: openArray[string]; reason: string; viaComm
   st.checkSeed()
 
 proc main*() =
+  ## Checks which records Overwrite keeps and that a refusal leaves the held survey intact.
   withFixtures fx:
     let input = fx.surveySps()
     let job = fx.dir / "Project"

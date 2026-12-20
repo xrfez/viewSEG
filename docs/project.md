@@ -240,14 +240,12 @@ Project imports merge by default. **Overwrite the whole survey** is offered only
 project is open, and is off each time Import survey opens.
 Turn it on to replace all held points, relations and generated O in one transaction.
 Overwrite needs at least one retained station across the import. Each file must
-supply a usable record for each selected kind (R, S, X or O) it contains. An empty
+supply at least one record for each selected kind (R, S, X or O) it contains. An empty
 file, headers alone or a SEG P1 file with no named shot cannot replace the survey.
-A valid X record cannot make up for an unreadable set of receivers. The reader
-checks the required relation fields before mapping line names; as for points, text
-line and point names count in every SPS revision, and Overwrite keeps every relation
-record Merge keeps. A refusal reports the unread count for the failed read (with the
-unusable relation records and the SEG P1 records that name no shot) and discards the staged files. To replace
-relations alone and keep the stations, leave Overwrite off.
+A valid X record cannot make up for an unreadable set of receivers.
+Overwrite keeps every relation record Merge keeps. A refusal discards the staged
+files and reports the unread count for the failed read, including any SEG P1 records
+that name no shot. To replace relations alone and keep the stations, leave Overwrite off.
 
 Before you press Import the window names what the records database holds, counted with
 its list of held files: receiver and source stations (placed or not) and X and O
