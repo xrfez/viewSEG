@@ -1109,8 +1109,8 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
     if not j.carried:
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
   of joFailed:
-    # The whole selection was refused. Even an earlier unread file keeps its old layer.
-    if refused: j.leftOut.setLen(0)
+    if refused: # a refused selection: even an earlier unread file keeps its layer
+      j.leftOut.setLen(0)
     for path in state.crs.dropNotGeographic(error, j.files.mapIt(
         it.path)): state.dropChosenOnSurvey(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too
