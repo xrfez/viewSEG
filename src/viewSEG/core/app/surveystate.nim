@@ -52,6 +52,7 @@ type
       ## the file matched to; `NoSession`: the map only
     loads*: seq[JobId]
       ## its files' loads onto the map, until their layers come
+    xPath: string                 ## First map load supplying X records, even if its layer was replaced.
     added: seq[SurveyLayerId]
       ## the layers they and its read gave (taken off again at a cancel or a failure)
     orders: seq[tuple[path: string; order: int]]

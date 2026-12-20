@@ -228,7 +228,13 @@ whole survey**, an import never removes a source. Stations omitted by a later fi
 by Update stay in the survey.
 Choose one X relation file per import. With the usual SPS reading choices, Import
 counts names ending in `.x`, `.x01` or `.xps` as X files even when the preview
-says **unknown**. An X file replaces the X template as a whole. Its generated O
+says **unknown**. If two files supply X records when read, Import refuses the whole
+selection, even if a line name has no mapping. The previous map layers and trace
+keys stay in place. This also applies to a map-only import and a direct match.
+A direct match reads all selected point files in order. Outside the project survey,
+the map keeps the later layer when two files contain the same kind of points.
+
+An X file replaces the X template as a whole. Its generated O
 follows it, and the import may supply a receiver-domain O file alongside it.
 The SPS filter in **Add files** includes receiver names (`.r`, `.r01`, `.rps`),
 X names (`.x`, `.x01`, `.xps`) and O names (`.o`, `.o01`, `.ops`).

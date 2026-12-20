@@ -94,6 +94,23 @@ func namesXRecords(spec: SurveyFileSpec): bool =
     of sraRelation: result = true
     of sraReceivers, sraSources: discard
 
+const RelationConflictPrefix* = "Name one relation file: "
+  ## Identifies the whole-import refusal in a job's error text.
+
+func relationConflict(first, second: string): string =
+  RelationConflictPrefix & first.extractFilename & " and " & second.extractFilename &
+    " both hold relations"
+
+proc noteX*(first: var string; path: string; supplied: bool): string =
+  ## Remembers the first path supplying source-domain relations in this import.
+  ## Returns the refusal for a different supplier, or an empty string.
+  result = ""
+  if supplied:
+    if first.len > 0 and first != path:
+      result = relationConflict(first, path)
+    else:
+      first = path
+
 func relationProblem*(request: SurveyRequest): string =
   ## The refusal for the first two files known to supply X records, or an empty string.
   ## Uses only the SPS kind, filename and chosen read-as. Receiver-domain files can
@@ -102,10 +119,9 @@ func relationProblem*(request: SurveyRequest): string =
   var first = ""
   for spec in request.files:
     if spec.namesXRecords:
-      let name = spec.path.extractFilename
       if first.len > 0:
-        return "Name one relation file: " & first & " and " & name & " both hold relations"
-      first = name
+        return relationConflict(first, spec.path)
+      first = spec.path
 
 func initSurveyFileSpec*(path = ""; kind = fkSps; choices = SpsChoices();
     contents: set[SurveyContent] = {}; source = none(SourceCrs)): SurveyFileSpec {.inline.} =

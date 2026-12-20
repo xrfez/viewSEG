@@ -48,6 +48,9 @@ proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; e
   ## Finishes one load. A failed read excludes `path` from the import and reports
   ## `error`. The last load ends a map-only import.
 
+proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "")
+  ## Ends the match and rolls back the import's map changes on failure or cancellation.
+
 proc projectChanged*(state: var AppState)
   ## Marks the project document for saving after `SaveDelay`.
 
@@ -345,7 +348,8 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
   ## open and its keys are as they were read; or a survey file, in place of
   ## its layer from before; the project's held records for a replaced file may supply
-  ## the kinds it lacks.
+  ## the kinds it lacks. A second map load supplying X records fails the import
+  ## before the new layer can replace another.
   inc state.survey.loadSerial
   layer.order = state.survey.loadSerial # (a layer no ask made: now)
   for k in 0 ..< state.survey.joining.orders.len: # an import's read: when it was asked
@@ -355,6 +359,13 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if x.job == job:
       layer.order = x.order
       state.survey.loading.delete(i)
+      template j: untyped = state.survey.joining
+      let at = j.loads.find(job)
+      let problem = j.xPath.noteX(layer.path, at >= 0 and layer.suppliesX)
+      if problem.len > 0:
+        j.loads.delete(at)
+        state.endJoin(joFailed, problem)
+        return
       break
   let (name, path) = (layer.name, layer.path)
   let origin = layer.origin
@@ -923,6 +934,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   ## match made again for a file that was opened again: its job can be cancelled, is not a
   ## write the user asked for, and its report does not replace the import's.
   ## Resolves the SPS choices and refuses two known X files before submitting a read.
+  ## Reads point files in request order. The map resolves overlaps by layer contents.
   var files: seq[JoinFile]
   var reads = if i >= 0: @[state.sessions[i].path] else: @[]
   for f in cmd.joinFiles:
@@ -959,28 +971,10 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     let id = state.sessions[i].id
     if id notin state.project.queue: state.project.queue.add id
     return
-  # one file of each kind: of two the list names, the later is used (as far as the file list
-  # says what a file holds; the rest is decided as their layers come)
-  var taken: set[SurveyContent] = {}
-  var unused = newSeq[bool](files.len)
-  for k in countdown(files.high, 0):
-    let kinds = state.contentsListed(files[k].path)
-    if kinds * taken != {}:
-      unused[k] = true
-      state.log.add(sevWarning, "survey", files[k].path.extractFilename & " is left out of the " &
-        "import: a later file in the list holds its " & kindsText(kinds * taken) & " records.")
-    else: taken = taken + kinds
-  if true in unused:
-    var left: seq[JoinFile] = @[]
-    for k, f in files:
-      if not unused[k]: left.add f
-    files = left
-    reads = if i >= 0: @[state.sessions[i].path] else: @[]
-    for f in files: reads.add f.path
   var orders: seq[tuple[path: string; order: int]] = @[]
   var loads: seq[JobId]
   var layers = newSeq[bool](files.len) # made by the import's read (a file open)
-  var reuse = newSeq[ptr SurveyGeometry](files.len)
+  var reuse = newSeq[ReusedRelations](files.len)
   var reused: seq[ref SurveyGeometry]
   var places = newSeq[FilePlace](files.len)
   for k, f in files:
@@ -1000,7 +994,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
       template layer: untyped = state.survey.layers.layers[l]
       if layer.relationRuns > 0 and layer.points[prSource].len + layer.points[prReceiver].len +
           layer.counts[prSource].given + layer.counts[prReceiver].given == 0:
-        reuse[k] = addr layer.relations[]
+        reuse[k] = ReusedRelations(geometry: addr layer.relations[], suppliesX: layer.suppliesX)
         reused.add layer.relations
   if i < 0:
     state.survey.joining = Joining(name: "the map", files: files, options: cmd.joinOptions,
@@ -1114,6 +1108,8 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
     if not j.carried:
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
   of joFailed:
+    # The whole selection was refused. Even an earlier unread file keeps its old layer.
+    if error.startsWith(RelationConflictPrefix): j.leftOut.setLen(0)
     for path in state.crs.dropNotGeographic(error, j.files.mapIt(
         it.path)): state.dropChosenOnSurvey(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too

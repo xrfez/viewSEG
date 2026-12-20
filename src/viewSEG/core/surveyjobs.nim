@@ -1133,9 +1133,22 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
   clearCycleRoots()
   to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
 
+proc checkX(first: var string; path: string; supplied: bool) =
+  let problem = first.noteX(path, supplied)
+  if problem.len > 0:
+    # endJoin reports this once. A per-file retry would accept half the request.
+    raise newException(ReportedJobError, problem)
+
+type
+  ReusedRelations* = object
+    ## A map layer's relations borrowed for a rematch. The caller keeps the layer's
+    ## geometry alive until the job ends.
+    geometry*: ptr SurveyGeometry
+    suppliesX*: bool ## Whether the layer supplied X records before line mapping.
+
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
     request: SurveyRequest; opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
-    reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[];
+    reuse: seq[ReusedRelations] = @[]; places: seq[FilePlace] = @[];
     direct = true): JobWork {.jobMaker.} =
   ## The work of the first job of a join: reads `files`, each as `request`'s
   ## description in the same place says (SPS with parseSEG's
@@ -1158,7 +1171,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## (`direct`) formats the flagged-station tables before posting the result and
   ## leaves unreadable files out of the match, each posted when its check or read fails
   ## (`mkUnreadSurvey`). File formats are checked before reading records. A rematch
-  ## still needs the whole set.
+  ## still needs the whole set. A second file supplying X records, including
+  ## reused or unmapped records, fails the whole import before matching.
   ## The posted reports keep the short names and any formatted table.
   ##
   ## A failed read can leave part of a file in the geometry. In that case the
@@ -1185,6 +1199,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     # when it makes one: `layer` is then its index in `kept`).
     type Source = tuple[file: int; held: ptr SurveyGeometry; own: ref SurveyGeometry;
       layer: int]
+    var xPath = ""
     var sources: seq[Source] = @[]
     var kept: seq[SurveyLayer] = @[] # layers whose relations may be the join's: posted last
     var keptFor: seq[int] = @[]
@@ -1246,11 +1261,12 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           try:
             case kind
             of jkSps:
-              if share and i < reuse.len and not reuse[i].isNil:
+              if share and i < reuse.len and not reuse[i].geometry.isNil:
                 # On the map already, as it is now: its relations are used where
                 # they are, its headers read for their unit.
                 readHead(spec).noteHeaders(jf.path, heads, notes)
-                sources.add (i, reuse[i], nil, -1)
+                xPath.checkX(jf.path, reuse[i].suppliesX)
+                sources.add (i, reuse[i].geometry, nil, -1)
               else:
                 var fp = placeAt(places, i, name)
                 let relations = sniffed in SpsRelationKinds
@@ -1280,6 +1296,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                       for q in part.points:
                         b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
                           pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
+                    else:
+                      xPath.checkX(jf.path, part.suppliesX(domain))
                     if not share:
                       if wantLayer: b.addRelations(part)
                       g[].addSps(part, domain)
@@ -1299,6 +1317,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 if wantLayer:
                   p.sayJoin(b.relationsLog, 0)
                   var layer = b.finish()
+                  xPath.checkX(jf.path, layer.suppliesX)
                   if relations: layer.keepHeadOf(jf.path, jkSps)
                   else:
                     layer.placed = report

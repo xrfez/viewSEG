@@ -42,6 +42,7 @@
 ## same worker (`withLevels`).
 
 import std/[algorithm, intsets, math, options, os, strutils, tables, times]
+from std/sequtils import anyIt
 import parseSEG
 import coordreport, crsnames, filekinds, maplod, session, spatial, stationindex
 
@@ -150,6 +151,7 @@ type
       ## changed once the layer is made, so that a job can read them where
       ## they are (`checkWork`) while the UI thread keeps them alive: a copy
       ## of a large X file's costs a frame
+    suppliesX*: bool ## The file supplied source-domain relations before line mapping.
     relationRuns*: int ## X and O records kept
     xRuns*: int ## of those, X records (the source domain's): what records are checked against
     relationRecords*: int ## field records and gathers they describe
@@ -534,6 +536,10 @@ proc addPoint*(b: var SurveyFileBuilder; r: PointRole; line, point: float64; ind
         (p.xs.add x; p.ys.add y; p.zs.add z; p.stations.add noStation()))
     if r == prReceiver and p.codes.len < p.xs.len: p.codes.add codeId
 
+func suppliesX*(f: SpsFile; domain: RelationDomain): bool {.inline.} =
+  ## Whether this parsed part supplies X records, including unmapped lines.
+  domain == rdSource and f.relations.anyIt(it.recordType != 'O')
+
 proc addRelations*(b: var SurveyFileBuilder; f: var SpsFile;
     xDomain = relationDomainOf(f.name)) =
   ## The relation records (X, O) of `f`, part of an SPS file, as parseSEG's
@@ -541,7 +547,9 @@ proc addRelations*(b: var SurveyFileBuilder; f: var SpsFile;
   ## them; they are out of `f` meanwhile, not copied); and its grid unit,
   ## when it gives one. Its X records are of `xDomain` (by the file's name
   ## unless the caller knows better: the store keeps it).
+  ## Records X supply before mapping can drop a relation.
   if f.relations.len > 0:
+    b.layer.suppliesX = b.layer.suppliesX or f.suppliesX(xDomain)
     var points = move f.points
     try: b.layer.relations[].addSps(f, xDomain)
     finally: f.points = move points
