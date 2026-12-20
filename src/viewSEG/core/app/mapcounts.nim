@@ -47,7 +47,8 @@ type
     maxValue: float64
 
 const
-  ColourLow* = Rgba(r: 37, g: 99, b: 235, a: 255)    ## Zero for faults and RMS, the minimum for SNR.
+  ColourLow* = Rgba(r: 37, g: 99, b: 235, a: 255)
+    ## Zero for faults and RMS, the minimum for SNR.
   ColourHigh* = Rgba(r: 250, g: 204, b: 21, a: 255)  ## the highest value drawn
   ColourNone* = Rgba(r: 148, g: 130, b: 168, a: 255) ## unmeasured, or not in the copy
 
@@ -98,10 +99,10 @@ func stationAttrKey(line, point: float64): (int64, int64) =
 func countSide(n: int): CountSide =
   if n == 1: cnSources else: cnReceivers
 
-func trimFloat(x: float64): string =
-  result = formatFloat(x, ffDecimal, 4)
-  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
-  if result[^1] == '.': result.setLen(result.len - 1)
+func trimFloat*(value: float64; precision: range[0..32] = 4): string =
+  ## Rounds to `precision` decimal places and trims trailing fractional zeros.
+  result = formatFloat(value, ffDecimal, precision)
+  result.trimZeros()
 
 func faultOf(a: StationAttr): tuple[known: bool; value: int64; error: float64; err: bool] =
   for f in CountFault:
@@ -125,8 +126,9 @@ func lookOf(by: ColourBy; a: StationAttr): StationLook =
       result.measured = true
       result.value = mean.get
       result.samples = a.snrCount.get
+      let units = if result.samples == 1: " measured unit)" else: " measured units)"
       result.tip = "Mean SNR " & trimFloat(result.value) & " dB (" & $result.samples &
-        " measured units)"
+        units
     else:
       result.tip = "Mean SNR not measured"
   of cbFaults:
@@ -145,8 +147,9 @@ func lookOf(by: ColourBy; a: StationAttr): StationLook =
       return
     result.measured = true
     result.samples = a.rmsCount.get
-    result.value = a.rmsSum.get / float64(a.rmsCount.get)
-    result.tip = "mean RMS " & trimFloat(result.value) & " (" & $a.rmsCount.get & " samples)"
+    result.value = a.rmsSum.get / float64(result.samples)
+    let units = if result.samples == 1: " sample)" else: " samples)"
+    result.tip = "mean RMS " & trimFloat(result.value) & " (" & $result.samples & units
 
 func mix(a, b: Rgba; t: float64): Rgba =
   func ch(x, y: uint8): uint8 =
@@ -292,5 +295,5 @@ proc inkAt*(c: MapCounts; line, point: float64): Rgba =
     result = attrColour(look.value, c.maxValue, look.measured)
 
 proc tipAt*(c: MapCounts; line, point: float64): string =
-  ## The tooltip line for the station.
+  ## The station tooltip, including the count when RMS or SNR was measured.
   c.stationAt(line, point).tip

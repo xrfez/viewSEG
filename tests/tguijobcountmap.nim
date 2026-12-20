@@ -16,10 +16,13 @@
 ## Allowing unmeasured rows into the scale or tooltip, or colouring them as measured,
 ## broke the zero-count checks. Removing the empty-range and constant-value checks
 ## broke the corresponding range, legend and disc assertions.
+## At 125 %, four-decimal labels overprinted on the Mean SNR bar. Removing either
+## singular count check restored the plural wording in the corresponding tip.
 ##
 ## Needs a display.
 
 import std/[assertions, math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[geometry, inbox, state]
 import viewSEG/core/app/mapcounts
 import viewSEG/core/store/db
@@ -74,6 +77,7 @@ proc seedSnr(path: string) =
     "WHERE line = 100 AND point IN (101, 102, 103)"
   d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count) " &
     "SELECT id, 1, -2, 1 FROM job_receiver WHERE line = 100 AND point = 102"
+  d.exec "UPDATE job_receiver SET rms_sum = 2.5, rms_count = 1 WHERE line = 100 AND point = 102"
   d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
     "status_text, status_known, source_type, source_id, snr_sum, snr_count) VALUES" &
     "(9201, 1, 1001, 1, '', 0, '', '', -8.0, 1), " &
@@ -128,7 +132,8 @@ proc checkSnrPages(path: string) =
 
   d.exec "UPDATE job_receiver SET snr_sum = -4 WHERE point = 1"
   d.exec "UPDATE job_receiver SET snr_sum = -2 WHERE point = 4"
-  d.exec "UPDATE job_receiver SET snr_sum = -1, snr_count = 1 WHERE point = " & $(MaxStationPage + 1)
+  d.exec "UPDATE job_receiver SET snr_sum = -1, snr_count = 1 WHERE point = " &
+    $(MaxStationPage + 1)
   d.exec "UPDATE job_meta SET count_revision = 3"
   doAssert nextPage() == cpStale
   doAssert copy.snrRange == original and copy.generation == gen,
@@ -156,6 +161,7 @@ proc main*() =
     var wait = 0
     var since = getMonoTime()
     var failed = ""
+    var singleSnrTip = ""
     let (x101, y101) = mapRcv(0, 0)
     let (x102, y102) = mapRcv(0, 1)
     let (x103, y103) = mapRcv(0, 2)
@@ -371,6 +377,38 @@ proc main*() =
       of 33:
         if f.core.mapCounts.finished and f.markOf("map.colour legend mean snr (db) -2").size.x > 0:
           doAssert f.nearColour(x102, y102, midpoint), "receiver component did not use its range"
+          singleSnrTip = f.core.mapCounts.tipAt(100, 102)
+          var d = open(records, RecordsAppId, Migrations)
+          d.exec "UPDATE job_receiver SET snr_sum = CASE point WHEN 101 THEN -37 ELSE 56 END, " &
+            "snr_count = 3 WHERE line = 100 AND point IN (101, 102)"
+          d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+          d.close()
+          var s = f.core.settings
+          s.map.colourComponent = -1
+          f.apply Command(kind: ckSettings, settings: s)
+          next()
+      of 34:
+        const prefix = "map.colour legend mean snr (db) "
+        let labels = f.markNames(prefix)
+        if f.core.mapCounts.readyFor(cbSnr, 0, -1) and labels.len == 1:
+          let ends = labels[0].substr(prefix.len).split(" .. ")
+          doAssert ends.len == 2, "expected two Mean SNR endpoints"
+          let font = igGetFont()
+          let size = round(f.theme.metrics.fontSize * 1.25)
+          let lowText = font.ImFont_CalcTextSizeA(size, Inf, -1, ends[0].cstring, nil, nil)
+          let highText = font.ImFont_CalcTextSizeA(size, Inf, -1, ends[1].cstring, nil, nil)
+          doAssert ceil(lowText.x) + ceil(highText.x) < 110,
+            "Mean SNR legend endpoints overprint at 125 %"
+          doAssert ends == @["-12.3", "18.7"], "Mean SNR legend should round to one decimal"
+          doAssert singleSnrTip == "Mean SNR -2 dB (1 measured unit)", "SNR tip needs singular unit"
+          var s = f.core.settings
+          s.map.colourBy = cbRms
+          f.apply Command(kind: ckSettings, settings: s)
+          next()
+      of 35:
+        if f.core.mapCounts.readyFor(cbRms, 0, -1):
+          doAssert f.core.mapCounts.tipAt(100, 102) == "mean RMS 2.5 (1 sample)",
+            "RMS tip needs singular sample"
           next()
           f.stop()
       else:
@@ -380,7 +418,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 34, "stopped at stage " & $stage
+    doAssert stage == 36, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

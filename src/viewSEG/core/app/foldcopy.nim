@@ -10,9 +10,10 @@
 ## it goes when the stored fold is turned off or the copy has no grid. Not imported by
 ## `state`: that would cycle through the fold job.
 
-import std/[algorithm, options, strutils]
+import std/[algorithm, options]
 import ../[foldjobs, jobs]
 import ../records/foldread
+from ./mapcounts import trimFloat
 import ./mapfold
 
 type
@@ -196,11 +197,6 @@ proc follow*(v: var StoredFold; jobs: Jobs; c: MapFold; on: bool; kind: FoldKind
   v.job = jobs.submit(storedSpec(), storedWork(addr v.pins.tiles[], c.gridOf, kind,
     key.cells, planAt, addr v.pins.sink[]))
   v.pins.job = v.job
-
-func trimFloat(x: float64): string =
-  result = formatFloat(x, ffDecimal, 4)
-  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
-  if result[^1] == '.': result.setLen(result.len - 1)
 
 func errorAt*(v: StoredFold; bin: int): float64 =
   ## `error_fold` of bin `bin` of the map shown, or 0 when that bin is not occupied.

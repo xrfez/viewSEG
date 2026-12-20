@@ -676,11 +676,6 @@ func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
   let station = st.survey.layers[i].points[p.role].station[p.point]
   st.mapCounts.tipAt(station.line, station.point)
 
-func colourLabel(value: float64; precision: int): string =
-  result = formatFloat(value, ffDecimal, precision)
-  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
-  if result[^1] == '.': result.setLen(result.len - 1)
-
 proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
   ## Draws the published scale and the swatch for stations without a stored figure.
   if not st.colourReady: return
@@ -694,8 +689,8 @@ proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks
     of cbSnr: "Mean SNR (dB)"
     of cbFaults: "Faults"
     of cbOff, cbRms: "Mean RMS"
-  let low = if snr: colourLabel(bounds.low, 4) else: "0"
-  let high = if snr: colourLabel(bounds.high, 4) else: colourLabel(st.mapCounts.maxValue, 1)
+  let low = if snr: trimFloat(bounds.low, 1) else: "0"
+  let high = trimFloat(if snr: bounds.high else: st.mapCounts.maxValue, 1)
   let missing = if snr: "not measured" else: "no data"
   let dl = igGetWindowDrawList()
   let ts = igCalcTextSize(title.cstring, nil, false, -1)

@@ -1628,14 +1628,15 @@ stored fault count and **Mean RMS** by the summed RMS divided by the number of s
 **Receivers** or **Sources**, and **All traces** or one component (Hydrophone, Vertical,
 Inline, Crossline), choose which figure. Faults and Mean RMS run from zero to the highest
 value, with a no-data swatch. Point at a station to see a description such as "faults 8
-(error 0.5)", "mean RMS 2.5 (4 samples)" or "no stored count".
+(error 0.5)", "mean RMS 2.5 (1 sample)" or "no stored count".
 
 **Mean SNR** divides the pooled sum in dB by the number of measured units at each station.
 Rows with zero measured units contribute nothing. The legend runs from blue at the lowest
-measured station mean to yellow at the highest. A single measured value uses the midpoint.
+measured station mean to yellow at the highest, with labels rounded to one decimal place.
+A single measured value uses the midpoint.
 Unmeasured stations use the "not measured" swatch. With no measurements the legend shows
 only that swatch. Point at a measured station to see its mean and count, for example
-"Mean SNR -4 dB (3 measured units)".
+"Mean SNR -4 dB (3 measured units)" or "Mean SNR -2 dB (1 measured unit)".
 
 Another connection's commit recolours the stations, and so does this program's own write
 to the project's job tables (a shot log

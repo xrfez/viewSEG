@@ -61,7 +61,7 @@ files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 and [trace quality](docs/user/QUICKSTART.md#trace-quality) (dead, clipped, spiky, noisy, weak),
 with tables you can sort and CSV files for the daily report. Their counts can be stored in the
 project and used to [colour the stations on the map](docs/user/QUICKSTART.md#the-map).
-The map can also colour stations by their stored mean SNR.
+The map can also colour stations by their stored mean SNR in dB.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
 sweep the project planned. A wrong band, a late start or reversed polarity fails,
