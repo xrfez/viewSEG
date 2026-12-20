@@ -208,6 +208,7 @@
 ## Removing either half of its named-part check leaks rows into the overview or another named read.
 ## Removing the F-K view check includes the Spectrogram window.
 ## Without registering vibratorOptions, "the named vibratorOptions part was refused".
+## Without the Details trace check, "empty Vibrator Details must name this record's reference".
 ## Removing the Vibrator view check in vibratorDocs includes the Spectrogram window's rows.
 ## Removing the `problem` check on the ground force's rows leaves them available.
 ## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
@@ -2943,6 +2944,35 @@ proc main*() =
       doAssert row("folder")["value"].getStr == empty and
         row("subfolders")["value"].getStr == "off", $rowsOf(bare)
       doAssert why("copy") == NoRows and why("cancel") == NoRunGoing, $rowsOf(bare)
+
+  block vibratorDetailsReference:
+    withFixtures fx:
+      for (path, noun) in [(fx.vibFourSegy(), "recorded reference"),
+          (fx.vibLongSegy(), "aux reference")]:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotOf: MainPanel)
+        doAssert st.plots.len == 1 and st.plots[0].traces.len == 0
+
+        proc detailsTip(): string =
+          const part = """{"parts":["vibratorOptions"]}"""
+          let reply = st.stateReport(Frontend(), part)
+          doAssert not reply.isError, $reply.body
+          for row in reply.body["vibratorOptions"]["options"]:
+            if row["id"].getStr == "vibrator." & $st.plots[0].id & ".details":
+              result = row["explain"].getStr
+          doAssert result.len > 0, "the Vibrator Details row has no tooltip"
+
+        let emptyTip = detailsTip()
+        doAssert "B, this record's reference and the harmonics" in emptyTip,
+          "empty Vibrator Details must name this record's reference: " & emptyTip
+
+        st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base], mode: smReplace)
+        doAssert st.settle(st.plots[0].traces.len > 0 and not st.plots[0].waiting)
+        let filledTip = detailsTip()
+        doAssert "B, the " & noun & " and the harmonics" in filledTip, filledTip
 
   block vibratorOptionsNamed:
     withFixtures fx:
