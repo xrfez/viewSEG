@@ -654,10 +654,10 @@ offsets came from.
 
 **Stored marks.** A mark kept in the project's records database (an agent's `pick verdict`,
 or a hand-pick later) is drawn on the record's trace with the overlay on and its picks shown,
-in a third colour, never the pick's. A verdict sits on the trace's pick: **kept** (good) is
-two short ticks along time at the ends of the pick's bar, **refused** (bad) one tick across its
-centre, **cannot judge** one half as long. An override (the time the mark gives instead of the
-pick's) is its own bar at that time, joined to the live pick by a segment in the stored colour
+in a colour distinct from the model and the pick. A verdict sits on the trace's pick. **Kept**
+(good) is two short ticks along time at the ends of the pick's bar, **refused** (bad) one tick
+across its centre, **cannot judge** one half as long. An override (the time the mark gives instead
+of the pick's) is its own bar at that time, joined to the live pick by a segment in the stored colour
 whether or not the model is shown, moved by a time-shift edit as the pick is, and not drawn
 on a killed trace (a verdict on a killed trace is still drawn). A stale mark uses a dimmed
 shade of the stored colour in both bar and line mode, including the override's join. A mark

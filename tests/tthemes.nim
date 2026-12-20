@@ -52,6 +52,9 @@
 ## pressed items, rows, ticks and text selections as they were, 105
 ## ("Last Horizon: warning on selection 1.49 < 3.0", "Everforest Dark: text
 ## on text_selection 4.17 < 4.5" ...).
+## Comparing stored ink to the pick alone failed with "stored ink near model".
+## Omitting the pick comparison or always using the role failed "the stored ink is the pick's
+## colour". Keeping the last candidate failed "the stored ink is not apart from the pick".
 
 import std/[math, os, sequtils, strformat, strutils]
 import viewSEG/core/[geometry, mapkinds, panels, survey]
@@ -225,6 +228,25 @@ proc main*() =
     doAssert kept.breakKept != kept.breakPick, "the stored ink is the pick's colour"
     doAssert deltaE(kept.breakKept, kept.breakPick) >= BreaksApart,
       "the stored ink is not apart from the pick: " & $deltaE(kept.breakKept, kept.breakPick)
+
+  block storedBreakColourApart:
+    for (file, _, _) in Shipped:
+      let t = load(file)
+      for colours in [pcPaper, pcTheme]:
+        for r in countup(0, 255, 51):
+          for g in countup(0, 255, 51):
+            for b in countup(0, 255, 51):
+              let pick = Rgba(r: uint8(r), g: uint8(g), b: uint8(b), a: 255)
+              let ink = plotInk(t, DisplaySettings(colours: colours, breakPickColour: pick))
+              doAssert deltaE(ink.breakKept, ink.breakModel) >= BreaksApart,
+                "stored ink near model: " & file & " " & $colours & " " & toHex(pick)
+              doAssert deltaE(ink.breakKept, ink.breakPick) >= BreaksApart,
+                "stored ink near pick: " & file & " " & $colours & " " & toHex(pick)
+        let model = plotInk(t, DisplaySettings(colours: colours)).breakKept
+        let custom = plotInk(t, DisplaySettings(colours: colours, breakModelColour: model))
+        doAssert custom.breakModel == model, "the user's model colour changed"
+        doAssert deltaE(custom.breakKept, model) >= BreaksApart,
+          "stored ink near model: " & file & " " & $colours & " with a chosen model colour"
 
   block allShipped:
     # the Omarchy themes that may ship, and Everforest Light, under its own

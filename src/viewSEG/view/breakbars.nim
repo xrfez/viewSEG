@@ -175,9 +175,9 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       killed.binarySearch(trace) >= 0))
   let tick = 3 * ui ## half the length of a verdict's tick along time
   proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark]; trace, p: int;
-      c, h: float32) {.nimcall.} =
+      c, h: float32) =
     ## The stored marks of file trace `trace` at position `p`, centre `c`, a bar of half
-    ## length `h`. `rows` is passed in: the proc does not capture the record's marks.
+    ## length `h`. The caller passes the record's rows as `rows`.
     var i = rows.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int =
       cmp(mark.trace, key))
     if i >= rows.len or rows[i].trace != trace: return
@@ -286,5 +286,5 @@ proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
     showWeak = true; edits = FileEdits(); killed: seq[int] = @[]): BreakGeometry =
   ## As above, with no stored marks.
-  const none: seq[PickMark] = @[]
-  breakGeometry(b, shown, layout, view, m, plot, size, ui, showWeak, edits, killed, none, 0)
+  const noMarks: seq[PickMark] = @[]
+  breakGeometry(b, shown, layout, view, m, plot, size, ui, showWeak, edits, killed, noMarks, 0)

@@ -45,7 +45,7 @@
 ## the read included unmarked traces. Removing the store guard returned rows
 ## ("a removed store guard returned rows"). Counting every row failed
 ## "markedIn counted outside the record". A copying `markRows` failed
-## "markRows copied the rows".
+## "markRows copied the rows". Indexing without checking for the key failed "key not found: 99".
 ## Reading the first content for another record exposed the earlier marks.
 ## With the close queued ahead of the make, fvMakeFailed could reach the write refusal.
 ## Without the drop after handover, fvQuit lost its "not kept" message. Letting a stopped

@@ -40,7 +40,7 @@ type
     breakModel*, breakPick*, breakKept*: Rgba
       ## the first-break overlay's bars: where the model expects the break and
       ## where it was picked, each readable on `background`; and the stored marks' ink,
-      ## a third hue (never the pick's)
+      ## distinct from both bars
 
 func readableOn*(c, background: Rgba; ratio = MinContrast): Rgba {.inline.} =
   ## `c`, darkened on a light background or lightened on a dark one, just
@@ -132,29 +132,33 @@ func inkOf(t: Theme; d: DisplaySettings): PlotInk =
     result.wiggle.negative = paper.wiggle.line
     (result.breakModel, result.breakPick) = breakInk(t, paper.background)
 
-func keptInk(role, pick, background: Rgba): Rgba =
-  ## The stored marks' ink: `role` tuned to read on `background`, or another hue when that
-  ## would match `pick`. Chosen after the user's colours, and never equal to `pick`.
-  result = tuned(role, background, VividContrast)
-  if result != pick and deltaE(result, pick) >= BreaksApart: return
-  let (h, s, l) = toHsl(opaque(pick))
-  for step in 1 .. 12:
-    let trial = tuned(fromHsl(h + step.float64 / 12, max(s, 0.65), l), background,
-      VividContrast)
-    if trial != pick and deltaE(trial, pick) >= BreaksApart: return trial
-  result = tuned(fromHsl(h + 0.5, 0.85, if luminance(background) > 0.18: 0.25 else: 0.78),
-    background, VividContrast)
-  if result == pick:
-    result = Rgba(r: if pick.r > 128: 20 else: 230, g: 40, b: 180, a: 255)
+func keptInk(role, pick, model, background: Rgba): Rgba =
+  ## Use the theme's stored ink when it reads apart from the pick and model.
+  ## Otherwise try hues around the colour wheel, keeping the best separation.
+  func separation(ink: Rgba): float64 =
+    min(deltaE(ink, pick), deltaE(ink, model))
+  let preferred = tuned(role, background, VividContrast)
+  var best = separation(preferred)
+  if best >= BreaksApart:
+    result = preferred
+  else:
+    result = preferred
+    let (h, _, _) = toHsl(pick)
+    for step in 1..12:
+      let hue = h + step.float64 / 12
+      let trial = tuned(fromHsl(hue - floor(hue), 1, 0.5), background, VividContrast)
+      let gap = separation(trial)
+      if gap > best:
+        (result, best) = (trial, gap)
 
 func plotInk*(t: Theme; d: DisplaySettings): PlotInk =
   ## The colours of a layer drawn with `d` in theme `t`; the overlay's bars in the
   ## colours the user chose, as chosen, else in the theme's, tuned to read. The stored
-  ## marks' ink is chosen after those colours, and is never the pick's.
+  ## marks' ink is chosen after those colours for separation from both.
   result = inkOf(t, d)
   if d.breakModelColour.a != 0: result.breakModel = opaque(d.breakModelColour)
   if d.breakPickColour.a != 0: result.breakPick = opaque(d.breakPickColour)
-  result.breakKept = keptInk(t.roles[rlOk], result.breakPick, result.background)
+  result.breakKept = keptInk(t.roles[rlOk], result.breakPick, result.breakModel, result.background)
 
 func drawnComponentColours*(stored: array[4, Rgba]; background: Rgba): array[4, Rgba] =
   ## `stored` (hydrophone, vertical, inline, crossline) darkened or lightened

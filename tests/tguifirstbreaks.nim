@@ -27,6 +27,7 @@
 ## absent after a verdict.
 ## Without the stale suffix, "the key does not say marked 1, stale after a kill".
 ## Without named line-mode stored marks, "the kept verdict is missing in line mode".
+## With the key counting the whole file, "the second record's key counts the first record's mark".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -285,7 +286,12 @@ proc main*() =
     ## A stored verdict (the agent's `pick verdict`) is drawn on the trace's pick, named
     ## "plot.first break kept N"; not with the overlay off.
     withFixtures fx:
-      let file = fx.customShot("marks.sgy", 600, proc (i: int; k: var TraceKeys): float64 =
+      const WideTraces = 600
+      let file = fx.customShot("marks.sgy", WideTraces + Traces,
+          proc (i: int; k: var TraceKeys): float64 =
+        if i >= WideTraces:
+          k.record = 2
+          k.channel = float64(i - WideTraces + 1)
         arrivalMs(k.offset))
       let config = fx.dir / "config-marks"
       let proj = makeDefaultProject(config)
@@ -351,6 +357,15 @@ proc main*() =
         f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
         f.panel.layers[0].display.breakShowPicks and
           f.markOf("plot.first break key marked 1, stale").size.x > 0)
+      steps.add Step(name: "the second record has no verdict", act: proc (f: FrameInfo) =
+        f.apply(Command(kind: ckGather, panel: MainPanel, gather: 1)),
+        done: proc (f: FrameInfo): bool =
+        let k = f.core.findPanel(MainPanel)
+        result = f.panel.layers[0].source.gather == 1 and f.ready and f.shown and
+          f.core.shownPickRows(k).len == 1
+        if result:
+          doAssert f.markOf("plot.first break key marked").size.x == 0,
+            "the second record's key counts the first record's mark")
       steps.add Step(name: "overlay off", act: proc (f: FrameInfo) = f.toggle(false),
         done: proc (f: FrameInfo): bool =
         result = not f.core.breaksOn(MainPanel) and f.ready
