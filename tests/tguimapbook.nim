@@ -10,7 +10,8 @@
 ##
 ## Seen to fail: without waiting for the reopened project's survey check
 ## (`surveyRefusal == srfNone`) the next step's load was refused under load and "the drawn
-## scale matches the book did not happen" (2 of 8 runs); with the size control not posting its patch, "the drag reaches the book"
+## scale matches the book did not happen" (2 of 8 runs);
+## with the size control not posting its patch, "the drag reaches the book"
 ## never happened; with the tick not posted, "the tick reaches the book" never happened.
 ## With the layout file looked up on the window's thread, the UI thread called the file
 ## system (`stat` of `layout.nif`) after the drag, the tick, the reopen and the quit.
@@ -21,7 +22,7 @@
 import std/[monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, project, state, windowbook]
 import viewSEG/ui/imgui/app
-import viewSEG/core/flows/files as flowFiles
+from viewSEG/core/flows/files import surveyRefusal
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
 
