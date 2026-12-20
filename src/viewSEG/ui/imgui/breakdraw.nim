@@ -258,7 +258,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
 
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
     ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false;
-        gatherAgain = false):
+    gatherAgain = false):
     tuple[changed: bool; display: DisplaySettings] =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
@@ -272,7 +272,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
   ## `d` changed. With picks shown and `stored` above zero, the key
   ## adds a swatch in their ink and "marked N", with ", stale" when `stale` is true.
-  ## `gatherAgain` warns that a changed source's marks are unknown.
+  ## With picks shown, `gatherAgain` draws the changed-source warning in the warning colour.
   result = (false, d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
@@ -280,10 +280,13 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   let parts = b.keyParts
   let swatch = 18 * u
   let h = igGetTextLineHeight()
-  let scaleNote = if b.keyNote.len == 0 and b.scaleWords(unit).len > 0: ScaleNote else: ""
-  var note = if scaleNote.len > 0: scaleNote else: b.keyNote
-  if gatherAgain and d.breakShowPicks:
-    note = "gather again (source changed, marks unknown)  " & note
+  let keyNote = b.keyNote
+  let scaleWarning = keyNote.len == 0 and b.scaleWords(unit).len > 0
+  let note = if scaleWarning: ScaleNote else: keyNote
+  const GatherWarning = "gather again (source changed, marks unknown)  "
+  let warningW =
+    if gatherAgain and d.breakShowPicks: igCalcTextSize(GatherWarning, nil, false, -1).x
+    else: 0'f32
   let givenW = igCalcTextSize("given", nil, false, -1).x + 10 * u
   let offW = igCalcTextSize("0000 off", nil, false, -1).x
   var width = 0'f32
@@ -299,7 +302,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     if stale: storedWords.add ", stale"
     storedW = swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
   let keyWidth = width + givenW + offW + storedW
-  width = keyWidth
+  width = keyWidth + warningW
   if note.len > 0: width += igCalcTextSize(note.cstring, nil, false, -1).x
   igSameLine(0, 12 * u)
   let top = igGetCursorScreenPos()
@@ -398,12 +401,18 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     marks.markRect("plot.first break key " & storedWords, lo, hi)
     x += storedW
   marks.markRect(KeyMarks[0], top, ImVec2_c(x: top.x + keyWidth, y: top.y + height))
+  let noteLeft = ImVec2_c(x: x, y: top.y)
+  if warningW > 0:
+    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y), u32(t.roles[rlWarning]),
+      GatherWarning, nil)
+    x += warningW
+    marks.markRect("plot.first break key gather again", noteLeft,
+      ImVec2_c(x: x, y: top.y + height))
   if note.len > 0:
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y),
-      u32(if scaleNote.len > 0: t.roles[rlWarning] else: t.roles[rlTextDim]), note.cstring, nil)
-    marks.markRect("plot.first break key " & note, ImVec2_c(x: x, y: top.y),
-      ImVec2_c(x: top.x + width, y: top.y + height))
-    marks.markRect(KeyMarks[1], ImVec2_c(x: x, y: top.y),
+      u32(t.roles[if scaleWarning: rlWarning else: rlTextDim]), note.cstring, nil)
+  if note.len > 0 or warningW > 0:
+    marks.markRect(KeyMarks[1], noteLeft,
       ImVec2_c(x: top.x + width, y: top.y + height))
   ImDrawList_AddText_Vec2(dl, ImVec2_c(x: top.x + width + 3 * u, y: y),
     u32(if wheelHovered: t.roles[rlText] else: t.roles[rlTextDim]), IconSettings.cstring, nil)

@@ -100,7 +100,7 @@ type
   GatherSnapshot = object
     session: Session
     contents: seq[ContentId]
-    marks: PickMarks
+    rows: seq[PickMark]
 
   GatherFollow* = object ## Inputs to the last reconciliation of shown gather marks.
     gathers: HashSet[int]
@@ -209,48 +209,63 @@ func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
         if mark.trace == trace and mark.source == psAgent:
           return Replaced(standing: pmReady, mark: some(mark))
 
+func collectGatherMarks(p: PickState; store: StoreId; s: Session; contents: seq[ContentId];
+    withDetails: static[bool]; reasons = default(Table[int, string])): auto =
+  assert contents.len == s.gatherSources.len
+  var rows: seq[PickMark] = @[]
+  when withDetails:
+    var marks = PickMarks(standing: pmReady)
+    var unavailableFiles: HashSet[int]
+    var names: seq[string] = @[]
+  for g in 0..<s.len:
+    let f = s.gatherSourceIndex(g)
+    let trace = s.gatherSourceTrace(g)
+    let id = int64(contents[f])
+    when withDetails:
+      var standing = pmWhyNot
+      var why = ""
+    if id != 0 and trace >= 0:
+      when withDetails:
+        standing = pmReading
+      if p.readStore == store and id in p.reads:
+        let snapshot {.cursor.} = p.reads[id].snapshot
+        when withDetails:
+          standing = snapshot.standing
+          why = snapshot.whyNot
+        var i = snapshot.rows.firstMark(trace)
+        while i < snapshot.rows.len and snapshot.rows[i].trace == trace:
+          var mark = snapshot.rows[i]
+          mark.trace = g
+          rows.add mark
+          inc i
+    when withDetails:
+      if standing != pmReady: marks.unknown.add g
+      case standing
+      of pmReady: discard
+      of pmReading: marks.standing = pmReading
+      of pmWhyNot:
+        if not unavailableFiles.containsOrIncl(f) and names.len < MaxNamed:
+          names.add s.gatherSources[f].extractFilename
+          if why.len == 0: why = reasons.getOrDefault(f)
+          if why.len > 0: names[^1].add " (" & why & ")"
+  when withDetails:
+    if names.len > 0:
+      marks.note = "Stored marks are unknown for " & names.join(", ")
+      if unavailableFiles.len > names.len:
+        marks.note.add " and " & $(unavailableFiles.len - names.len) & " more"
+      marks.note.add "."
+    marks.rows = rows
+    marks
+  else:
+    rows
+
 func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[ContentId];
     reasons = default(Table[int, string])): PickMarks =
   ## Re-key each source's completed marks to the gather's trace ordinals. Supply a content
   ## ID per gather source, zero when unconfirmed. `reasons` maps source indices to
   ## lookup failures or advice. A failed marks read supplies its own reason.
   ## Other sources' marks remain visible while a read is pending or fails.
-  assert contents.len == s.gatherSources.len
-  result = PickMarks(standing: pmReady)
-  var unavailableFiles: HashSet[int]
-  var names: seq[string] = @[]
-  for g in 0..<s.len:
-    let f = s.gatherSourceIndex(g)
-    let trace = s.gatherSourceTrace(g)
-    let id = int64(contents[f])
-    var standing = pmWhyNot
-    var why = ""
-    if id != 0 and trace >= 0:
-      standing = pmReading
-      if p.readStore == store and id in p.reads:
-        let snapshot {.cursor.} = p.reads[id].snapshot
-        standing = snapshot.standing
-        why = snapshot.whyNot
-        var i = snapshot.rows.firstMark(trace)
-        while i < snapshot.rows.len and snapshot.rows[i].trace == trace:
-          var mark = snapshot.rows[i]
-          mark.trace = g
-          result.rows.add mark
-          inc i
-    if standing != pmReady: result.unknown.add g
-    case standing
-    of pmReady: discard
-    of pmReading: result.standing = pmReading
-    of pmWhyNot:
-      if not unavailableFiles.containsOrIncl(f) and names.len < MaxNamed:
-        names.add s.gatherSources[f].extractFilename
-        if why.len == 0: why = reasons.getOrDefault(f)
-        if why.len > 0: names[^1].add " (" & why & ")"
-  if names.len > 0:
-    result.note = "Stored marks are unknown for " & names.join(", ")
-    if unavailableFiles.len > names.len:
-      result.note.add " and " & $(unavailableFiles.len - names.len) & " more"
-    result.note.add "."
+  collectGatherMarks(p, store, s, contents, true, reasons)
 
 proc addGather*(inputs: var GatherFollow; s: Session; contents: sink seq[ContentId];
     changed: bool) =
@@ -266,7 +281,7 @@ proc gatherRows*(p: PickState; id: SessionId): lent seq[PickMark] =
   ## Borrow the last followed snapshot in gather trace order, empty before the first follow.
   result = NoRows
   (addr p.followed.snapshots)[].withValue(int(id), snapshot):
-    result = snapshot[].marks.rows
+    result = snapshot[].rows
 
 func gatherChanged*(p: PickState; id: SessionId): bool {.inline.} =
   ## Whether a source has changed since this gather read it.
@@ -314,7 +329,7 @@ proc sendDue(p: var PickState; th: StoreThread; store: StoreId) =
   # Batch answers received in one frame into one rebuild per affected gather.
   for id in p.followed.due:
     template snapshot: untyped = p.followed.snapshots[id]
-    snapshot.marks = p.gatherMarks(store, snapshot.session, snapshot.contents)
+    snapshot.rows = collectGatherMarks(p, store, snapshot.session, snapshot.contents, false)
   p.followed.due.clear()
 
 func initGatherFollow*(gathers: sink HashSet[int]; records: sink HashSet[int64];

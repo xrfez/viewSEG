@@ -11,6 +11,9 @@
 ##
 ## Without mapped rows the kept tick was missing. Without the source note the key
 ## lost "gather again". Treating every source as changed warned on unchanged shots.
+## Drawing the changed-source note in dim text lost its warning colour.
+## Drawing the note unconditionally warned on unchanged shots or with picks hidden.
+## Skipping the verdict send left the test waiting for its row.
 ## Passing a record flag lost the gather stale reason. Omitting stored rows from the
 ## strip gave identical pixels before and after the source changed.
 ## Holding the gather's read past the first frames made the fixed-frame check miss the tick.
@@ -95,16 +98,16 @@ proc main*() =
             next 10
         of 10:
           if f.core.breaksIndex(k) >= 0 and f.core.shownBreaks(k).state == bkDone:
-            if wait mod 15 == 1 and f.core.pickWritesOut.len == 0 and
-                f.core.shownPickRows(k).len == 0:
-              f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
-                trace: f.core.sessions[0].base + 4, verdict: pvGood, reason: "clear onset"))
-            if f.core.shownPickRows(k).len == 1:
-              var d = f.core.panels[k].layers[0].display
-              d.firstBreaks = false
-              f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
-              next 11
+            f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
+              trace: f.core.sessions[0].base + 4, verdict: pvGood, reason: "clear onset"))
+            next 11
         of 11:
+          if f.core.pickWritesOut.len == 0 and f.core.shownPickRows(k).len == 1:
+            var d = f.core.panels[k].layers[0].display
+            d.firstBreaks = false
+            f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+            next 12
+        of 12:
           if wait > 3:
             f.apply Command(kind: ckBrowse, paths: @[dir])
             next 2
@@ -197,9 +200,26 @@ proc main*() =
             doAssert f.core.stripShot(f.frontend, Strip, cleared) == ""
             doAssert cleared.shot.pixels != markedStrip.shot.pixels,
               "the gather strip did not lose the stored tick"
-            doAssert f.markNames("plot.first break key gather again").len > 0,
-              "missing gather again note"
-            f.stop()
+            let warningMark = "plot.first break key gather again"
+            doAssert f.markNames(warningMark) == @[warningMark], "missing gather again note"
+            let r = f.markOf(warningMark)
+            doAssert r.size.x > 0 and f.markOf("plot.first break note").size.x >= r.size.x,
+              "missing gather again note bounds"
+            let pixels = f.readFrame()
+            let warning = f.theme.roles[rlWarning]
+            var closest = 255
+            for y in int(r.pos.y)..<min(f.height, int(r.pos.y + r.size.y)):
+              for x in int(r.pos.x)..<min(f.width, int(r.pos.x + r.size.x)):
+                closest = min(closest, distance(pixels[y * f.width + x], warning))
+            doAssert closest <= 12, "gather again note lacks the warning colour"
+            var d = f.core.panels[k].layers[0].display
+            d.breakShowPicks = false
+            f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+            next 9
+        of 9:
+          doAssert f.markNames("plot.first break key gather again").len == 0,
+            "gather again shown with picks hidden"
+          f.stop()
         else: f.stop()
       except AssertionDefect as e:
         problem = e.msg
@@ -214,7 +234,7 @@ proc main*() =
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
-    doAssert stage == 8, "stopped at stage " & $stage
+    doAssert stage == 9, "stopped at stage " & $stage
 
 when isMainModule:
   main()
