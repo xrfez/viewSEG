@@ -161,7 +161,7 @@ import reads/files as readFiles
 import reads/panels as readPanels
 import reads/survey as readSurvey
 import reads/project as readProject
-from reads/helpers import onTheMap, plural, usable, utcWords
+from reads/helpers import onTheMap, plural, utcWords
 export utcWords
 from reads/files import auxPositionOf, gatherOf, recordText, canonical,
   checkingWords, editsAt, editsChecking, editsWriteWait, fileIdentifying,
@@ -370,8 +370,8 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 # is also one of the names it passes on. Passed on are the names this module exported before,
 # except `MaxPlotTraces` and `MaxVibratorTraces`: the panel and file lookups, the analysis
 # windows' reads, their file reference and vibrator words, a vibrator plot's roles and
-# weights, whether a panel can open them, and the files a following window holds open. No
-# other name of this flow is passed on.
+# weights, whether a panel can open them, the files a following window holds open and
+# the Float gain sample limit.
 import flows/plots as flowPlots
 export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
@@ -381,7 +381,8 @@ export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
-  flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed
+  flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed,
+  flowPlots.FloatValues
 
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.
@@ -444,8 +445,7 @@ privateAccess(CatalogHold)
 privateAccess(KeptStep)
 
 const
-  MaxTiles* = 4         ## tiles kept per panel, newest last
-  FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
+  MaxTiles* = 4 ## tiles kept per panel, newest last
   MaxOwnPositions = 32
     ## traces whose own header position is kept (`askOwnPosition`), at most
   MaxTraceReads* = 16
@@ -1157,73 +1157,6 @@ proc mailbox(state: AppState): Poster =
   ## `{.all.}` to post as a reader would).
   state.inbox.poster
 
-# ---------------------------------------------------------------- helpers --
-
-
-proc followHidden(state: var AppState) =
-  ## After every change: a panel whose gather's killed traces, hidden (a
-  ## setting), are not those its reader leaves out (a kill, a restore, an
-  ## undo, the setting turned on or off) shows its gather again without
-  ## them (or with them), at the same scales and place.
-  for k in 0 ..< state.panels.len:
-    if state.panels[k].templateWait:
-      if not state.templatePending(k): state.newSource(k) # the check answered: read it now
-      continue
-    let (i, traces) = state.shownTraces(k)
-    if i >= 0:
-      if state.templatePending(k): continue # the check is made again: the plot stays as it is
-      let want = state.hiddenOf(k, state.sessions[i].path, traces)
-      if want != state.panels[k].hidden: state.newSource(k)
-
-proc timeRead(state: var AppState; t: Tile) =
-  ## Takes in how long tile `t`'s read waited for the drive.
-  if t.cached or t.chunks == 0 or t.request.count == 0: return
-  let ms = t.readTime.inMicroseconds.float64 / 1000 * 64 / float64(t.request.count)
-  for s in state.speeds.mitems:
-    if s.panel == t.panel:
-      s.ms = (s.ms + ms) / 2
-      return
-  state.speeds.add (t.panel, ms)
-
-
-proc settleGain(state: var AppState; k: int; by: CommandOrigin) =
-  ## After a change of display, view or tiles of `panels[k]` (`by` whom: a
-  ## tile is the data's own): Fixed takes its amplitude from the data shown
-  ## when it has none yet (and the settings keep it, for new plots and the
-  ## next run, when they wait for one too), and Float takes its level from
-  ## the data now in view (keeping the one before when no tile holds any of
-  ## it yet).
-  template p: untyped = state.panels[k]
-  if p.layers.len == 0: return
-  template d: untyped = state.panels[k].layers[0].display
-  case d.effectiveGain(p.kind)
-  of dgFixed:
-    # (the record's: not one that stands in for it while it is worked out)
-    if not usable(d.fixedClip) and usable(p.level.clip) and not p.relevel:
-      d.fixedClip = p.level.clip
-      inc p.revision
-      # kept for the next run too, as a typed amplitude is
-      let clip = d.fixedClip
-      if p.role == prAux:
-        state.change(by, s):
-          if s.aux.display.gain == dgFixed and not usable(s.aux.display.fixedClip):
-            s.aux.display.fixedClip = clip
-      else:
-        state.change(by, s):
-          if s.plot.display.gain == dgFixed and not usable(s.plot.display.fixedClip):
-            s.plot.display.fixedClip = clip
-  of dgFloat:
-    var values: seq[float32]
-    for i in countdown(state.tiles[k].high, 0): # the newest tile that meets the view
-      if values.len == 0:
-        state.tiles[k][i].valuesInView(p.view, FloatValues, values)
-    if values.len > 0:
-      let level = levelOf(values, d.clipPercentile, state.scratch)
-      if usable(level.clip):
-        p.viewLevel = level
-        inc p.revision
-  else: discard
-
 # ---------------------------------------------------------------- linking --
 
 proc followInspect(state: var AppState) =
@@ -1630,65 +1563,6 @@ proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice
     of vmNone: "The project uses no vendor map: no vendor block is decoded."
     of vmNamed: "The project uses the vendor map " & c.name & " alone."))
   if state.missingMap: state.log.add(sevWarning, "vendor maps", state.missingWords)
-
-proc noteScales(state: var AppState) =
-  ## While the amplitude is read in physical units: one Messages line for the shown record,
-  ## when a file is shown, or the sensors change, or the choice is made: how many of its
-  ## traces convert, how many lack a descale in the file, how many lack a sensor. Looks at
-  ## the main panel's newest tile that carries the file's scales; reads no file.
-  if state.settings.amplitudeIn != aiPhysical:
-    state.scalesNoted = ""
-    return
-  let k = state.findPanel(MainPanel)
-  if k < 0 or state.tiles[k].len == 0: return
-  let shown = state.shownFile(k)
-  if shown < 0: return
-  let stamp = (state.sessions[shown].path, state.panels[k].revision, state.project.revision)
-  if stamp == state.scalesStamp: return
-  state.scalesStamp = stamp
-  var at = -1
-  for i in countdown(state.tiles[k].high, 0):
-    if state.tiles[k][i].scales.len > 0 and
-        state.tiles[k][i].scales.len == state.tiles[k][i].keys.len:
-      at = i
-      break
-  if at < 0: return
-  var key = state.sessions[shown].path & "|"
-  for r in state.sensors: key.add $r.component & ":" & $r.value & $r.unit & ";"
-  if key == state.scalesNoted: return
-  state.scalesNoted = key
-  let plan = initCalibrationPlan(state.sensors.calibrationOf)
-  var typed, fromFile, volts, noVolts, noSensor, other, conflicts = 0
-  for i, keys in state.tiles[k][at].keys:
-    let r = scaleSample(plan, keys, state.tiles[k][at].scales[i], 1.0, aiPhysical)
-    case r.kind
-    of skValue:
-      if r.unit == auVolt: inc volts
-      elif r.source == ssFile: inc fromFile
-      else: inc typed
-      if r.conflict: inc conflicts
-    of skNoVolts: inc noVolts
-    of skNoSensor: inc noSensor
-    of skCounts, skNotFitting, skKept: inc other
-  state.log.add(sevInfo, "project", "Physical units, " & state.sessions[shown].name & ": " &
-    $(typed + fromFile + volts) & " of " & $state.tiles[k][at].keys.len &
-    " traces shown convert, " & $typed & " with the typed sensor, " & $fromFile &
-    " with the file's own sensitivity, " &
-    (if volts > 0: $volts & " in volts only (auxiliary), " else: "") &
-    $noVolts & " lack a descale in the file, " & $noSensor & " lack a sensor for their " &
-    "component" & (if other > 0: ", " & $other & " are left as recorded" else: "") &
-    (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
-
-func mapsPath(state: AppState; path: string): bool =
-  # An open session, an open or prepare job in flight, or a prepared session
-  # keeps "Closed" from being said for this path.
-  for s in state.sessions:
-    if s.path == path: return true
-  for o in state.opening:
-    if o.path == path: return true
-  if state.preparing.job != NoJob and state.preparing.path == path: return true
-  if not state.prepared.session.isNil and state.prepared.session.path == path: return true
-  false
 
 proc takeClosed(state: var AppState; path: string) =
   ## The closer thread let go of one mapping of `path`: the oldest released closing
@@ -3031,85 +2905,6 @@ proc displayPreset(state: var AppState; cmd: Command) =
       of peStored: state.projectChanged()
       of peInEffect:
         if why.len > 0: state.log.add(sevWarning, "commands", "Display preset: " & why)
-
-proc holdCursor(state: var AppState; cmd: Command) =
-  ## `ckSpectrumCursor`: a spectrum window's cursor held at a bin's
-  ## frequency and on a curve (within those its plot shows), or let go.
-  let w = state.findSpectrum(cmd.spectrum)
-  if w < 0:
-    state.ignore(cmd, "there is no spectrum window " & $cmd.spectrum)
-    return
-  template sw: untyped = state.spectra[w]
-  if cmd.cursor.held and sw.spectrum.raw.len == 0:
-    state.ignore(cmd, sw.title & " has no spectrum to put its cursor on")
-    return
-  let was = (sw.cursor, sw.cursorHz, sw.cursorCurve)
-  let moved = sw.holdAt(cmd.cursor) # a frequency and a curve, kept so by `followSpectrum`
-  if cmd.origin == coAgent: # the keys never ask past the plot
-    for words in moved: state.log.add(sevInfo, "spectrum", sw.title & "'s cursor: " & words)
-  if (sw.cursor, sw.cursorHz, sw.cursorCurve) != was: inc sw.revision
-
-proc stepTrace(state: var AppState; cmd: Command) =
-  ## `ckStepTrace`: the next (or previous) trace of the record, in the
-  ## order shown, selected alone, and the plot scrolled to keep it in view.
-  ## From an FFT window of one trace: from its trace; else from the
-  ## selection (the trace clicked last; else its last, or its first going
-  ## back: `stepStart`), else the trace under the pointer, else the first in
-  ## view. A frozen FFT window keeps its trace and steps the plot's
-  ## selection (from its own trace while nothing is selected or under the
-  ## pointer). One not frozen follows that selection, as every other change
-  ## of the plot (`followSpectra`).
-  if cmd.stepBy == 0:
-    state.ignore(cmd, "a step of 0 traces")
-    return
-  let w = if cmd.spectrum != LiveSpectrum: state.findSpectrum(cmd.spectrum) else: 0
-  if w < 0:
-    state.ignore(cmd, "there is no FFT window " & $cmd.spectrum)
-    return
-  let panel = if w > 0: state.spectra[w].panel
-              elif cmd.spectrumOf == NoPanel: MainPanel
-              else: cmd.spectrumOf
-  let k = state.findPanel(panel)
-  let i = if k >= 0: state.shownFile(k) else: -1
-  if i < 0 or not state.panels[k].laidOut or state.panels[k].shown.len == 0:
-    state.ignore(cmd, "the plot shows no trace to step through")
-    return
-  template p: untyped = state.panels[k]
-  let s = state.sessions[i]
-  # A frozen FFT window keeps its trace: it steps the plot's selection (from
-  # its own trace while nothing is selected or under the pointer).
-  let frozen = w > 0 and state.spectra[w].frozen
-  let own = if w > 0 and state.spectra[w].traces.len == 1 and state.spectra[w].traces[0] in s:
-              p.shown.find(state.spectra[w].traces[0] - s.base)
-            else: -1
-  var start = if frozen: -1 else: own
-  if start < 0: start = state.selection.stepStart(p.shown, s.base, cmd.stepBy)
-  if start < 0: start = own
-  let to = if start >= 0: start + cmd.stepBy
-           else: visiblePositions(p.layout, p.view).a
-  if to notin 0 ..< p.shown.len:
-    state.ignore(cmd, "the record " & (if to < 0: "starts" else: "ends") & " there")
-    return
-  let trace = s.base + p.shown[to]
-  state.selection.select([trace], smReplace)
-  # The plot keeps it in view: scrolled by as little as it takes.
-  var v = p.view
-  let width = v.traces.hi - v.traces.lo
-  if float64(to) - 0.5 < v.traces.lo: v.traces = Span(lo: float64(to) - 0.5,
-    hi: float64(to) - 0.5 + width)
-  elif float64(to) + 0.5 > v.traces.hi: v.traces = Span(lo: float64(to) + 0.5 - width,
-    hi: float64(to) + 0.5)
-  v = kept(v, p.viewLimits(v.columns))
-  if v != p.view:
-    p.view = v
-    inc p.jumps # set by `core`: the frontend follows
-    state.requestView(k)
-    state.settleGain(k, cmd.origin)
-  # A frozen FFT window keeps its trace; one not frozen follows the selection
-  # `followSpectra` picks from this step.
-  if frozen and cmd.origin == coAgent:
-    state.log.add(sevInfo, "spectrum", state.spectra[w].title & " is frozen: it keeps its " &
-      "trace (the plot's selection stepped to trace " & $(p.shown[to] + 1) & ")")
 
 proc setCompareTrace(state: var AppState; cmd: Command) =
   if cmd.compareSlot == cwBoth:

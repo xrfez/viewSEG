@@ -316,7 +316,11 @@ view asked again, above `base`, which it imports, and `survey`, whose `projectCh
 calls when a vibrator plot's roles or weights kept in the project change. A panel's tiles are
 asked of its reader when its view, samples or order change (`requestView`, `refetch`,
 `resample`, `reorder`), and the pages around its record when what they show changed
-(`refreshAround`). The FFT windows are asked of the spectrum reader, opened, shown, followed,
+(`refreshAround`). The same flow updates hidden traces (`followHidden`), records tile read
+times (`timeRead`), sets Fixed and Float gain levels (`settleGain`) and reports physical
+unit conversions (`noteScales`). It holds or releases the FFT cursor (`holdCursor`) and
+steps the selection in display order, scrolling the plot as needed (`stepTrace`).
+The FFT windows are asked of the spectrum reader, opened, shown, followed,
 closed and answered (`openSpectrum` to `takeSpectrum`); the live one follows the main panel
 (`followLive`). The analysis windows are read (`plots`, `findPlot`, `plotsWaiting`), with
 their file reference and vibrator words (`hasFileReference`, `vibReferencePlace`,

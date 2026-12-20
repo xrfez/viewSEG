@@ -111,6 +111,7 @@
 ## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
 ## Without the transfer flow's AllowedImports entries, importsPointDown reported its
 ## imports of core/flows/base and core/flows/files.
+## Omitting stepTrace from FlowLong failed the check on its 61 lines in the plots flow.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -246,7 +247,7 @@ const
     ("onFinished", 188),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
-    ("outputBinary", 78), ("stepTrace", 61),
+    ("outputBinary", 78),
     ("applyCommand", 282),
     ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
@@ -279,6 +280,7 @@ const
     ("core/flows/plots.nim", "openPlot", 127),
     ("core/flows/plots.nim", "showPlot", 185),
     ("core/flows/plots.nim", "repick", 88),
+    ("core/flows/plots.nim", "stepTrace", 61),
     ("core/flows/files.nim", "startCorrelate", 63),
     ("core/flows/files.nim", "carryOver", 70),
     ("core/flows/files.nim", "adoptOpened", 144),
