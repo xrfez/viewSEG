@@ -680,7 +680,8 @@ the same shapes and stale shading on the plot and the screenshot strip. The key 
 the gather's marks. A verdict made on a shot may be stale on the gather. Hover over the
 trace to see whether the live pick changed or the mark was judged with other pick settings
 or on another view of the trace. If a source has changed on disk since the gather read it,
-its marks are unknown. The key says "gather again". Marks from other sources stay visible.
+its marks are unknown. The key says "gather again" in the warning colour. Marks from other
+sources stay visible.
 
 A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
