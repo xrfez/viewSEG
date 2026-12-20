@@ -74,9 +74,10 @@
 ##   `GetCurrentThreadStackLimits` for every access violation that gives its
 ##   address (two parameters or more), to tell whether that address lies in
 ##   the thread's stack reserve; one `WriteFile` for the line;
-## - in `dumpFault`: `GetCurrentThreadId`, for the thread the dump shows,
-##   `SetEvent`, to wake the dumper thread, and `WaitForSingleObject`, to wait
-##   for the dump a bounded time (`awaitDump`: only the wait);
+## - in `dumpFault`, only when a dumper thread exists: `GetCurrentThreadId`, for
+##   the thread the dump shows, `SetEvent`, to wake the dumper thread, and
+##   `WaitForSingleObject`, to wait for the dump a bounded time (`awaitDump`:
+##   only the wait);
 ## - a second `WriteFile` for a dump not written, then `GetCurrentProcess` and
 ##   `TerminateProcess` (the thread that wrote the line, and a second fault
 ##   after its wait and a `Sleep` of `Grace`), so nothing is handed on to
