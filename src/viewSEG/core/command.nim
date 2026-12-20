@@ -212,6 +212,8 @@ type
     ckJoin = "join geometry" ## import a survey: on the map, matched to a file's traces
     ckSelectUnmatched = "select unmatched"
       ## select the traces a join left unmatched
+    ckSurveyDraft = "edit survey reading"
+      ## Set or forget one Import survey row's SPS choices.
     ckSurveyUnits = "read survey units"
       ## read what survey files' headers say of their unit, for the import's window
     ckChooseUnit = "choose unit"
@@ -667,6 +669,8 @@ type
     of ckChooseCrs:
       crsChoice*: CrsChoice
         ## the survey file (its path) and its system's code, or back to what its headers say
+    of ckSurveyDraft:
+      draftFile*: JoinFile ## The path and whole SPS reading, absent when removing the row.
     of ckSurveyUnits:
       unitsOf*: seq[JoinFile]
         ## survey files whose headers are read (from their first bytes, on a

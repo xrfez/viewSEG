@@ -32,6 +32,7 @@
 ## opens). An added row gets its kind from the units lookup. The preview job
 ## reads the selected file's first lines again with that kind.
 ## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
+## Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
 ## A floating window like any other: Tab moves between its controls, and
 ## the click that brings it forward does only that (Import and Select act only
@@ -42,6 +43,7 @@ import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, state]
+from ../../core/app/surveyrequest import SpsChoices
 import ../../view/theme
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
@@ -52,6 +54,7 @@ type
     modified: Time
     kind: FileKind
     readable: bool
+    choices: Option[SpsChoices]
 
   JoinUi* = object
     ## The window's own state between frames.
@@ -373,7 +376,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         tip(l.path & "\n" & l.summary)
         igPopID()
         if on:
-          files.add row.file
+          files.add st.importRow(row.file)
           heads.add(if useLayerUnit and not changed: loadedHead else: cached)
     # A file added that is on the map now (Import loaded it) is listed with
     # the loaded ones, ticked: not twice.
@@ -403,8 +406,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
       igPopID()
-      files.add ui.added[a]
-    if drop >= 0: ui.added.delete(drop)
+      files.add st.importRow(ui.added[a])
+    if drop >= 0:
+      result.commands.add Command(kind: ckSurveyDraft, draftFile: ui.added[drop])
+      ui.added.delete(drop)
     if ask.len > 0: result.commands.add Command(kind: ckSurveyUnits, unitsOf: ask)
     ui.checkHeads = false
     let said = surveyUnitsSaid(heads)
@@ -427,7 +432,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     let wanted = if shownRow >= 0 and rows[shownRow].done:
         let row = rows[shownRow]
         PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
-          kind: row.kind, readable: row.problem.len == 0)
+          kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
       else: PreviewSource()
     if wanted != ui.previewed:
       ui.previewed = wanted
@@ -442,11 +447,17 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
       marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
       if ui.previewJob == st.latestSurveyPreviewJob:
-        drawSurveyPreview(row.file.path.extractFilename, row.kind,
+        igPushID_Str(row.file.path.cstring)
+        let edit = drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
           st.latestSurveyPreviewOptions, fonts, t, marks)
+        igPopID()
+        if edit.isSome:
+          result.commands.add Command(kind: ckSurveyDraft,
+            draftFile: JoinFile(path: row.file.path, choices: edit))
       else:
-        drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "", "",
+        discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "",
+            "",
           SpsOptions(), fonts, t, marks)
     # -- the seismic file
     igSeparatorText("Match to")

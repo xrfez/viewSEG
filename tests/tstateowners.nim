@@ -163,6 +163,8 @@ const
     ("core/app/shotimport", "core/app/shotcalls"),
     ("core/app/shotimport", "core/app/shottable"),
     ("core/app/shottable", "core/app/shotcalls"),
+    # The window edits the same SpsChoices value that Import reads.
+    ("core/app/surveydraft", "core/app/surveyrequest"),
     ("core/app/surveystate", "core/app/joinreports"),
     ("core/app/surveystate", "core/app/shottable"),
     ("core/app/surveystate", "core/app/surveycount"),
@@ -248,7 +250,7 @@ const
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78),
-    ("applyCommand", 282),
+    ("applyCommand", 283),
     ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []

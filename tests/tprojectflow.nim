@@ -1,3 +1,5 @@
+## Without cleanup on Close the next project inherited edits.
+## Dropping choices from the window row lost the forced source below two header rows.
 ## Without releasing the unread project reply at shutdown, "the default project could not
 ## reopen after shutdown" fails.
 ## With shutdown only draining mail already present, "the project stayed locked after its
@@ -108,6 +110,7 @@ import std/[algorithm, assertions, atomics, importutils, locks, monotimes, optio
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
+import viewSEG/core/app/surveyrequest
 import viewSEG/core/[agentlevels, breakmodel, filesystem, geometry, jobs, layouts, project,
   projectnif]
 import viewSEG/core/state {.all.}
@@ -825,6 +828,35 @@ proc checkSurveyRefusal(fx: Fixtures) =
     doAssert st.survey.layers.layers.len == 0, "a file entered the survey despite the pending check"
 
 proc main*() =
+  block editedRow:
+    withFixtures fx:
+      let path = fx.dir / "forced.r"
+      var point = initSpsPoint(pkReceiver)
+      (point.line, point.point, point.easting, point.northing) = (1.0, 2.0, 300000.0, 5100000.0)
+      let first = encodeSps(point, sps21)
+      point.point = 3
+      var second = encodeSps(point, sps21)
+      second[0] = 'H'
+      writeFile(path, "H00 SPS format version num.     SPS V2.1;\n" & first & "\n" & second & "\n")
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckSurveyDraft,
+        draftFile: JoinFile(path: path, choices: some(SpsChoices())))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job")
+      doAssert st.settle(st.inProject and not st.surveyBusy and st.jobs.active.len == 0)
+      let file = JoinFile(path: path, kind: jkSps)
+      doAssert st.importRow(file).choices.isNone, "new project retained draft"
+      let choices = some(initSpsChoices(headerLines = 2, readAs = sraSources))
+      st.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: choices))
+      st.apply Command(kind: ckJoin, joinFiles: @[st.importRow(file)])
+      doAssert st.settle(st.joinReport.serial > 0 and not st.importing)
+      let at = st.survey.findFile(path)
+      doAssert at >= 0 and st.survey.layers[at].points[prSource].len == 1, "wrong forced count"
+      doAssert st.project.doc.survey[0].choices == choices.get
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.importRow(file).choices.isNone, "project retained draft"
+
 
   withFixtures surveyFixture:
     checkSurveyRefusal(surveyFixture)

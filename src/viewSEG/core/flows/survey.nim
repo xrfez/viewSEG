@@ -21,7 +21,8 @@ import ../[command, coordreport, crsdef, filelist, inbox, jobs, join, joinedsurv
   stationmoves,
   survey, surveycrs, surveyjobs, viewport, windowbook]
 import ../records/[jobqueries, storeprotocol, storethread, travelnames]
-import ../app/[crsstate, joinreports, shotcalls, surveycount, surveygrids, surveyrequest,
+import ../app/[crsstate, joinreports, shotcalls, surveycount, surveydraft, surveygrids,
+  surveyrequest,
   surveystate]
 import ../appstate
 from ../filekinds import fkP1, fkSps
@@ -1296,6 +1297,7 @@ proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =
   else:
     let name = state.survey.layers.layers[i].name
     let wasKey = state.survey.checkKey
+    state.surveyDraft.edit(state.survey.layers.layers[i].path, none(SpsChoices))
     discard state.survey.layers.remove(cmd.layer)
     state.pruneDerived()
     state.log.add(sevInfo, name, name & " was taken out of the survey.")

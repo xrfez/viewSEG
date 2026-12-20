@@ -1442,6 +1442,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `select shot log rows` | change | yes |
 | `join geometry` | change | yes |
 | `select unmatched` | change | yes |
+| `edit survey reading` | never | no |
 | `read survey units` | look | yes |
 | `choose unit` | change | yes |
 | `choose crs` | change | yes |
@@ -1603,7 +1604,8 @@ Turn agent control on for agents you would let do what you can do in the windows
   and removing entries of File memory stay refused at every level.
   So does confirming `add job counts` or `clear job counts` for itself: an overwrite and a clear
   are asked of you first, and the agent's own `jobConfirmed` is ignored.
-  So does answering a shot-log import's open question (`answer shot import`). An agent's
+  Only the user edits an Import survey row (`edit survey reading`).
+  Only the user answers a shot-log import question (`answer shot import`). An agent's
   `import shot log` may give its own answer instead, `logAnswer`: `"remove"` (the shots of
   the project's shot table the file lacks go, with their results) or `"keep"`; `"cancel"` is
   refused. That answer is taken when the question would be asked, and Messages says how many

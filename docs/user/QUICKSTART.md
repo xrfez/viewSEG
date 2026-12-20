@@ -1968,6 +1968,10 @@ changed**. The **Import survey** window goes in the order of the work:
   Update merges the changed original with its latest saved choices. Stations the original
   no longer names stay in the survey and are counted in Messages. A file with no saved
   reading choices uses the SPS specification.
+  Select an SPS row with **>**. Enter **Header rows** or click **Use n** to accept
+  the proposed count. If the records lack a letter in column 1, set **Read as** to
+  **Receivers**, **Sources** or **Relation**. This skips exactly the count you entered.
+  Check the refreshed lines before clicking **Import**.
   With selected columns or a forced record kind, the file needs at least one line with the
   required values. Every SPS station needs line and point identifiers, easting and northing.
   A relation needs its record number, source, channel range and receiver range.

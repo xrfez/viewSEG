@@ -6,8 +6,8 @@
 ## comment, a blank) dimmed; a data line with a band behind each field
 ## (`view/columnbands`), one colour per field; a data line with a field warning marked
 ## `?` and a line that does not read marked `!`, the failing fields of both underlined.
-## Around them the choices the lines were read with, the header rows the reader
-## proposes and its counts. A tab is shown as one marked column. A file that cannot be
+## Above them, edit Header rows and Read as or accept the count the reader
+## proposes. Counts appear below. A tab is shown as one marked column. A file that cannot be
 ## read shows why in the preview's place.
 ##
 ## The drawn rows are marked for tests, only for the lines in view:
@@ -20,7 +20,7 @@ import std/[options, strutils, unicode]
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/filekinds
-import ../../core/app/surveypreview
+import ../../core/app/[surveypreview, surveyrequest]
 import ../../view/[columnbands, theme]
 import fonts, marks, style
 
@@ -98,13 +98,41 @@ proc dimText(text: string; t: Theme) =
   igPopTextWrapPos()
   igPopStyleColor(1)
 
+proc reading(opts: SpsOptions; proposed: Natural; marks: var Marks): Option[SpsChoices] =
+  const Labels: array[SpsReadAs, string] = ["Letter in column 1", "Receivers", "Sources", "Relation"]
+  func edited(count: Natural; kind: SpsReadAs): Option[SpsChoices] =
+    some(initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns, count, kind))
+
+  result = none(SpsChoices)
+  var count = opts.headerLines.int64
+  igSetNextItemWidth(igGetFontSize() * 6)
+  if igInputScalar("Header rows", ImGui_DataType_S64.cint, addr count, nil, nil, nil, 0):
+    result = edited(clamp(count, 0, high(int)).int, opts.readAs)
+  marks.mark("join.header")
+  marks.mark("join.header " & $opts.headerLines)
+  igSameLine(0, -1)
+  if igButton(("Use " & $proposed).cstring, ImVec2_c()):
+    result = edited(proposed, opts.readAs)
+  marks.mark("join.preview.proposed:Use " & $proposed)
+  igSetNextItemWidth(igGetFontSize() * 13)
+  if igBeginCombo("Read as", Labels[opts.readAs].cstring, 0):
+    for choice in SpsReadAs:
+      if igSelectable_Bool(Labels[choice].cstring, choice == opts.readAs, 0, ImVec2_c()):
+        result = edited(opts.headerLines, choice)
+      marks.mark("join.read " & $choice)
+    igEndCombo()
+  marks.mark("join.read as")
+  marks.mark("join.read as " & $opts.readAs)
+
 proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview];
-    problem, failure: string; opts: SpsOptions; fonts: Fonts; t: Theme; marks: var Marks) =
+    problem, failure: string; opts: SpsOptions; fonts: Fonts; t: Theme; marks: var Marks): Option[SpsChoices] =
   ## The preview of file `name` with the selected row's `kind`, the lines returned
-  ## by the preview job in `preview` and the choices `opts` they were
-  ## read with. `failure` (the file could not be read) or `problem` (its columns do not
+  ## by the preview job and the current choices. Return the whole reading on an edit.
+  ## The last lines remain visible while the new reading is under way.
+  ## `failure` (the file could not be read) or `problem` (its columns do not
   ## hold) take the place of the lines; with neither and no preview the read is under
   ## way. Lines, verdicts, counts and the proposed header rows are drawn as returned.
+  result = none(SpsChoices)
   if failure.len > 0 or problem.len > 0:
     igTextUnformatted(("PREVIEW " & name).cstring, nil)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
@@ -126,20 +154,15 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     marks.mark("join.preview.head")
     marks.mark("join.preview.kind:" & kind.surveyKindLabel)
     if read:
-      let headerOrigin = if opts.headerLines > 0: " (saved)" else: ""
-      let readAs = if opts.readAs == sraLetter: "by the letter in column 1" else:
-        $opts.readAs & " (saved)"
+      result = reading(opts, p.headerLines, marks)
+      igSameLine(0, -1)
       let revisionOrigin =
         if opts.revision != spsAuto: "saved"
         elif p.revisionDeclared: "says H00"
         else: "detected"
-      let settings = "Header rows: " & $opts.headerLines & headerOrigin & "   Read as: " &
-        readAs & ". SPS " & $p.revision & " (" & revisionOrigin & ")."
+      let settings = "SPS " & $p.revision & " (" & revisionOrigin & ")."
       dimText(settings, t)
       marks.mark("join.preview.settings:" & settings)
-      let proposed = "Proposed header rows: " & $p.headerLines & "."
-      dimText(proposed, t)
-      marks.mark("join.preview.proposed:" & proposed)
       if p.headerOthers > 0:
         let text =
           if p.headerOthers == 1: "1 line above the data is not a header record."

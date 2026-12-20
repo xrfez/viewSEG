@@ -22,7 +22,7 @@ import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gathered
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
   messagefile, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
-  rulechanges, surveypreview, surveystate, vibchoices]
+  rulechanges, surveydraft, surveypreview, surveystate, vibchoices]
 
 type
   Notice* = object
@@ -513,6 +513,7 @@ type
     earlierSaid: HashSet[string]
       ## the keys of earlier outputs said in the log, once each
     crs: CrsState
+    surveyDraft: SurveyDraft
     surveyPreview: SurveyPreviewState
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
@@ -937,8 +938,12 @@ func findTrace*(state: AppState; trace: int): int {.raises: [].} =
     if trace in s: return i
   -1
 
+func importRow*(state: AppState; file: JoinFile): JoinFile {.inline.} =
+  ## Attach the row's temporary reading. An untouched file keeps Import's defaults.
+  JoinFile(path: file.path, kind: file.kind, choices: state.surveyDraft.choices(file.path))
+
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
-  ## The latest preview's lines: a SEG P1's as they are in the
+  ## The latest lines, retained while rereading an edit. A SEG P1's as they are in the
   ## file, any other file's as the SPS reader takes them. See `latestSurveyPreviewFailure`
   ## for a failed read and `latestSurveyPreviewProblem` for invalid columns.
   result = preview(state.surveyPreview)

@@ -149,7 +149,7 @@ import app/mapfold
 from app/gatheredits import AgentSessionEdit
 import app/[layoutreads, plotchoices]
 import app/[dbfind, joinreports, listsync, pickstate, projectdbs, recordspage, surveycount,
-  surveygrids, surveypreview, surveyrequest, surveywork]
+  surveydraft, surveygrids, surveypreview, surveyrequest, surveywork]
 import app/refindexask
 import app/rulechanges
 import app/relaunch
@@ -240,7 +240,7 @@ export statewalk, latestSurveyPreviewProblem, latestSurveyPreviewFailure, latest
 # module too, and `appstate.X` would reach the names that were private.
 export AppState, findPanel, findSession, findTrace, inProject, MemoryList, Notice, ProjectState
 export rulesUndoable, rulesRedoable, rulesUndoWords, rulesRedoWords
-export latestSurveyPreview, latestSurveyPreviewOptions, RecordState,
+export importRow, latestSurveyPreview, latestSurveyPreviewOptions, RecordState,
   requestSurveyPreview, shownFile, surveyHeld, SurveyRestore, VendorState
 # What ui/, remote/ and view/ named before, by name: exporting the read module would
 # pass that module on too.
@@ -2086,6 +2086,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
   else:
+    state.surveyDraft.forget()
     state.crs.forgetChoices() # a file loaded again is placed afresh, or waits again
     # The project's survey.
     if state.inProject:
@@ -3858,6 +3859,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, "it names no survey file and no seismic file")
     else: state.crs.chooseUnit(cmd.unitChoice)
   of ckChooseCrs: state.chooseCrs(cmd)
+  of ckSurveyDraft: state.surveyDraft.edit(cmd.draftFile.path, cmd.draftFile.choices)
   of ckSurveyUnits: state.applyCmdSurveyUnits(cmd)
   of ckPrepare:
     state.prepareWanted = if cmd.path.len > 0: canonical(cmd.path) else: ""

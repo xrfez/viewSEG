@@ -1,3 +1,6 @@
+## Without clearing on a file change, the next file showed the last file's lines.
+## Skipping the draft ignored the header. Clearing on every edit blanked the lines.
+## Accepting a superseded job replaced the edited reading with its late answer.
 ## SPS preview jobs and their fixed-width ruler and field bands.
 ## Treating a full 4096-byte prefix as whole let a project import its last P1 line.
 ## Seen to fail with empty bands, ruler or job result. Individual guard removals
@@ -16,7 +19,8 @@
 import std/[assertions, importutils, options, os, strutils, tempfiles, times]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, jobs, join, project, state]
-import viewSEG/core/app/surveyrequest
+import viewSEG/core/app/[surveypreview, surveyrequest]
+from viewSEG/core/inbox import Msg, mkSurveyPreview
 import viewSEG/view/columnbands
 import utils/[faultyfs, waiting]
 
@@ -170,6 +174,25 @@ proc main*() =
     doAssert state.latestSurveyPreview.get.truncated and
       state.latestSurveyPreview.get.lines.len == 2, "the line limit does not hold for a P1"
 
+  block editedRow:
+    let stale = state.requestSurveyPreview(original, fkSpsReceiver, maxLines = 1)
+    doAssert waitUntil(state.jobs.info(stale).get.state == jsDone)
+    let edit = some(initSpsChoices(headerLines = 2, readAs = sraSources))
+    state.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: original, choices: edit))
+    let current = state.requestSurveyPreview(original, fkSpsReceiver)
+    doAssert state.latestSurveyPreviewOptions.headerLines == 2, "draft ignored"
+    doAssert state.waitFor(current).state == jsDone
+    privateAccess(AppState)
+    var late = Msg(kind: mkSurveyPreview, job: stale, spsPreview: some(SpsPreview()))
+    state.surveyPreview.store(late)
+    doAssert state.latestSurveyPreview.get.lines.len == 5, "stale preview replaced edit"
+    doAssert state.latestSurveyPreview.get.lines[2].recordType == 'S'
+    let override = state.requestSurveyPreview(original, fkSpsReceiver, some(SpsChoices()))
+    doAssert state.latestSurveyPreview.isSome, "edit blanked lines"
+    doAssert state.waitFor(override).state == jsDone
+    doAssert state.latestSurveyPreview.get.lines[1].recordType == 'R'
+    state.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: original))
+
   block columnChoices:
     var cols = specPointColumns(sps21)
     cols[pfEasting] = cols[pfElevation]
@@ -193,7 +216,14 @@ proc main*() =
     doAssert settle(state, state.latestSurveyPreview.isSome)
     doAssert state.latestSurveyPreview.get.lines[1][pfEasting].problem == east.problem,
       "the preview starts with the project's kept choices"
+    state.apply Command(kind: ckSurveyDraft,
+      draftFile: JoinFile(path: original, choices: some(SpsChoices())))
+    let reset = state.requestSurveyPreview(original, fkSpsReceiver)
+    doAssert state.waitFor(reset).state == jsDone and state.latestSurveyPreview.get.dataLines == 3,
+      "draft reset lost to kept choices"
+    state.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: original))
     let otherJob = state.requestSurveyPreview(copy, fkSpsReceiver)
+    doAssert state.latestSurveyPreview.isNone, "another file retained lines"
     doAssert state.waitFor(otherJob).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
     doAssert state.latestSurveyPreview.get.dataLines == 3,

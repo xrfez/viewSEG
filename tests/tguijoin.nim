@@ -59,6 +59,8 @@
 ## With .sps in the extension table, west.sps (X records), job_R.sps (R) and mixed.sps rows
 ## said SPS S; without .sps added to the filters by hand, the dialogs hid it.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
+## Sending an empty edit every frame undid Use 2. Without the reading controls
+## the selected row could not take the proposal.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
 ##   reader's counts and proposed header rows, P1 shown as P1 under .dat and .txt names,
@@ -88,6 +90,7 @@
 ## `join-land-2.png`: the window with what the join did).
 
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
+from std/times import inMilliseconds
 import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
 from viewSEG/core/app/surveyrequest import initSpsChoices
@@ -791,7 +794,7 @@ proc previewDrawn() =
       doAssert f.has("join.preview.count:Data lines: " & $p.dataLines & ", with warnings (?): " &
         $p.warnedLines & ".   Unread lines (!): " & $p.unreadLines & "."),
         "the counts under the preview are not the reader's"
-      doAssert f.has("join.preview.proposed:Proposed header rows: " & $p.headerLines & "."),
+      doAssert f.has("join.preview.proposed:Use " & $p.headerLines),
         "the proposed header rows are not said as the reader gives them"
     steps.add openImport()
     steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
@@ -874,16 +877,50 @@ proc previewDrawn() =
         doAssert f.has("join.preview.under 3 index"), "the warned field is not underlined"
         doAssert not f.has("join.preview.gutter ! 3"), "a warned station is marked unread"
         doAssert f.has("join.preview.gutter ! 4"), "a point without coordinates reads"
-        doAssert f.has("join.preview.settings:Header rows: 0   Read as: by the letter in " &
-          "column 1. SPS 2.1 (says H00)."), "the settings are not the ones the lines were read with"
-        doAssert f.has("join.preview.proposed:Proposed header rows: 2."),
+        doAssert f.has("join.header 0") and f.has("join.read as letter") and
+          f.has("join.preview.settings:SPS 2.1 (says H00)."), "the settings are not the ones the lines were read with"
+        doAssert f.has("join.preview.proposed:Use 2"),
           "the proposed header rows are not said"
         doAssert f.has("join.preview.header note:1 line above the data is not a header record."),
           "the non-header line above the data was not counted"
         doAssert f.has("join.preview.count:Data lines: 1, with warnings (?): 1.   " &
           "Unread lines (!): 2."), "the counts are not the reader's"
         f.followsReader()
+        doAssert f.has("join.header") and f.has("join.read as"), "missing reading controls"
         f.shot("preview-title.png"))
+    var clicked = getMonoTime()
+    steps.add Step(name: "accept the proposed header", minFrames: 1, act: proc (f: FrameInfo) =
+      clicked = getMonoTime()
+      f.click(f.markOf("join.preview.proposed:Use 2").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.has("join.preview.line 3"), "edit blanked lines"
+      result = f.has("join.header 2") and f.has("join.preview.dim 1")
+      if result:
+        echo "tguijoin: Use 2 click to drawn lines, ms ", (getMonoTime() - clicked).inMilliseconds)
+    steps.add Step(name: "open Read as", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
+      f.has("join.read receivers"))
+    steps.add Step(name: "force receivers", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.read receivers").centre), done: proc (f: FrameInfo): bool =
+      result = f.has("join.read as receivers") and
+        f.core.latestSurveyPreview.get.lines[2].recordType == 'R'
+      if result:
+        doAssert f.has("join.header 2"), "Read as discarded the header")
+    steps.add Step(name: "edit Header rows", act: proc (f: FrameInfo) =
+      let r = f.markOf("join.header")
+      f.click(vec2(r.pos.x + 10, r.centre.y)), done: proc (f: FrameInfo): bool = f.typing)
+    steps.add Step(name: "type a new count", act: proc (f: FrameInfo) =
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.typeText("a")
+      f.pressKey(skCtrl, false)
+      f.typeText("1"), done: proc (f: FrameInfo): bool =
+      result = f.has("join.header 1") and not f.has("join.preview.dim 2")
+      if result:
+        doAssert f.has("join.read as receivers"), "header edit lost Read as")
+    steps.add Step(name: "remove the edited row", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.leave titled.s").centre), done: proc (f: FrameInfo): bool =
+      result = not f.has("join.select titled.s")
+      if result:
+        doAssert f.core.importRow(JoinFile(path: titled)).choices.isNone, "removed row kept draft")
     steps.add Step(name: "SPS 1.0 relation fields", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select named.x").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 3") and not f.has("join.preview.line 4")
@@ -960,8 +997,9 @@ proc previewHeldChoices() =
         doAssert f.markOf("join.preview.dim 2").size.x > 0, "the saved header count was ignored"
         doAssert f.markOf("join.preview.band 3 easting").size.x > 0, "forced receiver lost its band"
         doAssert f.markOf("join.preview.dim 3").size.x == 0, "forced receiver dimmed as a header"
-        doAssert f.markOf("join.preview.settings:Header rows: 2 (saved)   Read as: " &
-          "receivers (saved). SPS 2.1 (saved).").size.x > 0, "the saved settings look detected")
+        doAssert f.markOf("join.header 2").size.x > 0 and
+          f.markOf("join.read as receivers").size.x > 0 and
+          f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0, "the saved settings look detected")
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =

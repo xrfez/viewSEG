@@ -5,7 +5,7 @@
 import std/[importutils, options]
 import parseSEG
 import ../[appstate, filekinds, jobs, project]
-import ../app/[surveypreview, surveyrequest]
+import ../app/[surveydraft, surveypreview, surveyrequest]
 from ../reads/files import heldSurveyAt
 
 privateAccess(AppState)
@@ -16,16 +16,16 @@ proc requestSurveyPreview*(state: var AppState; path: string; kind: FileKind;
   ## Preview the survey file at absolute `path`, replacing the previous request.
   ## The selected row supplies `kind`. SEG P1 lines are shown as they are, without
   ## SPS fields or verdicts. For other files, use explicit choices when supplied,
-  ## otherwise the project's choices for that file or the
+  ## then the row's draft, the project's kept choices or the
   ## specification for a new file. Use larger limits for a longer preview. An edit
   ## submits the preview job again. `latestSurveyPreviewProblem` provides the column
   ## validation message.
   let held = state.heldSurveyAt(path)
-  let selected =
-    if choices.isSome: choices.get
-    elif held >= 0:
+  let kept =
+    if held >= 0:
       let entry = state.project.doc.survey[held]
       choicesFor(entry.kind, entry.choices)
     else: SpsChoices()
+  let selected = choices.get(state.surveyDraft.choices(path).get(kept))
   let spec = initSurveyFileSpec(path, kind, selected)
   state.surveyPreview.request(state.jobs, state.inbox, path, kind, spec.options, maxLines, maxBytes)

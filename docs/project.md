@@ -351,8 +351,8 @@ comes after 4 KiB. For a name with no specific kind, including `.dat`, `.ukooa`,
 that reaches the prefix limit before its line ending. An H00 declaration identifies
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview
-reaches data. For a project import, saved SPS columns and read-as can still let the
-reader identify records in that file.
+reaches data. For a project import, selected or saved SPS columns and Read as can let the
+reader identify records in that file. Outside a project the map needs a recognised file kind.
 
 On the map and when the project reopens, a recognised filename still gives the label,
 even with a different **Read as** choice. An X name with O relations shows **SPS O**
@@ -369,15 +369,19 @@ comment, a blank line) is dimmed. A data line with a field warning is marked `?`
 that does not read is marked `!`, and the failing fields of both are underlined. Under the
 lines the preview gives the reader's counts: data lines, those with warnings, and unread
 lines.
-Above the lines the window says the header rows the lines were read with and the header
-rows the reader proposes (the lines above the first data line). The proposal is not
-applied: a new file is read with no header rows, so a title above the data is shown as
-Import reads it. When some of the proposed rows are not H records the window says how
-many ("2 lines above the data are not header records").
+For an SPS file, **Header rows** starts at the project's saved count or zero.
+**Use n** copies the reader's proposal into the box. The proposal counts the lines
+above the first station with coordinates or the first relation with its required values.
+The window reports how many of those lines are not H records.
+
+**Read as** normally follows the letter in column 1. For a file without record letters,
+choose **Receivers**, **Sources** or **Relation**. Exactly the first **Header rows**
+lines are then skipped. A station starting with H below them is data too.
+The previous lines stay visible while the preview rereads the file. Import uses the
+settings on each included row, even if another row is selected. The project keeps
+them with the imported file. Removing a row, clearing the survey or changing projects
+discards temporary edits. The original file stays untouched.
 Import survey accepts SPS and SEG P1 files. Adding a CSV shows a refusal.
-For a held original, the window labels its saved header count, forced kind or
-revision when those choices apply. These settings are read-only and the preview leaves the
-file untouched.
 
 Import survey, Import again, Update survey, Clear survey and opening a survey file on the map share
 one active operation. An Open can name several files. While an operation or Project >

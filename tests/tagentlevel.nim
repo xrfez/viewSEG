@@ -67,7 +67,7 @@ const
     ckNewProject,
     ckAddLeap, ckRemoveLeap,
     ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport,
-    ckTraceRulesAction}
+    ckTraceRulesAction, ckSurveyDraft}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
 
@@ -149,7 +149,7 @@ proc main*() =
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckExportEdits, ckImportEdits, ckForgetFiles,
         ckCompactDatabase, ckAddLeap,
         ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport,
-        ckTraceRulesAction}
+        ckTraceRulesAction, ckSurveyDraft}
     var counts: array[Need, int]
     for k in CommandKind:
       let want =
@@ -162,7 +162,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
-      counts[nNever] == 19 and counts[nChange] == 75, $counts
+      counts[nNever] == 20 and counts[nChange] == 75, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

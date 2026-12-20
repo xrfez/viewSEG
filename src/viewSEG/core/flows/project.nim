@@ -9,7 +9,7 @@ import std/[importutils, monotimes, options, os, sequtils, strutils, tables, tim
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
 import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport, shottable,
-  surveycount, surveystate, vibchoices]
+  surveycount, surveydraft, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
 from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
 from ../reads/project import lastFolderAfterRemove, lastFolderStart, leaveRefusal, livePresets,
@@ -461,6 +461,7 @@ proc clearSession(state: var AppState) =
   state.dropShotLogs()
   state.cancelSessionWork()
   state.closeSessionFiles()
+  state.surveyDraft.forget()
   state.clearSessionMap()
 
 proc releaseLock(state: var AppState) =
@@ -582,6 +583,7 @@ proc handOverSession(state: var AppState; d: SwitchDisposition;
     state.forgetFileMemory(dropOldJoins)
     result = SessionCarry(droppedMoves: doc.stationMoves.len, droppedRules: doc.traceRules.len)
   of swFirstNew:
+    state.surveyDraft.forget()
     # Pending edits go to the user's database. Only the lists and sensors follow the files.
     state.forgetFileMemory(dropOldJoins)
     result = SessionCarry(moves: doc.stationMoves, rules: doc.traceRules, sensors: doc.sensors)

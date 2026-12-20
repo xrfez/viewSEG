@@ -1,3 +1,5 @@
+## Keeping drafts on Unload or Clear left the old settings on a fresh row.
+## Dropping choices from the window row lost the forced source below two header rows.
 ## The survey import in `core`, without a window (`ckJoin`, File > Import >
 ## Survey; parseSEG's join), on synthetic SEG-D records and synthetic survey
 ## files:
@@ -61,8 +63,9 @@
 ## survey.r and survey.x were imported. Comparing file labels let mixed.s load
 ## during a rematch and replace the R and X layers despite its S label.
 
-import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
+import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
+import viewSEG/core/app/surveyrequest
 import viewSEG/core/[exporttaken, filesystem, projectnif, state]
 from viewSEG/core/flows/survey import loadSurvey, projectChanged, startJoin
 from viewSEG/remote/tools import Frontend, runCommand
@@ -108,6 +111,34 @@ proc readsAgain(st: var AppState; path: string): bool =
     st.tiles(k)[^1].request.gen >= st.panel(MainPanel).samplesGen)
 
 proc main*() =
+  block editedRow:
+    withFixtures fx:
+      let path = fx.dir / "forced.r"
+      var point = initSpsPoint(pkReceiver)
+      (point.line, point.point, point.easting, point.northing) = (1.0, 2.0, 300000.0, 5100000.0)
+      let first = encodeSps(point, sps21)
+      point.point = 3
+      var second = encodeSps(point, sps21)
+      second[0] = 'H'
+      writeFile(path, "H00 SPS format version num.     SPS V2.1;\n" & first & "\n" & second & "\n")
+      var st = initAppState()
+      defer: discard st.shutdown()
+      let file = JoinFile(path: path, kind: jkSps)
+      let choices = some(initSpsChoices(headerLines = 2, readAs = sraSources))
+      st.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: choices))
+      st.apply Command(kind: ckJoin, joinFiles: @[st.importRow(file)])
+      doAssert st.settle(st.joinReport.serial > 0 and not st.importing)
+      let at = st.survey.findFile(path)
+      doAssert at >= 0 and st.survey.layers[at].points[prSource].len == 1, "wrong forced count"
+      st.apply Command(kind: ckUnloadSurvey, layer: st.survey.layers[at].id)
+      doAssert st.importRow(file).choices.isNone, "unload retained draft"
+      st.apply Command(kind: ckJoin, joinFiles: @[file])
+      doAssert st.settle(st.joinReport.serial > 1 and not st.importing)
+      let other = JoinFile(path: fx.dir / "other.r")
+      st.apply Command(kind: ckSurveyDraft, draftFile: JoinFile(path: other.path, choices: choices))
+      st.apply Command(kind: ckClearSurvey)
+      doAssert st.importRow(other).choices.isNone, "clear retained draft"
+
 
   block distancesSayTheirUnit:
     # The headers' coordinates kept, the survey's up to 0.1 from them: said

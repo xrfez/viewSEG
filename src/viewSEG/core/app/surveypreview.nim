@@ -1,7 +1,7 @@
 ## The latest survey file preview. Every request submits a peeks job, which reads the
 ## head again using the kind supplied by the row. It gives a SEG P1's lines as
 ## they are, any other file's as the SPS reader takes them. Its outcome stays available
-## until another request.
+## during a reread with edited choices for the same file.
 
 import std/[options, os, streams, strutils]
 from parseSEG/survey/cards import skipBom
@@ -14,6 +14,8 @@ const PreviewHeadBytes* = 256 * 1024 ## Default byte limit for a survey preview.
 
 type
   SurveyPreviewState* = object ## The selected request's job and preview, owned by the main thread.
+    path: string
+    kind: FileKind
     job: JobId = NoJob
     preview: Option[SpsPreview]
     problem: string
@@ -94,8 +96,12 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
     kind: FileKind; opts: SpsOptions; maxLines, maxBytes: Positive): JobId =
   ## Replace the current request with a peeks job that reads the head again.
   ## Use the supplied file kind and clear the previous read failure and column problem.
+  ## Keep the last lines only while editing the same file and format.
   discard jobs.cancel(state.job)
-  state.preview = none(SpsPreview)
+  if state.path != path or state.kind != kind or state.options == opts:
+    state.preview = none(SpsPreview)
+  state.path = path
+  state.kind = kind
   state.problem = ""
   state.failure = ""
   state.options = opts
@@ -114,8 +120,12 @@ proc finish*(state: var SurveyPreviewState; job: JobInfo) =
   ## Remember the current read's ending independently of the Jobs window.
   if job.id == state.job:
     case job.state
-    of jsFailed: state.failure = job.error
-    of jsCancelled: state.failure = "Reading the first lines was cancelled."
+    of jsFailed:
+      state.preview = none(SpsPreview)
+      state.failure = job.error
+    of jsCancelled:
+      state.preview = none(SpsPreview)
+      state.failure = "Reading the first lines was cancelled."
     else: discard
 
 func failure*(state: SurveyPreviewState): lent string {.inline.} =
@@ -123,7 +133,7 @@ func failure*(state: SurveyPreviewState): lent string {.inline.} =
   result = state.failure
 
 func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
-  ## The lines of the current request, when available: a SEG P1's as they are
+  ## The last lines, retained while an edit is being read. A SEG P1's as they are
   ## in the file, of kind `slOther` with no fields and no verdict; any other file's as
   ## the SPS reader takes them.
   result = state.preview
