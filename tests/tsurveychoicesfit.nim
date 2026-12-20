@@ -1,3 +1,4 @@
+## Keeping a positioned point with no line name gave one unread line instead of two.
 ## Imports with selected SPS layouts need one record with all its required values.
 ## With the fit refusal removed, a read under stale columns published an unplaced station.
 ## Without the coordinate and relation field predicates, incomplete records could open Import.
@@ -146,15 +147,15 @@ proc main*() =
       for column in noNames.first..noNames.last: late[column - 1] = ' '
       let comment = "C " & repeat('a', 78) & "\n"
       writeFile(extra, Header21 & repeat(comment, SurveyChunk div comment.len + 1) &
-        station(2, shifted = true, hasNorthing = false) & late)
+        station(2, shifted = true, hasNorthing = false) & late & station(5, shifted = true))
       serial = st.joinReport.serial
       let logStart = st.log.nextSerial
       st.importFiles(@[JoinFile(path: extra, choices: some(picked))])
       st.finished(serial)
       doAssert st.joinReport.outcome == joMapOnly,
-        "a positioned point with a missing line name did not open Import"
-      doAssert toSeq(st.log.since(logStart)).anyIt("1 unread line and" in it.text),
-        "the unread station was not counted"
+        "a valid later point did not open Import"
+      doAssert toSeq(st.log.since(logStart)).anyIt("2 unread lines and" in it.text),
+        "missing line and missing northing were not both counted"
 
     block named_relation:
       var relation = readSps(inputs.x).relations[0]

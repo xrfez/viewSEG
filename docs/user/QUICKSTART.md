@@ -1953,8 +1953,9 @@ changed**. The **Import survey** window goes in the order of the work:
   no longer names stay in the survey and are counted in Messages. A file with no saved
   reading choices uses the SPS specification.
   With selected columns or a forced record kind, the file needs at least one line with the
-  required values. A station needs easting and northing. A relation needs its record number,
-  source, channel range and receiver range. The import counts the lines that do not fit as
+  required values. Every SPS station needs line and point identifiers, easting and northing.
+  A relation needs its record number, source, channel range and receiver range.
+  The import counts the lines that do not fit as
   unread and does not merge them, so a held station keeps its position. If no line fits,
   Messages names the missing values and says to set the columns in Import survey; the
   project survey stays as it was.
@@ -2017,8 +2018,9 @@ stations and replaces any relation domain the import supplies. No source is remo
 Each SEG P1 shot that names a line or point merges like an SPS source. A blank reshoot
 uses index 1. A file with only angles uses longitude and latitude. In a file with grid
 positions, a shot missing either grid coordinate counts but stays off the map.
-Turn the box on to replace the
-entire project survey with the selected SPS or SEG P1 files. Before you press **Import**,
+Turn the box on to replace the entire project survey. Each file must supply a usable
+record for each selected kind in that file. The import must retain at least one station.
+Leave the box off to replace relations alone. Before you press **Import**,
 the window names what it will replace: the receiver and source stations the project holds,
 on the map or not, and its X and O records. If the project holds no survey yet, it says so.
 If a finished overwrite read neither X nor O records, it says the project now holds no

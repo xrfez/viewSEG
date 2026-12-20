@@ -1346,9 +1346,10 @@ header probe picks out of a file's head are decoded by `readHeaderRecords`.
 source and receiver become points of its file's layer, merged only where they repeat, at
 the same station and the same coordinates (a land receiver recorded in every shot); a
 streamer's receivers move with every shot and stay apart. A survey file's station given
-twice is one point, where it was given last (as parseSEG's join takes it). **Missing and
-zero coordinates are data:** a position without coordinates, or at (0, 0), is counted per
-role (`Positions`), said in the log, and left off the map; nothing raises. Each role's
+twice is one point, where it was given last (as parseSEG's join takes it). The SPS reader
+skips and counts points missing a line, point identifier or coordinate before placement.
+For retained records, a missing position or (0, 0) is counted per role (`Positions`),
+reported in the log and left off the map. Each role's
 points (`PointSet`) are kept in the order of a **uniform-grid spatial index**
 (`SpatialIndex`: square cells over the points' bounds, about one point a cell, the points
 of a cell side by side; a few points far from the rest, a wrong coordinate, lie in the

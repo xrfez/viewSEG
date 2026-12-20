@@ -1,3 +1,4 @@
+## Keeping points without coordinates gave 26 held receivers instead of 25.
 ## Without checking for X, a station-only import announced missing O records.
 ## Ignoring a chosen O file gave the same notice for an X and O pair.
 ## An import naming two X files is refused before it can replace the held survey.
@@ -14,7 +15,7 @@
 ## Without the project import guard, an overwrite at change level ran a map-only import.
 ## Predicting relations from names warned that an X record in a .sps file would be lost.
 ## With the counts filled from the map again, the overwrite sentence said R 24 stations for
-## the 26 the records database holds; without the held counts on a failed rebuild or a failed
+## the 25 the records database holds; without the held counts on a failed rebuild or a failed
 ## restore it said R 0; with emptiness read from the counts, an empty project was replaced.
 
 import std/[assertions, importutils, json, os, sequtils, strutils, tables]
@@ -127,7 +128,7 @@ proc main*() =
   installSteps()
   privateAccess(ProjectState)
   block held_counts:
-    # The sentence counted stations on the map and X files: R 24 for the planted 26, "no
+    # The sentence counted stations on the map and X files: R 24 for the planted 25, "no
     # survey" after an O-only import, S 0 after a failed rebuild and R 0 after a failed
     # restore. Broken by filling the counts from the map again (state.nim, takeRestored).
     withFixtures fx:
@@ -136,18 +137,18 @@ proc main*() =
       var st = initAppState()
       st.openProject(fx, job)
       doAssert st.saysHeld("an empty project").files == 0
-      st.importAll(sps(planted.r, planted.s, planted.x))
-      let first = st.saysHeld("stations without coordinates")
-      doAssert first.receivers == Channels + 2 and first.sources == Shots + 2 and
-        first.receivers != st.project.joinSurvey.stations[prReceiver], $first
       let x = readSps(planted.x)
       var geometry = initSurveyGeometry()
       geometry.addSps(x)
       let onlyO = fx.dir / "held.ops"
       doAssert writeSps(deriveOFile(geometry, x).file, onlyO).len == 0
-      st.importAll(sps(onlyO), overwrite = true)
+      st.importAll(sps(onlyO))
       let o = st.saysHeld("an O-only import")
       doAssert o.o > 0 and o.receivers == 0 and o.x == 0, $o
+      st.importAll(sps(planted.r, planted.s, planted.x))
+      let first = st.saysHeld("stations at zero coordinates")
+      doAssert first.receivers == Channels + 1 and first.sources == Shots + 1 and
+        first.receivers != st.project.joinSurvey.stations[prReceiver], $first
       let path = st.recordsFile
       block:
         let db = open(path, RecordsAppId, Migrations)
@@ -278,10 +279,10 @@ proc main*() =
       geometry.addSps(x)
       let onlyO = fx.dir / "only.ops"
       doAssert writeSps(deriveOFile(geometry, x).file, onlyO).len == 0
-      st.importAll(sps(onlyO), overwrite = true)
+      st.importAll(sps(second.r, onlyO), overwrite = true)
       doAssert st.project.doc.store.relations == 0 and st.project.doc.store.receiverRelations > 0
       doAssert st.times("the project now holds no relations") == 0,
-        "an overwrite with only O records claimed the project held no relations"
+        "an overwrite with R and O records claimed the project held no relations"
       st.importAll(sps(first.r, first.s, first.x))
       st.checkO("one.ops")
       st.importAll(sps(second.r), overwrite = true)

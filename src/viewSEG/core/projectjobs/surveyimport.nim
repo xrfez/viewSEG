@@ -61,6 +61,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
   ## kinds it kept (`onlyKinds`; all when none are named).
   ## Checks every original's format on a worker before reading or staging records. Merges or
   ## overwrites in one transaction and rebuilds the layers from the committed survey.
+  ## Overwrite requires a usable record per selected kind in every file and at least
+  ## one station across the files. A refusal drops all staged parts.
   ## If the rebuild fails, reports that the survey was saved and the previous map stays
   ## visible until reopen, and still posts the
   ## import's options, units and held files (`committed`) for the document. A completed
@@ -107,7 +109,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             of spP1Info: discard
             discard access.surveyAnswer(stageSurveyPartRequest(access.store, id, partNumber, part))
             inc partNumber
-          var parsed = readImportFile(input, ctx, to, stage)
+          var parsed = readImportFile(input, ctx, to, stage, overwrite)
           var fp = places.getOrDefault(path, target)
           fp.source = input.source
           fp.name = name
@@ -135,6 +137,9 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
           unread += parsed.unread
           commit.files.add IncomingSurvey(id: id, draft: move parsed.draft,
               points: move parsed.points)
+        if overwrite and not commit.files.anyIt(it.points.anyIt(it.len > 0)):
+          raise newException(IOError, "Overwrite found no usable point (" &
+            plural(unread, "unread line") & "). Nothing imported.")
         if news.missingDatum.len > 0:
           raise newException(CoordError, noDatumWords(news.missingDatum.mapIt(it.extractFilename),
             joined = session != NoSession))

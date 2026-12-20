@@ -62,6 +62,8 @@ type Problems = object
   job: JobId = NoJob
   name: string
   told, more: int
+  attempted: set[SurveyContent] # Selected SPS record kinds before incomplete rows are skipped.
+  unread: int
 
 proc note(p: var Problems; severity: Severity; text: string; loc = Location()) =
   if p.told < MaxProblems:
@@ -92,7 +94,13 @@ proc append(s: var string; part: openArray[char]) =
   s.setLen at + part.len
   if part.len > 0: copyMem(addr s[at], addr part[0], part.len)
 
+func unreadLines(n: int): string =
+  $n & (if n == 1: " unread line" else: " unread lines")
+
 proc finish(p: var Problems) =
+  if p.unread > 0:
+    p.say(sevWarning, p.name & " has " & unreadLines(p.unread) &
+      " missing a line, point, easting or northing.")
   if p.more > 0:
     p.say(sevInfo, $p.more & " more problems in " & p.name & " are not listed.")
 
@@ -237,9 +245,47 @@ proc next(r: var ChunkReader; c: var Chunk): bool =
     card: (if r.layout == tlLines: 0 else: Card))
   true
 
+func nameHolds(value: float64; name: string; revision: SpsRevision): bool {.inline.} =
+  not value.isNaN or (revision == sps10 and name.len > 0)
+
+func relationFits(r: SpsRelation; revision: SpsRevision): bool =
+  # The required relation fields of the SPS preview and column check.
+  r.fieldRecord != MissingInt and r.fromChannel != MissingInt and r.toChannel != MissingInt and
+    nameHolds(r.srcLine, r.srcLineName, revision) and
+    nameHolds(r.srcPoint, r.srcPointName, revision) and
+    nameHolds(r.rcvLine, r.rcvLineName, revision) and
+    nameHolds(r.fromReceiver, r.fromReceiverName, revision) and
+    nameHolds(r.toReceiver, r.toReceiverName, revision)
+
+func pointKind(q: SpsPoint): SurveyContent {.inline.} =
+  if q.kind == pkReceiver: scReceivers else: scSources
+
+func relationKind(r: SpsRelation; domain: RelationDomain): SurveyContent {.inline.} =
+  if r.recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords
+
+proc selectRecords(part: var SpsFile; wanted: set[SurveyContent]; domain: RelationDomain;
+    checkRelations: bool; p: var Problems) =
+  # Keep file-wide evidence before placement, line mapping or staging can lose a kind.
+  if wanted != {}:
+    part.points.keepIf(proc (q: SpsPoint): bool = q.pointKind in wanted)
+    part.relations.keepIf(proc (r: SpsRelation): bool = r.relationKind(domain) in wanted)
+  let before = part.points.len + part.relations.len
+  let revision = part.revision
+  var attempted = p.attempted
+  part.points.keepIf(proc (q: SpsPoint): bool =
+    attempted.incl q.pointKind
+    result = not (q.easting.isNaN or q.northing.isNaN) and
+      (not q.line.isNaN or q.lineName.len > 0) and (not q.point.isNaN or q.pointName.len > 0))
+  if checkRelations:
+    part.relations.keepIf(proc (r: SpsRelation): bool =
+      attempted.incl r.relationKind(domain)
+      result = relationFits(r, revision))
+  p.attempted = attempted
+  p.unread += before - part.points.len - part.relations.len
+
 proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
     onPart: proc (part: var SpsFile); prefix = "";
-    onBytes: proc (bytes: openArray[char]) = nil; database = false) =
+    onBytes: proc (bytes: openArray[char]) = nil; database = false; checkRelations = false) =
   ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
   ## `readSurvey` reads them (the first chunk's revision and layout
@@ -248,6 +294,7 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
   ## the first are parsed by `ParseAtOnce` workers while those before them
   ## are handed on: the parse is most of a read.
   var spec = input
+  let domain = relationDomainOf(input.path)
   var r = ChunkReader(path: input.path, f: f, buf: newString(SurveyChunk), first: true,
     carry: prefix, read: prefix.len, onBytes: onBytes)
   var (lineBase, junk, binary) = (0, 0, 0)
@@ -258,6 +305,7 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
     result = true
     if c.text.len > 0:
       binary += c.blanked
+      c.part.selectRecords(input.contents, domain, checkRelations, p)
       onPart(c.part)
       p.take(c.part.log, lineBase)
       lineBase += c.part.order.len
@@ -565,7 +613,7 @@ proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## The layer of survey file `spec.path` (SPS or SEG P1, told from its first
   ## bytes), read on a job as its door describes it, its text line names made numbers with `lines`'
   ## line names and trailing digits (as the import's join makes them); its
-  ## problems are posted to the log as they come. Raises `IOError` for a
+  ## incomplete SPS points are skipped and counted. Problems go to the log. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
   ## at a cancel. Worker-only.
   ##
@@ -863,24 +911,13 @@ func heldPoint(q: SpsPoint; ordinal: int): SurveyPoint {.inline.} =
     easting: readNumber(q.easting), northing: readNumber(q.northing),
     elevation: readNumber(q.elevation))
 
-func nameHolds(value: float64; name: string; revision: SpsRevision): bool {.inline.} =
-  not value.isNaN or (revision == sps10 and name.len > 0)
-
-func relationFits(r: SpsRelation; revision: SpsRevision): bool =
-  # The required relation fields of the SPS preview and column check.
-  r.fieldRecord != MissingInt and r.fromChannel != MissingInt and r.toChannel != MissingInt and
-    nameHolds(r.srcLine, r.srcLineName, revision) and
-    nameHolds(r.srcPoint, r.srcPointName, revision) and
-    nameHolds(r.rcvLine, r.rcvLineName, revision) and
-    nameHolds(r.fromReceiver, r.fromReceiverName, revision) and
-    nameHolds(r.toReceiver, r.toReceiverName, revision)
-
 func fitWords(c: SpsChoices): string =
   # The values a line needs to fit the chosen layout.
   const relationFields = "a field record, source, channel range and receiver range"
   if c.readAs == sraRelation: return relationFields
   var needs: seq[string] = @[]
-  if c.pointColumns.isSome or c.readAs != sraLetter: needs.add "an easting and northing"
+  if c.pointColumns.isSome or c.readAs != sraLetter:
+    needs.add "a line, a point, an easting and northing"
   if c.relationColumns.isSome: needs.add relationFields
   result = needs.join(" or ")
 
@@ -906,6 +943,8 @@ proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
             point.easting = some(r.easting)
             point.northing = some(r.northing)
           parsed.points[spSource].add point
+        else:
+          inc parsed.unread
       for start in countup(0, lf.records.high, PartRecords):
         let stop = min(start + PartRecords, lf.records.len)
         stage(packP1Info(lf.records.toOpenArray(start, stop - 1)), [])
@@ -921,13 +960,15 @@ func hasSpsOverride(spec: SurveyFileSpec): bool =
   result = choices.pointColumns.isSome or choices.relationColumns.isSome or
     choices.readAs != sraLetter
 
-proc refuseNonSurvey(name: string) {.noinline, noreturn.} =
-  raise newException(IOError, name & " is not an SPS or SEG P1 file")
+proc refuseNonSurvey(name: string; empty = false) {.noinline, noreturn.} =
+  let reason = if empty: " is empty (0 unread lines)" else: " is not an SPS or SEG P1 file"
+  raise newException(IOError, name & reason)
 
 proc precheckImportFile*(spec: SurveyFileSpec) =
   ## Checks that a project import can open the original and recognise its prefix.
   ## Explicit SPS columns or record kinds let the reader decide if the rows fit.
-  ## Raises on an unreadable original or an unrecognised format. Run on the worker.
+  ## Raises on an unreadable original or an unrecognised format. Reports empty files
+  ## with zero unread lines. Run on the worker.
   assertWorkerThread()
   var f: File
   let info = checkedOpen(spec.path, f)
@@ -935,15 +976,18 @@ proc precheckImportFile*(spec: SurveyFileSpec) =
   var prefix: string
   let kind = readImportPrefix(f, spec.path, info.size, prefix)
   if not (kind.isSurvey or spec.hasSpsOverride):
-    refuseNonSurvey(spec.path.extractFilename)
+    refuseNonSurvey(spec.path.extractFilename, info.size == 0)
 
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
-    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): ParsedSurveyFile =
+    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation]);
+    overwrite = false): ParsedSurveyFile =
   ## Reads one regular SPS or P1 file in order on a worker. Delivers packed parts
   ## to `stage` as they are parsed and returns the original identities and points,
   ## including each named P1 shot, even when it has no position in the file's system.
   ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
-  ## A record that does not fit them is counted unread and not staged. With `spec.contents`,
+  ## SPS points need both identifiers and both coordinates. With `overwrite`, every selected
+  ## record kind must supply a usable row, with relation fields checked before line mapping.
+  ## Incomplete points and records that fail the layout count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## The caller owns rollback of staged parts.
   assertWorkerThread()
@@ -972,6 +1016,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
+  var contents: set[SurveyContent] = {}
   ctx.setPhase "Reading " & name
   if kind == fkP1:
     if info.size > MaxP1Bytes:
@@ -985,35 +1030,19 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       let p1 = spec.forCopy(kind).readSurvey(prefix).p1
       parsed.draft.head = prefix.headOf
       parsed.stageP1(p1, stage)
+      if parsed.points[spSource].len > 0: contents.incl scSources
   elif kind in SpsKinds or selected:
     let domain = relationDomainOf(path)
     parsed.draft.domain = some(domain)
     var ordinal = 0
-    var fitting = 0
-    var contents: set[SurveyContent] = {}
     proc takePart(part: var SpsFile) =
-      if spec.contents != {}:
-        part.points.keepIf(proc (q: SpsPoint): bool =
-          (if q.kind == pkReceiver: scReceivers else: scSources) in spec.contents)
-        part.relations.keepIf(proc (r: SpsRelation): bool =
-          (if r.recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords) in
-            spec.contents)
       parsed.draft.revision = $part.revision
       parsed.draft.headers.add part.headers
       parsed.unread += part.others.len
-      if selected:
-        # A record that does not fit the chosen columns is unread: it is not staged, so a
-        # held station keeps its position.
-        let before = part.points.len + part.relations.len
-        part.points.keepIf(proc (q: SpsPoint): bool = not (q.easting.isNaN or q.northing.isNaN))
-        let revision = part.revision
-        part.relations.keepIf(proc (r: SpsRelation): bool = relationFits(r, revision))
-        fitting += part.points.len + part.relations.len
-        parsed.unread += before - part.points.len - part.relations.len
       for q in part.points:
         inc ordinal
         let role = if q.kind == pkReceiver: spReceiver else: spSource
-        contents.incl(if role == spReceiver: scReceivers else: scSources)
+        contents.incl q.pointKind
         parsed.points[role].add heldPoint(q, ordinal)
       if part.relations.len > 0:
         var start = 0
@@ -1028,23 +1057,32 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           stage(packRelations(records, section), records)
           start = stop
     let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
-    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes, database = true)
-    if selected and fitting == 0:
+    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes,
+      database = true, checkRelations = selected or overwrite)
+    parsed.unread += problems.unread
+    if selected and contents == {}:
       raise newException(IOError, name & " has no line with " & fitWords(spec.choices) &
-        ": nothing imported; set its columns in Import survey")
+        " (" & unreadLines(parsed.unread) & ", nothing imported). You can set its columns " &
+        "in Import survey.")
     if contents == {} and parsed.draft.headers.len > 0:
       let named = spsByName(name)
-      if named == fkSpsReceiver: contents.incl scReceivers
-      elif named == fkSpsSource: contents.incl scSources
-    if contents == {}:
-      raise newException(IOError, name & " has no survey records")
+      if named == fkSpsReceiver: parsed.draft.contents = "R"
+      elif named == fkSpsSource: parsed.draft.contents = "S"
     for content in contents: parsed.draft.contents.add $content
+    if parsed.draft.contents.len == 0:
+      raise newException(IOError, name & " has no survey records (" &
+        unreadLines(parsed.unread) & ")")
   else:
-    refuseNonSurvey(name)
+    refuseNonSurvey(name, info.size == 0)
   let after = fs.getFileInfo(path)
   if offset != info.size or after.id != info.id or after.size != info.size or
       after.lastWriteTime != info.lastWriteTime:
     raise newException(IOError, name & " changed while it was read")
+  let missing = problems.attempted - contents
+  if overwrite and (contents == {} or missing != {}):
+    let records = if missing == {}: "records" else: missing.kindsText & " records"
+    raise newException(IOError, name & " has no usable " & records & " (" &
+      unreadLines(parsed.unread) & "). Nothing imported.")
   parsed.draft.full = some(full.digest)
   parsed.draft.quick = some(quick.digest)
   result = parsed
@@ -1094,7 +1132,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## description in the same place says (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`) into one geometry with
   ## `opts`' line names, trailing digits and
-  ## components, saying each file's problems in the log; then works out what
+  ## components, skipping incomplete SPS points and logging each file's problems. It works out what
   ## joining it to open file `session` (`file`) does (`planJoin`), and posts
   ## both (`mkJoining`). It reads the file's keys only: submitted with the
   ## file in `reads`, while readers go on reading it. Progress and a cancel
@@ -1512,9 +1550,9 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
 proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
     ctx: JobContext; to: Poster): SurveyGeometry =
   ## The survey files of `request` read again, as their door describes them, into one
-  ## parseSEG geometry, on a
-  ## job (SPS a chunk at a time with `addSps`, each file's X records in the
-  ## domain its name gives; SEG P1 whole with `addP1`), each placed into the
+  ## parseSEG geometry on a job. Incomplete SPS points are skipped.
+  ## SPS is read a chunk at a time with `addSps`, each file's X records in the
+  ## domain its name gives. SEG P1 is read whole with `addP1`. Each file is placed into the
   ## project's system through `places` (one `FilePlace` a file, as a map load's;
   ## a shorter list draws the rest as stored). A file that cannot be placed is
   ## left out and refused in the map load's words; the others are read.

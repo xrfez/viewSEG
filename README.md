@@ -46,7 +46,7 @@ SEG P1 files only) to link the plot and [the map](docs/user/QUICKSTART.md#the-ma
 SPS receiver names end in `.r`, `.r01` or `.rps`. Import accepts up to one X relation file
 (`.x`, `.x01`, `.xps`) and can read an O relation file (`.o`, `.o01`, `.ops`) alongside it.
 Project imports merge SPS stations and named SEG P1 shots into the
-[held survey](docs/project.md#the-held-survey).
+[held survey](docs/project.md#the-held-survey). Replacing it requires a usable station.
 Use **Import again** when the project
 lists missing SEG P1 files.
 Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and

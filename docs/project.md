@@ -201,10 +201,13 @@ nothing. A clear can also set the project to count shot files or receiver files;
 in that change rolls the clear back whole. Survey stations, the shot table and the preplots
 stay. The preplot tables, `preplot_receiver` and `preplot_source`, hold SPS point records
 and every SEG P1 shot that names a line or point.
-Import survey merges receiver and source stations independently. A station is identified
-by its line, point and index. Numeric spellings such as `1001` and `1001.0` identify the
-same line. Named lines use their trimmed text. An incoming station supplies its whole set
-of codes. For a code repeated at the same station in one file, the first record is held.
+Every SPS import counts a point as unread and skips it if the line, point, easting
+or northing is missing. Zero coordinates count as values, and text names count
+for both identifiers. Import survey merges receiver and source stations independently.
+A station is identified by its line, point and index. Numeric spellings such as `1001`
+and `1001.0` identify the same line. Named lines use their trimmed text. An incoming
+station supplies its whole set of codes. For a code repeated at the same station in one
+file, the first record is held.
 The import reports disagreements in easting, northing or elevation. Each point links to
 the `survey_file` row for its original.
 
@@ -220,7 +223,7 @@ the geographic coordinate system for that file. The original's packed details re
 reshoot codes, angles, depths, shot times and any lone grid ordinate. These details
 supply no additional stations.
 
-A header-only receiver file keeps its own provenance. Unless you choose **Overwrite the
+A header-only receiver file keeps its own provenance on Merge. Unless you choose **Overwrite the
 whole survey**, an import never removes a source. Stations omitted by a later file or
 by Update stay in the survey.
 Choose one X relation file per import. With the usual SPS reading choices, Import
@@ -236,6 +239,14 @@ receiver-domain relations as **SPS O**.
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens.
 Turn it on to replace all held points, relations and generated O in one transaction.
+Overwrite needs at least one retained station across the import. Each file must
+supply a usable record for each selected kind (R, S, X or O) it contains. An empty
+file, headers alone or a SEG P1 file with no named shot cannot replace the survey.
+A valid X record cannot make up for an unreadable set of receivers. The reader
+checks the required relation fields before mapping line names. A refusal reports
+the unread count for the failed read and discards the staged files. To replace
+relations alone and keep the stations, leave Overwrite off.
+
 Before you press Import the window names what the records database holds, counted with
 its list of held files: receiver and source stations (placed or not) and X and O
 records. A project that holds no survey file says it holds no survey yet.
@@ -617,9 +628,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
   Import survey and `join geometry` use the SPS choices held for each original
   when the request supplies no choices. The latest reading supplies each original's saved choices.
-  A selected SPS layout (chosen columns or a forced record kind; a revision or header-line count alone is not one) must fit at least one line anywhere in the file. A line that does not fit is counted as unread and is not merged, so a held station keeps its position. A point's
-  easting and northing suffice. A relation needs its field record, source line and point,
-  channel range, receiver line and receiver range. If no line fits, Messages names the
+  With chosen columns or a forced kind, at least one record in the file must fit the layout.
+  Choosing just a revision or a header-line count leaves this check off. A line that does
+  not fit counts as unread and the held station keeps its position. A point needs a line,
+  point identifier, easting and northing. A relation needs its field record, source line
+  and point, channel range, receiver line and receiver range. If no line fits, Messages names the
   file once, says which values the line needs and that its columns are set in Import survey,
   and the entire import leaves the held survey as it was.
   Opening the project restores the survey from its records database on a job ("Load the

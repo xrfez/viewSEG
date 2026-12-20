@@ -1,0 +1,166 @@
+## A lone R beside three X records replaced the whole survey. Removing the per-file
+## check let a good file mask a bad one. Without the point requirement X alone cleared
+## the stations. Without filtering, incomplete points reached the map and match and
+## a bad X or O passed beside valid R. Omitting the warning hid the unread count.
+## The format refusal for an empty input gave no count.
+
+import std/[assertions, json, os, sequtils, strutils, tables]
+import parseSEG
+import viewSEG/core/state {.all.}
+import viewSEG/core/store/db
+from viewSEG/core/surveyjobs import SurveyChunk
+from viewSEG/remote/tools import Frontend, runCommand
+import utils/[fixtures, records, waiting]
+
+proc load(st: var AppState; paths: openArray[string]; overwrite = true; viaCommand = false;
+    session = NoSession) =
+  let serial = st.joinReport.serial
+  if viaCommand:
+    st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+    var applied = false
+    let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "overwrite": true,
+      "joinFiles": [{"path": paths[0]}]}), applied)
+    doAssert applied and not parseJson(answer)["isError"].getBool, answer
+  else:
+    let files = paths.mapIt(JoinFile(path: it, kind: (if it.endsWith(".p1"): jkP1 else: jkSps)))
+    st.apply Command(kind: ckJoin, joinFile: session, joinFiles: files,
+      joinUnits: JoinUnits(survey: suMetres), overwrite: overwrite)
+  doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+    st.jobs.active.len == 0), "survey import did not end"
+
+proc checkSeed(st: AppState) =
+  doAssert heldRows(st.recordsFile) == HeldRows(files: 2, receivers: Channels, sources: Shots),
+    "held rows changed"
+  doAssert st.project.doc.store.receivers == Channels and st.project.doc.store.sources == Shots
+  var receivers, sources = 0
+  for layer in st.survey.layers:
+    if layer.origin == loSurveyFile:
+      receivers += layer.points[prReceiver].len
+      sources += layer.points[prSource].len
+  doAssert receivers == Channels and sources == Shots, "map changed"
+  let g = st.projectSurvey()
+  doAssert g != nil and g[].table.receivers.len == Channels and g[].table.sources.len == Shots,
+    "match changed"
+  readDb(st.recordsFile, proc(db: Database) =
+    let q = db.prepare("SELECT count(*) FROM survey_file WHERE state=0")
+    doAssert q.step() and q.columnInt(0) == 0, "refusal left drafts")
+
+proc refused(st: var AppState; paths: openArray[string]; reason: string; viaCommand = false) =
+  let start = st.log.nextSerial
+  let held = st.project.doc.survey
+  let geometry = st.projectSurvey()
+  st.load(paths, viaCommand = viaCommand)
+  doAssert st.joinReport.outcome == joFailed, "accepted " & paths[^1].extractFilename
+  let errors = toSeq(st.log.since(start)).filterIt(
+    it.source == "survey" and it.severity == sevError)
+  doAssert errors.len == 1 and reason in errors[0].text, st.joinReport.words.join(" ")
+  doAssert st.project.doc.survey == held and st.projectSurvey() == geometry
+  st.checkSeed()
+
+proc main*() =
+  withFixtures fx:
+    let input = fx.surveySps()
+    let job = fx.dir / "Project"
+    let config = fx.dir / "config"
+    let partial = fx.dir / "partial.r"
+    let header = readFile(input.r).splitLines()[0] & "\n"
+    let headers = header.repeat(110)
+    let relations = readFile(input.x).splitLines().filterIt(it.startsWith("X")).join("\n") & "\n"
+    writeFile(partial, headers & "R\n" & relations)
+    let good = readFile(input.r)
+    let receiver = readSps(input.r).points[0]
+    var mixed = good
+    for field in [pfEasting, pfNorthing, pfLine, pfPoint]:
+      var line = encodeSps(receiver, sps21)
+      let span = specPointColumns(sps21)[field]
+      for col in span.first..span.last: line[col - 1] = ' '
+      mixed.add line & "\n"
+    let comment = "C " & repeat('a', 78) & "\n"
+    let gap = comment.repeat(SurveyChunk div comment.len + 1)
+    block overwrite:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+      st.load([input.r, input.s], overwrite = false)
+      st.checkSeed()
+      st.refused([partial], "1 unread line")
+      st.refused([partial], "1 unread line", viaCommand = true)
+      st.refused([input.s, partial], "1 unread line")
+      st.refused([input.r, partial], "1 unread line")
+      st.refused([input.x], "no usable point")
+      let onlyO = fx.dir / "only.ops"
+      copyFile(input.x, onlyO)
+      st.refused([onlyO], "no usable point")
+      writeFile(partial, headers)
+      st.refused([input.s, partial], "0 unread lines")
+      writeFile(partial, "")
+      st.refused([input.s, partial], "0 unread lines")
+      writeFile(partial, headers & "R\n" & readFile(input.s))
+      st.refused([partial], "1 unread line")
+      writeFile(partial, headers & "R\n" & gap & readFile(input.s))
+      st.refused([partial], "1 unread line")
+      let p1 = fx.dir / "unnamed.p1"
+      var shot = initP1Record()
+      (shot.latitude, shot.longitude) = (43.0, -110.0)
+      writeFile(p1, "H0100 P1/90\n" & encodeP1(shot) & "\n")
+      st.refused([input.r, p1], "1 unread line")
+      for letter in ["X", "O"]:
+        writeFile(partial, good & letter & "\n")
+        st.refused([partial], "no usable " & letter & " records (1 unread line)")
+
+    block reopen:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0)
+      st.checkSeed()
+      writeFile(partial, headers)
+      st.load([partial], overwrite = false)
+      doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == Channels
+      st.load([input.r])
+      doAssert heldRows(st.recordsFile) == HeldRows(files: 1, receivers: Channels)
+      let companion = fx.dir / "survey.ops"
+      copyFile(input.x, companion)
+      st.load([input.r, input.x, companion])
+      doAssert heldRows(st.recordsFile) ==
+        HeldRows(files: 3, receivers: Channels, x: Shots, o: Shots)
+      writeFile(partial, mixed)
+      let start = st.log.nextSerial
+      st.load([partial])
+      doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == Channels
+      doAssert toSeq(st.log.since(start)).anyIt("4 unread lines" in it.text),
+        "incomplete points were not counted"
+      writeFile(partial, headers & "R\n" & gap & good)
+      st.load([partial])
+      doAssert st.joinReport.outcome == joMapOnly, "later chunk did not supply R"
+      var named = initSpsPoint(pkReceiver)
+      (named.lineName, named.pointName) = ("WEST", "A")
+      (named.easting, named.northing) = (0.0, 0.0)
+      var x = readSps(input.x).relations[0]
+      x.srcLine = NaN
+      x.srcLineName = "WEST"
+      writeFile(partial, "H00 SPS format version num.     SPS 1.0;\n" &
+        encodeSps(named, sps10) & "\n" & encodeSps(x, sps10) & "\n")
+      st.load([partial])
+      doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == 1 and
+        st.project.doc.store.relations == 1, "unmapped names and zeros must count"
+
+    writeFile(partial, mixed)
+    for direct in [false, true]:
+      var st = initAppState()
+      defer: st.shutdown()
+      if direct:
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
+        doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+      let target = if direct: st.sessions[0].id else: NoSession
+      st.load([partial], overwrite = false, session = target)
+      let index = st.survey.findFile(partial)
+      doAssert index >= 0 and st.survey.layers[index].counts[prReceiver].given == Channels,
+        "incomplete points reached the map"
+      doAssert toSeq(st.log.items).anyIt("4 unread lines" in it.text), "missing unread count"
+
+when isMainModule:
+  main()

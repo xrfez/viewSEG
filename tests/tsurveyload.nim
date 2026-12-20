@@ -1,3 +1,4 @@
+## Without the shared SPS filter a truncated point reached the layer as a missing position.
 ## An unread original can leave a manually loaded legacy layer visible. With the
 ## surviving layer's check left out, the message omitted its path and said nothing
 ## from the original was shown, although the layer was still on the map.
@@ -637,7 +638,7 @@ proc main*() =
       doAssert r.counts[prReceiver].moved == 1 and r.counts[prReceiver].zero == 1
       doAssert r.size == getFileSize(sps.r) and r.modified == getLastModificationTime(sps.r)
       doAssert st.log.has("Loaded planted.r (SPS R): " & $Channels & " receiver points. 1 record " &
-        "without receiver coordinates; 1 record with the receiver at (0, 0); 2 receiver stations " &
+        "with the receiver at (0, 0); 2 receiver stations " &
         "given again (1 at other coordinates: the last is kept).", sevWarning), st.log.lastLines
       doAssert st.log.has("Loaded planted.x (SPS X): " & $Shots & " X records for " &
         $Shots & " field records.")
@@ -797,10 +798,11 @@ proc main*() =
         doAssert st.idle(), "a hostile survey file hung its load"
         discard st.drainInbox()
         st.fileLayer(fx.hostileSurvey(h))
-      # The last record lost its coordinates: read, and counted without them.
+      # The last record lost its coordinates and is counted as unread.
       let truncated = layerOf(hsTruncated)
       doAssert truncated.points[prReceiver].len == Channels - 1 and
-        truncated.counts[prReceiver].missing == 1
+        truncated.counts[prReceiver].missing == 0
+      doAssert st.log.said("truncated.rps has 1 unread line"), st.log.lastLines
       doAssert layerOf(hsHugeLine).points[prReceiver].len == Channels
       doAssert st.log.said("longer than 65536 bytes"), st.log.lastLines
       doAssert layerOf(hsJunkTail).points[prReceiver].len == JunkTailReceivers

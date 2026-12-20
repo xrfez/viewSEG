@@ -1,3 +1,4 @@
+## Without selection before filtering, unselected X and O records blocked a receiver read.
 ## Omitting either map from validation loses a column problem. Dropping a range
 ## in either conversion breaks the round trip.
 ## Survey text read with the options of each file. Dropping the picked ranges, repeating
@@ -10,7 +11,7 @@
 ## handling refuses header.r despite its SPS headers.
 ## Counting receiver-domain names as X files refuses an .o01 beside an .x.
 
-import std/[assertions, options, os]
+import std/[assertions, options, os, tables]
 import parseSEG
 import viewSEG/core/[crsdef, filekinds, inbox, jobs, survey, surveyjobs, surveyread]
 import viewSEG/core/app/surveyrequest
@@ -202,6 +203,7 @@ proc main*() =
   block heldImportReader:
     withFixtures fx:
       let points = fx.dir / "codes.r"
+      let mixed = fx.dir / "mixed.r"
       let headers = fx.dir / "header.r"
       let relations = fx.dir / "template.x"
       let head = @[SpsHeader(code: "00", data: "SPS 2.1;")]
@@ -211,6 +213,7 @@ proc main*() =
       second.code = "G2"
       second.easting += 25
       doAssert writeSps(SpsFile(headers: head, points: @[first, second]), points).len == 0
+      writeFile(mixed, readFile(points) & encodeSps(point(pkSource), sps21) & "\nR\nX\nO\n")
       doAssert writeSps(SpsFile(headers: head), headers).len == 0
       doAssert writeSps(SpsFile(headers: head, relations: @[relation()]), relations).len == 0
       let box = initInbox()
@@ -227,6 +230,13 @@ proc main*() =
           let held = rx.points[spReceiver]
           doAssert held.len == 2 and held[0].code == "G1" and held[1].code == "G2"
           doAssert held[0].easting == some(400000.5) and held[1].easting == some(400025.5)
+          let selected = initSurveyFileSpec(mixed, fkUnknown, contents = {scReceivers})
+          let kept = readImportFile(selected, ctx, poster, stage, overwrite = true)
+          doAssert kept.draft.contents == "R" and kept.unread == 1 and runs == 0,
+            "unselected records affected the read"
+          let g = readGeometry(initSurveyRequest(@[selected]), [], ctx, poster)
+          doAssert g.table.receivers.len == 1 and g.table.sources.len == 0,
+            "geometry reread included unselected points"
           let h = readImportFile(initSurveyFileSpec(headers, fkUnknown), ctx, poster, stage)
           doAssert h.draft.contents == "R" and h.draft.headers.len == 1
           let x = readImportFile(initSurveyFileSpec(relations, fkUnknown), ctx, poster, stage)

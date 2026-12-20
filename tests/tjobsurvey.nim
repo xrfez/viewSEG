@@ -1,3 +1,4 @@
+## Without the per-file check an unnamed P1 replaced all three sources.
 ## Without the cleanup on open, obsolete P1 parts stayed in the survey. Without
 ## the notice for missing P1 originals, a held SPS file hid Import again.
 ## Deleting a P1 file that still owned source rows failed with FOREIGN KEY constraint failed.
@@ -767,7 +768,7 @@ proc main*() =
       st.openNew(root / "SourceMerges")
       for path in [mixedPath, emptyPath, overlapPath, anglesPath, p1Path]:
         let file = JoinFile(path: path, kind: jkP1)
-        for p1First in [false, true]:
+        for p1First in false..(path != emptyPath):
           for overwrite in [false, true]:
             let before = st.joinReport.serial
             let firstFile = if p1First: file else: spsFile
@@ -776,12 +777,16 @@ proc main*() =
             st.waitImport(before)
             let serial = st.joinReport.serial
             st.apply Command(kind: ckJoin, joinFiles: @[lastFile], overwrite: overwrite)
-            st.waitImport(serial)
-            let onlyP1 = overwrite and not p1First
+            if overwrite and path == emptyPath:
+              doAssert st.settle(st.joinReport.serial > serial and st.jobs.active.len == 0)
+              doAssert st.joinReport.outcome == joFailed, "unnamed P1 replaced sources"
+              doAssert "1 unread line" in st.joinReport.words.join(" ")
+            else:
+              st.waitImport(serial)
+            let onlyP1 = overwrite and not p1First and path != emptyPath
             let expected =
               if onlyP1:
-                if path == emptyPath: 0
-                elif path in [anglesPath, overlapPath]: 1
+                if path in [anglesPath, overlapPath]: 1
                 else: 2
               elif not overwrite and path == anglesPath: 4
               else: 3
