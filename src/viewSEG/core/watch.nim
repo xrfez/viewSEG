@@ -8,9 +8,9 @@
 ## No operating system notification is used: a look reads the folder's
 ## names and each file's size and time (`stat`), the same on every system
 ## and on network shares, where notifications are not reliable. It reads the
-## first 4 KiB of a file (`sniff`) only when a file not known to be seismic
-## appears or changes, and never opens what is not a regular file (a named
-## pipe waits for a writer).
+## first 4 KiB (`sniff`) of new files and changed survey or unknown files.
+## A survey row that becomes unknown still reports settling and removal.
+## Only regular files are opened (a named pipe waits for a writer).
 ##
 ## - **What it starts from.** `watch` gives it the listing's `gen`, the paths
 ##   the listing names and what the scan found of each file (`listLooked`),
@@ -86,6 +86,7 @@ type
     size: int64
     modified: Time
     kind: FileKind
+    wasKnown: bool   ## keep reporting a listed row even when a rewrite is unknown
     changing: bool
     listed: bool
     unopened: bool   ## it could not be opened to tell what it is: tried again each look
@@ -140,6 +141,9 @@ proc addReport(w: var Watcher; path: string; news: var seq[WatchedFile]) =
     s.unread = false
   news.add file
 
+func known(s: Seen): bool {.inline.} =
+  s.kind != fkUnknown or s.wasKnown
+
 proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
     pause: Duration) =
   ## Looks at `path` once this turn and adds what is news about it to `news`.
@@ -166,13 +170,14 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
     s.turn = w.turn
     s.listed = s.listed or listed
     if s.size != info.size or s.modified != info.lastWriteTime:
-      let wasKnown = s.kind != fkUnknown
+      s.wasKnown = s.known
       s.size = info.size
       s.modified = info.lastWriteTime
-      if s.kind == fkUnknown: s.kind = sniff(path, opened) # long enough to tell now?
+      if s.kind == fkUnknown or s.kind.isSurvey:
+        s.kind = sniff(path, opened)
       s.unopened = not opened
       s.changing = true
-      if s.kind != fkUnknown or wasKnown or announced: w.addReport(path, news)
+      if s.known or announced: w.addReport(path, news)
     elif s.unopened:
       # Not readable when last looked at; its permissions may have changed.
       s.kind = sniff(path, opened)
@@ -180,7 +185,7 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
       if s.kind != fkUnknown or announced: w.addReport(path, news)
     elif s.changing:
       s.changing = false
-      if s.kind != fkUnknown or announced: w.addReport(path, news)
+      if s.known or announced: w.addReport(path, news)
     elif announced:
       w.addReport(path, news)
     elif s.unread and getMonoTime() - s.readAt >= pause:
@@ -234,7 +239,7 @@ proc look(w: var Watcher): seq[WatchedFile] =
     for path in gone:
       let s = w.seen[path]
       w.seen.del path
-      if s.kind != fkUnknown or path in w.open:
+      if s.known or path in w.open:
         result.add WatchedFile(path: path, exists: false, kind: s.kind, listed: s.listed)
   if problem != w.problem:
     w.problem = problem

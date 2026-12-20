@@ -21,8 +21,9 @@
 ## survey's box shows what they say, and the files that disagree are named;
 ## sending Import checks their stamps again, and again when its report arrives:
 ## a cached header whose stamp differs is read again, so a loaded row uses the
-## header at the stamp Import read;
-## the seismic file's box follows the survey's where its own headers say
+## header at the stamp Import read. A known layer unit can supply the initial
+## value, but a listed row also needs a head for the watch to refresh.
+## The seismic file's box follows the survey's where its own headers say
 ## nothing, or only "feet" (SEG-Y cannot tell the US survey foot from the
 ## international), so the user enters a unit once at most; a metres-against-
 ## feet conflict is a warning. The options are remembered (the settings); the
@@ -375,7 +376,9 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         let loadedHead = SurveyHead(file: f, kind: l.kind, done: true, size: l.size,
           modified: l.modified, head: headUnitOf(l.gridUnit))
         let useLayerUnit = l.kind != fkP1 and l.gridUnit.known
-        let cached = if useLayerUnit and st.surveyHead(f.path) < 0: loadedHead else: headOf(f)
+        let reuse = useLayerUnit and st.surveyHead(f.path) < 0 and
+          not (ui.checkHeads or st.fileList.find(f.path) >= 0)
+        let cached = if reuse: loadedHead else: headOf(f)
         let changed = cached.done and
           (cached.size != l.size or cached.modified != l.modified)
         let row = if changed: cached else: loadedHead
@@ -386,6 +389,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           if on: ui.unticked.delete(ui.unticked.find(l.path))
           else: ui.unticked.add l.path
         marks.marked("join.survey " & l.name)
+        marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
         igPopID()
         if on:

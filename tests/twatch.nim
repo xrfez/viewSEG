@@ -1,3 +1,5 @@
+## A listed SPS rewrite kept X after R replaced it. Without the last known
+## kind, the unknown row never settled or reported its removal.
 ## The folder's watch, through `AppState`: a fixture added to a listed
 ## folder is listed and marked new while the plot stays on the file the user
 ## chose, and with "Follow the latest" it is shown once it is whole; a file
@@ -33,8 +35,8 @@
 ##   (250 ms), the frame that takes in a new file (10 ms) and those that take
 ##   in 4 000 (100 ms).
 
-import std/[algorithm, assertions, monotimes, os, strutils, times]
-import viewSEG/core/state
+import std/[algorithm, assertions, importutils, monotimes, os, strutils, times]
+import viewSEG/core/[inbox, state]
 import viewSEG/view/filetable
 import utils/[fixtures, owntime, waiting]
 when not defined(windows):
@@ -95,6 +97,42 @@ proc unmappedOnWindows(st: var AppState; path: string) =
       st.sessions[st.shownFile(0)].id != was)
 
 proc main*() =
+  block surveyRewrite:
+    privateAccess(AppState)
+    withFixtures fx:
+      let sps = fx.surveySps()
+      let dir = fx.dir / "listed"
+      createDir(dir)
+      let path = dir / "change.sps"
+      copyFile(sps.x, path)
+      var st = initAppState(watchEvery = Look)
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckBrowse, paths: @[dir])
+      doAssert st.settle(st.steady(path))
+      doAssert st.entry(path).kind == fkSpsRelation
+      rewriteFile(path, readFile(sps.r))
+      doAssert st.settle(st.steady(path) and st.entry(path).size == getFileSize(path))
+      doAssert st.entry(path).kind == fkSpsReceiver, "Files kept X after R"
+      rewriteFile(path, "unrecognised")
+      doAssert st.settle(st.entry(path).kind == fkUnknown), "Files kept R after unknown"
+      doAssert st.settle(st.steady(path)), "unknown never settled"
+      doAssert st.fileList.entries.len == 1
+      removeWhenFree(path)
+      var removals = 0
+      proc collect(st: var AppState) =
+        var mail: seq[Msg] = @[]
+        st.inbox.drainInto(mail)
+        for m in mail.mitems:
+          if m.kind == mkWatched:
+            for w in m.watched:
+              if w.path == path and not w.exists: inc removals
+          st.inbox.poster.post(m)
+        discard st.drainInbox()
+      doAssert waitUntil((st.collect(); not st.listed(path))), "unknown removal missing"
+      copyFile(sps.x, path)
+      doAssert waitUntil((st.collect(); st.steady(path)))
+      doAssert removals == 1, "expected one removal"
+
 
   block newFilesAreListed:
     # The acceptance test: a fixture added to a watched folder is listed and

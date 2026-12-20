@@ -1,4 +1,4 @@
-## The coordinate-system state: what survey headers say of their unit, the
+## The coordinate-system state: survey file kinds and header units, the
 ## library's list, the system chosen for this run or a survey file, and the
 ## look-ups still to be answered. Session only, except what a project keeps
 ## of a choice (that write stays with the project).
@@ -17,7 +17,7 @@ type
     ## The coordinate systems of this run: survey headers, the library's list,
     ## choices, and the look-ups still waiting.
     heads: seq[SurveyHead]
-      ## what survey files' headers say of their unit, as read for the
+      ## file kinds and header units read for the
       ## import's window (`ckSurveyUnits`), by path
     headJobs: seq[HeadJob]
       ## the job checking each head, with a recheck asked during it (`again`)
@@ -74,7 +74,7 @@ const CrsLockedWords* = "The project's coordinate system cannot be changed while
   ## What a change of the project's system is told once a survey is imported.
 
 func heads*(crs: CrsState): lent seq[SurveyHead] {.inline.} =
-  ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
+  ## Survey file kinds and header units from `ckSurveyUnits`. The `done` flag is
   ## false until a file's first job answers.
   crs.heads
 
@@ -407,7 +407,7 @@ proc requestSurveyHead(crs: var CrsState; file: JoinFile; jobs: var Jobs; inbox:
 
 proc refreshSurveyHead*(crs: var CrsState; path: string; size: int64; modified: Time;
     jobs: var Jobs; inbox: var Inbox) =
-  ## Recheck a cached head when a disk observation differs from its stamp.
+  ## Recheck the cached kind and units when a disk observation differs from their stamp.
   let i = crs.surveyHead(path)
   if i < 0 or (crs.heads[i].size == size and crs.heads[i].modified == modified): return
   crs.requestSurveyHead(crs.heads[i].file, jobs, inbox)

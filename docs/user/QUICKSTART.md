@@ -196,6 +196,9 @@ are counted at the bottom, not listed.
 Opening a folder lists it and shows its first file; opening a file shows it and lists its
 folder beside it. Listing reads only the first few kilobytes of each file, in the
 background, so a folder of thousands of files lists without opening any of them.
+When a listed survey file changes size or modification time, **Type** updates in the same row.
+If the new contents are unrecognisable, the row says **unknown** until the file changes again
+or is removed.
 
 The **Kind** column, after Type, says what each seismic file is as a recording: **Shot**,
 **Continuous** or **Sliced**; the row's tooltip has the full words (shot gather, continuous
@@ -1942,7 +1945,10 @@ seismic file's traces, so that each trace has its source's and receiver's coordi
 changed**. The **Import survey** window goes in the order of the work:
 
 - **Survey files**: those loaded, ticked (untick one to leave it out); **Add files...**
-  adds SPS files (S, R, X, O) and SEG P1 files. If you choose a CSV file through
+  adds SPS files (S, R, X, O) and SEG P1 files. The window checks file types again when
+  you reopen it or add a file again, and when a listed file stops changing. A changed type
+  leaves the survey on the map as it was until you import again.
+  If you choose a CSV file through
   **All files**, the window refuses it. Below, the units the survey's coordinates
   are in come from the files' headers. The first 64 KiB are read on a background
   job when a file is chosen. SPS gives the unit in H20 and H201 (`feet` with

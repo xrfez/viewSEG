@@ -1,3 +1,5 @@
+## A second Add showed R while Files kept X. A loaded row without a cached
+## head kept its old kind on reopening or when listed after a rewrite.
 ## The "Import survey" window's units in the running frontend, headless,
 ## driven by SDL events as the user's mouse sends them: the user enters no
 ## unit when the headers say it.
@@ -209,9 +211,60 @@ proc unitsOnce() =
     drive(steps, @[record], fx.dir, answer)
     echo "tguijoinunits: ", steps.len, " steps, no unit typed"
 
+proc rewrittenKinds() =
+  withFixtures fx:
+    let sps = fx.surveySps()
+    let dir = fx.dir / "listed"
+    createDir(dir)
+    let path = dir / "change.sps"
+    copyFile(sps.x, path)
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[path] else: @[]
+    proc shows(f: FrameInfo; kind: FileKind): bool =
+      let i = f.core.fileList.find(path)
+      result = i >= 0 and f.core.fileList.entries[i].status == fsSteady and
+        f.core.fileList.entries[i].size == getFileSize(path) and
+        f.markOf("join.kind change.sps " & $kind).size.x > 0
+      if result:
+        doAssert f.core.fileList.entries.len == 1
+        doAssert f.core.fileList.entries[i].kind == kind, "Files disagrees with Import"
+    var steps: seq[Step] = @[]
+    steps.add Step(name: "list X", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[dir])), done: proc (f: FrameInfo): bool =
+      f.core.fileList.find(path) >= 0)
+    steps.add Step(name: "open Import survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
+      let item = f.markOf("menu.Import survey...")
+      if item.size.x > 0: f.click(item.centre)
+      f.markOf("join.add").size.x > 0)
+    steps.add Step(name: "add X", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.shows(fkSpsRelation))
+    steps.add Step(name: "show R in Files and Import", act: proc (f: FrameInfo) =
+      rewriteFile(path, readFile(sps.r))
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.shows(fkSpsReceiver))
+    steps.add Step(name: "show unknown in Files and Import", act: proc (f: FrameInfo) =
+      rewriteFile(path, "unrecognised"), done: proc (f: FrameInfo): bool =
+      f.shows(fkUnknown))
+    proc reads(f: FrameInfo): int =
+      result = 0
+      for job in f.core.jobs.list:
+        if job.spec.title == "Read the units of change.sps": inc result
+    var before = 0
+    steps.add Step(name: "remove the unknown file", act: proc (f: FrameInfo) =
+      before = f.reads()
+      removeWhenFree(path), done: proc (f: FrameInfo): bool =
+      result = f.core.fileList.entries.len == 0 and f.core.heads.len == 1 and
+        f.core.heads[0].problem.len > 0
+      if result:
+        doAssert f.reads() == before + 1, "expected one deletion check")
+    drive(steps, @[], fx.dir, answer)
+
 proc rewrittenUnits() =
   withFixtures fx:
     let path = fx.surveySpsIn("rewrite", "feet", "0.3048006096").s
+    let watched = fx.surveySpsIn("watched", "metres", "1.0").s
     let onMap = fx.surveySpsIn("on-map", "metres", "1.0").r
     let original = readFile(path)
     let metres = original.replace("0.3048006096", "1.0000000000")
@@ -303,6 +356,24 @@ proc rewrittenUnits() =
       result = f.markOf("join.survey on-map.r").size.x > 0
       if result:
         doAssert f.core.surveyHead(onMap) < 0, "a loaded file with known units reread its header")
+    steps.add Step(name: "close before changing a loaded file", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.add").size.x == 0)
+    steps.add Step(name: "replace the loaded R with X", act: proc (f: FrameInfo) =
+      rewriteFile(onMap, readFile(fx.surveySps().x)), done: proc (f: FrameInfo): bool = true)
+    steps.add openImport()
+    steps.add Step(name: "show X on reopening the loaded R", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool =
+      f.markOf("join.kind on-map.r SPS X").size.x > 0)
+    steps.add Step(name: "load S with known units", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckLoadSurvey, paths: @[watched])), done: proc (f: FrameInfo): bool =
+      f.markOf("join.survey watched.s").size.x > 0)
+    steps.add Step(name: "watch the loaded S", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckBrowse, paths: @[fx.dir])), done: proc (f: FrameInfo): bool =
+      f.core.fileList.find(watched) >= 0)
+    steps.add Step(name: "show R after rewriting the loaded S", act: proc (f: FrameInfo) =
+      rewriteFile(watched, readFile(fx.surveySps().r)), done: proc (f: FrameInfo): bool =
+      f.markOf("join.kind watched.s SPS R").size.x > 0)
     drive(steps, @[], fx.dir, answer)
 
 # ------------------------------------------------ land survey: pictures --
@@ -351,6 +422,7 @@ proc landSurvey(dir: string) =
 
 proc main*() =
 
+  rewrittenKinds()
   unitsOnce()
   rewrittenUnits()
 

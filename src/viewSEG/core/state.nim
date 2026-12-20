@@ -2168,8 +2168,7 @@ proc onDisk(state: var AppState; w: WatchedFile) =
 
 proc takeWatched(state: var AppState; m: sink Msg) =
   ## What a look at the folder found: files that appeared (marked new),
-  ## changed (marked as being written until they stop), stopped changing or
-  ## went; then the open files' changes, and "Follow the latest".
+  ## changed kind or stamp, settled or went. Then update open files and follow the latest.
   template f: untyped = state.files
   let listing = m.watchGen != 0 and m.watchGen == f.gen
   if m.problemChanged and listing:
@@ -2205,6 +2204,7 @@ proc takeWatched(state: var AppState; m: sink Msg) =
         template e: untyped = f.entries[i]
         let same = e.size == w.size and e.modified == w.modified
         if not same: e.kindState = ksUnread # its traces may have changed: read again
+        e.kind = w.kind
         e.size = w.size
         e.modified = w.modified
         if w.kind in SignatureFileKinds: e.sweep = w.sweep

@@ -39,7 +39,8 @@ filters. A newly created default project starts unfiltered. See
 [reopen a file with different options](docs/user/QUICKSTART.md#reopen-with-options)
 and keep the Seismic window on the same record, with the Aux window following it.
 Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name,
-check recording kinds and trace orders, and step through the results.
+check recording kinds and trace orders, and step through the results. Files and Import survey
+refresh the type of a listed survey file when its size or modification time changes.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1 files only) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
