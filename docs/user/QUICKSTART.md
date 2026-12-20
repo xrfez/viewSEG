@@ -200,7 +200,9 @@ When a listed survey file changes size or modification time, **Type** updates in
 If the file cannot be opened, the row keeps its last type while the watch retries.
 The spinner clears as soon as the size and modification time stop changing.
 If the new contents are unrecognisable, the row says **unknown** until the file changes again
-or is removed.
+or is removed. Its tooltip explains that the file is neither a seismic nor a survey file.
+Clicking the **unknown** row does nothing. If the file is loaded in the survey, **Messages**
+reports each type change once. The survey keeps the data you loaded.
 
 The **Kind** column, after Type, says what each seismic file is as a recording: **Shot**,
 **Continuous** or **Sliced**; the row's tooltip has the full words (shot gather, continuous
@@ -256,7 +258,7 @@ again in the same session takes the kinds already read and reads only the files 
 file that changes on disk is read again once it is steady, and every kind is read again when the
 vendor header maps change, since a start time may come from a vendor block.
 
-- **Click a file** to show it in the Seismic window, in place of the one shown. The display
+- **Click a seismic file** to show it in the Seismic window, in place of the one shown. The display
   (mode, gain, filters, sort order, display header) and the scales stay as they were, so records
   compare one after the other. **Click a survey file** to load it into the survey: a pin
   marks it once loaded (its tooltip says what it holds); the Seismic window stays as it is.
@@ -293,7 +295,7 @@ writes into it while you work appear in the list by themselves (no refresh neede
 - A file that **appeared** after the folder was listed is marked with a **dot** until you
   show it.
 - A file whose size or time **changed** at the last look is marked with a **spinner** and
-  its name is dimmed: it is being written. It stays listed, and you can click it to see
+  its name is dimmed: it is being written. It stays listed. Click a seismic file to see
   what is there so far.
 - A file that has stopped changing but **ends before its last trace** is marked with a
   warning sign: it is still being written (the writer paused), or it was cut short.

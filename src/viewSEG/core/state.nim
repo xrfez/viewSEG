@@ -2167,8 +2167,7 @@ proc onDisk(state: var AppState; w: WatchedFile) =
     state.showAgain(w.path)
 
 proc takeWatched(state: var AppState; m: sink Msg) =
-  ## What a look at the folder found: files that appeared (marked new),
-  ## changed kind or stamp, settled or went. Then update open files and follow the latest.
+  ## Updates Files and open files, reports type changes in the loaded survey and follows the latest.
   template f: untyped = state.files
   let listing = m.watchGen != 0 and m.watchGen == f.gen
   if m.problemChanged and listing:
@@ -2177,9 +2176,7 @@ proc takeWatched(state: var AppState; m: sink Msg) =
         ". The list keeps what it had; the folder is looked at again until it can be read.")
     else:
       state.log.add(sevInfo, "files", "The folder " & f.title & " can be looked at again.")
-  # Files gone and new are taken out and put in after the look's changes:
-  # one by one when they are few, else in one pass (`replaceEntries`), as
-  # one by one each moves every entry after it.
+  # Batch large changes with `replaceEntries` to avoid shifting the list for each file.
   var gone: seq[int]
   var fresh: seq[FileEntry]
   var sweepsChanged = false # a signature file came, went or changed: the pairs are made again
@@ -2204,6 +2201,9 @@ proc takeWatched(state: var AppState; m: sink Msg) =
         template e: untyped = f.entries[i]
         let same = e.size == w.size and e.modified == w.modified
         if not same: e.kindState = ksUnread # its traces may have changed: read again
+        if e.kind != w.kind and state.survey.layers.findFile(w.path) >= 0:
+          state.log.add(sevWarning, "files", e.name & " now reads as " & $w.kind &
+            "; the survey keeps what was loaded")
         e.kind = w.kind
         e.size = w.size
         e.modified = w.modified

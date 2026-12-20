@@ -46,6 +46,11 @@
 ## import (a new serial), so a row that never left feet cannot pass the final check
 ## by being already at feet. Removing the recheck at joindialog.nim:586 fails the final check.
 ##
+## Without the loaded-file check an added file drew a warning. Without the type
+## comparison, settling repeated the notice. Skipping unknown lost its notice.
+## Without the unknown-row checks the tooltip gave no explanation and a click
+## started a seismic open.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
 
@@ -253,6 +258,8 @@ proc rewrittenKinds() =
         if job.spec.title == "Read the units of change.sps": inc result
     var before = 0
     steps.add Step(name: "remove the unknown file", act: proc (f: FrameInfo) =
+      for entry in f.core.log:
+        doAssert "change.sps now reads as" notin entry.text, "unloaded file warning"
       before = f.reads()
       removeWhenFree(path), done: proc (f: FrameInfo): bool =
       result = f.core.fileList.entries.len == 0 and f.core.heads.len == 1 and
@@ -371,9 +378,42 @@ proc rewrittenUnits() =
     steps.add Step(name: "watch the loaded S", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckBrowse, paths: @[fx.dir])), done: proc (f: FrameInfo): bool =
       f.core.fileList.find(watched) >= 0)
+    proc checked(f: FrameInfo; kind: FileKind): bool =
+      let i = f.core.fileList.find(watched)
+      result = i >= 0 and f.core.fileList.entries[i].status == fsSteady and
+        f.core.fileList.entries[i].kind == kind and
+        f.markOf("join.kind watched.s " & $kind).size.x > 0
+      if result:
+        let layer = f.core.survey.findFile(watched)
+        doAssert layer >= 0 and f.core.survey.layers[layer].kind == fkSpsSource
+        var count = 0
+        for entry in f.core.log:
+          if entry.text == "watched.s now reads as " & $kind & "; the survey keeps what was loaded":
+            inc count
+        doAssert count == 1, "expected one notice for " & $kind & ", got " & $count
     steps.add Step(name: "show R after rewriting the loaded S", act: proc (f: FrameInfo) =
       rewriteFile(watched, readFile(fx.surveySps().r)), done: proc (f: FrameInfo): bool =
-      f.markOf("join.kind watched.s SPS R").size.x > 0)
+      f.checked(fkSpsReceiver))
+    steps.add Step(name: "show unknown for the loaded S", act: proc (f: FrameInfo) =
+      rewriteFile(watched, "unrecognised"), done: proc (f: FrameInfo): bool =
+      f.checked(fkUnknown))
+    const row = "files.row watched.s"
+    steps.add Step(name: "close Import survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.add").size.x == 0 and f.markOf(row).size.x > 0)
+    steps.add Step(name: "explain the unknown row", act: proc (f: FrameInfo) =
+      f.moveMouse(f.markOf(row).centre), done: proc (f: FrameInfo): bool =
+      result = false
+      for tip in f.markNames("files.tooltip " & watched):
+        doAssert "neither a seismic nor a survey file" in tip, "missing unknown explanation"
+        result = true)
+    steps.add Step(name: "focus Files", act: proc (f: FrameInfo) =
+      f.click(f.markOf(row).centre), done: proc (f: FrameInfo): bool = true)
+    steps.add Step(name: "click the unknown row", act: proc (f: FrameInfo) =
+      f.click(f.markOf(row).centre), done: proc (f: FrameInfo): bool =
+      for job in f.core.jobs.list:
+        doAssert job.spec.title != "Open watched.s", "opened unknown as seismic"
+      result = true)
     drive(steps, @[], fx.dir, answer)
 
 # ------------------------------------------------ land survey: pictures --

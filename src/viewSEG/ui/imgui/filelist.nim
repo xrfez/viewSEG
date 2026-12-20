@@ -90,7 +90,7 @@ proc tip(text: string; dim = Rgba()): bool {.discardable.} =
     igEndTooltip()
     result = true
 
-proc optionTip(text: string; marks: var Marks; dim = Rgba()) =
+proc tip(text: string; marks: var Marks; dim = Rgba()) =
   if tip(text, dim): marks.mark("files.tooltip " & text)
 
 func filterText(ui: FileListUi): string = $cast[cstring](addr ui.filter[0])
@@ -239,7 +239,7 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
     res.actions.incl maOpenFolder
   marks.mark("files.open folder")
   focused(marks)
-  optionTip(foOpenFolder.filesTip(st), marks, t.roles[rlTextDim])
+  tip(foOpenFolder.filesTip(st), marks, t.roles[rlTextDim])
   igSameLine(0, -1)
   let asked = if f.folder.len > 0: @[f.folder] else: f.asked
   igBeginDisabled(asked.len == 0)
@@ -662,7 +662,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       pushRowTabStop(shown)
       if igSelectable_Bool("##row", e.path == f.chosen,
           ImGui_SelectableFlags_SpanAllColumns.cint, ImVec2_c(x: 0, y: 0)) and
-          e.path != f.chosen and ui.focus.acts:
+          e.kind != fkUnknown and e.path != f.chosen and ui.focus.acts:
         res.commands.add(if survey: Command(kind: ckLoadSurvey, paths: @[e.path])
           else: Command(kind: ckShowFile, panel: MainPanel, path: e.path))
       popRowTabStop()
@@ -681,9 +681,11 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       tip(e.path & "\n" & sizeText(e.size) & ", modified " & dateText(e.modified) &
         (if kindTip(e).len > 0: "\n" & kindTip(e) else: "") &
         (if orderTip(e).len > 0: "\n" & orderTip(e) else: "") & markText(e) &
-        (if survey: surveyText(e, st) else: openedText(e, st)) &
+        (if survey: surveyText(e, st)
+        elif e.kind == fkUnknown: "\nThis is neither a seismic nor a survey file."
+        else: openedText(e, st)) &
         (if failed: "\nIt could not be " & (if survey: "loaded" else: "opened") &
-          ": Messages says why." else: ""))
+          ": Messages says why." else: ""), marks)
       # The mark and the name, over the row's selectable.
       igSameLine(0, 0)
       igSetCursorPosX(x)
@@ -826,7 +828,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
           windowPatch: WindowPatch(filter: some(typed)))
     marks.mark("files.filter")
     focused(marks)
-    optionTip(foFilter.filesTip(st), marks)
+    tip(foFilter.filesTip(st), marks)
     igSameLine(0, -1)
     if following: # drawn selected, as the plot's toggles are
       igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
@@ -835,7 +837,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     if following: igPopStyleColor(2)
     marks.mark("files.follow")
     focused(marks)
-    optionTip(foFollow.filesTip(st), marks)
+    tip(foFollow.filesTip(st), marks)
     var subs = st.includesSubfolders
     if igCheckbox((foSubfolders.filesLabel & "##filesubs").cstring, addr subs):
       result.commands.add Command(kind: ckSubfolders, subfolders: subs)
@@ -850,7 +852,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
           addr listed): result.toggleSignatures = true
       marks.mark("files.signatures")
       focused(marks)
-      optionTip(foSignatures.filesTip(st), marks)
+      tip(foSignatures.filesTip(st), marks)
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.keys.afterLast()
     ui.drawRows(st, f, t, marks, result)
