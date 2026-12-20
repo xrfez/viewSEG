@@ -49,6 +49,8 @@ type
       ## The explanations of Generate's previews, as drawn in the last frame.
     leapProblem*: proc (): string {.closure.}
       ## Why the open Leap seconds window refuses Apply, or empty when there is no refusal.
+    memoryOptions*: proc (): seq[OptionDoc] {.closure.}
+      ## The File memory controls with the choices shown in its window.
     reopenOptions*: proc (): seq[OptionDoc] {.closure.}
       ## The Reopen dialog's current rows, including edits while it is open.
     seismicOptions*: proc (): seq[OptionDoc] {.closure.}

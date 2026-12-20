@@ -246,6 +246,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `generateOptions` | no | The Generate a reference controls without draft edits. Only when named. |  |
 | `sliceOptions` | no | The Slice by shot log controls and accepted choices. Only when named. |  |
 | `leapOptions` | no | The Leap seconds controls and reasons for disabled actions. Only when named. |  |
+| `memoryOptions` | no | The File memory controls and reasons for disabled actions. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -726,6 +727,18 @@ The draft values stay private. With the window closed, Apply has no draft to che
 
 The four leap-second actions belong to the user in the window. The separate `leapSeconds`
 part gives the table in use and its settings path.
+
+### File memory controls
+
+Request `{"parts":["memoryOptions"]}` for the [File memory](project.md) labels and tooltips
+in draw order. A disabled control gives the reason shown in its tooltip. The window's
+selection, **days** field and confirmations affect the rows while the window is open.
+The age limit comes from settings. The separate `memory` part lists what the window last
+read about files and the records database.
+
+**Refresh** sends `list file memory` followed by `look at records database`, at look level.
+The removal buttons open confirmations in the window. The user makes removals and changes
+the age limit there.
 
 ### Commands
 

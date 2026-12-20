@@ -4,7 +4,8 @@
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
-  gendocs, geometry, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs,
+  gendocs, geometry, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits, memorydocs,
+  optiondocs,
   outputbinarydocs, outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
   projectdocs, seismicdocs, settingsdocs,
@@ -135,6 +136,8 @@ const
       about: "The Slice by shot log controls and accepted choices. Only when named."),
     StatePart(name: "leapOptions",
       about: "The Leap seconds controls and reasons for disabled actions. Only when named."),
+    StatePart(name: "memoryOptions",
+      about: "The File memory controls and reasons for disabled actions. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1396,6 +1399,9 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
   if parts != nil and "leapOptions" in wanted:
     let why = if fe.leapProblem != nil: fe.leapProblem() else: ""
     r["leapOptions"] = optionsJson(leapDocs(state.leapFilePath(), why))
+  if parts != nil and "memoryOptions" in wanted:
+    r["memoryOptions"] = if fe.memoryOptions != nil: optionsJson(fe.memoryOptions())
+      else: optionsJson(state.memoryDocs())
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1501,6 +1507,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## `leapSeconds` gives the current table in the window's order.
+  ## `memoryOptions` gives the File memory controls and disabled reasons when named.
   ## `leapOptions` includes the open window's Apply refusal and omits draft values.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot

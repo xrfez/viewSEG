@@ -1,3 +1,7 @@
+## A changed Refresh label in the File memory table with the old label drawn fails
+## "File memory refresh label differs from the named read". A changed Refresh explain
+## with the old tooltip drawn fails "File memory refresh tooltip matches the named read did
+## not happen".
 ## Checking an unopened draft refused Apply before the Leap seconds window opened.
 ## With the date instructions as the disabled Apply tooltip, the January 2020 hover failed.
 ## Drawing "Slice the folder" literally while its row said "Slice every recording"
@@ -105,11 +109,11 @@
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
-import std/[assertions, json, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
 import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
-import viewSEG/core/[explain, gendocs, geometry, join, refdocs, state, vibdocs, windowbook]
+import viewSEG/core/[edits, explain, gendocs, geometry, join, refdocs, state, vibdocs, windowbook]
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
@@ -123,11 +127,13 @@ from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/project import MaxOutputTexts
 from viewSEG/core/reportdocs import relationsLayer
+import viewSEG/core/records/[queries, schema]
+import viewSEG/core/store/db
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
-from viewSEG/ui/imgui/icons import IconOpenFolder
+from viewSEG/ui/imgui/icons import IconOpenFolder, IconRefresh, IconTrash
 from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText,
   dkCutDest, dkCutSourceFolder
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
@@ -1890,6 +1896,64 @@ proc main*() =
         doAssert row["id"].getStr == "leap.apply" and not row["available"].getBool
         doAssert row{"whyNot"}.getStr == Why and row["explain"].getStr == Why)
     click("leap.reset")
+
+    let gonePath = fx.dir / "missing-record.sgy"
+    proc seedGone(f: FrameInfo) =
+      var conn = db.open(f.core.recordsFile, RecordsAppId, Migrations, dmReadWrite)
+      defer: conn.close()
+      let seen = nsOf(initTime(1_577_836_800, 0))
+      let edits = EditLists(allReversed: true)
+      conn.writing ch:
+        let id = conn.upsertContent(ch, 5000, 1, none(uint64), 0, seen)
+        doAssert conn.upsertSighting(ch, id, gonePath, gonePath.extractFilename, seen, seen)
+        doAssert conn.writeEdits(ch, id, 0, edits.toEditsRow(seen)).outcome == ewWritten
+    step("a remembered record that is gone", seedGone, after(2))
+    click("menu.Edit")
+    click("menu.File memory...")
+    step("the missing file and its removal plan", noop, proc (f: FrameInfo): bool =
+      f.markOf("memory.refresh").size.x > 0 and not f.core.memoryList.listing and
+        f.core.recordsPage.planned and f.core.recordsPage.plan.len > 0 and
+        f.core.memoryList.records.anyIt(it.path == gonePath and it.gone))
+
+    proc memoryTip(id: string; icon = ""; modal = "") =
+      let mark = "memory." & id
+      proc checkLabel(f: FrameInfo) =
+        let rows = f.report("""{"parts":["memoryOptions"]}""")["memoryOptions"]["options"]
+        var label = ""
+        for row in rows:
+          if row["id"].getStr == mark:
+            label = row["label"].getStr
+        doAssert label.len > 0, "missing File memory label for " & mark
+        let rect = f.markOf(if id == "age": mark & ".label" else: mark)
+        let window = igFindWindowByName(("###memory" & modal).cstring)
+        doAssert rect.size.x > 0 and window != nil, mark & " is not shown"
+        var inset = igGetStyle().FramePadding
+        if id == "days":
+          let scale = igGetIO_Nil().DisplayFramebufferScale.x
+          let width = igCalcTextSize(label.cstring, nil, false, -1).x
+          inset.x = rect.size.x / scale - width
+        elif id == "age":
+          inset = ImVec2_c()
+        let text = if icon.len == 0: label else: icon & "  " & label
+        doAssert drawsLabel(window.DrawList, rect, text, inset),
+          "File memory " & id & " label differs from the named read"
+      step("File memory " & id & " label matches the named read", checkLabel, after(2))
+      reportTip("File memory", "memory", id, mark)
+
+    memoryTip("refresh", IconRefresh)
+    for id in ["remove", "gone", "compact", "old"]:
+      memoryTip(id, IconTrash)
+    memoryTip("days")
+    memoryTip("age")
+    click("memory.about")
+    click("memory.gone")
+    memoryTip("confirm.remove", IconTrash, ".confirm")
+    memoryTip("confirm.cancel", modal = ".confirm")
+    click("memory.confirm.cancel")
+    click("memory.compact")
+    memoryTip("compact.go", IconTrash, ".compact.confirm")
+    memoryTip("compact.cancel", modal = ".compact.confirm")
+    click("memory.compact.cancel")
 
     var at = 0
     var started = false

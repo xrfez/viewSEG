@@ -51,10 +51,11 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, sequtils, strutils, times]
+import std/[json, math, monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/schema
+import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/memorylist
 import utils/[defaultproj, fixtures, records, steps, waiting]
@@ -372,6 +373,29 @@ proc main*() =
     doAssert "(recordsAgeDays 30)" in readFile(config / "settings.nif"),
       "the age limit typed was not saved"
     echo "tguimemory: ", steps.len, " steps"
+
+    steps.setLen(0)
+    at = 0
+    started = false
+    menu("File memory without a project", "Edit", "File memory...", proc (f: FrameInfo): bool =
+      f.markOf("memory.refresh").size.x > 0 and f.core.memoryList.listed)
+    step("File memory controls without a project", noop, proc (f: FrameInfo): bool =
+      doAssert not f.core.inProject
+      let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["memoryOptions"]}"""))
+      let part = parseJson(reply["content"][0]["text"].getStr)["memoryOptions"]
+      for row in part["options"]:
+        let id = row["id"].getStr
+        let enabled = id in ["memory.refresh", "memory.days", "memory.age"]
+        doAssert row["available"].getBool == enabled, id
+        if id == "memory.days":
+          doAssert row["value"].getStr == "90", "the visible days field is missing"
+      true)
+    clickOn("try refreshing without a database", "memory.refresh", proc (f: FrameInfo): bool =
+      wait > 3 and f.core.memoryList.problems.anyIt("nothing is remembered" in it))
+    doAssert run(RunOptions(windowSize: (1600, 1000), theme: forceDark,
+      userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+      onFrame: onFrame)) == 0
+    doAssert failed.len == 0 and at == steps.len, failed
 
 when isMainModule:
   main()

@@ -138,7 +138,8 @@ The local [records database](docs/architecture.md#the-programs-own-files) holds 
 survey, edits, first-break marks, shot table and job counts,
 including [SNR figures for each receiver and shot](docs/project.md#the-projects-job-counts).
 [File memory](docs/project.md)
-shows how many pick marks each file keeps before you remove records. The
+shows how many pick marks each file keeps before you remove records. Its
+[controls](docs/agent-control.md#file-memory-controls) are available through the state read. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored
 marks on the displayed record or receiver gather.
 Reopening restores the survey from that database. After a project folder

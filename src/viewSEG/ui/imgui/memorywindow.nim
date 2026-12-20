@@ -21,10 +21,10 @@
 ## A floating window, as "Import survey" is; it reads the store again
 ## (`ckFileMemory`, `ckLookDatabase`) when it opens and on Refresh.
 
-import std/sequtils
+import std/[options, sequtils]
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/state
+import ../../core/[memorydocs, optiondocs, state]
 import ../../view/[memorylist, theme]
 import chrome, focus, icons, placement, style
 
@@ -37,11 +37,11 @@ type
     shown*: bool
     bringUp: bool
     placeAgain: bool
-    ask: bool            ## read the store again next frame
+    ask: bool              ## read the store again next frame
     focus: FocusClicks
-    selected: string     ## the selected entry's document; "" for none
-    days*: int32 = 90    ## "not opened for" this many days
-    asked: Removal       ## a removal waiting for its confirmation
+    selected: string       ## the selected entry's document; "" for none
+    days*: int32 = 90      ## "not opened for" this many days
+    asked: Removal         ## a removal waiting for its confirmation
     going: seq[MemoryRow]
       ## the entries it takes away, as they were listed when it was asked
       ## for (a listing that comes meanwhile changes the rows, not these)
@@ -52,6 +52,7 @@ type
     offers: int ## the plans the database's opening showed: one more opens the window
     rows: seq[MemoryRow] ## the listing's rows, made again when it changes
     rowsRev: int = -1 ## the listing's revision they were made from
+    choices: MemoryChoices ## the selection, days and confirmations shown in the current frame
 
   MemoryOutput* = object
     commands*: seq[Command]
@@ -74,18 +75,25 @@ proc tip(text: string) =
     igPopTextWrapPos()
     igEndTooltip()
 
-proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
-  igBeginDisabled(not enabled)
-  result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
+proc memoryOptions*(ui: MemoryUi; st: AppState): array[MemoryOption, OptionDoc] =
+  ## Gives the currently drawn choices, or the controls without drafts when closed.
+  if ui.shown and ui.choices.days.isSome:
+    result = st.memoryDocs(ui.choices)
+  else:
+    result = st.memoryDocs()
+
+proc button(row: OptionDoc; icon: string; marks: var Marks): bool =
+  igBeginDisabled(not row.available)
+  result = igButton((icon & "  " & row.label).cstring, ImVec2_c(x: 0, y: 0))
   igEndDisabled()
-  marks.mark(mark)
-  tip(help)
+  marks.mark(row.id)
+  tip(row.explain)
 
 const
   confirmId = "Remove from the file memory?###memory.confirm"
   compactId = "Remove old records?###memory.compact.confirm"
 
-proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
+proc drawConfirm(ui: var MemoryUi; st: AppState; res: var MemoryOutput; marks: var Marks) =
   ## The confirmation: what the removal asked for takes away, then Remove or
   ## Cancel.
   if ui.popup:
@@ -95,6 +103,7 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
   centreModal(confirmId)
   if igBeginPopupModal(confirmId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
     marks.markWindow("memory.confirm")
+    ui.choices.confirmingForget = true
     let n = ui.going.len
     igTextWrapped("%s", (if n == 1: "This is forgotten:" else: $n &
       " files are forgotten:").cstring)
@@ -106,22 +115,24 @@ proc drawConfirm(ui: var MemoryUi; res: var MemoryOutput; marks: var Marks) =
     igTextWrapped("%s", ("Their saved trace edits, choices and pick marks will be deleted. " &
       "The files themselves are not touched.").cstring)
     igSeparator()
-    if igButton((IconTrash & "  Remove").cstring, ImVec2_c(x: 0, y: 0)):
+    let remove = st.memoryDoc(moConfirmRemove, ui.choices)
+    if igButton((IconTrash & "  " & remove.label).cstring, ImVec2_c(x: 0, y: 0)):
       var docs: seq[string]
       for r in ui.going: docs.add r.doc
       res.commands.add Command(kind: ckForgetFiles, forget: docs)
       if ui.selected in docs: ui.selected = ""
       ui.going.setLen 0
       igCloseCurrentPopup()
-    marks.mark("memory.confirm.remove")
-    tip("Forget these files' edits, choices and pick marks (the files themselves stay)")
+    marks.mark(remove.id)
+    tip(remove.explain)
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
+    let cancel = st.memoryDoc(moConfirmCancel, ui.choices)
+    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)) or
+        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
       ui.going.setLen 0
       igCloseCurrentPopup()
-    marks.mark("memory.confirm.cancel")
-    tip("Keep them in the file memory (Escape)")
+    marks.mark(cancel.id)
+    tip(cancel.explain)
     igEndPopup()
 
 proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
@@ -135,6 +146,7 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
   centreModal(compactId)
   if igBeginPopupModal(compactId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
     marks.markWindow("memory.compact.confirm")
+    ui.choices.confirmingCompact = true
     let page = st.recordsPage
     if page.planRevision != ui.compactPlan: igCloseCurrentPopup()
     igTextWrapped("%s", planWords(page.plan, page.planBefore).cstring)
@@ -147,30 +159,25 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
       "The database keeps its size and reuses the space. " &
       "The files themselves are not touched; files open now are kept.").cstring)
     igSeparator()
-    let identifying = st.fileIdentifying
-    igBeginDisabled(identifying)
-    if igButton((IconTrash & "  Remove old records").cstring, ImVec2_c(x: 0, y: 0)) and
-        not identifying:
+    let go = st.memoryDoc(moCompactGo, ui.choices)
+    if button(go, IconTrash, marks) and go.available:
       res.commands.add Command(kind: ckCompactDatabase, planRevision: ui.compactPlan)
       igCloseCurrentPopup()
-    igEndDisabled()
-    marks.mark("memory.compact.go")
-    if identifying: marks.mark("memory.compact.go.disabled")
-    tip(if identifying: IdentifyingWhy else:
-      "Remove what is listed. The file keeps its size and reuses the space (it starts " &
-      "at once; work goes on)")
+    if not go.available: marks.mark("memory.compact.go.disabled")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
+    let cancel = st.memoryDoc(moCompactCancel, ui.choices)
+    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)) or
+        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
       igCloseCurrentPopup()
-    marks.mark("memory.compact.cancel")
-    tip("Keep everything (Escape)")
+    marks.mark(cancel.id)
+    tip(cancel.explain)
     igEndPopup()
 
 proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     marks: var Marks): MemoryOutput =
   ## The window, titled `title`, while it is open. It opens by itself on the compaction plan
   ## an opening of the records database found files older than the age limit in.
+  ui.choices = MemoryChoices()
   if st.recordsPage.offers != ui.offers:
     ui.offers = st.recordsPage.offers
     ui.open()
@@ -292,42 +299,36 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       for i, r in rows:
         if r.doc == ui.selected: x = i
       x
-    let enabled = not list.listing
-    if button(IconTrash & "  Remove", "memory.remove", "Forget the file selected in the " &
-        "list", enabled and at >= 0, marks) and ui.focus.acts:
+    let gone = goneRows(rows)
+    let old = notOpenedFor(rows, int(ui.days))
+    ui.choices = MemoryChoices(selected: at >= 0, days: some(int(ui.days)),
+      gone: gone.len, old: old.len)
+    if button(st.memoryDoc(moRemove, ui.choices), IconTrash, marks) and ui.focus.acts:
       (ui.asked, ui.going, ui.popup) = (rmSelected, @[rows[at]], true)
     igSameLine(0, -1)
-    let gone = goneRows(rows)
-    if button(IconTrash & "  Remove the gone (" & $gone.len & ")", "memory.gone",
-        "Forget the files that are not where they were last seen", enabled and gone.len > 0,
-        marks) and ui.focus.acts:
+    if button(st.memoryDoc(moGone, ui.choices), IconTrash, marks) and ui.focus.acts:
       (ui.asked, ui.going, ui.popup) = (rmGone, gone.mapIt(rows[it]), true)
     igSameLine(0, -1)
-    if button(IconRefresh & "  Refresh", "memory.refresh", "Read the file memory again",
-        enabled, marks):
+    if button(st.memoryDoc(moRefresh, ui.choices), IconRefresh, marks):
       ui.ask = true
     igSameLine(0, -1)
-    let identifying = st.fileIdentifying
-    if button(IconTrash & "  Remove old records", "memory.compact", if identifying:
-        IdentifyingWhy
-        else: "Remove what the plan names. The file keeps its size and reuses the space; " &
-        "asks first", page.planned and page.plan.len > 0 and
-        not page.compacting and not identifying, marks) and ui.focus.acts:
+    let compact = st.memoryDoc(moCompact, ui.choices)
+    if button(compact, IconTrash, marks) and ui.focus.acts:
       (ui.compactPlan, ui.compactPopup) = (page.planRevision, true)
-    if identifying:
+    if compact.whyNot == IdentifyingWhy:
       marks.mark("memory.compact.disabled")
       marks.mark("memory.compact tip " & IdentifyingWhy)
-    let old = notOpenedFor(rows, int(ui.days))
-    if button(IconTrash & "  Remove those not opened for", "memory.old",
-        "Forget the files not opened for this many days or more (" & $old.len & " now)",
-        enabled and old.len > 0, marks) and ui.focus.acts:
+    if button(st.memoryDoc(moOld, ui.choices), IconTrash, marks) and ui.focus.acts:
       (ui.asked, ui.going, ui.popup) = (rmOld, old.mapIt(rows[it]), true)
     igSameLine(0, -1)
+    let days = st.memoryDoc(moDays, ui.choices)
     igSetNextItemWidth(igGetFontSize() * 6)
-    discard igInputInt("days", addr ui.days, 1, 30, 0)
+    discard igInputInt(days.label.cstring, addr ui.days, 1, 30, 0)
     ui.days = clamp(ui.days, 0, 100_000)
-    marks.mark("memory.days")
-    tip("Files not opened for this many days or more are the ones that button forgets")
+    ui.choices.days = some(int(ui.days))
+    marks.mark(days.id)
+    tip(days.explain)
+    let ageDoc = st.memoryDoc(moAge, ui.choices)
     var age = int32(st.settings.recordsAgeDays)
     igSetNextItemWidth(igGetFontSize() * 6)
     if igInputInt("##memory.age", addr age, 1, 30, 0) and
@@ -336,13 +337,12 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
       s.recordsAgeDays = clamp(int(age), 0, MaxRecordsAgeDays)
       result.commands.add Command(kind: ckSettings, settings: s)
       result.commands.add Command(kind: ckLookDatabase)
-    marks.mark("memory.age")
-    tip("A file not seen for this many days is in the plan, and each time the records " &
-      "database opens, a plan holding one opens this window (nothing goes unless you " &
-      "confirm it). 0: no age limit, and nothing done by itself. Kept in the settings")
+    marks.mark(ageDoc.id)
+    tip(ageDoc.explain)
     igSameLine(0, -1)
-    igTextUnformatted("days: the age limit for removing old records (0: none)", nil)
-    ui.drawConfirm(result, marks)
+    igTextUnformatted(ageDoc.label.cstring, nil)
+    marks.mark("memory.age.label")
+    ui.drawConfirm(st, result, marks)
     ui.drawCompact(st, rows, result, marks)
     ui.focus.settle()
   igEnd()

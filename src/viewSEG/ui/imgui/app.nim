@@ -60,6 +60,7 @@ import ../../platform/[diskspace, paths, trayguard]
 import ../../remote/control
 import curveplot as curveplotui
 from leapdialog import draftProblem
+from memorywindow import memoryOptions
 import ../../view/[breakbars, breakpaint, plotink]
 import agentshot, chrome, dpi, filelist, frames, genpreview, headerswindow, joindialog,
   cutgatherdialog, mapwindow, messages, vibfolderwindow, plotwindows, projectwindow,
@@ -715,6 +716,7 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
     ui.map.show(view)
     true
   result.leapProblem = proc (): string = ui.leap.draftProblem()
+  result.memoryOptions = proc (): auto = @(ui.memory.memoryOptions(ui.core))
   result.reopenOptions = proc (): auto = ui.reopen.reopenOptions(ui.core)
   result.mapOptions = proc (): auto = ui.map.mapOptions(ui.core)
   result.seismicOptions = proc (): auto = ui.trace.seismicOptions(ui.core, ui.look.theme)

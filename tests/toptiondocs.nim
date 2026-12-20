@@ -79,7 +79,7 @@
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
   headersdocs, leapdocs,
-  mapdocs, mapkinds, optiondocs, outputdocs,
+  mapdocs, mapkinds, memorydocs, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   refdocs, reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
   slicedocs,
@@ -130,6 +130,31 @@ proc main*() =
       doAssert (row.refused.len > 0) == (kind.len == 0), row.id
     doAssert "phaseDeg" in ReferenceWords[roPhase].change
     doAssert "refNewName" in ReferenceWords[roName].change
+  block memoryOptions:
+    var state = initAppState()
+    defer: state.shutdown()
+    let rows = state.memoryDocs(MemoryChoices(selected: true, days: some(35), gone: 2,
+      old: 3, confirmingForget: true, confirmingCompact: true))
+    const Labels = ["Remove", "Remove the gone (2)", "Refresh", "Remove old records",
+      "Remove those not opened for", "days", "days: the age limit for removing old records (0: none)",
+      "Remove", "Cancel", "Remove old records", "Cancel"]
+    for option, row in rows:
+      doAssert row.id == $option and row.label == Labels[ord(option)], $row
+      doAssert row.explain.len > 0, $row
+      doAssert (row.change.len == 0) != (row.refused.len == 0), $row
+    doAssert rows[moDays].value == "35" and rows[moDays].unit == "days"
+    doAssert rows[moAge].value == $state.settings.recordsAgeDays and rows[moAge].unit == "days"
+    doAssert rows[moOld].explain ==
+      "Forget the files not opened for this many days or more (3 now)"
+    doAssert rows[moRefresh].change ==
+      "command \"list file memory\", then \"look at records database\". " &
+      "Read the results in memory. Requires look."
+    for option in [moRemove, moGone, moOld, moConfirmRemove]:
+      doAssert rows[option].refused == writeRefused(ckForgetFiles)
+    for option in [moCompact, moCompactGo]:
+      doAssert rows[option].refused == writeRefused(ckCompactDatabase)
+    doAssert rows[moAge].refused == writeRefused(ckSettings)
+
   block leapOptions:
     const
       suffixes = ["year", "month", "plus", "minus", "apply", "remove", "reload", "reset"]

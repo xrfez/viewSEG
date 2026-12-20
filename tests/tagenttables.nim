@@ -1,3 +1,5 @@
+## Without registration, the named memoryOptions part is refused.
+## With disabled File memory controls reported as available, the read fails "remove availability".
 ## Calling a missing leap draft hook crashed the named read without a frontend.
 ## Reusing the date instructions for Apply failed the enabled tooltip check.
 ## Without the missing project reason, Slice asks for a template or set in a closed project.
@@ -290,6 +292,7 @@ from viewSEG/core/itempool import MaxItemThreads
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, leapGenNow, pathLine, publishLeapGen
+from viewSEG/core/reads/files import recordsOn
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
@@ -3858,6 +3861,62 @@ proc main*() =
       doAssert st.settle(st.projectDbs.listWhy.len > 0 and not st.projectDbs.listing),
         "the unreadable list gave no reason"
       doAssert st.status == "The list could not be read: " & st.projectDbs.listWhy, st.status
+
+  block memoryOptionsPart:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const Named = """{"parts":["memoryOptions"]}"""
+      proc check(listing = false) =
+        let reply = st.stateReport(Frontend(), Named)
+        doAssert not reply.isError, "the named memoryOptions part was refused: " & reply
+        let rows = reply.body["memoryOptions"]["options"]
+        let ids = ["remove", "gone", "refresh", "compact", "old", "days", "age",
+          "confirm.remove", "confirm.cancel", "compact.go", "compact.cancel"]
+        doAssert rows.len == ids.len, "a File memory control is missing"
+        for i in 0..<rows.len:
+          let row = rows[i]
+          let id = ids[i]
+          let enabled = id in ["days", "age"] or (id == "refresh" and not listing)
+          doAssert row["id"].getStr == "memory." & id, $row
+          doAssert row["available"].getBool == enabled, id & " availability"
+          let why = row{"whyNot"}.getStr
+          doAssert (why.len == 0) == enabled, id & " disabled reason"
+          if not enabled:
+            doAssert row["explain"].getStr == why, id & " tooltip must show its disabled reason"
+          if listing and id in ["remove", "gone", "refresh", "old"]:
+            doAssert why == "The file memory is being read", id & " listing reason"
+        doAssert rows[6]["value"].getStr == $st.settings.recordsAgeDays
+        doAssert rows[5]["value"].getStr == "", "the read invented a draft number of days"
+      check()
+      doAssert not st.inProject
+      doAssert not st.stateReport(Frontend(), "{}").body.hasKey("memoryOptions"),
+        "the overview includes File memory controls"
+      doAssert not st.stateReport(Frontend(), """{"parts":["memory"]}""").body.hasKey(
+        "memoryOptions")
+      doAssert "memoryOptions" in toolList()
+      st.apply(Command(kind: ckLookDatabase))
+      doAssert toSeq(st.log.items)[^1].text ==
+        "Ignored \"look at records database\": the records database is not open."
+      st.rememberFilesIn(fx.dir)
+      st.apply(Command(kind: ckNewProject, projectPath: fx.dir / "memory project"))
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project did not open"
+      check()
+      doAssert st.settle(st.recordsOn), "the records database did not open"
+      st.apply(Command(kind: ckFileMemory))
+      doAssert st.memoryList.listing
+      check(listing = true)
+      doAssert st.settle(not st.memoryList.listing)
+      st.apply(Command(kind: ckLookDatabase))
+      doAssert st.settle(st.recordsPage.planned)
+      check()
+
+      const RemovalRefusal = "what is remembered about files is the user's: an agent cannot " &
+        "remove it."
+      st.apply(Command(kind: ckForgetFiles, origin: coAgent))
+      doAssert toSeq(st.log.items)[^1].text == "Ignored \"forget files\": " & RemovalRefusal
+      st.apply(Command(kind: ckCompactDatabase, origin: coAgent))
+      doAssert toSeq(st.log.items)[^1].text == "Ignored \"remove old records\": " & RemovalRefusal
 
   block leapOptionsPart:
     let previous = currentLeapTable()
