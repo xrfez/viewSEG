@@ -1,3 +1,4 @@
+## Editing the shared archive header words fails the named sort explanation check.
 ## Removing the reference read, exposing it in the overview or Project, and enabling
 ## Rename on an empty archive each fail the reference checks. Giving enabled controls
 ## a refusal also fails the check on Use.
@@ -730,7 +731,7 @@ proc referenceOptionsNamed() =
       let reply = st.stateReport(fe, """{"parts":["referenceOptions"]}""")
       doAssert not reply.isError and reply.body.hasKey("referenceOptions"), "missing reference read"
       let rows = reply.body["referenceOptions"]["options"]
-      doAssert rows.len == 21, $rows.len
+      doAssert rows.len == 22, $rows.len
       for row in rows:
         let id = row["id"].getStr
         let enabled = case id
@@ -739,7 +740,7 @@ proc referenceOptionsNamed() =
           of "reference.fix": false
           of "reference.store.name", "reference.store.phase", "reference.store.from",
               "reference.store.to", "reference.store.ok": trace
-          of "reference.none", "reference.store.cancel", "reference.overwrite.ok",
+          of "reference.sort", "reference.none", "reference.store.cancel", "reference.overwrite.ok",
               "reference.overwrite.cancel": true
           else: populated
         doAssert row["available"].getBool == enabled, id & " availability"
@@ -747,6 +748,10 @@ proc referenceOptionsNamed() =
         doAssert row.hasKey("change") != row.hasKey("refused"), id
         let value = if id == "reference.chosen": st.chosenReference else: ""
         doAssert row["value"].getStr == value, id
+        if id == "reference.sort":
+          doAssert row["explain"].getStr ==
+            "Click a column header to sort by it: Name, Length, Sample interval, " &
+            "Frequency, Source, Date.", "The archive read does not explain the sortable headers"
     doAssert not st.inProject
     check(false, false, false)
     st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(

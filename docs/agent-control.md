@@ -653,7 +653,8 @@ Cancel and Close are also the user's.
 ### Reference archive controls
 
 Request `{"parts":["referenceOptions"]}` for the archive actions, Use radios, inline name,
-delete confirmation, Store as reference fields, index confirmation and fixed reference button.
+column sorting, delete confirmation, Store as reference fields, index confirmation and fixed
+reference button.
 The `options` array follows drawing order. The existing `references` part describes open plots.
 
 Availability describes whether there is a target for the control, even with the window
@@ -663,6 +664,10 @@ None is available even in an empty archive. The Use column has one
 tooltip for an unused reference and another for the chosen reference, which clears the
 choice when clicked again. Compare needs a fixed waveform. A reference view with a cut
 of the record offers to store that cut.
+
+The `reference.sort` row names the sortable headers. Clicking one sorts the archive by
+that column. The sort order belongs to the window. The Store dialog's Phase combo offers
+**0 degrees** and **180 degrees (reversed)**.
 
 Supply the reference id for an archive action. For `store reference`, supply your own
 `refStore` with the trace, name, time bounds and phase. Only the user can confirm replacing

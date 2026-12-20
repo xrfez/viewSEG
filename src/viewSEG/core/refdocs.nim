@@ -11,6 +11,7 @@ type
     aaDelete = "reference.delete"
     aaCompareA = "reference.compare.a"
     aaCompareB = "reference.compare.b"
+    roSort = "reference.sort"
     roNone = "reference.none"
     roRadio = "reference.radio"
     roChosen = "reference.chosen"
@@ -27,7 +28,16 @@ type
     roOverwriteCancel = "reference.overwrite.cancel"
     roFix = "reference.fix"
 
+  ReferenceSortHeader* = enum ## Labels of the fixed sortable archive columns, in table order.
+    rshLength = "Length"
+    rshInterval = "Sample interval"
+    rshFrequency = "Frequency"
+    rshSource = "Source"
+    rshDate = "Date"
+
 const
+  ReferencePhaseLabels* = ["0 degrees", "180 degrees (reversed)"]
+    ## The Store combo's labels for 0 and 180 degrees, in that order.
   Select = "command \"" & $ckSelectReference & "\" with refId (empty for none). Requires change."
   Rename = "command \"" & $ckRenameReference & "\" with refId and refNewName. Requires keep."
   Delete = "command \"" & $ckDeleteReference & "\" with refId. Requires keep."
@@ -43,8 +53,7 @@ func compare(slot: string): OptionDoc =
   action("Compare as " & slot, "command \"" & $ckSetCompare & "\" with compareSlot " & slot &
     ", compareRef set to the reference id and compareTrace -1. Requires change.")
 
-const ReferenceWords* = block:
-  ## The controls' labels and tooltips. Use referenceDocs for current availability.
+func buildReferenceWords(): array[ReferenceOption, OptionDoc] =
   var rows: array[ReferenceOption, OptionDoc]
   rows[aaUse] = action(UseLabel, Select)
   rows[aaView] = action("View", "command \"" & $ckViewReference & "\" with refId. Requires change.")
@@ -61,6 +70,11 @@ const ReferenceWords* = block:
   rows[roName] = OptionDoc(label: "Name",
     explain: "Enter a new name and press Enter to rename the reference. Escape cancels.",
     change: Rename)
+  var sortTip = "Click a column header to sort by it: " & rows[roName].label
+  for header in ReferenceSortHeader:
+    sortTip.add ", " & $header
+  rows[roSort] = OptionDoc(label: "Sort", explain: sortTip & ".",
+    refused: "Only the user can sort the reference archive.")
   rows[roConfirm] = OptionDoc(label: rows[aaDelete].label,
     explain: "Delete the reference. This cannot be undone.", change: Delete)
   rows[roCancel] = OptionDoc(label: "Cancel", explain: "Keep the reference.", refused: Dismiss)
@@ -90,7 +104,10 @@ const ReferenceWords* = block:
     refused: "Only the user can open the store dialog for this cut.")
   for option in ReferenceOption:
     rows[option].id = $option
-  rows
+  result = rows
+
+const ReferenceWords* = buildReferenceWords()
+  ## The controls' labels and tooltips. Use referenceDocs for current availability.
 
 const
   NoSelection* = "Select a reference in the list first" ## No highlighted row.
@@ -110,9 +127,9 @@ func comparable*(e: ReferenceEntry): bool {.inline.} =
   not (e.missing or e.blocked or e.isPilot)
 
 proc referenceDocs*(st: AppState): array[ReferenceOption, OptionDoc] =
-  ## Returns one row per control, including both states of the Use radio. Availability
-  ## concerns targets in the archive. The chosen radio carries the current reference id.
-  ## The highlighted row and all draft fields stay private to the window.
+  ## Returns the archive controls, with one row for sorting and both states of the Use radio.
+  ## Availability concerns targets in the archive. The chosen radio carries the current
+  ## reference id. The sort order, highlighted row and drafts belong to the window.
   result = ReferenceWords
   var view, compare, chosen, unused, pilot, cut: bool
   let id = st.chosenReference
@@ -138,7 +155,7 @@ proc referenceDocs*(st: AppState): array[ReferenceOption, OptionDoc] =
       of roChosen: (chosen, AlreadyNone)
       of roFix: (cut, "No reference view has a cut of the record.")
       of roStoreName..roStore: (st.sessions.len > 0, "No trace is open.")
-      of roNone, roStoreCancel, roOverwrite, roOverwriteCancel: (true, "")
+      of roSort, roNone, roStoreCancel, roOverwrite, roOverwriteCancel: (true, "")
     result[option].available = enabled
     if not enabled:
       result[option].whyNot = reason

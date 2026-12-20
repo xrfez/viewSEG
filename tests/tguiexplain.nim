@@ -1,4 +1,6 @@
 ## A literal Store label and a literal Phase tooltip fail the archive draw checks.
+## Editing the Phase choices and sort headers in refdocs while the UI drew literals
+## failed the checks for both Phase previews, both combo entries and all five headers.
 ## The Explain icon of every plot in the running frontend, headless, on files
 ## of samples/: the Seismic plot, the map, an FFT window's two plots and the
 ## live Spectrum panel, each analysis window (spectrogram, envelope, phase
@@ -89,7 +91,7 @@ import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
-import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
+import viewSEG/core/[explain, geometry, join, refdocs, state, vibdocs, windowbook]
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
@@ -300,6 +302,7 @@ proc main*() =
     var selectedBefore = 0
     var gainBefore = 0.0
     var refId = ""
+    var referenceLabelFailures: seq[string] = @[]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
@@ -465,6 +468,29 @@ proc main*() =
       true)
     for field in ["name", "phase", "from", "to", "ok", "cancel"]:
       reportTip("Store", "reference", "store." & field, "store." & field)
+    proc phasePreview(label: string) =
+      step("the Phase preview uses " & label, noop, proc (f: FrameInfo): bool =
+        let window = igFindWindowByName("###store-reference")
+        let rect = f.markOf("store.phase")
+        doAssert window != nil and rect.size.x > 0, "the Store Phase combo is missing"
+        if not drawsLabel(window.DrawList, rect, label):
+          referenceLabelFailures.add "Phase preview does not draw " & label
+        true)
+    phasePreview(ReferencePhaseLabels[0])
+    click("store.phase")
+    step("the Phase entries draw the shared words", noop, proc (f: FrameInfo): bool =
+      let popup = igFindWindowByName("##Combo_00")
+      doAssert popup != nil, "the Phase options are missing"
+      let spacing = igGetStyle().ItemSpacing
+      let inset = ImVec2_c(x: floor(spacing.x / 2), y: floor(spacing.y / 2))
+      for i, label in ReferencePhaseLabels:
+        let rect = f.markOf("store.deg " & $(i * 180))
+        doAssert rect.size.x > 0, "missing Phase option " & label
+        if not drawsLabel(popup.DrawList, rect, label, inset):
+          referenceLabelFailures.add "Phase entry does not draw " & label
+      true)
+    click("store.deg 180")
+    phasePreview(ReferencePhaseLabels[1])
     click("store.cancel")
     step("the Output source folder", proc (f: FrameInfo) =
       f.apply(Command(kind: ckBrowse, paths: @[land.parentDir], showFirst: false)),
@@ -1503,6 +1529,19 @@ proc main*() =
       f.core.references.entries.len > 0)
     click("menu.Analysis")
     click("menu.Reference archive...")
+    step("the archive headers use the shared words", noop, proc (f: FrameInfo): bool =
+      const prefix = "references.table.id."
+      let names = f.markNames(prefix)
+      doAssert names.len == 1, "the reference archive table is missing"
+      let table = igTableFindByID(ImGuiID(parseUInt(names[0][prefix.len..^1])))
+      doAssert table != nil, "the reference archive table is missing"
+      doAssert $igTableGetColumnName_TablePtr(table, 0) == ReferenceWords[roRadio].label
+      doAssert $igTableGetColumnName_TablePtr(table, 1) == ReferenceWords[roName].label
+      for header in ReferenceSortHeader:
+        let label = $igTableGetColumnName_TablePtr(table, cint(header.ord + 2))
+        if label != $header:
+          referenceLabelFailures.add "Archive header draws " & label & " instead of " & $header
+      true)
     step("archive action labels", noop, proc (f: FrameInfo): bool =
       let window = igFindWindowByName("###refs")
       let part = f.report("""{"parts":["referenceOptions"]}""")["referenceOptions"]
@@ -1529,6 +1568,48 @@ proc main*() =
     click("references.confirm.cancel")
     click("references.act.rename")
     reportTip("Archive", "reference", "name", "references.rename")
+
+    proc referenceButton(id, mark: string) =
+      step(id & " draws the named label", noop, proc (f: FrameInfo): bool =
+        let windowId = if id == "fix": "###refview-" & $f.core.refViews[0].id
+                       else: "###reference-index-overwrite"
+        let window = igFindWindowByName(windowId.cstring)
+        let rect = f.markOf(mark)
+        doAssert window != nil and rect.size.x > 0, "missing " & id
+        let rows = f.report("""{"parts":["referenceOptions"]}""")["referenceOptions"]["options"]
+        var want = ""
+        for row in rows:
+          if row["id"].getStr == "reference." & id: want = row["label"].getStr
+        let width = igCalcTextSize(want.cstring, nil, false, -1).x
+        let scale = igGetIO_Nil().DisplayFramebufferScale.x
+        let inset = ImVec2_c(x: (rect.size.x / scale - width) / 2, y: igGetStyle().FramePadding.y)
+        doAssert want.len > 0 and drawsLabel(window.DrawList, rect, want, inset),
+          id & " label differs from the named read: " & want
+        true)
+      reportTip("Reference", "reference", id, mark)
+
+    const ruleName = "Record rule"
+    step("a record is open and a record rule is stored", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: land, listFolder: false))
+      f.apply(Command(kind: ckPilotReference, refFromRecord: PilotRule(
+        name: ruleName, trace: 1, spanMs: 20))), proc (f: FrameInfo): bool =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      shown >= 0 and f.core.sessions[shown].diskPath == land and
+        f.core.references.findName(ruleName) >= 0)
+    step("the record rule view offers a fixed reference", proc (f: FrameInfo) =
+      let i = f.core.references.findName(ruleName)
+      f.apply(Command(kind: ckViewReference, refId: f.core.references.entries[i].id)),
+      proc (f: FrameInfo): bool = f.markOf("reference.view.fix").size.x > 0)
+    referenceButton("fix", "reference.view.fix")
+    step("the damaged index asks for confirmation", proc (f: FrameInfo) =
+      writeFile(indexPath(f.core.referencesHome), "this is not nif")
+      f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Another sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
+        dtMs: 2, amplitude: 1))), proc (f: FrameInfo): bool =
+      f.markOf("references.overwrite").size.x > 0)
+    referenceButton("overwrite.ok", "references.overwrite.overwrite")
+    referenceButton("overwrite.cancel", "references.overwrite.cancel")
+    click("references.overwrite.cancel")
 
     var at = 0
     var started = false
@@ -1561,6 +1642,7 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert referenceLabelFailures.len == 0, referenceLabelFailures.join("\n")
     echo "tguiexplain: ", steps.len, " steps"
 
 when isMainModule: main()

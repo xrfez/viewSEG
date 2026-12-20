@@ -72,10 +72,11 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
   igTextUnformatted(ReferenceWords[roPhase].label.cstring, nil)
   igSameLine(igGetFontSize() * 8, -1)
   igSetNextItemWidth(igGetFontSize() * 14)
-  let phaseText = if d.phase == 180: "180 degrees (reversed)" else: "0 degrees"
+  let phaseText = ReferencePhaseLabels[if d.phase == 180: 1 else: 0]
   if igBeginCombo("##store.phase", phaseText.cstring, 0):
-    for (deg, label) in [(0.0, "0 degrees"), (180.0, "180 degrees (reversed)")]:
-      if igSelectable_Bool(label.cstring, deg == d.phase, 0, ImVec2_c(x: 0, y: 0)):
+    for i, deg in [0.0, 180.0]:
+      if igSelectable_Bool(ReferencePhaseLabels[i].cstring, deg == d.phase, 0,
+          ImVec2_c(x: 0, y: 0)):
         d.phase = deg
       marks.mark("store.deg " & $int(deg))
     igEndCombo()

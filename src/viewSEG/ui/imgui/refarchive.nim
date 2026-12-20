@@ -76,11 +76,11 @@ proc archiveColumns(index: ReferenceIndex): ArchiveColumns =
   let arrow = igGetFontSize() + st.ItemInnerSpacing.x
   func head(h: string): float32 = textWidth(h) + arrow
   result.name = head(ReferenceWords[roName].label)
-  result.length = head("Length")
-  result.interval = head("Sample interval")
-  result.frequency = head("Frequency")
-  result.date = head("Date")
-  result.source = head("Source")
+  result.length = head($rshLength)
+  result.interval = head($rshInterval)
+  result.frequency = head($rshFrequency)
+  result.date = head($rshDate)
+  result.source = head($rshSource)
   for e in index.entries:
     result.name = max(result.name, textWidth(e.name))
     result.length = max(result.length, textWidth(lengthText(e)))
@@ -107,11 +107,10 @@ proc setupArchiveColumns(c: ArchiveColumns) =
       fixed, c.use, 0)
   igTableSetupColumn(ReferenceWords[roName].label.cstring,
     ImGui_TableColumnFlags_WidthStretch.cint, 1, 1)
-  igTableSetupColumn("Length", fixed, c.length, 2)
-  igTableSetupColumn("Sample interval", fixed, c.interval, 3)
-  igTableSetupColumn("Frequency", fixed, c.frequency, 4)
-  igTableSetupColumn("Source", fixed, c.source, 5)
-  igTableSetupColumn("Date", fixed, c.date, 6)
+  let widths: array[ReferenceSortHeader, float32] = [c.length, c.interval, c.frequency,
+    c.source, c.date]
+  for header in ReferenceSortHeader:
+    igTableSetupColumn(($header).cstring, fixed, widths[header], ImGuiID(header.ord + 2))
 
 func archiveWindowWidth(c: ArchiveColumns): float32 =
   ## The window's width that holds the table: the columns at their widths, the scroll bar
@@ -323,8 +322,10 @@ proc drawTable(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
   let columns = archiveColumns(index)
   if igBeginTable(("references.table" & columns.tableKey).cstring, 7, flags,
       ImVec2_c(x: 0, y: height), 0):
-    let outer = igGetCurrentTable().OuterRect
+    let table = igGetCurrentTable()
+    let outer = table.OuterRect
     marks.markRect("references.table", outer.Min, outer.Max)
+    marks.markRect("references.table.id." & $table.ID, outer.Min, outer.Max)
     igTableSetupScrollFreeze(0, 1)
     setupArchiveColumns(columns)
     igTableHeadersRow()

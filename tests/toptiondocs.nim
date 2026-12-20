@@ -103,7 +103,7 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
 
 proc main*() =
   block archiveOptions:
-    const ids = ["use", "view", "rename", "delete", "compare.a", "compare.b", "none",
+    const ids = ["use", "view", "rename", "delete", "compare.a", "compare.b", "sort", "none",
       "radio", "chosen", "name", "confirm.delete", "confirm.cancel", "store.name",
       "store.phase", "store.from", "store.to", "store.ok", "store.cancel", "overwrite.ok",
       "overwrite.cancel", "fix"]
@@ -117,7 +117,7 @@ proc main*() =
         of aaDelete, roConfirm: "delete reference"
         of aaCompareA, aaCompareB: "set compare"
         of roStoreName..roStore: "store reference"
-        of roCancel, roFix, roStoreCancel, roOverwrite, roOverwriteCancel: ""
+        of roSort, roCancel, roFix, roStoreCancel, roOverwrite, roOverwriteCancel: ""
       doAssert row.change.startsWith("command \"" & kind & "\"") == (kind.len > 0), row.id
       doAssert (row.refused.len > 0) == (kind.len == 0), row.id
     doAssert "phaseDeg" in ReferenceWords[roPhase].change
