@@ -2018,8 +2018,8 @@ stations and replaces any relation domain the import supplies. No source is remo
 Each SEG P1 shot that names a line or point merges like an SPS source. A blank reshoot
 uses index 1. A file with only angles uses longitude and latitude. In a file with grid
 positions, a shot missing either grid coordinate counts but stays off the map.
-Turn the box on to replace the entire project survey. Each file must supply a usable
-record for each selected kind in that file. The import must retain at least one station.
+Turn the box on to replace the entire project survey. For each selected kind in a file,
+Merge must be able to keep at least one record. The import must retain at least one station.
 Leave the box off to replace relations alone. Before you press **Import**,
 the window names what it will replace: the receiver and source stations the project holds,
 on the map or not, and its X and O records. If the project holds no survey yet, it says so.

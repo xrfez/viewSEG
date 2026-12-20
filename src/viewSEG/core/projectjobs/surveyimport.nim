@@ -61,7 +61,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
   ## kinds it kept (`onlyKinds`; all when none are named).
   ## Checks every original's format on a worker before reading or staging records. Merges or
   ## overwrites in one transaction and rebuilds the layers from the committed survey.
-  ## Overwrite requires a usable record per selected kind each file contains and at least
+  ## Overwrite requires a staged record per selected kind each file contains and at least
   ## one station across the files. A refusal drops all staged parts.
   ## If the rebuild fails, reports that the survey was saved and the previous map stays
   ## visible until reopen, and still posts the

@@ -63,15 +63,7 @@ type Problems = object
   name: string
   told, more: int
   attempted: set[SurveyContent] # Selected SPS record kinds before incomplete rows are skipped.
-  usable: set[SurveyContent] # The kinds of `attempted` with a usable record.
   unread: int
-  unusable: int # Relations judged unusable but handed on (`rcJudge`).
-
-type RelationCheck = enum
-  ## What the SPS reader does with relation records before handing them on.
-  rcNone  ## hands them on unchecked
-  rcJudge ## hands them all on; notes the kinds with a usable one, counts the others unusable
-  rcKeep  ## hands on those that fit the revision; counts the others unread
 
 proc note(p: var Problems; severity: Severity; text: string; loc = Location()) =
   if p.told < MaxProblems:
@@ -254,18 +246,17 @@ proc next(r: var ChunkReader; c: var Chunk): bool =
     card: (if r.layout == tlLines: 0 else: Card))
   true
 
-func nameHolds(value: float64; name: string; textNames: bool): bool {.inline.} =
-  not value.isNaN or (textNames and name.len > 0)
+func nameHolds(value: float64; name: string; revision: SpsRevision): bool {.inline.} =
+  not value.isNaN or (revision == sps10 and name.len > 0)
 
-func relationFits(r: SpsRelation; textNames: bool): bool =
-  # The required relation fields of the SPS preview and column check; with `textNames`, a
-  # text line or point name holds as a point's does.
+func relationFits(r: SpsRelation; revision: SpsRevision): bool =
+  # The required relation fields of the SPS preview and column check.
   r.fieldRecord != MissingInt and r.fromChannel != MissingInt and r.toChannel != MissingInt and
-    nameHolds(r.srcLine, r.srcLineName, textNames) and
-    nameHolds(r.srcPoint, r.srcPointName, textNames) and
-    nameHolds(r.rcvLine, r.rcvLineName, textNames) and
-    nameHolds(r.fromReceiver, r.fromReceiverName, textNames) and
-    nameHolds(r.toReceiver, r.toReceiverName, textNames)
+    nameHolds(r.srcLine, r.srcLineName, revision) and
+    nameHolds(r.srcPoint, r.srcPointName, revision) and
+    nameHolds(r.rcvLine, r.rcvLineName, revision) and
+    nameHolds(r.fromReceiver, r.fromReceiverName, revision) and
+    nameHolds(r.toReceiver, r.toReceiverName, revision)
 
 func pointKind(q: SpsPoint): SurveyContent {.inline.} =
   if q.kind == pkReceiver: scReceivers else: scSources
@@ -274,48 +265,37 @@ func relationKind(r: SpsRelation; domain: RelationDomain): SurveyContent {.inlin
   if r.recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords
 
 proc selectRecords(part: var SpsFile; wanted: set[SurveyContent]; domain: RelationDomain;
-    check: RelationCheck; p: var Problems) =
+    selected: bool; p: var Problems) =
   # Keep file-wide evidence before placement, line mapping or staging can lose a kind.
   if wanted != {}:
     part.points.keepIf(proc (q: SpsPoint): bool = q.pointKind in wanted)
     part.relations.keepIf(proc (r: SpsRelation): bool = r.relationKind(domain) in wanted)
   let before = part.points.len + part.relations.len
-  let textNames = part.revision == sps10
-  var (attempted, usable) = (p.attempted, p.usable)
+  var attempted = p.attempted
   part.points.keepIf(proc (q: SpsPoint): bool =
     attempted.incl q.pointKind
     result = not (q.easting.isNaN or q.northing.isNaN) and
-      (not q.line.isNaN or q.lineName.len > 0) and (not q.point.isNaN or q.pointName.len > 0)
-    if result: usable.incl q.pointKind)
-  case check
-  of rcNone: discard
-  of rcJudge:
-    for r in part.relations:
-      let kind = r.relationKind(domain)
-      attempted.incl kind
-      if r.relationFits(textNames = true): usable.incl kind
-      else: inc p.unusable
-  of rcKeep:
+      (not q.line.isNaN or q.lineName.len > 0) and (not q.point.isNaN or q.pointName.len > 0))
+  if selected:
+    let revision = part.revision
     part.relations.keepIf(proc (r: SpsRelation): bool =
-      let kind = r.relationKind(domain)
-      attempted.incl kind
-      result = r.relationFits(textNames)
-      if result: usable.incl kind)
-  (p.attempted, p.usable) = (attempted, usable)
+      attempted.incl r.relationKind(domain)
+      result = r.relationFits(revision))
+  p.attempted = attempted
   p.unread += before - part.points.len - part.relations.len
 
 proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
     onPart: proc (part: var SpsFile); prefix = "";
-    onBytes: proc (bytes: openArray[char]) = nil; database = false; relations = rcNone) =
+    onBytes: proc (bytes: openArray[char]) = nil; database = false; selected = false) =
   ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
   ## `readSurvey` reads them (the first chunk's revision and layout
   ## kept for the rest; the text of numeric line and point fields left out,
   ## where parseSEG can); its problems go to `p` by line. Of those records it hands on
   ## only the kinds in `input.contents` (all when none are named) and the points with
-  ## both identifiers and both coordinates; the other points, and the relations
-  ## `relations` leaves out, are counted in `p.unread`. The chunks after
-  ## the first are parsed by `ParseAtOnce` workers while those before them
+  ## both identifiers and both coordinates. With `selected`, relations must fit the
+  ## chosen layout. Skipped incomplete points and relations count towards `p.unread`.
+  ## Chunks after the first are parsed by `ParseAtOnce` workers while earlier chunks
   ## are handed on: the parse is most of a read.
   var spec = input
   let domain = relationDomainOf(input.path)
@@ -329,7 +309,7 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
     result = true
     if c.text.len > 0:
       binary += c.blanked
-      c.part.selectRecords(input.contents, domain, relations, p)
+      c.part.selectRecords(input.contents, domain, selected, p)
       onPart(c.part)
       p.take(c.part.log, lineBase)
       lineBase += c.part.order.len
@@ -1012,11 +992,9 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## to `stage` as they are parsed and returns the original identities and points,
   ## including each named P1 shot, even when it has no position in the file's system.
   ## Raises on a failed or incomplete read, or if chosen columns or a forced kind fit no data line.
-  ## SPS points need both identifiers and both coordinates. With `overwrite`, every selected
-  ## record kind must supply a usable row, with relation fields checked before line mapping
-  ## (text line and point names hold in every revision, as a point's do) and no record dropped
-  ## that a merge stages; a P1 file needs a named shot. Its refusal counts the unusable
-  ## relations and the P1 records that name no shot as unread lines.
+  ## SPS points need both identifiers and both coordinates. With `overwrite`, each selected
+  ## kind present in the file must yield a record under the same rules as Merge. A P1 file
+  ## must name a shot. An Overwrite refusal counts P1 records that name no shot as unread.
   ## Incomplete points and records that fail the layout count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## The caller owns rollback of staged parts.
@@ -1089,7 +1067,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           start = stop
     let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
     eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes,
-      database = true, relations = (if selected: rcKeep elif overwrite: rcJudge else: rcNone))
+      database = true, selected = selected)
     parsed.unread += problems.unread
     if selected and contents == {}:
       raise newException(IOError, name & " has no line with " & fitWords(spec.choices) &
@@ -1109,11 +1087,11 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   if offset != info.size or after.id != info.id or after.size != info.size or
       after.lastWriteTime != info.lastWriteTime:
     raise newException(IOError, name & " changed while it was read")
-  let missing = problems.attempted - problems.usable
+  let missing = problems.attempted - contents
   if overwrite and (contents == {} or missing != {}):
     let records = if missing == {}: "records" else: missing.kindsText & " records"
     raise newException(IOError, name & " has no usable " & records & " (" &
-      unreadLines(parsed.unread + problems.unusable + notShots) & "). Nothing imported.")
+      unreadLines(parsed.unread + notShots) & "). Nothing imported.")
   parsed.draft.full = some(full.digest)
   parsed.draft.quick = some(quick.digest)
   result = parsed

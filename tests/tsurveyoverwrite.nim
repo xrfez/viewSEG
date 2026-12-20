@@ -1,12 +1,17 @@
 ## A lone R beside three X records replaced the whole survey. Removing the per-file
 ## check let a good file mask a bad one. Without the point requirement X alone cleared
-## the stations. Without filtering, incomplete points reached the map and match and
-## a bad X or O passed beside valid R. Omitting the warning hid the unread count.
+## the stations. Without filtering, incomplete points reached the map and match.
+## A second relation check refused bare X and O records that Merge kept beside valid R.
+## Applying the chosen layout check by default dropped those records from Merge.
+## Omitting the warning hid the unread count.
 ## The format refusal for an empty input gave no count. Judging relations by the SPS 1.0
 ## name rule on Overwrite dropped an SPS 2.1 X with a text source line that Merge stages.
+## Allowing text in chosen SPS 2.1 columns kept an extra X.
+## Forgetting X before filtering let valid receivers hide the loss of every X.
 
-import std/[assertions, json, os, sequtils, strutils, tables]
+import std/[assertions, json, options, os, sequtils, strutils, tables]
 import parseSEG
+import viewSEG/core/app/surveyrequest
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 from viewSEG/core/surveyjobs import SurveyChunk
@@ -14,7 +19,7 @@ from viewSEG/remote/tools import Frontend, runCommand
 import utils/[fixtures, records, waiting]
 
 proc load(st: var AppState; paths: openArray[string]; overwrite = true; viaCommand = false;
-    session = NoSession) =
+    session = NoSession; choices = none(SpsChoices)) =
   let serial = st.joinReport.serial
   if viaCommand:
     st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
@@ -23,7 +28,8 @@ proc load(st: var AppState; paths: openArray[string]; overwrite = true; viaComma
       "joinFiles": [{"path": paths[0]}]}), applied)
     doAssert applied and not parseJson(answer)["isError"].getBool, answer
   else:
-    let files = paths.mapIt(JoinFile(path: it, kind: (if it.endsWith(".p1"): jkP1 else: jkSps)))
+    let files = paths.mapIt(JoinFile(path: it, kind: (if it.endsWith(".p1"): jkP1 else: jkSps),
+      choices: choices))
     st.apply Command(kind: ckJoin, joinFile: session, joinFiles: files,
       joinUnits: JoinUnits(survey: suMetres), overwrite: overwrite)
   doAssert st.settle(st.joinReport.serial > serial and not st.importing and
@@ -107,9 +113,6 @@ proc main*() =
       (shot.latitude, shot.longitude) = (43.0, -110.0)
       writeFile(p1, "H0100 P1/90\n" & encodeP1(shot) & "\n")
       st.refused([input.r, p1], "1 unread line")
-      for letter in ["X", "O"]:
-        writeFile(partial, good & letter & "\n")
-        st.refused([partial], "no usable " & letter & " records (1 unread line)")
 
     block reopen:
       var st = initAppState()
@@ -121,8 +124,18 @@ proc main*() =
       writeFile(partial, headers)
       st.load([partial], overwrite = false)
       doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == Channels
-      st.load([input.r])
-      doAssert heldRows(st.recordsFile) == HeldRows(files: 1, receivers: Channels)
+      for letter in ["O", "X"]:
+        st.load([input.r])
+        doAssert heldRows(st.recordsFile) == HeldRows(files: 1, receivers: Channels)
+        writeFile(partial, good & letter & "\n")
+        st.load([partial], overwrite = false)
+        let merged = heldRows(st.recordsFile)
+        doAssert st.joinReport.outcome == joMapOnly and merged.x == int(letter == "X") and
+          merged.o == int(letter == "O"), "Merge dropped bare " & letter
+        st.load([partial])
+        doAssert st.joinReport.outcome == joMapOnly, st.joinReport.words.join(" ")
+        doAssert heldRows(st.recordsFile) ==
+          HeldRows(files: 1, receivers: Channels, x: merged.x, o: merged.o)
       let companion = fx.dir / "survey.ops"
       copyFile(input.x, companion)
       st.load([input.r, input.x, companion])
@@ -149,7 +162,8 @@ proc main*() =
       doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == 1 and
         st.project.doc.store.relations == 1, "unmapped names and zeros must count"
       let named21 = fx.dir / "named.x"
-      var line21 = encodeSps(readSps(input.x).relations[0], sps21)
+      let numeric = encodeSps(readSps(input.x).relations[0], sps21)
+      var line21 = numeric
       let span = specRelationColumns(sps21)[rfSrcLine]
       line21[span.first - 1 .. span.last - 1] = align("WEST", span.last - span.first + 1)
       writeFile(named21, "H00 SPS format version num.     SPS 2.1;\n" & line21 & "\n")
@@ -159,6 +173,20 @@ proc main*() =
         doAssert st.joinReport.outcome != joFailed and st.project.doc.store.relations == 1,
           "a text source line in SPS 2.1 was dropped: " & st.joinReport.words.join(" ")
       doAssert heldRows(st.recordsFile) == HeldRows(files: 2, receivers: Channels, x: 1)
+      let chosen = initSpsChoices(sps21, relationColumns = some(specRelationColumns(sps21)))
+      writeFile(partial, good & line21 & "\n" & numeric & "\n")
+      st.load([partial], overwrite = false, choices = some(chosen))
+      doAssert st.joinReport.outcome == joMapOnly and heldRows(st.recordsFile).x == 1,
+        "chosen SPS 2.1 columns must keep only the numeric X"
+      st.load([partial])
+      let kept = heldRows(st.recordsFile)
+      doAssert st.joinReport.outcome == joMapOnly and kept.receivers == Channels and kept.x == 1,
+        "Overwrite must use the saved SPS 2.1 columns, got " & kept.words
+      writeFile(partial, good & line21 & "\n")
+      st.load([partial])
+      doAssert st.joinReport.outcome == joFailed and
+        "no usable X records (1 unread line)" in st.joinReport.words.join(" "),
+        "receivers hid the loss of every X, got " & st.joinReport.words.join(" ")
 
     writeFile(partial, mixed)
     for direct in [false, true]:
