@@ -118,8 +118,9 @@ as usual.
 command line. viewSEG tells them by what they hold, not by their name, and loads them into
 the survey (on a job, with progress, in the Jobs window) instead of the Seismic window,
 which stays on the file it shows. Messages says what each held ("Loaded land.r (SPS R):
-96 receiver points.") and what was left out: records without coordinates or at (0, 0),
-stations given twice (the last one is kept), damaged lines by number. A file that is not a
+96 receiver points.") and what was left out: unread lines missing a line, point, easting or
+northing, records at (0, 0), stations given twice (the last one is kept), damaged lines by
+number. A file that is not a
 survey file, or a damaged one, is refused or read as far as it goes, and the program goes
 on. Each open seismic file's source and receiver positions are read into the survey too,
 and everything in the survey is drawn on the **Map** (below).
