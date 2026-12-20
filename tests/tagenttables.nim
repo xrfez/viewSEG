@@ -3864,6 +3864,7 @@ proc main*() =
     let generation = leapGenNow()
     defer:
       useLeapTable(previous)
+      # Restoring the generation is safe only after this test's AppState has shut down.
       publishLeapGen(generation)
     useLeapTable(defaultLeapTable())
     withFixtures fx:

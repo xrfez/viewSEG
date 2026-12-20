@@ -3,9 +3,8 @@
 ## same thing.
 
 import ../core/leapfile
-from ../core/leapdocs import AddHelp
 
-export AddHelp, dateText, addedSentence, NotSaved, pathLine
+export dateText, addedSentence, NotSaved, pathLine
 
 const
   WindowTitle* = "Leap seconds###leap"
