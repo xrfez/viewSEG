@@ -1342,6 +1342,44 @@ proc main*() =
       projectTip(id, mark)
     projectOpen("project.crs", "project.crs.change")
     projectTip("project.crs.change", "project.crs.change")
+    click("project.crs.change")
+    step("the coordinate chooser is open", noop, proc (f: FrameInfo): bool =
+      f.markOf("crs.query").size.x > 0 and f.markOf("crs.ok").size.x > 0)
+    for (id, mark) in [("query", "crs.query"), ("projected", "crs.projected"),
+        ("geographic", "crs.geographic"), ("deprecated", "crs.deprecated"),
+        ("grids.open", "crs.grids.open"), ("ok", "crs.ok"), ("cancel", "crs.cancel")]:
+      reportTip("CRS", "crs", id, mark)
+    step("the chooser's labels are the table's", noop, proc (f: FrameInfo): bool =
+      let window = igFindWindowByName("###crs.chooser")
+      if window == nil: return false
+      let part = f.report("""{"parts":["crsOptions"]}""")["crsOptions"]
+      let style = igGetStyle()
+      let pad = style.FramePadding
+      let checkbox = ImVec2_c(x: igGetFrameHeight() + style.ItemInnerSpacing.x, y: pad.y)
+      let scale = igGetIO_Nil().DisplayFramebufferScale.x
+      for (id, mark, kind) in [
+          ("crs.projected", "crs.projected", "box"),
+          ("crs.geographic", "crs.geographic", "box"),
+          ("crs.deprecated", "crs.deprecated", "box"),
+          ("crs.grids.open", "crs.grids.open", "pad"),
+          ("crs.ok", "crs.ok", "centre"),
+          ("crs.cancel", "crs.cancel", "centre")]:
+        var want = ""
+        for row in part["options"]:
+          if row["id"].getStr == id: want = row["label"].getStr
+        let rect = f.markOf(mark)
+        doAssert want.len > 0 and rect.size.x > 0, id
+        let textW = igCalcTextSize(want.cstring, nil, false, -1).x
+        let inset = case kind
+          of "box": checkbox
+          of "pad": pad
+          else: ImVec2_c(x: (rect.size.x / scale - textW) / 2, y: pad.y)
+        doAssert drawsLabel(window.DrawList, rect, want, inset),
+          id & " label differs from the named read: " & want
+      true)
+    click("crs.cancel")
+    step("the coordinate chooser is closed", noop, proc (f: FrameInfo): bool =
+      f.markOf("crs.query").size.x == 0)
     projectOpen("project.sensors", "project.amplitude.counts")
     for (id, mark) in [("project.amplitude.counts", "project.amplitude.counts"),
         ("project.amplitude.volts", "project.amplitude.volts"),

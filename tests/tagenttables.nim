@@ -712,6 +712,58 @@ proc newProjectCommands() =
           failures.add id & ": creation started without the restart consequence"
   doAssert failures.len == 0, failures.join("\n")
 
+proc crsOptionsNamed() =
+  ## The chooser's rows in the named read, with a project and with none.
+  ## Seen to fail: with Open project grids available when no project is open,
+  ## "grids with no project".
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    let fe = Frontend()
+    const ids = ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated", "crs.use",
+      "crs.grids.open", "crs.ok", "crs.cancel", "crs.grids.close"]
+    proc readRows(): JsonNode =
+      let reply = st.stateReport(fe, """{"parts":["crsOptions"]}""")
+      doAssert not reply.isError and reply.body.hasKey("crsOptions"), $reply.body
+      result = reply.body["crsOptions"]["options"]
+    proc check(where: string; inProject: bool) =
+      let rows = readRows()
+      doAssert rows.len == ids.len, where & ": " & $rows.len
+      for i, id in ids:
+        let row = rows[i]
+        doAssert row["id"].getStr == id, where & " row " & $i & " is " & $row["id"]
+        doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
+        doAssert row["value"].getStr.len == 0, id & " exposed a window value " & where
+        doAssert row.hasKey("change") != row.hasKey("refused"), $row
+        if id == "crs.grids.open":
+          doAssert row["available"].getBool == inProject, id & " availability " & where
+          if inProject: doAssert not row.hasKey("whyNot"), $row
+          else: doAssert row["whyNot"].getStr == "No project is open", "grids with no project"
+          doAssert "No command opens" in row["refused"].getStr, $row
+        elif id in ["crs.use", "crs.ok"]:
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
+          let change = row["change"].getStr
+          doAssert "command \"project crs\"" in change and "crsCode" in change, change
+          doAssert "command \"choose crs\"" in change and "crsChoice" in change, change
+          doAssert "command \"underlay\"" in change and "underlayDo system" in change, change
+          doAssert "Requires keep" in change and "Requires change" in change, change
+        elif id in ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated"]:
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
+          doAssert "no read of the coordinate-system list" in row["refused"].getStr, $row
+        else:
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
+          doAssert "Only the user" in row["refused"].getStr, $row
+    check("with no project", false)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "crsrows")
+    doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
+    check("with a project", true)
+    doAssert not st.stateReport(fe, "{}").body.hasKey("crsOptions"),
+      "the overview includes the chooser"
+    doAssert "crsOptions" in toolList(), "crsOptions is missing from the tool list"
+
 proc projectOptionsNamed() =
   ## The Project window's rows in the named read, with no project and at each agent level, and
   ## the sensors and vibrator weights an agent holds at change.
@@ -4389,6 +4441,7 @@ proc main*() =
   projectSettings()
   newProjectCommands()
   projectOptionsNamed()
+  crsOptionsNamed()
   projectCommandRows()
   updateRelationRow()
   earlierApplyWhy()

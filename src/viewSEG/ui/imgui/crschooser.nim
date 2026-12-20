@@ -7,15 +7,16 @@
 ## received after it closes goes to Messages.
 ##
 ## The search (`view/crslist`) is pure and runs again only when the text, the filters or
-## the list change, never on every frame.
+## the list change, never on every frame. Labels and tooltips come from `crsDocs`.
 
 import std/[os, strutils]
 import sdl3_nim
 import imguin/cimgui
-import ../../core/[crsrows, state, survey]
+import ../../core/[crsdocs, crsrows, optiondocs, state, survey]
 import ../../core/app/gridfolderstate
 import ../../view/[crslist, gridwords, headwords, theme]
 import marks, style
+from explainmenu import TipWidth
 from outputwindow import fileUrl
 
 const
@@ -128,7 +129,16 @@ proc readProposals(c: var CrsChooser; st: AppState) =
     c.seenSurvey = st.survey.revision
     c.seenCatalog = cat.rows.len
 
-proc drawProposals(c: CrsChooser; marks: var Marks): string =
+proc tip(text, mark: string; marks: var Marks) =
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
+    igTextUnformatted(text.cstring, nil)
+    marks.mark(mark & ".tip:" & text)
+    igPopTextWrapPos()
+    igEndTooltip()
+
+proc drawProposals(c: CrsChooser; marks: var Marks; use: OptionDoc): string =
   ## The rows from the files' headers; the code of the one whose Use was pressed, else "".
   result = ""
   if c.proposals.len > 0:
@@ -137,8 +147,10 @@ proc drawProposals(c: CrsChooser; marks: var Marks): string =
     for k, r in c.proposals:
       igPushID_Int(cint(k))
       if r.code.len > 0:
-        if igButton("Use", ImVec2_c(x: 0, y: 0)): result = r.code
-        marks.mark("crs.head." & $k)
+        if igButton(use.label.cstring, ImVec2_c(x: 0, y: 0)): result = r.code
+        let head = "crs.head." & $k
+        marks.mark(head)
+        tip(use.explain, head, marks)
         igSameLine(0, -1)
       igTextWrapped("%s", r.text.cstring)
       igPopID()
@@ -171,11 +183,13 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
       c.grids.requestGrids(st.jobs, folders)
   var height = 5 * igGetFontSize()
   if st.inProject:
+    let grids = crsDocs(st)[crsGrids]
     igBeginDisabled(c.grids.creating)
-    if igButton((OpenProjectGridsLabel & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((grids.label & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
       c.grids.requestGrids(st.jobs, folders, create = folders[0])
     igEndDisabled()
     marks.mark("crs.grids.open")
+    tip(grids.explain, "crs.grids.open", marks)
     height -= igGetFrameHeightWithSpacing()
   if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: height), 0, 0):
     let rows = gridRowsFor(folders, st.inProject, st.settingsGridFolder, c.grids.counts)
@@ -226,12 +240,14 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if not igBeginPopupModal(id.cstring, nil, 0): return
   c.shownFrame = igGetFrameCount()
   marks.markWindow(id.popupWindowMark)
+  let rows = crsDocs(st)
   c.gridsOnly = c.gridsOnly or gridsOnly
   if c.gridsOnly:
     c.drawGrids(st, t, marks)
-    if igButton("Close", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+    if igButton(rows[crsClose].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
       c.close()
     marks.mark("crs.grids.close")
+    tip(rows[crsClose].explain, "crs.grids.close", marks)
     igEndPopup()
     return
   let cat = st.crsCatalog
@@ -242,18 +258,22 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     marks.mark("crs.heading " & heading)
   igSetNextItemWidth(-1)
   if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
-  discard igInputTextWithHint("##crsquery", "a code (2278, EPSG:2278) or words of the name, " &
-    "the area or the unit", cast[cstring](addr c.query[0]), csize_t(c.query.len), 0, nil, nil)
+  discard igInputTextWithHint("##crsquery", rows[crsQuery].label.cstring,
+    cast[cstring](addr c.query[0]), csize_t(c.query.len), 0, nil, nil)
   marks.mark("crs.query")
+  tip(rows[crsQuery].explain, "crs.query", marks)
   if not c.geographicOnly:
-    discard igCheckbox("Projected", addr c.filters.projected)
+    discard igCheckbox(rows[crsProjected].label.cstring, addr c.filters.projected)
     marks.mark("crs.projected")
+    tip(rows[crsProjected].explain, "crs.projected", marks)
     igSameLine(0, -1)
-  discard igCheckbox("Geographic", addr c.filters.geographic)
+  discard igCheckbox(rows[crsGeographic].label.cstring, addr c.filters.geographic)
   marks.mark("crs.geographic")
+  tip(rows[crsGeographic].explain, "crs.geographic", marks)
   igSameLine(0, -1)
-  discard igCheckbox("Include deprecated", addr c.filters.deprecated)
+  discard igCheckbox(rows[crsDeprecated].label.cstring, addr c.filters.deprecated)
   marks.mark("crs.deprecated")
+  tip(rows[crsDeprecated].explain, "crs.deprecated", marks)
   c.refresh(cat)
   c.readProposals(st)
   case cat.status
@@ -306,20 +326,22 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     if pick >= 0: cat.rows[pick].details(t)
     else: igTextDisabled("Pick a system to see its unit, area and projection.")
   igEndChild()
-  let proposed = c.drawProposals(marks)
+  let proposed = c.drawProposals(marks, rows[crsUse])
   if proposed.len > 0:
     result = proposed
     c.close()
   c.drawGrids(st, t, marks)
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
-  if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+  if igButton(rows[crsOk].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
     result = c.picked
     c.close()
   igEndDisabled()
   marks.mark("crs.ok")
+  tip(rows[crsOk].explain, "crs.ok", marks)
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+  if igButton(rows[crsCancel].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
     c.close()
   marks.mark("crs.cancel")
+  tip(rows[crsCancel].explain, "crs.cancel", marks)
   igEndPopup()

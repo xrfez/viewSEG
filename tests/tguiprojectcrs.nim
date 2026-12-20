@@ -19,6 +19,7 @@
 ## not happen; with the chooser's OK sending the code of the first
 ## row instead of the picked one, "the picked system is the project's" failed.
 ## With the proposal row's Use sending nothing, "Use sets the project's system" failed.
+## With the search tooltip left off, "the search tooltip is the table's explain" did not happen.
 ## With the chooser counting and creating grids on the UI thread, faultyfs reported both.
 ## Skipping the refresh on reopen left the old count. Skipping it on a project switch
 ## indexed past the new rows. Leaving the mkdir button enabled queued a second request.
@@ -37,7 +38,7 @@
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[crsrows, geometry, state]
+import viewSEG/core/[crsdocs, crsrows, geometry, state]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/[app, projectwindow]
 from viewSEG/ui/imgui/outputwindow import fileUrl
@@ -173,6 +174,10 @@ proc main*() =
       faultyfs.install()
       fault(grids, fkHang, {foStat}), proc (f: FrameInfo): bool = true)
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+    step("the search tooltip is the table's explain", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("crs.query").centre), proc (f: FrameInfo): bool =
+      let text = crsDocs(f.core)[crsQuery].explain
+      f.markOf("crs.query.tip:" & text).size.x > 0)
     step("the count waits for the drive", noop, proc (f: FrameInfo): bool =
       if hung() == 0: return false
       doAssert f.markOf("crs.grids.counting").size.x > 0, "show counting while the drive waits"

@@ -241,6 +241,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `compareOptions` | no | The Compare two traces controls and display settings, only when named. |  |
 | `settingsOptions` | no | The Settings window controls and their current values, only when named. |  |
 | `projectOptions` | no | The current Project controls and the New project rows with empty values even when New project is closed. Only when named. |  |
+| `crsOptions` | no | The Choose the coordinate system controls, with empty values even when the window is closed. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -627,6 +628,17 @@ a sensitivity is a window draft.
 The limits' values are also in `project.qcLimits`, the sensors in `project.sensors` and the
 weights in `project.vibWeights`, as in effect (what an agent holds at change, else the
 project file's), with `sensorsStored` and `vibWeightsStored` for what the file holds.
+
+Request `{"parts":["crsOptions"]}` for the Choose the coordinate system window's labels,
+tooltips and rows in draw order, even while that window is closed. Every value is empty:
+the search, the filters and the pick are the user's, and the read does not say which
+chooser is open. Search, Projected, Geographic and Include deprecated are refused. An
+agent does not set them, and there is no read of the coordinate-system list. Set a system
+by its code with `project crs` or `choose crs`. Use and OK name those commands, and
+`underlay` with `underlayDo` `system`, because the same buttons set a project's system,
+a survey file's choice or an underlay's system. The survey window's OK is not `choose crs`:
+it sets one system for every waiting file, then loads them. Open project grids folder is
+refused and is available only while a project is open. Cancel and Close are the user's.
 
 ### Commands
 

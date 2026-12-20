@@ -72,7 +72,7 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[agentlevel, command, comparedocs, filesdocs, foldjobs, headersdocs, mapdocs,
+import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, headersdocs, mapdocs,
   mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
@@ -86,6 +86,7 @@ from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
 import viewSEG/view/[filetable, vibfolderwords]
+from viewSEG/view/gridwords import OpenProjectGridsLabel
 from viewSEG/view/shotlogwords import PatternTip, NameTip, PresetsTip
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -1043,6 +1044,43 @@ proc main*() =
       doAssert "Project's reference: " notin readFile(root / file),
         file & " copies the project-reference prefix"
     doAssert readFile(root / "core/vibjudge.nim").count(ProjectReferencePrefix) == 1
+
+  block coordinateChooserWords:
+    ## Seen to fail: with the search hint left in the chooser, "crschooser restores a literal".
+    ## With Open project grids available when no project is open, "grids with no project".
+    var st = initAppState()
+    defer: st.shutdown()
+    let docs = st.crsDocs
+    doAssert docs.len == ord(high(CrsOption)) + 1
+    doAssert docs[crsQuery].label ==
+      "a code (2278, EPSG:2278) or words of the name, the area or the unit"
+    doAssert docs[crsProjected].label == "Projected"
+    doAssert docs[crsGeographic].label == "Geographic"
+    doAssert docs[crsDeprecated].label == "Include deprecated"
+    doAssert docs[crsUse].label == "Use"
+    doAssert docs[crsGrids].label == OpenProjectGridsLabel
+    doAssert docs[crsOk].label == "OK"
+    doAssert docs[crsCancel].label == "Cancel"
+    doAssert docs[crsClose].label == "Close"
+    for option in CrsOption:
+      let row = docs[option]
+      doAssert row.id == $option and row.explain.len > 0 and row.value.len == 0, $row
+      doAssert (row.change.len > 0) != (row.refused.len > 0), $row
+    doAssert not docs[crsGrids].available and docs[crsGrids].whyNot == "No project is open",
+      "grids with no project"
+    doAssert docs[crsQuery].available and
+      "no read of the coordinate-system list" in docs[crsQuery].refused
+    doAssert docs[crsUse].change == docs[crsOk].change
+    doAssert "command \"project crs\"" in docs[crsOk].change and
+      "command \"choose crs\"" in docs[crsOk].change and
+      "underlayDo system" in docs[crsOk].change
+    let chooser = readFile(currentSourcePath.parentDir.parentDir / "src" / "viewSEG" /
+      "ui" / "imgui" / "crschooser.nim")
+    for old in ["igCheckbox(\"Projected\"", "igCheckbox(\"Geographic\"",
+        "igCheckbox(\"Include deprecated\"", "igButton(\"Use\"", "igButton(\"OK\"",
+        "igButton(\"Cancel\"", "igButton(\"Close\"", "OpenProjectGridsLabel",
+        "a code (2278, EPSG:2278)"]:
+      doAssert old notin chooser, "crschooser restores a literal: " & old
 
   echo "toptiondocs: ok"
 
