@@ -61,12 +61,14 @@
 ## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen";
 ## the old split query fails "schema_snapshot: expected four columns". Removing the table
 ## filter counts the view, ignoring schema objects misses the foreign view, and dropping
-## the version or table count misses the newer or older refusal. With a separate table
-## query delayed 50 ms on the main thread, concurrent_creation refused the new database
-## as older (schema 0, needs 2).
+## the version or table count misses the newer or older refusal. With the table column
+## ignored, "schema_snapshot: open ignores the table column". concurrent_creation is a
+## smoke test that cannot fail if open goes back to two reads; the one-statement read
+## is guarded by schema_snapshot.
 
 import std/[algorithm, assertions, atomics, macros, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
+from viewSEG/core/store/db {.all.} import SchemaSnapshotSql
 
 when defined(posix):
   from std/posix import geteuid # and posix.mkfifo, posix.open: qualified
@@ -219,22 +221,24 @@ proc count(d: Database; table: string): int =
   doAssert st.step()
   result = int(st.columnInt(0))
 
-macro schemaSql(opener: typed): untyped =
-  # Run the actual statement prepared by open's private read without exporting it.
-  proc findCall(node: NimNode; name: string): NimNode =
-    if node.kind == nnkCall and node[0].eqIdent(name):
-      return node
+macro assertOpenUsesTableColumn(opener: typed): untyped =
+  # open must use the table column of SchemaSnapshotSql, not a later count.
+  func hasDotField(node: NimNode; field: string): bool =
+    if node.kind == nnkDotExpr and node.len == 2 and node[1].eqIdent(field):
+      return true
     for child in node:
-      result = findCall(child, name)
-      if result != nil:
-        return result
+      if hasDotField(child, field):
+        return true
 
-  let read = findCall(opener.getImpl, "read")
-  let prepare = findCall(read[0].getImpl, "prepare")
-  result = prepare[2]
+  const src = staticRead("../src/viewSEG/core/store/db.nim")
+  let ok = hasDotField(opener.getImpl, "tables") and
+    "db.prepare(SchemaSnapshotSql)" in src
+  let okNode = newLit(ok)
+  result = quote do:
+    doAssert `okNode`, "schema_snapshot: open ignores the table column"
 
 proc checkSchema(d: Database; id, version, objects, tables: int64) =
-  let st = d.prepare(schemaSql(db.open))
+  let st = d.prepare(SchemaSnapshotSql)
   doAssert st.columnCount == 4, "schema_snapshot: expected four columns"
   doAssert st.step()
   doAssert st.columnInt(0) == id and st.columnInt(1) == version
@@ -532,6 +536,7 @@ proc main*() =
       doAssert not d.inTransaction, "inTransaction: true after the commit"
 
     block schema_snapshot:
+      assertOpenUsesTableColumn(db.open)
       let path = dir / "snapshot.db"
       writeFile(path, "")
       block:
@@ -560,6 +565,8 @@ proc main*() =
       doAssert older != nil and "older" in older.msg, "schema_snapshot: missed existing tables"
 
     block concurrent_creation:
+      # Smoke test: cannot fail if open goes back to two reads. schema_snapshot
+      # guards the one-statement read.
       for i in 0..<12:
         let path = dir / ("creation" & $i & ".db")
         discard open(path, AppId, []) # claimed WAL file, no schema yet

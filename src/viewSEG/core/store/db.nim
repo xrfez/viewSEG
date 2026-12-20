@@ -572,14 +572,16 @@ proc vet(id: int64; version: int; hasObjects: bool; appId: int32; newest: int) =
 type SchemaInfo = object
   version, tables: int
 
+# One statement sees one snapshot even if another connection commits the schema
+# while we look. Any schema object matters to vet, but only tables count for creation.
+const SchemaSnapshotSql = """
+  SELECT (SELECT application_id FROM pragma_application_id),
+         (SELECT user_version FROM pragma_user_version),
+         count(*), count(*) FILTER (WHERE type = 'table')
+  FROM sqlite_schema"""
+
 proc read(db: Database; appId: int32; newest: int): SchemaInfo =
-  # One statement sees one snapshot even if another connection commits the schema
-  # while we look. Any schema object matters to vet, but only tables count for creation.
-  let st = db.prepare("""
-    SELECT (SELECT application_id FROM pragma_application_id),
-           (SELECT user_version FROM pragma_user_version),
-           count(*), count(*) FILTER (WHERE type = 'table')
-    FROM sqlite_schema""")
+  let st = db.prepare(SchemaSnapshotSql)
   discard st.step() # an aggregate without GROUP BY always gives one row
   let version = int(st.columnInt(1))
   vet(st.columnInt(0), version, st.columnInt(2) > 0, appId, newest)
