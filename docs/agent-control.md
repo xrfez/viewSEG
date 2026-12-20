@@ -636,7 +636,10 @@ chooser is open. Search, Projected, Geographic and Include deprecated are refuse
 agent does not set them, and there is no read of the coordinate-system list. Set a system
 by its code with `project crs` or `choose crs`. Use and OK name those commands, and
 `underlay` with `underlayDo` `system`, because the same buttons set a project's system,
-a survey file's choice or an underlay's system. The survey window's OK is not `choose crs`:
+a survey file's choice or an underlay's system. For an underlay added by an agent, setting
+its system requires Keep if the project keeps it, including after reopening the project,
+and Change if the underlay lasts only for the session. Only the user can set the system of
+an underlay they added. The survey window's OK is not `choose crs`:
 it sets one system for every waiting file, then loads them. Open project grids folder is
 refused and is available only while a project is open. Cancel and Close are the user's.
 

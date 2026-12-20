@@ -254,6 +254,7 @@ import parseSEG
 import parseSSDAT
 import parseSSVIB
 from viewSEG/core/agentask import aaOnce, answer, takeAsks
+from viewSEG/core/coords import HaveCoords
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
   pickstrip, session, state,
@@ -716,6 +717,8 @@ proc crsOptionsNamed() =
   ## The chooser's rows in the named read, with a project and with none.
   ## Seen to fail: with Open project grids available when no project is open,
   ## "grids with no project".
+  ## With only "Requires change" on the underlay command, "a kept agent underlay requires
+  ## keep" fails after the command is refused for the agent's reopened underlay.
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
@@ -746,10 +749,14 @@ proc crsOptionsNamed() =
         elif id in ["crs.use", "crs.ok"]:
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           let change = row["change"].getStr
-          doAssert "command \"project crs\"" in change and "crsCode" in change, change
-          doAssert "command \"choose crs\"" in change and "crsChoice" in change, change
-          doAssert "command \"underlay\"" in change and "underlayDo system" in change, change
-          doAssert "Requires keep" in change and "Requires change" in change, change
+          let commands = change.split("command \"")
+          doAssert commands.len == 4, id & ": " & change
+          doAssert commands[1].startsWith("project crs\": crsCode") and
+            "Requires keep." in commands[1], id & ": project crs requires keep"
+          doAssert commands[2].startsWith("choose crs\": crsChoice") and
+            "Requires change." in commands[2], id & ": choose crs requires change"
+          doAssert commands[3].startsWith("underlay\": underlayDo system"), id & ": " & change
+          doAssert "A file the user added is refused" in commands[3], id & ": " & change
         elif id in ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated"]:
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           doAssert "no read of the coordinate-system list" in row["refused"].getStr, $row
@@ -757,9 +764,38 @@ proc crsOptionsNamed() =
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           doAssert "Only the user" in row["refused"].getStr, $row
     check("with no project", false)
-    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "crsrows")
+    let project = fx.dir / "crsrows"
+    st.apply Command(kind: ckNewProject, projectPath: project)
     doAssert st.settle(st.inProject and not st.listSync.opening), "the project was not made"
     check("with a project", true)
+    when HaveCoords:
+      # Ownership and the level apply even if the underlay's file is missing.
+      let kept = fx.dir / "kept.tif"
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: kept)
+      st.flushFiles()
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject), "the project did not close"
+      st.apply Command(kind: ckOpenProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.underlays.len == 1 and st.jobs.active.len == 0),
+        "the agent's kept underlay did not reopen"
+      doAssert st.underlays[0].entry.key == kept and st.underlays[0].entry.byAgent and
+        not st.underlays[0].sessionOnly
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      let start = st.log.len
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
+        underlayFile: kept, underlayCode: "EPSG:4326")
+      doAssert st.log.len > start and "It needs keep" in st.log[st.log.len - 1].text,
+        "a kept agent underlay was not refused at change"
+      doAssert st.underlays[0].entry.crs.isNone
+    for row in readRows():
+      let id = row["id"].getStr
+      if id in ["crs.use", "crs.ok"]:
+        let underlay = row["change"].getStr.split("command \"")[3]
+        doAssert "Requires keep for a project-kept underlay" in underlay,
+          id & ": a kept agent underlay requires keep"
+        doAssert "change for a session-only underlay" in underlay,
+          id & ": a session-only agent underlay requires change"
     doAssert not st.stateReport(fe, "{}").body.hasKey("crsOptions"),
       "the overview includes the chooser"
     doAssert "crsOptions" in toolList(), "crsOptions is missing from the tool list"

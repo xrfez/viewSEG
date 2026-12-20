@@ -36,8 +36,8 @@ const
     "nothing. Refused while that survey file is loaded. The survey window's OK is not " &
     "this command: it sets one system for every waiting file, then loads them. command \"" &
     $ckUnderlay & "\": underlayDo " & $uaSystem & ", underlayFile, underlayCode. " &
-    "Requires change. A file the user added is refused: an agent does not set its " &
-    "coordinate system."
+    "Requires keep for a project-kept underlay and change for a session-only underlay. " &
+    "A file the user added is refused: an agent does not set its coordinate system."
 
 proc crsDocs*(st: AppState): array[CrsOption, OptionDoc] =
   ## The chooser's rows with their availability now. Every row is returned, including
