@@ -11,11 +11,11 @@ import std/[algorithm, importutils, math, monotimes, options, os, sequtils, sets
   times]
 import parseSEG
 from processSEG/core/types import sameInterval
-import ../[analysisreader, appstate, command, correlatejobs, correlateread, edits, filejobs,
-  filelist, filememory, identity, inbox, jobs, leapfile, log, mapstate, memoryjobs, panels,
-  pathlist, project, reader, recordingkind, references, selection, session, settings, shots,
-  signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs, vendormaps,
-  watch]
+import ../[analysisreader, appstate, command, correlatejobs, correlateread, diskio, edits,
+  filejobs, filelist, filememory, identity, inbox, jobs, leapfile, log, mapstate, memoryjobs,
+  panels, pathlist, project, reader, recordingkind, references, selection, session, settings,
+  shots, signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs,
+  vendormaps, watch]
 import ../app/[browsedrop, crsstate, gathersources, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
@@ -26,14 +26,14 @@ from ../reads/files import canonical, chosenReference, editsAt, gatherOf, import
 from ../reads/helpers import plural
 from ../reads/panels import fileTrace, findSpectrum, joinedOf, surveyMatchable
 from ../reads/project import preparedCurrent
-from ../reads/settings import keeps
+from ../reads/settings import keeps, leapFilePath
 from ../reads/spectra import spectraUse
 from ../reads/survey import chosenSignature, derivedShown, ended, importing, includesSubfolders,
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
 from plots import askAgain, askReopenedPlot, findPlot, plotsUse, resample
-from survey as flowSurvey import checkRecords, loadSurvey, readPositions, startJoin
+from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -941,6 +941,64 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.showAgain(path) # withdraws the window's wait or reopens the held origin
     state.carryOver(carry, state.sessions.high)
 
+proc closeDerivedOf(state: var AppState; path: string) =
+  ## The held reopen of `path` failed or was cancelled: the correlated picture
+  ## has no raw session under it, so it is closed.
+  var i = -1
+  for j, s in state.sessions:
+    if s.derived and s.diskPath == path: i = j
+  if i < 0: return
+  state.closeSession(i, quiet = true)
+  let name = path.extractFilename
+  state.log.add(sevWarning, name, name & ": the correlated view was closed because " &
+    "the file changed.")
+
+proc endOpening*(state: var AppState; i: int; how: JobState; error = "") =
+  ## Says how open job `opening[i]` ended, and forgets it. An open no longer
+  ## wanted ends quietly. A held reopen (no panel) that fails or is cancelled
+  ## closes the derived view and shows the same failure a shown file would.
+  let o = state.opening[i]
+  let p = o.path
+  let name = p.extractFilename
+  state.opening.delete(i)
+  defer: state.loaded(o.job, NoSurveyLayer) # an import may also be waiting for this file
+  if o.unwanted or o.swapped: return
+  case how
+  of jsFailed:
+    # (a signature file's refusal is a sentence of its own, naming the file)
+    let said = if error.startsWith(name & " "): error else: "Cannot open " & p & ": " & error
+    if o.reopened and o.revived:
+      state.log.add(sevError, name, said & ". It is opened again as it was.")
+      state.openAsItWas(o)
+    else:
+      state.log.add(sevError, name, said)
+  of jsCancelled: state.log.add(sevInfo, name, "Opening " & name & " was cancelled.")
+  else: discard # done: `adoptOpened` took the file
+  if how in {jsFailed, jsCancelled} and (o.panel == MainPanel or o.hold):
+    if o.hold: state.closeDerivedOf(p)
+    if how == jsFailed: state.failed(p)
+    state.chooseShown()
+
+proc showHeldBack*(state: var AppState; path: string) =
+  ## Panels that could not show `path` while a job had it to itself (the close
+  ## of the open it replaced, still queued when the new one was shown) are
+  ## shown now that the job has ended.
+  var again: seq[int]
+  var kept: seq[PanelId]
+  for id in state.heldBack:
+    let k = state.findPanel(id)
+    if k < 0: continue
+    var mine = false
+    if state.panels[k].layers.len > 0:
+      let src = state.panels[k].layers[0].source
+      if src.kind == lsRecord:
+        let i = state.findSession(src.file)
+        if i >= 0 and state.sessions[i].path == path: mine = true
+    if mine: again.add k
+    else: kept.add id
+  state.heldBack = kept
+  for k in again: state.newSource(k)
+
 proc adoptDerived*(state: var AppState; s: sink Session) =
   ## Shows a session already bound with `asDerived` in the main panel. The
   ## file on disk stays open. Not identified, not added to the recent files,
@@ -967,6 +1025,113 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
   if k >= 0: state.showReplacing(k, id, gather)
   state.choose(origin)
   if previous != NoSession: state.closeIfUnused(previous)
+
+proc discardHold(state: var AppState; hold: CorrelateHold) =
+  ## Lets go of a result that will not be shown. The file is closed on the closer's thread.
+  if hold.isNil: return
+  if not hold.result.opened.isNil:
+    var opened = hold.result.opened
+    hold.result.opened = nil
+    state.release(opened)
+
+proc stopCorrelate(state: var AppState) =
+  ## Turns correlation off: the raw record is shown and the derived view is closed.
+  state.correlateOn = false
+  state.correlateNote = ""
+  state.dropHold()
+  let k = state.findPanel(MainPanel)
+  if k < 0: return
+  let i = state.shownFile(k)
+  if i < 0 or not state.sessions[i].derived: return
+  let id = state.sessions[i].id
+  state.showRawOf(state.sessions[i].diskPath)
+  state.closeIfUnused(id)
+
+proc notePicks(state: var AppState; origin: string) =
+  ## Once, that first-break picks of this file are not drawn on the correlated record.
+  if state.picksSaid: return
+  var ids: seq[SessionId] = @[]
+  for s in state.sessions:
+    if s.diskPath == origin: ids.add s.id
+  for b in state.breaks:
+    if b.key.file in ids and b.picked > 0:
+      state.picksSaid = true
+      state.sayCorrelate(
+        "First-break picks were made on the raw record and are not drawn on the correlated record")
+      return
+
+proc takeCorrelate*(state: var AppState; job: JobInfo): bool =
+  ## A correlation job ended. True when `job` was one: a stale or cancelled result is
+  ## dropped, a failure turns the toggle off, and a result is shown.
+  var hold: CorrelateHold = nil
+  var current = false
+  if not state.correlate.isNil and state.correlate.job == job.id:
+    hold = state.correlate
+    state.correlate = nil
+    current = true
+  else:
+    var kept: seq[CorrelateHold] = @[]
+    for h in state.correlateRetired:
+      if h.job == job.id: hold = h
+      else: kept.add h
+    if not hold.isNil: state.correlateRetired = kept
+  if hold.isNil: return false
+  result = true
+  let stale = not current or not state.correlateOn or hold.gen != state.correlateGen or
+    job.state == jsCancelled or hold.result.cancelled
+  if stale:
+    state.discardHold(hold)
+    return
+  if job.state != jsDone or not hold.result.ok or
+      (hold.result.opened.isNil and not hold.result.onDemand):
+    let why = if hold.result.failure.len > 0: hold.result.failure
+              elif job.error.len > 0: job.error
+              else: "the correlation failed"
+    state.correlateOn = false
+    state.sayCorrelate(why, failure = true)
+    state.showRawOf(hold.origin)
+    state.discardHold(hold)
+    return
+  var opened = hold.result.opened
+  hold.result.opened = nil
+  if hold.result.onDemand:
+    let raw = state.originIndex(hold.origin)
+    if raw < 0:
+      state.discardHold(hold)
+      return
+    state.sayCorrelate("Correlated on demand: the correlated copy would be " &
+      formatSize(hold.result.estimate, includeSpace = true) &
+      ", more than fits in memory at once")
+    opened = asCorrelatedView(state.sessions[raw], hold.result.view)
+  else:
+    opened.asDerived()
+  state.correlateRef = hold.refId
+  for line in hold.result.lines:
+    state.log.add(sevInfo, "correlate", ended(line))
+  state.adoptDerived(opened)
+  state.notePicks(hold.origin)
+  state.discardHold(hold)
+
+proc setCorrelate*(state: var AppState; cmd: Command) =
+  ## Shows the correlated record of the file the Seismic window shows, or the raw one.
+  if not cmd.correlate:
+    if state.correlateOn: state.stopCorrelate()
+    return
+  state.correlateOn = true
+  let k = state.findPanel(MainPanel)
+  if k < 0:
+    state.sayCorrelate("Open a file to correlate")
+    return
+  let shown = state.shownFile(k)
+  if shown < 0:
+    state.sayCorrelate("Open a file to correlate")
+    return
+  let path = state.sessions[shown].diskPath
+  let oi = state.originIndex(path)
+  if oi < 0:
+    state.sayCorrelate("Open a file to correlate")
+    return
+  state.startCorrelate(oi, keepView = state.derivedShown(path))
 
 proc noteSessionFiles*(state: AppState; looks: var seq[SourceLook]) =
   ## A source whose session edits were made on other content than the gather read is named with
@@ -1034,6 +1199,95 @@ proc followLeap*(state: var AppState) =
           lane: jlInteractive, exclusive: @[s.path]), leapRereadWork(s.filePtr, s.path, s.id,
           state.jobs.holdRelease, state.inbox.poster))
         return
+
+proc takeLeap*(state: var AppState; m: Msg) =
+  ## A leap-second re-read did it (its end, `finishLeap`, publishes the revision).
+  if m.job != state.leapJob or m.leapSession != state.leapSession: return
+  state.leapDone = true
+  state.leapChanged = m.leapChanged
+  state.leapRevision = m.leapRevision
+
+proc resumeLeapReaders(state: var AppState) =
+  ## The panels the leap-second re-read paused show their file again.
+  for id in state.leapPaused:
+    let k = state.findPanel(id)
+    let i = if k >= 0: state.shownFile(k) else: -1
+    if i >= 0:
+      template p: untyped = state.panels[k]
+      let s = state.sessions[i]
+      let g = p.layers[0].source.gather
+      if p.laidOut and p.layout.traces > 0 and not state.readers[k].isNil and
+          g in 0 ..< s.gathers.len and state.jobs.hold(s.path):
+        if p.view.traces.width > 0:
+          p.carry = p.view
+          p.carryLayout = p.layout
+        inc p.requestGen
+        p.sourceGen = p.requestGen
+        p.samplesGen = p.requestGen
+        p.pending = ReadRequest()
+        inc p.revision
+        state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
+          path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
+          order: p.layers[0].order))
+      else:
+        state.newSource(k)
+  state.leapPaused.setLen 0
+
+proc queueLeapReads(state: var AppState) =
+  ## Every open file that is not a signature waits to have its times read again.
+  for s in state.sessions:
+    if not s.isSignature and not s.gathered and s.id notin state.leapQueue:
+      state.leapQueue.add s.id
+
+proc adoptLeap*(state: var AppState; table: LeapTable; said: string; save = true) =
+  ## Makes `table` the one in use, writes it when `save` and a settings folder
+  ## is kept, says `said`, and reads open files' times again. A file that was
+  ## read and refused is adopted with `save` false: the file is left as it is.
+  useLeapTable(table)
+  inc state.leapGen
+  publishLeapGen(state.leapGen)
+  let path = state.leapFilePath()
+  if save and path.len == 0:
+    state.log.add(sevWarning, "leap seconds",
+      "There is no settings folder, so the leap-second table was not saved.")
+  elif save:
+    state.diskIo.replace(path, leapTableNif(table), "the leap-second table",
+      failNote = "The table is used for this run only.")
+  if said.len > 0: state.log.add(sevInfo, "leap seconds", said)
+  state.queueLeapReads()
+  state.followLeap()
+
+proc reloadLeaps*(state: var AppState) =
+  ## Reads the leap-second file again, off this thread. A missing settings
+  ## folder is said and changes nothing.
+  let path = state.leapFilePath()
+  if path.len == 0:
+    state.log.add(sevWarning, "leap seconds",
+      "There is no settings folder, so there is no leap-second file to read.")
+    return
+  state.diskIo.read(path, rpLeapFile, 1 shl 20)
+
+proc finishLeap*(state: var AppState; job: JobInfo) =
+  ## The leap-second re-read ended: the panels it paused show their file again,
+  ## and a file whose keys changed publishes the new revision. A failure or a
+  ## cancel is said. A file gone meanwhile is left.
+  state.resumeLeapReaders()
+  let session = state.leapSession
+  let changed = state.leapChanged
+  let revision = state.leapRevision
+  let done = state.leapDone
+  state.leapJob = NoJob
+  state.leapDone = false
+  state.leapChanged = false
+  if job.state == jsDone and done:
+    let i = state.findSession(session)
+    if i >= 0 and changed:
+      state.sessions[i].setKeysRevision(revision)
+  elif job.state == jsFailed:
+    state.log.add(sevError, "leap seconds", "Times were not read again: " & job.error & ".")
+  elif job.state == jsCancelled:
+    state.log.add(sevWarning, "leap seconds", "Times of " & state.leapName &
+      " were not read again; they use the earlier leap-second table until it is reopened.")
 
 proc preparedAsWanted(state: AppState; path: string): bool =
   ## Whether the file prepared was decoded as `path` opens now: a signature file with the

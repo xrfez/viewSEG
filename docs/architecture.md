@@ -337,6 +337,13 @@ records database, mirrors source edits into receiver gathers, and schedules time
 a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
 files after disk changes or a change of options. It calls `survey` to load survey files,
 read positions, check records and restore a join when a replacement has the same trace count.
+It handles correlation requests (`setCorrelate`, `stopCorrelate`) and results
+(`takeCorrelate`, `notePicks`, `discardHold`). When an open ends, `endOpening` can close
+a derived view whose original failed to reopen (`closeDerivedOf`). Once a job releases
+a file, `showHeldBack` restores the panels waiting for it.
+The flow reads and applies the leap-second table (`reloadLeaps`, `adoptLeap`), queues
+time reads (`queueLeapReads`), records each result (`takeLeap`) and resumes paused
+panels when the job ends (`finishLeap`, `resumeLeapReaders`).
 It lists files in the file list (`startListing`: a pending drop check is cancelled, the folder's
 watch stops until the scan, which runs as a job, is done).
 `core/state` imports it as `flowFiles` and passes on `MaxNotices`, `openChoiceOf`,
