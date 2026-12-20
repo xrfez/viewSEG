@@ -124,7 +124,7 @@ proc main*() =
           table & " is absent or not strict with the expected row storage"
       doAssert d.columns("survey_file") == @["id", "state", "kind", "contents", "made_from",
         "name", "path", "size", "modified", "quick", "full", "imported_at", "revision", "domain",
-        "choices", "crs", "head"]
+        "choices", "crs", "head", "told_kind"]
       doAssert d.columns("survey_header") == @["file", "n", "code", "description", "data"]
       doAssert d.columns("survey_part") == @["file", "n", "kind", "records", "hash", "data"]
       d.exec "INSERT INTO survey_file(state,kind,contents,name,path,imported_at,choices) " &

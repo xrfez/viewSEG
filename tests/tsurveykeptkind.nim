@@ -10,6 +10,10 @@
 ## Without saving the kind its read-as used, north.txt (no telling name) read as receivers
 ## was unknown on import and reopen; reading the read-as kind for any file made named.s SPS R.
 ## renamed.s: a SEG P1 named .s is read as SPS and nothing of it is imported.
+## With the told kind kept in the reading choices and no schema step, a project's database
+## from before it reopened older.r as unknown instead of setting the database aside.
+## Without the check of a held told kind, unreadable.r reopened with a kind of "SPS Q" read
+## as unknown.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
 ## Superseding a different original lost its angular P1 parts. Superseding other formats
 ## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
@@ -100,7 +104,60 @@ proc main*() =
           doAssert layer >= 0 and st.survey.layers[layer].kind == kind,
             path.extractFilename & " was not " & $kind & " (reopen: " & $reopen & ")"
 
+    block olderDatabase:
+      # A database from before the told kind's column is set aside whole at reopen (D147):
+      # its files never reopen as unknown.
+      let path = fx.dir / "older.r"
+      copyFile(Land & ".r", path)
+      let config = fx.dir / "config-older"
+      let project = fx.dir / "Project-older"
+      var st = openProject(config, project)
+      st.importFile(path, jkSps)
+      doAssert st.survey.findFile(path) >= 0
+      let database = st.recordsFile
+      discard st.shutdown()
+      block:
+        var db = open(database, RecordsAppId, Migrations)
+        try:
+          if db.prepare("SELECT 1 FROM pragma_table_info('survey_file') " &
+              "WHERE name='told_kind'").step():
+            db.exec "ALTER TABLE survey_file DROP COLUMN told_kind"
+          db.exec "UPDATE survey_file SET choices=json_remove(choices, '$.toldKind')"
+        finally:
+          db.close()
+      st = openProject(config, project, reopen = true)
+      defer: discard st.shutdown()
+      let layer = st.survey.findFile(path)
+      doAssert layer < 0, "older.r reopened from an older database as " &
+        $st.survey.layers[layer].kind
+      doAssert st.log.anyIt("The old file is now at" in it.text),
+        "the older database was not set aside: " & st.log.mapIt(it.text).join(" | ")
+      doAssert st.rows("SELECT count(*) FROM survey_file") == 0
+
+    block unreadableToldKind:
+      # A told kind the program does not know is refused, never read as unknown.
+      let path = fx.dir / "unreadable.r"
+      copyFile(Land & ".r", path)
+      let config = fx.dir / "config-unreadable"
+      let project = fx.dir / "Project-unreadable"
+      var st = openProject(config, project)
+      st.importFile(path, jkSps)
+      let database = st.recordsFile
+      discard st.shutdown()
+      block:
+        var db = open(database, RecordsAppId, Migrations)
+        try:
+          db.exec "UPDATE survey_file SET told_kind='SPS Q'"
+        finally:
+          db.close()
+      st = openProject(config, project, reopen = true)
+      defer: discard st.shutdown()
+      doAssert st.survey.findFile(path) < 0, "unreadable.r reopened with an unknown told kind"
+      doAssert st.log.anyIt("unreadable.r: unknown told kind" in it.text),
+        st.log.mapIt(it.text).join(" | ")
+
     block readAsKind:
+
       # D673's file: no telling name, content the check cannot tell, read with read-as.
       let path = fx.dir / "north.txt"
       proc forced(line: float64): string =

@@ -5,6 +5,7 @@ import std/[options, strutils]
 import parseSEG
 import ../identity
 import ../store/db
+from ../filekinds import FileKind, fkUnknown
 from schema import OldP1Only
 
 static: doAssert cpuEndian == littleEndian, "survey blocks are written little-endian"
@@ -196,8 +197,11 @@ type
     revision*: string               ## SPS revision or P1 coordinate form (grid or angles).
     domain*: Option[RelationDomain] ## The domain of the relation records.
     choices*, crs*: string          ## Reading choices and coordinate system used at import.
-    head*: string                   ## The original P1 file's leading text, when supplied.
-    headers*: seq[SpsHeader]        ## The SPS H records in original order.
+    toldKind*: FileKind
+      ## The kind told before the records were read: by the name, the content, or for a file
+      ## neither tells, the read-as of its import. `fkUnknown` when none was told.
+    head*: string ## The original P1 file's leading text, when supplied.
+    headers*: seq[SpsHeader] ## The SPS H records in original order.
 
   SurveyPartKind* = enum ## The record codec and the kind to replace.
     spX = "x"            ## Source-domain SPS relations.
@@ -295,13 +299,13 @@ proc writeDraft(db: Database; file: SurveyFileDraft; id: int64): int64 =
   let s = if id == 0:
     db.prepare("""
       INSERT INTO survey_file(state,kind,contents,made_from,name,path,size,modified,
-        quick,full,imported_at,revision,domain,choices,crs,head)
-      VALUES(0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        quick,full,imported_at,revision,domain,choices,crs,head,told_kind)
+      VALUES(0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """)
   else:
     db.prepare("""
       UPDATE survey_file SET kind=?,contents=?,made_from=?,name=?,path=?,size=?,modified=?,
-        quick=?,full=?,imported_at=?,revision=?,domain=?,choices=?,crs=?,head=?
+        quick=?,full=?,imported_at=?,revision=?,domain=?,choices=?,crs=?,head=?,told_kind=?
       WHERE id=? AND state=0
       """)
   s.bindText(1, $file.format)
@@ -320,7 +324,8 @@ proc writeDraft(db: Database; file: SurveyFileDraft; id: int64): int64 =
   s.bindText(13, file.choices)
   s.bindText(14, file.crs)
   s.bindText(15, file.head)
-  if id != 0: s.bindInt(16, id)
+  s.bindText(16, $file.toldKind)
+  if id != 0: s.bindInt(17, id)
   discard s.step()
   if db.changes == 0:
     raise newException(StoreError, "Survey file " & $id & " is no longer incoming")
@@ -357,7 +362,7 @@ proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
   ## those parts could not be removed on open.
   let rows = db.prepare("""
     SELECT id,kind,contents,made_from,name,path,size,modified,quick,full,
-      imported_at,revision,domain,choices,crs,head FROM survey_file
+      imported_at,revision,domain,choices,crs,head,told_kind FROM survey_file
     WHERE state=1 AND NOT (""" & OldP1Only & ") ORDER BY id")
   let headers = db.prepare("""
     SELECT code,description,data FROM survey_header WHERE file=? ORDER BY n
@@ -377,6 +382,11 @@ proc heldSurveyFiles*(db: Database): seq[HeldSurveyFile] =
       if domain notin ord(low(RelationDomain)).int64 .. ord(high(RelationDomain)).int64:
         raise newException(StoreError, draft.name & ": unknown relation domain")
       draft.domain = some(RelationDomain(domain))
+    if not rows.columnIsNull(16):
+      try:
+        draft.toldKind = parseEnum[FileKind](rows.columnText(16))
+      except ValueError:
+        raise newException(StoreError, draft.name & ": unknown told kind")
     headers.bindInt(1, id)
     while headers.step():
       draft.headers.add SpsHeader(code: headers.columnText(0), description: headers.columnText(1),

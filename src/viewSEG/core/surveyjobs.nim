@@ -931,12 +931,9 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
 
 type
   ParsedSurveyFile* = object                          ## One original file parsed for a project import.
-    draft*: SurveyFileDraft                           ## Original identity, headers and record sets.
-    toldKind*: FileKind
-      ## The kind identified before reading records, or for a file of no identified kind
-      ## read with a forced record kind or columns, the kind that read took it for.
+    draft*: SurveyFileDraft                           ## Original identity, told kind, headers and record sets.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
-    unread*: int ## Lines without readable survey data.
+    unread*: int                                      ## Lines without readable survey data.
 
 func readNumber(value: float64): Option[float64] {.inline.} =
   if value.isNaN: none(float64) else: some(value)
@@ -1063,7 +1060,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   hashBytes(prefix)
   let selected = spec.hasSpsOverride
   let told = if kind notin SurveyKinds and selected: spec.choices.kindRead else: kind
-  var parsed = ParsedSurveyFile(toldKind: told, draft: SurveyFileDraft(name: name, path: path,
+  var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path, toldKind: told,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
   var contents: set[SurveyContent] = {}

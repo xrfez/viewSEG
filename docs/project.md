@@ -209,7 +209,8 @@ and `1001.0` identify the same line. Named lines use their trimmed text. An inco
 station supplies its whole set of codes. For a code repeated at the same station in one
 file, the first record is held.
 The import reports disagreements in easting, northing or elevation. Each point links to
-the `survey_file` row for its original.
+the `survey_file` row for its original. That row keeps the kind the file was told at
+import, which its layer shows on reopen even when the original is gone.
 
 A SEG P1 file updates the same source rows as an SPS S file.
 A P1 record's reshoot code is its index (`A` is 2, `B` is 3 and so on). A blank code is
@@ -1056,7 +1057,8 @@ leaves stored job counts alone.
 
 ### Records database upgrade
 
-The job tables now keep SNR totals and the sum of absolute dB. A schema 5 database
+The job tables now keep SNR totals and the sum of absolute dB, and each held survey file
+keeps the kind it was told at import in its own column. A schema 5 database
 that lacks any of these columns is incompatible. On the first writable open,
 viewSEG sets the entire old database aside beside the working file and starts empty.
 Messages gives the old file's location. Nothing carries over, including the survey,

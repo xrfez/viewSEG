@@ -4,7 +4,7 @@
 import std/[json, jsonutils, monotimes, options, strutils, times]
 import parseSEG
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
-import ../[coords, crsdef, filekinds, inbox, jobs, join, project, session, survey, surveycrs,
+import ../[coords, crsdef, inbox, jobs, join, project, session, survey, surveycrs,
   surveyjobs, surveyread]
 import ../app/[surveygrids, surveyrequest]
 import ../records/[storeprotocol, storethread, surveyparts, surveypoints]
@@ -50,34 +50,22 @@ func pointOf(p: SurveyPoint; kind: SurveyPointKind): SpsPoint =
     easting: p.easting.get(NaN), northing: p.northing.get(NaN),
     elevation: p.elevation.get(NaN), code: p.code)
 
-func surveyReading*(kind: FileKind; choices: SpsChoices): string =
-  ## Encodes the identified file type and reading choices for the original's database row.
-  let reading = toJson(choices)
-  reading["toldKind"] = %($kind)
-  result = $reading
-
-proc readingOf(draft: SurveyFileDraft): tuple[kind: FileKind; choices: SpsChoices] =
-  result = (fkUnknown, SpsChoices())
-  if draft.choices.len > 0:
-    let reading = parseJson(draft.choices)
-    result.kind = parseEnum[FileKind](reading{"toldKind"}.getStr, fkUnknown)
-    result.choices = reading.jsonTo(SpsChoices, Joptions(allowExtraKeys: true))
-
-proc headOf(draft: SurveyFileDraft; kind: FileKind): SurveyHead =
+proc headOf(draft: SurveyFileDraft): SurveyHead =
   ## What the held headers of `draft` say of its unit, as the import read them.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let header = if fmt == jkP1: draft.head else: headerText(draft.headers)
-  result = SurveyHead(file: JoinFile(path: draft.path, kind: fmt), kind: kind, done: true,
+  SurveyHead(file: JoinFile(path: draft.path, kind: fmt), kind: draft.toldKind, done: true,
     head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
 
-proc entryOf(dir: string; draft: SurveyFileDraft; choices: SpsChoices): SurveyEntry =
+proc entryOf(dir: string; draft: SurveyFileDraft): SurveyEntry =
   # The original and import identity of a file held in the database.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let crs = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
             else: none(SourceCrs)
   result = SurveyEntry(kind: fmt, original: placeOf(dir, draft.path), size: draft.size.get(0),
     modified: timeOfNs(draft.modified.get(0)), quick: draft.quick.get(0),
-    full: draft.full.get(0), crs: crs, choices: choices)
+    full: draft.full.get(0), crs: crs)
+  if draft.choices.len > 0: result.choices = parseJson(draft.choices).jsonTo(SpsChoices)
   if draft.madeFrom.len > 0: result.original.path = "survey/made/" & draft.name
   for content in SurveyContent:
     if ($content)[0] in draft.contents: result.onlyKinds.incl content
@@ -99,9 +87,8 @@ proc heldListing*(access: RecordsAccess; dir: string): HeldListing =
   result = HeldListing()
   let answer = access.surveyAnswer(Request(kind: rqHeldSurveyFiles))
   for held in answer.surveyFiles:
-    let (kind, choices) = held.draft.readingOf
-    result.files.add entryOf(dir, held.draft, choices)
-    result.heads.add held.draft.headOf(kind)
+    result.files.add entryOf(dir, held.draft)
+    result.heads.add held.draft.headOf
   result.counts = answer.surveyCounts.storeOf
 
 proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;
@@ -131,14 +118,14 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   for held in files:
     ctx.checkCancelled()
     let draft = held.draft
-    let (kind, choices) = draft.readingOf
+    let kind = draft.toldKind
     let path = draft.path
     let fmt = if draft.format == sfP1: jkP1 else: jkSps
     let modified = timeOfNs(draft.modified.get(0))
     let headers = headerText(draft.headers)
     let header = if fmt == jkP1: draft.head else: headers
-    heads.add draft.headOf(kind)
-    result.heldFiles.add entryOf(dir, draft, choices)
+    heads.add draft.headOf
+    result.heldFiles.add entryOf(dir, draft)
     var fp = target
     fp.name = draft.name
     fp.source = result.heldFiles[^1].crs

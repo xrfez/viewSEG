@@ -21,6 +21,7 @@
 ## written before it was set aside". With the project's words said for the user's own
 ## database, "the user's database named Reimport".
 ## Opening for writes before the compatibility check changed the older file's journal mode.
+## Without `survey_file.told_kind` in step 5, a database from before it was accepted.
 
 import std/[algorithm, assertions, os, sequtils, strutils]
 import viewSEG/core/inbox
@@ -462,6 +463,30 @@ proc main*() =
       doAssert not fresh.prepare("SELECT 1 FROM job_receiver").step()
       fresh.close()
       doAssert "older version" notin secondOpen(path).said
+
+    block beforeToldKind:
+      let dir = fx.dir / "before-told-kind"
+      createDir(dir)
+      let path = dir / RecordsFile
+      block:
+        var old = open(path, RecordsAppId, Migrations)
+        let held = block:
+          let column = old.prepare("SELECT 1 FROM pragma_table_info('survey_file') " &
+            "WHERE name='told_kind'")
+          column.step()
+        if held: old.exec "ALTER TABLE survey_file DROP COLUMN told_kind"
+        old.exec "PRAGMA journal_mode=DELETE"
+        old.close()
+      let ro = secondOpen(path, mode = dmReadOnly)
+      doAssert ro.state == ssUnavailable and "told_kind" in ro.why,
+        "read-only accepted step 5 without the told kind"
+      doAssert asideNames(dir).len == 0
+      let first = secondOpen(path)
+      doAssert first.state == ssReady and first.said.count("The old file is now at") == 1,
+        first.said
+      var fresh = open(path, RecordsAppId, Migrations, dmReadOnly)
+      doAssert fresh.schemaGaps(Migrations).len == 0
+      fresh.close()
 
     block beforeSnrMagnitude:
       let dir = fx.dir / "before-snr-magnitude"

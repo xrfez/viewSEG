@@ -126,7 +126,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
                 news.refusedCrsPaths = request.files.mapIt(it.path)
                 raise
           parsed.draft.crs = $toJson(fp.source)
-          parsed.draft.choices = surveyReading(parsed.toldKind, kind.choicesFor(input.choices))
+          parsed.draft.choices = $toJson(kind.choicesFor(input.choices))
           if id == 0:
             id = access.surveyAnswer(beginSurveyFileRequest(access.store,
               SurveyFileDraft(name: name, path: path))).surveyFile
@@ -166,7 +166,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             let draft = SurveyFileDraft(name: name, path: dir / "survey" / "made" / name,
               contents: "O", madeFrom: $xFile.id, importedAt: nsOf(getTime()),
               revision: $revision, headers: made.headers, domain: some(rdReceiver),
-              choices: surveyReading(fkSpsReceiverRelation, SpsChoices()))
+              toldKind: fkSpsReceiverRelation)
             let id = access.surveyAnswer(beginSurveyFileRequest(access.store,
               SurveyFileDraft(name: draft.name, path: draft.path))).surveyFile
             incoming.add id
