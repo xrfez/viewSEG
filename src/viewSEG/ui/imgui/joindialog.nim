@@ -484,7 +484,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     let surveyChosen = st.unitChoices.chosenFor(paths, units.survey)
     units.surveyFromHeaders = not surveyChosen
     if coordinates:
-      igSeparatorText("Survey files")
+      igSeparatorText("Survey units")
       igAlignTextToFramePadding()
       igTextUnformatted("Their coordinates are in", nil)
       igSameLine(0, -1)
@@ -513,19 +513,11 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       var reading = 0
       for h in heads:
         if not h.done: inc reading
-        elif h.problem.len > 0:
-          wrapped(h.file.path.extractFilename & ": " & h.problem & ".", t.roles[rlWarning])
       if reading > 0:
         dim("Reading what " & (if reading == 1: "a survey file's headers say"
           else: $reading & " survey files' headers say") & " of the unit... Import need " &
           "not wait: it takes the units from the headers as it reads the files.", t)
         marks.marked("join.survey reading")
-      if said.disagree.len > 0:
-        wrapped(said.disagree, t.roles[rlWarning])
-        marks.marked("join.survey disagree")
-      for w in said.warnings:
-        wrapped(w, t.roles[rlWarning])
-        marks.marked("join.survey warning")
       igAlignTextToFramePadding()
       igTextUnformatted("Coordinates the headers give:", nil)
       igSameLine(0, -1)
@@ -558,11 +550,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         if fu.note.len > 0:
           dim(fu.note, t)
           marks.marked("join.file note")
-        if fu.conflict.len > 0:
-          wrapped(fu.conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
-            "\" (Options) to have the survey's coordinates everywhere." else: ""),
-            t.roles[rlWarning])
-          marks.marked("join.file conflict")
         if ui.crs.len > 1:
           igTextUnformatted(("Its coordinate reference system, as the file gives it (" &
             ui.crsFormat & "):").cstring, nil)
@@ -573,6 +560,23 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         else:
           dim("The file gives no coordinate reference system: the survey files' headers say " &
             "what the coordinates are (above).", t)
+    # Warnings stand outside the header: a closed header never hides one before Import.
+    for h in heads:
+      if h.done and h.problem.len > 0:
+        wrapped(h.file.path.extractFilename & ": " & h.problem & ".", t.roles[rlWarning])
+    if said.disagree.len > 0:
+      wrapped(said.disagree, t.roles[rlWarning])
+      marks.marked("join.survey disagree")
+    for w in said.warnings:
+      wrapped(w, t.roles[rlWarning])
+      marks.marked("join.survey warning")
+    if target >= 0:
+      let conflict = st.unitChoices.fileUnit(st.sessions[target].path, ui.fileUnits,
+        units.survey).conflict
+      if conflict.len > 0:
+        wrapped(conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
+          "\" to have the survey's coordinates everywhere." else: ""), t.roles[rlWarning])
+        marks.marked("join.file conflict")
     let lines = igCollapsingHeader_TreeNodeFlags("Line names and channels", 0)
     marks.marked("join.line options")
     tip("Choose how to read line names and match channels. Import uses these choices even " &

@@ -2008,7 +2008,10 @@ Open **Coordinates and units** to check the survey and seismic file units and th
 coordinate reference system the seismic file gives, if any (SEG-Y Rev 2 stanza,
 SEG-D Rev 3 location data). Under **Coordinates the headers give**, keep the
 coordinates and fill gaps (the default), or replace them with the survey's.
-If every header coordinate is (0, 0), they all count as missing.
+If every header coordinate is (0, 0), they all count as missing. The window remembers
+this choice. A unit warning (survey files that disagree, headers that cannot be read, a seismic
+file whose unit conflicts with the survey's) is shown above **Import** even while the section
+is closed.
 
 You enter a unit **once at most**. The survey's box starts at what its headers say; the
 seismic file's at what its own headers say, but where they say nothing, or only "feet"

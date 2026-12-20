@@ -1,5 +1,3 @@
-## Leaving the line controls visible broke the initial collapse check. Resetting the
-## channel choice on Import lost the option in the joined file.
 ## The "Import survey" window in the running frontend, headless, driven by
 ## SDL events as the user's mouse and keyboard send them, on a SEG-D record
 ## whose headers name stations but give (0, 0) coordinates, with the
@@ -37,7 +35,8 @@
 ## to"), "the log does not say the survey was imported"; with the import's
 ## files not loaded onto the map (`loadSurvey` left out of `startJoin`), "the
 ## S file is not on the map"; with Import disabled while no file is open (as
-## before), "Import, no file open did not happen".
+## before), "Import, no file open did not happen"; with the line controls
+## drawn whatever the header, "line options start open".
 ## Without the relation-file check, Import starts when two X files are selected.
 ## Without .x01 among the relation endings, Import accepted line.x01 beside a.x
 ## when the contents of line.x01 were unknown. With only headers in the first

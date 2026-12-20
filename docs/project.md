@@ -307,7 +307,8 @@ and do not count as originals. You can also bring the survey with **Database > I
 seismic file in the plot or another open file you choose. With no seismic file open
 it reads **(none: the survey is put on the map only)**. Under **Options**, expand
 **Coordinates and units** or **Line names and channels** to check the settings.
-Both start closed. **Import** uses the settings even when the sections are closed.
+Both start closed. **Import** uses the settings even when the sections are closed. A unit
+warning is never hidden by a closed section: it stands above **Import**.
 **Last import** shows the report for the selected file or map-only import and offers
 **Select unmatched traces** when a match leaves traces without stations.
 

@@ -1,8 +1,7 @@
-## Drawing either unit box unconditionally broke the initial collapse checks.
-## Dropping the manual choice on Import changed the joined file's units.
 ## The "Import survey" window's units in the running frontend, headless,
-## driven by SDL events as the user's mouse sends them: the user enters no
-## unit when the headers say it.
+## driven by SDL events as the user's mouse sends them: an Import with no
+## unit chosen sends the units the headers say, a unit chosen by hand is sent
+## with the section collapsed, and the unit warnings stand with it closed.
 ##
 ## - Two files open: a SEG-D record whose headers say nothing of their
 ##   units, and a SEG-Y file whose binary header says feet, shown in the
@@ -20,11 +19,16 @@
 ## - the record chosen in the window's file box: its row reads US survey
 ##   feet, with "The headers do not say; taken as US survey feet, as the
 ##   survey says";
-## - confirm US survey feet by hand and collapse the section. The import's units
-##   are US survey feet for both, the status bar
+## - the section collapsed and a first Import with nothing chosen by hand
+##   sends the headers' units (US survey feet for both); then US survey feet
+##   confirmed by hand, the section collapsed and a second Import sends the
+##   choice. The status bar
 ##   and the map label their coordinates "ftUS", and nothing says the units
 ##   disagree; the files imported, now on the map, are listed once (with
 ##   the loaded files, ticked), no longer also as added.
+## - an R file whose H20 says feet beside an S file in metres, the section
+##   closed: the disagreement is drawn; the seismic file's unit
+##   conflict (metres chosen for the survey) likewise.
 ## - Reopening the window and adding a file again refresh its units. A loaded
 ##   row follows the header read by each import, including files outside the
 ##   watched folder and a change from metres back to feet.
@@ -33,6 +37,12 @@
 ##   reopening or when watched. Messages reports each settled type change once
 ##   for loaded files only. The map keeps the loaded layer. An unknown row
 ##   explains its type in the tooltip and a click opens nothing.
+##
+## Seen to fail: with the survey's hand choice dropped on Import, the second
+## Import's units were not the chosen ones; with the section's controls drawn
+## unconditionally, the "start collapsed" checks found them open; with the
+## unit warnings drawn only under the open header, "the disagreement is drawn"
+## and "the file's unit conflict is still drawn" never came true.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -172,6 +182,15 @@ proc unitsOnce() =
         # The record follows the survey, as nobody chose its unit.
         doAssert f.joinWindow.units.file == suFeet # (its headers' feet: metres conflicts)
         f.shot("joinunits-2b-yours.png"))
+    step("collapsed: the file's unit conflict is still drawn", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      result = f.markOf("join.survey units").size.x == 0 and
+        f.markOf("join.file conflict").size.x > 0
+      if result:
+        f.shot("joinunits-2c-conflict-closed.png"))
+    step("open it again", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.survey units").size.x > 0)
     step("taken back: as the headers say", noop, proc (f: FrameInfo): bool =
       discard f.pickIn("join.survey units", "headers")
       result = f.joinWindow.units == both and f.markOf("join.survey yours").size.x == 0
@@ -188,15 +207,33 @@ proc unitsOnce() =
         doAssert headerUnitOf(f.core.sessions[0].crs) == suNotGiven
         f.shot("joinunits-3-record.png"))
     let chosen = JoinUnits(survey: suUsFeet, file: suUsFeet, fileFromHeaders: true)
+    step("collapse coordinates and units", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.survey units").size.x == 0 and f.joinWindow.units == both)
+    var firstSerial = 0
+    step("Import, nothing chosen by hand", proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > 0 and not f.core.importing and
+        f.markOf("join.report").size.x > 0
+      if result:
+        firstSerial = f.core.joinReport.serial
+        doAssert f.core.joinReport.outcome == joJoined, $f.core.joinReport.words
+        let j = f.core.joinedOf(f.core.sessions[0].id)
+        doAssert j >= 0 and f.core.joins[j].units == both, "the import's units from the " &
+          "headers: " & (if j >= 0: $f.core.joins[j].units else: "no import")
+        f.shot("joinunits-4-imported.png"))
+    step("open coordinates and units again", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.survey units").size.x > 0)
     step("confirm US survey feet by hand", noop, proc (f: FrameInfo): bool =
       discard f.pickIn("join.survey units", $suUsFeet)
       result = f.joinWindow.units == chosen)
-    step("collapse coordinates and units", proc (f: FrameInfo) =
+    step("collapse it again", proc (f: FrameInfo) =
       f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
       f.markOf("join.survey units").size.x == 0 and f.joinWindow.units == chosen)
-    step("Import", proc (f: FrameInfo) = f.click(f.markOf("join.run").centre),
+    step("Import, chosen by hand", proc (f: FrameInfo) = f.click(f.markOf("join.run").centre),
       proc (f: FrameInfo): bool =
-      result = f.core.joinReport.serial > 0 and not f.core.importing and
+      result = f.core.joinReport.serial > firstSerial and not f.core.importing and
         f.markOf("join.report").size.x > 0
       if result:
         doAssert f.core.joinReport.outcome == joJoined, $f.core.joinReport.words
@@ -204,8 +241,7 @@ proc unitsOnce() =
         doAssert j >= 0 and f.core.joins[j].units == chosen, "the import's units: " &
           (if j >= 0: $f.core.joins[j].units else: "no import")
         doAssert f.core.unitsOf == "ftUS", "the map and the status bar say " & f.core.unitsOf
-        doAssert f.core.unitsDisagree == "", f.core.unitsDisagree
-        f.shot("joinunits-4-imported.png"))
+        doAssert f.core.unitsDisagree == "", f.core.unitsDisagree)
     step("the files imported listed once", noop, proc (f: FrameInfo): bool =
       for n in ["usft.s", "usft.r", "usft.x"]:
         doAssert f.markOf("join.survey " & n).size.x > 0, n & " is not listed as loaded"
@@ -213,6 +249,36 @@ proc unitsOnce() =
       true)
     drive(steps, @[record], fx.dir, answer)
     echo "tguijoinunits: ", steps.len, " steps, no unit typed"
+
+proc warningsClosed() =
+  ## An R file whose H20 says feet beside an S file in metres, the header closed.
+  withFixtures fx:
+    let record = fx.stationsSegd()
+    let (s, x) = (fx.surveySpsIn("wm", "metres", "1"), fx.surveySpsIn("wf", "feet",
+      "0.3048006096"))
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[s.s, x.r, s.x] else: @[]
+    var steps: seq[Step]
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+    var frames = 0
+    step("Project > Import survey...", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
+      let item = f.markOf("menu.Import survey...")
+      if item.size.x > 0: f.click(item.centre)
+      f.markOf("join.add").size.x > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
+    step("Add files...", proc (f: FrameInfo) = f.click(f.markOf("join.add").centre),
+      proc (f: FrameInfo): bool =
+      inc frames
+      frames > 8)
+    step("the disagreement is drawn, the header closed", proc (f: FrameInfo) =
+      discard, proc (f: FrameInfo): bool =
+      result = f.markOf("join.survey disagree").size.x > 0
+      if result:
+        doAssert f.markOf("join.survey units").size.x == 0, "the header is open"
+        f.shot("joinunits-5-disagree-closed.png"))
+    drive(steps, @[record], fx.dir, answer)
+    echo "tguijoinunits: the unit warnings stand with the header closed"
 
 proc rewrittenKinds() =
   withFixtures fx:
@@ -468,6 +534,7 @@ proc main*() =
 
   rewrittenKinds()
   unitsOnce()
+  warningsClosed()
   rewrittenUnits()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and
