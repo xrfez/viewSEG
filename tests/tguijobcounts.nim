@@ -298,6 +298,59 @@ proc main*() =
       not f.core.jobCounts.writing)
     settledSeed()
 
+    # Trace quality's Database tab shows each row's mean SNR, and the shot summary
+    # pools -80 dB and 0 dB over two measured units, leaving the unmeasured shot out.
+    proc seedSnr(path: string) =
+      var d = db.open(path, RecordsAppId, Migrations)
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = -80.0, snr_count = 1 WHERE id = 1"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = 100.0, snr_count = 1 WHERE id = 2"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = 0.0, snr_count = 1 WHERE id = 3"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8 WHERE id = 4"
+      d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+      d.close()
+    step("SNR is stored", proc (f: FrameInfo) = seedSnr(f.core.recordsFile),
+      proc (f: FrameInfo): bool = true)
+    var openedQuality = false
+    step("Reports > Trace quality", proc (f: FrameInfo) =
+      if f.markOf("menu.Trace quality").size.x == 0:
+        f.click(f.markOf("menu.Reports").centre),
+      proc (f: FrameInfo): bool =
+      if not openedQuality:
+        let it = f.markOf("menu.Trace quality")
+        if it.size.x > 0 and wait mod 5 == 0:
+          f.click(it.centre)
+          openedQuality = true
+      f.shown("quality.tab Database"))
+    step("a receiver with no measured unit says not measured", noop, proc (f: FrameInfo): bool =
+      if f.shown("quality.tab Database") and wait mod 5 == 0:
+        f.click(f.markOf("quality.tab Database").centre)
+      for m in f.markNames("quality.db.row|"):
+        if "not measured" in m: return true)
+    step("the Project window is out of the way", noop, proc (f: FrameInfo): bool =
+      let w = f.markOf("project")
+      if f.projectWindows.shown and w.size.x > 0 and wait mod 6 == 1:
+        f.click(vec2(w.pos.x + w.size.x - 17, w.pos.y + 13))
+      not f.projectWindows.shown)
+    step("shots pool to -40 dB", noop, proc (f: FrameInfo): bool =
+      if f.shown("quality.db.shots") and wait mod 8 == 3:
+        f.click(f.markOf("quality.db.shots").centre)
+      var totals = ""
+      for m in f.markNames("quality.db.totals "): totals = m
+      var blank = false
+      for m in f.markNames("quality.db.row|"):
+        if "not measured" in m: blank = true
+      "Mean SNR:" in totals and "-40" in totals and blank)
+    step("the Project window is back", noop, proc (f: FrameInfo): bool =
+      if not f.projectWindows.shown and f.markOf("menu.Project...").size.x == 0 and
+          wait mod 6 == 1:
+        f.click(f.markOf("menu.Project").centre)
+      let it = f.markOf("menu.Project...")
+      if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
+      f.projectWindows.shown and f.shown("project.job"))
+
     # the question belongs to its project
     clickUntil("project.job.sources.append", proc (f: FrameInfo): bool =
       f.core.jobCounts.switchChoice.sources == some(jswAppend))

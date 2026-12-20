@@ -1130,7 +1130,9 @@ set, an enabled filter also reports `not checked` if the record has no SNR measu
 At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
 its records database: the receiver stations or the shots with the figures the Missing traces
 and Trace quality reports read (planned, expected, loaded and missing; traces, unusable, the
-seven fault counts and RMS as a sum and a count with its mean; each with its error), as
+seven fault counts, RMS as a sum and a count with its mean, and SNR as a sum, a
+measured-unit count and its mean (`snrSum`, `snrCount`, `snrMean`, `errorSnrSum`,
+`errorSnrCount`); each with its error), as
 columns and rows in the order of the reports' CSV. The page is read by the database's own
 thread, never while the program waits: the first call says `pending`; ask again with the same
 `jobCounts` and the page comes. Each later call with the same question gives the page read
@@ -1161,7 +1163,10 @@ job counts belong to a project) or `failed`, with `why`. A `page` has its `revis
 `next` (null on the last page) and, on the first page, `summary` of the valid shots only
 (an invalid shot is left out of every figure): the rows, the expected, loaded and missing
 counts of those with both measured, `missingPercent` of those (null with none), the traces,
-unusable and fault totals, and the RMS sum, count and mean (null at a zero count). A
+unusable and fault totals, the RMS sum, count and mean, and the SNR sum, count and
+mean (each mean null at a zero count). A row with no measured unit has a null
+`snrMean`. Agents pool valid source rows by station from `rows` `all`: add the
+sums and the counts, then divide. A
 missing value is `null`: unmeasured, never 0. A call that names no parts gives that summary
 for every receiver row, as last read with its `revision`, and `notes` instead of rows.
 

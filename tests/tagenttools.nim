@@ -380,6 +380,42 @@ proc jobCountsPart() =
       $overview
     doAssert "no rows are given unless the part is named" in $overview["notes"], $overview
     let mapOnly = st.stateReport(Frontend(), """{"parts":["map"]}""").body
+    var snrDb = open(st.recordsFile, RecordsAppId, Migrations)
+    snrDb.exec "INSERT INTO job_source(id, time_utc_us, source_line, shot_point, valid, " &
+      "status_text, status_known, source_type, source_id, snr_sum, snr_count) VALUES" &
+      "(11, 1700000000000011, 8, 8, 1, 'ok', 1, '', '', -80.0, 1), " &
+      "(12, 1700000000000012, 8, 8, 0, 'void', 1, '', '', 100.0, 1), " &
+      "(13, 1700000000000013, 8, 8, 1, 'ok', 1, '', '', 0.0, 1), " &
+      "(14, 1700000000000014, 8, 8, 1, '', 0, '', '', NULL, NULL)"
+    snrDb.exec "UPDATE job_meta SET counts_started = 1, count_revision = count_revision + 1"
+    snrDb.close()
+    let snrAsk = %*{"parts": ["jobCounts"], "jobCounts": {"side": "sources", "rows": "all",
+      "limit": 1}}
+    var snrPage = st.jobCounts(snrAsk, until = "page")
+    doAssert snrPage["summary"]["snrCount"].getInt == 2 and
+      abs(snrPage["summary"]["snrMean"].getFloat - (-40.0)) < 1e-12,
+      "pooling: -80 and 0 dB plus an unmeasured shot give -40 dB over two, got " &
+      $snrPage["summary"]
+    var snrSum = 0.0
+    var snrN = 0
+    var sawBlank = false
+    while true:
+      let cols = snrPage["columns"].to(seq[string])
+      let si = cols.find("snrSum")
+      let ci = cols.find("snrCount")
+      let mi = cols.find("snrMean")
+      let vi = cols.find("valid")
+      for row in snrPage["table"].elems:
+        if row[mi].kind == JNull: sawBlank = true
+        elif row[vi].getBool and row[ci].kind != JNull and row[ci].getInt > 0:
+          snrSum += row[si].getFloat
+          snrN += row[ci].getInt
+      if snrPage["next"].kind == JNull: break
+      var follow = snrAsk
+      follow["jobCounts"]["after"] = snrPage["next"]
+      snrPage = st.jobCounts(follow, until = "page")
+    doAssert sawBlank and snrN == 2 and abs(snrSum / float64(snrN) - (-40.0)) < 1e-9,
+      "pages do not pool to -40: " & $snrSum & " / " & $snrN
     doAssert not mapOnly.hasKey("jobCounts"), "a read was sent unasked"
     doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
       "a job or a seismic file was opened"

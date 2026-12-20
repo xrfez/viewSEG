@@ -1035,6 +1035,11 @@ Each counted shot and receiver keeps the signed sum of measured SNR values in dB
 the number of measured units and the error of each figure, overall and by component.
 A node contributes once to the overall figures only. A count of zero means no unit
 was measured. A measured zero dB contributes one to the count.
+The Trace quality Database tab, its CSV and the agent's job counts show each row's
+SNR sum, measured units, mean SNR (dB) and the error of that mean. The mean is the
+summed dB over the summed count, and a shot summary counts valid shots only. A row
+with no measured unit says not measured; the CSV leaves that mean blank and the
+agent's page uses null.
 A switch, status change or template edit that leaves attribution uncertain charges
 the SNR sum's error from the sum of absolute dB per opportunity. Opposite signs
 both contribute to the charge. If voiding a shot, replacing a file or removing one

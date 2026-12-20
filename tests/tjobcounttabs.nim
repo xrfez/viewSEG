@@ -8,7 +8,8 @@
 import std/[options, os, strutils]
 import viewSEG/core/[filesystem, inbox, jobs]
 import viewSEG/core/app/[jobcountexport, jobcounttabs]
-import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
+import viewSEG/core/store/db
+import viewSEG/core/records/[jobcountread, schema, storeprotocol, storethread]
 import utils/[fixtures, jobseed, waiting]
 
 var revisedDb: string ## the database the hook revises at the CSV's first write
@@ -66,6 +67,34 @@ proc main*() =
       inc totals.countPage.revision.counts
       doAssert view.take(totals)
       doAssert view.totals.isNone, "totals of another revision were given"
+
+    block snr_columns_cross_the_pages:
+      ## The CSV names the SNR columns, and the rows it writes pool to the same
+      ## mean as one page: -80 dB and 0 dB, not the unmeasured shot.
+      var d = open(path, RecordsAppId, Migrations)
+      d.exec "UPDATE job_source SET snr_sum = -80.0, snr_count = 1 WHERE id = 1"
+      d.exec "UPDATE job_source SET snr_sum = 0.0, snr_count = 1 WHERE id = 3"
+      d.exec "UPDATE job_source SET snr_sum = NULL, snr_count = NULL WHERE id = 4"
+      d.close()
+      doAssert finished(jobs, jobs.submit(JobSpec(title: "csv"),
+        jobCountsCsv(path, dest, "", CountAsk(side: cnSources, rows: crAll)))).state == jsDone
+      let lines = readFile(dest).strip.splitLines
+      let names = lines[0].split(',')
+      doAssert names[^5..^1] == @["snrSum", "snrCount", "snrMean", "errorSnrSum",
+        "errorSnrCount"], lines[0]
+      var sum = 0.0
+      var n = 0'i64
+      var blank = false
+      for line in lines[1..^1]:
+        let cells = line.split(',')
+        if cells[names.find("snrMean")].len == 0: blank = true
+        elif cells[1] == "1":
+          sum += parseFloat(cells[names.find("snrSum")])
+          n += parseBiggestInt(cells[names.find("snrCount")])
+      doAssert blank and n == 2 and abs(sum / float64(n) - (-40.0)) < 1e-12,
+        "pooling: -80 and 0 dB plus an unmeasured shot give -40 dB over two, got " &
+        $sum & " / " & $n
+      removeFile(dest)
 
     seedManyReceivers(path, MaxCountPage + 10)
 

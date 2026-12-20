@@ -184,8 +184,9 @@ proc toolList*(): string =
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words). " &
-        "`jobCounts` is a page of the project's stored job counts (receivers or shots, the " &
-        "Missing and Quality figures with their errors). Named in `parts`, the first call says " &
+         "`jobCounts` is a page of the project's stored job counts (receivers or shots, the " &
+         "Missing and Quality figures with their errors, including each row's SNR sum, " &
+         "measured units, mean and its error). Named in `parts`, the first call says " &
         "`pending` and a later one with the same `jobCounts` gives the page (`columns`, " &
         "`table`, `summary` on the first page, `next`), bound to its `revision`; each later " &
         "call gives the one read last and reads it again, so it is at most one call behind. " &

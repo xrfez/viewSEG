@@ -34,11 +34,18 @@
 ## counts. With the component not checked in `whyInvalid`, `storePath`'s bad component
 ## reached the thread and was answered with the thread's words, not refused at once.
 ## With the component not checked in `readJobCounts`, `component` raised nothing.
+## With a zero count divided anyway, `pooledSnr` said "a zero count has a mean".
+## With an unmeasured row's none unwrapped, it raised UnpackDefect. With a station's
+## SNR not summed, it said "weights were averaged, not summed". With the summary's
+## SNR read from every shot, it said "the summary counted an invalid or unmeasured
+## shot" (-60 over 7). With "not measured" left out, the cell was "nan". With the
+## CSV mean written raw, the blank field was "nan".
 
 import std/[math, options, os, strutils]
 import viewSEG/core/inbox
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobcountread, schema, storeprotocol, storethread]
+import viewSEG/view/jobcountwords
 
 const
   T1 = 1_700_000_000_000_001'i64
@@ -259,6 +266,85 @@ proc main*() =
       doAssertRaises ValueError:
         discard d.readStationAttrs(AttrAsk(component: 4))
       d.exec "DELETE FROM job_source WHERE time_utc_us IN (9001, 9002, 9003)"
+
+    block pooledSnr:
+      ## -80 dB and 0 dB, plus an unmeasured shot, at one source station: the mean
+      ## is the summed dB over the two measured units (-40). An invalid shot's dB
+      ## is left out. A second station weighs one unit of -80 dB and three of 0 dB
+      ## as -20, not the mean of the two shot means. A zero count is not a mean.
+      let quiet = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll)).summary.get
+      doAssert quiet.snrCount == 0 and snrMean(quiet.snrSum, quiet.snrCount).isNaN
+      doAssert snrMean(-80.0, 0).isNaN, "a zero count has a mean"
+      doAssert "Mean SNR: not measured" in qualityTotalsLine(cnReceivers, quiet),
+        qualityTotalsLine(cnReceivers, quiet)
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = -80.0, snr_count = 1, error_snr_sum = 1.0, error_snr_count = 0 " &
+        "WHERE id = 1"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = 100.0, snr_count = 1 WHERE id = 2"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = 0.0, snr_count = 1, error_snr_sum = 0, error_snr_count = 0 WHERE id = 3"
+      d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
+        "snr_sum = NULL, snr_count = NULL WHERE id = 4"
+      d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
+        "status_text, status_known, source_type, source_id, snr_sum, snr_count) VALUES" &
+        "(9101, 7, 7, 1, '', 0, '', '', -80.0, 1), (9102, 7, 7, 1, '', 0, '', '', 0.0, 3)"
+      let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll))
+      let s = page.summary.get
+      doAssert s.snrCount == 6 and abs(s.snrSum - (-160.0)) < 1e-9,
+        "the summary counted an invalid or unmeasured shot: " & $s.snrSum & " / " & $s.snrCount
+      var sum = 0.0
+      var n = 0'i64
+      for r in d.allPages(CountAsk(side: cnSources, rows: crAll, limit: 1)):
+        if r.valid and r.snrCount.isSome and r.snrCount.get > 0:
+          sum += r.snrSum.get
+          n += r.snrCount.get
+      doAssert n == 6 and abs(sum / float64(n) - snrMean(s.snrSum, s.snrCount)) < 1e-12,
+        "pages do not pool to the summary: " & $sum & " / " & $n
+      var unmeasured = false
+      let names = csvHeader(cnSources).split(',')
+      doAssert names[^5..^1] == @["snrSum", "snrCount", "snrMean", "errorSnrSum",
+        "errorSnrCount"], $names
+      for r in page.rows:
+        if r.id == 4:
+          unmeasured = true
+          doAssert r.snrMean.isNaN, "an unmeasured shot has a mean"
+          doAssert meanSnrCell(r) == "not measured", meanSnrCell(r)
+          let cells = csvLine(cnSources, r).split(',')
+          doAssert cells[names.find("snrMean")] == "" and cells[names.find("snrSum")] == "",
+            csvLine(cnSources, r)
+      doAssert unmeasured, "the unmeasured shot was left out of the page"
+      let stations = d.readStationAttrs(AttrAsk(side: cnSources))
+      var at88, at77 = false
+      for row in stations.rows:
+        if row.line == 8 and row.point == 8:
+          at88 = true
+          doAssert row.shots == 3, "the invalid shot was counted: " & $row.shots
+          doAssert row.snrCount == some(2'i64) and abs(row.snrSum.get - (-80.0)) < 1e-9,
+            "pooling: -80 and 0 dB plus an unmeasured shot give -40 dB over two, got " &
+            $row.snrSum & " / " & $row.snrCount
+        elif row.line == 7 and row.point == 7:
+          at77 = true
+          doAssert row.snrCount == some(4'i64) and abs(row.snrSum.get - (-80.0)) < 1e-9,
+            "weights were averaged, not summed: " & $row.snrSum & " / " & $row.snrCount
+      doAssert at88 and at77, "a source station was left out"
+      d.exec "UPDATE job_receiver SET snr_sum = 0, snr_count = 0 WHERE id = 3"
+      d.exec "UPDATE job_receiver_part SET snr_sum = -6.0, snr_count = 2 " &
+        "WHERE receiver_id = 1 AND component = 1"
+      let none = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll))
+      doAssert none.rows[2].snrMean.isNaN, "a zero count has a mean"
+      let grouped = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, component: 1))
+      doAssert abs(grouped.rows[0].snrMean - (-3.0)) < 1e-12, "a component read the wrong SNR"
+      doAssert grouped.rows[1].snrMean.isNaN, "an unmeasured group has a mean"
+      d.exec "UPDATE job_source SET source_line = 5, shot_point = 1, snr_sum = NULL, " &
+        "snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL WHERE id = 1"
+      d.exec "UPDATE job_source SET source_line = 5, shot_point = 2, snr_sum = NULL, " &
+        "snr_count = NULL WHERE id = 2"
+      d.exec "UPDATE job_source SET source_line = 5, shot_point = 3, snr_sum = NULL, " &
+        "snr_count = NULL, error_snr_sum = NULL, error_snr_count = NULL WHERE id = 3"
+      d.exec "UPDATE job_source SET source_line = NULL, shot_point = NULL WHERE id = 4"
+      d.exec "DELETE FROM job_source WHERE time_utc_us IN (9101, 9102)"
+      d.exec "UPDATE job_receiver SET snr_sum = NULL, snr_count = NULL WHERE id = 3"
 
     d.close()
 

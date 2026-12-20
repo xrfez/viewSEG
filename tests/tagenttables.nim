@@ -408,6 +408,20 @@ proc jobCountTables() =
   doAssert cells.join(",") == csvLine(cnSources, row), cells.join(",")
   doAssert page["summary"]["rmsMean"].getFloat == 1.5 and
     page["summary"]["missingPercent"].kind == JNull, $page["summary"]
+  let measured = CountRow(id: 1, line: 8.0, point: 8.0, time: 11, valid: true, status: "ok",
+    snrSum: some(-80.0), snrCount: some(1'i64))
+  let zero = CountRow(id: 3, line: 8.0, point: 8.0, time: 13, valid: true, status: "ok",
+    snrSum: some(0.0), snrCount: some(1'i64))
+  let blank = CountRow(id: 4, line: 8.0, point: 8.0, time: 14, valid: true, status: "")
+  let pooled = jobCountsPart(CountPollAnswer(state: cqAnswered, page: CountPage(state: cpPage,
+    revision: next.revision, rows: @[measured, zero, blank],
+    summary: some(CountSummary(rows: 2, snrSum: -80.0, snrCount: 2)))), ask)
+  let cols = pooled["columns"].to(seq[string])
+  doAssert cols[^5..^1] == @["snrSum", "snrCount", "snrMean", "errorSnrSum", "errorSnrCount"]
+  doAssert pooled["summary"]["snrMean"].getFloat == -40.0, $pooled["summary"]
+  doAssert pooled["table"][2][cols.find("snrMean")].kind == JNull, "an unmeasured mean was a number"
+  doAssert pooled["table"][0][cols.find("snrSum")].getFloat == -80.0 and
+    pooled["table"][1][cols.find("snrCount")].getInt == 1
   doAssert page["next"].getStr.startsWith("sources:all:station:all:"), page["next"].getStr
   var problems: seq[string]
   let back = countAskOf(%*{"after": page["next"].getStr, "side": "sources", "rows": "all",

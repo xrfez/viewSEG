@@ -906,6 +906,11 @@ func countRowJson(side: CountSide; r: CountRow): JsonNode =
   for f in CountFault: result.add cellJson(r.errorFaults[f])
   result.add cellJson(r.errorRmsSum)
   result.add cellJson(r.errorRmsCount)
+  result.add cellJson(r.snrSum)
+  result.add cellJson(r.snrCount)
+  result.add num(snrMean(r))
+  result.add cellJson(r.errorSnrSum)
+  result.add cellJson(r.errorSnrCount)
 
 func summaryJson(s: CountSummary): JsonNode =
   var faults = newJObject()
@@ -913,7 +918,8 @@ func summaryJson(s: CountSummary): JsonNode =
   %*{"rows": s.rows, "expected": s.expected, "loaded": s.loaded, "missing": s.missing,
     "missingPercent": num(s.missingPercent), "traces": s.traces, "unusable": s.unusable,
     "faults": faults, "rmsSum": num(s.rmsSum), "rmsCount": s.rmsCount,
-    "rmsMean": num(rmsMean(s.rmsSum, s.rmsCount))}
+    "rmsMean": num(rmsMean(s.rmsSum, s.rmsCount)), "snrSum": num(s.snrSum),
+    "snrCount": s.snrCount, "snrMean": num(snrMean(s.snrSum, s.snrCount))}
 
 func jobCountsPart*(answer: CountPollAnswer; ask: CountAsk): JsonNode =
   ## The `jobCounts` part: the asked page of the stored counts as columns and rows

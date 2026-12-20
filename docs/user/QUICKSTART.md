@@ -578,7 +578,9 @@ job counts yet.**). Choose
 **Receivers** or **Shots**, and **All** traces or one component (**Hydrophone**,
 **Vertical**, **Inline**, **Crossline**). The columns are the traces, the unusable ones,
 each fault, the RMS sum and count, the mean RMS (blank when nothing was counted) and its
-error; a dash is not measured and a figure after ± is its stored error. The rows are in
+error, then the SNR sum, the measured units, the mean SNR in dB (not measured
+when nothing was counted) and its error; a dash is not measured and a figure
+after ± is its stored error. The rows are in
 station order, or with the most faults or the most unusable first, 200 to a page.
 **Export CSV...** on this tab writes every row of the list for the component chosen. It
 does not write over a file open in viewSEG or one of the project's own files (the same

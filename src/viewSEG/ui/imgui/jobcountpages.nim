@@ -61,7 +61,8 @@ func columns(side: CountSide; report: CountReport): seq[string] =
   of ctQuality:
     result.add ["Traces", "Unusable"]
     result.add FaultNames
-    result.add ["RMS sum", "RMS count", "Mean RMS", "RMS error"]
+    result.add ["RMS sum", "RMS count", "Mean RMS", "RMS error", "SNR sum",
+      "Measured units", "Mean SNR (dB)", "SNR error"]
 
 proc cells(r: CountRow; side: CountSide; report: CountReport): seq[string] =
   if side == cnSources:
@@ -75,7 +76,9 @@ proc cells(r: CountRow; side: CountSide; report: CountReport): seq[string] =
     result.add [countCell(r.traces, r.errorTraces), countCell(r.unusable, r.errorUnusable)]
     for f in CountFault: result.add countCell(r.faults[f], r.errorFaults[f])
     result.add [(if r.rmsSum.isSome: $r.rmsSum.get else: "-"),
-      countCell(r.rmsCount, r.errorRmsCount), meanCell(r), meanErrorCell(r)]
+      countCell(r.rmsCount, r.errorRmsCount), meanCell(r), meanErrorCell(r),
+      (if r.snrSum.isSome: $r.snrSum.get else: "-"),
+      countCell(r.snrCount, r.errorSnrCount), meanSnrCell(r), meanSnrErrorCell(r)]
 
 proc drawTable(rows: openArray[CountRow]; side: CountSide; report: CountReport;
     marks: var Marks; prefix: string) =

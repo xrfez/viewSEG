@@ -52,6 +52,18 @@ func meanErrorCell*(r: CountRow): string =
   if mean.isNaN or error == 0: ""
   else: formatFloat(error / float64(r.rmsCount.get), ffDefault, 3)
 
+func meanSnrCell*(r: CountRow): string =
+  ## The mean SNR (dB); "not measured" when unmeasured or counted zero times.
+  let mean = snrMean(r)
+  if mean.isNaN: "not measured" else: formatFloat(mean, ffDefault, 5)
+
+func meanSnrErrorCell*(r: CountRow): string =
+  ## The error of the mean SNR, from the errors of its sum and its count; blank for none.
+  let mean = snrMean(r)
+  let error = r.errorSnrSum.get(0) + abs(mean) * r.errorSnrCount.get(0)
+  if mean.isNaN or error == 0: ""
+  else: formatFloat(error / float64(r.snrCount.get), ffDefault, 3)
+
 func stationCell*(x: float64): string =
   ## A line or point number; a dash for a shot whose station is not known.
   if x.isNaN: "-" else: number(x)
@@ -72,9 +84,11 @@ func qualityTotalsLine*(side: CountSide; s: CountSummary): string =
   var faults = 0'i64
   for n in s.faults: faults += n
   let mean = rmsMean(s.rmsSum, s.rmsCount)
+  let snr = snrMean(s.snrSum, s.snrCount)
   result = (if side == cnReceivers: "Receiver stations: " else: "Valid shots: ") & $s.rows &
     "   Traces: " & $s.traces & "   Unusable: " & $s.unusable & "   Faults: " & $faults
   if not mean.isNaN: result.add "   Mean RMS: " & formatFloat(mean, ffDefault, 5)
+  result.add "   Mean SNR: " & (if snr.isNaN: "not measured" else: formatFloat(snr, ffDefault, 5))
 
 func pageLine*(page, perPage, rows: int): string =
   ## Which rows are on screen.

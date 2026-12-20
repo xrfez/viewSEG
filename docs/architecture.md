@@ -656,6 +656,8 @@ only where the totals determine it, and only while it carries no error. A relati
 moves no value, only errors. An RMS sum and its weight move together or not at all.
 `jobcountstatus` uses it for a receiver's loaded count. Job rows and their component
 parts store the signed SNR sum, measured-unit count and sum of absolute dB. The
+Database tab, its CSV and the agent's job-count page read those totals; the mean
+is the summed dB over the summed count, and a shot summary counts valid shots only. The
 absolute sum supplies the exposure for SNR sum errors, so +10 dB and −10 dB still
 contribute 20 dB of exposure when their attribution is uncertain. A status change
 or file debit that would make the absolute sum negative stores zero and adds the

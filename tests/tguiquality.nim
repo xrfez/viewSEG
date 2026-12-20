@@ -872,7 +872,7 @@ proc main*() =
       press("quality.db.component Vertical"), proc (f: FrameInfo): bool =
       result = f.dbRows.len == 4 and f.dbRows[0].startsWith("quality.db.row|10|1|4|0|")
       if result:
-        doAssert f.dbRows[0].endsWith("|8.0|4|2.0000|0.250"), f.dbRows[0]
+        doAssert f.dbRows[0].endsWith("|8.0|4|2.0000|0.250|-|-|not measured|"), f.dbRows[0]
         doAssert f.row("database.component")["value"].getStr == ""
         doAssert f.row("database.previous"){"whyNot"}.getStr == "The first page is shown.",
           "Previous should give the first-page reason"

@@ -20,14 +20,16 @@
 ##   out. Counts are checked 64-bit sums (an overflow fails the read). The missing
 ##   percentage is from the summed valid
 ##   opportunities (NaN when there are none), and the RMS mean is the summed RMS over
-##   the summed count (NaN at a zero count), never a mean of means.
+##   the summed count (NaN at a zero count), never a mean of means. The mean SNR is
+##   the same: the summed dB over the summed measured units, NaN when unmeasured or
+##   counted zero times.
 ## - A component group (0 hydrophone, 1 vertical, 2 inline, 3 crossline) reads the
 ##   quality figures of that group (`job_*_part`); the missing figures are the row's.
 ##
 ## The map's Colour by reads stations, not rows (`readStationAttrs`): one figure per
 ## receiver station, and per source station the valid shots there added (a reshot's
-## RMS is the summed RMS over the summed count). A page is at most `MaxStationPage`
-## stations, continued from an `AttrCursor`.
+## RMS, and its SNR, are the summed figure over the summed count). A page is at most
+## `MaxStationPage` stations, continued from an `AttrCursor`.
 
 import std/[math, options, strutils]
 import ../store/db
@@ -88,10 +90,10 @@ type
   CountRow* = object
     ## One receiver station or one shot, as stored.
     id*: int64
-    line*, point*: float64 ## NaN for a shot whose station is not known
-    time*: int64           ## a shot's time, UTC microseconds (0 for a receiver)
-    valid*: bool           ## a shot's validity (true for a receiver)
-    status*: string        ## a shot's status text
+    line*, point*: float64   ## NaN for a shot whose station is not known
+    time*: int64             ## a shot's time, UTC microseconds (0 for a receiver)
+    valid*: bool             ## a shot's validity (true for a receiver)
+    status*: string          ## a shot's status text
     planned*, expected*, loaded*, missing*: Option[int64]
     errorPlanned*, errorExpected*, errorLoaded*: Option[float64]
     traces*, unusable*: Option[int64]
@@ -101,6 +103,9 @@ type
     rmsSum*: Option[float64]
     rmsCount*: Option[int64]
     errorRmsSum*, errorRmsCount*: Option[float64]
+    snrSum*: Option[float64] ## Signed dB of the measured units; none when unmeasured.
+    snrCount*: Option[int64] ## Measured units in `snrSum`.
+    errorSnrSum*, errorSnrCount*: Option[float64]
 
   CountSummary* = object
     ## The whole filtered table, added up. For shots, every figure counts valid
@@ -112,6 +117,8 @@ type
     faults*: array[CountFault, int64]
     rmsSum*: float64
     rmsCount*: int64
+    snrSum*: float64 ## Signed dB of the measured units; 0 when none were measured.
+    snrCount*: int64 ## Measured units in `snrSum`.
 
   CountPage* = object
     ## One page, bound to `revision`.
@@ -144,6 +151,15 @@ func rmsMean*(r: CountRow): float64 =
   ## The row's mean RMS; NaN when unmeasured or counted zero times.
   if r.rmsSum.isNone or r.rmsCount.isNone: NaN else: rmsMean(r.rmsSum.get, r.rmsCount.get)
 
+func snrMean*(sum: float64; count: int64): float64 =
+  ## The mean SNR (dB) of a summed dB and its measured-unit count; NaN at a
+  ## nonpositive count.
+  if count <= 0: NaN else: sum / float64(count)
+
+func snrMean*(r: CountRow): float64 =
+  ## The row's mean SNR; NaN when unmeasured or counted zero times.
+  if r.snrSum.isNone or r.snrCount.isNone: NaN else: snrMean(r.snrSum.get, r.snrCount.get)
+
 # --------------------------------------------------------------- the SQL ---
 
 func rowSql(side: CountSide; component: int): string =
@@ -175,7 +191,8 @@ func rowSql(side: CountSide; component: int): string =
     "COALESCE(" & q & ".unusable, -9223372036854775808) AS by_unusable, " &
     (if side == cnReceivers: "r.line AS k_line, r.point AS k_point, 0 AS k_time"
       else: "0 AS k_line, 0 AS k_point, r.time_utc_us AS k_time") &
-    " FROM " & table & " r"
+    ", " & q & ".snr_sum, " & q & ".snr_count, " & q & ".error_snr_sum, " &
+    q & ".error_snr_count FROM " & table & " r"
   if component >= 0:
     result.add " LEFT JOIN " & part & " p ON p." & fk & " = r.id AND p.component = " &
       $component
@@ -218,7 +235,8 @@ func summarySql(ask: CountAsk): string =
   for c in FaultColumns: faults.add "SUM(" & c & ")"
   result = "SELECT COUNT(*), SUM(CASE WHEN missing IS NOT NULL THEN expected_n END), " &
     "SUM(CASE WHEN missing IS NOT NULL THEN loaded_n END), SUM(missing), SUM(traces), " &
-    "SUM(unusable), " & faults.join(", ") & ", TOTAL(rms_sum), SUM(rms_count) FROM (" &
+    "SUM(unusable), " & faults.join(", ") & ", TOTAL(rms_sum), SUM(rms_count), " &
+    "TOTAL(snr_sum), SUM(snr_count) FROM (" &
     rowSql(ask.side, ask.component) & ")" & filterSql(ask.rows)
   if ask.side == cnSources: result.add " AND valid = 1"
 
@@ -240,7 +258,9 @@ proc rowOf(st: Statement): CountRow =
     errorPlanned: st.optReal(9), errorExpected: st.optReal(10), errorLoaded: st.optReal(11),
     traces: st.optInt(12), unusable: st.optInt(13), rmsSum: st.optReal(21),
     rmsCount: st.optInt(22), errorTraces: st.optReal(23), errorUnusable: st.optReal(24),
-    errorRmsSum: st.optReal(32), errorRmsCount: st.optReal(33), missing: st.optInt(34))
+    errorRmsSum: st.optReal(32), errorRmsCount: st.optReal(33), missing: st.optInt(34),
+    snrSum: st.optReal(41), snrCount: st.optInt(42), errorSnrSum: st.optReal(43),
+    errorSnrCount: st.optReal(44))
   for f in CountFault:
     result.faults[f] = st.optInt(14 + ord(f))
     result.errorFaults[f] = st.optReal(25 + ord(f))
@@ -261,7 +281,8 @@ proc summaryOf(db: Database; ask: CountAsk): CountSummary =
   doAssert st.step(), "an aggregate gives one row"
   template sum(i: int): int64 = (if st.columnIsNull(i): 0'i64 else: st.columnInt(i))
   result = CountSummary(rows: sum(0), expected: sum(1), loaded: sum(2), missing: sum(3),
-    traces: sum(4), unusable: sum(5), rmsSum: st.columnFloat(13), rmsCount: sum(14))
+    traces: sum(4), unusable: sum(5), rmsSum: st.columnFloat(13), rmsCount: sum(14),
+    snrSum: st.columnFloat(15), snrCount: sum(16))
   for f in CountFault: result.faults[f] = sum(6 + ord(f))
 
 proc readJobCounts*(db: Database; ask: CountAsk): CountPage =
@@ -332,7 +353,8 @@ func csvHeader*(side: CountSide): string =
   for f in CountFault: names.add $f
   names.add ["rmsSum", "rmsCount", "rmsMean", "errorTraces", "errorUnusable"]
   for f in CountFault: names.add "error" & capitalizeAscii($f)
-  names.add ["errorRmsSum", "errorRmsCount"]
+  names.add ["errorRmsSum", "errorRmsCount", "snrSum", "snrCount", "snrMean",
+    "errorSnrSum", "errorSnrCount"]
   names.join(",")
 
 func csvLine*(side: CountSide; r: CountRow): string =
@@ -347,7 +369,8 @@ func csvLine*(side: CountSide; r: CountRow): string =
   cells.add [cell(r.rmsSum), cell(r.rmsCount), cell(rmsMean(r)), cell(r.errorTraces),
     cell(r.errorUnusable)]
   for f in CountFault: cells.add cell(r.errorFaults[f])
-  cells.add [cell(r.errorRmsSum), cell(r.errorRmsCount)]
+  cells.add [cell(r.errorRmsSum), cell(r.errorRmsCount), cell(r.snrSum), cell(r.snrCount),
+    cell(snrMean(r)), cell(r.errorSnrSum), cell(r.errorSnrCount)]
   cells.join(",")
 
 # ------------------------------------------------------- stations for the map ---
@@ -368,6 +391,9 @@ type
     rmsSum*: Option[float64]
     rmsCount*: Option[int64]
     errorRmsSum*, errorRmsCount*: Option[float64]
+    snrSum*: Option[float64] ## Signed dB of the valid shots' measured units.
+    snrCount*: Option[int64] ## Measured units in `snrSum`.
+    errorSnrSum*, errorSnrCount*: Option[float64]
 
   StationPage* = object
     ## One page of stations, bound to `revision`.
@@ -403,10 +429,14 @@ func stationSql(ask: AttrAsk): string =
             else: "SUM(" & q & ".rms_sum), SUM(" & q & ".rms_count), "
   let rmsErr = if ask.side == cnReceivers: q & ".error_rms_sum, " & q & ".error_rms_count"
                else: "SUM(" & q & ".error_rms_sum), SUM(" & q & ".error_rms_count)"
+  let snr = if ask.side == cnReceivers: q & ".snr_sum, " & q & ".snr_count"
+            else: "SUM(" & q & ".snr_sum), SUM(" & q & ".snr_count)"
+  let snrErr = if ask.side == cnReceivers: q & ".error_snr_sum, " & q & ".error_snr_count"
+               else: "SUM(" & q & ".error_snr_sum), SUM(" & q & ".error_snr_count)"
   let shots = if ask.side == cnReceivers: "1" else: "COUNT(*)"
   let station = if ask.side == cnReceivers: "r.line, r.point" else: "r.source_line, r.shot_point"
   result = "SELECT " & station & ", " & shots & ", " & faults.join(", ") & ", " & rms &
-    errors.join(", ") & ", " & rmsErr & " FROM " &
+    errors.join(", ") & ", " & rmsErr & ", " & snr & ", " & snrErr & " FROM " &
     (if ask.side == cnReceivers: "job_receiver" else: "job_source") & " r"
   if ask.component >= 0:
     let part = if ask.side == cnReceivers: "job_receiver_part" else: "job_source_part"
@@ -424,7 +454,9 @@ func stationSql(ask: AttrAsk): string =
 proc stationOf(st: Statement): StationAttr =
   result = StationAttr(line: st.columnFloat(0), point: st.columnFloat(1),
     shots: int(st.columnInt(2)), rmsSum: st.optReal(10), rmsCount: st.optInt(11),
-    errorRmsSum: st.optReal(19), errorRmsCount: st.optReal(20))
+    errorRmsSum: st.optReal(19), errorRmsCount: st.optReal(20),
+    snrSum: st.optReal(21), snrCount: st.optInt(22), errorSnrSum: st.optReal(23),
+    errorSnrCount: st.optReal(24))
   for f in CountFault:
     result.faults[f] = st.optInt(3 + ord(f))
     result.errorFaults[f] = st.optReal(12 + ord(f))
