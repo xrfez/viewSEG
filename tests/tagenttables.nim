@@ -5,6 +5,8 @@
 ## Without registration, the named shortcutsOptions part is refused. Marking the filter
 ## unavailable fails "shortcuts.filter availability". Removing either check on the named
 ## read exposes it in the overview or in the program part.
+## Leaving the filter sentence out of the Keyboard shortcuts section fails
+## "agent-control.md does not say a filtered header may be off screen".
 ## With disabled File memory controls reported as available, the read fails "remove availability".
 ## With memory.remove and memory.old again reporting a reason the closed window cannot know
 ## ("Select a file in the list", "No listed files match the number of days"), the memoryOptions
@@ -3887,6 +3889,12 @@ proc main*() =
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " availability"
           doAssert row["value"].getStr == "", id & " exposed a window choice"
           doAssert row.hasKey("refused") and not row.hasKey("change"), id & " command"
+      let page = AgentControlDoc.splitWhitespace.join(" ")
+      const hidden =
+        "The headers are listed whatever filter the user typed in the window, " &
+        "so a header may be off screen."
+      doAssert hidden in page,
+        "agent-control.md does not say a filtered header may be off screen"
       doAssert not st.inProject
       let withoutProject = check()
       doAssert not st.stateReport(Frontend(), "{}").body.hasKey("shortcutsOptions"),

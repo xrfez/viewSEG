@@ -751,7 +751,8 @@ collapsible headers in Help > Keyboard shortcuts. The rows are in draw order and
 available with or without an open project, whether the window is open, closed or has
 never been opened. The filter text and the groups' open or closed state are the user's
 choices in the window, so the rows have empty values and explain the refusal to change them.
-The `program` part lists the keyboard and mouse gestures.
+The headers are listed whatever filter the user typed in the window, so a header may be
+off screen. The `program` part lists the keyboard and mouse gestures.
 
 ### Commands
 

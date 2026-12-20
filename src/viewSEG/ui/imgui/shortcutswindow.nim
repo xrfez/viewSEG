@@ -74,22 +74,21 @@ proc drawShortcuts*(ui: var ShortcutsUi; t: Theme; marks: var Marks) =
         ImGui_TreeNodeFlags_None.cint)
       marks.mark(group.id)
       tip(group.explain)
-      if not expanded:
-        continue
-      marks.mark("shortcuts.group " & $g)
-      if igBeginTable(("##" & $g).cstring, 2, tableFlags, ImVec2_c(x: 0, y: 0), 0):
-        igTableSetupColumn("Keys", ImGui_TableColumnFlags_WidthStretch.cint, 0.42, 0)
-        igTableSetupColumn("What it does", ImGui_TableColumnFlags_WidthStretch.cint, 0.58, 1)
-        for r in mine:
-          igTableNextRow(0, 0)
-          discard igTableNextColumn()
-          igTextUnformatted(r.keys.cstring, nil)
-          marks.mark("shortcuts.row " & r.id)
-          discard igTableNextColumn()
-          igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-          igTextWrapped("%s", r.what.cstring)
-          igPopStyleColor(1)
-        igEndTable()
+      if expanded:
+        marks.mark("shortcuts.group " & $g)
+        if igBeginTable(("##" & $g).cstring, 2, tableFlags, ImVec2_c(x: 0, y: 0), 0):
+          igTableSetupColumn("Keys", ImGui_TableColumnFlags_WidthStretch.cint, 0.42, 0)
+          igTableSetupColumn("What it does", ImGui_TableColumnFlags_WidthStretch.cint, 0.58, 1)
+          for r in mine:
+            igTableNextRow(0, 0)
+            discard igTableNextColumn()
+            igTextUnformatted(r.keys.cstring, nil)
+            marks.mark("shortcuts.row " & r.id)
+            discard igTableNextColumn()
+            igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+            igTextWrapped("%s", r.what.cstring)
+            igPopStyleColor(1)
+          igEndTable()
     # The filter box would take Escape for itself. The key is the table's,
     # and it closes the window whether or not the box has the focus.
     let escape = imguiKey(chordOf("windows.close"))
