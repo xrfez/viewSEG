@@ -21,7 +21,7 @@ type
   MemoryChoices* = object
     ## The window's selection, days field, counts and open confirmations.
     selected*: bool                             ## a file from the current list is selected
-    days*: Option[int]                          ## the user's threshold, when the field is shown
+    days*: Option[int]                          ## the user's threshold; none: no window drew it
     gone*, old*: int                            ## counts of files matching each removal
     confirmingForget*, confirmingCompact*: bool ## which confirmation is shown
 
@@ -39,13 +39,16 @@ proc memoryDoc*(state: AppState; option: MemoryOption; choices: MemoryChoices): 
     ForgetClosed = "Open a removal confirmation in File memory"
     CompactClosed = "Open the Remove old records confirmation"
     UserChoice = "The user does this in the window."
+    InWindow = ". The window's choice"
+  let drawn = choices.days.isSome ## the selection and the days exist only while drawn
   let listing = state.memoryList.listing
   case option
   of moRemove:
     let why = if listing: Listing
-      elif not choices.selected: "Select a file in the list"
+      elif drawn and not choices.selected: "Select a file in the list"
       else: ""
-    result = row(option, "Remove", "Forget the file selected in the list", why,
+    result = row(option, "Remove", "Forget the file selected in the list" &
+      (if drawn: "" else: InWindow & " is the selected file"), why,
       refused = writeRefused(ckForgetFiles))
   of moGone:
     let why = if listing: Listing
@@ -71,10 +74,11 @@ proc memoryDoc*(state: AppState; option: MemoryOption; choices: MemoryChoices): 
       why, refused = writeRefused(ckCompactDatabase))
   of moOld:
     let why = if listing: Listing
-      elif choices.old == 0: "No listed files match the number of days"
+      elif drawn and choices.old == 0: "No listed files match the number of days"
       else: ""
     result = row(option, "Remove those not opened for",
-      "Forget the files not opened for this many days or more (" & $choices.old & " now)",
+      "Forget the files not opened for this many days or more" &
+      (if drawn: " (" & $choices.old & " now)" else: InWindow & " is the number of days"),
       why, refused = writeRefused(ckForgetFiles))
   of moDays:
     let value = if choices.days.isSome: $choices.days.get else: ""

@@ -154,6 +154,12 @@ proc main*() =
     for option in [moCompact, moCompactGo]:
       doAssert rows[option].refused == writeRefused(ckCompactDatabase)
     doAssert rows[moAge].refused == writeRefused(ckSettings)
+    # no window drew the choices: the days and the selection are the user's, not invented zeros
+    let closed = state.memoryDocs()
+    for option in [moRemove, moOld]:
+      doAssert closed[option].available, $closed[option]
+      doAssert "window's choice" in closed[option].explain, $closed[option]
+    doAssert "(0 now)" notin closed[moOld].explain
 
   block leapOptions:
     const

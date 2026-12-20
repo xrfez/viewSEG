@@ -1,5 +1,8 @@
 ## Without registration, the named memoryOptions part is refused.
 ## With disabled File memory controls reported as available, the read fails "remove availability".
+## With memory.remove and memory.old again reporting a reason the closed window cannot know
+## ("Select a file in the list", "No listed files match the number of days"), the memoryOptions
+## part fails its availability check and toptiondocs fails its closed-window row check.
 ## Calling a missing leap draft hook crashed the named read without a frontend.
 ## Reusing the date instructions for Apply failed the enabled tooltip check.
 ## Without the missing project reason, Slice asks for a template or set in a closed project.
@@ -3877,7 +3880,8 @@ proc main*() =
         for i in 0..<rows.len:
           let row = rows[i]
           let id = ids[i]
-          let enabled = id in ["days", "age"] or (id == "refresh" and not listing)
+          let enabled = id in ["days", "age"] or
+            (id in ["remove", "refresh", "old"] and not listing)
           doAssert row["id"].getStr == "memory." & id, $row
           doAssert row["available"].getBool == enabled, id & " availability"
           let why = row{"whyNot"}.getStr
@@ -3886,6 +3890,9 @@ proc main*() =
             doAssert row["explain"].getStr == why, id & " tooltip must show its disabled reason"
           if listing and id in ["remove", "gone", "refresh", "old"]:
             doAssert why == "The file memory is being read", id & " listing reason"
+        if not listing:
+          doAssert "The window's choice is the selected file" in rows[0]["explain"].getStr
+          doAssert "The window's choice is the number of days" in rows[4]["explain"].getStr
         doAssert rows[6]["value"].getStr == $st.settings.recordsAgeDays
         doAssert rows[5]["value"].getStr == "", "the read invented a draft number of days"
       check()

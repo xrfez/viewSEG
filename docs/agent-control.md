@@ -732,7 +732,10 @@ part gives the table in use and its settings path.
 
 Request `{"parts":["memoryOptions"]}` for the [File memory](project.md) labels and tooltips
 in draw order. A disabled control gives the reason shown in its tooltip. The window's
-selection, **days** field and confirmations affect the rows while the window is open.
+selection, **days** field and confirmations affect the rows only while the window is open.
+With the window closed, the selected file and the number of days are the user's to choose in
+the window: **Remove** and **Remove those not opened for** are then available unless the
+file memory is being read, and their tooltips say so.
 The age limit comes from settings. The separate `memory` part lists what the window last
 read about files and the records database.
 
