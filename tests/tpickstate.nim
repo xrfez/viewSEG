@@ -30,6 +30,9 @@
 ## misreading an absent pick, or treating a match as stale failed `staleMarks`.
 ## Cutting a blank reason crashed the readout check. Dropping the 60-character limit
 ## or omitting the override failed the stale override's readout check.
+## Including the verdict word for an override alone failed the override-only readout check.
+## Dropping the gather flag failed the full gather stale readout check.
+## Shortening the picks table's gather stale reason failed the exact check on the returned row.
 ## Restoring the old record wording failed the picks read.
 ## Before the hover field check, the tool accepted a panel on hover. With the field
 ## allowlist removed it refused a valid trace. Decoding after the check listed an
@@ -271,19 +274,25 @@ proc staleMarks() =
     doAssert mark.staleOf(basisOf(changed), live) == msBasisChanged,
       "a change to just the killed traces was current"
   block readout:
-    doAssert mark.markWords(msCurrent) == "agent: bad, late break", "the current mark's words"
-    doAssert mark.markWords(msLivePickDiffers) == "agent: bad, late break, the live pick changed",
+    doAssert mark.markWords(msCurrent, gathered = false) == "agent: bad, late break",
+      "the current mark's words"
+    doAssert mark.markWords(msLivePickDiffers, gathered = false) ==
+      "agent: bad, late break, the live pick changed",
       "the mark's words after a live pick change"
     var overridden = mark
     overridden.pickMs = some(412.0)
     let shortReason = repeat("é", 60)
     overridden.reason = shortReason & " extra evidence"
-    doAssert overridden.markWords(msBasisChanged) ==
+    doAssert overridden.markWords(msBasisChanged, gathered = false) ==
       "agent: bad, " & shortReason & ", override 412.0 ms, judged with other pick settings",
       "the stale override's words and 60-character reason"
     let user = PickMark(source: psUser, pickMs: some(412.0))
-    doAssert user.markWords(msCurrent) == "user: none, override 412.0 ms",
-      "an override without a reason gained an empty field"
+    doAssert user.markWords(msCurrent, gathered = false) == "user: override 412.0 ms",
+      "an override-only readout included a verdict or an empty field"
+    const GatherStale = "judged with other pick settings or on another view of the trace"
+    let unjudged = PickMark(source: psAgent, verdict: pvCannotJudge, reason: "low SNR")
+    doAssert unjudged.markWords(msBasisChanged, gathered = true) ==
+      "agent: cannot judge, low SNR, " & GatherStale, "the gather readout lost its full stale reason"
 
 proc kept(dir: string; shot: Session) =
   let box = initInbox()
@@ -1278,6 +1287,17 @@ proc gatherVerdicts() =
       doAssert body{"replaced", "reason"}.getStr == "on gather", $body
       doAssert not st.replacedPick(MainPanel, gather.base + 3).known
       doAssert st.settle(busy(st, fe).len == 0 and st.replacedPick(panel, shot.base + 5).known)
+      doAssert st.settle(readMarks(3){0}{"reason"}.getStr == "on shot"),
+        "the gather did not read the shot's mark"
+      block differentBasis:
+        let bi = st.breaksIndex(st.findPanel(MainPanel))
+        let saved = st.breaks[bi]
+        st.breaks[bi].pickWindowMs = st.shownBreaks(st.findPanel(panel)).pickWindowMs + 1
+        inc st.breaks[bi].revision
+        doAssert readMarks(3){0}{"stale"}.getStr ==
+          "judged with other pick settings or on another view of the trace",
+          "the gather's picks table lost part of its stale reason"
+        st.breaks[bi] = saved
       let again = submit(3, "again")
       doAssert again{"replaced", "reason"}.getStr == "on shot", $again
       doAssert st.pickWritesOut == @[named & ": its pick verdict's write"], $st.pickWritesOut

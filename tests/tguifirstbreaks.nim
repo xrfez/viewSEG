@@ -291,6 +291,8 @@ proc main*() =
     ## "plot.first break kept N"; not with the overlay off.
     withFixtures fx:
       const WideTraces = 600
+      const CurrentSuffix = "; agent: good, a clear break"
+      const PlotMenu = "plot.menu.kill"
       let file = fx.customShot("marks.sgy", WideTraces + Traces,
           proc (i: int; k: var TraceKeys): float64 =
         if i >= WideTraces:
@@ -310,9 +312,8 @@ proc main*() =
         var d = f.panel.layers[0].display
         d.firstBreaks = on
         f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
-      proc hoverTrace(f: FrameInfo; trace: int) =
-        let plot = f.markOf("plot.data")
-        f.moveMouse(f.panel.view.screenAt(plot, DataPoint(x: float64(trace), tMs: 200)))
+      proc tracePoint(f: FrameInfo; trace: int): Vec2 =
+        f.panel.view.screenAt(f.markOf("plot.data"), DataPoint(x: float64(trace), tMs: 200))
       proc readoutIs(f: FrameInfo; trace: int; suffix: string): bool =
         result = f.pick.found and f.pick.trace == trace and f.markOf("status.firstbreak").size.x > 0
         if result:
@@ -348,10 +349,27 @@ proc main*() =
           doAssert f.markOf("plot.first break key marked 1").size.x > 0,
             "the key does not say marked 1 for a current verdict"
           currentBasis = f.core.shownPickRows(k)[0].basis)
-      steps.add Step(name: "hover an unmarked trace", act: proc (f: FrameInfo) = f.hoverTrace(0),
+      steps.add Step(name: "hover an unmarked trace", act: proc (f: FrameInfo) =
+        f.moveMouse(f.tracePoint(0)),
         done: proc (f: FrameInfo): bool = f.readoutIs(0, ""))
-      steps.add Step(name: "hover the marked trace", act: proc (f: FrameInfo) = f.hoverTrace(1),
-        done: proc (f: FrameInfo): bool = f.readoutIs(1, "; agent: good, a clear break"))
+      steps.add Step(name: "hover the marked trace", act: proc (f: FrameInfo) =
+        f.moveMouse(f.tracePoint(1)),
+        done: proc (f: FrameInfo): bool = f.readoutIs(1, CurrentSuffix))
+      steps.add Step(name: "open the marked trace's menu", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        if waited == 3: f.pressMouse(f.tracePoint(1), true, button = 3)
+        if waited == 5: f.pressMouse(f.tracePoint(1), false, button = 3)
+        result = waited > 6 and f.markOf(PlotMenu).size.x > 0)
+      steps.add Step(name: "read the held verdict over the menu", act: proc (f: FrameInfo) =
+        f.moveMouse(f.markOf(PlotMenu).centre),
+        done: proc (f: FrameInfo): bool =
+        f.markOf(PlotMenu).size.x > 0 and f.readoutIs(1, CurrentSuffix))
+      steps.add Step(name: "close the trace menu", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        let outside = f.tracePoint(WideTraces div 2)
+        if waited == 3: f.pressMouse(outside, true)
+        if waited == 5: f.pressMouse(outside, false)
+        result = waited > 6 and f.markOf(PlotMenu).size.x == 0)
       steps.add Step(name: "a kill makes the verdict stale", act: proc (f: FrameInfo) =
         let k = f.core.findPanel(MainPanel)
         let base = f.core.sessions[f.core.shownFile(k)].base
@@ -364,7 +382,8 @@ proc main*() =
             "the key does not say marked 1, stale after a kill"
           doAssert f.markOf("plot.first break kept 1").size.x > 0,
             "the stale verdict is missing in line mode")
-      steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) = f.hoverTrace(1),
+      steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) =
+        f.moveMouse(f.tracePoint(1)),
         done: proc (f: FrameInfo): bool =
         f.readoutIs(1, "; agent: good, a clear break, judged with other pick settings"))
       steps.add Step(name: "picks hidden", act: proc (f: FrameInfo) =
@@ -373,7 +392,8 @@ proc main*() =
         if result:
           doAssert f.markOf("plot.first break key marked").size.x == 0
           doAssert f.markOf("plot.first break kept 1").size.x == 0)
-      steps.add Step(name: "hover with picks hidden", act: proc (f: FrameInfo) = f.hoverTrace(1),
+      steps.add Step(name: "hover with picks hidden", act: proc (f: FrameInfo) =
+        f.moveMouse(f.tracePoint(1)),
         done: proc (f: FrameInfo): bool = f.readoutIs(1, ""))
       steps.add Step(name: "picks shown", act: proc (f: FrameInfo) =
         f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =

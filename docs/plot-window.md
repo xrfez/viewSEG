@@ -669,9 +669,9 @@ individual shape over the pick lines. The key counts marks in the record's file 
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
-Hovering a marked trace with the overlay on and picks shown appends who made each mark,
-its verdict, up to 60 characters of its reason, any override in file time, and why the
-mark is stale to the first-break readout in the status bar.
+With the overlay on and picks shown, the status bar appends each mark on the hovered
+trace to the first-break readout. It gives who made the mark, any verdict, up to 60
+characters of its reason, any override in file time, and why the mark is stale.
 
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of

@@ -1379,7 +1379,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
               let mark {.cursor.} = rows[i]
               let stale = mark.staleOf(basis, breaks.pickOf(trace))
               res.pick.breaks.addSep("; ")
-              res.pick.breaks.add mark.markWords(stale)
+              res.pick.breaks.add mark.markWords(stale, gathered = false)
               inc i
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)

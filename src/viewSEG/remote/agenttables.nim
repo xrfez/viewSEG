@@ -42,8 +42,8 @@ import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
-from ../core/app/pickstate import basisOf, firstMark, markWords, note, PickMarks, PickStanding,
-    rows, staleOf, standing, unknown, whyNot
+from ../core/app/pickstate import basisOf, firstMark, note, PickMarks, PickStanding, rows, staleOf,
+    staleWords, standing, unknown, whyNot
 from ../core/numbertext import toFloatGuarded
 import ../core/records/jobcountread
 from ../core/records/pickstore import PickMark
@@ -364,7 +364,7 @@ proc marksOf(marks: PickMarks; trace: int; basis: uint64; live: float64; gathere
   var i = rows.firstMark(trace)
   while i < rows.len and rows[i].trace == trace:
     let m = rows[i]
-    let stale = markWords(m.staleOf(basis, live), gathered)
+    let stale = staleWords(m.staleOf(basis, live), gathered)
     result.add %*{"source": $m.source, "verdict": $m.verdict, "pickMs": num(m.pickMs.get(NaN)),
       "reason": m.reason, "judgedPickMs": num(m.algorithmMs.get(NaN)),
       "judgedModelMs": num(m.modelMs.get(NaN)), "residualMs": num(m.residualMs.get(NaN)),

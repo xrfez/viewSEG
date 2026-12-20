@@ -386,8 +386,8 @@ func staleOf*(mark: PickMark; basis: uint64; live: float64): MarkStale =
   else:
     result = msCurrent
 
-func markWords*(stale: MarkStale; gathered: bool): string =
-  ## Gives the picks table's stale reason, or an empty string for a current mark.
+func staleWords*(stale: MarkStale; gathered: bool): string =
+  ## Gives the stale reason for the picks table, or an empty string for a current mark.
   case stale
   of msCurrent: ""
   of msBasisChanged:
@@ -395,18 +395,29 @@ func markWords*(stale: MarkStale; gathered: bool): string =
     else: "the pick settings or killed traces changed"
   of msLivePickDiffers: "the live pick changed"
 
-func markWords*(mark: PickMark; stale: MarkStale): string =
-  ## Gives the readout's source, verdict, up to 60 characters of the reason,
-  ## any override in file time, and any stale reason.
-  result = $mark.source & ": " & $mark.verdict
+func markWords*(mark: PickMark; stale: MarkStale; gathered: bool): string =
+  ## Gives the source, any verdict, up to 60 characters of the reason, any override
+  ## in file time, and any stale reason. A gather's basis mismatch can also mean
+  ## another view of the trace.
+  result = $mark.source & ": "
+  let start = result.len
+  if mark.verdict != pvNone:
+    result.add $mark.verdict
   if mark.reason.len > 0:
-    result.add ", " & runeSubStr(mark.reason, 0, 60)
+    result.addSep(", ", start)
+    result.add runeSubStr(mark.reason, 0, 60)
   if mark.pickMs.isSome:
-    result.add ", override " & formatFloat(mark.pickMs.get, ffDecimal, 1) & " ms"
+    result.addSep(", ", start)
+    result.add "override " & formatFloat(mark.pickMs.get, ffDecimal, 1) & " ms"
   case stale
   of msCurrent: discard
-  of msBasisChanged: result.add ", judged with other pick settings"
-  of msLivePickDiffers: result.add ", " & markWords(stale, gathered = false)
+  of msBasisChanged:
+    result.addSep(", ", start)
+    if gathered: result.add staleWords(stale, gathered)
+    else: result.add "judged with other pick settings"
+  of msLivePickDiffers:
+    result.addSep(", ", start)
+    result.add staleWords(stale, gathered)
 
 func storeWords(t: MarkTarget): string =
   case t.storeState
