@@ -2802,8 +2802,12 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
   flowRecords.shownPickMarks(state, panel)
 
 proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] {.inline.} =
-  ## The cached marks of the record panel index `panel` shows, borrowed; empty on a gather.
+  ## Borrow the cached marks of the record or receiver gather shown at panel index `panel`.
   flowRecords.shownPickRows(state, panel)
+
+func gatherMarksChanged*(state: AppState; file: SessionId): bool {.inline.} =
+  ## Whether a source of the shown gather changed since the gather read it.
+  state.verdicts.gatherChanged(file)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced {.inline.} =
   ## What a verdict on survey-wide `trace` in `panel` would replace on its source file trace.

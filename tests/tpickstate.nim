@@ -32,6 +32,8 @@
 ## or omitting the override failed the stale override's readout check.
 ## Omitting the file-time label failed the stale override readout check.
 ## Including the verdict word for an override alone failed the override-only readout check.
+## Without cached gather rows the shot verdict was missing. Resolving sources on each
+## draw visited remembered files again over 100 frames.
 ## Dropping the gather flag failed the full gather stale readout check.
 ## Shortening the picks table's gather stale reason failed the exact check on the returned row.
 ## Restoring the old record wording failed the picks read.
@@ -1291,6 +1293,16 @@ proc gatherVerdicts() =
       doAssert st.settle(busy(st, fe).len == 0 and st.replacedPick(panel, shot.base + 5).known)
       doAssert st.settle(readMarks(3){0}{"reason"}.getStr == "on shot"),
         "the gather did not read the shot's mark"
+      block gatherFrames:
+        let k = st.findPanel(MainPanel)
+        st.followRecords()
+        rememberedVisits = 0
+        for frame in 0..<100:
+          st.followRecords()
+          let rows {.cursor.} = st.shownPickRows(k)
+          doAssert rows.len == 1 and rows[0].trace == 3 and rows[0].reason == "on shot",
+            "missing mapped shot verdict"
+        doAssert rememberedVisits == 0, "unchanged frames revisited remembered files"
       block differentBasis:
         let bi = st.breaksIndex(st.findPanel(MainPanel))
         let saved = st.breaks[bi]

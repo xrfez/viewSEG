@@ -675,7 +675,14 @@ up to 60 characters of its reason, any override and why the mark is stale. The p
 includes the trace's display shift. The override keeps its original time and is labelled
 "override 412.0 ms file time", for example.
 
-**On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
+**On a receiver gather.** Each trace shows the marks of its source file and trace, with
+the same shapes and stale shading on the plot and the screenshot strip. The key counts
+the gather's marks. A verdict made on a shot may be stale on the gather. Hover over the
+trace to see whether the live pick changed or the mark was judged with other pick settings
+or on another view of the trace. If a source has changed on disk since the gather read it,
+its marks are unknown. The key says "gather again". Marks from other sources stay visible.
+
+A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
 this receiver's gather, and the same rule, with the traces beside a trace taken as the
 adjacent shots along its source line (the reciprocal of a shot's receiver line) whatever order

@@ -13,9 +13,10 @@
 ## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
 ## - Stored marks are read for confirmed contents shown with the overlay on, including the
-##   sources of receiver gathers. Reads share
-##   one cache per content. A refresh keeps the last completed snapshot visible while the
-##   same content is read again. A failed read is asked again once before its reason is kept.
+##   sources of receiver gathers. Reads share one cache per content. Each shown gather
+##   also keeps its rows in gather trace order. New source bindings and completed reads
+##   renew the affected snapshots. The last completed snapshot stays visible during a
+##   refresh. A failed read is asked again once before its reason is kept.
 ##   Replacement answers need a fresh snapshot. `waitsOn` matches outstanding writes by
 ##   content and file trace.
 
@@ -96,10 +97,18 @@ type
     retried: bool ## a failed read was already asked again
     snapshot: PickMarks
 
+  GatherSnapshot = object
+    session: Session
+    contents: seq[ContentId]
+    marks: PickMarks
+
   GatherFollow* = object ## Inputs to the last reconciliation of shown gather marks.
     gathers: HashSet[int]
     records: HashSet[int64]
     looks, edits, remembered: int
+    snapshots: Table[int, GatherSnapshot]
+    byContent: Table[int64, seq[int]]
+    due, changedSources: HashSet[int]
 
   PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
     pending: OrderedTable[string, PendingFile]
@@ -144,7 +153,7 @@ func firstMark*(marks: seq[PickMark]; trace: int): int {.inline.} =
   marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
 
 func markedIn*(rows: openArray[PickMark]; traces: Slice[int]): int =
-  ## How many of `rows` (file trace order) lie in the file trace range `traces`.
+  ## How many of `rows` (record or gather trace order) lie in the range `traces`.
   if rows.len == 0 or traces.b < traces.a:
     result = 0
   else:
@@ -243,11 +252,37 @@ func gatherMarks*(p: PickState; store: StoreId; s: Session; contents: seq[Conten
       result.note.add " and " & $(unavailableFiles.len - names.len) & " more"
     result.note.add "."
 
+proc addGather*(inputs: var GatherFollow; s: Session; contents: sink seq[ContentId];
+    changed: bool) =
+  ## Remember each source binding and which gather snapshots its read will renew.
+  let id = int(s.id)
+  inputs.snapshots[id] = GatherSnapshot(session: s, contents: contents)
+  inputs.due.incl id
+  if changed: inputs.changedSources.incl id
+  for content in inputs.snapshots[id].contents:
+    inputs.byContent.mgetOrPut(int64(content), @[]).add id
+
+proc gatherRows*(p: PickState; id: SessionId): lent seq[PickMark] =
+  ## Borrow the last followed snapshot in gather trace order, empty before the first follow.
+  result = NoRows
+  (addr p.followed.snapshots)[].withValue(int(id), snapshot):
+    result = snapshot[].marks.rows
+
+func gatherChanged*(p: PickState; id: SessionId): bool {.inline.} =
+  ## Whether a source has changed since this gather read it.
+  int(id) in p.followed.changedSources
+
+proc renewGathers(p: var PickState; content: int64) =
+  for id in p.followed.byContent.getOrDefault(content):
+    p.followed.due.incl id
+
 proc refresh(p: var PickState; content: int64) =
   template read: untyped = p.reads[content]
   read.dirty = true
   read.retried = false
-  if read.snapshot.standing == pmWhyNot: read.snapshot = PickMarks()
+  if read.snapshot.standing == pmWhyNot:
+    read.snapshot = PickMarks()
+    p.renewGathers(content)
 
 proc changed*(p: var PickState; change: StoreChange) =
   ## Refresh visible contents named in a change from their own database.
@@ -272,9 +307,15 @@ proc sendDue(p: var PickState; th: StoreThread; store: StoreId) =
       read.request = th.send(picksReadRequest(store, ContentId(id)))
       read.dirty = false
       if read.request == NoRequest:
+        p.renewGathers(id)
         read.snapshot = unavailableMarks("the records database's thread has stopped")
       else:
         p.readRequests[uint64(read.request)] = ContentId(id)
+  # Batch answers received in one frame into one rebuild per affected gather.
+  for id in p.followed.due:
+    template snapshot: untyped = p.followed.snapshots[id]
+    snapshot.marks = p.gatherMarks(store, snapshot.session, snapshot.contents)
+  p.followed.due.clear()
 
 func initGatherFollow*(gathers: sink HashSet[int]; records: sink HashSet[int64];
     looks, edits, remembered: int): GatherFollow =
@@ -327,10 +368,12 @@ proc takeRead*(p: var PickState; content: ContentId; ans: sink Answer) =
     if not read.dirty:
       if ans.kind == akOk:
         read.snapshot = PickMarks(standing: pmReady, rows: ans.picks)
+        p.renewGathers(id)
       elif not read.retried: # a busy or failing database may answer the next time
         (read.dirty, read.retried) = (true, true)
       else:
         read.snapshot = unavailableMarks(ans.why)
+        p.renewGathers(id)
 
 func markTarget*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
     panel: PanelId; panelFound: bool; file: Session; standing: FileStanding;

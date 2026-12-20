@@ -9,18 +9,26 @@
 ## - the agent's `picks` table names the file each row was read from.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves rgbreaks.png there (the gather with the overlay on).
 ##
+## Without mapped rows the kept tick was missing. Without the source note the key
+## lost "gather again". Treating every source as changed warned on unchanged shots.
+## Passing a record flag lost the gather stale reason. Omitting stored rows from the
+## strip gave identical pixels before and after the source changed.
 ## Seen to fail: with the strip refused for a gather, "a strip of a gather was refused"; with the
 ## overlay's bars not drawn for a gather, "pick bars drawn: 0".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[json, monotimes, options, os, strutils]
+import std/[assertions, importutils, json, monotimes, options, os, strutils]
 import parseSEG
 import processSEG/synth
-import viewSEG/core/[geometry, join, receivergather, state]
+import viewSEG/core/[command, geometry, join, receivergather, session, state, viewport]
+from viewSEG/core/appstate import Remembered
+from viewSEG/core/pathlist import `[]`
+from viewSEG/core/reads/files import rememberedAt
+from viewSEG/core/records/pickstore import PickVerdict
 import viewSEG/remote/[agenttables, protocol, strips, tools]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[defaultproj, fixtures, waiting]
 
 const Shots = 8
 
@@ -47,6 +55,9 @@ proc shotFile(path: string; record: int64) =
 func centre(r: Rect): (int, int) = (int(r.pos.x + r.size.x / 2), int(r.pos.y + r.size.y / 2))
 
 proc main*() =
+  privateAccess(FrameInfo)
+  privateAccess(AppState)
+  privateAccess(Remembered)
   withFixtures fx:
     let dir = fx.dir / "shots"
     createDir(dir)
@@ -54,6 +65,9 @@ proc main*() =
     let sps = fx.mapSps
     let xps = fx.mapXps
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
+    var markedStrip: Picture
+    const Strip = """{"strip":{"windowMs":20},"maxSize":4096}"""
+    var mapped = -1
     var stage = 0
     var wait = 0
     var since = getMonoTime()
@@ -73,6 +87,23 @@ proc main*() =
             next 1
         of 1:
           if f.core.joinReport.serial > 0 and not f.core.importing and wait > 20:
+            var d = f.core.panels[k].layers[0].display
+            d.firstBreaks = true
+            f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+            next 10
+        of 10:
+          if f.core.breaksIndex(k) >= 0 and f.core.shownBreaks(k).state == bkDone:
+            if wait mod 15 == 1 and f.core.pickWritesOut.len == 0 and
+                f.core.shownPickRows(k).len == 0:
+              f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
+                trace: f.core.sessions[0].base + 4, verdict: pvGood, reason: "clear onset"))
+            if f.core.shownPickRows(k).len == 1:
+              var d = f.core.panels[k].layers[0].display
+              d.firstBreaks = false
+              f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+              next 11
+        of 11:
+          if wait > 3:
             f.apply Command(kind: ckBrowse, paths: @[dir])
             next 2
         of 2:
@@ -102,6 +133,7 @@ proc main*() =
             let s = f.core.sessions[0]
             for t in 0 ..< Shots:
               let name = s.gatherSource(t).extractFilename
+              if name == "shot1.sgy": mapped = t
               let record = parseInt(name[4 ..< name.high - 3])
               doAssert abs(b.pickOf(t) - onsetMs(record)) <= 12, name & ": pick " &
                 $b.pickOf(t) & ", the wavelet begins at " & $onsetMs(record)
@@ -117,9 +149,7 @@ proc main*() =
               discard f.savePng(shots / "rgbreaks.png")
             let plot = f.markOf("plot.data")
             var p: Picture
-            let answer = f.core.stripShot(f.frontend,
-              """{"strip":{"windowMs":20},"maxSize":4096}""",
-              p)
+            let answer = f.core.stripShot(f.frontend, Strip, p)
             doAssert answer == "", "a strip of a gather was refused: " & answer
             doAssert p.shot.width > 0 and p.shot.height > 0
             doAssert p.shot.width * p.shot.height < int(plot.size.x * plot.size.y) * 9 div 10,
@@ -133,6 +163,39 @@ proc main*() =
             let t = f.core.picksPart(TableAsk(panel: int(MainPanel), page: Page(limit: 20)))
             doAssert t["available"].getBool, $t
             doAssert t["rows"].len == Shots and "shot" in $t["rows"][0], $t["rows"][0]
+            doAssert f.markNames("plot.first break key gather again").len == 0,
+              "unchanged shot called changed"
+            doAssert mapped >= 0
+            doAssert f.markOf("plot.first break kept " & $mapped).size.x > 0,
+              "missing kept tick on the mapped gather trace"
+            f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+              edited: @[f.core.sessions[0].base + (mapped + 1) mod Shots], on: true))
+            next 6
+        of 6:
+          if wait > 8 and f.markOf("plot.first break key marked 1, stale").size.x > 0:
+            f.moveMouse(f.core.panels[k].view.screenAt(f.markOf("plot.data"),
+              DataPoint(x: float64(mapped), tMs: 200)))
+            next 7
+        of 7:
+          if wait > 3 and f.pick.found and f.pick.trace == mapped:
+            doAssert "agent: good, clear onset" in f.pick.breaks and
+              "or on another view of the trace" in f.pick.breaks, "gather readout: " & f.pick.breaks
+            doAssert f.core.stripShot(f.frontend, Strip, markedStrip) == ""
+            # The remembered file now has a different identity from the one gathered.
+            let r = f.core.rememberedAt(f.core.sessions[0].gatherSource(mapped))
+            doAssert r >= 0, "the marked shot was not remembered"
+            inc f.ui.core.remembered[r].identity.quick
+            next 8
+        of 8:
+          if wait > 5:
+            doAssert f.core.shownPickRows(k).len == 0 and
+              f.markNames("plot.first break kept").len == 0, "changed source kept its mark"
+            var cleared: Picture
+            doAssert f.core.stripShot(f.frontend, Strip, cleared) == ""
+            doAssert cleared.shot.pixels != markedStrip.shot.pixels,
+              "the gather strip did not lose the stored tick"
+            doAssert f.markNames("plot.first break key gather again").len > 0,
+              "missing gather again note"
             f.stop()
         else: f.stop()
       except AssertionDefect as e:
@@ -140,12 +203,15 @@ proc main*() =
       if overdue(wait, 600, since) and problem.len == 0:
         problem = "stopped at stage " & $stage
       if problem.len > 0: f.stop()
+    let config = fx.dir / "config"
     let code = run(RunOptions(openPaths: @[dir / "shot1.sgy"], windowSize: (1600, 1000),
-      theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      persist: true, configDir: some(config), project: some(makeDefaultProject(config)),
+      logDir: some(fx.dir / "logs"), theme: forceDark, userThemeDir: some(fx.dir /
+          "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
-    doAssert stage == 5, "stopped at stage " & $stage
+    doAssert stage == 8, "stopped at stage " & $stage
 
 when isMainModule:
   main()

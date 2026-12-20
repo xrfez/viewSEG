@@ -325,7 +325,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
                   marked = rows.markedIn(traces)
                   stale = breaks.staleIn(rows, traces, basis)
             let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks, marked, stale)
+              plotInk(t, d), t, icon, marks, marked, stale, st.gatherMarksChanged(breaks.key.file))
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:

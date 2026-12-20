@@ -1073,7 +1073,7 @@ proc handleKeys(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot:
       res.commands.add Command(kind: ckClearSelection)
 
 proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
-  ## The shown record's marks, one lookup for the frame; empty when the overlay is off.
+  ## The shown record or gather's marks, one lookup for the frame; empty when the overlay is off.
   if st.panels[k].layers[0].display.firstBreaks: result = st.shownPickRows(k)
   else: result = emptyMarkRows()
 
@@ -1379,7 +1379,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
               let mark {.cursor.} = rows[i]
               let stale = mark.staleOf(basis, breaks.pickOf(trace))
               res.pick.breaks.addSep("; ")
-              res.pick.breaks.add mark.markWords(stale, gathered = false)
+              res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
               inc i
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)

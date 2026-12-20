@@ -1719,14 +1719,14 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
     result = state.verdicts.gatherMarks(store, target.gather, contents, reasons)
 
 proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] =
-  ## The marks read for the record panel index `panel` shows, borrowed from the cache (the
-  ## plot asks each frame, `shownPickMarks` copies); empty on a gather, with the overlay
-  ## off, or while nothing was read.
+  ## Borrow the shown record or gather's marks in trace order. Empty with the overlay
+  ## off or until a read completes. The plot and strip share the same snapshot.
   let store = state.pickMarksStore()
   let target = state.pickReadTarget(panel, store)
-  let usable = target.whyNot.len == 0 and target.gather.isNil
-  result = state.verdicts.markRows(if usable: store else: NoStore,
-    if usable: target.content else: NoContent)
+  if not target.gather.isNil:
+    result = state.verdicts.gatherRows(target.gather.id)
+  else:
+    result = state.verdicts.markRows(store, target.content)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from
@@ -1751,7 +1751,7 @@ proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   result = state.verdicts.agentMarkAt(store, content, fileTrace, fresh = true)
 
 proc followPickMarks(state: var AppState) =
-  ## Follow confirmed contents in panels with the first-break overlay on.
+  ## Follow confirmed contents and bind each shown gather to its sources for the overlay.
   let store = state.pickMarksStore()
   var shown: HashSet[int64]
   var gathers: HashSet[int]
@@ -1768,13 +1768,18 @@ proc followPickMarks(state: var AppState) =
     let remembered = state.remembered.revision
     if state.verdicts.resumeGather(state.records, store, gathers, shown, looks, edits,
         remembered): return
-    let records = shown
+    inputs = initGatherFollow(gathers, shown, looks, edits, remembered)
     for id in gathers:
-      let key = state.sessions[state.findSession(SessionId(id))].path
-      for look in state.gatherSources.sourcesOf(key):
-        let content = state.sourceMarks(look).gatherContent
-        if content != NoContent: shown.incl int64(content)
-    inputs = initGatherFollow(gathers, records, looks, edits, remembered)
+      let gather = state.sessions[state.findSession(SessionId(id))]
+      let sources {.cursor.} = state.gatherSources.sourcesOf(gather.path)
+      var contents = newSeq[ContentId](sources.len)
+      var changed = false
+      for i, look in sources:
+        let source = state.sourceMarks(look)
+        changed = changed or source.problem == spChanged
+        contents[i] = source.gatherContent
+        if contents[i] != NoContent: shown.incl int64(contents[i])
+      inputs.addGather(gather, contents, changed)
   state.verdicts.followMarks(state.records, store, shown, inputs)
 
 proc followRecords*(state: var AppState) =

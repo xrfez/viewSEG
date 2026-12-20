@@ -153,9 +153,9 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`displayShiftMs`): display time, the same move the plot applies to the
   ## samples. The model is not moved by an edit. A killed trace is not moved
   ## (`killed`: the traces a project rule kills too, ascending).
-  ## A reversal changes no time. `stored` are the record's stored marks in file trace order
-  ## (`markRows`) and `basis` what the shown picks were made with (`basisOf`): each mark of
-  ## a trace in view is placed as the module's page says, `stale` by `staleOf`. Line mode
+  ## A reversal changes no time. `stored` holds marks in file trace order on a record
+  ## or gather trace order on a receiver gather. `basis` identifies the picker inputs
+  ## (`basisOf`). Each visible mark uses `staleOf` for its shade. Line mode
   ## appends stored marks after the pick lines and skips that pass when `stored` is empty.
   result = BreakGeometry()
   if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
