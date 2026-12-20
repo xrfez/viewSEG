@@ -10,6 +10,8 @@
 ## and on network shares, where notifications are not reliable. It reads the
 ## first 4 KiB (`sniff`) of new files and changed survey or unknown files.
 ## A survey row that becomes unknown still reports settling and removal.
+## If a changed file cannot be opened, it keeps its kind and settles as usual.
+## The watch retries the open even after the file settles.
 ## Only regular files are opened (a named pipe waits for a writer).
 ##
 ## - **What it starts from.** `watch` gives it the listing's `gen`, the paths
@@ -169,20 +171,19 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
     if s.turn == w.turn: return # a listed file that is also open
     s.turn = w.turn
     s.listed = s.listed or listed
-    if s.size != info.size or s.modified != info.lastWriteTime:
+    let changed = s.size != info.size or s.modified != info.lastWriteTime
+    if changed or s.unopened:
+      let settling = s.changing
       s.wasKnown = s.known
       s.size = info.size
       s.modified = info.lastWriteTime
       if s.kind == fkUnknown or s.kind.isSurvey:
-        s.kind = sniff(path, opened)
+        let kind = sniff(path, opened)
+        if opened: s.kind = kind
       s.unopened = not opened
-      s.changing = true
-      if s.known or announced: w.addReport(path, news)
-    elif s.unopened:
-      # Not readable when last looked at; its permissions may have changed.
-      s.kind = sniff(path, opened)
-      s.unopened = not opened
-      if s.kind != fkUnknown or announced: w.addReport(path, news)
+      s.changing = changed
+      if announced or (s.known and (changed or settling or opened)):
+        w.addReport(path, news)
     elif s.changing:
       s.changing = false
       if s.known or announced: w.addReport(path, news)

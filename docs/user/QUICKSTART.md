@@ -197,6 +197,8 @@ Opening a folder lists it and shows its first file; opening a file shows it and 
 folder beside it. Listing reads only the first few kilobytes of each file, in the
 background, so a folder of thousands of files lists without opening any of them.
 When a listed survey file changes size or modification time, **Type** updates in the same row.
+If the file cannot be opened, the row keeps its last type while the watch retries.
+The spinner clears as soon as the size and modification time stop changing.
 If the new contents are unrecognisable, the row says **unknown** until the file changes again
 or is removed.
 

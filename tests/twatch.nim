@@ -31,14 +31,18 @@
 ## original finding); against the old reader it found no "cut short while it
 ## was open" line.
 ##
+## Without preserving the kind on a failed open, the watch lost X. Without
+## retrying, a readable file went unnoticed. Reporting every failed retry
+## repeated the steady notice.
+##
 ## Runs alone: it bounds the time the quit takes (3 s), a look at 5 000 files
 ##   (250 ms), the frame that takes in a new file (10 ms) and those that take
 ##   in 4 000 (100 ms).
 
-import std/[algorithm, assertions, importutils, monotimes, os, strutils, times]
-import viewSEG/core/[inbox, state]
+import std/[algorithm, assertions, monotimes, os, strutils, times]
+import viewSEG/core/[inbox, state, watch]
 import viewSEG/view/filetable
-import utils/[fixtures, owntime, waiting]
+import utils/[faultyfs, fixtures, owntime, waiting]
 when not defined(windows):
   from std/posix import nil
 
@@ -98,7 +102,6 @@ proc unmappedOnWindows(st: var AppState; path: string) =
 
 proc main*() =
   block surveyRewrite:
-    privateAccess(AppState)
     withFixtures fx:
       let sps = fx.surveySps()
       let dir = fx.dir / "listed"
@@ -118,21 +121,51 @@ proc main*() =
       doAssert st.settle(st.steady(path)), "unknown never settled"
       doAssert st.fileList.entries.len == 1
       removeWhenFree(path)
-      var removals = 0
-      proc collect(st: var AppState) =
-        var mail: seq[Msg] = @[]
-        st.inbox.drainInto(mail)
-        for m in mail.mitems:
-          if m.kind == mkWatched:
-            for w in m.watched:
-              if w.path == path and not w.exists: inc removals
-          st.inbox.poster.post(m)
-        discard st.drainInbox()
-      doAssert waitUntil((st.collect(); not st.listed(path))), "unknown removal missing"
+      doAssert st.settle(not st.listed(path)), "unknown removal missing"
       copyFile(sps.x, path)
-      doAssert waitUntil((st.collect(); st.steady(path)))
-      doAssert removals == 1, "expected one removal"
+      doAssert st.settle(st.steady(path))
 
+  block unopenedSurvey:
+    withFixtures fx:
+      let path = fx.dir / "busy.sps"
+      writeFile(path, "unrecognised")
+      install()
+      defer:
+        releaseAll()
+        setFsHook(nil)
+        setIoHook(nil)
+      fault(path, fkFail, {foOpen})
+      let box = initInbox()
+      let watcher = newFolderWatch(box.poster, Look)
+      defer: watcher.stop()
+      watcher.watch(1, @[path], @[WatchedFile(path: path, kind: fkSpsRelation)])
+      var reports: seq[WatchedFile] = @[]
+      var removals = 0
+      proc collect(): int =
+        var mail: seq[Msg] = @[]
+        box.drainInto(mail)
+        for m in mail:
+          doAssert m.kind == mkWatched
+          for w in m.watched:
+            doAssert w.path == path
+            reports.add w
+            if not w.exists: inc removals
+        result = reports.len
+      doAssert waitUntil(collect() >= 1)
+      doAssert reports[0].changing and reports[0].kind == fkSpsRelation, "lost X on failed open"
+      doAssert waitUntil(collect() >= 2), "unopened file never settled"
+      doAssert not reports[1].changing and reports[1].kind == fkSpsRelation, "expected steady X"
+      doAssert waitUntil(calls(foOpen, path) >= 4), "no retry"
+      doAssert collect() == 2, "repeated steady notice"
+      release(path)
+      doAssert waitUntil(collect() >= 3)
+      doAssert reports[2].kind == fkUnknown and not reports[2].changing, "retry missed unknown"
+      removeWhenFree(path)
+      doAssert waitUntil(collect() >= 4)
+      copyFile(fx.surveySps().x, path)
+      doAssert waitUntil(collect() >= 6 and reports[^1].kind == fkSpsRelation and
+        not reports[^1].changing)
+      doAssert removals == 1, "expected one removal"
 
   block newFilesAreListed:
     # The acceptance test: a fixture added to a watched folder is listed and
