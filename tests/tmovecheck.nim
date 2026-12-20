@@ -11,6 +11,8 @@
 ## argument given to checkMove. With imports not counted as reaching,
 ## `drift_with_import_passes` failed: drift: new.nim mentions Unit, whose ==
 ## is defined in defs.nim, which it does not import.
+## Folding the first letter made a verbatim move of a field named stKey
+## report drift for the private type StKey in defs.nim.
 ## Before busyCheck existed, `busy_reports_a_moved_item_only` did not compile:
 ## undeclared identifier: 'busyCheck'. With deleted diff lines ignored, that
 ## test failed: "track-hit" was not in the report.
@@ -325,6 +327,35 @@ proc main*() =
     let repo = driftRepo("from defs import Unit\nproc alpha(u: Unit) =\n  discard u == u\n")
     let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
     doAssert got.drift.len > 0
+
+  block drift_type_initial_case:
+    let defs = """
+type StKey = object
+proc `==`(a, b: StKey): bool = true
+"""
+    let field = """
+type Row = object
+  stKey: int
+"""
+    let repo = filesRepo({"old.nim": field, "defs.nim": defs},
+      {"old.nim": "", "new.nim": field})
+    let mapping = "file old.nim -> new.nim\n"
+    let moved = checkMove(repo, "HEAD", "", mapping, repo)
+    doAssert moved.removed.len == 0, moved.removed.join("\n")
+    doAssert moved.drift.len == 0, moved.drift.join("\n")
+
+    let renamed = filesRepo({"old.nim": "import keys, defs\nproc same(k: OldKey): bool = k == k\n",
+      "keys.nim": "type OldKey* = object\n",
+      "defs.nim": "import keys\nproc `==`*(a, b: OldKey): bool = true\n"},
+      {"old.nim": "import keys, defs\n",
+      "new.nim": "import keys\nproc same(k: St_key): bool = k == k\n",
+      "keys.nim": "type StKey* = object\n",
+      "defs.nim": "import keys\nproc `==`*(a, b: StKey): bool = true\n"})
+    let got = checkMove(renamed, "HEAD", "", mapping & "sub OldKey -> St_key\n", renamed)
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.drift == @[
+      "drift: new.nim mentions StKey, whose == is defined in defs.nim, which it does not import"],
+      $got.drift
 
   block drift_ok_silences_and_is_printed:
     let repo = driftRepo("proc alpha(u: Unit) =\n  discard u == u\n")

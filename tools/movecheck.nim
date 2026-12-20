@@ -1089,6 +1089,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
   ## operator definitions, including those in module-level `when` branches.
   ## A missing revision or a bad map line raises `ValueError`.
+  ## Type mentions match the first letter exactly and ignore underscores and later ASCII case.
   ## Drift detection skips the operands of `typeof(...)` and `type(...)`.
   ## Each removal can use only its source's destinations. Exact matches
   ## take priority over same-name matches used to explain differences.
@@ -1408,9 +1409,8 @@ proc resolveSpec(fromRel, spec: string, known: HashSet[string]): string =
       return nested
 
 proc mentionsType(text, typeName: string): bool =
-  let key = normIdent(typeName)
   for id in codeIdents(text):
-    if normIdent(id) == key:
+    if id.startsWith(typeName[0]) and cmpIgnoreStyle(id, typeName) == 0:
       return true
 
 type Edge = object
