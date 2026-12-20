@@ -1,4 +1,5 @@
-## Without the per-file check an unnamed P1 replaced all three sources.
+## Without the per-file check an unnamed P1 replaced all three sources. Counting a P1
+## record that names no shot as unread everywhere changed the count of the Merge sentence.
 ## Without the cleanup on open, obsolete P1 parts stayed in the survey. Without
 ## the notice for missing P1 originals, a held SPS file hid Import again.
 ## Deleting a P1 file that still owned source rows failed with FOREIGN KEY constraint failed.
@@ -744,7 +745,7 @@ proc main*() =
       proc countPart(part: sink SurveyPart; relations: openArray[SpsRelation]) =
         details += part.records
       let foreign = PLogicalFile(format: pfP2, records: @[shot])
-      parsed.stageP1(P1File(files: @[foreign]), countPart)
+      doAssert parsed.stageP1(P1File(files: @[foreign]), countPart) == 0
       doAssert parsed.points[spSource].len == 0 and details == 0, "accepted P2 card"
 
       var line = initP1Record()
@@ -752,13 +753,14 @@ proc main*() =
       var point = initP1Record()
       point.pointName = "only point"
       let named = PLogicalFile(format: pfP1, records: @[line, point, unnamed])
-      parsed.stageP1(P1File(files: @[named]), countPart)
+      doAssert parsed.stageP1(P1File(files: @[named]), countPart) == 1, "unnamed record not told"
       doAssert parsed.points[spSource].len == 2 and details == 2, "wrong named shots"
       doAssert parsed.points[spSource][1].pointName == point.pointName
+      doAssert parsed.unread == 0, "a P1 record naming no shot was counted unread on Merge"
       var partial = shot
       partial.northing = 12
-      parsed.stageP1(P1File(files: @[PLogicalFile(format: pfP1,
-        records: @[unnamed, partial])]), countPart)
+      doAssert parsed.stageP1(P1File(files: @[PLogicalFile(format: pfP1,
+        records: @[unnamed, partial])]), countPart) == 1
       doAssert parsed.points[spSource][^1].easting.isNone and
         parsed.points[spSource][^1].northing.isNone, "incomplete grid position"
 
@@ -822,6 +824,7 @@ proc main*() =
         "P1 alone did not hold two source rows"
       doAssert st.project.doc.store.sources == 2, "P1 source counts included packed metadata"
       doAssert st.said("1 with conflicting positions"), "P1 repeat was not reported"
+      doAssert st.said("0 unread lines"), "Merge counted a P1 record naming no shot unread"
       doAssert cell(db, "SELECT count(*) FROM survey_file WHERE contents='S'") == 1,
         "P1 metadata listed the same kind twice"
       readDb(db, proc (d: Database) =

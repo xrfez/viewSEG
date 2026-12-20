@@ -246,7 +246,7 @@ A valid X record cannot make up for an unreadable set of receivers. The reader
 checks the required relation fields before mapping line names; as for points, text
 line and point names count in every SPS revision, and Overwrite keeps every relation
 record Merge keeps. A refusal reports the unread count for the failed read (with the
-unusable relation records) and discards the staged files. To replace
+unusable relation records and the SEG P1 records that name no shot) and discards the staged files. To replace
 relations alone and keep the stations, leave Overwrite off.
 
 Before you press Import the window names what the records database holds, counted with

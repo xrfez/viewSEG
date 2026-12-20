@@ -945,7 +945,10 @@ func fitWords(c: SpsChoices): string =
   result = needs.join(" or ")
 
 proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
-    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])) =
+    stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): int =
+  # Stages `file`'s P1 parts and holds its named shots; returns how many P1 records name no
+  # shot (counted unread only by an Overwrite's check).
+  result = 0
   let angles = file.anglesOnly
   parsed.draft.format = sfP1
   parsed.draft.revision = if angles: "angles" else: "grid"
@@ -967,7 +970,7 @@ proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
             point.northing = some(r.northing)
           parsed.points[spSource].add point
         else:
-          inc parsed.unread
+          inc result
       for start in countup(0, lf.records.high, PartRecords):
         let stop = min(start + PartRecords, lf.records.len)
         stage(packP1Info(lf.records.toOpenArray(start, stop - 1)), [])
@@ -1012,7 +1015,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## record kind must supply a usable row, with relation fields checked before line mapping
   ## (text line and point names hold in every revision, as a point's do) and no record dropped
   ## that a merge stages; a P1 file needs a named shot. Its refusal counts the unusable
-  ## relations as unread lines.
+  ## relations and the P1 records that name no shot as unread lines.
   ## Incomplete points and records that fail the layout count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## The caller owns rollback of staged parts.
@@ -1043,6 +1046,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
   var contents: set[SurveyContent] = {}
+  var notShots = 0
   ctx.setPhase "Reading " & name
   if kind == fkP1:
     if info.size > MaxP1Bytes:
@@ -1055,7 +1059,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     if offset == info.size:
       let p1 = spec.forCopy(kind).readSurvey(prefix).p1
       parsed.draft.head = prefix.headOf
-      parsed.stageP1(p1, stage)
+      notShots = parsed.stageP1(p1, stage)
       if parsed.points[spSource].len > 0: contents.incl scSources
   elif kind in SpsKinds or selected:
     let domain = relationDomainOf(path)
@@ -1108,7 +1112,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   if overwrite and (contents == {} or missing != {}):
     let records = if missing == {}: "records" else: missing.kindsText & " records"
     raise newException(IOError, name & " has no usable " & records & " (" &
-      unreadLines(parsed.unread + problems.unusable) & "). Nothing imported.")
+      unreadLines(parsed.unread + problems.unusable + notShots) & "). Nothing imported.")
   parsed.draft.full = some(full.digest)
   parsed.draft.quick = some(quick.digest)
   result = parsed
