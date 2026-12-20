@@ -1,3 +1,6 @@
+## With the Generate button wired to its old literal, its mutated table label differs.
+## With the old sweep phase tooltip restored, its mutated table explanation differs.
+## Without the draft refusal on the disabled button, its reason tooltip is missing.
 ## A literal Store label and a literal Phase tooltip fail the archive draw checks.
 ## Editing the Phase choices and sort headers in refdocs while the UI drew literals
 ## failed the checks for both Phase previews, both combo entries and all five headers.
@@ -865,6 +868,40 @@ proc main*() =
       f.markOf("generate.explain 2").size.x > 0 and f.markOf("generate.explain").size.x > 0)
     hoverHas("generate.explain", ["a linear sweep from", " Hz over ", "Shows: "])
     hoverHas("generate.explain 2", ["Amplitude in dB below its peak", "Reading it: "])
+    step("Generate draws the named label", noop, proc (f: FrameInfo): bool =
+      let window = igFindWindowByName("###generate-reference")
+      let rect = f.markOf("generate.ok")
+      let part = f.report("""{"parts":["generateOptions"]}"""){"generateOptions"}
+      doAssert part != nil, "the named Generate read was refused"
+      var label = ""
+      for row in part["options"]:
+        if row["id"].getStr == "generate.ok": label = row["label"].getStr
+      doAssert window != nil and rect.size.x > 0 and label.len > 0
+      let width = igCalcTextSize(label.cstring, nil, false, -1).x
+      let scale = igGetIO_Nil().DisplayFramebufferScale.x
+      let inset = ImVec2_c(x: (rect.size.x / scale - width) / 2, y: igGetStyle().FramePadding.y)
+      doAssert drawsLabel(window.DrawList, rect, label, inset),
+        "Generate button label differs from the named read: " & label
+      true)
+    for field in ["source", "name", "f1", "f2", "dt", "amplitude", "law", "shape", "taper0",
+        "taper1", "phase", "filter.kind", "ok", "cancel"]:
+      reportTip("Generate", "generate", field, "generate." & field)
+    click("generate.filter.kind")
+    click("generate.filter.kind linear phase")
+    reportTip("Generate", "generate", "filter.by.linear", "generate.filter.by")
+    reportTip("Generate", "generate", "filter.taps", "generate.filter.taps")
+    var generateRefusalFrames = 0
+    step("the disabled Generate button explains the draft refusal", proc (f: FrameInfo) =
+      doAssert f.markOf("generate.message").size.x > 0, "the draft with zero taps was accepted"
+      f.moveMouse(f.markOf("generate.ok").centre), proc (f: FrameInfo): bool =
+      let problem = generateProblem(GeneratedReference(law: rlLinear, f1Hz: 8, f2Hz: 80,
+        durationMs: 8000, dtMs: 2, taperShape: tpCos2, filter: RefFilter(kind: rfLinear)))
+      doAssert problem.len > 0
+      result = drawsTooltip(problem, "Generate draft refusal", generateRefusalFrames))
+    click("generate.source")
+    click("generate.source 1")
+    for field in ["record.kind", "record.n", "record.start", "record.phase"]:
+      reportTip("Generate", "generate", field, "generate." & field)
     click("generate.cancel")
     step("the dialog closes", noop, proc (f: FrameInfo): bool =
       f.markOf("generate.explain").size.x == 0)

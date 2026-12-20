@@ -303,7 +303,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
   derivedCount, derivedReceivers, derivedRuns, earlierOf, gatherSourcesOf, gatherSteps,
   gatherWrites, gathersBound, gridFolders, importing, includesSubfolders, joinOptions,
   keysInMemory, leaveAsking, madeRelations, mapCrs, pilotShownKey, projectAuxMarks, qcRelations,
-  qualityJoinKey,
+  qualityJoinKey, refsWritable,
   relationLayer, shownDomain, shownIntervalMs, shownLengthMs, shownPlace, shownSpread, spreadAt,
   stationWords, surveyXSource, vendorGen
 # The station moves in effect, exported here before it moved to reads/survey (ui/imgui/ruleswindow,

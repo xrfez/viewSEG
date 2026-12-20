@@ -1,12 +1,13 @@
 ## The Generate dialog, headless: both plots, the preview key, and the
-## parameter field.
+## parameter field. A project stores the trace rule that the dialog sends.
+## Without an archive, Generate sends the sweep command and keeps its refusal message.
 ##
 ## Seen to fail: with the signal drawn as a line through points again (no dense
 ## signal given to the plot), "both plots appear" did not happen (no
 ## `generate.preview.band`); with the preview key leaving out the taper shape,
 ## "Kaiser shows its parameter and changes the key did not happen".
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -44,13 +45,6 @@ proc main*() =
 
     proc noop(f: FrameInfo) = discard
 
-    proc clickMark(f: FrameInfo; mark: string): bool =
-      let r = f.markOf(mark)
-      if r.size.x > 0 and wait mod 6 == 3:
-        f.click(r.centre)
-        true
-      else: false
-
     proc previewKey(f: FrameInfo): string =
       let names = f.markNames("generate.previewkey.")
       if names.len == 0: "" else: names[^1]
@@ -65,15 +59,15 @@ proc main*() =
       let p = f.core.panels[f.core.findPanel(MainPanel)]
       p.laidOut and f.markOf("plot.data").size.x > 0 and f.core.referencesLoaded)
 
-    step("Analysis > Generate a reference...", proc (f: FrameInfo) =
-      f.moveMouse(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
+    proc openGenerate(f: FrameInfo): bool =
       let it = f.markOf("menu.Generate a reference...")
       let bar = f.markOf("menu.Analysis")
       if it.size.x == 0:
         if wait mod 8 == 0: f.click(bar.centre)
       elif wait mod 6 == 3: f.click(it.centre)
-      f.markOf("generate").size.x > 0)
+      result = f.markOf("generate").size.x > 0
 
+    step("Analysis > Generate a reference...", noop, openGenerate)
     step("both plots appear", noop, proc (f: FrameInfo): bool =
       result = f.markOf("generate.preview.data").size.x > 0 and
         f.markOf("generate.spectrum.data").size.x > 0 and
@@ -106,27 +100,35 @@ proc main*() =
       if not f.pickShape("tpLinear"): return false
       f.markOf("generate.param").size.x == 0 and "tpLinear" in f.previewKey)
 
-    var phaseOpened = false
-    step("a trace of the record: the Phase choice", noop, proc (f: FrameInfo): bool =
-      if f.markOf("generate.record.phase").size.x > 0:
-        if not phaseOpened:
-          if wait mod 6 == 3: f.click(f.markOf("generate.record.phase").centre)
-          if f.markOf("generate.record.deg 180").size.x > 0:
-            phaseOpened = true
-            f.click(f.markOf("generate.record.deg 180").centre)
-          return false
-        let shot = getEnv("PILOT_PHASE_SHOT")
-        if shot.len > 0 and wait > 8: discard f.savePng(shot)
-        return wait > 8
+    step("a trace of the record", noop, proc (f: FrameInfo): bool =
       let src = f.markOf("generate.source 1")
       if src.size.x > 0:
         if wait mod 6 == 3: f.click(src.centre)
-      elif wait mod 8 == 0: f.click(f.markOf("generate.source").centre)
-      false)
+      elif f.markOf("generate.record.phase").size.x == 0 and wait mod 8 == 0:
+        f.click(f.markOf("generate.source").centre)
+      result = f.markOf("generate.record.phase").size.x > 0)
 
-    step("the dialog closes", noop, proc (f: FrameInfo): bool =
-      discard f.clickMark("generate.cancel")
-      f.markOf("generate").size.x == 0)
+    var phaseVisible = 0
+    step("a trace of the record: select 180 degrees", proc (f: FrameInfo) =
+      f.click(f.markOf("generate.record.phase").centre), proc (f: FrameInfo): bool =
+      let item = f.markOf("generate.record.deg 180")
+      if item.size.x > 0:
+        inc phaseVisible
+        if phaseVisible >= 3 and phaseVisible mod 6 == 3: f.click(item.centre)
+      elif phaseVisible >= 3:
+        let shot = getEnv("PILOT_PHASE_SHOT")
+        if shot.len > 0: discard f.savePng(shot)
+        result = true)
+
+    step("Generate stores the trace rule in the project", proc (f: FrameInfo) =
+      doAssert f.core.inProject
+      f.click(f.markOf("generate.ok").centre), proc (f: FrameInfo): bool =
+      if f.core.references.entries.len == 1:
+        let e = f.core.references.entries[0]
+        doAssert e.isPilot, "the dialog stored a sweep for a trace rule"
+        doAssert e.pilotRuleOf.phaseDeg == 180,
+          "the dialog lost the chosen trace phase: " & $e.pilotRuleOf.phaseDeg
+        result = f.markOf("generate").size.x == 0)
 
     proc onFrame(f: FrameInfo) =
       inc wait
@@ -155,6 +157,23 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
-    echo "tguigenerate: ", steps.len, " steps"
+    let projectSteps = steps.len
+    steps.setLen(0)
+    at = 0
+    wait = 0
+    step("open Generate with no project", noop, openGenerate)
+    step("Generate reports that there is no archive", proc (f: FrameInfo) =
+      doAssert not f.core.inProject and f.core.referencesHome.len == 0
+      f.click(f.markOf("generate.ok").centre), proc (f: FrameInfo): bool =
+      result = f.markOf("generate").size.x == 0 and f.core.log.anyIt(
+        it.text == "Ignored \"generate reference\": there is no reference archive in this run."))
+    let noProject = run(RunOptions(windowSize: (1600, 1000), theme: forceDark,
+      configDir: some(config), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+      onFrame: onFrame))
+    doAssert noProject == 0, "run() without a project exit code " & $noProject
+    doAssert failed.len == 0, failed
+    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    echo "tguigenerate: ", projectSteps + steps.len, " steps"
 
 when isMainModule: main()

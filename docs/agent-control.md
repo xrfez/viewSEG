@@ -243,6 +243,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `projectOptions` | no | The current Project controls and the New project rows with empty values even when New project is closed. Only when named. |  |
 | `crsOptions` | no | The Choose the coordinate system controls, with empty values even when the window is closed. Only when named. |  |
 | `referenceOptions` | no | The reference archive and Store as reference controls. Only when named. |  |
+| `generateOptions` | no | The Generate a reference controls without draft edits. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -665,13 +666,28 @@ tooltip for an unused reference and another for the chosen reference, which clea
 choice when clicked again. Compare needs a fixed waveform. A reference view with a cut
 of the record offers to store that cut.
 
-The `reference.sort` row names the sortable headers. Clicking one sorts the archive by
-that column. The sort order belongs to the window. The Store dialog's Phase combo offers
-**0 degrees** and **180 degrees (reversed)**.
+The `reference.sort` row uses the Name header as its label and lists the sortable
+headers in its tooltip. Clicking a header sorts the archive by that column. The sort order
+belongs to the window. The Store dialog's Phase combo offers **0 degrees** and
+**180 degrees (reversed)**.
 
 Supply the reference id for an archive action. For `store reference`, supply your own
 `refStore` with the trace, name, time bounds and phase. Only the user can confirm replacing
 the index. Availability does not grant permission or bypass command validation.
+
+### Generate a reference controls
+
+Request `{"parts":["generateOptions"]}` for the dialog's labels and tooltips in draw order,
+including controls shown for alternate sources, taper shapes and recording filters. The source and
+filter choices determine which controls the dialog shows. The separate
+`generate` part still gives the Explain text of the drawn previews.
+
+Generate is available when there is an archive in force. The project supplies that archive
+when open. The command also works in a run with the configuration archive and no project.
+The read leaves the draft values empty. Use your own `refGenerate` with `generate reference`
+for a sweep or your own `refFromRecord` with `reference from record` for a trace rule. The
+commands validate those settings and require keep. Cancel and adjustments to the dialog's
+draft belong to the user.
 
 ### Commands
 

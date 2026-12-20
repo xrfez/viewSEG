@@ -3,7 +3,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
-import ../../core/[explain, references, state]
+import ../../core/[explain, gendocs, references, state]
 import ../../view/[curveplot, theme]
 import curveplot as curves, explainmenu, genpreview, marks, style
 import refoutput
@@ -53,11 +53,6 @@ type
     stable: int               ## frames the settings have stayed put
     askedGen, shownGen: int
     signalPlot, spectrumPlot: CurvePlotUi
-
-const
-  SourceSweep = "Sweep settings"
-  SourceRecord = "A trace of the record"
-
 
 proc openGenerate*(ui: var GenerateUi; dtMs: float64) =
   ## Resets every setting to its default and opens the dialog; `dtMs` is the
@@ -124,6 +119,16 @@ proc number(label: string; v: var float64; mark: string; marks: var Marks): bool
   result = igInputDouble(("##" & mark).cstring, addr v, 0, 0, fmt.cstring, 0)
   marks.mark(mark)
 
+proc number(option: GenerateOption; v: var float64; mark: string; marks: var Marks): bool =
+  let row = generateWords(option)
+  result = number(row.label, v, mark, marks)
+  tip(row.explain)
+
+proc lengthField(option: GenerateOption; v: var float64; mark: string; marks: var Marks;
+    dtMs: float64) =
+  discard number(generateWords(option).label, v, mark, marks)
+  tip(generateWords(option, v, dtMs).explain)
+
 func whole(x: float64): int =
   ## A typed number as a whole one; 0 for a number that is not finite or is out of range.
   if x.isNaN: 0
@@ -160,20 +165,15 @@ proc pickShape(ui: var GenerateUi; shape: TaperShape) =
   ui.genShape = shape
   ui.genParam = taperDefaultParam(shape)
 
-proc combo(label, current, mark: string; marks: var Marks; flags = 0'i32): bool =
-  igTextUnformatted(label.cstring, nil)
+proc combo(option: GenerateOption; current, mark: string; marks: var Marks;
+    flags = 0'i32): bool =
+  igTextUnformatted(generateWords(option).label.cstring, nil)
   igSameLine(igGetFontSize() * 12, -1)
   igSetNextItemWidth(igGetFontSize() * 12)
   result = igBeginCombo(("##" & mark).cstring, current.cstring, flags)
   marks.mark(mark)
 
 const CoefBuffer = 400_000 ## room for 16 384 coefficients typed or pasted
-
-func kindTitle(k: RefFilterKind): string =
-  case k
-  of rfNone: "None"
-  of rfLinear: "Linear phase"
-  of rfMinimum: "Minimum phase"
 
 proc refreshCoefficients(ui: var GenerateUi) =
   ## Reads the coefficients' text again when it changed.
@@ -194,13 +194,13 @@ proc warningText(t: Theme; text, mark: string; marks: var Marks) =
   marks.mark(mark)
 
 proc drawCoefficients(ui: var GenerateUi; t: Theme; marks: var Marks) =
-  igTextUnformatted("Coefficients", nil)
+  let row = generateWords(goCoefficients)
+  igTextUnformatted(row.label.cstring, nil)
   igSameLine(igGetFontSize() * 12, -1)
   discard igInputTextMultiline("##generate.filter.coef", cast[cstring](addr ui.genFCoef[0]),
     csize_t(ui.genFCoef.len), ImVec2_c(x: -1, y: igGetFontSize() * 6), 0, nil, nil)
   marks.mark("generate.filter.coef")
-  tip("One number per line, or separated by spaces or commas; a line's text after # is a " &
-    "comment. The filter is used as typed: its gain and delay are the coefficients'.")
+  tip(row.explain)
   if ui.coefProblem.len > 0:
     warningText(t, ui.coefProblem, "generate.filter.coefproblem", marks)
   else:
@@ -212,9 +212,9 @@ proc drawFilter(ui: var GenerateUi; t: Theme; marks: var Marks) =
   ## "Recording filter": the filter that backs a generated reference through the recorder's
   ## response, and the delay to back out. Every value is typed here; none by default.
   igSeparatorText("Recording filter")
-  if combo("Filter", kindTitle(ui.genFKind), "generate.filter.kind", marks):
+  if combo(goFilter, GenerateFilterKinds[ui.genFKind], "generate.filter.kind", marks):
     for k in RefFilterKinds:
-      if igSelectable_Bool(kindTitle(k).cstring, k == ui.genFKind, 0, ImVec2_c(x: 0, y: 0)):
+      if igSelectable_Bool(GenerateFilterKinds[k].cstring, k == ui.genFKind, 0, ImVec2_c(x: 0, y: 0)):
         if k != ui.genFKind:
           # each kind's delay starts from its own: computed (linear) or 0 (minimum)
           ui.genFShift = 0
@@ -223,78 +223,64 @@ proc drawFilter(ui: var GenerateUi; t: Theme; marks: var Marks) =
         ui.genFKind = k
       marks.mark("generate.filter.kind " & $k)
     igEndCombo()
-  tip("None leaves the sweep as it is. Linear phase and minimum phase pass the generated " &
-    "sweep through the recorder's filter, then back out its delay by a bulk shift of whole " &
-    "samples, so that the reference matches what the recorder wrote. Every value is typed " &
-    "here: nothing is read from a file's headers. Only a generated reference is filtered: " &
-    "one stored from a record already went through the recorder's filter.")
+  tip(generateWords(goFilter).explain)
   if ui.genFKind == rfNone: return
   let f = ui.askedFilter
   let designLabel = if ui.genFKind == rfLinear: "Design" else: "Family"
-  let how = if ui.genFByCoef: "Coefficients" else: designLabel
-  if combo("Defined by", how, "generate.filter.by", marks):
-    for (byCoef, label) in [(false, designLabel), (true, "Coefficients")]:
+  let coefficients = generateWords(goCoefficients).label
+  let how = if ui.genFByCoef: coefficients else: designLabel
+  let byOption = if ui.genFKind == rfLinear: goLinearBy else: goMinimumBy
+  if combo(byOption, how, "generate.filter.by", marks):
+    for (byCoef, label) in [(false, designLabel), (true, coefficients)]:
       if igSelectable_Bool(label.cstring, byCoef == ui.genFByCoef, 0, ImVec2_c(x: 0, y: 0)):
         ui.genFByCoef = byCoef
       marks.mark("generate.filter.by " & label)
     igEndCombo()
-  tip("Type or paste the filter's coefficients (its taps), or give the filter by " &
-    (if ui.genFKind == rfLinear: "its number of taps, cutoffs and slopes."
-      else: "its type, order and cutoff (Butterworth or Chebyshev)."))
+  tip(generateWords(byOption).explain)
   if ui.genFByCoef:
     ui.drawCoefficients(t, marks)
     warningText(t, symmetryNote(f), "generate.filter.symmetry", marks)
   elif ui.genFKind == rfLinear:
-    discard number("Number of taps", ui.genFTaps, "generate.filter.taps", marks)
+    discard number(goTaps, ui.genFTaps, "generate.filter.taps", marks)
     ui.genFTaps = round(ui.genFTaps)
-    tip("The filter's length: an odd number (it delays by (taps - 1) / 2 samples, a whole " &
-      "number). Up to 2047.")
-    discard number("High-cut (Hz)", ui.genFHigh, "generate.filter.high", marks)
-    discard number("High-cut slope (dB/oct)", ui.genFHighSlope, "generate.filter.highslope",
+    discard number(goHigh, ui.genFHigh, "generate.filter.high", marks)
+    discard number(goHighSlope, ui.genFHighSlope, "generate.filter.highslope",
       marks)
-    tip("The roll-off in dB per octave above the cutoff (the gain is -3 dB at the cutoff). " &
-      "A filter of N taps cannot roll off faster than its length allows.")
-    discard number("Low-cut (Hz)", ui.genFLow, "generate.filter.low", marks)
-    discard number("Low-cut slope (dB/oct)", ui.genFLowSlope, "generate.filter.lowslope", marks)
-    tip("0 Hz switches a cut off.")
+    discard number(goLow, ui.genFLow, "generate.filter.low", marks)
+    discard number(goLowSlope, ui.genFLowSlope, "generate.filter.lowslope", marks)
     warningText(t, lowCutNote(f, ui.genDt), "generate.filter.lowcutnote", marks)
   else:
-    if combo("Family", $ui.genFFamily, "generate.filter.family", marks):
+    if combo(goFamily, $ui.genFFamily, "generate.filter.family", marks):
       for fam in RefFilterFamily:
         if igSelectable_Bool(($fam).cstring, fam == ui.genFFamily, 0, ImVec2_c(x: 0, y: 0)):
           ui.genFFamily = fam
         marks.mark("generate.filter.family " & $fam)
       igEndCombo()
-    discard number("High-cut (Hz)", ui.genFHigh, "generate.filter.high", marks)
-    discard number("High-cut order", ui.genFHighOrder, "generate.filter.highorder", marks)
+    tip(generateWords(goFamily).explain)
+    discard number(goHigh, ui.genFHigh, "generate.filter.high", marks)
+    discard number(goHighOrder, ui.genFHighOrder, "generate.filter.highorder", marks)
     ui.genFHighOrder = round(ui.genFHighOrder)
-    tip("The number of poles; the roll-off is 6 dB per octave for each. Up to 32.")
-    discard number("Low-cut (Hz)", ui.genFLow, "generate.filter.low", marks)
-    discard number("Low-cut order", ui.genFLowOrder, "generate.filter.loworder", marks)
+    discard number(goLow, ui.genFLow, "generate.filter.low", marks)
+    discard number(goLowOrder, ui.genFLowOrder, "generate.filter.loworder", marks)
     ui.genFLowOrder = round(ui.genFLowOrder)
-    tip("0 Hz switches a cut off.")
     if ui.genFFamily == rfChebyshev:
-      discard number("Ripple (dB)", ui.genFRipple, "generate.filter.ripple", marks)
-      tip("The passband ripple; the cutoff is where the gain leaves it. From 0.001 to 12 dB.")
+      discard number(goRipple, ui.genFRipple, "generate.filter.ripple", marks)
   # the bulk delay
   if ui.genFKind == rfLinear:
     if not ui.genFShiftTyped: ui.genFShift = float64(effectiveShift(f))
-    if number("Delay (samples)", ui.genFShift, "generate.filter.shift", marks):
+    if number(goLinearDelay, ui.genFShift, "generate.filter.shift", marks):
       ui.genFShiftTyped = true
       ui.genFShift = round(ui.genFShift)
-    tip("The delay to back out, in whole samples. It is floor((taps - 1) / 2) from the " &
-      "number of taps, until you type another value.")
     if ui.genFShiftTyped:
       igSameLine(0, -1)
-      if igButton("Use (taps - 1) / 2", ImVec2_c(x: 0, y: 0)): ui.genFShiftTyped = false
+      let reset = generateWords(goCalcDelay)
+      if igButton(reset.label.cstring, ImVec2_c(x: 0, y: 0)): ui.genFShiftTyped = false
       marks.mark("generate.filter.shiftcalc")
+      tip(reset.explain)
     warningText(t, evenTapsNote(f), "generate.filter.even", marks)
   else:
-    if number("Delay (samples)", ui.genFShift, "generate.filter.shift", marks):
+    if number(goMinimumDelay, ui.genFShift, "generate.filter.shift", marks):
       ui.genFShift = round(ui.genFShift)
-    tip("The recorder's bulk delay, which it backs out by moving the data earlier by this " &
-      "many whole samples. Type the recorder's number: a minimum-phase filter's delay " &
-      "depends on frequency, so only the recorder's own shift matches its data.")
     # a suggestion belongs to the settings it was computed for: never show an older one
     if ui.previewDelay == ui.previewDelay and ui.delayKey == settingsKey(ui.asked):
       let words = "Suggested: " & $(if ui.previewDelay >= 0: int(floor(ui.previewDelay + 0.5))
@@ -304,12 +290,12 @@ proc drawFilter(ui: var GenerateUi; t: Theme; marks: var Marks) =
       igTextUnformatted(words.cstring, nil)
       marks.mark("generate.filter.suggested")
       igSameLine(0, -1)
-      if igButton("Use it", ImVec2_c(x: 0, y: 0)):
+      let suggested = generateWords(goSuggestedDelay)
+      if igButton(suggested.label.cstring, ImVec2_c(x: 0, y: 0)):
         ui.genFShift = float64(if ui.previewDelay >= 0: int(floor(ui.previewDelay + 0.5))
           else: -int(floor(-ui.previewDelay + 0.5)))
       marks.mark("generate.filter.usesuggested")
-      tip("A suggestion only, from the filter you typed (the least-squares delay over the " &
-        "sweep's band). It is not used unless you press this or type it.")
+      tip(suggested.explain)
   warningText(t, topWarning(f, max(ui.genF1, ui.genF2)), "generate.filter.top", marks)
 
 proc drawPlots(ui: var GenerateUi; t: Theme; plotH: float32; facts: ExplainFacts;
@@ -450,13 +436,13 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
     discard igBeginChild_Str("##generate.settings", ImVec2_c(x: max(font * 36,
       igGetContentRegionAvail().x * 0.46), y: 0), 0, 0)
   let before = ui.genSource
-  if combo("Source", (if ui.genSource == 0: SourceSweep else: SourceRecord), "generate.source",
-      marks):
-    for (n, label) in [(0, SourceSweep), (1, SourceRecord)]:
+  if combo(goSource, GenerateSources[ui.genSource], "generate.source", marks):
+    for n, label in GenerateSources:
       if igSelectable_Bool(label.cstring, n == ui.genSource, 0, ImVec2_c(x: 0, y: 0)):
         ui.genSource = n
       marks.mark("generate.source " & $n)
     igEndCombo()
+  tip(generateWords(goSource).explain)
   if ui.genSource != before:
     # the other source's picture is not this one's
     ui.previewSamples.setLen 0
@@ -478,31 +464,33 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
     if defaultName != ui.autoName or bufText(ui.genName).len == 0:
       setBuf(ui.genName, defaultName)
     ui.autoName = defaultName
-  igTextUnformatted("Name", nil)
+  let name = generateWords(goName)
+  igTextUnformatted(name.label.cstring, nil)
   igSameLine(font * 12, -1)
   igSetNextItemWidth(-1)
   if ui.genName.len < 160: setBuf(ui.genName, "")
   discard igInputText("##gen.name", cast[cstring](addr ui.genName[0]), csize_t(ui.genName.len),
     0, nil, nil)
   marks.mark("generate.name")
+  tip(name.explain)
   if ui.genSource == 0:
     igSeparatorText("Sweep")
-    discard number("Start frequency (Hz)", ui.genF1, "generate.f1", marks)
-    discard number("End frequency (Hz)", ui.genF2, "generate.f2", marks)
-    discard number("Length (ms)", ui.genLength, "generate.length", marks)
-    tip(lengthTip(ui.genLength, ui.genDt, true))
-    discard number("Sample interval (ms)", ui.genDt, "generate.dt", marks)
-    discard number("Amplitude", ui.genAmp, "generate.amplitude", marks)
-    if combo("Type", lawTitle(ui.genLaw), "generate.law", marks):
+    discard number(goStart, ui.genF1, "generate.f1", marks)
+    discard number(goEnd, ui.genF2, "generate.f2", marks)
+    lengthField(goLength, ui.genLength, "generate.length", marks, ui.genDt)
+    discard number(goInterval, ui.genDt, "generate.dt", marks)
+    discard number(goAmplitude, ui.genAmp, "generate.amplitude", marks)
+    if combo(goLaw, lawTitle(ui.genLaw), "generate.law", marks):
       for law in ReferenceLaw:
         if igSelectable_Bool(lawTitle(law).cstring, law == ui.genLaw, 0, ImVec2_c(x: 0, y: 0)):
           ui.genLaw = law
         marks.mark("generate.law " & $law)
       igEndCombo()
+    tip(generateWords(goLaw).explain)
     if ui.genLaw in {rlDbPerOctave, rlDbPerHz}:
-      discard number("Boost (dB)", ui.genBoost, "generate.boost", marks)
+      discard number(goBoost, ui.genBoost, "generate.boost", marks)
     igSeparatorText("Taper")
-    if combo("Shape", taperShapeTitle(ui.genShape), "generate.shape", marks,
+    if combo(goShape, taperShapeTitle(ui.genShape), "generate.shape", marks,
         ImGui_ComboFlags_HeightLargest.cint):
       for shape in TaperShape:
         if igSelectable_Bool(taperShapeTitle(shape).cstring, shape == ui.genShape, 0,
@@ -510,52 +498,44 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
           ui.pickShape(shape)
         marks.mark("generate.shape " & $shape)
       igEndCombo()
-    let paramLabel = taperParamLabel(ui.genShape)
-    if paramLabel.len > 0:
+    tip(generateWords(goShape).explain)
+    case ui.genShape
+    of tpKaiser, tpGaussian, tpPower:
+      let option = case ui.genShape
+        of tpKaiser: goBeta
+        of tpGaussian: goSigma
+        else: goExponent
       if ui.genParam.isNaN: ui.genParam = taperDefaultParam(ui.genShape)
-      discard number(paramLabel, ui.genParam, "generate.param", marks)
-      tip(case ui.genShape
-        of tpKaiser: "Kaiser beta, from 0 to 50"
-        of tpGaussian: "Gaussian sigma, in ramp lengths, above 0"
-        of tpPower: "Power exponent, above 0; 1 is a linear ramp"
-        else: "")
-    discard number("Taper start (ms)", ui.genTaper0, "generate.taper0", marks)
-    discard number("Taper end (ms)", ui.genTaper1, "generate.taper1", marks)
+      discard number(option, ui.genParam, "generate.param", marks)
+    else: discard
+    discard number(goTaperStart, ui.genTaper0, "generate.taper0", marks)
+    discard number(goTaperEnd, ui.genTaper1, "generate.taper1", marks)
     igSeparatorText("Phase")
-    discard number("Start phase (deg)", ui.genPhase, "generate.phase", marks)
-    tip("Degrees. 180 reverses the polarity")
+    discard number(goPhase, ui.genPhase, "generate.phase", marks)
     ui.drawFilter(t, marks)
   else:
     igSeparatorText("From a record")
-    let kind = if ui.pilotAux: "Auxiliary trace" else: "Trace of the record"
-    if combo("Which trace", kind, "generate.record.kind", marks):
-      for (aux, label) in [(true, "Auxiliary trace"), (false, "Trace of the record")]:
+    if combo(goRecordKind, GenerateTraceKinds[ui.pilotAux], "generate.record.kind", marks):
+      for aux in [true, false]:
+        let label = GenerateTraceKinds[aux]
         if igSelectable_Bool(label.cstring, aux == ui.pilotAux, 0, ImVec2_c(x: 0, y: 0)):
           ui.pilotAux = aux
         marks.mark("generate.record.kind " & $aux)
       igEndCombo()
-    tip("An auxiliary trace is counted among the record's auxiliary traces " &
-      "(a time break, an aux reference, a monitor); on a vibrator record every trace is a " &
-      "channel and the recorded reference is one of them. A trace of the record is counted " &
-      "among all of its traces, in file order. Each record uses its own, by this rule.")
-    discard number("Number (from 1)", ui.pilotN, "generate.record.n", marks)
+    tip(generateWords(goRecordKind).explain)
+    discard number(goRecordNumber, ui.pilotN, "generate.record.n", marks)
     ui.pilotN = round(ui.pilotN)
-    discard number("Start (ms)", ui.pilotStart, "generate.record.start", marks)
-    discard number("Length (ms)", ui.pilotLength, "generate.record.length", marks)
-    tip("The window from Start for Length, cut to the end of the trace. The whole " &
-      "trace is filled in while a file is open. " &
-      lengthTip(ui.pilotLength, st.shownIntervalMs, false))
-    let phase = if ui.pilotPhase == 180: "180 degrees (polarity reversed)" else: "0 degrees"
-    if combo("Phase", phase, "generate.record.phase", marks):
-      for (deg, label) in [(0.0, "0 degrees"), (180.0, "180 degrees (polarity reversed)")]:
+    discard number(goRecordStart, ui.pilotStart, "generate.record.start", marks)
+    lengthField(goRecordLength, ui.pilotLength, "generate.record.length", marks, st.shownIntervalMs)
+    let phase = GenerateRecordPhases[ord(ui.pilotPhase == 180)]
+    if combo(goRecordPhase, phase, "generate.record.phase", marks):
+      for i, label in GenerateRecordPhases:
+        let deg = float64(i) * 180.0
         if igSelectable_Bool(label.cstring, deg == ui.pilotPhase, 0, ImVec2_c(x: 0, y: 0)):
           ui.pilotPhase = deg
         marks.mark("generate.record.deg " & $int(deg))
       igEndCombo()
-    tip("A recorded trace takes 0 or 180 degrees; 180 reverses its polarity, after the " &
-      "trace is taken (as recorded, reversed when the trace is, never with a filter or the " &
-      "plot's settings) and cut. A trace you also reversed on the plot is turned twice: back " &
-      "as recorded.")
+    tip(generateWords(goRecordPhase).explain)
   var g = GeneratedReference()
   var rule = PilotRule()
   var problem = ""
@@ -618,8 +598,9 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
     marks.mark("generate.computing")
   if wide: igEndChild() # the preview
   igEndChild()
+  let generate = generateWords(goGenerate)
   igBeginDisabled(problem.len > 0)
-  if igButton("Generate", ImVec2_c(x: 0, y: 0)) and problem.len == 0:
+  if igButton(generate.label.cstring, ImVec2_c(x: 0, y: 0)) and problem.len == 0:
     if ui.genSource == 0:
       var made = g
       if made.name.len == 0: made.name = defaultGenerateName(made)
@@ -631,9 +612,12 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
     igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("generate.ok")
+  tip(if problem.len > 0: problem else: generate.explain)
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+  let cancel = generateWords(goCancel)
+  if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
   marks.mark("generate.cancel")
+  tip(cancel.explain)
   igEndPopup()
 
 func generateExplain*(ui: GenerateUi): GenerateExplain {.inline.} =

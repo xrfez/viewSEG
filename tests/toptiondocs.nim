@@ -74,7 +74,8 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, headersdocs,
+import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
+  headersdocs,
   mapdocs, mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   refdocs, reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
@@ -110,6 +111,8 @@ proc main*() =
     for option, row in ReferenceWords:
       doAssert row.id == "reference." & ids[ord(option)], row.id
       doAssert row.label.len > 0 and row.explain.len > 0, row.id
+      if option == roSort:
+        doAssert row.label == ReferenceWords[roName].label, "sort row does not use a header"
       let kind = case option
         of aaUse, roNone, roRadio, roChosen: "select reference"
         of aaView: "view reference"
@@ -122,6 +125,27 @@ proc main*() =
       doAssert (row.refused.len > 0) == (kind.len == 0), row.id
     doAssert "phaseDeg" in ReferenceWords[roPhase].change
     doAssert "refNewName" in ReferenceWords[roName].change
+  block generateOptions:
+    let rows = generateDocs("")
+    const ids = [
+      "source", "name", "f1", "f2", "length", "dt", "amplitude", "law", "boost", "shape",
+      "beta", "sigma", "exponent", "taper0", "taper1", "phase", "filter.kind",
+      "filter.by.linear", "filter.by.minimum", "filter.coef", "filter.taps", "filter.family",
+      "filter.high", "filter.highslope", "filter.highorder", "filter.low", "filter.lowslope",
+      "filter.loworder", "filter.ripple", "filter.shift.linear", "filter.shiftcalc",
+      "filter.shift.minimum", "filter.usesuggested", "record.kind", "record.n",
+      "record.start", "record.length", "record.phase", "ok", "cancel"]
+    for option, row in rows:
+      doAssert row.id == "generate." & ids[ord(option)]
+      doAssert row.label.len > 0 and row.explain.len > 0, row.id
+      doAssert row.available and row.whyNot.len == 0 and row.value.len == 0, row.id
+      doAssert (row.refused.len > 0) == (option != goGenerate), row.id
+      doAssert (row.change.len > 0) == (option == goGenerate), row.id
+    let change = rows[goGenerate].change
+    doAssert "\"generate reference\" with your refGenerate" in change, change
+    doAssert "\"reference from record\" with your refFromRecord" in change, change
+    doAssert "Now: 4 000 samples at 2 ms" in generateWords(goLength, 8000, 2).explain
+    doAssert "Now: 10 samples at 2 ms" in generateWords(goRecordLength, 20, 2).explain
   block qualityWindowOptions:
     let st = initAppState()
     let rows = st.qualityDocs

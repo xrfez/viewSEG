@@ -73,7 +73,7 @@ func buildReferenceWords(): array[ReferenceOption, OptionDoc] =
   var sortTip = "Click a column header to sort by it: " & rows[roName].label
   for header in ReferenceSortHeader:
     sortTip.add ", " & $header
-  rows[roSort] = OptionDoc(label: "Sort", explain: sortTip & ".",
+  rows[roSort] = OptionDoc(label: rows[roName].label, explain: sortTip & ".",
     refused: "Only the user can sort the reference archive.")
   rows[roConfirm] = OptionDoc(label: rows[aaDelete].label,
     explain: "Delete the reference. This cannot be undone.", change: Delete)

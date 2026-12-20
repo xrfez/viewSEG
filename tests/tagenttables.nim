@@ -1,3 +1,6 @@
+## On the base, the named Generate read is refused. Ignoring the archive check
+## makes Generate available while the dialog has nowhere to store a reference.
+## Without the named-only check, Generate appears in the overview.
 ## Editing the shared archive header words fails the named sort explanation check.
 ## Removing the reference read, exposing it in the overview or Project, and enabling
 ## Rename on an empty archive each fail the reference checks. Giving enabled controls
@@ -719,6 +722,40 @@ proc newProjectCommands() =
           failures.add id & ": creation started without the restart consequence"
   doAssert failures.len == 0, failures.join("\n")
 
+proc generateOptionsNamed() =
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    let fe = Frontend()
+    proc check(store: bool) =
+      let reply = st.stateReport(fe, """{"parts":["generateOptions"]}""")
+      doAssert not reply.isError and reply.body.hasKey("generateOptions"),
+        "the named Generate read was refused"
+      let rows = reply.body["generateOptions"]["options"]
+      doAssert rows.len > 0
+      for row in rows:
+        let id = row["id"].getStr
+        let enabled = id != "generate.ok" or store
+        doAssert row["available"].getBool == enabled, id & " availability"
+        doAssert row.hasKey("whyNot") != enabled, id & " reason"
+        if not enabled:
+          doAssert row["whyNot"].getStr == "there is no reference archive in this run"
+        doAssert row.hasKey("change") != row.hasKey("refused"), id
+        doAssert row["value"].getStr.len == 0, id & " exposed a draft"
+    doAssert not st.inProject
+    check(false)
+    st.readyArchive(fx.dir / "config")
+    doAssert st.settle(st.referencesLoaded)
+    doAssert not st.inProject
+    check(true)
+    doAssert not st.stateReport(fe, "{}").body.hasKey("generateOptions"), "Generate in overview"
+    doAssert not st.stateReport(fe, """{"parts":["generate"]}""").body.hasKey("generateOptions"),
+      "Generate controls in the preview read"
+    doAssert "generateOptions" in toolList()
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.referencesLoaded and not st.listSync.opening)
+    check(true)
+
 proc referenceOptionsNamed() =
   withFixtures fx:
     var st = initAppState()
@@ -749,6 +786,7 @@ proc referenceOptionsNamed() =
         let value = if id == "reference.chosen": st.chosenReference else: ""
         doAssert row["value"].getStr == value, id
         if id == "reference.sort":
+          doAssert row["label"].getStr == "Name", "Sort must name a drawn header"
           doAssert row["explain"].getStr ==
             "Click a column header to sort by it: Name, Length, Sample interval, " &
             "Frequency, Source, Date.", "The archive read does not explain the sortable headers"
@@ -1810,6 +1848,7 @@ proc gatherPickRows() =
       "the session-only source lost its reason"
 
 proc main*() =
+  generateOptionsNamed()
   referenceOptionsNamed()
   gatherPickRows()
   block traceQualityOptions:
