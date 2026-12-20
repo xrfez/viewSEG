@@ -1,5 +1,3 @@
-## A second Add showed R while Files kept X. A loaded row without a cached
-## head kept its old kind on reopening or when listed after a rewrite.
 ## The "Import survey" window's units in the running frontend, headless,
 ## driven by SDL events as the user's mouse sends them: the user enters no
 ## unit when the headers say it.
@@ -24,6 +22,10 @@
 ##   and the map label their coordinates "ftUS", and nothing says the units
 ##   disagree; the files imported, now on the map, are listed once (with
 ##   the loaded files, ticked), no longer also as added.
+## - After a rewrite, Files and Import survey agree on the type when the
+##   file is added again. A loaded row without a cached header updates on
+##   reopening or when watched. Messages reports each change once, the map
+##   keeps the loaded layer and a click on an unknown row opens nothing.
 ##
 ## Seen to fail: with the dropdown's "As the headers say" left out,
 ## "taken back: as the headers say" did not happen; with the added files'

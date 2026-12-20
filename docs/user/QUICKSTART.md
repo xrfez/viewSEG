@@ -1950,8 +1950,8 @@ changed**. The **Import survey** window goes in the order of the work:
 
 - **Survey files**: those loaded, ticked (untick one to leave it out); **Add files...**
   adds SPS files (S, R, X, O) and SEG P1 files. The window checks file types again when
-  you reopen it or add a file again, and when a listed file stops changing. A changed type
-  leaves the survey on the map as it was until you import again.
+  you reopen it or add a file again, and when a file listed in the Files window stops
+  changing. A changed type leaves the survey on the map as it was until you import again.
   If you choose a CSV file through
   **All files**, the window refuses it. Below, the units the survey's coordinates
   are in come from the files' headers. The first 64 KiB are read on a background

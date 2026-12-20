@@ -1,5 +1,3 @@
-## A listed SPS rewrite kept X after R replaced it. Without the last known
-## kind, the unknown row never settled or reported its removal.
 ## The folder's watch, through `AppState`: a fixture added to a listed
 ## folder is listed and marked new while the plot stays on the file the user
 ## chose, and with "Follow the latest" it is shown once it is whole; a file
@@ -16,7 +14,9 @@
 ## waiting, Follow shows the newest and stays on it; a look at a folder of
 ## 5 000 files costs a few milliseconds, on the watch's own thread, and 4 000
 ## files gone or new at once cost a few frames, not one each; the files
-## listed are never changed.
+## listed are never changed. A rewritten SPS file changes from X to R in
+## the same row. An unreadable file keeps its type until a retry succeeds.
+## A row that becomes unknown still settles and reports its removal once.
 ##
 ## Seen to fail: with the new file's entry not marked new (`isNew` false in
 ## `takeWatched`), `newFilesAreListed` found it unmarked; with the follow
