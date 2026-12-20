@@ -97,8 +97,9 @@ func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: b
   ## The button that measures against the record's own reference trace instead of the
   ## project's (and back), for a correlation or an envelope window `w` of `kind`. `allowed`
   ## says whether the window's other choices leave it drawn, and `notAllowed` is why not.
+  ## The record button's label names the reference type once the window has a trace.
   ## An allowed row with no record gives the window's selection prompt. For a searched
-  ## record without a reference it names the traces searched.
+  ## record without a reference the reason names the traces searched.
   result = OptionDoc(id: kind & "." & $w.id & ".filereference",
     label: "Use this record's reference", explain: OwnReferenceTip & ", instead of the " &
     "project's reference; the same button goes back")
@@ -107,7 +108,7 @@ func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: b
   result.value = onOff(w.params.fileReference)
   result.available = allowed and (w.params.fileReference or held)
   if w.params.fileReference: result.label = "Use the project's reference"
-  elif plot >= 0: result.label = "Use this record's " & st.vibRefNoun(w)
+  elif plot >= 0 and w.traces.len > 0: result.label = "Use this record's " & st.vibRefNoun(w)
   if not result.available:
     if not allowed:
       result.whyNot = notAllowed

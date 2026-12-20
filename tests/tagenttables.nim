@@ -198,6 +198,7 @@
 ## gone; with the reason cut at its first full stop, the 0.5 ms record's row ("...is 2 ms, this
 ## file is 0."); with the Correlation row not reading the answer's problem, the refused
 ## Correlation's row.
+## Without the trace check, empty Correlation and Envelope windows give a reference type.
 ## Spectrogram options fail when the named part is absent, a different plot is included,
 ## or the named-only check is removed.
 
@@ -2696,6 +2697,20 @@ proc main*() =
         not envelope["available"].getBool and correlationWhy == correlationPrompt and
         envelopeWhy == envelopePrompt,
         "empty windows must give their selection prompts: " & correlationWhy & " / " & envelopeWhy
+      let correlationLabel = correlation["label"].getStr
+      let envelopeLabel = envelope["label"].getStr
+      doAssert correlationLabel == "Use this record's reference" and
+        envelopeLabel == "Use this record's reference",
+        "empty windows must use a neutral reference label: " & correlationLabel & " / " &
+          envelopeLabel
+
+      st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base], mode: smReplace)
+      let selected = st.stateReport(Frontend(), part)
+      doAssert not selected.isError, $selected.body
+      for row in [selected.body["correlationOptions"]["options"][2],
+          selected.body["envelopeOptions"]["options"][3]]:
+        doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
+        doAssert row["label"].getStr == "Use this record's recorded reference", $row
 
   block correlationErrorAreaRows:
     ## No project reference, and the record has a code-21 trace: the error area's References
