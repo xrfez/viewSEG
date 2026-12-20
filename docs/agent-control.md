@@ -702,7 +702,9 @@ the order the recording allows.
 Use `window settings` with `window: "slice"` and fields under `windowPatch.slice` to set
 `align`, `format`, `order`, `useText`, `useBinary` or `name`. With no project the choices last
 for this run. The two header boxes appear for SEG-Y when the project has selected the
-corresponding template or set. Record length and correlation are user settings.
+corresponding template or set. With no project open, `whyNot` for `slice.text` and
+`slice.binary` explains that you need to open or create a writable project.
+Record length and correlation are user settings.
 
 The **Slice** row checks the shown file, shot table and running slice. Send
 `slice by shot log` with your own `cutOptions` and destination path `cutDest` at write

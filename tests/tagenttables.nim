@@ -1,3 +1,4 @@
+## Without the missing project reason, Slice asks for a template or set in a closed project.
 ## Without a written file check, Open the sliced file is available before a slice.
 ## Without sliceOptions the named read fails. Removing its selection checks leaks rows
 ## into the overview or another read. Dropping the availability, SEG-Y or chosen header
@@ -751,6 +752,11 @@ proc sliceOptionsNamed() =
       doAssert rows[11]["whyNot"].getStr == st.cutProblem
     doAssert not st.inProject
     check()
+    let rows = st.stateReport(fe, """{"parts":["sliceOptions"]}""").body["sliceOptions"]["options"]
+    doAssert rows[6]["whyNot"].getStr ==
+      "Open or make a writable project to keep text header templates.", "slice.text needs a project"
+    doAssert rows[7]["whyNot"].getStr ==
+      "Open or make a writable project to keep binary header sets.", "slice.binary needs a project"
     doAssert not st.stateReport(fe, "{}").body.hasKey("sliceOptions"), "Slice in overview"
     doAssert not st.stateReport(fe, """{"parts":["generateOptions"]}""").body.hasKey(
         "sliceOptions"),

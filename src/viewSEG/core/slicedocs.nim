@@ -100,6 +100,7 @@ func sweepProblem*(st: AppState; recordMs, dtMs: float64): string =
 func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   ## Returns the accepted choices and command availability, independent of
   ## unsubmitted edits, the folder check and the window's shot count.
+  ## Header choices explain when a project must be opened first.
   const
     Window = "command \"" & $ckWindows & "\": window \"slice\", windowPatch.slice."
     Picker = "Only the user chooses a file or folder in this dialog."
@@ -133,8 +134,10 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   result[slOrder] = row(slOrder, "Trace order",
     if order != coAsSource and carried: OrderKeepsHeaders else: orderTip(order),
     $book.order, Window & "order (source, station or component).")
-  func header(option: SliceOption; label, name, tip, field: string; use: bool): OptionDoc =
-    let reason = if name.len == 0: "Choose a " & label & " in the project."
+  func header(option: SliceOption; label, name, tip, field, projectWhy: string;
+      use: bool): OptionDoc =
+    let reason = if projectWhy.len > 0: projectWhy
+      elif name.len == 0: "Choose a " & label & " in the project."
       elif book.format != sfkSegy: "Choose SEG-Y to use the project's headers."
       else: ""
     let title = "Use the project's " & label
@@ -143,9 +146,10 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   let text = st.chosenTextOf
   let binary = st.chosenBinaryOf
   result[slText] = header(slText, "text header template", if text.isSome: text.get.name else: "",
-    UseTextTip, "useText", book.useText)
+    UseTextTip, "useText", st.textWhy, book.useText)
   result[slBinary] = header(slBinary, "binary header set",
-    if binary.isSome: binary.get.name else: "", UseBinaryTip, "useBinary", book.useBinary)
+    if binary.isSome: binary.get.name else: "", UseBinaryTip, "useBinary", st.binaryWhy,
+    book.useBinary)
   result[slCorrelated] = row(slCorrelated, CorrelatedLabel, CorrelatedTip,
     Tick[ord(settings.correlated)], refused = writeRefused(ckSettings),
     why = if settings.correlated: "" else: why)

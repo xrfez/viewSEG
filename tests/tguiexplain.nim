@@ -1,3 +1,5 @@
+## Drawing "Slice the folder" literally while its row said "Slice every recording"
+## failed the runFolder label comparison.
 ## Editing Close and the file name explanation in the Slice table while drawing the
 ## original words failed the button label and tooltip comparisons respectively.
 ## With the Generate button wired to its old literal, its mutated table label differs.
@@ -1762,6 +1764,21 @@ proc main*() =
         binarySet: OutputBinary(name: "Job"))),
       proc (f: FrameInfo): bool = f.core.shotTableListed)
     proc sliceTip(id, mark: string; field = "explain") =
+      step("Slice " & mark & " label matches the named read", noop, proc (f: FrameInfo): bool =
+        let rows = f.report("""{"parts":["sliceOptions"]}""")["sliceOptions"]["options"]
+        var label = ""
+        for row in rows:
+          if row["id"].getStr == "slice." & id:
+            label = row["label"].getStr
+        let rect = f.markOf("cut." & mark)
+        let draw = igFindWindowByName(CutWindowTitle.cstring).DrawList
+        var inset = igGetStyle().FramePadding
+        # Inputs, combos and checkboxes end at the right edge of their label.
+        if id in ["length", "align", "format", "order", "text", "binary", "correlated", "name"]:
+          let width = igCalcTextSize(label.cstring, nil, false, -1).x
+          inset.x = rect.size.x / igGetIO_Nil().DisplayFramebufferScale.x - width
+        doAssert drawsLabel(draw, rect, label, inset), "Slice " & mark & " label differs"
+        true)
       reportTip("Slice", "slice", id, "cut." & mark, field)
     click("menu.Project")
     click("menu.Slice by shot log...")
@@ -1769,14 +1786,6 @@ proc main*() =
     step("a continuous file is shown", proc (f: FrameInfo) =
       f.apply(Command(kind: ckShowFile, panel: MainPanel, path: recording)),
       proc (f: FrameInfo): bool = f.markNames("cut.summary ").len > 0)
-    step("Slice draws the named button labels", noop, proc (f: FrameInfo): bool =
-      let rows = f.report("""{"parts":["sliceOptions"]}""")["sliceOptions"]["options"]
-      let draw = igFindWindowByName(CutWindowTitle.cstring).DrawList
-      for (i, mark) in [(0, "chooseFile"), (1, "chooseFolder"), (9, "changeFolder"),
-          (11, "run"), (12, "close")]:
-        doAssert drawsLabel(draw, f.markOf("cut." & mark), rows[i]["label"].getStr),
-          "Slice " & mark & " label differs"
-      true)
     sliceTip("file", "chooseFile")
     sliceTip("source", "chooseFolder")
     sliceTip("length", "length")
