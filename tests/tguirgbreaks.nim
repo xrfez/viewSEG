@@ -13,6 +13,7 @@
 ## lost "gather again". Treating every source as changed warned on unchanged shots.
 ## Passing a record flag lost the gather stale reason. Omitting stored rows from the
 ## strip gave identical pixels before and after the source changed.
+## Holding the gather's read past the first frames made the fixed-frame check miss the tick.
 ## Seen to fail: with the strip refused for a gather, "a strip of a gather was refused"; with the
 ## overlay's bars not drawn for a gather, "pick bars drawn: 0".
 ##
@@ -22,6 +23,7 @@ import std/[assertions, importutils, json, monotimes, options, os, strutils]
 import parseSEG
 import processSEG/synth
 import viewSEG/core/[command, geometry, join, receivergather, session, state, viewport]
+from viewSEG/core/app/pickstate import mark
 from viewSEG/core/appstate import Remembered
 from viewSEG/core/pathlist import `[]`
 from viewSEG/core/reads/files import rememberedAt
@@ -143,7 +145,9 @@ proc main*() =
             doAssert bars == Shots, "pick bars drawn: " & $bars
             next 5
         of 5:
-          if wait > 4:
+          doAssert mapped >= 0
+          let trace = f.core.sessions[0].base + mapped
+          if f.core.replacedPick(MainPanel, trace).mark.isSome:
             if shots.len > 0:
               createDir(shots)
               discard f.savePng(shots / "rgbreaks.png")
@@ -165,7 +169,6 @@ proc main*() =
             doAssert t["rows"].len == Shots and "shot" in $t["rows"][0], $t["rows"][0]
             doAssert f.markNames("plot.first break key gather again").len == 0,
               "unchanged shot called changed"
-            doAssert mapped >= 0
             doAssert f.markOf("plot.first break kept " & $mapped).size.x > 0,
               "missing kept tick on the mapped gather trace"
             f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
