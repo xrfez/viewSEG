@@ -59,11 +59,8 @@ import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, l
 from ../app/surveystate import waitingForHeldStore
 from ../app/vibchoices import setRoles
 from ../reads/files import boundPath, canonical, checkingWords, editsAt, editsWaitWords,
-  importRunning, keyOf,
-    pendingParts,
-  recordsAccess, recordsOn, recordsWanted, rememberedAt, shownTraces, shownTreat, showsOpen,
-      storeFor,
-  tableAccess, traceRules, unwritten
+  importRunning, keyOf, pendingParts, recordsAccess, recordsOn, recordsWanted, rememberedAt,
+  shownTraces, shownTreat, showsOpen, storeFor, tableAccess, traceRules, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
 from ../reads/panels import breaksIndex, moveDistanceWords, shownBreaks

@@ -39,7 +39,6 @@
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
 ##   `state.nim`, with the file, and `FlowLong` for every module of `core/flows/`. One that
 ##   is new, longer, shorter or gone fails, so a change in length shows in the diff.
-## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
 ## The 296-line allowance failed after the idle drawing command added a line.
 ##
 ## A routine is a line that starts with `proc`, `func`, `template`, `iterator`, `method`,
@@ -108,6 +107,7 @@
 ## Planting `export shottable except view` in core/state failed `importsPointDown`.
 ## Without the single-module check, `export command, appstate except Pending` reported
 ## two problems. Without the list of known names, `importsPointDown` rejected `crsstate.placeOf`.
+## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
