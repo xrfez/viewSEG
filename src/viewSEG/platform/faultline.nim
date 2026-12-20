@@ -17,11 +17,13 @@
 ## (one line in the file). The thread that wrote it then has the crash dump
 ## written (`crashdump`) and any other faulting thread waits for that dump,
 ## each a bounded time. A dump not written gets a second line from the same
-## thread, such as `No crash dump: not finished within 10 s`. That thread then
-## ends the process itself, with the exception's code (1 for a signal with no
-## exception), and nothing is handed on: Nim's stack trace and Windows' own
-## crash report are not produced. The handlers after this line would wait on a
-## lock a fault may hold, and under wine that wait never ended.
+## thread, such as `No crash dump: not finished within 10 s`. The thread that
+## wrote the line then ends the process itself, after the dump, with the
+## exception's code (1 for a signal with no exception). A second fault waits
+## for that dump and ends the process too. Nothing is handed on: Nim's stack
+## trace and Windows' own crash report are not produced. The handlers after
+## this line would wait on a lock a fault may hold, and under wine that wait
+## never ended.
 ##
 ## A worker thread whose whole stack was committed at its start (Nim's threads
 ## ask for that) has no guard page left at its end, so Windows reports its
@@ -74,15 +76,16 @@
 ##   `SetEvent`, to wake the dumper thread, and `WaitForSingleObject`, to wait
 ##   for the dump a bounded time (`awaitDump`: only the wait);
 ## - a second `WriteFile` for a dump not written, then `GetCurrentProcess` and
-##   `TerminateProcess`, so nothing is handed on to handlers that would wait
+##   `TerminateProcess` (the thread that wrote the line, and a second fault
+##   after its wait), so nothing is handed on to handlers that would wait
 ##   for a lock a fault may hold.
 ##
 ## None of them takes either lock or loads a library; the dump itself is
 ## written on the dumper thread. The note is three words that only the main
 ## thread writes and reads. The first fault claims the buffer; a second one,
 ## on another thread or inside the first's writing, writes nothing and waits
-## for the first's dump, so lines never recurse or interleave. Linux and macOS:
-## nothing here.
+## for the first's dump, then ends the process too and is not handed on, so
+## lines never recurse or interleave. Linux and macOS: nothing here.
 
 when defined(windows):
   import std/atomics

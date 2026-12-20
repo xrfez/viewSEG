@@ -143,9 +143,11 @@ still named in its own line.
 
 When a fault ends the program on Windows, viewSEG first writes one line about
 it where Nim's last words go (the crash file, or the standard error given at
-start), on the faulting thread, and then ends the process itself, with the
-exception's code (1 for a signal with no exception). Nim's stack trace and
-Windows' own crash report are not produced. A fault here is a structured
+start), on the faulting thread. The thread that wrote the line then ends the
+process itself, after the dump, with the exception's code (1 for a signal with
+no exception). A second fault waits for that dump and ends the process too.
+Nothing is handed on: Nim's stack trace and Windows' own crash report are not
+produced. A fault here is a structured
 exception nobody handles, on any thread (an invalid memory access, an in-page
 error, a stack overflow, an illegal instruction, an arithmetic fault), or an
 `abort` or a raised signal, as a C library does. For example:
@@ -207,7 +209,8 @@ and written with one call to the handle opened at start, because the program
 is broken at that moment (the faulting thread may hold the memory allocator's
 or the loader's lock, or have almost no stack left). Only the first fault
 writes: a second one, on another thread or inside the first's handling, writes
-nothing, so lines never mix. A fault while the run is returning normally and
+nothing, waits for the first's dump and ends the process too, so nothing is
+handed on and lines never mix. A fault while the run is returning normally and
 the crash file is being closed keeps the file and its line, and the program
 then ends with exit code 1 (see [Crash dumps](#crash-dumps)). A fault after the
 file was closed and removed (a job still running as the program ends) leaves
@@ -265,11 +268,12 @@ already names it.
 The program is broken when this runs, so it was all prepared at start: the
 dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
-and waits for it, for at most 10 seconds; a second faulting thread waits for the
-same dump. Then that thread ends the process itself, with the exception's code
-(1 for a signal with no exception). Nim's stack trace and Windows' own crash
-report are not produced: the handlers after the line would wait on a lock a
-fault may hold. A dump not written says so on the next line of the crash file,
+and waits for it, for at most 10 seconds. The thread that wrote the line then
+ends the process itself, after the dump, with the exception's code (1 for a
+signal with no exception). A second fault waits for that dump and ends the
+process too. Nothing is handed on: Nim's stack trace and Windows' own crash
+report are not produced, because the handlers after the line would wait on a
+lock a fault may hold. A dump not written says so on the next line of the crash file,
 for example
 
 ```

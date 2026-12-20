@@ -1885,7 +1885,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   front of the runtime's: the first fault on any thread writes one line (the
   exception in words, the address, the image base, the thread) from a fixed buffer
   to the same handle, or to an inherited standard error, then ends the process
-  itself, so Nim's stack trace and Windows' crash report are not produced.
+  itself. A second fault waits for that dump and ends the process too. Nothing
+  is handed on, so Nim's stack trace and Windows' crash report are not produced.
   On normal return the platform restores both hooks, removes the filter and
   closes the handle (left open when a fault is being written), then the core
   removes the file. Startup keeps five crash files, counting
@@ -1904,7 +1905,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Wherever the line goes, `platform/crashdump` readies a minidump `.dmp` beside
   the crash file at start (dbghelp loaded, a thread waiting); the thread whose
   fault wrote the line wakes it and waits for the dump, a bounded time, then
-  ends the process; a dump not written is said on the next line. That
+  ends the process. A second fault waits for that dump and ends the process
+  too. A dump not written is said on the next line. That
   thread removes nothing: the file of such a dump stays until the next start,
   which removes an empty dump, and the dump of the crash file it reports when
   that file says the dump is missing. The redirect tells the core
