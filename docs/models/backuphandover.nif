@@ -2,7 +2,7 @@
  captured when it was asked, after the snapshot exists, and never into another project's
  folder, never a second time while one runs, and never after the project has closed.
  Source: src/viewSEG/core/projectjobs/dbtransfer.nim backupDatabaseWork (captured folder, fence then
- backup, place only of the snapshot) and src/viewSEG/core/state.nim backupDatabase (a
+ backup, place only of the snapshot) and src/viewSEG/core/flows/transfer.nim backupDatabase (a
  second start is ignored). Variables: phase 0 idle, 1 running, 2 snapshot done, 4 placed;
  snapped, otherWritten, oldIntact, placedOk, second, closed are 0 or 1. Switches are
  integers so tlacheck can rewrite the assign: Mut 1 accepts a second start; Mut 2 writes
