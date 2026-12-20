@@ -34,8 +34,12 @@
 ## trace was refused". With the deletion log saying the choice is the
 ## recorded reference, "the deletion log still claims the recorded reference". With
 ## the none sentence still "No reference is chosen.", "none does not say to
-## choose one". With `carryOver` asking a frozen correlation again, "a frozen
-## correlation was asked again". With `carryOver` dropping an ask when the old
+## choose one". With the none row's label set to "From the file", "the none row
+## is not None: From the file". With the none tip replaced, "the none tip is not
+## the choice tip". With a row's tip or label set to "From the file",
+## "reference.radio tip still says From the file" or "reference.radio label still
+## says From the file". With `carryOver` asking a frozen correlation again,
+## "a frozen correlation was asked again". With `carryOver` dropping an ask when the old
 ## file's close was queued, "reopen did not ask the unfrozen correlation again".
 ## With unconditional retries, "the correlation was asked twice when opened".
 ## Without cancelling the deferred ask at freeze, "a frozen correlation was still
@@ -55,7 +59,7 @@
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[analysis, references, state]
+import viewSEG/core/[analysis, refdocs, references, state]
 import viewSEG/core/jobs
 import viewSEG/remote/schema
 import utils/[chosenref, fixtures, waiting]
@@ -469,11 +473,15 @@ proc main*() =
     doAssert "Vibrator plots then use the recorded reference, or the aux reference" in guide
     let plotDoc = readFile(root / "docs/plot-window.md")
     doAssert ChooseOne in plotDoc, "the plot guide does not say to choose one"
-    let ui = readFile(root / "src/viewSEG/ui/imgui/refarchive.nim")
-    doAssert "From the file" notin ui, "the none control is still From the file"
-    doAssert "NoneChoiceLabel" in ui and "NoneChoiceTip" in ui, "the control does not use None"
     withFixtures fx:
       var st = initAppState()
+      let rows = st.referenceDocs
+      doAssert rows[roNone].label == NoneChoiceLabel,
+        "the none row is not None: " & rows[roNone].label
+      doAssert rows[roNone].explain == NoneChoiceTip, "the none tip is not the choice tip"
+      for row in rows:
+        doAssert "From the file" notin row.label, row.id & " label still says From the file"
+        doAssert "From the file" notin row.explain, row.id & " tip still says From the file"
       st.readyArchive(fx.dir / "refs")
       doAssert st.settle(st.referencesLoaded)
       st.apply Command(kind: ckSelectReference, refId: "")
