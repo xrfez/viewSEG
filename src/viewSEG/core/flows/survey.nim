@@ -917,15 +917,15 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
 # ------------------------------------------------------------------ join --
 
 func knownDatumless(state: AppState; path: string): bool =
-  ## Whether survey file `path` is already known to give latitude and longitude and to name
-  ## no datum, with a project system set and no system chosen for it. A file not yet read is
+  ## Whether survey file `path` is already known to hold points in latitude and longitude and
+  ## to name no datum, with a project system set and no system chosen for it. A file not yet read is
   ## not known here: the UI thread does not read it.
   if state.mapCrs.isNone or state.placeOfSurvey(path).source.isSome: return false
   let i = state.survey.layers.findFile(path)
   if i < 0: return false
   template l: untyped = state.survey.layers.layers[i]
-  l.origin == loSurveyFile and l.headLatLon and l.headCrs.epsg == 0 and
-    l.headCrs.datumEpsg == 0 and l.headCrs.datum.len == 0
+  l.origin == loSurveyFile and l.contents * {scReceivers, scSources} != {} and l.headLatLon and
+    l.headCrs.epsg == 0 and l.headCrs.datumEpsg == 0 and l.headCrs.datum.len == 0
 
 proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   ## An import reads its files even when they are on the map. With seismic open,

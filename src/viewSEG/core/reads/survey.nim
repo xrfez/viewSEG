@@ -151,16 +151,16 @@ proc gridFolders*(state: AppState): seq[string] =
 
 func placedAs*(l: SurveyLayer; place: FilePlace): bool =
   ## Whether `l` was placed into the target of `place`, from the system chosen in it; with no
-  ## choice, from what its headers state or the target's (a relation file has no points to
-  ## place).
-  let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
-  let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
-  if l.kind in SpsRelationKinds: return true
-  result = l.placed.target.id == target
-  if result:
-    result =
-      if chosen.len > 0: not l.placed.sourceFromHeader and l.placed.source.id == chosen
-      else: l.placed.sourceFromHeader or l.placed.assumed or l.placed.source.id.len == 0
+  ## choice, from what its headers state or the target's. An SPS layer that kept no point
+  ## (relations alone) has nothing to place.
+  if l.kind in SpsKinds and l.contents * {scReceivers, scSources} == {}:
+    result = true
+  else:
+    let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
+    let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
+    result = l.placed.target.id == target and
+      (if chosen.len > 0: not l.placed.sourceFromHeader and l.placed.source.id == chosen
+        else: l.placed.sourceFromHeader or l.placed.assumed or l.placed.source.id.len == 0)
 
 
 func listedSurvey*(state: AppState; path: string): bool =

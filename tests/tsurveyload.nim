@@ -50,6 +50,12 @@
 ## found the points as the file gives them; with the refusal taken out, "no datum" found a
 ## layer.
 ##
+## Treating an X prefix as proof of no points left a later receiver in degrees on the map,
+## in matched traces and in reread geometry. It also bypassed missing-datum refusals and
+## reused a layer drawn before the target was set. Telling the parsers to end with `withLock`
+## in the chunked read's `finally` let a refusal from a later chunk free the parsers while
+## their threads still ran (a crash in `parse`; ASan: a heap-use-after-free).
+##
 ## With the old import summary, the failed read said nothing was shown while
 ## the manually loaded layer stayed visible.
 ## The old name lists miss .r01, .o and .o01. Treating all relation letters alike
@@ -58,9 +64,12 @@
 ## Runs alone: it measures the time the land survey takes to load, and
 ## bounds the frame that takes in an opened file (20 ms).
 
-import std/[algorithm, math, monotimes, options, os, sequtils, strutils, times]
+import std/[algorithm, assertions, math, monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[agentlevels, coords, coordreport, crsdef, filejobs, surveyjobs]
+import viewSEG/core/[agentlevels, coords, coordreport, crsdef, filejobs, inbox, jobs, surveycrs,
+  surveyjobs]
+from viewSEG/core/app/surveyrequest import initSurveyFileSpec, initSurveyRequest
+from viewSEG/core/flows/survey import startJoin
 import viewSEG/core/state {.all.}
 from viewSEG/core/reads/panels import surveyLengthUnit
 from viewSEG/core/reads/project import contentsListed
@@ -353,6 +362,159 @@ when HaveCoords:
       result.add (l.points[prReceiver].index.x(i), l.points[prReceiver].index.y(i))
     result.sort
 
+  proc threadCount(): int =
+    ## The threads of this process; 0 where /proc lists none (not Linux).
+    result = 0
+    for _ in walkDir("/proc/self/task"): inc result
+
+  proc chooseDegrees(st: var AppState; path: string) =
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path, code: "EPSG:4326",
+      byHand: true))
+    var chosen = CrsDef()
+    doAssert st.settle(st.crsChoices.chosenFor(path, chosen)), st.log.lastLines
+
+  proc match(st: var AppState; paths: openArray[string]; carried = false) =
+    let cmd = Command(kind: ckJoin, joinFile: st.sessions[0].id,
+      joinFiles: paths.mapIt(JoinFile(path: it, kind: jkSps)),
+      joinUnits: JoinUnits(survey: suMetres))
+    let before = st.joinReport.serial
+    if carried: st.startJoin(0, cmd, carried = true)
+    else: st.apply(cmd)
+    doAssert st.settle(st.joinReport.serial > before and not st.importing and
+      st.jobs.active.len == 0), st.log.lastLines
+
+  proc checkGeometry(path: string) =
+    let box = initInbox()
+    let poster = box.poster
+    let jobs = initJobs()
+    defer: jobs.stop()
+    let id = jobs.submit(JobSpec(title: "Reread mixed survey"),
+      proc (ctx: JobContext) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        let request = initSurveyRequest(@[initSurveyFileSpec(path)])
+        var place = FilePlace(target: some(CrsDef(code: "EPSG:32614")))
+        let refused = readGeometry(request, [place], ctx, poster)
+        place.source = some(SourceCrs(def: CrsDef(code: "EPSG:4326"), origin: coUser))
+        let placed = readGeometry(request, [place], ctx, poster)
+        doAssert refused.receiverCount == 0 and refused.relationCount == 0,
+          "geometry kept records from a refused file"
+        doAssert placed.receiverCount == 1 and placed.relationCount == Shots
+        for xy in placed.table.receivers.values:
+          doAssert abs(xy.x - 500_000) < 1, "geometry left the receiver in degrees")
+    doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+    doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+    var mail: seq[Msg] = @[]
+    box.drainInto(mail)
+    doAssert mail.anyIt(it.kind == mkLog and "headers name no datum" in it.entry.text)
+
+  proc lateReceiver() =
+    withFixtures fx:
+      let files = fx.surveySpsIn("angles", "degrees", "")
+      let path = fx.dir / "late.x"
+      let prefix = readFile(files.x)
+      var point = readSps(files.r).points[0]
+      (point.easting, point.northing) = (-99.0, 27.5)
+      let row = encodeSps(point, sps21) & "\n"
+      writeFile(path, prefix & repeat(' ', SurveyChunk - prefix.len - 1) & "\n" & row)
+      doAssert sniff(path) == fkSpsRelation
+      let record = fx.stationsSegd()
+      let other = fx.dir / "other.r"
+      writeSpsFile(other, [("00", "SPS format version num.", "SPS 2.1;"),
+        ("20", "Description of grid units", "degrees;")], [(-99.0, 27.5)])
+      block map:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.load(path)
+        doAssert st.idle()
+        doAssert st.survey.findFile(path) < 0 and st.waitingForCrs == @[path],
+          "map accepted a receiver without a datum"
+      block refusedWithParsers:
+        # The receiver's chunk refused while later chunks are with other parsers.
+        let spread = fx.dir / "spread.x"
+        let blank = repeat(' ', SurveyChunk - 1) & "\n"
+        writeFile(spread, readFile(path) & blank & blank & blank)
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.load(files.x)
+        doAssert st.idle() and st.survey.findFile(files.x) >= 0, st.log.lastLines
+        let threads = threadCount()
+        st.load(spread)
+        doAssert st.idle() and st.waitingForCrs == @[spread], st.log.lastLines
+        doAssert threadCount() == threads, "a refused read left its parsers running"
+      block mapPlaced:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.chooseDegrees(path)
+        st.load(path)
+        doAssert st.idle() and st.survey.findFile(path) >= 0, st.log.lastLines
+        doAssert abs(st.fileLayer(path).receivers[0][0] - 500_000) < 1, "map left degrees"
+        doAssert st.fileLayer(path).placed.source.id == "EPSG:4326"
+      block direct:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+        doAssert st.idle() and st.sessions.len == 1
+        st.match([path])
+        doAssert st.joinReport.outcome == joFailed and st.waitingForCrs == @[path],
+          "join accepted a receiver without a datum"
+      block directLater:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+        doAssert st.idle() and st.sessions.len == 1
+        st.match([other, path])
+        doAssert st.waitingForCrs.sorted == @[path, other].sorted and
+          st.log.said("other.r and late.x"), "join omitted a later datum refusal"
+      block matched:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+        doAssert st.idle() and st.sessions.len == 1
+        st.chooseDegrees(path)
+        st.match([path])
+        doAssert st.survey.findFile(path) >= 0, st.log.lastLines
+        doAssert abs(st.sessions[0].file.index.keys[1].rcvX - 500_000) < 1, "join left degrees"
+        doAssert abs(st.fileLayer(path).receivers[0][0] - 500_000) < 1, "join layer left degrees"
+      for chosen in [false, true]:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+        doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+        if chosen: st.chooseDegrees(path)
+        st.load(path)
+        doAssert st.idle() and st.survey.findFile(path) >= 0
+        doAssert st.fileLayer(path).receivers[0][0] == -99
+        st.setSystem("EPSG:32614")
+        st.load(path)
+        doAssert st.idle()
+        if chosen:
+          doAssert abs(st.fileLayer(path).receivers[0][0] - 500_000) < 1, "reused degrees"
+        else:
+          doAssert st.log.said("already on the map"), "reuse bypassed the missing datum"
+      block relations:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.setSystem("EPSG:32614")
+        st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+        doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+        doAssert st.idle() and st.sessions.len == 1
+        st.match([other, files.x])
+        doAssert st.waitingForCrs == @[other], "pure relations joined the datum request"
+        st.match([files.x])
+        doAssert st.survey.findFile(files.x) >= 0, "pure relations required a datum"
+        let id = st.fileLayer(files.x).id
+        st.match([files.x], carried = true)
+        doAssert st.joinReport.outcome != joFailed and st.fileLayer(files.x).id == id,
+          "pure relations required a datum"
+      checkGeometry(path)
+
   proc placedUnits() =
     withFixtures fx:
       # the points of a feet file placed into metres are in metres: the map's unit is metres
@@ -497,6 +659,7 @@ proc main*() =
 
   mapLoadWords()
   when HaveCoords:
+    lateReceiver()
     placedUnits()
     namedDatum()
     placedSurveys()

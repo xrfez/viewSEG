@@ -373,10 +373,14 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
       w.chunk.text = ""
       if going: discard w.give()
   finally:
+    # No `withLock` here: Nim 2.4 runs a `finally` it judges unable to raise with the
+    # exception still flagged, so a `try` nested in it (as `withLock` holds) leaves it after
+    # the first worker, and the workers were freed while their threads still ran.
     for i in 0 ..< started:
-      withLock workers[i].lock:
-        workers[i].state = psQuit
-        workers[i].cond.signal()
+      acquire workers[i].lock
+      workers[i].state = psQuit
+      workers[i].cond.signal()
+      release workers[i].lock
     for i in 0 ..< started: joinThread(threads[i])
     for w in workers.mitems:
       deinitCond w.cond
@@ -457,15 +461,41 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
   let (head, whole) = startOfFile(path)
   applyHead(fp, kind, head, whole, anglesInRecords)
 
-proc wantsCrs(path: string; kind: JoinFileKind; fp: FilePlace; anglesInRecords: bool): bool =
-  ## Whether the file at `path`, placed at `fp`, is refused for want of a system of its own
-  ## (`noDatumWords`), from its first bytes. Another refusal raises `CoordError`.
+type SpsPlacement = object
+  started: bool
+  fp: FilePlace
+  placing: Placing
+
+proc place(p: var SpsPlacement; part: var SpsFile; path: string; choice: FilePlace) =
+  # The prefix can contain only relations. Wait for a point that survived selection.
+  if part.points.len > 0:
+    if not p.started:
+      p.fp = resolvedPlace(path, jkSps, choice, false)
+      p.placing = newPlacing(p.fp)
+      p.started = true
+    p.placing.place(part)
+
+proc wantsCrs(spec: SurveyFileSpec; kind: JoinFileKind; fp: FilePlace; anglesInRecords: bool;
+    ctx: JobContext): bool =
+  ## After a refusal, check for other files that need the same choice. Only parse SPS
+  ## records when the header would require a datum and the file might have points.
+  let path = spec.path
   try:
     discard resolvedPlace(path, kind, fp, anglesInRecords)
     result = false
   except CoordError as e:
     if not refusedForCrs(e.msg, fp.name): raise
-    result = true
+    if kind == jkP1:
+      result = true
+    else:
+      var f: File
+      let info = checkedOpen(path, f)
+      defer: close(f)
+      var quiet = Problems(name: fp.name, told: MaxProblems)
+      var found = false
+      eachSpsPart(spec, f, info.size, ctx, quiet, proc (part: var SpsFile) =
+        found = found or part.points.len > 0)
+      result = found
 
 proc headPlace*(fp: FilePlace; kind: JoinFileKind; head: string; whole,
     anglesInRecords: bool): FilePlace =
@@ -522,12 +552,10 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
   let info = checkedOpen(path, f)
   var b = builderFor(path, kind, info, lines)
   var first = true
-  let relations = kind in SpsRelationKinds # (no points: nothing to place)
-  let fp = if relations: place else: resolvedPlace(path, jkSps, place, false)
-  var placing = if relations: Placing() else: newPlacing(fp)
+  var placement = SpsPlacement()
   try:
     eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
-      if not relations: placing.place(part)
+      placement.place(part, path, place)
       if first:
         first = false
         if part.relations.len * 2 > part.order.len: # an X file: room for its records
@@ -540,9 +568,9 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
     close(f)
   p.take(b.relationsLog)
   result = b.finish()
-  if not relations:
-    result.placed = placing.finish()
-    result.keepHeadCrs fp
+  if placement.started:
+    result.placed = placement.placing.finish()
+    result.keepHeadCrs(placement.fp)
 
 proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) =
   ## The text of the file at `path`, read whole up to `MaxP1Bytes` (a SEG P1
@@ -621,7 +649,8 @@ proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## file that is not a survey file or cannot be read, `JobCancelledError`
   ## at a cancel. Worker-only.
   ##
-  ## The points are placed into `place.target` (none: left as the file gives them). The
+  ## The points are placed into `place.target` (none: left as the file gives them), from the
+  ## first point kept on: relations before it, whole chunks of them too, need no system. The
   ## file's system is `place.source` (a choice of the user's); when that is none, the
   ## system its headers state (`resolvedPlace`), else the target's is taken. A file of
   ## latitude and longitude with no datum from either is refused with `CoordError`, in
@@ -1166,8 +1195,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## latitude and longitude file that names no datum is refused then, before a trace is
   ## matched: the files after it are only checked for the same, every refused one is
   ## posted (`mkWantsCrs`) and one refusal names them all, so that one system is chosen
-  ## for all of them (`noDatumWords`). A relation file has
-  ## no points and is not placed. A direct import
+  ## for all of them (`noDatumWords`). SPS placement starts at the first retained point,
+  ## so a file of relations alone needs no conversion. A direct import
   ## (`direct`) formats the flagged-station tables before posting the result and
   ## leaves unreadable files out of the match, each posted when its check or read fails
   ## (`mkUnreadSurvey`). File formats are checked before reading records. A rematch
@@ -1253,11 +1282,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         if needCrs.len > 0:
           # A file wants a system: the rest are only checked for the same, so that one system
           # is chosen for all of them; nothing more is read into the join.
-          if sniffed notin SpsRelationKinds:
-            let angles = kind == jkP1 and
-              spec.forMap(fkP1).readSurvey(
-                readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
-            if wantsCrs(jf.path, kind, placeAt(places, i, name), angles): needCrs.add jf.path
+          let input = spec.forMap(sniffed)
+          let angles = kind == jkP1 and
+            input.readSurvey(readWhole(jf.path, ctx, "SEG P1 files")[1]).p1.anglesOnly
+          if wantsCrs(input, kind, placeAt(places, i, name), angles, ctx):
+            needCrs.add jf.path
         else:
           try:
             case kind
@@ -1269,10 +1298,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 xPath.checkX(jf.path, reuse[i].suppliesX)
                 sources.add (i, reuse[i].geometry, nil, -1)
               else:
-                var fp = placeAt(places, i, name)
-                let relations = sniffed in SpsRelationKinds
-                if not relations: fp = resolvedPlace(jf.path, jkSps, fp, false)
-                var placing = if relations: Placing() else: newPlacing(fp)
+                let fp = placeAt(places, i, name)
+                var placement = SpsPlacement()
                 var f: File
                 let info = checkedOpen(jf.path, f)
                 let domain = relationDomainOf(jf.path)
@@ -1282,7 +1309,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 try:
                   eachSpsPart(spec.forMap(sniffed), f, info.size, ctx, p, proc (part: var SpsFile) =
                     xPath.checkX(jf.path, part.suppliesX(domain))
-                    if not relations: placing.place(part)
+                    placement.place(part, jf.path, fp)
                     if first:
                       first = false
                       part.noteHeaders(jf.path, heads, notes)
@@ -1311,16 +1338,17 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 finally:
                   close(f)
                 var report = CoordReport()
-                if not relations:
-                  report = placing.finish()
+                if placement.started:
+                  report = placement.placing.finish()
                   reports.add (name, jf.path, report)
                 if wantLayer:
                   p.sayJoin(b.relationsLog, 0)
                   var layer = b.finish()
-                  if relations: layer.keepHeadOf(jf.path, jkSps)
-                  else:
+                  if placement.started:
                     layer.placed = report
-                    layer.keepHeadCrs fp
+                    layer.keepHeadCrs(placement.fp)
+                  else:
+                    layer.keepHeadOf(jf.path, jkSps)
                   if share and layer.relationRuns > 0:
                     sources.add (i, nil, layer.relations, kept.len)
                     kept.add move layer
@@ -1582,13 +1610,18 @@ proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
   ## domain its name gives. SEG P1 is read whole with `addP1`. Each file is placed into the
   ## project's system through `places` (one `FilePlace` a file, as a map load's;
   ## a shorter list draws the rest as stored). A file that cannot be placed is
-  ## left out and refused in the map load's words; the others are read.
+  ## left out, with what was read of it before its first point, and refused in the map
+  ## load's words; the others are read.
   ## Quietly: they were loaded, and what is wrong with them was said then. A
   ## file that is no longer a survey file, or cannot be read, raises `IOError`;
   ## `JobCancelledError` at a cancel. Worker-only.
   assertWorkerThread()
   result = initSurveyGeometry()
-  for i, input in request.files:
+  var remaining = toSeq(0..<request.files.len)
+  var at = 0
+  while at < remaining.len:
+    let i = remaining[at]
+    let input = request.files[i]
     let path = input.path
     # Quiet: told as many problems as are told, so none is posted again.
     var p = Problems(to: to, job: ctx.id, name: path.extractFilename, told: MaxProblems)
@@ -1616,22 +1649,21 @@ proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
           let info = checkedOpen(path, f)
           let domain = relationDomainOf(path)
           var g = addr result
-          let relations = kind in SpsRelationKinds
-          let spec = input.forMap(kind)
+          var placement = SpsPlacement()
           try:
-            if relations:
-              eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
-                g[].addSps(part, domain))
-            else:
-              let resolved = resolvedPlace(path, jkSps, fp, false)
-              var placing = newPlacing(resolved)
-              eachSpsPart(spec, f, info.size, ctx, p, proc (part: var SpsFile) =
-                placing.place(part)
-                g[].addSps(part, domain))
-              discard placing.finish()
+            eachSpsPart(input.forMap(kind), f, info.size, ctx, p, proc (part: var SpsFile) =
+              placement.place(part, path, fp)
+              g[].addSps(part, domain))
+            if placement.started: discard placement.placing.finish()
           finally:
             close(f)
         else:
           raise newException(IOError, p.name & " is no longer an SPS or SEG P1 file")
+      inc at
     except CoordError as e:
       refuseLoad(to, ctx.id, path, e.msg)
+      # Earlier chunks of this file may already have contributed relations. Rebuild
+      # without the refused file, keeping the order and the original placement indices.
+      remaining.delete(at)
+      result = initSurveyGeometry()
+      at = 0
