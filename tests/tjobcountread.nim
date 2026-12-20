@@ -40,6 +40,7 @@
 ## SNR read from every shot, it said "the summary counted an invalid or unmeasured
 ## shot" (-60 over 7). With "not measured" left out, the cell was "nan". With the
 ## CSV mean written raw, the blank field was "nan".
+## Pooling nonpositive counts and their balances changed the measured source station's SNR.
 
 import std/[math, options, os, strutils]
 import viewSEG/core/inbox
@@ -273,7 +274,8 @@ proc main*() =
       ## is left out. A second station weighs one unit of -80 dB and three of 0 dB
       ## as -20, not the mean of the two shot means. A zero count is not a mean.
       let quiet = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll)).summary.get
-      doAssert quiet.snrCount == 0 and snrMean(quiet.snrSum, quiet.snrCount).isNaN
+      doAssert quiet.snrSum == 0.0 and quiet.snrCount == 0 and
+        snrMean(quiet.snrSum, quiet.snrCount).isNaN
       doAssert snrMean(-80.0, 0).isNaN, "a zero count has a mean"
       doAssert "Mean SNR: not measured" in qualityTotalsLine(cnReceivers, quiet),
         qualityTotalsLine(cnReceivers, quiet)
@@ -345,6 +347,31 @@ proc main*() =
       d.exec "UPDATE job_source SET source_line = NULL, shot_point = NULL WHERE id = 4"
       d.exec "DELETE FROM job_source WHERE time_utc_us IN (9101, 9102)"
       d.exec "UPDATE job_receiver SET snr_sum = NULL, snr_count = NULL WHERE id = 3"
+
+    block unmeasuredSourceBalances:
+      d.exec """
+INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, status_text, status_known,
+  source_type, source_id, snr_sum, snr_count, error_snr_sum, error_snr_count) VALUES
+  (9103, 6, 6, 1, '', 0, '', '', -8, 1, 1.5, 0.25),
+  (9104, 6, 6, 1, '', 0, '', '', 1.25, -1, 2.5, 0.75),
+  (9105, 6, 6, 1, '', 0, '', '', 13, 0, 7, 1.5);
+INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, error_snr_sum,
+  error_snr_count)
+  SELECT id, 1, snr_sum, snr_count, error_snr_sum, error_snr_count FROM job_source
+  WHERE time_utc_us BETWEEN 9103 AND 9105;
+"""
+      for component in [-1, 1]:
+        let stations = d.readStationAttrs(AttrAsk(side: cnSources, component: component))
+        let station = stations.rows[^1]
+        doAssert station.line == 6 and station.point == 6 and station.shots == 3
+        doAssert station.snrSum == some(-8.0) and station.snrCount == some(1'i64) and
+          station.errorSnrSum == some(1.5) and station.errorSnrCount == some(0.25),
+          "unmeasured source balances changed the station SNR: " & $station
+        let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll, component: component))
+        doAssert page.rows[1].snrSum == some(1.25) and page.rows[1].snrCount == some(-1'i64)
+        let s = page.summary.get
+        doAssert s.snrSum == -8.0 and s.snrCount == 1,
+          "unmeasured source balances changed the summary SNR: " & $s
 
     d.close()
 

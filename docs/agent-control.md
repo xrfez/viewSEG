@@ -1164,10 +1164,12 @@ job counts belong to a project) or `failed`, with `why`. A `page` has its `revis
 (an invalid shot is left out of every figure): the rows, the expected, loaded and missing
 counts of those with both measured, `missingPercent` of those (null with none), the traces,
 unusable and fault totals, the RMS sum, count and mean, and the SNR sum, count and
-mean (each mean null at a zero count). A row with no measured unit has a null
-`snrMean`. Agents pool valid source rows by station from `rows` `all`: add the
-sums and the counts, then divide. A
-missing value is `null`: unmeasured, never 0. A call that names no parts gives that summary
+mean (each mean null at a zero count). The summary pools SNR only from rows
+with a positive `snrCount`. Each row keeps its stored balances and has a null
+`snrMean` if its count is absent, zero or negative. To pool SNR by source station
+using `rows` `all`, use valid shots with a positive `snrCount`. Add their sums,
+counts and errors, then divide the pooled sum by the pooled count. A missing
+value is `null`: unmeasured, never 0. A call that names no parts gives that summary
 for every receiver row, as last read with its `revision`, and `notes` instead of rows.
 
 ## Command kinds and levels

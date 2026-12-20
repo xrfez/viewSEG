@@ -125,7 +125,7 @@ envelope and others.
 presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the
 survey, edits, first-break marks, shot table and job counts,
-including [each station's SNR sum, measured units, mean and errors](docs/project.md#the-projects-job-counts).
+including [SNR figures for each receiver and shot](docs/project.md#the-projects-job-counts).
 [File memory](docs/project.md)
 shows how many pick marks each file keeps before you remove records. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored

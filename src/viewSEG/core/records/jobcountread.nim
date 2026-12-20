@@ -21,14 +21,14 @@
 ##   percentage is from the summed valid
 ##   opportunities (NaN when there are none), and the RMS mean is the summed RMS over
 ##   the summed count (NaN at a zero count), never a mean of means. The mean SNR is
-##   the same: the summed dB over the summed measured units, NaN when unmeasured or
-##   counted zero times.
+##   the summed dB over the summed measured units, using only rows with a positive
+##   SNR count. With no such rows, the mean is NaN. Individual rows keep their stored balances.
 ## - A component group (0 hydrophone, 1 vertical, 2 inline, 3 crossline) reads the
 ##   quality figures of that group (`job_*_part`); the missing figures are the row's.
 ##
 ## The map's Colour by reads stations, not rows (`readStationAttrs`): one figure per
-## receiver station, and per source station the valid shots there added (a reshot's
-## RMS, and its SNR, are the summed figure over the summed count). A page is at most
+## receiver station, and per source station the valid shots there added. Source SNR sums,
+## counts and errors pool only shots with a positive SNR count. A page is at most
 ## `MaxStationPage` stations, continued from an `AttrCursor`.
 
 import std/[math, options, strutils]
@@ -103,8 +103,8 @@ type
     rmsSum*: Option[float64]
     rmsCount*: Option[int64]
     errorRmsSum*, errorRmsCount*: Option[float64]
-    snrSum*: Option[float64] ## Signed dB of the measured units; none when unmeasured.
-    snrCount*: Option[int64] ## Measured units in `snrSum`.
+    snrSum*: Option[float64] ## Stored signed sum in dB, including any balance at zero count.
+    snrCount*: Option[int64] ## Stored measured-unit count, including any debits.
     errorSnrSum*, errorSnrCount*: Option[float64]
 
   CountSummary* = object
@@ -228,6 +228,14 @@ func pageSql(ask: CountAsk): string =
   "SELECT * FROM (" & rowSql(ask.side, ask.component) & ")" & filterSql(ask.rows) &
     (if ask.after.started: after else: "") & order & " LIMIT ?6"
 
+func snrPoolSql(aggregate, prefix: string; columns: varargs[string]): string =
+  ## Aggregate SNR only where a row has measured units.
+  let measured = " FILTER (WHERE " & prefix & "snr_count > 0)"
+  var sums: seq[string]
+  for column in columns:
+    sums.add aggregate & "(" & prefix & column & ")" & measured
+  result = sums.join(", ")
+
 func summarySql(ask: CountAsk): string =
   ## The filtered table added up. For shots, only valid rows: an invalid shot is
   ## left out of every figure.
@@ -236,7 +244,7 @@ func summarySql(ask: CountAsk): string =
   result = "SELECT COUNT(*), SUM(CASE WHEN missing IS NOT NULL THEN expected_n END), " &
     "SUM(CASE WHEN missing IS NOT NULL THEN loaded_n END), SUM(missing), SUM(traces), " &
     "SUM(unusable), " & faults.join(", ") & ", TOTAL(rms_sum), SUM(rms_count), " &
-    "TOTAL(snr_sum), SUM(snr_count) FROM (" &
+    snrPoolSql("TOTAL", "", "snr_sum") & ", " & snrPoolSql("SUM", "", "snr_count") & " FROM (" &
     rowSql(ask.side, ask.component) & ")" & filterSql(ask.rows)
   if ask.side == cnSources: result.add " AND valid = 1"
 
@@ -289,6 +297,7 @@ proc readJobCounts*(db: Database; ask: CountAsk): CountPage =
   ## One page of the stored counts, in one read snapshot. Not called inside a
   ## transaction. A component outside -1..3 is a `ValueError`; a sum past 64 bits or a
   ## failed read is a `StoreError`.
+  ## The summary pools SNR only from rows with a positive SNR count.
   if ask.component notin -1..3:
     raise newException(ValueError, "a component group is -1 (all) or 0..3, not " &
       $ask.component)
@@ -391,8 +400,8 @@ type
     rmsSum*: Option[float64]
     rmsCount*: Option[int64]
     errorRmsSum*, errorRmsCount*: Option[float64]
-    snrSum*: Option[float64] ## Signed dB of the valid shots' measured units.
-    snrCount*: Option[int64] ## Measured units in `snrSum`.
+    snrSum*: Option[float64] ## Stored receiver balance or pooled signed source sum in dB.
+    snrCount*: Option[int64] ## Stored receiver count or pooled count of measured source units.
     errorSnrSum*, errorSnrCount*: Option[float64]
 
   StationPage* = object
@@ -429,14 +438,15 @@ func stationSql(ask: AttrAsk): string =
             else: "SUM(" & q & ".rms_sum), SUM(" & q & ".rms_count), "
   let rmsErr = if ask.side == cnReceivers: q & ".error_rms_sum, " & q & ".error_rms_count"
                else: "SUM(" & q & ".error_rms_sum), SUM(" & q & ".error_rms_count)"
-  let snr = if ask.side == cnReceivers: q & ".snr_sum, " & q & ".snr_count"
-            else: "SUM(" & q & ".snr_sum), SUM(" & q & ".snr_count)"
-  let snrErr = if ask.side == cnReceivers: q & ".error_snr_sum, " & q & ".error_snr_count"
-               else: "SUM(" & q & ".error_snr_sum), SUM(" & q & ".error_snr_count)"
+  let snr =
+    if ask.side == cnReceivers:
+      q & ".snr_sum, " & q & ".snr_count, " & q & ".error_snr_sum, " & q & ".error_snr_count"
+    else:
+      snrPoolSql("SUM", q & ".", "snr_sum", "snr_count", "error_snr_sum", "error_snr_count")
   let shots = if ask.side == cnReceivers: "1" else: "COUNT(*)"
   let station = if ask.side == cnReceivers: "r.line, r.point" else: "r.source_line, r.shot_point"
   result = "SELECT " & station & ", " & shots & ", " & faults.join(", ") & ", " & rms &
-    errors.join(", ") & ", " & rmsErr & ", " & snr & ", " & snrErr & " FROM " &
+    errors.join(", ") & ", " & rmsErr & ", " & snr & " FROM " &
     (if ask.side == cnReceivers: "job_receiver" else: "job_source") & " r"
   if ask.component >= 0:
     let part = if ask.side == cnReceivers: "job_receiver_part" else: "job_source_part"
@@ -466,6 +476,7 @@ proc readStationAttrs*(db: Database; ask: AttrAsk): StationPage =
   ## transaction. A component outside -1..3 is a `ValueError`; a failed read is a
   ## `StoreError`. Sources count valid shots only. A cursor of another revision is
   ## `cpStale`. Before the first add the page is `cpEmpty`.
+  ## Source stations pool SNR sums, counts and errors only from shots with positive SNR counts.
   if ask.component notin -1..3:
     raise newException(ValueError, "a component group is -1 (all) or 0..3, not " &
       $ask.component)

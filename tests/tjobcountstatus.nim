@@ -44,13 +44,14 @@
 ## Charging an unmeasured receiver wrote a zero error where the field should stay NULL.
 ## Reading a NULL magnitude as a value kept an empty part. Writing it as a value raised
 ## an UnpackDefect.
+## Including zero-count balances in the SNR summary made the mean +5 dB after the void.
 
 import std/[assertions, atomics, math, options, os, times]
 import parseSEG
 import processSEG/stack/binning
 import viewSEG/core/[filekinds, inbox, jobs, joinedsurvey, survey]
 import viewSEG/core/store/db
-import viewSEG/core/records/[foldread, jobqueries, schema, storeprotocol, storethread]
+import viewSEG/core/records/[foldread, jobcountread, jobqueries, schema, storeprotocol, storethread]
 import viewSEG/core/app/shotcalls
 from viewSEG/core/app/shottable import ShotEditSink, editShotSpec, editShotWork
 import utils/waiting
@@ -501,11 +502,14 @@ proc main*() =
 UPDATE job_source SET expected_receivers = 1, loaded_receivers = 1,
   snr_sum = -10, snr_count = 1, snr_abs_sum = 10 WHERE time_utc_us = 1000;
 UPDATE job_receiver SET snr_sum = 3, snr_count = 1, snr_abs_sum = 3 WHERE point = 1;
+UPDATE job_receiver SET snr_sum = -8, snr_count = 1, snr_abs_sum = 8 WHERE point = 2;
 INSERT INTO job_source_part(source_id, component, snr_sum, snr_count, snr_abs_sum)
   SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_source WHERE time_utc_us = 1000;
 INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, snr_abs_sum,
   error_snr_sum)
   SELECT id, 1, snr_sum, snr_count, snr_abs_sum, 0.5 FROM job_receiver WHERE point = 1;
+INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, snr_abs_sum)
+  SELECT id, 1, snr_sum, snr_count, snr_abs_sum FROM job_receiver WHERE point = 2;
 """
       let calls = ShotCallSet(shots: @[
         ShotCalls(time: 1000, line: 10, point: 1, viaX: @[call(1, 0)])])
@@ -518,6 +522,15 @@ INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count, snr_ab
       doAssert part == 0, "void left component magnitude " & $part
       doAssert d.partAt(1, 1, "error_snr_sum") == 7.5, "void lost component deficit"
       doAssert d.partAt(1, 1, "snr_sum") == 13 and d.partAt(1, 1, "snr_count") == 0
+      for component in [-1, 1]:
+        let page = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll,
+          component: component))
+        let row = page.rows[0]
+        doAssert row.snrSum == some(13.0) and row.snrCount == some(0'i64) and row.snrMean.isNaN
+        doAssert row.errorSnrSum == some(if component == -1: 7.0 else: 7.5)
+        let s = page.summary.get
+        let mean = snrMean(s.snrSum, s.snrCount)
+        doAssert mean == -8.0, "receiver summary after void: expected -8 dB, got " & $mean
 
     block magnitudeOnlySnrMoves:
       var (d, _) = seeded(dir / "snr-magnitude-only.vsdb")
