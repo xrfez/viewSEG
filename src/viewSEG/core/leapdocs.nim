@@ -27,7 +27,7 @@ func row(option: LeapOption; label, explain: string; action: CommandKind;
     result.explain = why
 
 func applyRow*(why: string): OptionDoc =
-  ## Gives Apply its tooltip and availability after the date fields have been edited.
+  ## Gives Apply's row: available when `why` is empty, else dimmed with `why` as its reason.
   row(lpApply, "Apply", "Add the leap second entered above.", ckAddLeap, why)
 
 proc leapDocs*(path: string; addWhy = ""): array[LeapOption, OptionDoc] =
