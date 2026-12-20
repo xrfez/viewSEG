@@ -1694,7 +1694,8 @@ proc takeClosed(state: var AppState; path: string) =
   ## The closer thread let go of one mapping of `path`: the oldest released closing
   ## entry of that path is dropped. "Closed" is said only when that close was explicit,
   ## no closing entry of the path is left, and nothing maps or is opening it (a file
-  ## prepared ahead counts). Opened again, the file is not free: nothing is said.
+  ## prepared ahead, or a prepare of it in flight, counts; a Closed so held back goes
+  ## unsaid, D695, D711). Opened again, the file is not free: nothing is said.
   var i = 0
   while i < state.closing.len:
     if state.closing[i].released and state.closing[i].path == path:
