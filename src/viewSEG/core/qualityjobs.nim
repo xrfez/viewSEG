@@ -580,7 +580,8 @@ type
       ## are read from (nil for none); the job keeps them alive and unchanged
     deriveFrom: ptr SurveyGeometry
       ## with no `receiverTemplate`: the X records the receiver gathers' O records are derived
-      ## from, by the first receiver gather measured (`derived`); nil for none
+      ## from, by the first receiver gather measured or reduced into the job counts
+      ## (`derived`); nil for none
     derived: ptr OnceGeometry ## the O records derived, shared by the preview or Add
     traceMatch: TraceMatch
     templates: bool ## the template is asked for, and some relation records are given
@@ -914,8 +915,9 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     let indexed = st.job != nil and st.job.fold and survey != nil
     if indexed: receiverRows = initReceiverRows(addr join.survey.stations[prReceiver])
     ctx.checkCancelled()
-    # no O records given: those of `relations`, else derived from its X records, once, when a
-    # receiver gather is measured (a scan of shot gathers derives none)
+    # no O records given: those of `relations`, else derived from its X records, once, by the
+    # first receiver gather measured or reduced into the job counts (a scan of shot gathers
+    # derives none)
     var oRecords = receivers
     var deriveFrom: ptr SurveyGeometry = nil
     if oRecords == nil and relations != nil:
@@ -1026,7 +1028,8 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
   ## (the setting's default), the traces a record's template does not list are left out: a
   ## shot's X record in `relations`, a receiver gather's O records in `receivers` (nil: the O
   ## records of `relations`, else those derived from its X records as the map derives them,
-  ## `derivedReceiverRecords`, once for the job and only when a receiver gather is measured),
+  ## `derivedReceiverRecords`, once for the job, by the first receiver gather measured or
+  ## reduced into the job counts),
   ## found as the map's check finds them
   ## (`recordqc.leftOutOfTemplate`, `traceMatch` as the join's). They are not measured, not
   ## counted in a station or a total, and counted apart (`Totals.outside`); so is a trace at

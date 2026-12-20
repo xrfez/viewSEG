@@ -1079,7 +1079,7 @@ proc checkAddTallies(kind: JobGatherKind; consumer: JobCountConsumer; byCommand 
           row.all.rms.count == 1,
         label & " preview receiver 10/" & $p & ": " & $row
       if receiver:
-        doAssert abs(snr.sum - 17.6) < 0.1, label & " receiver 10/1 SNR: " & $snr.sum
+        doAssert abs(snr.sum - 17.6) < 0.1, label & " receiver 10/" & $p & " SNR: " & $snr.sum
 
     tappedTallies = GatherTallies()
     if byCommand:
@@ -1617,6 +1617,8 @@ proc main*() =
       let ready = checkAddTallies(kind, consumer)
       if kind == jgkReceiver:
         doAssert checkAddTallies(kind, consumer, readyO = false) == ready, $consumer & " tallies"
+        doAssert checkAddTallies(kind, consumer, readyO = false, templateOnly = false) == ready,
+          $consumer & " tallies with the template filter off"
     let ready = checkAddTallies(kind, jcQuality, byCommand = true)
     if kind == jgkReceiver:
       doAssert checkAddTallies(kind, jcQuality, byCommand = true, readyO = false,
