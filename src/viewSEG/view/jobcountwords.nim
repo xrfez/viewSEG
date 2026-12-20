@@ -35,6 +35,16 @@ func countCell*(value: Option[int64]; error = none(float64)): string =
   result = $value.get
   if error.isSome and error.get != 0: result.add " \xC2\xB1" & number(error.get)
 
+func snrSumCell*(r: CountRow): string =
+  ## The stored SNR sum in dB, with its error when nonzero; a dash when the sum is absent.
+  if r.snrSum.isNone:
+    result = "-"
+  else:
+    result = number(r.snrSum.get)
+  let error = r.errorSnrSum.get(0)
+  if error != 0:
+    result.add " \xC2\xB1" & number(error)
+
 func missingCell*(r: CountRow): string =
   ## The missing count with the error of its two operands; a dash when there is none.
   let error = r.errorExpected.get(0) + r.errorLoaded.get(0)

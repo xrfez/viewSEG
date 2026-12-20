@@ -365,8 +365,8 @@ shot present at all of its calls, or at none, moves exactly; so does the fold of
 supplied its whole template, and a killed shot moves no fold. Otherwise the counts stay and
 the part that cannot be told goes to the errors beside them (D323), so a void and then a
 restore give the same counts. The shot's own row keeps its figures; Missing and Quality count
-valid shots when they are read. Replacing a void shot's file updates the shot's own
-figures and leaves receiver counts, RMS and fold unchanged.
+valid shots when they are read. A void shot's file, first added or replaced, updates
+the shot's own figures and leaves receiver counts, RMS and fold unchanged.
 A shot never counted moves nothing, and a receiver never
 counted (its count empty after a survey fill) takes nothing of a void or a restore. A new
 shot at a removed shot's time starts with no counts. Clear shot log keeps the receiver

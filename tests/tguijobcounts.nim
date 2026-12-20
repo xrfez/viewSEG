@@ -25,6 +25,7 @@
 ## Leaving the stored SNR sum error out of the cell hid the 7 dB error on a zero-count row.
 ## Showing zero errors put an error beside the zero SNR sum.
 ## Leaving Mean SNR out of the shot summary failed the check for its pooled −40 dB.
+## Formatting the SNR sum error with `$` showed a stored 0.1+0.2 dB as ±0.30000000000000004.
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
@@ -307,6 +308,8 @@ proc main*() =
       var d = db.open(path, RecordsAppId, Migrations)
       d.exec "UPDATE job_receiver SET snr_sum = 13, snr_count = 0, error_snr_sum = 7 WHERE id = 1"
       d.exec "UPDATE job_receiver SET snr_sum = 0, snr_count = 0, error_snr_sum = 0 WHERE id = 2"
+      d.exec "UPDATE job_receiver SET snr_sum = -68.2, snr_count = 1, " &
+        "error_snr_sum = 0.1 + 0.2 WHERE id = 3"
       d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
         "snr_sum = -80.0, snr_count = 1 WHERE id = 1"
       d.exec "UPDATE job_source SET source_line = 8, shot_point = 8, " &
@@ -333,15 +336,19 @@ proc main*() =
     step("receiver SNR sums show stored nonzero errors", noop, proc (f: FrameInfo): bool =
       if f.shown("quality.tab Database") and wait mod 5 == 0:
         f.click(f.markOf("quality.tab Database").centre)
-      var first, second: string
+      var first, second, third: string
       for m in f.markNames("quality.db.row|"):
         if m.startsWith("quality.db.row|10|1|"): first = m
         elif m.startsWith("quality.db.row|10|2|"): second = m
-      result = first.endsWith("|0|not measured|") and second.endsWith("|0|not measured|")
+        elif m.startsWith("quality.db.row|10|3|"): third = m
+      result = first.endsWith("|0|not measured|") and second.endsWith("|0|not measured|") and
+        third.len > 0
       if result:
-        doAssert first.endsWith("|13.0 \xC2\xB17.0|0|not measured|"),
+        doAssert first.endsWith("|13 \xC2\xB17|0|not measured|"),
           "zero-count receiver lost its stored 7 dB SNR sum error: " & first
-        doAssert second.endsWith("|0.0|0|not measured|"), "zero SNR sum error was shown: " & second)
+        doAssert second.endsWith("|0|0|not measured|"), "zero SNR sum error was shown: " & second
+        doAssert third.endsWith("|-68.2 \xC2\xB10.3|1|-68.200|0.300"),
+          "stored 0.1+0.2 dB SNR sum error was not ±0.3: " & third)
     step("the Project window is out of the way", noop, proc (f: FrameInfo): bool =
       let w = f.markOf("project")
       if f.projectWindows.shown and w.size.x > 0 and wait mod 6 == 1:
