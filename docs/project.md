@@ -303,6 +303,14 @@ lists them and nothing is imported.
 Restore access and click **Import again** to retry. Generated O records are rebuilt from X
 and do not count as originals. You can also bring the survey with **Database > Import**.
 
+**Import survey.** Choose the survey files, then check **Match to**. It shows the
+seismic file in the plot or another open file you choose. With no seismic file open
+it reads **(none: the survey is put on the map only)**. Under **Options**, expand
+**Coordinates and units** or **Line names and channels** to check the settings.
+Both start closed. **Import** uses the settings even when the sections are closed.
+**Last import** shows the report for the selected file or map-only import and offers
+**Select unmatched traces** when a match leaves traces without stations.
+
 **The preview.** In Project > Import survey, the window shows the first lines of the file
 you select with its `>` button, or the first ticked file when the window opens. Each file
 has a selector and the active selector is outlined. Selecting a row again rereads its file.

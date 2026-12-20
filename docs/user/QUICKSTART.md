@@ -1958,8 +1958,8 @@ changed**. The **Import survey** window goes in the order of the work:
   you reopen it or add a file again, and when a file listed in the Files window stops
   changing. A changed type leaves the survey on the map as it was until you import again.
   If you choose a CSV file through
-  **All files**, the window refuses it. Below, the units the survey's coordinates
-  are in come from the files' headers. The first 64 KiB are read on a background
+  **All files**, the window refuses it. The survey units under **Coordinates and units**
+  come from the files' headers. The first 64 KiB are read on a background
   job when a file is chosen. SPS gives the unit in H20 and H201 (`feet` with
   0.3048006096 m a unit is US survey feet, 0.3048 international feet). SEG P1 gives
   it in H2000. "The SPS headers say ..." is written under the box. Files that say
@@ -1999,10 +1999,16 @@ changed**. The **Import survey** window goes in the order of the work:
   relations. Choose your own O file with X to use its records. Reopening restores
   the records from the database. For an import kept only for this session, receiver
   gathers and receiver-side reports can use X directly when there is no O file.
-- **Seismic file**: the file whose traces the survey is matched to, the one the plot
-  shows (or another open file), the units its headers give its coordinates in, and its
-  coordinate reference system as the file gives it (SEG-Y Rev 2 stanza, SEG-D Rev 3
-  location data), when it has one.
+- **Match to** shows the seismic file in the plot. You can choose another open file.
+  With no seismic file open, it reads **(none: the survey is put on the map only)**.
+- **Options** has two sections that start closed. Import uses your choices even
+  after you close either section.
+
+Open **Coordinates and units** to check the survey and seismic file units and the
+coordinate reference system the seismic file gives, if any (SEG-Y Rev 2 stanza,
+SEG-D Rev 3 location data). Under **Coordinates the headers give**, keep the
+coordinates and fill gaps (the default), or replace them with the survey's.
+If every header coordinate is (0, 0), they all count as missing.
 
 You enter a unit **once at most**. The survey's box starts at what its headers say; the
 seismic file's at what its own headers say, but where they say nothing, or only "feet"
@@ -2018,14 +2024,12 @@ it is shown as "(yours)", a survey of other files shows what its own headers say
 another file in the seismic file's box shows that file's unit. Nothing is converted; the units label the map's scale bar and the
 status bar's coordinates.
 
-**Options** (remembered): **Use the trailing digits of line names** (SPS 1.0 and P1 files
-name lines with text: `CLT4960` is line 4960), **line names as numbers** (`name = number`,
-one per line, for names without digits), **several channels per station** (X records whose
-channel increment covers each station's components), **coordinates the headers give**:
-kept, filling only those the headers lack (the default), or replaced by the survey's
-(coordinates at (0, 0) count as none when every coordinate the headers give is (0, 0)),
-and how the Records window matches a record and its traces to the X records (automatic by
-default).
+Open **Line names and channels** to **Use the trailing digits of line names**
+(for example, `CLT4960` becomes line 4960 in SPS 1.0 and P1), enter **line names
+as numbers** (`name = number`, one per line), or choose **several channels per
+station** when an X record's channel increment covers each station's components.
+Here you can also choose how Records matches traces to relation records (automatic
+by default). The window remembers these options.
 
 The **Overwrite the whole survey** box is a project import. It is shown only while a
 project is open, and it is off each time the window opens. With the box off, Import
@@ -2057,8 +2061,8 @@ A map that showed all it had shows the whole survey then. A map you zoomed in st
 where it is. Wait for the protected steps of a project import to finish.
 When **Cancel** appears beside the Import survey progress, it stops the import and leaves
 the file and the map as they were. With no seismic file open, Import puts the survey on the map only
-(open a file and import again to match its traces). The window then says what the
-import did, and Messages keeps it:
+(open a file and import again to match its traces).
+The **Last import** section shows the report. Messages keeps a copy.
 
 - how many **source and receiver points** are on the map, from which files;
 - how many seismic traces **matched** the survey (their source and receiver stations are
@@ -2071,7 +2075,7 @@ import did, and Messages keeps it:
   survey's; or replaced);
 - what the survey files' headers say of the datum, the projection and the units.
 
-With a seismic file open, the **Import survey** report ends
+With a seismic file open, the **Last import** report ends
 with a table of stations whose transformation used a ballpark operation or failed. Each row
 gives the line and point, what happened, and the original X and Y in the survey file's units.
 For SEG P1 angular coordinates, the row identifies grads or degrees, minutes and seconds (DMS).
@@ -2079,8 +2083,9 @@ Scroll within the table to see more rows or to read across a wide row. A map-onl
 summarizes coordinate warnings with up to ten stations per kind and a count of any remaining
 stations. Short summaries identify stations by line and point, including numeric SPS stations.
 
-**Select unmatched traces** selects the traces the survey has no source or receiver
-for, in the plot and on the map (and shows their record when the one on show has none).
+Under **Last import**, **Select unmatched traces** selects traces that lack a survey source or
+receiver in the plot and on the map. If the current record has none, the plot shows
+a record with unmatched traces.
 Values from the survey are drawn in the accent colour in the display header over the
 plot, in the box of header values at the cursor, and in the status bar (the offset, the
 stations, the coordinates); their tooltip says they came from the survey. The map shows

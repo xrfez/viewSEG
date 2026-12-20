@@ -1,3 +1,5 @@
+## Leaving the line controls visible broke the initial collapse check. Resetting the
+## channel choice on Import lost the option in the joined file.
 ## The "Import survey" window in the running frontend, headless, driven by
 ## SDL events as the user's mouse and keyboard send them, on a SEG-D record
 ## whose headers name stations but give (0, 0) coordinates, with the
@@ -118,7 +120,8 @@ proc focused(f: FrameInfo): string =
   ## The window's control that has the keyboard focus; "" for none.
   for n in ["join.file", "join.file units", "join.select survey.s", "join.select survey.r",
       "join.select survey.x", "join.survey survey.s", "join.survey survey.r",
-      "join.survey survey.x", "join.add", "join.survey units", "join.options",
+      "join.survey survey.x", "join.add", "join.survey units", "join.unit options",
+      "join.line options",
       "join.trailing digits", "join.line names", "join.components", "join.coordinates",
       "join.overwrite", "join.run", "join.close"]:
     if f.markOf("join.focused " & n).size.x > 0: return n
@@ -208,6 +211,9 @@ proc joinWindow() =
       if result:
         for n in ["survey.s", "survey.r", "survey.x"]:
           doAssert f.markOf("join.survey " & n).size.x > 0, "no " & n
+        doAssert f.markOf("join.components").size.x == 0, "line options start open"
+        doAssert f.markOf("join.unit options").pos.y > f.markOf("join.file").pos.y
+        doAssert f.markOf("join.line options").pos.y > f.markOf("join.unit options").pos.y
         f.shot("join-window.png"))
     var seen: seq[string]
     step("Tab moves between the controls", proc (f: FrameInfo) =
@@ -224,10 +230,10 @@ proc joinWindow() =
     step("the options are in view", proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool =
       # the preview is above them: scroll the window down until they show
-      let (w, o) = (f.markOf("join"), f.markOf("join.options"))
+      let (w, o) = (f.markOf("join"), f.markOf("join.line options"))
       result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
       if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
-    step("the options open", proc (f: FrameInfo) = f.click(f.markOf("join.options").centre),
+    step("the options open", proc (f: FrameInfo) = f.click(f.markOf("join.line options").centre),
       proc (f: FrameInfo): bool = f.markOf("join.components").size.x > 0)
     step("the box is in view", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
       let (w, o) = (f.markOf("join"), f.markOf("join.components"))
@@ -236,14 +242,18 @@ proc joinWindow() =
     step("an option is remembered", proc (f: FrameInfo) =
       f.click(f.markOf("join.components").centre), proc (f: FrameInfo): bool =
       f.core.settings.join.multiComponent)
-    step("and set back", proc (f: FrameInfo) = f.click(f.markOf("join.components").centre),
-      proc (f: FrameInfo): bool = not f.core.settings.join.multiComponent)
+    step("collapse line names and channels", proc (f: FrameInfo) =
+      f.click(f.markOf("join.line options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.components").size.x == 0 and f.core.settings.join.multiComponent)
     step("Join", proc (f: FrameInfo) = f.click(f.markOf("join.run").centre),
       proc (f: FrameInfo): bool =
       result = f.core.joinReport.serial > 0 and f.core.joinUnderWay.job == NoJob and
         f.markOf("join.report").size.x > 0 and f.markOf("join.unmatched").size.x > 0
       if result:
         doAssert f.core.joinReport.outcome == joJoined, $f.core.joinReport.words
+        doAssert f.core.joins[0].options.multiComponent, "collapsed channel choice lost"
+        doAssert f.markOf("join.last").pos.y > f.markOf("join.line options").pos.y
+        doAssert f.markOf("join.unmatched").pos.y > f.markOf("join.last").pos.y
         doAssert "12 of 24 seismic traces matched the survey" in f.core.joinReport.words[1]
         doAssert f.core.survey.layers.len == 4, "a survey file is on the map twice: " &
           $f.core.survey.layers.len
@@ -354,6 +364,7 @@ proc importNoFile() =
       result = f.core.joinReport.serial > 0 and not f.core.importing and
         f.markOf("join.report").size.x > 0
       if result:
+        doAssert f.markOf("join.none").size.x > 0 and f.markOf("join.file").size.x == 0
         doAssert f.core.joinReport.outcome == joMapOnly, $f.core.joinReport.outcome
         f.onTheMap(sps)
         doAssert "No seismic file is open, so no trace was matched" in
@@ -605,6 +616,8 @@ proc overwriteWhereItActs() =
       done: proc (f: FrameInfo): bool =
       doAssert not f.core.inProject, "a project opened with none asked"
       doAssert f.markOf("join.add").size.x > 0, "Import survey did not open"
+      doAssert f.markOf("join.components").size.x == 0, "line options start open"
+      doAssert f.markOf("join.none").size.x > 0, "missing map-only target"
       doAssert f.markOf("join.overwrite").size.x == 0,
         "overwrite is offered with no project"
       f.shot("import-survey-no-project.png")

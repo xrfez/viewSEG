@@ -1,3 +1,5 @@
+## Drawing either unit box unconditionally broke the initial collapse checks.
+## Dropping the manual choice on Import changed the joined file's units.
 ## The "Import survey" window's units in the running frontend, headless,
 ## driven by SDL events as the user's mouse sends them: the user enters no
 ## unit when the headers say it.
@@ -18,7 +20,8 @@
 ## - the record chosen in the window's file box: its row reads US survey
 ##   feet, with "The headers do not say; taken as US survey feet, as the
 ##   survey says";
-## - Import: the import's units are US survey feet for both, the status bar
+## - confirm US survey feet by hand and collapse the section. The import's units
+##   are US survey feet for both, the status bar
 ##   and the map label their coordinates "ftUS", and nothing says the units
 ##   disagree; the files imported, now on the map, are listed once (with
 ##   the loaded files, ticked), no longer also as added.
@@ -115,6 +118,13 @@ proc unitsOnce() =
       let item = f.markOf("menu.Import survey...")
       if item.size.x > 0: f.click(item.centre)
       f.markOf("join.add").size.x > 0)
+    step("coordinates and units start collapsed", noop, proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.survey units").size.x == 0, "survey units start open"
+      doAssert f.markOf("join.file units").size.x == 0, "file units start open"
+      result = f.markOf("join.unit options").size.x > 0)
+    step("open coordinates and units", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.coordinates").size.x > 0)
     step("the units before any survey file", noop, proc (f: FrameInfo): bool =
       result = f.markOf("join.file units").size.x > 0
       if result:
@@ -140,6 +150,12 @@ proc unitsOnce() =
         doAssert f.markOf("join.survey disagree").size.x == 0
         doAssert f.markOf("join.file conflict").size.x == 0
         f.shot("joinunits-2-read.png"))
+    step("the survey unit box is in view", proc (f: FrameInfo) = discard, proc (
+        f: FrameInfo): bool =
+      # the preview is above it: scroll the window down until it shows
+      let (w, o) = (f.markOf("join"), f.markOf("join.survey units"))
+      result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
+      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
     proc pickIn(f: FrameInfo; combo, item: string): bool =
       ## Opens dropdown `combo` and clicks its `item`; true once it is shut.
       let at = f.markOf(combo & " " & item)
@@ -161,11 +177,6 @@ proc unitsOnce() =
       result = f.joinWindow.units == both and f.markOf("join.survey yours").size.x == 0
       if result:
         doAssert f.core.unitChoices.surveys.len == 0, $f.core.unitChoices)
-    step("the file box is in view", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
-      # the preview is above it: scroll the window down until it shows
-      let (w, o) = (f.markOf("join"), f.markOf("join.file"))
-      result = o.size.x > 0 and o.pos.y + o.size.y < w.pos.y + w.size.y - 40
-      if not result: f.scrollWheel(f.markOf("join.add").centre, -3))
     step("the record chosen", proc (f: FrameInfo) =
       f.click(f.markOf("join.file").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("join.file " & record.extractFilename)
@@ -176,6 +187,13 @@ proc unitsOnce() =
       if result:
         doAssert headerUnitOf(f.core.sessions[0].crs) == suNotGiven
         f.shot("joinunits-3-record.png"))
+    let chosen = JoinUnits(survey: suUsFeet, file: suUsFeet, fileFromHeaders: true)
+    step("confirm US survey feet by hand", noop, proc (f: FrameInfo): bool =
+      discard f.pickIn("join.survey units", $suUsFeet)
+      result = f.joinWindow.units == chosen)
+    step("collapse coordinates and units", proc (f: FrameInfo) =
+      f.click(f.markOf("join.unit options").centre), proc (f: FrameInfo): bool =
+      f.markOf("join.survey units").size.x == 0 and f.joinWindow.units == chosen)
     step("Import", proc (f: FrameInfo) = f.click(f.markOf("join.run").centre),
       proc (f: FrameInfo): bool =
       result = f.core.joinReport.serial > 0 and not f.core.importing and
@@ -183,7 +201,7 @@ proc unitsOnce() =
       if result:
         doAssert f.core.joinReport.outcome == joJoined, $f.core.joinReport.words
         let j = f.core.joinedOf(f.core.sessions[0].id)
-        doAssert j >= 0 and f.core.joins[j].units == both, "the import's units: " &
+        doAssert j >= 0 and f.core.joins[j].units == chosen, "the import's units: " &
           (if j >= 0: $f.core.joins[j].units else: "no import")
         doAssert f.core.unitsOf == "ftUS", "the map and the status bar say " & f.core.unitsOf
         doAssert f.core.unitsDisagree == "", f.core.unitsDisagree
@@ -418,6 +436,9 @@ proc landSurvey(dir: string) =
     let item = f.markOf("menu.Import survey...")
     if item.size.x > 0: f.click(item.centre)
     f.markOf("join.add").size.x > 0)
+  steps.add Step(name: "open coordinates and units", act: proc (f: FrameInfo) =
+    f.click(f.markOf("join.unit options").centre), done: proc (f: FrameInfo): bool =
+    f.markOf("join.survey units").size.x > 0)
   var frames = 0
   steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
     f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =

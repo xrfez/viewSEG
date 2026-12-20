@@ -3,17 +3,12 @@
 ## traces, in memory (`ckJoin`, `core/join`; the code keeps parseSEG's word,
 ## the join); with no file open, put on the map only.
 ##
-## In the order of the work: the survey files, the loaded ones ticked,
-## others added with "Add files..." (SPS, SEG P1), with the units their
-## headers give; the seismic file whose traces
-## they are matched to (the one the plot shows, or another open file), with
-## the units its headers give its coordinates in and its CRS as the file
-## gives it; the options (the trailing digits of line names, line names
-## mapped to numbers, several channels per station, the headers'
-## coordinates kept or replaced, how the records are checked against the
-## relation records); Import; then what the import did, in plain words,
-## with "Select unmatched traces". The window opens in merge mode. While a
-## project is open it offers overwrite and previews what that overwrite would replace.
+## After the survey files and preview, Match to names the open file whose
+## traces to match. Coordinates and units and Line names and channels start
+## collapsed. Import uses their settings whether open or closed. Last import
+## shows the report and offers "Select unmatched traces" for a partial match.
+## The window opens in merge mode. While a project is open it offers overwrite
+## and previews what that overwrite would replace.
 ## **Units and the CRS come from the headers first:** each dropdown starts at
 ## what the headers say, and the user only confirms or corrects. The import's units
 ## label the map and the status bar. A survey file's headers are read as soon
@@ -68,8 +63,8 @@ type
     added: seq[JoinFile]        ## the files added with "Add files..."
     addRefusal: string          ## why a file was refused by the latest Add
     unticked: seq[string]       ## loaded survey files left out (their paths)
-    drawn: JoinUnits            ## the units the window showed last
-    drawnNote: string           ## and the dim line under the seismic file's
+    drawn: JoinUnits            ## the units Import would send
+    drawnNote: string           ## the reason for the seismic file unit
     lineText: array[4096, char] ## the line names, as typed
     lineFrom: seq[LineName]     ## the settings' line names the text was made from
     lineProblems: seq[string]
@@ -106,12 +101,11 @@ proc open*(ui: var JoinUi) =
   ui.bringUp = true
 
 func units*(ui: JoinUi): JoinUnits {.inline.} =
-  ## The units the window showed when last drawn: the survey's and the
-  ## seismic file's, as Import would send them.
+  ## The survey and seismic file units Import would send, even with options closed.
   ui.drawn
 
 func fileNote*(ui: JoinUi): lent string {.inline.} =
-  ## The dim line under the seismic file's unit when last drawn: why it is
+  ## The note for the seismic file unit, even with options closed: why it is
   ## not what the headers say ("The headers say feet; taken as US survey
   ## feet, as the survey says"); "" for none.
   ui.drawnNote
@@ -235,8 +229,8 @@ proc learn(ui: var JoinUi; st: AppState; i: int) =
   ui.crs = newSeq[char](text.len + 1)
   for k, c in text: ui.crs[k] = c
 
-proc drawOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Marks): bool =
-  ## The join's options; true when one changed.
+proc drawLineOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Marks): bool =
+  ## True when a line name, channel or trace matching option changed.
   if igCheckbox("Use the trailing digits of line names (CLT4960 is line 4960)",
       addr opts.trailingDigits):
     result = true
@@ -263,13 +257,6 @@ proc drawOptions(ui: var JoinUi; opts: var JoinOptions; t: Theme; marks: var Mar
   marks.marked("join.components")
   tip("An X record's channel increment k covers k channels per station, components 1 to k; " &
     "off, only every k-th channel is in it")
-  igAlignTextToFramePadding()
-  igTextUnformatted("Coordinates the headers give:", nil)
-  igSameLine(0, -1)
-  if enumCombo("##coordinates", opts.coordinates, igGetFontSize() * 16): result = true
-  marks.marked("join.coordinates")
-  tip("Keep them and fill only those the headers lack, or replace them by the survey's. " &
-    "Coordinates at (0, 0) count as none when every coordinate the headers give is (0, 0).")
   igTextUnformatted("The records' check against the relation records (Records, Missing):", nil)
   igAlignTextToFramePadding()
   igTextUnformatted("a record's traces by", nil)
@@ -313,8 +300,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     var target = st.findSession(ui.session)
     if target < 0: target = shown
     if target < 0 and st.sessions.len > 0: target = 0
-    if target >= 0: ui.learn(st, target)
-    let key = if target >= 0: st.sessions[target].path else: ""
     if st.inProject:
       discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
       marks.marked("join.overwrite")
@@ -462,61 +447,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       else:
         drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "", "",
           SpsOptions(), fonts, t, marks)
-    igAlignTextToFramePadding()
-    igTextUnformatted("Their coordinates are in", nil)
-    igSameLine(0, -1)
-    var paths: seq[string] = @[] # the survey: its hand choice is of these files
-    for f in files: paths.add f.path
-    var surveyUnit = said.unit
-    let surveyChosen = st.unitChoices.chosenFor(paths, surveyUnit)
-    let pick = unitCombo("##surveyunits", surveyUnit, said.unit, surveyChosen, marks,
-      "join.survey units")
-    if pick.picked and paths.len > 0:
-      result.commands.add Command(kind: ckChooseUnit, unitChoice: UnitChoice(survey: paths,
-        unit: pick.unit, byHand: pick.byHand))
-      surveyUnit = pick.unit
-    tip(if surveyChosen: "As you chose, for these files. The headers say " & (if said.unit ==
-          suNotGiven: "nothing of it" else: $said.unit) & ": \"As the headers say\" takes " &
-          "your choice back. Nothing is converted: the map and the status bar label the " &
-          "coordinates with it."
-        elif said.unit != suNotGiven: "What the survey files' headers say. Change it when " &
-          "they are wrong; nothing is converted: the map and the status bar label the " &
-          "coordinates with it."
-        else: "No survey file chosen says. Choose what its coordinates are in: the map " &
-          "and the status bar label them with it; nothing is converted.")
-    for w in said.words: dim(w, t)
-    if said.words.len > 0: marks.marked("join.survey said")
-    if surveyChosen and surveyUnit != said.unit and said.unit != suNotGiven:
-      dim("You chose " & $surveyUnit & " for these files; their headers say " & $said.unit &
-        ".", t)
-      marks.marked("join.survey yours")
-    var reading = 0
-    for h in heads:
-      if not h.done: inc reading
-      elif h.problem.len > 0:
-        wrapped(h.file.path.extractFilename & ": " & h.problem & ".", t.roles[rlWarning])
-    if reading > 0:
-      dim("Reading what " & (if reading == 1: "a survey file's headers say"
-        else: $reading & " survey files' headers say") & " of the unit... Import need " &
-        "not wait: it takes the units from the headers as it reads the files.", t)
-      marks.marked("join.survey reading")
-    if said.disagree.len > 0:
-      wrapped(said.disagree, t.roles[rlWarning])
-      marks.marked("join.survey disagree")
-    for w in said.warnings:
-      wrapped(w, t.roles[rlWarning])
-      marks.marked("join.survey warning")
-    # A unit nobody chose is the headers': the import works it out from the
-    # files it reads, never from what this window had read so far.
-    var units = JoinUnits(survey: surveyUnit, file: suNotGiven,
-      surveyFromHeaders: not (surveyChosen or pick.picked and pick.byHand),
-      fileFromHeaders: true)
-    ui.drawnNote = ""
     # -- the seismic file
-    igSeparatorText("Seismic file")
+    igSeparatorText("Match to")
     if target < 0:
-      dim("No seismic file is open: Import puts the survey on the map; open a file and " &
-        "import again to match its traces.", t)
+      const noFile = "(none: the survey is put on the map only)"
+      dim(noFile, t)
+      marks.mark("join.none")
     else:
       template s: untyped = st.sessions[target]
       dim("The survey's stations are matched to this file's traces:", t)
@@ -536,47 +472,113 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       if joinedAt >= 0:
         dim("A survey was imported for it already (" & $st.joins[joinedAt].files.len &
           " files): importing again starts from its keys as they are now.", t)
-      let fu = st.unitChoices.fileUnit(key, ui.fileUnits, surveyUnit)
+    igSeparatorText("Options")
+    let coordinates = igCollapsingHeader_TreeNodeFlags("Coordinates and units", 0)
+    marks.marked("join.unit options")
+    tip("Check units and choose which coordinates to keep. Import uses these choices even " &
+      "when this section is closed.")
+    # Resolve both units every frame, even when their controls are hidden.
+    var paths: seq[string] = @[] # the survey: its hand choice is of these files
+    for f in files: paths.add f.path
+    var units = JoinUnits(survey: said.unit, fileFromHeaders: true)
+    let surveyChosen = st.unitChoices.chosenFor(paths, units.survey)
+    units.surveyFromHeaders = not surveyChosen
+    if coordinates:
+      igSeparatorText("Survey files")
       igAlignTextToFramePadding()
-      igTextUnformatted("Its headers' coordinates are in", nil)
+      igTextUnformatted("Their coordinates are in", nil)
       igSameLine(0, -1)
-      var fileUnit = fu.unit
-      let filePick = unitCombo("##fileunits", fileUnit, fileUnitOf(ui.fileUnits,
-        surveyUnit).unit, fu.byHand, marks, "join.file units")
-      var fileByHand = fu.byHand
-      if filePick.picked:
-        result.commands.add Command(kind: ckChooseUnit, unitChoice: UnitChoice(file: key,
-          unit: filePick.unit, byHand: filePick.byHand))
-        (fileUnit, fileByHand) = (filePick.unit, filePick.byHand)
-      units.file = fileUnit
-      units.fileFromHeaders = not fileByHand
+      let pick = unitCombo("##surveyunits", units.survey, said.unit, surveyChosen, marks,
+        "join.survey units")
+      if pick.picked and paths.len > 0:
+        result.commands.add Command(kind: ckChooseUnit, unitChoice: UnitChoice(survey: paths,
+          unit: pick.unit, byHand: pick.byHand))
+        units.survey = pick.unit
+        units.surveyFromHeaders = not (surveyChosen or pick.byHand)
+      tip(if surveyChosen: "As you chose, for these files. The headers say " & (if said.unit ==
+            suNotGiven: "nothing of it" else: $said.unit) & ": \"As the headers say\" takes " &
+            "your choice back. Nothing is converted: the map and the status bar label the " &
+            "coordinates with it."
+          elif said.unit != suNotGiven: "What the survey files' headers say. Change it when " &
+            "they are wrong; nothing is converted: the map and the status bar label the " &
+            "coordinates with it."
+          else: "No survey file chosen says. Choose what its coordinates are in: the map " &
+            "and the status bar label them with it; nothing is converted.")
+      for w in said.words: dim(w, t)
+      if said.words.len > 0: marks.marked("join.survey said")
+      if surveyChosen and units.survey != said.unit and said.unit != suNotGiven:
+        dim("You chose " & $units.survey & " for these files; their headers say " & $said.unit &
+          ".", t)
+        marks.marked("join.survey yours")
+      var reading = 0
+      for h in heads:
+        if not h.done: inc reading
+        elif h.problem.len > 0:
+          wrapped(h.file.path.extractFilename & ": " & h.problem & ".", t.roles[rlWarning])
+      if reading > 0:
+        dim("Reading what " & (if reading == 1: "a survey file's headers say"
+          else: $reading & " survey files' headers say") & " of the unit... Import need " &
+          "not wait: it takes the units from the headers as it reads the files.", t)
+        marks.marked("join.survey reading")
+      if said.disagree.len > 0:
+        wrapped(said.disagree, t.roles[rlWarning])
+        marks.marked("join.survey disagree")
+      for w in said.warnings:
+        wrapped(w, t.roles[rlWarning])
+        marks.marked("join.survey warning")
+      igAlignTextToFramePadding()
+      igTextUnformatted("Coordinates the headers give:", nil)
+      igSameLine(0, -1)
+      if enumCombo("##coordinates", opts.coordinates, igGetFontSize() * 16): changed = true
+      marks.marked("join.coordinates")
+      tip("Keep them and fill only those the headers lack, or replace them by the survey's. " &
+        "Coordinates at (0, 0) count as none when every coordinate the headers give is (0, 0).")
+    ui.drawnNote = ""
+    if target >= 0:
+      ui.learn(st, target)
+      let key = st.sessions[target].path
+      let fu = st.unitChoices.fileUnit(key, ui.fileUnits, units.survey)
+      units.file = fu.unit
+      units.fileFromHeaders = not fu.byHand
       ui.drawnNote = fu.note
-      tip("What the file's headers say: " & $ui.fileUnits & (if fu.note.len > 0: ". " &
-        fu.note else: ".") & " Change it when it is wrong; nothing is converted.")
-      if fu.note.len > 0:
-        dim(fu.note, t)
-        marks.marked("join.file note")
-      if fu.conflict.len > 0:
-        wrapped(fu.conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
-          "\" (Options) to have the survey's coordinates everywhere." else: ""),
-          t.roles[rlWarning])
-        marks.marked("join.file conflict")
-      if ui.crs.len > 1:
-        igTextUnformatted(("Its coordinate reference system, as the file gives it (" &
-          ui.crsFormat & "):").cstring, nil)
-        discard igInputTextMultiline("##crs", cast[cstring](addr ui.crs[0]), csize_t(ui.crs.len),
-          ImVec2_c(x: -1, y: igGetTextLineHeight() * 4), ImGui_InputTextFlags_ReadOnly.cint,
-          nil, nil)
-        marks.marked("join.crs")
-      else:
-        dim("The file gives no coordinate reference system: the survey files' headers say " &
-          "what the coordinates are (above).", t)
-    # -- options
-    if igCollapsingHeader_TreeNodeFlags("Options", 0):
-      marks.marked("join.options")
-      if ui.drawOptions(opts, t, marks): changed = true
-    else:
-      marks.marked("join.options")
+      if coordinates:
+        igSeparatorText(st.sessions[target].name.cstring)
+        igAlignTextToFramePadding()
+        igTextUnformatted("Its headers' coordinates are in", nil)
+        igSameLine(0, -1)
+        let filePick = unitCombo("##fileunits", units.file, fileUnitOf(ui.fileUnits,
+          units.survey).unit, fu.byHand, marks, "join.file units")
+        if filePick.picked:
+          result.commands.add Command(kind: ckChooseUnit, unitChoice: UnitChoice(file: key,
+            unit: filePick.unit, byHand: filePick.byHand))
+          units.file = filePick.unit
+          units.fileFromHeaders = not filePick.byHand
+        tip("What the file's headers say: " & $ui.fileUnits & (if fu.note.len > 0: ". " &
+          fu.note else: ".") & " Change it when it is wrong; nothing is converted.")
+        if fu.note.len > 0:
+          dim(fu.note, t)
+          marks.marked("join.file note")
+        if fu.conflict.len > 0:
+          wrapped(fu.conflict & (if opts.coordinates == hcFill: " Or choose \"" & $hcReplace &
+            "\" (Options) to have the survey's coordinates everywhere." else: ""),
+            t.roles[rlWarning])
+          marks.marked("join.file conflict")
+        if ui.crs.len > 1:
+          igTextUnformatted(("Its coordinate reference system, as the file gives it (" &
+            ui.crsFormat & "):").cstring, nil)
+          discard igInputTextMultiline("##crs", cast[cstring](addr ui.crs[0]), csize_t(ui.crs.len),
+            ImVec2_c(x: -1, y: igGetTextLineHeight() * 4), ImGui_InputTextFlags_ReadOnly.cint,
+            nil, nil)
+          marks.marked("join.crs")
+        else:
+          dim("The file gives no coordinate reference system: the survey files' headers say " &
+            "what the coordinates are (above).", t)
+    let lines = igCollapsingHeader_TreeNodeFlags("Line names and channels", 0)
+    marks.marked("join.line options")
+    tip("Choose how to read line names and match channels. Import uses these choices even " &
+      "when this section is closed.")
+    if lines:
+      if ui.drawLineOptions(opts, t, marks): changed = true
     # -- what the last import did
     let r {.cursor.} = st.joinReport
     if r.serial != ui.importSerial:
@@ -586,7 +588,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ui.checkHeads = true
     let id = if target >= 0: st.sessions[target].id else: NoSession
     if r.serial > 0 and r.session == id:
-      igSeparatorText("Imported")
+      igSeparatorText("Last import")
+      marks.mark("join.last")
       if r.serial != ui.reported: # a new one: shown
         igSetScrollHereY(0)
         ui.reported = r.serial
