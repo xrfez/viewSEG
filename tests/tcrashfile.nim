@@ -37,7 +37,8 @@
 ## Without the faulting thread ending the process after the dump step, not only
 ## when that step is late, a main-thread fault is handed on and the next start
 ## quotes Nim's "SIGSEGV: Illegal storage access" after the fault's line
-## ("fault handed on:"). A worker faulting while another thread holds the heap
+## (checkWarning under wine: "fault: @[...main thread 800 — SIGSEGV: Illegal
+## storage access...]"). A worker faulting while another thread holds the heap
 ## lock was handed on and never ended ("heapheld did not end by itself").
 ## Without the crash file's text and the dump's size in that message, a child
 ## that did not end said only "did not end by itself". Without the worker
