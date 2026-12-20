@@ -2167,7 +2167,7 @@ proc onDisk(state: var AppState; w: WatchedFile) =
     state.showAgain(w.path)
 
 proc takeWatched(state: var AppState; m: sink Msg) =
-  ## Updates Files and open files, reports type changes in the loaded survey and follows the latest.
+  ## Updates Files and open files, reports settled survey type changes and follows the latest.
   template f: untyped = state.files
   let listing = m.watchGen != 0 and m.watchGen == f.gen
   if m.problemChanged and listing:
@@ -2176,7 +2176,6 @@ proc takeWatched(state: var AppState; m: sink Msg) =
         ". The list keeps what it had; the folder is looked at again until it can be read.")
     else:
       state.log.add(sevInfo, "files", "The folder " & f.title & " can be looked at again.")
-  # Batch large changes with `replaceEntries` to avoid shifting the list for each file.
   var gone: seq[int]
   var fresh: seq[FileEntry]
   var sweepsChanged = false # a signature file came, went or changed: the pairs are made again
@@ -2192,19 +2191,20 @@ proc takeWatched(state: var AppState; m: sink Msg) =
         if failed >= 0: f.failed.delete(failed)
       elif i < 0:
         if w.kind != fkUnknown:
-          fresh.add FileEntry(path: w.path, name: w.path.extractFilename,
-            folder: if f.recursive: f.folder.folderOf(w.path) else: "", kind: w.kind, size: w.size,
-                modified: w.modified,
+          fresh.add FileEntry(path: w.path, name: w.path.extractFilename, kind: w.kind,
+            folder: if f.recursive: f.folder.folderOf(w.path) else: "", modified: w.modified,
             status: (if w.changing: fsWriting else: fsSteady), isNew: true, sweep: w.sweep,
-            steadySince: (if w.changing: MonoTime() else: fs.now()))
+            size: w.size, steadySince: (if w.changing: MonoTime() else: fs.now()))
       else:
         template e: untyped = f.entries[i]
         let same = e.size == w.size and e.modified == w.modified
         if not same: e.kindState = ksUnread # its traces may have changed: read again
         if e.kind != w.kind and state.survey.layers.findFile(w.path) >= 0:
-          state.log.add(sevWarning, "files", e.name & " now reads as " & $w.kind &
-            "; the survey keeps what was loaded")
-        e.kind = w.kind
+          if not w.changing:
+            state.log.add(sevWarning, "files", e.name & " now reads as " & $w.kind &
+              "; the survey keeps what was loaded.")
+            e.kind = w.kind
+        else: e.kind = w.kind
         e.size = w.size
         e.modified = w.modified
         if w.kind in SignatureFileKinds: e.sweep = w.sweep
@@ -2219,7 +2219,7 @@ proc takeWatched(state: var AppState; m: sink Msg) =
           e.status = fsSteady # (steady and the same: an incomplete file stays marked)
         f.changedAt(i)
     state.onDisk(w)
-  if gone.len + fresh.len > ManyChanges:
+  if gone.len + fresh.len > ManyChanges: # avoid shifting the list for each file
     f.replaceEntries(gone, move fresh)
   else:
     gone.sort(Descending) # each index as it is before those after it go

@@ -22,36 +22,14 @@
 ##   and the map label their coordinates "ftUS", and nothing says the units
 ##   disagree; the files imported, now on the map, are listed once (with
 ##   the loaded files, ticked), no longer also as added.
+## - Reopening the window and adding a file again refresh its units. A loaded
+##   row follows the header read by each import, including files outside the
+##   watched folder and a change from metres back to feet.
 ## - After a rewrite, Files and Import survey agree on the type when the
 ##   file is added again. A loaded row without a cached header updates on
-##   reopening or when watched. Messages reports each change once, the map
-##   keeps the loaded layer and a click on an unknown row opens nothing.
-##
-## Seen to fail: with the dropdown's "As the headers say" left out,
-## "taken back: as the headers say" did not happen; with the added files'
-## headers never asked for
-## (`ckSurveyUnits` not sent), "the units read US survey feet" did not
-## happen (the survey's row stayed at "not given"); with the seismic file's
-## row taken from its headers alone (`fileUnitOf` not following the
-## survey), the same; with the added files kept in their list after the
-## import, "usft.s is listed twice".
-## Without a recheck on opening, the reopened window kept its old units.
-## Without a recheck on Add, adding the same file again kept its old units.
-## Without rechecking an already-listed path, Add after a disk rewrite kept its old units.
-## Ignoring a changed cached head kept the loaded row's old units. Looking up a loaded
-## file with known units and no cached head read its header unnecessarily.
-## Importing after an out-of-folder rewrite used the older cached head for the
-## loaded row instead of the stamp from the file Import just read.
-## Without the recheck when the import's layer arrives, a rewrite after the import job's
-## read left the loaded row on the older cached head. The loaded row is first checked for
-## the metres of an import's read, and the rewrite back to feet comes only with a second
-## import (a new serial), so a row that never left feet cannot pass the final check
-## by being already at feet. Removing the recheck at joindialog.nim:586 fails the final check.
-##
-## Without the loaded-file check an added file drew a warning. Without the type
-## comparison, settling repeated the notice. Skipping unknown lost its notice.
-## Without the unknown-row checks the tooltip gave no explanation and a click
-## started a seismic open.
+##   reopening or when watched. Messages reports each settled type change once
+##   for loaded files only. The map keeps the loaded layer. An unknown row
+##   explains its type in the tooltip and a click opens nothing.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves joinunits-*.png there.
@@ -390,7 +368,8 @@ proc rewrittenUnits() =
         doAssert layer >= 0 and f.core.survey.layers[layer].kind == fkSpsSource
         var count = 0
         for entry in f.core.log:
-          if entry.text == "watched.s now reads as " & $kind & "; the survey keeps what was loaded":
+          if entry.text == "watched.s now reads as " & $kind &
+              "; the survey keeps what was loaded.":
             inc count
         doAssert count == 1, "expected one notice for " & $kind & ", got " & $count
     steps.add Step(name: "show R after rewriting the loaded S", act: proc (f: FrameInfo) =

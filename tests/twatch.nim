@@ -18,22 +18,8 @@
 ## the same row. An unreadable file keeps its type until a retry succeeds.
 ## A row that becomes unknown still settles and reports its removal once.
 ##
-## Seen to fail: with the new file's entry not marked new (`isNew` false in
-## `takeWatched`), `newFilesAreListed` found it unmarked; with the follow
-## open not dropped when the file is cut short (`adoptOpened` not looking at
-## `cutShort`), `halfWrittenIsNotShownEarly` found the half file shown; with
-## the watch not sniffing a file again when it changes (a file too short to
-## tell at first), `newFilesAreListed` never showed the file written in two
-## parts; with `onDisk` not letting go of a file that was cut short,
-## `openFileCutShort` found the file as it was opened still shown; with the
-## reader's check against the old stat removed and parseSEG's guard not there,
-## `readerReadsOnPastTheEnd` would end in "Bus error" (SIGBUS, the crash of the
-## original finding); against the old reader it found no "cut short while it
-## was open" line.
-##
-## Without preserving the kind on a failed open, the watch lost X. Without
-## retrying, a readable file went unnoticed. Reporting every failed retry
-## repeated the steady notice.
+## A loaded R file gives no notice when rewritten as R and one when it
+## settles as unknown. Reporting changing rows counts the truncation too.
 ##
 ## Runs alone: it bounds the time the quit takes (3 s), a look at 5 000 files
 ##   (250 ms), the frame that takes in a new file (10 ms) and those that take
@@ -41,6 +27,7 @@
 
 import std/[algorithm, assertions, monotimes, os, strutils, times]
 import viewSEG/core/[inbox, state, watch]
+from viewSEG/core/state {.all.} import takeWatched
 import viewSEG/view/filetable
 import utils/[faultyfs, fixtures, owntime, waiting]
 when not defined(windows):
@@ -101,6 +88,37 @@ proc unmappedOnWindows(st: var AppState; path: string) =
       st.sessions[st.shownFile(0)].id != was)
 
 proc main*() =
+  block loadedRewrite:
+    withFixtures fx:
+      let path = fx.surveySps().r
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckLoadSurvey, paths: @[path])
+      doAssert st.settle(st.survey.findFile(path) >= 0)
+      st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert st.settle(st.steady(path))
+      doAssert st.entry(path).kind == fkSpsReceiver
+
+      # Deliver each look explicitly so the watch always sees the empty file.
+      proc look(kind: FileKind; size: int64; changing: bool): int =
+        st.takeWatched(Msg(kind: mkWatched, watchGen: st.fileList.gen, watched: @[
+          WatchedFile(path: path, listed: true, exists: true, kind: kind, size: size,
+            changing: changing)]))
+        result = 0
+        for entry in st.log:
+          if "survey.r now reads as " in entry.text:
+            inc result
+
+      let size = st.entry(path).size
+      let same = [look(fkUnknown, 0, true), look(fkSpsReceiver, size, true),
+        look(fkSpsReceiver, size, false)]
+      let changed = [look(fkUnknown, 0, true), look(fkUnknown, 12, true),
+        look(fkUnknown, 12, false), look(fkUnknown, 12, false)]
+      doAssert same == [0, 0, 0] and changed == [0, 0, 1, 1],
+        "notice counts for R " & $same & " and unknown " & $changed
+      doAssert st.log.has("survey.r now reads as unknown; the survey keeps what was loaded.",
+        sevWarning)
+
   block surveyRewrite:
     withFixtures fx:
       let sps = fx.surveySps()
