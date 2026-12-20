@@ -75,7 +75,10 @@
 ##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
+## Replacing the coordinate search hint fails "crs.query label differs from the named read".
 ## Omitting the shared coordinate result row fails "no CRS explain for result".
+## Skipping the catalog result tooltip fails "CRS result tooltip matches the named read did
+## not happen".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -1360,6 +1363,7 @@ proc main*() =
       let checkbox = ImVec2_c(x: igGetFrameHeight() + style.ItemInnerSpacing.x, y: pad.y)
       let scale = igGetIO_Nil().DisplayFramebufferScale.x
       for (id, mark, kind) in [
+          ("crs.query", "crs.query", "pad"),
           ("crs.projected", "crs.projected", "box"),
           ("crs.geographic", "crs.geographic", "box"),
           ("crs.deprecated", "crs.deprecated", "box"),

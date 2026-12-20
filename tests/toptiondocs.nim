@@ -72,8 +72,8 @@
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, headersdocs, mapdocs,
-  mapkinds, optiondocs, outputdocs,
+import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, headersdocs,
+  mapdocs, mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
   spectrogramdocs, spectra,
@@ -86,7 +86,6 @@ from viewSEG/core/orientation import turnOf
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
 import viewSEG/view/[filetable, vibfolderwords]
-from viewSEG/view/gridwords import OpenProjectGridsLabel
 from viewSEG/view/shotlogwords import PatternTip, NameTip, PresetsTip
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -1058,7 +1057,7 @@ proc main*() =
     doAssert docs[crsGeographic].label == "Geographic"
     doAssert docs[crsDeprecated].label == "Include deprecated"
     doAssert docs[crsUse].label == "Use"
-    doAssert docs[crsGrids].label == OpenProjectGridsLabel
+    doAssert docs[crsGrids].label == "Open project grids folder"
     doAssert docs[crsOk].label == "OK"
     doAssert docs[crsCancel].label == "Cancel"
     doAssert docs[crsClose].label == "Close"
@@ -1078,7 +1077,7 @@ proc main*() =
       "ui" / "imgui" / "crschooser.nim")
     for old in ["igCheckbox(\"Projected\"", "igCheckbox(\"Geographic\"",
         "igCheckbox(\"Include deprecated\"", "igButton(\"Use\"", "igButton(\"OK\"",
-        "igButton(\"Cancel\"", "igButton(\"Close\"", "OpenProjectGridsLabel",
+        "igButton(\"Cancel\"", "igButton(\"Close\"", docs[crsGrids].label,
         "a code (2278, EPSG:2278)"]:
       doAssert old notin chooser, "crschooser restores a literal: " & old
 

@@ -719,6 +719,8 @@ proc crsOptionsNamed() =
   ## "grids with no project".
   ## With only "Requires change" on the underlay command, "a kept agent underlay requires
   ## keep" fails after the command is refused for the agent's reopened underlay.
+  ## Removing either half of the named-only read guard includes the chooser in the
+  ## overview or the named Project read.
   ## Without the shared result row, "with no project: expected 10 rows, got 9".
   withFixtures fx:
     let config = fx.dir / "config"
@@ -799,6 +801,8 @@ proc crsOptionsNamed() =
           id & ": a session-only agent underlay requires change"
     doAssert not st.stateReport(fe, "{}").body.hasKey("crsOptions"),
       "the overview includes the chooser"
+    doAssert not st.stateReport(fe, """{"parts":["project"]}""").body.hasKey("crsOptions"),
+      "the named Project read includes the chooser"
     doAssert "crsOptions" in toolList(), "crsOptions is missing from the tool list"
 
 proc projectOptionsNamed() =

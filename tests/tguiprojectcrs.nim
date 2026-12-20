@@ -19,6 +19,7 @@
 ## not happen; with the chooser's OK sending the code of the first
 ## row instead of the picked one, "the picked system is the project's" failed.
 ## With the proposal row's Use sending nothing, "Use sets the project's system" failed.
+## Without the proposal row's tooltip, "the Use tooltip matches the named read" did not happen.
 ## With the search tooltip left off, "the search tooltip is the table's explain" did not happen.
 ## With the chooser counting and creating grids on the UI thread, faultyfs reported both.
 ## Skipping the refresh on reopen left the old count. Skipping it on a project switch
@@ -43,7 +44,7 @@ import viewSEG/platform/paths
 import viewSEG/ui/imgui/[app, projectwindow]
 from viewSEG/ui/imgui/outputwindow import fileUrl
 import viewSEG/view/theme
-import utils/[faultyfs, fixtures, folderlaunch, waiting]
+import utils/[crstips, faultyfs, fixtures, folderlaunch, waiting]
 
 type
   Step = object
@@ -294,6 +295,11 @@ proc main*() =
         shot("5-proposal", f)
         true
       else: false)
+    var useTip = ""
+    step("the Use tooltip matches the named read", proc (f: FrameInfo) =
+      useTip = f.crsTipMark("crs.use", "crs.head.0")
+      f.moveMouse(f.markOf("crs.head.0").centre), proc (f: FrameInfo): bool =
+      f.markOf(useTip).size.x > 0)
     step("Use sets the project's system", noop, proc (f: FrameInfo): bool =
       if wait mod 6 == 3 and f.markOf("crs.head.0").size.x > 0:
         f.click(f.markOf("crs.head.0").centre)

@@ -15,8 +15,6 @@ type
     files*: Option[int] ## the grid-file count, when available
     problem*: string    ## why the folder could not be read, or empty
 
-const OpenProjectGridsLabel* = "Open project grids folder"
-
 func filesText(n: int): string =
   case n
   of 0: "none"

@@ -6,6 +6,8 @@
 ## the survey files each reported the grid, but the chooser drew no warning.
 ## Also seen to fail with the report lookup, deduplication, locked mode, and button
 ## guards removed individually.
+## Without the Close tooltip in the locked chooser, "the Close tooltip differs from the
+## named read" fails.
 ## Without the project grid search path, the new join still reported the installed grid.
 ## Using the map layer's report for the new join kept the grid in the chooser even
 ## after the join reported no missing grids.
@@ -32,7 +34,7 @@ import parseSEG
 import viewSEG/core/[coords, crsdef, geometry, state, survey]
 from viewSEG/platform/paths import assetDirs, currentContext
 import viewSEG/ui/imgui/[app, projectwindow]
-import utils/[fixtures, steps, waiting]
+import utils/[crstips, fixtures, steps, waiting]
 
 const
   GridName = "us_noaa_conus.tif"
@@ -104,6 +106,8 @@ proc checkImport(withSeismic: bool) =
     var step = 0
     var closeFrom = 0
     var openFrom = 0
+    var closeTip = ""
+    var closeTipSince: MonoTime
     var importSerial = 0
     let deadline = getMonoTime() + initDuration(seconds = 120)
     let assets = assetDirs()
@@ -180,6 +184,10 @@ proc checkImport(withSeismic: bool) =
         if f.markOf("crs.chooser").size.x > 0:
           doAssert f.markOf(Warning).size.x > 0,
             "the locked project chooser did not show the missing grids"
+          let r = f.markOf("crs.grids.close")
+          f.moveMouse(vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2)))
+          closeTip = f.crsTipMark("crs.grids.close", "crs.grids.close")
+          closeTipSince = getMonoTime()
           inc step
         else:
           if f.index - openFrom >= 180:
@@ -189,7 +197,10 @@ proc checkImport(withSeismic: bool) =
       of 9:
         doAssert f.markOf("crs.chooser").size.x > 0,
           "the chooser should stay open until Close is clicked"
-        step = if withSeismic: 16 else: 10
+        doAssert not overdue(f.index - openFrom, 900, since = closeTipSince),
+          "the Close tooltip differs from the named read"
+        if f.markOf(closeTip).size.x > 0:
+          step = if withSeismic: 16 else: 10
       of 10:
         if f.markOf("crs.chooser").size.x > 0: f.click("crs.grids.close")
         else:
