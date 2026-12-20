@@ -932,9 +932,11 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
 type
   ParsedSurveyFile* = object                          ## One original file parsed for a project import.
     draft*: SurveyFileDraft                           ## Original identity, headers and record sets.
-    toldKind*: FileKind                               ## The kind identified before reading records.
+    toldKind*: FileKind
+      ## The kind identified before reading records, or for a file of no identified kind
+      ## read with a forced record kind or columns, the kind that read took it for.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
-    unread*: int                                      ## Lines without readable survey data.
+    unread*: int ## Lines without readable survey data.
 
 func readNumber(value: float64): Option[float64] {.inline.} =
   if value.isNaN: none(float64) else: some(value)
@@ -997,6 +999,15 @@ func hasSpsOverride(spec: SurveyFileSpec): bool =
   result = choices.pointColumns.isSome or choices.relationColumns.isSome or
     choices.readAs != sraLetter
 
+func kindRead(choices: SpsChoices): FileKind =
+  ## The kind a read with `choices` takes a file for when neither its name nor its
+  ## content identifies one (D673).
+  case choices.readAs
+  of sraReceivers: fkSpsReceiver
+  of sraSources: fkSpsSource
+  of sraRelation: fkSpsRelation
+  of sraLetter: fkSps
+
 proc refuseNonSurvey(name: string; empty = false) {.noinline, noreturn.} =
   let reason = if empty: " is empty (0 unread lines)" else: " is not an SPS or SEG P1 file"
   raise newException(IOError, name & reason)
@@ -1051,7 +1062,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   let kind = readImportPrefix(f, path, info.size, prefix)
   hashBytes(prefix)
   let selected = spec.hasSpsOverride
-  var parsed = ParsedSurveyFile(toldKind: kind, draft: SurveyFileDraft(name: name, path: path,
+  let told = if kind notin SurveyKinds and selected: spec.choices.kindRead else: kind
+  var parsed = ParsedSurveyFile(toldKind: told, draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
   var contents: set[SurveyContent] = {}

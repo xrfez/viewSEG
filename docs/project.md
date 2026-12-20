@@ -340,7 +340,10 @@ that reaches the prefix limit before its line ending. An H00 declaration identif
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview
 reaches data. For a project import, saved SPS columns and read-as can still let the
-reader identify records in that file.
+reader identify records in that file. The project then keeps the kind that read took it
+for, on import and on reopen: **SPS R** read as receivers, **SPS S** as sources, **SPS X**
+as relations, and **SPS** for columns read by their record letters. A name that tells a
+kind keeps that kind, whatever the read-as.
 A SEG P1 file shows its lines as they are, with no bands and no marks.
 Any other file shows its lines as the SPS reader takes them, with the choices Import reads
 it with: each field of a point or relation line has a band behind it, one colour per
