@@ -183,6 +183,11 @@
 ## Without the empty-panel check, reading the start screen indexes an absent layer.
 ## Without the Raw disabled reason, "Raw is available without filters".
 ##
+## With every Leap seconds row enabled, the leap.remove availability check fails.
+## With Reload ignoring the settings folder, the leap.reload availability check fails.
+## Without the named-only check, the overview includes the Leap seconds controls.
+## Without the part selection check, the table read includes the Leap seconds controls.
+## Leaving the leap generation changed makes the later file-open check in throughTheTool time out.
 ## Without registration of `leapSeconds`, the named state read is refused.
 ## Without the part's selection check, a request for `program` includes the leap table.
 ## With the window's NotSaved edited, "the unsaved leap table lost its path message".
@@ -282,7 +287,7 @@ from viewSEG/core/outputtext import OutputText
 from viewSEG/core/itempool import MaxItemThreads
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
-from viewSEG/core/leapfile import installLeap, pathLine
+from viewSEG/core/leapfile import installLeap, leapGenNow, pathLine, publishLeapGen
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
 from viewSEG/core/vibfolderconf import NotConfigured
@@ -3851,6 +3856,68 @@ proc main*() =
       doAssert st.settle(st.projectDbs.listWhy.len > 0 and not st.projectDbs.listing),
         "the unreadable list gave no reason"
       doAssert st.status == "The list could not be read: " & st.projectDbs.listWhy, st.status
+
+  block leapOptionsPart:
+    let previous = currentLeapTable()
+    let generation = leapGenNow()
+    defer:
+      useLeapTable(previous)
+      publishLeapGen(generation)
+    useLeapTable(defaultLeapTable())
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const Named = """{"parts":["leapOptions"]}"""
+      proc check(canRemove, canReload: bool) =
+        let reply = st.stateReport(Frontend(), Named)
+        doAssert not reply.isError, "the named leapOptions part was refused: " & reply
+        let rows = reply.body["leapOptions"]["options"]
+        doAssert rows.len == 8, "a Leap seconds control is missing"
+        for row in rows:
+          let id = row["id"].getStr
+          let enabled = case id
+            of "leap.remove": canRemove
+            of "leap.reload": canReload
+            else: true
+          doAssert row["available"].getBool == enabled, id & " availability"
+          doAssert row.hasKey("whyNot") != enabled, id & " reason"
+          if not enabled:
+            doAssert row["explain"] == row["whyNot"], id & " tooltip reason"
+        if not canRemove:
+          doAssert rows[5]["whyNot"].getStr ==
+            "Only a leap second added here can be removed, not one the program ships with."
+        if not canReload:
+          doAssert rows[6]["whyNot"].getStr == pathLine("")
+      doAssert not st.inProject
+      check(false, false)
+      doAssert not st.stateReport(Frontend(), "{}").body.hasKey("leapOptions"),
+        "the overview includes the Leap seconds controls"
+      doAssert not st.stateReport(Frontend(), """{"parts":["leapSeconds"]}""").body.hasKey(
+        "leapOptions"), "the table read includes the Leap seconds controls"
+      doAssert "leapOptions" in toolList()
+
+      st.apply(Command(kind: ckRemoveLeap))
+      doAssert toSeq(st.log.items)[^1].text ==
+        "Ignored \"remove leap second\": Only a leap second added here can be removed, " &
+          "not one the program ships with."
+      st.apply(Command(kind: ckReloadLeaps))
+      doAssert toSeq(st.log.items)[^1].text ==
+        "There is no settings folder, so there is no leap-second file to read."
+      st.apply(Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 0))
+      doAssert toSeq(st.log.items)[^1].text ==
+        "Ignored \"add leap second\": leap step must be +1 or -1, not 0."
+      st.apply(Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: -1))
+      doAssert toSeq(st.log.items).anyIt(it.text ==
+        "There is no settings folder, so the leap-second table was not saved.")
+      check(true, false)
+
+      st.apply(Command(kind: ckNewProject, projectPath: fx.dir / "leap project"))
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project did not open"
+      check(true, false)
+      st.keepSettingsIn(fx.dir, LoadedSettings(saveable: true))
+      check(true, true)
+      st.apply(Command(kind: ckResetLeaps))
+      check(false, true)
 
   block leapSecondsPart:
     let previous = currentLeapTable()

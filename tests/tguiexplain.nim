@@ -94,6 +94,12 @@
 ## Skipping the catalog result tooltip fails "CRS result tooltip matches the named read did
 ## not happen".
 ##
+## A different Apply label in the Leap seconds table with the old label drawn fails
+## "Leap seconds apply label differs from the named read". A different Apply explain
+## with the old tooltip drawn fails "Leap seconds apply tooltip matches the named read did
+## not happen".
+## The Remove last tooltip is checked while that button is disabled.
+##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
@@ -109,6 +115,7 @@ from viewSEG/core/itempool import MaxItemThreads
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
 from viewSEG/view/cutwords import CutWindowTitle
+import viewSEG/view/leapwords
 from tguicutgather import sliceFixture
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
@@ -1827,6 +1834,30 @@ proc main*() =
       f.markOf("cut.open").size.x > 0)
     sliceTip("open", "open")
     click("cut.close")
+
+    # The shipped table cannot be shortened. Hover Remove last while it is disabled.
+    click("menu.Tools")
+    click("menu.Leap seconds...")
+    proc leapTip(id: string) =
+      proc checkLabel(f: FrameInfo) =
+        let mark = "leap." & id
+        let rect = f.markOf(mark)
+        let rows = f.report("""{"parts":["leapOptions"]}""")["leapOptions"]["options"]
+        for row in rows:
+          if row["id"].getStr == mark:
+            let label = row["label"].getStr
+            let width = igCalcTextSize(label.cstring, nil, false, -1).x
+            let scale = igGetIO_Nil().DisplayFramebufferScale.x
+            var inset = igGetStyle().FramePadding
+            if id in ["year", "month", "plus", "minus"]:
+              inset.x = rect.size.x / scale - width
+            let draw = igFindWindowByName(leapwords.WindowTitle.cstring).DrawList
+            doAssert drawsLabel(draw, rect, label, inset),
+              "Leap seconds " & id & " label differs from the named read"
+      step("Leap seconds " & id & " label matches the named read", checkLabel, after(2))
+      reportTip("Leap seconds", "leap", id, "leap." & id)
+    for id in ["year", "month", "plus", "minus", "apply", "remove", "reload", "reset"]:
+      leapTip(id)
 
     var at = 0
     var started = false

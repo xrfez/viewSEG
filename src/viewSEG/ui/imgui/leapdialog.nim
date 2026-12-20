@@ -5,9 +5,10 @@
 import std/math
 import parseSEG
 import imguin/cimgui
-import ../../core/[leapfile, state]
+import ../../core/[leapdocs, leapfile, optiondocs, state]
 import ../../view/[leapwords, theme]
 import marks, style
+from paneloutput import tipAlways
 
 type
   LeapUi* = object
@@ -27,11 +28,12 @@ proc open*(ui: var LeapUi) =
   ui.shown = true
   ui.bringUp = true
 
-proc button(label: string; enabled: bool; marks: var Marks; name: string): bool =
+proc button(row: OptionDoc; enabled: bool; marks: var Marks): bool =
   if not enabled: igBeginDisabled(true)
-  result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
+  result = igButton(row.label.cstring, ImVec2_c(x: 0, y: 0))
   if not enabled: igEndDisabled()
-  marks.mark(name)
+  marks.mark(row.id)
+  tipAlways(row.explain)
 
 proc clamp(n, lo, hi: int32): int32 =
   if n < lo: lo elif n > hi: hi else: n
@@ -44,7 +46,8 @@ proc steppedWidth(sample: string): float32 =
 
 proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Command] =
   ## The window, while it is open. Apply, Remove, Reload and Reset post a
-  ## command when they can; a candidate that would be refused is dim.
+  ## command when they can; a candidate that would be refused is dim. Labels
+  ## and tooltips come from the Leap seconds controls read.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(WindowTitle.cstring)
@@ -90,20 +93,29 @@ proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Co
       igEndTable()
     igSeparator()
     igTextUnformatted("Add a leap second", nil)
+    let rows = leapDocs(path)
     igSetNextItemWidth(steppedWidth("0000"))
-    if igInputInt("Year##leap".cstring, addr ui.year, 1, 10, 0):
+    if igInputInt((rows[lpYear].label & "##leap").cstring, addr ui.year, 1, 10, 0):
       ui.year = clamp(ui.year, 1972, 2099)
+    marks.mark(rows[lpYear].id)
+    tipAlways(rows[lpYear].explain)
     igSameLine(0, -1)
     igSetNextItemWidth(steppedWidth("00"))
-    if igInputInt("Month##leap".cstring, addr ui.month, 1, 1, 0):
+    if igInputInt((rows[lpMonth].label & "##leap").cstring, addr ui.month, 1, 1, 0):
       ui.month = clamp(ui.month, 1, 12)
+    marks.mark(rows[lpMonth].id)
+    tipAlways(rows[lpMonth].explain)
     igSameLine(0, -1)
-    if igRadioButton_Bool("+1", ui.step == 1): ui.step = 1
+    if igRadioButton_Bool(rows[lpPlus].label.cstring, ui.step == 1): ui.step = 1
+    marks.mark(rows[lpPlus].id)
+    tipAlways(rows[lpPlus].explain)
     igSameLine(0, -1)
-    if igRadioButton_Bool("-1", ui.step == -1): ui.step = -1
+    if igRadioButton_Bool(rows[lpMinus].label.cstring, ui.step == -1): ui.step = -1
+    marks.mark(rows[lpMinus].id)
     marks.mark("leap.step")
+    tipAlways(rows[lpMinus].explain)
     let addWhy = addLeapProblem(ui.year, ui.month, ui.step)
-    let said = if addWhy.len > 0: addWhy else: AddHelp
+    let said = if addWhy.len > 0: addWhy else: rows[lpApply].explain
     if addWhy.len > 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 28)
@@ -111,18 +123,17 @@ proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Co
     igPopTextWrapPos()
     if addWhy.len > 0: igPopStyleColor(1)
     marks.mark("leap.why")
-    if button("Apply", addWhy.len == 0, marks, "leap.apply"):
+    if button(rows[lpApply], addWhy.len == 0, marks):
       result.add Command(kind: ckAddLeap, leapYear: ui.year, leapMonth: ui.month,
         leapStep: ui.step)
     igSeparator()
-    let removeWhy = removeLeapProblem()
-    if button("Remove last", removeWhy.len == 0, marks, "leap.remove"):
+    if button(rows[lpRemove], rows[lpRemove].available, marks):
       result.add Command(kind: ckRemoveLeap)
     igSameLine(0, -1)
-    if button("Reload", path.len > 0, marks, "leap.reload"):
+    if button(rows[lpReload], rows[lpReload].available, marks):
       result.add Command(kind: ckReloadLeaps)
     igSameLine(0, -1)
-    if button("Reset", true, marks, "leap.reset"):
+    if button(rows[lpReset], rows[lpReset].available, marks):
       result.add Command(kind: ckResetLeaps)
     igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 28)
     igTextUnformatted(NotUndoable.cstring, nil)

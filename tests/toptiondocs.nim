@@ -78,7 +78,7 @@
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
-  headersdocs,
+  headersdocs, leapdocs,
   mapdocs, mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   refdocs, reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
@@ -130,6 +130,19 @@ proc main*() =
       doAssert (row.refused.len > 0) == (kind.len == 0), row.id
     doAssert "phaseDeg" in ReferenceWords[roPhase].change
     doAssert "refNewName" in ReferenceWords[roName].change
+  block leapOptions:
+    const
+      suffixes = ["year", "month", "plus", "minus", "apply", "remove", "reload", "reset"]
+      labels = ["Year", "Month", "+1", "-1", "Apply", "Remove last", "Reload", "Reset"]
+      actions = [ckAddLeap, ckAddLeap, ckAddLeap, ckAddLeap, ckAddLeap, ckRemoveLeap,
+        ckReloadLeaps, ckResetLeaps]
+    for option, row in leapDocs(""):
+      let i = ord(option)
+      doAssert row.id == "leap." & suffixes[i] and row.label == labels[i], $row
+      doAssert row.explain.len > 0 and row.value.len == 0, $row
+      doAssert row.change.len == 0 and row.refused == writeRefused(actions[i]), $row
+      doAssert actions[i] notin Offered, $actions[i]
+
   block sliceOptions:
     var st = initAppState()
     defer: st.shutdown()

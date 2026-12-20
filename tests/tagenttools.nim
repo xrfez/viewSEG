@@ -1,4 +1,5 @@
 ## Omitting referenceOptions, generateOptions or sliceOptions fails the overview check.
+## Omitting leapOptions from the named-only list fails the overview check with "leapOptions".
 ## Agent control without a window and without a socket:
 ##
 ## Seen to fail: with the Columns part omitted from the `state` tool description,
@@ -2267,7 +2268,7 @@ proc main*() =
             "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",
             "compareOptions", "settingsOptions", "projectOptions", "crsOptions",
-            "referenceOptions", "generateOptions", "sliceOptions"]), part
+            "referenceOptions", "generateOptions", "sliceOptions", "leapOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

@@ -245,6 +245,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `referenceOptions` | no | The reference archive and Store as reference controls. Only when named. |  |
 | `generateOptions` | no | The Generate a reference controls without draft edits. Only when named. |  |
 | `sliceOptions` | no | The Slice by shot log controls and accepted choices. Only when named. |  |
+| `leapOptions` | no | The Leap seconds controls without draft edits. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -713,6 +714,17 @@ and recording. After a successful write, **Open the sliced file** gives the path
 `show file`. The folder run belongs to the user. Its row checks the shot table and
 running file slice. Folder choices,
 destination checks, shot counts and edits still being typed stay in the dialog.
+
+### Leap seconds controls
+
+Request `{"parts":["leapOptions"]}` for the [Leap seconds](user/leap-seconds.md) labels
+and tooltips in draw order. The rows describe the controls with or without an open project.
+Remove last is available when the last entry can be removed. Reload needs a settings folder.
+Apply checks the year, month and step entered by the user. The read leaves those draft values
+empty and lists Apply independently of the draft's validity.
+
+The four leap-second actions belong to the user in the window. The separate `leapSeconds`
+part gives the table in use and its settings path.
 
 ### Commands
 

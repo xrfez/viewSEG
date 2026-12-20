@@ -4,7 +4,7 @@
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
-  gendocs, geometry, join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs,
+  gendocs, geometry, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs,
   outputbinarydocs, outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
   projectdocs, seismicdocs, settingsdocs,
@@ -133,6 +133,8 @@ const
       about: "The Generate a reference controls without draft edits. Only when named."),
     StatePart(name: "sliceOptions",
       about: "The Slice by shot log controls and accepted choices. Only when named."),
+    StatePart(name: "leapOptions",
+      about: "The Leap seconds controls without draft edits. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1391,6 +1393,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["generateOptions"] = optionsJson(generateDocs(state.refsWritable))
   if parts != nil and "sliceOptions" in wanted:
     r["sliceOptions"] = optionsJson(state.sliceDocs)
+  if parts != nil and "leapOptions" in wanted:
+    r["leapOptions"] = optionsJson(leapDocs(state.leapFilePath()))
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1495,7 +1499,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `sliceOptions` gives Slice by shot log controls without dialog drafts.
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
-  ## The Leap seconds part gives the current table in the window's order.
+  ## `leapSeconds` gives the current table in the window's order.
+  ## `leapOptions` gives the controls without the window's draft edits.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.

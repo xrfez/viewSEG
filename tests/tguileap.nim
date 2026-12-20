@@ -1,15 +1,15 @@
 ## Tools > Leap seconds, headless, driven by real clicks: the window shows the
 ## table, Apply adds a leap second, and the log says so. Remove stays dim
-## until a leap was added here.
+## until a leap was added here. Reload needs settings and Reset restores the shipped table.
 ##
 ## Seen to fail: with Tools > Leap seconds... opening nothing, "open did not finish".
 ## With the Set checked-to button still marked `leap.setchecked`, "no checked-to
 ## control" did not finish. With no undo line under the buttons, "undo notice"
 ## did not finish.
 ##
-## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
+## Needs a display: run under the tester.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, leapfile, state]
 import viewSEG/ui/imgui/app
@@ -36,13 +36,19 @@ proc said(f: FrameInfo; bit: string): bool =
   for e in f.core.log:
     if bit in e.text: return true
 
-proc main*() =
+proc checkWindow(persist: bool) =
+  let previous = currentLeapTable()
+  let generation = leapGenNow()
+  defer:
+    useLeapTable(previous)
+    publishLeapGen(generation)
   let shipped = defaultLeapTable()
-  defer: useLeapTable(shipped)
+  useLeapTable(shipped)
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
-    let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
+    let path = leapPath(config)
+    let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: persist,
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
@@ -52,8 +58,11 @@ proc main*() =
     var shot = false
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
-    step("in the main window", proc (f: FrameInfo) = f.keepInMainWindow(),
-      proc (f: FrameInfo): bool = true)
+    proc start(f: FrameInfo) =
+      f.keepInMainWindow()
+      if not persist:
+        doAssert not f.core.inProject, "the standalone Leap seconds test has a project"
+    step("in the main window", start, proc (f: FrameInfo): bool = true)
     step("Tools", proc (f: FrameInfo) = f.click(f.markOf("menu.Tools").centre),
       proc (f: FrameInfo): bool = f.hasMark("menu.Leap seconds..."))
     step("open", proc (f: FrameInfo) = f.click(f.markOf("menu.Leap seconds...").centre),
@@ -69,6 +78,17 @@ proc main*() =
       not f.hasMark("leap.setchecked") and not f.hasMark("leap.unchecked"))
     step("undo notice", proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool = f.hasMark("leap.undo"))
+    step("Remove last is dim for the shipped table",
+      proc (f: FrameInfo) = f.click(f.markOf("leap.remove").centre),
+      proc (f: FrameInfo): bool =
+      doAssert not f.said("Ignored \"remove leap second\""), "Remove last sent a command"
+      currentLeapTable().entries == shipped.entries)
+    if not persist:
+      step("Reload is dim without settings",
+        proc (f: FrameInfo) = f.click(f.markOf("leap.reload").centre),
+        proc (f: FrameInfo): bool =
+        doAssert not f.said("there is no leap-second file to read"), "Reload sent a command"
+        currentLeapTable().entries == shipped.entries)
     var clicked = false
     step("apply", proc (f: FrameInfo) =
       if not shot:
@@ -84,6 +104,33 @@ proc main*() =
         return false
       currentLeapTable().entries.len == shipped.entries.len + 1 and
         f.said("Added a leap second") and f.said("19"))
+    if persist:
+      step("Apply saves the table", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = fileExists(path) and
+          readFile(path) == leapTableNif(currentLeapTable()))
+      let reloaded = shipped.withLeap(LeapDate(year: 2028, month: 1, day: 1), 1)
+      step("Reload reads the settings file", proc (f: FrameInfo) =
+        writeFile(path, leapTableNif(reloaded))
+        f.click(f.markOf("leap.reload").centre), proc (f: FrameInfo): bool =
+        currentLeapTable().entries == reloaded.entries and f.said("Read leapseconds.nif again"))
+    step("Remove last drops the extra entry", proc (f: FrameInfo) =
+      f.click(f.markOf("leap.remove").centre), proc (f: FrameInfo): bool =
+      currentLeapTable().entries == shipped.entries and f.said("Removed the leap second"))
+    if persist:
+      step("Remove last saves the table", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = readFile(path) == leapTableNif(currentLeapTable()))
+    step("choose -1", proc (f: FrameInfo) = f.click(f.markOf("leap.minus").centre),
+      proc (f: FrameInfo): bool = true)
+    step("Apply a negative leap second", proc (f: FrameInfo) =
+      f.click(f.markOf("leap.apply").centre), proc (f: FrameInfo): bool =
+      currentLeapTable().entries.len == shipped.entries.len + 1 and
+        currentLeapTable().entries[^1].gpsMinusUtc == shipped.entries[^1].gpsMinusUtc - 1)
+    step("Reset restores the shipped table", proc (f: FrameInfo) =
+      f.click(f.markOf("leap.reset").centre), proc (f: FrameInfo): bool =
+      currentLeapTable().entries == shipped.entries and f.said("shipped with the program"))
+    if persist:
+      step("Reset saves the shipped table", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = readFile(path) == leapTableNif(shipped))
     var at = 0
     var started = false
     var failed = ""
@@ -109,7 +156,11 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed & " did not finish"
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
-    doAssert currentLeapTable().entries[^1].gpsMinusUtc == 19
+    doAssert currentLeapTable().entries == shipped.entries
+
+proc main*() =
+  checkWindow(false)
+  checkWindow(true)
 
 when isMainModule:
   main()
