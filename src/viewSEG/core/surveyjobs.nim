@@ -545,6 +545,12 @@ proc refuseLoad*(to: Poster; job: JobId; path, error: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: sevError,
     source: path.extractFilename, text: cannotLoadWords(path, error)))
 
+proc finishSps(b: var SurveyFileBuilder): SurveyLayer =
+  result = b.finish()
+  var letters = ""
+  for content in result.contents: letters.add $content
+  result.kind = heldKind(result.path, letters)
+
 proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
   let (path, kind) = (spec.path, spec.kind)
@@ -567,7 +573,7 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
   finally:
     close(f)
   p.take(b.relationsLog)
-  result = b.finish()
+  result = b.finishSps()
   if placement.started:
     result.placed = placement.placing.finish()
     result.keepHeadCrs(placement.fp)
@@ -642,10 +648,10 @@ proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
 
 proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     lines = JoinOptions(); place = FilePlace()): SurveyLayer =
-  ## The layer of survey file `spec.path`, identified by `sniff` and read on a job
-  ## as its door describes it, its text line names made numbers with `lines`'
-  ## line names and trailing digits (as the import's join makes them); its
-  ## incomplete SPS points are skipped and counted. Problems go to the log. Raises `IOError` for a
+  ## Reads survey file `spec.path` on a job. The prefix and name identify the format.
+  ## The layer label uses the name and retained records. As in a join, `lines` maps
+  ## text line names to numbers by name or trailing digits. Incomplete SPS points
+  ## are skipped and counted. Problems go to the log. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
   ## at a cancel. Worker-only.
   ##
@@ -931,7 +937,7 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
 
 type
   ParsedSurveyFile* = object                          ## One original file parsed for a project import.
-    draft*: SurveyFileDraft                           ## Original identity, told kind, headers and record sets.
+    draft*: SurveyFileDraft                           ## Original identity, headers and record sets.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
     unread*: int                                      ## Lines without readable survey data.
 
@@ -996,15 +1002,6 @@ func hasSpsOverride(spec: SurveyFileSpec): bool =
   result = choices.pointColumns.isSome or choices.relationColumns.isSome or
     choices.readAs != sraLetter
 
-func kindRead(choices: SpsChoices): FileKind =
-  ## The kind a read with `choices` takes a file for when neither its name nor its
-  ## content identifies one (D673).
-  case choices.readAs
-  of sraReceivers: fkSpsReceiver
-  of sraSources: fkSpsSource
-  of sraRelation: fkSpsRelation
-  of sraLetter: fkSps
-
 proc refuseNonSurvey(name: string; empty = false) {.noinline, noreturn.} =
   let reason = if empty: " is empty (0 unread lines)" else: " is not an SPS or SEG P1 file"
   raise newException(IOError, name & reason)
@@ -1059,8 +1056,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   let kind = readImportPrefix(f, path, info.size, prefix)
   hashBytes(prefix)
   let selected = spec.hasSpsOverride
-  let told = if kind notin SurveyKinds and selected: spec.choices.kindRead else: kind
-  var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path, toldKind: told,
+  var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
   var contents: set[SurveyContent] = {}
@@ -1353,7 +1349,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                   reports.add (name, jf.path, report)
                 if wantLayer:
                   p.sayJoin(b.relationsLog, 0)
-                  var layer = b.finish()
+                  var layer = b.finishSps()
                   if placement.started:
                     layer.placed = report
                     layer.keepHeadCrs(placement.fp)

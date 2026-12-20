@@ -3,6 +3,7 @@
 
 import std/[json, jsonutils, monotimes, options, strutils, times]
 import parseSEG
+from ../filekinds import heldKind
 from ../coordreport import buildFlaggedStationTable, discardFlaggedInput
 import ../[coords, crsdef, inbox, jobs, join, project, session, survey, surveycrs,
   surveyjobs, surveyread]
@@ -54,7 +55,8 @@ proc headOf(draft: SurveyFileDraft): SurveyHead =
   ## What the held headers of `draft` say of its unit, as the import read them.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let header = if fmt == jkP1: draft.head else: headerText(draft.headers)
-  SurveyHead(file: JoinFile(path: draft.path, kind: fmt), kind: draft.toldKind, done: true,
+  SurveyHead(file: JoinFile(path: draft.path, kind: fmt),
+    kind: heldKind(draft.name, draft.contents, draft.format == sfP1), done: true,
     head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
 
 proc entryOf(dir: string; draft: SurveyFileDraft): SurveyEntry =
@@ -95,7 +97,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     layers: bool; ctx: JobContext;
     refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
-  ## Labels each file with its saved kind and builds geometry from its stored records.
+  ## Labels each file from its name, format and retained records and builds the geometry.
   ## Places the held rows in the project system. P1 parts never supply map or match points.
   ## `refusePlacement` receives a file that cannot be placed (an SPS R or S file, a P1 file)
   ## before the reader skips it: its points and layer are left out, the other files' kept.
@@ -118,7 +120,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   for held in files:
     ctx.checkCancelled()
     let draft = held.draft
-    let kind = draft.toldKind
+    let kind = heldKind(draft.name, draft.contents, draft.format == sfP1)
     let path = draft.path
     let fmt = if draft.format == sfP1: jkP1 else: jkSps
     let modified = timeOfNs(draft.modified.get(0))

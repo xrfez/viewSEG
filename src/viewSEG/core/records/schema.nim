@@ -482,8 +482,6 @@ ALTER TABLE job_receiver_part ADD COLUMN error_snr_sum REAL;
 ALTER TABLE job_receiver_part ADD COLUMN error_snr_count REAL;
 ALTER TABLE job_receiver_part ADD COLUMN snr_abs_sum REAL;
 
-ALTER TABLE survey_file ADD COLUMN told_kind TEXT;
-
 """ & AddPickMark]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -542,9 +540,7 @@ ALTER TABLE survey_file ADD COLUMN told_kind TEXT;
   ## SNR sum in dB, measured-unit count and their errors to both job tables and
   ## both component tables, with the sum of absolute dB for charging the sum's
   ## error. Untouched fields are NULL. A counted row with no measured units has
-  ## zero sums and count. `survey_file.told_kind` is the kind a survey file was told before
-  ## its records were read (`filekinds.FileKind`): by its name, its content, or for a file
-  ## neither tells, the read-as it was imported with. Step 5 also adds
+  ## zero sums and count. Step 5 also adds
   ## `pick_mark`, one judgement or override per content, zero-based trace and
   ## source (user or agent), removed with the content. A database from before
   ## the current step or missing a required table, column, index or trigger is

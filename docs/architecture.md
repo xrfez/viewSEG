@@ -2107,8 +2107,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   it reads each held file's points a page at a time in the file's order (an index on
   `(file, n)`) and builds its layer as it reads, so a restore holds one page of points, not
   the survey's.
-  A `survey_file` row's `told_kind` is the kind the file was told at import
-  (`filekinds.FileKind`); restore labels the file's layer with it.
+  `filekinds.heldKind` labels the layer and its header from the original name,
+  format and record kinds in `survey_file`. A layer read outside a project uses
+  the same rule with the records on that layer.
   The schema also provides `survey_header` and `survey_part`. The packed store
   (`core/records/surveyparts`) stages X and O relations and SEG P1 shotpoint details in
   parts of at most 65,536 records. Each part has an XXH64 of its kind, record count and

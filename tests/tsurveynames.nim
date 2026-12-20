@@ -1,3 +1,5 @@
+## Using the prefix as a layer label left a long-header receiver file labelled generic
+## SPS on the map and in a direct join.
 ## With .sps in the extension table, west.sps (X records) was listed as SPS S, without X.
 ## Two parsed X files used to replace one another on the map or match together.
 ## Dropping the reused layer's X flag alone let the carried match through.
@@ -113,6 +115,24 @@ proc conflicts(route: Route) =
     writeFile(other, "H00 SPS format version num.     SPS 2.1;\n" & encodeSps(record, sps21) & "\n")
     st.load([input.x, other])
     doAssert st.joinReport.outcome in {joMapOnly, joJoined, joNothing}, "O letter counted as X"
+
+proc longHeader(route: Route) =
+  withFixtures fx:
+    let input = fx.surveySps()
+    let path = fx.dir / "long.sps"
+    let header = "H00 SPS format version num.     SPS 2.1;\n" & repeat(
+      "H01 " & repeat(' ', 76) & "\n", 60)
+    writeFile(path, header & readFile(input.r))
+    var st = initAppState()
+    defer: st.shutdown()
+    st.prepare(fx, route)
+    st.browse(fx.dir)
+    let i = st.fileList.find(path)
+    doAssert i >= 0 and st.fileList.entries[i].kind == fkSps, "expected generic SPS in Files"
+    st.load([path, input.x])
+    let layer = st.survey.findFile(path)
+    doAssert layer >= 0 and st.survey.layers[layer].kind == fkSpsReceiver,
+      $route & " lost long.sps receivers"
 
 proc rematch() =
   withFixtures fx:
@@ -246,7 +266,8 @@ proc rewordedConflict() =
       "reworded refusal dropped earlier layer"
 
 proc main*() =
-  ## Checks X suppliers, receiver-domain companions and overlapping point files.
+  ## Checks layer labels, X suppliers, receiver-domain companions and point files.
+  for route in Route: longHeader(route)
   block distinctPaths:
     var first = ""
     doAssert first.noteX("points.r", false) == "" and first.len == 0, "counted a point file"

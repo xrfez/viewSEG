@@ -4,16 +4,12 @@
 ## Leaving angles out of the source rows lost their positions on reopen.
 ## Reading P1 details during restore let a damaged part hide valid source rows.
 ## Re-importing an unread original leaves the previous held map and rows.
-## Without saving the told kind, a source-named file with R records reopened as SPS R.
-## With .sps in the extension table, .sps files holding X, R or mixed records imported and
-## reopened as SPS S.
-## Without saving the kind its read-as used, north.txt (no telling name) read as receivers
-## was unknown on import and reopen; reading the read-as kind for any file made named.s SPS R.
-## renamed.s: a SEG P1 named .s is read as SPS and nothing of it is imported.
-## With the told kind kept in the reading choices and no schema step, a project's database
-## from before it reopened older.r as unknown instead of setting the database aside.
-## Without the check of a held told kind, unreadable.r reopened with a kind of "SPS Q" read
-## as unknown.
+## Using the prefix or read-as as the layer label lost the names of a.ops and b.s and
+## the stored sources of d.sps. Ignoring the name lost g.s, ignoring records lost c.txt,
+## f.sps and the O records of h.x. Treating all source rows as SPS lost renamed.dat's P1.
+## Dropping the X-name or O-record check mislabelled other.s or only.x. Ignoring X
+## alongside O made both.x appear to have just one domain.
+## renamed.s is read as SPS and only its headers survive.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
 ## Superseding a different original lost its angular P1 parts. Superseding other formats
 ## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
@@ -63,12 +59,55 @@ proc checkSources(st: AppState; p1: bool) =
   doAssert st.rows("SELECT count(*) FROM preplot_source") == 6, "missing source rows"
   if p1:
     let layer = st.survey.findFile(st.project.doc.survey[0].original.absolute)
-    doAssert layer >= 0 and st.survey.layers[layer].headLatLon, "lost angular placement"
+    doAssert layer >= 0 and st.survey.layers[layer].kind == fkP1, "lost P1 label"
+    doAssert st.survey.layers[layer].headLatLon, "lost angular placement"
   doAssert st.rows("SELECT coalesce(sum(records),0) FROM survey_part WHERE kind='p1info'") ==
     (if p1: 6 else: 0)
 
 proc main*() =
   withFixtures fx:
+    block heldLabels:
+      let receivers = readFile(Land & ".r")
+      let x = readFile(Land & ".x")
+      let blankPoints = receivers.splitLines.filterIt(it.startsWith('R')).mapIt(
+        " " & it[1..^1]).join("\n") & "\n"
+      let blankRelations = x.splitLines.filterIt(it.startsWith('X')).mapIt(
+        " " & it[1..^1]).join("\n") & "\n"
+      let o = x.replace("\nX", "\nO")
+      var errors: seq[string] = @[]
+      for (name, text, readAs, expected) in [
+          ("a.ops", blankRelations, sraRelation, fkSpsReceiverRelation),
+          ("b.s", blankPoints, sraReceivers, fkSpsSource),
+          ("c.txt", blankPoints, sraReceivers, fkSpsReceiver),
+          ("d.sps", receivers, sraSources, fkSpsSource),
+          ("e.r", receivers, sraSources, fkSpsReceiver),
+          ("f.sps", x, sraLetter, fkSpsRelation),
+          ("g.s", receivers, sraReceivers, fkSpsSource),
+          ("h.x", o, sraLetter, fkSpsReceiverRelation),
+          ("both.x", x & o, sraLetter, fkSps),
+          ("other.s", o, sraLetter, fkSpsSource),
+          ("only.x", x, sraLetter, fkSpsRelation),
+          ("other.sps", o, sraLetter, fkSpsReceiverRelation)]:
+        let path = fx.dir / name
+        writeFile(path, text)
+        for reopen in [false, true]:
+          var st = openProject(fx.dir / ("config-" & name), fx.dir / ("project-" & name), reopen)
+          defer: discard st.shutdown()
+          if not reopen:
+            let choices = some(initSpsChoices(readAs = readAs))
+            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, kind: jkSps,
+              choices: choices)])
+            doAssert st.settle(st.joinReport.serial > 0 and st.jobs.active.len == 0)
+            doAssert st.joinReport.outcome == joMapOnly, name & " " & st.joinReport.words.join(" ")
+            removeFile(path)
+          let i = st.survey.findFile(path)
+          doAssert i >= 0, name & " missing"
+          let actual = st.survey.layers[i].kind
+          if actual != expected:
+            errors.add name & " " & (if reopen: "reopen" else: "import") &
+              " expected " & $expected & " got " & $actual
+      doAssert errors.len == 0, errors.join(", ")
+
     block savedKind:
       let path = fx.dir / "receivers.s"
       copyFile(Land & ".r", path)
@@ -103,58 +142,6 @@ proc main*() =
           let layer = st.survey.findFile(path)
           doAssert layer >= 0 and st.survey.layers[layer].kind == kind,
             path.extractFilename & " was not " & $kind & " (reopen: " & $reopen & ")"
-
-    block olderDatabase:
-      # A database from before the told kind's column is set aside whole at reopen (D147):
-      # its files never reopen as unknown.
-      let path = fx.dir / "older.r"
-      copyFile(Land & ".r", path)
-      let config = fx.dir / "config-older"
-      let project = fx.dir / "Project-older"
-      var st = openProject(config, project)
-      st.importFile(path, jkSps)
-      doAssert st.survey.findFile(path) >= 0
-      let database = st.recordsFile
-      discard st.shutdown()
-      block:
-        var db = open(database, RecordsAppId, Migrations)
-        try:
-          if db.prepare("SELECT 1 FROM pragma_table_info('survey_file') " &
-              "WHERE name='told_kind'").step():
-            db.exec "ALTER TABLE survey_file DROP COLUMN told_kind"
-          db.exec "UPDATE survey_file SET choices=json_remove(choices, '$.toldKind')"
-        finally:
-          db.close()
-      st = openProject(config, project, reopen = true)
-      defer: discard st.shutdown()
-      let layer = st.survey.findFile(path)
-      doAssert layer < 0, "older.r reopened from an older database as " &
-        $st.survey.layers[layer].kind
-      doAssert st.log.anyIt("The old file is now at" in it.text),
-        "the older database was not set aside: " & st.log.mapIt(it.text).join(" | ")
-      doAssert st.rows("SELECT count(*) FROM survey_file") == 0
-
-    block unreadableToldKind:
-      # A told kind the program does not know is refused, never read as unknown.
-      let path = fx.dir / "unreadable.r"
-      copyFile(Land & ".r", path)
-      let config = fx.dir / "config-unreadable"
-      let project = fx.dir / "Project-unreadable"
-      var st = openProject(config, project)
-      st.importFile(path, jkSps)
-      let database = st.recordsFile
-      discard st.shutdown()
-      block:
-        var db = open(database, RecordsAppId, Migrations)
-        try:
-          db.exec "UPDATE survey_file SET told_kind='SPS Q'"
-        finally:
-          db.close()
-      st = openProject(config, project, reopen = true)
-      defer: discard st.shutdown()
-      doAssert st.survey.findFile(path) < 0, "unreadable.r reopened with an unknown told kind"
-      doAssert st.log.anyIt("unreadable.r: unknown told kind" in it.text),
-        st.log.mapIt(it.text).join(" | ")
 
     block readAsKind:
 

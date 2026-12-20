@@ -1150,8 +1150,8 @@ proc main*() =
       let s = st.fileLayer(survey[0])
       let r = st.fileLayer(survey[1])
       let x = st.fileLayer(survey[2])
-      # .sps names no kind, and the source file's first 4 KiB are header cards: generic SPS.
-      doAssert r.kind == fkSpsReceiver and s.kind == fkSps and x.kind == fkSpsRelation
+      # The loaded layer includes the sources beyond the header cards.
+      doAssert r.kind == fkSpsReceiver and s.kind == fkSpsSource and x.kind == fkSpsRelation
       doAssert r.points[prReceiver].len > 1000 and s.points[prSource].len > 1000
       doAssert x.relationRuns > 100_000
       doAssert r.gridUnit.measurementSystem == 2, "the land survey is in US survey feet"

@@ -209,8 +209,8 @@ and `1001.0` identify the same line. Named lines use their trimmed text. An inco
 station supplies its whole set of codes. For a code repeated at the same station in one
 file, the first record is held.
 The import reports disagreements in easting, northing or elevation. Each point links to
-the `survey_file` row for its original. That row keeps the kind the file was told at
-import, which its layer shows on reopen even when the original is gone.
+the `survey_file` row for its original. Its name, format and recorded contents give the
+[layer's label](#survey-file-types) even when the original is gone.
 
 A SEG P1 file updates the same source rows as an SPS S file.
 A P1 record's reshoot code is its index (`A` is 2, `B` is 3 and so on). A blank code is
@@ -341,10 +341,15 @@ that reaches the prefix limit before its line ending. An H00 declaration identif
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview
 reaches data. For a project import, saved SPS columns and read-as can still let the
-reader identify records in that file. The project then keeps the kind that read took it
-for, on import and on reopen: **SPS R** read as receivers, **SPS S** as sources, **SPS X**
-as relations, and **SPS** for columns read by their record letters. A name that tells a
-kind keeps that kind, whatever the read-as.
+reader identify records in that file.
+
+On the map and when the project reopens, a recognised filename still gives the label,
+even with a different **Read as** choice. An X name with O relations shows **SPS O**
+when it has only that relation domain, or **SPS** when it also has X relations.
+If the filename gives no kind, the label follows the records kept from the whole file. For example,
+a `.sps` file read as sources shows **SPS S** even if Files saw only headers or receiver
+records in the first 4 KiB. Mixed SPS records show **SPS**. SEG P1 retains its format.
+
 A SEG P1 file shows its lines as they are, with no bands and no marks.
 Any other file shows its lines as the SPS reader takes them, with the choices Import reads
 it with: each field of a point or relation line has a band behind it, one colour per
@@ -1057,8 +1062,7 @@ leaves stored job counts alone.
 
 ### Records database upgrade
 
-The job tables now keep SNR totals and the sum of absolute dB, and each held survey file
-keeps the kind it was told at import in its own column. A schema 5 database
+The job tables now keep SNR totals and the sum of absolute dB. A schema 5 database
 that lacks any of these columns is incompatible. On the first writable open,
 viewSEG sets the entire old database aside beside the working file and starts empty.
 Messages gives the old file's location. Nothing carries over, including the survey,

@@ -111,6 +111,25 @@ func namedKind*(name: string): FileKind =
   for (ending, kind) in SurveyExtensions:
     if ext == ending: return kind
 
+func heldKind*(name, contents: string; p1 = false): FileKind =
+  ## Labels a survey layer by its filename, or by its format and retained record
+  ## letters (`contents`, one per kind) when the name gives no kind. An X name
+  ## with O records shows SPS O or, with both relation domains, mixed SPS.
+  let named = namedKind(name)
+  if named == fkSpsRelation and 'O' in contents:
+    result = if 'X' in contents: fkSps else: fkSpsReceiverRelation
+  elif named != fkUnknown:
+    result = named
+  elif p1:
+    result = fkP1
+  else:
+    case contents
+    of "R": result = fkSpsReceiver
+    of "S": result = fkSpsSource
+    of "X": result = fkSpsRelation
+    of "O": result = fkSpsReceiverRelation
+    else: result = fkSps
+
 func surveyExtensions*(kinds: set[FileKind]): seq[string] =
   ## The extensions for the specified survey kinds, without leading dots.
   result = @[]

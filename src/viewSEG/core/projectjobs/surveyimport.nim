@@ -4,7 +4,7 @@
 import std/[json, jsonutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import ../[coords, filesystem, inbox, jobs, jobsurvey, join, ofile, project, session, surveycrs, surveyjobs]
-from ../filekinds import fkSpsReceiverRelation, fkUnknown
+from ../filekinds import fkUnknown
 import ../app/surveyrequest
 import ../records/[jobqueries, storeprotocol, storethread, surveyparts]
 from ../records/queries import nsOf
@@ -165,8 +165,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             let name = xFile.draft.name.splitFile.name & ".ops"
             let draft = SurveyFileDraft(name: name, path: dir / "survey" / "made" / name,
               contents: "O", madeFrom: $xFile.id, importedAt: nsOf(getTime()),
-              revision: $revision, headers: made.headers, domain: some(rdReceiver),
-              toldKind: fkSpsReceiverRelation)
+              revision: $revision, headers: made.headers, domain: some(rdReceiver))
             let id = access.surveyAnswer(beginSurveyFileRequest(access.store,
               SurveyFileDraft(name: draft.name, path: draft.path))).surveyFile
             incoming.add id
