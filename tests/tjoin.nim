@@ -56,10 +56,12 @@
 ## Without the project request check, Update starts a job for two X files.
 ## Checking the interrupted import on reopen warned about two obsolete X files.
 ## Protecting b.x after reopen blocked export to that discarded original.
+## Preserving the interrupted section on read made it survive the save to disk.
 
 import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[filesystem, projectnif, state]
+import viewSEG/core/[exporttaken, filesystem, projectnif, state]
+from viewSEG/core/flows/survey import projectChanged
 from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
 import utils/[fixtures, steps, waiting]
@@ -244,18 +246,27 @@ proc main*() =
 (importing (file (path "a.x")) (file (path "b.x")))
 """
         let legacy = doc.projectDocument.replace("(project", "(project " & interrupted)
-        writeFile(folder / ProjectFileName, legacy)
-        var st = initAppState()
-        defer: st.shutdown()
-        st.rememberFilesIn(config)
-        st.apply Command(kind: ckOpenProject, projectPath: folder)
-        doAssert st.settle(st.inProject and st.jobs.active.len == 0)
-        doAssert st.log.allIt(it.text != refusal), "reopen checked the interrupted import"
-        doAssert st.project.survey == srLoaded and st.surveyFiles == 2 and
-          st.project.doc.survey == doc.survey, "reopen changed the kept survey"
-        doAssert "(importing" notin st.project.doc.projectDocument, "saved interrupted import"
-        let own = ownFiles(folder, st.project.doc)
-        doAssert b notin own, "the interrupted import still blocks export"
+        let document = folder / ProjectFileName
+        writeFile(document, legacy)
+        block opened:
+          var st = initAppState()
+          defer: doAssert st.shutdown()
+          st.rememberFilesIn(config)
+          st.apply Command(kind: ckOpenProject, projectPath: folder)
+          doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+          doAssert st.log.allIt(it.text != refusal), "reopen checked the interrupted import"
+          doAssert st.project.survey == srLoaded and st.surveyFiles == 2 and
+            st.project.doc.survey == doc.survey, "reopen changed the kept survey"
+          let taken = st.exportTaken()
+          doAssert document in taken, "the project document is unprotected"
+          doAssert b notin taken, "the interrupted import still blocks export"
+          st.projectChanged()
+        let saved = readFile(document)
+        doAssert "(importing" notin saved, "the interrupted import survived the disk save"
+        var problems: seq[string] = @[]
+        let again = readProject(saved, document, problems)
+        doAssert problems.len == 0, $problems
+        doAssert again.unheld == doc.survey, "the disk save changed the survey listing"
 
   block stationsJoined:
     withFixtures fx:
