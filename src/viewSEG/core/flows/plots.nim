@@ -5,7 +5,11 @@
 ## (`requestView`, `refetch`, `resample`, `reorder`), with the effective edits it was drawn
 ## with kept (`keepEffectiveOf`), and the pages around its record when what they show
 ## changed (`refreshAround`). A panel and an open file are found by id (`panel`, `session`),
-## which raise `KeyError` when there is none.
+## which raise `KeyError` when there is none. The same flow updates hidden traces
+## (`followHidden`), records tile read times (`timeRead`), sets Fixed and Float gain levels
+## (`settleGain`) and reports physical unit conversions (`noteScales`). It holds or releases
+## the FFT cursor (`holdCursor`) and steps the selection in display order, scrolling the plot
+## as needed (`stepTrace`).
 ##
 ## The FFT windows are asked of the spectrum reader, a thread started when first needed
 ## (`askSpectrum`, `askAgain`), opened, shown, followed and closed (`openSpectrum`,
@@ -2556,7 +2560,7 @@ proc followPlots*(state: var AppState) =
 const
   FloatValues* = 32_768 ## values in view the Float gain takes its level from, at most
 
-# ---------------------------------------------------------------- helpers --
+# ------------------------------------------------- panels and the FFT cursor --
 
 
 proc followHidden*(state: var AppState) =

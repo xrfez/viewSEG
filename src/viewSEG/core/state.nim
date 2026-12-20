@@ -1564,6 +1564,17 @@ proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice
     of vmNamed: "The project uses the vendor map " & c.name & " alone."))
   if state.missingMap: state.log.add(sevWarning, "vendor maps", state.missingWords)
 
+func mapsPath(state: AppState; path: string): bool =
+  # An open session, an open or prepare job in flight, or a prepared session
+  # keeps "Closed" from being said for this path.
+  for s in state.sessions:
+    if s.path == path: return true
+  for o in state.opening:
+    if o.path == path: return true
+  if state.preparing.job != NoJob and state.preparing.path == path: return true
+  if not state.prepared.session.isNil and state.prepared.session.path == path: return true
+  false
+
 proc takeClosed(state: var AppState; path: string) =
   ## The closer thread let go of one mapping of `path`: the oldest released closing
   ## entry of that path is dropped. "Closed" is said only when that close was explicit,
