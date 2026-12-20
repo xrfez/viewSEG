@@ -140,6 +140,9 @@ when defined(windows):
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>", raises: [].}
   proc signalException(): ptr pointer {.importc: "__pxcptinfoptrs",
     header: "<signal.h>", raises: [].}
+  proc sleep(ms: int32) {.stdcall, importc: "Sleep", header: "<windows.h>", raises: [].}
+  proc getEnvironmentVariableA(name, buf: cstring; size: uint32): uint32 {.stdcall,
+    importc: "GetEnvironmentVariableA", header: "<windows.h>", raises: [].}
     ## Where the C runtime keeps the exception it delivers as a signal on this
     ## thread; nil inside `raise`.
 
@@ -167,6 +170,7 @@ when defined(windows):
     mainId: uint32
     state: Atomic[LineState]
     installed = false               ## the filter and the handlers are in front
+    endHoldMs: int32                ## ms the thread that wrote the line waits before ending
     previousFilter: TopLevelFilter
     previousSignals: array[4, (cint, SignalHandler)]
     vectored: pointer               ## the note taker's registration
@@ -359,24 +363,30 @@ when defined(windows):
   proc report(info: ptr ExceptionPointers; sig: cint): bool =
     ## Writes the line of the fault `info` (nil for a signal `sig` with no
     ## exception), then has its dump written, or waits for the dump of the
-    ## fault that has the line. The thread that wrote the line then ends the
-    ## process, so nothing is handed on. True only when this fault wrote
-    ## nothing and the previous filter or handler should still run.
+    ## fault that has the line. The thread that wrote the line, and a second
+    ## fault that waited, then end the process, so nothing is handed on. True
+    ## only when the line was closed and the previous filter or handler should
+    ## still run.
     case writeLine(if info != nil: info.ExceptionRecord else: nil, sig)
     of wroteLine:
       let ended = dumpFault(info)
       if ended != dumpWritten: writeNoDump(ended)
       let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
+      # VIEWSEG_FAULT_END_HOLD=1, read at arm: a test waits here so a hand-on shows.
+      if endHoldMs != 0: sleep(endHoldMs)
       discard terminateProcess(getCurrentProcess(), int(code))
       result = false
     of lineTaken:
       awaitDump()
-      result = true
+      let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
+      discard terminateProcess(getCurrentProcess(), int(code))
+      result = false
     of lineClosed: result = true
 
   proc onFault(info: ptr ExceptionPointers): clong {.stdcall.} =
-    ## The top-level filter. A fault that wrote the line ends the process in
-    ## `report`; only a fault that wrote nothing goes on to the previous filter.
+    ## The top-level filter. A fault that wrote the line, or a second fault
+    ## after that dump, ends the process in `report`. Only a fault after the
+    ## disarm goes on to the previous filter.
     if report(info, 0):
       result = if previousFilter != nil: previousFilter(info) else: ExceptionContinueSearch
     else:
@@ -384,9 +394,10 @@ when defined(windows):
 
   proc onSignal(sig: cint) {.noconv.} =
     ## The C runtime's signal for a fault on this thread, an abort or a raise.
-    ## A fault that wrote the line ends the process in `report`. Otherwise the
-    ## handler installed before, else the system's default. Without the
-    ## runtime's exception, the main thread's live note stands in.
+    ## A fault that wrote the line, or a second fault after that dump, ends the
+    ## process in `report`. After the disarm, the handler installed before runs,
+    ## else the system's default. Without the runtime's exception, the main
+    ## thread's live note stands in.
     var info: ptr ExceptionPointers = nil
     if sig != SIGABRT:
       info = cast[ptr ExceptionPointers](signalException()[])
@@ -419,6 +430,10 @@ when defined(windows):
     ## that stays open until `disarmFaultLine`.
     result = false
     if not installed and handle notin [0, INVALID_HANDLE_VALUE]:
+      var hold: array[8, char]
+      let n = getEnvironmentVariableA("VIEWSEG_FAULT_END_HOLD", cast[cstring](addr hold[0]),
+        uint32(hold.len))
+      endHoldMs = if n == 1 and hold[0] == '1': 3_000'i32 else: 0'i32
       reserveOverflowStack()
       lineHandle = handle
       imageBase = cast[uint](getModuleHandleW(nil))

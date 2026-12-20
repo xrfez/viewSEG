@@ -40,6 +40,10 @@
 ## (checkWarning under wine: "fault: @[...main thread 800 — SIGSEGV: Illegal
 ## storage access...]"). A worker faulting while another thread holds the heap
 ## lock was handed on and never ended ("heapheld did not end by itself").
+## Without the second fault ending the process after the dump (it returned
+## true, so the previous filter or handler ran), two workers faulting
+## together, or a signal after another fault claimed the line, write HANDED
+## while the first end waits: "handed: HANDED", "handedsignal: HANDED".
 ## Without the crash file's text and the dump's size in that message, a child
 ## that did not end said only "did not end by itself". Without the worker
 ## saying it runs before the holder takes the heap lock, a holder that locked
@@ -226,7 +230,8 @@ when defined(windows) and not defined(console):
     STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, Handle, setHandleInformation, HANDLE_FLAG_INHERIT,
     createEvent, setEvent, createFileW, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS,
     FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE
-  from viewSEG/platform/faultline import armFaultLine, disarmFaultLine, OverflowReserve
+  from viewSEG/platform/faultline import armFaultLine, disarmFaultLine, faultUnderWay,
+    OverflowReserve
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
   type
@@ -286,6 +291,7 @@ when defined(windows) and not defined(console):
     gate, arrived, released: Handle ## events of the multi-thread modes
     filterCalls = 0                 ## a test filter's calls; the second is thread B's
     previous: Filter                ## the filter the test filter calls through to
+    handedHandle: Handle            ## side file a handed-on fault writes HANDED into
 
   proc say(text: string) {.nimcall, gcsafe, raises: [].} =
     var written: int32
@@ -464,6 +470,19 @@ when defined(windows) and not defined(console):
     ## Installed over the line's filter and calling through to it.
     say("later filter\n")
     result = if previous != nil: previous(info) else: 0
+
+  proc markHanded(info: pointer): clong {.stdcall.} =
+    ## Installed before the line's filter: writes HANDED if a fault is handed on.
+    const text = "HANDED\n"
+    var written: int32
+    discard writeFile(handedHandle, text.cstring, 7, addr written, nil)
+    result = 0
+
+  proc markSignal(sig: cint) {.noconv.} =
+    ## Installed before the line's handler: writes HANDED if a signal is handed on.
+    const text = "HANDED\n"
+    var written: int32
+    discard writeFile(handedHandle, text.cstring, 7, addr written, nil)
 
   proc run(worker: proc () {.thread, nimcall.}) =
     var thread: Thread[void]
@@ -722,6 +741,42 @@ when defined(windows) and not defined(console):
 
   proc noRedirect(path: string; diagnostics: var bool): CloseCrash {.nimcall.} = nil
 
+  proc checkNotHanded(dir, mode: string) =
+    ## Two faults, the second while the first end waits. A handler installed
+    ## before the line writes HANDED if that fault is handed on. The process
+    ## must end by itself, with one fault line and no HANDED. A signal's second
+    ## fault ends with code 1 (no exception); the thread that wrote the line
+    ## would have ended with the access violation.
+    for desktop in [true, false]:
+      let session = dir / ((if desktop: "desktop-" else: "") & mode & ".log")
+      let mark = session.changeFileExt("handed")
+      var ended = true
+      var code = 0
+      var text = ""
+      try:
+        if desktop:
+          code = int(launch(mode, session))
+          let crash = session.changeFileExt("crash")
+          if fileExists(crash): text = readFile(crash)
+        else:
+          let run = runChild(@[mode, session])
+          ended = run.ended
+          code = run.code
+          text = run.output
+      except AssertionDefect as e:
+        ended = false
+        text = e.msg
+      let label = (if desktop: "desktop-" else: "") & mode
+      doAssert fileExists(mark), mode & ": no side file"
+      doAssert "HANDED" notin readFile(mark), mode & ": HANDED"
+      doAssert ended and code != 0, label & " did not end: " & text
+      doAssert text.count("Fault: ") == 1, label & ": " & $text.count("Fault: ") &
+        " lines: " & text
+      doAssert NilStore in text, label & ": " & text
+      doAssert "SIGSEGV: Illegal storage access" notin text, label & " handed on: " & text
+      if mode == "handedsignal":
+        doAssert (code and 0xFF) == 1, label & ": exit " & $code
+
   proc checkWarning(dir: string) =
     ## The next start quotes the line, alone or before Nim's own.
     for (mode, after) in [("workerfault", ""), ("fault", "")]:
@@ -814,6 +869,14 @@ proc child(mode, session: string) =
       released = createEvent(nil, 1, 0, nil)
       if mode == "nested": discard setUnhandledExceptionFilter(secondFault)
       if mode == "quitfault": discard setUnhandledExceptionFilter(heldFault)
+      if mode in ["handed", "handedsignal"]:
+        putEnv("VIEWSEG_FAULT_END_HOLD", "1")
+        handedHandle = createFileW(newWideCString(session.changeFileExt("handed")),
+          GENERIC_WRITE, FILE_SHARE_READ, nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+        doAssert handedHandle != 0 and handedHandle != INVALID_HANDLE_VALUE,
+          mode & ": no side file"
+      if mode == "handed": discard setUnhandledExceptionFilter(markHanded)
+      if mode == "handedsignal": discard c_signal(SIGSEGV, markSignal)
       let filter = setUnhandledExceptionFilter(nil)
       discard setUnhandledExceptionFilter(filter)
       let segv = c_signal(SIGSEGV, nil)
@@ -876,6 +939,21 @@ proc child(mode, session: string) =
       sleepFor(100)
       discard setEvent(gate)
       joinThreads(threads)
+    of "handed":
+      var threads: array[2, Thread[void]]
+      for t in threads.mitems: createThread(t, gatedWorker)
+      sleepFor(100)
+      discard setEvent(gate)
+      joinThreads(threads)
+    of "handedsignal":
+      var thread: Thread[void]
+      createThread(thread, faultWorker)
+      let start = getMonoTime()
+      while not faultUnderWay() and (getMonoTime() - start).inMilliseconds < 5_000:
+        sleepFor(10)
+      if not faultUnderWay(): quit(7)
+      discard raiseSignal(SIGSEGV)
+      joinThread(thread)
     of "quitlocked": # the quit meets a dump stuck behind the faulting worker's heap lock
       discard setErrorMode(SemNoFaultBox)
       var thread: Thread[void]
@@ -972,6 +1050,8 @@ proc main*() =
     checkEnds(dir, "heaplater", EndsWithin div 1000, late = true)
     checkLate(dir)
     checkWarning(dir)
+    checkNotHanded(dir, "handed")
+    checkNotHanded(dir, "handedsignal")
     checkLateDump(dir)
   block hang:
     # A child that does not end is ended by the test and reported as not ended.
