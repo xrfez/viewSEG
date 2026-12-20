@@ -15,6 +15,8 @@
 ## left out, "an override is not joined to its live pick". With stale marks drawn
 ## in outline, "a stale line-mode override has no dimmed ink".
 ## With stored marks added before the pick lines, "a pick line covers a stored mark".
+## With the old cap of 2000 marked traces put back in line mode,
+## "line mode draws 4000 ticks, wanted every mark".
 
 import std/[math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
@@ -338,7 +340,7 @@ proc main*() =
     # picks hidden: no stored kind is shown; the overlay's other switches leave them be
     for k in bmKept .. bmOverride:
       doAssert not k.shows(false, true) and k.shows(true, false), "a stored mark and the picks"
-    # a line (3000 traces in 600 pixels) draws a marked trace on its own, to a cap
+    # a line (3000 traces in 600 pixels) draws every marked trace on its own
     const n = 3000
     let big = made(n)
     var all = newSeq[int](n)
@@ -355,16 +357,26 @@ proc main*() =
       if m.kind == bmKept: inc ticks
       elif m.kind == bmPick:
         doAssert ticks == 0, "a pick line covers a stored mark"
-    doAssert ticks == 2 * MaxLineMarks, "line mode draws " & $ticks & " ticks, wanted the cap"
-    var partlyOut = big
-    for i in 0 ..< n - MaxLineMarks:
-      partlyOut.pickMs[i] = 5000
-    let visible = breakGeometry(partlyOut, all, lay, vw, TimeDown, plot, stored = many,
+    doAssert ticks == 2 * n, "line mode draws " & $ticks & " ticks, wanted every mark"
+    # 10,000 keptRows verdicts on a 12,000-trace record: all 20,000 ticks are seen
+    const nBig = 12000
+    var huge = made(nBig)
+    for i in 0 ..< nBig: # every pick inside the 2000 ms window
+      huge.pickMs[i] = 100 + 0.1 * float64(i)
+      huge.modelMs[i] = huge.pickMs[i]
+    var allBig = newSeq[int](nBig)
+    for i in 0 ..< nBig: allBig[i] = i
+    var keptRows: seq[PickMark]
+    for i in 0 ..< 10000: keptRows.add mark(i, pvGood, huge)
+    let layBig = PanelLayout(traces: nBig, samples: 1000, dtMs: 2, t0Ms: 0)
+    let vwBig = Viewport(traces: Span(lo: -0.5, hi: nBig.float64 - 0.5),
+      timeMs: Span(lo: 0, hi: 2000), columns: 600, rows: 400)
+    let gBig = breakGeometry(huge, allBig, layBig, vwBig, TimeDown, plot, stored = keptRows,
       basis = basis)
     ticks = 0
-    for m in visible.marks:
+    for m in gBig.marks:
       if m.kind == bmKept: inc ticks
-    doAssert ticks == 2 * MaxLineMarks, "off-screen verdicts consume the line-mode cap"
+    doAssert gBig.lines and ticks == 20000, "line mode draws " & $ticks & " of 20000 ticks"
     let verdicts = rows & @[mark(6, pvNone, b, some(350.0))]
     for lines in [false, true]:
       let (picks, order, layout, view) = if lines: (big, all, lay, vw) else: (b, shown, layout, view)
