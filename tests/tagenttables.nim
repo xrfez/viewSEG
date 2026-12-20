@@ -202,7 +202,8 @@
 ## gone; with the reason cut at its first full stop, the 0.5 ms record's row ("...is 2 ms, this
 ## file is 0."); with the Correlation row not reading the answer's problem, the refused
 ## Correlation's row.
-## Without the trace check, empty Correlation and Envelope windows give a reference type.
+## Without the reference noun's trace check, empty windows index a missing trace.
+## With the reference noun's open-file check removed, the closed record's row says "aux".
 ## Spectrogram options fail when the named part is absent, a different plot is included,
 ## or the named-only check is removed.
 
@@ -212,8 +213,7 @@
 ## Removing either half of its named-part check leaks rows into the overview or another named read.
 ## Removing the F-K view check includes the Spectrogram window.
 ## Without registering vibratorOptions, "the named vibratorOptions part was refused".
-## Without the Details trace check, "empty Vibrator Details must name this record's reference".
-## Without the open-record check, "frozen Vibrator Details must name this record's reference".
+## With the Details wording always using "the", empty Vibrator Details says "the reference".
 ## Removing the Vibrator view check in vibratorDocs includes the Spectrogram window's rows.
 ## Removing the `problem` check on the ground force's rows leaves them available.
 ## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
@@ -2824,7 +2824,7 @@ proc main*() =
       doAssert not st.stateReport(fe, "{}").body.hasKey("correlationOptions"),
         "the overview includes Correlation options"
 
-  block emptyFileReferenceRows:
+  block fileReferenceRows:
     withFixtures fx:
       var st = initAppState()
       defer: st.shutdown()
@@ -2870,6 +2870,23 @@ proc main*() =
           selected.body["envelopeOptions"]["options"][3]]:
         doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
         doAssert row["label"].getStr == "Use this record's recorded reference", $row
+
+      doAssert st.settle(st.plots[0].result.problem == NoReferenceChosen)
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.sessions.len == 0 and st.plots.len == 2
+      for w in st.plots:
+        doAssert w.traces.len > 0 and not w.frozen
+      let closed = st.stateReport(Frontend(), part)
+      doAssert not closed.isError, $closed.body
+      let correlationRows = closed.body["correlationOptions"]["options"]
+      let areaRows = correlationRows.elems.filterIt(it["id"].getStr.endsWith(".filereference.area"))
+      doAssert areaRows.len == 1, $correlationRows
+      for row in [correlationRows[2], areaRows[0],
+          closed.body["envelopeOptions"]["options"][3]]:
+        let label = row["label"].getStr
+        doAssert row["available"].getBool, $row
+        doAssert label == "Use this record's reference",
+          "closed record must use a neutral reference label: " & label
 
   block correlationErrorAreaRows:
     ## No project reference, and the record has a code-21 trace: the error area's References
@@ -3131,6 +3148,7 @@ proc main*() =
         doAssert st.settle(st.plots[0].traces.len > 0 and not st.plots[0].waiting)
         let filledTip = detailsTip()
         doAssert "B, the " & noun & " and the harmonics" in filledTip, filledTip
+        doAssert fileRefLabel(st.vibRefNoun(st.plots[0])) == "This record's " & noun
 
         let traces = st.plots[0].traces
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id,
@@ -3143,6 +3161,9 @@ proc main*() =
         doAssert frozenTip == st.vibTip(st.plots[0], voDetails)
         doAssert "B, this record's reference and the harmonics" in frozenTip,
           "frozen Vibrator Details must name this record's reference: " & frozenTip
+        doAssert fileRefLabel(st.vibRefNoun(st.plots[0])) == "This record's reference"
+        doAssert st.vibSettingTip(st.plots[0], vsSameSweep).startsWith(
+          "This record's reference against the project's reference")
 
   block vibratorOptionsNamed:
     withFixtures fx:

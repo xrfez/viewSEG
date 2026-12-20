@@ -148,12 +148,9 @@ func vibTip*(st: AppState; w: AnalysisWindow; option: VibOption): string =
       (if forceNote.len > 0: "\n" & forceNote.broken else: "") &
       (if how.len > 0: "\n" & how.broken else: "")
   of voDetails:
-    let reference = if w.traces.len == 0 or st.findTrace(w.traces[0]) < 0:
-      "this record's reference"
-      else: "the " & st.vibRefNoun(w)
     result = "Details" & (if w.params.details: " (on)" else: " (off)") & ": off, the judged " &
       "signal alone, one force plot, the limits table.\nOn, the other ground force, M and B, " &
-      reference & " and the harmonics too, and a table of every signal"
+      st.vibRefWords(w) & " and the harmonics too, and a table of every signal"
   of voSettings:
     result = "Settings: the ground force judged, harmonics, phase picture and top " &
       "frequency" & (if forceNote.len == 0: ", the masses" else: "") &

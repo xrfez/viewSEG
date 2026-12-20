@@ -810,8 +810,9 @@ const
     ## Maximum number of traces per record whose codes the UI thread reads.
 
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
-  ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
-  ## that brings its own: "Use this record's aux reference".
+  ## Names the record's reference for labels. Returns "recorded reference" on a signature
+  ## file or converter SEG-Y and "aux reference" on other open files. Returns "reference"
+  ## when the window has no trace or its file is closed.
 
 func fileReferenceName*(noun: string): string =
   ## What a window calls the record's own reference when it is drawn: "This record's recorded
@@ -1136,19 +1137,17 @@ proc holdsRecordedReference(s: Session): bool =
     for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
   s.isSignature or isConverterLayout(codes)
 
-proc holdsAuxReference(state: AppState; w: AnalysisWindow): bool =
-  # the window's record holds its reference on an auxiliary trace, not as a recorded one
+proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
   let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
-  not (at >= 0 and state.sessions[at].holdsRecordedReference)
+  if at >= 0: result = refNoun(not state.sessions[at].holdsRecordedReference)
+  else: result = "reference"
 
 proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
-  ## What the reference the window's record holds is called: "the recorded reference" on a
-  ## signature file or a converter's SEG-Y, else (a seismic record's auxiliary trace) "the
-  ## aux reference". The file decides, not the window's traces.
-  refWords(state.holdsAuxReference(w))
-
-proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
-  refNoun(state.holdsAuxReference(w))
+  ## Names the reference in a sentence. Uses "this record's reference" when the window has
+  ## no trace or its file is closed.
+  let noun = state.vibRefNoun(w)
+  if noun == "reference": result = "this record's " & noun
+  else: result = "the " & noun
 
 proc askPlot*(state: var AppState; w: int): bool =
   ## Requests the filtered traces for `plots[w]`. The reference check uses the
