@@ -26,12 +26,12 @@ type SliceOption* = enum
   slFolder = "slice.folder"
 
 const
-  NoCarry* = "This recording's headers cannot be carried into the output (it has more than " &
+  NoCarry = "This recording's headers cannot be carried into the output (it has more than " &
     "one record, or is in Rev 3 extended recording mode): they are built from the options, " &
     "as Rev 3."
-  ChooseFileTip* = "Open the recording to slice; it is shown in the Seismic window"
-  OpenCut* = "Open the sliced file"
-  ChooseFolderTip* = "Choose a folder: every recording in it is sliced in one run, each to a " &
+  ChooseFileTip = "Open the recording to slice; it is shown in the Seismic window"
+  OpenCut = "Open the sliced file"
+  ChooseFolderTip = "Choose a folder: every recording in it is sliced in one run, each to a " &
     "file of its own in the destination folder"
 
 func alignTip*(a: SliceAlign): string =
@@ -56,20 +56,21 @@ func orderTip*(o: CutOrder): string =
 
 const
   CorrelatedLabel = "Correlated with the project's reference"
-  OptCorrelated* = CorrelatedLabel & "##cut"
-  CorrelatedTip* = "Correlate each record with the project's stored sweep as it is cut and " &
+  CorrelatedTip = "Correlate each record with the project's stored sweep as it is cut and " &
     "write the listen time only: the samples are those of slicing without this, then " &
     "writing the sliced file from Output with Correlated, in one step and one file."
   CorrelatedPilotWhy* = "A recording has no trace for each shot: choose the project's reference " &
     "in References."
-  UseTextTip* = "The SEG-Y text header is the project's template, filled in for this file; " &
+    ## Explains why a pilot trace cannot serve as the sweep for a slice.
+  UseTextTip = "The SEG-Y text header is the project's template, filled in for this file; " &
     "the note that the file was sliced by this program follows its last line, in the cards " &
     "it leaves free. Clear the box for the header a slice writes without one."
-  UseBinaryTip* = "The fields of the project's set are written into the SEG-Y binary file " &
+  UseBinaryTip = "The fields of the project's set are written into the SEG-Y binary file " &
     "header; the rest of it is the slice's own. Clear the box to write none of them."
   OrderOneComponent* = "The recording's headers code fewer than two components, so there " &
     "is nothing to group."
-  OrderKeepsHeaders* = "A SEG-D slice that keeps the recording's headers cannot reorder " &
+    ## Explains why the trace order menu disables grouping for a single component.
+  OrderKeepsHeaders = "A SEG-D slice that keeps the recording's headers cannot reorder " &
     "its traces: it is written in the recording's order."
 
 func alignOf*(k: SliceAlignKind): SliceAlign =

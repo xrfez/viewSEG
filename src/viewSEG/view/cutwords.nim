@@ -5,12 +5,8 @@
 
 import std/[math, strutils]
 import ../core/[cutgather, writeest]
-from ../core/slicedocs import NoCarry, ChooseFileTip, OpenCut, ChooseFolderTip, alignTip, orderTip,
-  OptCorrelated, CorrelatedTip, CorrelatedPilotWhy, UseTextTip, UseBinaryTip, OrderOneComponent,
-  OrderKeepsHeaders
-export NoCarry, ChooseFileTip, OpenCut, ChooseFolderTip, alignTip, orderTip,
-  OptCorrelated, CorrelatedTip, CorrelatedPilotWhy, UseTextTip, UseBinaryTip, OrderOneComponent,
-  OrderKeepsHeaders
+from ../core/slicedocs import alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
+export alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
 export cutRefusal, standardExt, defaultName
 import processSEG/continuous/slice
 
