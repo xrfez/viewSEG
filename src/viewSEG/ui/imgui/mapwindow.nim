@@ -996,8 +996,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.drawSpreads(view, plot, ink, t, marks)
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
-      mu.folds.drawFoldLegend(mu.renderer.foldKey, st, pos, size, scale, st.unitsOf, ink, marks,
-        igGetFontSize() / t.metrics.fontSize)
+      mu.folds.drawFoldLegend(mu.renderer.foldKey, st, pos, size, scale, st.unitsOf, ink, marks)
       mu.drawColourLegend(st, pos, ink, t, marks)
       if mu.hovered.len > 0:
         let said = stationTip(st, mu, mu.hovered[0])

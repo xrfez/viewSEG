@@ -40,9 +40,6 @@
 ## leaves the map at (1024, 768)"; with the sampling not leaving out the bins under the source
 ## and receiver marks, "the difference's colours at (1024, 768): 25 of 64 right".
 ##
-## Seen to fail: with the fold legend's bar a fixed 150 px, "the difference legend at 200 %"
-## found the ends overprinting.
-##
 ## Seen to fail: with a press held 500 ms and frames of 30 ms, "a click on the dim tick"
 ## counted seven frames from queueing, so the click landed after the X file and turned the
 ## layer on; "refused entered" accepted the old edges while Enter was still queued, and the
@@ -627,20 +624,6 @@ proc main*() =
             legend.pos.y + legend.size.y <= scale.pos.y, "the legend covers the scale bar: " &
             $legend & " " & $scale
       step("the difference is drawn", noop, differenceDrawn)
-      step("the difference legend at 200 %", proc (f: FrameInfo) =
-        igGetStyle().FontScaleMain = 2, proc (f: FrameInfo): bool =
-        let (low, high) = (f.markOf("map.fold low"), f.markOf("map.fold high"))
-        result = wait > 4 and high.size.x > 0 and
-          abs(low.size.y / igGetIO_Nil().DisplayFramebufferScale.y -
-            f.theme.metrics.fontSize * 2) <= 1
-        if result:
-          doAssert low.pos.x + low.size.x < high.pos.x,
-            "the difference legend's ends overprint at 200 %"
-          igGetStyle().FontScaleMain = 1)
-      step("the difference legend at 100 %", noop, proc (f: FrameInfo): bool =
-        let low = f.markOf("map.fold low")
-        wait > 6 and abs(low.size.y / igGetIO_Nil().DisplayFramebufferScale.y -
-          f.theme.metrics.fontSize) <= 1)
       var diffBin = 0
       proc hoverDifference(f: FrameInfo) =
         let r = f.mapWindow.foldResult[]

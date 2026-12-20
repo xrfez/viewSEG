@@ -423,13 +423,12 @@ func foldFrameChanged*(fu: FoldUi; st: AppState): bool {.inline.} =
   fu.foldFor != fu.foldStamp(st)
 
 proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVec2_c;
-    scale: tuple[lo, hi: ImVec2_c]; unit: string; ink: MapInk; marks: var Marks; uiScale: float32) =
+    scale: tuple[lo, hi: ImVec2_c]; unit: string; ink: MapInk; marks: var Marks) =
   ## The fold's colour bar in the plot's bottom-right corner: 0 to the highest fold, or for
   ## the difference the diverging bar from the most short of the plan to the most more than
   ## planned. Where it would cover the scale bar (`scale`, bottom-left: a narrow window) it
   ## stands above it. A title wider than the plot wraps at the plot's width, so the legend
-  ## stays inside the map. The bar, its height and the gaps grow with `uiScale` (the font
-  ## size over the theme's base size), as the text does.
+  ## stays inside the map.
   let r = fu.foldNow(st)
   fu.foldLegend = ""
   if r.isNil or foldKey == 0: return
@@ -441,14 +440,14 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   let top = if diff: $r.maxFold & " short" else: "0"
   let mid = if diff: "0" else: ""
   let high = if diff: $r.maxFold & " more" else: $r.maxFold
-  let pad = 6'f32 * uiScale
+  let pad = 6'f32
   let wrapW = max(1'f32, size.x - 20 - 2 * pad) # the plot less the corner gap and the padding
   let ts = igCalcTextSize(title.cstring, nil, false, wrapW)
   let hs = igCalcTextSize(high.cstring, nil, false, -1)
-  let barW = (if diff: 150'f32 else: 110'f32) * uiScale
-  let barH = 10'f32 * uiScale
+  let barW = if diff: 150'f32 else: 110'f32
+  let barH = 10'f32
   let w = max(barW, ts.x) + 2 * pad
-  let h = ts.y + barH + hs.y + 2 * pad + 2 * uiScale
+  let h = ts.y + barH + hs.y + 2 * pad + 2
   var hi = ImVec2_c(x: pos.x + size.x - 10, y: pos.y + size.y - 10)
   if scale.hi.x > scale.lo.x and hi.x - w < scale.hi.x + 6:
     hi.y = scale.lo.y - 6 # beside it there is no room: above it
@@ -457,7 +456,7 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   let c = u32(ink.outline)
   ImDrawList_AddText_FontPtr(dl, igGetFont(), igGetFontSize(),
     ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil, wrapW, nil)
-  let y0 = lo.y + pad + ts.y + 2 * uiScale
+  let y0 = lo.y + pad + ts.y + 2
   let steps = 32
   for k in 0 ..< steps:
     let a = lo.x + pad + barW * float32(k) / float32(steps)
@@ -468,17 +467,12 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
       u32(col), 0, 0)
   ImDrawList_AddRect(dl, ImVec2_c(x: lo.x + pad, y: y0), ImVec2_c(x: lo.x + pad + barW,
     y: y0 + barH), c, 0, 1, 0)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + uiScale), c, top.cstring, nil)
-  let tops = igCalcTextSize(top.cstring, nil, false, -1)
-  marks.markRect("map.fold low", ImVec2_c(x: lo.x + pad, y: y0 + barH + uiScale),
-    ImVec2_c(x: lo.x + pad + tops.x, y: y0 + barH + uiScale + tops.y))
-  marks.markRect("map.fold high", ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + uiScale),
-    ImVec2_c(x: lo.x + pad + barW, y: y0 + barH + uiScale + hs.y))
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 1), c, top.cstring, nil)
   if mid.len > 0:
     let ms = igCalcTextSize(mid.cstring, nil, false, -1)
-    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + (barW - ms.x) / 2, y: y0 + barH + uiScale),
+    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + (barW - ms.x) / 2, y: y0 + barH + 1),
       c, mid.cstring, nil)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + uiScale), c,
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + 1), c,
     high.cstring, nil)
   marks.markRect("map.fold legend", lo, hi)
 
