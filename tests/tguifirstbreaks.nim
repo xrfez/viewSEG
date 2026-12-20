@@ -28,6 +28,10 @@
 ## Without the stale suffix, "the key does not say marked 1, stale after a kill".
 ## Without named line-mode stored marks, "the kept verdict is missing in line mode".
 ## With the key counting the whole file, "the second record's key counts the first record's mark".
+## Without the stored-mark readout, hovering the marked trace loses its verdict and reason.
+## Ignoring the pick visibility switch adds the mark to the readout with picks hidden.
+## Ignoring the trace match adds the next trace's mark to the unmarked trace's readout.
+## Ignoring the end of the mark rows raises an IndexDefect when there are no marks.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -306,6 +310,15 @@ proc main*() =
         var d = f.panel.layers[0].display
         d.firstBreaks = on
         f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+      proc hoverTrace(f: FrameInfo; trace: int) =
+        let plot = f.markOf("plot.data")
+        f.moveMouse(f.panel.view.screenAt(plot, DataPoint(x: float64(trace), tMs: 200)))
+      proc readoutIs(f: FrameInfo; trace: int; suffix: string): bool =
+        result = f.pick.found and f.pick.trace == trace and f.markOf("status.firstbreak").size.x > 0
+        if result:
+          let k = f.core.findPanel(MainPanel)
+          let base = f.core.shownBreaks(k).readoutText(trace)
+          doAssert f.pick.breaks == base & suffix, "wrong stored-mark readout: " & f.pick.breaks
       steps.add Step(name: "overlay on", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool =
         if not f.ready: return false
@@ -335,6 +348,10 @@ proc main*() =
           doAssert f.markOf("plot.first break key marked 1").size.x > 0,
             "the key does not say marked 1 for a current verdict"
           currentBasis = f.core.shownPickRows(k)[0].basis)
+      steps.add Step(name: "hover an unmarked trace", act: proc (f: FrameInfo) = f.hoverTrace(0),
+        done: proc (f: FrameInfo): bool = f.readoutIs(0, ""))
+      steps.add Step(name: "hover the marked trace", act: proc (f: FrameInfo) = f.hoverTrace(1),
+        done: proc (f: FrameInfo): bool = f.readoutIs(1, "; agent: good, a clear break"))
       steps.add Step(name: "a kill makes the verdict stale", act: proc (f: FrameInfo) =
         let k = f.core.findPanel(MainPanel)
         let base = f.core.sessions[f.core.shownFile(k)].base
@@ -347,12 +364,17 @@ proc main*() =
             "the key does not say marked 1, stale after a kill"
           doAssert f.markOf("plot.first break kept 1").size.x > 0,
             "the stale verdict is missing in line mode")
+      steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) = f.hoverTrace(1),
+        done: proc (f: FrameInfo): bool =
+        f.readoutIs(1, "; agent: good, a clear break, judged with other pick settings"))
       steps.add Step(name: "picks hidden", act: proc (f: FrameInfo) =
         f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
         result = not f.panel.layers[0].display.breakShowPicks
         if result:
           doAssert f.markOf("plot.first break key marked").size.x == 0
           doAssert f.markOf("plot.first break kept 1").size.x == 0)
+      steps.add Step(name: "hover with picks hidden", act: proc (f: FrameInfo) = f.hoverTrace(1),
+        done: proc (f: FrameInfo): bool = f.readoutIs(1, ""))
       steps.add Step(name: "picks shown", act: proc (f: FrameInfo) =
         f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
         f.panel.layers[0].display.breakShowPicks and

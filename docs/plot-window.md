@@ -669,6 +669,9 @@ individual shape over the pick lines. The key counts marks in the record's file 
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
+Hovering a marked trace with the overlay on and picks shown appends who made each mark,
+its verdict, up to 60 characters of its reason, any override in file time, and why the
+mark is stale to the first-break readout in the status bar.
 
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
@@ -688,8 +691,9 @@ the other alone; a hidden one stays in the key, dimmed with a hollow swatch and 
 struck through, and a second click shows it again. The line joining a pick to the model is
 drawn only while both are shown; with only the picks shown, a pick off the model keeps its
 heavier look. With both hidden the plot has no overlay drawing but the key stays (the overlay
-is still on). Hiding changes nothing else: the status bar, the tooltip, the counts and the
-agent's `firstBreaks` state are the same. The popover also has **Show picks** and **Show
+is still on). The computed first-break readout, the tooltip, the pick counts and the
+agent's `firstBreaks` state are the same. Hiding picks also hides the stored marks and
+their part of the readout. The popover has **Show picks** and **Show
 model** boxes at the top of its "Colours and size" part, and the small wheel at the key's end
 opens the popover (a click on the key's "given" or count part does too). The two switches are
 `breakShowPicks` and `breakShowModel` in `settings.nif` and are always written. The agent's
@@ -849,8 +853,8 @@ component ordinals and the station has exactly one live trace of each (SEG-Y tra
 ordinals 1 to 3, sensor type 0). The components share the value from the sums of their powers.
 A component can be flat if the total power is positive in both windows. A hydrophone has its
 own value. Only samples in the trace's two windows count. The record's figure is the median of
-its measured traces, with "n of m measured". The status bar's first-break words end with the
-trace's value, "SNR 12.3 dB",
+its measured traces, with "n of m measured". The status bar's computed first-break readout
+includes the trace's value, "SNR 12.3 dB",
 or why it has none ("SNR not measured: killed", "dead in the headers", "no first-break model
 time", "no room before the first break", "constant samples before the first break",
 "constant samples after the first break", "another component of its node is not measured", "its

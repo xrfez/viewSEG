@@ -102,7 +102,7 @@ import ../../core/[components, editmarks, explain, geometry, openchoice, state,
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, editwait, plotink,
   theme, timeaxis]
-from ../../core/app/pickstate import basisOf, emptyMarkRows
+from ../../core/app/pickstate import basisOf, emptyMarkRows, firstMark, markWords, staleOf
 from ../../core/records/pickstore import PickMark
 from ../../core/optiondocs import OptionDoc
 from ../../core/seismicdocs import seismicDocs
@@ -1079,7 +1079,7 @@ proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
 
 proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts;
     marks: var Marks; res: var PanelOutput; ask: ViewAsk; ppi: float64;
-    breaks: FirstBreaks; rows: openArray[PickMark]; basis: uint64) =
+    breaks: FirstBreaks; rows: seq[PickMark]; basis: uint64) =
   ## The display header and the plot of `panels[k]`, and the mouse and keys
   ## over it, turned as its display says.
   # Aliases, not copies: a `let` would copy the panel's tiles every frame.
@@ -1370,8 +1370,17 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let bi = st.breaksIndex(k)
         if bi >= 0:
-          res.pick.breaks = breaks.readoutText(res.pick.trace, st.editsOf(k),
-            st.cachedEffective(k).killed.binarySearch(res.pick.trace) >= 0)
+          let trace = res.pick.trace
+          res.pick.breaks = breaks.readoutText(trace, st.editsOf(k),
+            st.cachedEffective(k).killed.binarySearch(trace) >= 0)
+          if layer.display.breakShowPicks:
+            var i = rows.firstMark(trace)
+            while i < rows.len and rows[i].trace == trace:
+              let mark {.cursor.} = rows[i]
+              let stale = mark.staleOf(basis, breaks.pickOf(trace))
+              res.pick.breaks.addSep("; ")
+              res.pick.breaks.add mark.markWords(stale)
+              inc i
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
         if res.pick.found and res.pick.position >= 0:
