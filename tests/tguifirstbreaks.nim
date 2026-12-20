@@ -29,13 +29,15 @@
 ## Without named line-mode stored marks, "the kept verdict is missing in line mode".
 ## With the key counting the whole file, "the second record's key counts the first record's mark".
 ## Without the stored-mark readout, hovering the marked trace loses its verdict and reason.
+## Without the completion check, recomputing picks shows a verdict with a false stale reason.
+## Without the file-time label, a shifted pick and its override read as times on the same scale.
 ## Ignoring the pick visibility switch adds the mark to the readout with picks hidden.
 ## Ignoring the trace match adds the next trace's mark to the unmarked trace's readout.
 ## Ignoring the end of the mark rows raises an IndexDefect when there are no marks.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, importutils, math, monotimes, options, os, strutils]
 from parseSEG import TraceKeys
 import viewSEG/core/[geometry, orientation, state, viewport]
 import viewSEG/ui/imgui/app
@@ -291,7 +293,7 @@ proc main*() =
     ## "plot.first break kept N"; not with the overlay off.
     withFixtures fx:
       const WideTraces = 600
-      const CurrentSuffix = "; agent: good, a clear break"
+      const CurrentSuffix = "; agent: good, a clear break, override 412.0 ms file time"
       const PlotMenu = "plot.menu.kill"
       let file = fx.customShot("marks.sgy", WideTraces + Traces,
           proc (i: int; k: var TraceKeys): float64 =
@@ -318,7 +320,7 @@ proc main*() =
         result = f.pick.found and f.pick.trace == trace and f.markOf("status.firstbreak").size.x > 0
         if result:
           let k = f.core.findPanel(MainPanel)
-          let base = f.core.shownBreaks(k).readoutText(trace)
+          let base = f.core.shownBreaks(k).readoutText(trace, f.core.editsOf(k))
           doAssert f.pick.breaks == base & suffix, "wrong stored-mark readout: " & f.pick.breaks
       steps.add Step(name: "overlay on", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool =
@@ -340,7 +342,7 @@ proc main*() =
             f.core.shownPickRows(k).len == 0:
           f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
             trace: f.core.sessions[f.core.shownFile(k)].base + 1, verdict: pvGood,
-            reason: "a clear break"))
+            pickMs: some(412.0), reason: "a clear break"))
         result = f.core.shownPickRows(k).len == 1 and
           f.markOf("plot.first break key marked").size.x > 0
         if result:
@@ -352,9 +354,36 @@ proc main*() =
       steps.add Step(name: "hover an unmarked trace", act: proc (f: FrameInfo) =
         f.moveMouse(f.tracePoint(0)),
         done: proc (f: FrameInfo): bool = f.readoutIs(0, ""))
-      steps.add Step(name: "hover the marked trace", act: proc (f: FrameInfo) =
+      # Hold the computing state for several frames so the test cannot race the picker.
+      privateAccess(FrameInfo)
+      privateAccess(AppState)
+      var finished: FirstBreaks
+      steps.add Step(name: "hover while picks are recomputed", act: proc (f: FrameInfo) =
+        let i = f.core.breaksIndex(f.core.findPanel(MainPanel))
+        finished = f.core.firstBreaks[i]
+        f.ui.core.breaks[i] = FirstBreaks(key: finished.key, state: bkComputing)
+        f.ui.core.breakViews.setLen(0)
         f.moveMouse(f.tracePoint(1)),
-        done: proc (f: FrameInfo): bool = f.readoutIs(1, CurrentSuffix))
+        done: proc (f: FrameInfo): bool =
+        result = f.pick.found and f.pick.trace == 1
+        if result:
+          let k = f.core.findPanel(MainPanel)
+          doAssert f.core.breaksIndex(k) >= 0 and f.core.shownBreaks(k).state == bkComputing
+          doAssert f.pick.breaks.len == 0, "mark during recomputation: " & f.pick.breaks
+          f.ui.core.breaks[f.core.breaksIndex(k)] = finished
+          f.ui.core.breakViews.setLen(0))
+      steps.add Step(name: "hover the shifted marked trace", act: proc (f: FrameInfo) =
+        let k = f.core.findPanel(MainPanel)
+        let base = f.core.sessions[f.core.shownFile(k)].base
+        f.apply(Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1],
+          on: true, ms: 100.0))
+        f.moveMouse(f.tracePoint(1)),
+        done: proc (f: FrameInfo): bool =
+        result = f.readoutIs(1, CurrentSuffix)
+        if result:
+          let shifted = formatFloat(finished.pickOf(1) + 100.0, ffDecimal, 1)
+          doAssert "pick " & shifted & " ms" in f.pick.breaks,
+            "the pick did not shift")
       steps.add Step(name: "open the marked trace's menu", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool =
         if waited == 3: f.pressMouse(f.tracePoint(1), true, button = 3)
@@ -385,7 +414,7 @@ proc main*() =
       steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) =
         f.moveMouse(f.tracePoint(1)),
         done: proc (f: FrameInfo): bool =
-        f.readoutIs(1, "; agent: good, a clear break, judged with other pick settings"))
+        f.readoutIs(1, CurrentSuffix & ", judged with other pick settings"))
       steps.add Step(name: "picks hidden", act: proc (f: FrameInfo) =
         f.click(f.markOf("plot.first break key pick").centre), done: proc (f: FrameInfo): bool =
         result = not f.panel.layers[0].display.breakShowPicks

@@ -30,6 +30,7 @@
 ## misreading an absent pick, or treating a match as stale failed `staleMarks`.
 ## Cutting a blank reason crashed the readout check. Dropping the 60-character limit
 ## or omitting the override failed the stale override's readout check.
+## Omitting the file-time label failed the stale override readout check.
 ## Including the verdict word for an override alone failed the override-only readout check.
 ## Dropping the gather flag failed the full gather stale readout check.
 ## Shortening the picks table's gather stale reason failed the exact check on the returned row.
@@ -284,10 +285,11 @@ proc staleMarks() =
     let shortReason = repeat("é", 60)
     overridden.reason = shortReason & " extra evidence"
     doAssert overridden.markWords(msBasisChanged, gathered = false) ==
-      "agent: bad, " & shortReason & ", override 412.0 ms, judged with other pick settings",
+      "agent: bad, " & shortReason & ", override 412.0 ms file time, judged with other pick settings",
       "the stale override's words and 60-character reason"
     let user = PickMark(source: psUser, pickMs: some(412.0))
-    doAssert user.markWords(msCurrent, gathered = false) == "user: override 412.0 ms",
+    doAssert user.markWords(msCurrent, gathered = false) ==
+      "user: override 412.0 ms file time",
       "an override-only readout included a verdict or an empty field"
     const GatherStale = "judged with other pick settings or on another view of the trace"
     let unjudged = PickMark(source: psAgent, verdict: pvCannotJudge, reason: "low SNR")

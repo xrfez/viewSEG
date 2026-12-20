@@ -397,7 +397,7 @@ func staleWords*(stale: MarkStale; gathered: bool): string =
 
 func markWords*(mark: PickMark; stale: MarkStale; gathered: bool): string =
   ## Gives the source, any verdict, up to 60 characters of the reason, any override
-  ## in file time, and any stale reason. A gather's basis mismatch can also mean
+  ## labelled as file time, and any stale reason. A gather's basis mismatch can also mean
   ## another view of the trace.
   result = $mark.source & ": "
   let start = result.len
@@ -408,7 +408,7 @@ func markWords*(mark: PickMark; stale: MarkStale; gathered: bool): string =
     result.add runeSubStr(mark.reason, 0, 60)
   if mark.pickMs.isSome:
     result.addSep(", ", start)
-    result.add "override " & formatFloat(mark.pickMs.get, ffDecimal, 1) & " ms"
+    result.add "override " & formatFloat(mark.pickMs.get, ffDecimal, 1) & " ms file time"
   case stale
   of msCurrent: discard
   of msBasisChanged:

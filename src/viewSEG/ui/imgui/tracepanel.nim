@@ -1373,7 +1373,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
           let trace = res.pick.trace
           res.pick.breaks = breaks.readoutText(trace, st.editsOf(k),
             st.cachedEffective(k).killed.binarySearch(trace) >= 0)
-          if layer.display.breakShowPicks:
+          if layer.display.breakShowPicks and breaks.state == bkDone:
             var i = rows.firstMark(trace)
             while i < rows.len and rows[i].trace == trace:
               let mark {.cursor.} = rows[i]
