@@ -5,9 +5,10 @@
 ## job-table writes (a shot-log merge, a clear, a survey fill), reads it again; the
 ## colours drawn stay until the new read is complete.
 
-import std/[math, options, strutils, tables]
+import std/[math, options, tables]
 import ../[geometry, mapkinds]
 import ../records/[jobcountread, storeprotocol, storethread]
+from ../valuetext import trimFloat
 
 export ColourBy
 
@@ -98,11 +99,6 @@ func stationAttrKey(line, point: float64): (int64, int64) =
 
 func countSide(n: int): CountSide =
   if n == 1: cnSources else: cnReceivers
-
-func trimFloat*(value: float64; precision: range[0..32] = 4): string =
-  ## Rounds to `precision` decimal places and trims trailing fractional zeros.
-  result = formatFloat(value, ffDecimal, precision)
-  result.trimZeros()
 
 func faultOf(a: StationAttr): tuple[known: bool; value: int64; error: float64; err: bool] =
   for f in CountFault:

@@ -1641,6 +1641,7 @@ value, with a no-data swatch. Point at a station to see a description such as "f
 **Mean SNR** divides the pooled sum in dB by the number of measured units at each station.
 Rows with zero measured units contribute nothing. The legend runs from blue at the lowest
 measured station mean to yellow at the highest, with labels rounded to one decimal place.
+The colour bar grows with the UI scale. Values that round to zero are labelled `0`.
 A single measured value uses the midpoint.
 Unmeasured stations use the "not measured" swatch. With no measurements the legend shows
 only that swatch. Point at a measured station to see its mean and count, for example

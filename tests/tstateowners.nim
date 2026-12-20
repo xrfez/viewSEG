@@ -152,7 +152,6 @@ const
   Question = "Could this live in the feature's module under core/app/?"
   # (importer, imported) let through the import rule. A pair that is gone fails.
   AllowedImports = [
-    ("core/app/foldcopy", "core/app/mapcounts"), # shared tooltip number formatting
     ("core/app/foldcopy", "core/app/mapfold"),
     ("core/app/gatheredits", "core/app/gathersources"),
     ("core/app/jobcountadd", "core/app/jobcountcommit"),

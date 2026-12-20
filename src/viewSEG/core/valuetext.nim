@@ -1,4 +1,4 @@
-## A number as the plots' readouts and tips say it.
+## Number formatting for plot readouts, legends and tips.
 
 import std/[math, strutils]
 
@@ -15,4 +15,11 @@ func valueText*(x: float64; digits = 3): string =
   if '.' in result:
     result = result.strip(leading = false, chars = {'0'})
     if result.endsWith("."): result.setLen result.len - 1
+  if result == "-0": result = "0"
+
+func trimFloat*(value: float64; precision: range[0..32] = 4): string =
+  ## Rounds to `precision` decimal places and trims trailing fractional zeros.
+  ## Values that round to zero are written as "0".
+  result = formatFloat(value, ffDecimal, precision)
+  result.trimZeros()
   if result == "-0": result = "0"

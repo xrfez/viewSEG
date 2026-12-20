@@ -55,6 +55,7 @@ import imguin/cimgui
 import ../../core/app/mapcounts
 import ../../core/[explain, foldgrid, foldjobs, geometry, join, mapdocs, optiondocs, state,
   underlayrows]
+from ../../core/valuetext import trimFloat
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
@@ -676,8 +677,9 @@ func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
   let station = st.survey.layers[i].points[p.role].station[p.point]
   st.mapCounts.tipAt(station.line, station.point)
 
-proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
-  ## Draws the published scale and the swatch for stations without a stored figure.
+proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; t: Theme;
+    marks: var Marks) =
+  ## Draws the published scale with a bar that grows with the UI font, and the missing swatch.
   if not st.colourReady: return
   let by = st.settings.map.colourBy
   let snr = by == cbSnr
@@ -696,7 +698,7 @@ proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks
   let ts = igCalcTextSize(title.cstring, nil, false, -1)
   let hs = igCalcTextSize(high.cstring, nil, false, -1)
   let pad = 6'f32
-  let barW = 110'f32
+  let barW = 110'f32 * (igGetFontSize() / t.metrics.fontSize)
   let barH = 10'f32
   let w = max(barW, ts.x) + 2 * pad
   let scaleH = if showRange: barH + hs.y else: 0'f32
@@ -723,9 +725,14 @@ proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks
         c, low.cstring, nil)
       label.add low
     else:
-      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y0 + barH + 1), c, low.cstring, nil)
-      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + barW - hs.x, y: y0 + barH + 1),
-        c, high.cstring, nil)
+      let y = y0 + barH + 1
+      let lowPos = ImVec2_c(x: x, y: y)
+      let highPos = ImVec2_c(x: x + barW - hs.x, y: y)
+      let ls = igCalcTextSize(low.cstring, nil, false, -1)
+      ImDrawList_AddText_Vec2(dl, lowPos, c, low.cstring, nil)
+      ImDrawList_AddText_Vec2(dl, highPos, c, high.cstring, nil)
+      marks.markRect("map.colour low", lowPos, ImVec2_c(x: x + ls.x, y: y + ls.y))
+      marks.markRect("map.colour high", highPos, ImVec2_c(x: x + barW, y: y + hs.y))
       label.add low & " .. " & high
     swatchY += barH + 14
   else:
@@ -984,7 +991,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
       mu.folds.drawFoldLegend(mu.renderer.foldKey, st, pos, size, scale, st.unitsOf, ink, marks)
-      mu.drawColourLegend(st, pos, ink, marks)
+      mu.drawColourLegend(st, pos, ink, t, marks)
       if mu.hovered.len > 0:
         let said = stationTip(st, mu, mu.hovered[0])
         if said.len > 0:

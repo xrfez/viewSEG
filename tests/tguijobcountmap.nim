@@ -18,6 +18,8 @@
 ## broke the corresponding range, legend and disc assertions.
 ## At 125 %, four-decimal labels overprinted on the Mean SNR bar. Removing either
 ## singular count check restored the plural wording in the corresponding tip.
+## With a fixed bar width, the endpoint labels overlap at 200 %. With signed zero
+## left in the formatter, a lowest mean of -0.04 dB labels the end "-0".
 ##
 ## Needs a display.
 
@@ -162,6 +164,8 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     var singleSnrTip = ""
+    const LegendScales = [2'f32, 1.75'f32, 1.25'f32]
+    var legendScale = 0
     let (x101, y101) = mapRcv(0, 0)
     let (x102, y102) = mapRcv(0, 1)
     let (x103, y103) = mapRcv(0, 2)
@@ -386,26 +390,50 @@ proc main*() =
           var s = f.core.settings
           s.map.colourComponent = -1
           f.apply Command(kind: ckSettings, settings: s)
+          igGetStyle().FontScaleMain = LegendScales[legendScale]
           next()
       of 34:
         const prefix = "map.colour legend mean snr (db) "
         let labels = f.markNames(prefix)
         if f.core.mapCounts.readyFor(cbSnr, 0, -1) and labels.len == 1:
-          let ends = labels[0].substr(prefix.len).split(" .. ")
-          doAssert ends.len == 2, "expected two Mean SNR endpoints"
-          let font = igGetFont()
-          let size = round(f.theme.metrics.fontSize * 1.25)
-          let lowText = font.ImFont_CalcTextSizeA(size, Inf, -1, ends[0].cstring, nil, nil)
-          let highText = font.ImFont_CalcTextSizeA(size, Inf, -1, ends[1].cstring, nil, nil)
-          doAssert ceil(lowText.x) + ceil(highText.x) < 110,
-            "Mean SNR legend endpoints overprint at 125 %"
-          doAssert ends == @["-12.3", "18.7"], "Mean SNR legend should round to one decimal"
-          doAssert singleSnrTip == "Mean SNR -2 dB (1 measured unit)", "SNR tip needs singular unit"
+          doAssert labels[0] == prefix & "-12.3 .. 18.7",
+            "Mean SNR legend should round to one decimal"
+          let low = f.markOf("map.colour low")
+          let high = f.markOf("map.colour high")
+          let pct = int(100 * LegendScales[legendScale])
+          let pixelScale = igGetIO_Nil().DisplayFramebufferScale.y
+          doAssert abs(low.size.y / pixelScale -
+            f.theme.metrics.fontSize * LegendScales[legendScale]) <= 1,
+            "Mean SNR legend did not draw at " & $pct & " %"
+          doAssert high.size.x > 0 and low.pos.x + low.size.x < high.pos.x,
+            "Mean SNR legend endpoints overprint at " & $pct & " %"
+          inc legendScale
+          if legendScale < LegendScales.len:
+            igGetStyle().FontScaleMain = LegendScales[legendScale]
+          else:
+            igGetStyle().FontScaleMain = 1
+            doAssert singleSnrTip == "Mean SNR -2 dB (1 measured unit)",
+              "SNR tip needs singular unit"
+            var d = open(records, RecordsAppId, Migrations)
+            d.exec "UPDATE job_receiver SET snr_sum = -0.04, snr_count = 1 " &
+              "WHERE line = 100 AND point = 101"
+            d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+            d.close()
+            next()
+      of 35:
+        const prefix = "map.colour legend mean snr (db) "
+        let range = f.core.mapCounts.snrRange
+        let labels = f.markNames(prefix)
+        if f.core.mapCounts.readyFor(cbSnr, 0, -1) and range.isSome and range.get.low == -0.04 and
+            labels.len == 1:
+          doAssert labels[0] == prefix & "0 .. 18.7", "Mean SNR legend displayed negative zero"
+          doAssert f.core.mapCounts.tipAt(100, 101) == "Mean SNR -0.04 dB (1 measured unit)",
+            "SNR tooltip lost precision"
           var s = f.core.settings
           s.map.colourBy = cbRms
           f.apply Command(kind: ckSettings, settings: s)
           next()
-      of 35:
+      of 36:
         if f.core.mapCounts.readyFor(cbRms, 0, -1):
           doAssert f.core.mapCounts.tipAt(100, 102) == "mean RMS 2.5 (1 sample)",
             "RMS tip needs singular sample"
@@ -418,7 +446,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 36, "stopped at stage " & $stage
+    doAssert stage == 37, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

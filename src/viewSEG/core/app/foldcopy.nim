@@ -13,7 +13,7 @@
 import std/[algorithm, options]
 import ../[foldjobs, jobs]
 import ../records/foldread
-from ./mapcounts import trimFloat
+from ../valuetext import trimFloat
 import ./mapfold
 
 type
