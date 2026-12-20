@@ -1,3 +1,5 @@
+## With Slice's alignment change replaced by a refusal, the window settings command check fails.
+## Removing the exception for a checked correlation box stops it being cleared.
 ## Changing the phase row to a different command fails the store contract.
 ## With the old Name label, the sort row fails the sortable-header label check.
 ## Listing choose crs for Use and OK fails the chooser command check.
@@ -80,6 +82,7 @@ import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldj
   mapdocs, mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
   refdocs, reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
+  slicedocs,
   spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
@@ -127,6 +130,41 @@ proc main*() =
       doAssert (row.refused.len > 0) == (kind.len == 0), row.id
     doAssert "phaseDeg" in ReferenceWords[roPhase].change
     doAssert "refNewName" in ReferenceWords[roName].change
+  block sliceOptions:
+    var st = initAppState()
+    defer: st.shutdown()
+    let rows = st.sliceDocs
+    const ids = ["file", "source", "length", "align", "format", "order", "text", "binary",
+      "correlated", "destination", "name", "run", "close", "open", "folder"]
+    for option, row in rows:
+      doAssert row.id == "slice." & ids[ord(option)], row.id
+      doAssert row.label.len > 0 and "##" notin row.label and row.explain.len > 0, row.id
+      doAssert row.available == (row.whyNot.len == 0), row.id
+      doAssert (row.change.len > 0) != (row.refused.len > 0), row.id
+      case option
+      of slAlign, slFormat, slOrder, slText, slBinary, slName:
+        doAssert "windowPatch.slice." in row.change and offeredKind(row.change), row.id
+      of slRun:
+        doAssert "slice by shot log" in row.change and "cutOptions" in row.change and
+          "cutDest" in row.change and NeedOf[ckCutGather] == nWrite
+      of slOpen:
+        doAssert "show file" in row.change and offeredKind(row.change)
+      else:
+        doAssert row.refused.len > 0, row.id
+    doAssert rows[slLength].unit == "ms" and rows[slLength].value == $st.settings.cutGather.recordMs
+    doAssert rows[slCorrelated].refused == writeRefused(ckSettings)
+    doAssert rows[slFile].label == "Choose file..."
+    st.apply Command(kind: ckWindows, window: widSlice, windowPatch: WindowPatch(slice:
+      SlicePatch(align: some(sakSinc), order: some(sokStation), useBinary: some(false))))
+    let changed = st.sliceDocs
+    doAssert changed[slAlign].value == "sinc" and "Sinc" in changed[slAlign].explain
+    doAssert changed[slOrder].value == "station" and changed[slBinary].value == "off"
+    doAssert changed[slText].value == "on"
+    var settings = st.settings
+    settings.cutGather.correlated = true
+    st.apply Command(kind: ckSettings, settings: settings)
+    let checked = st.sliceDocs[slCorrelated]
+    doAssert checked.available and checked.value == "on", "an unusable tick can be cleared"
   block generateOptions:
     let rows = generateDocs("")
     const ids = [

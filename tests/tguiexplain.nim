@@ -1,3 +1,5 @@
+## Editing Close and the file name explanation in the Slice table while drawing the
+## original words failed the button label and tooltip comparisons respectively.
 ## With the Generate button wired to its old literal, its mutated table label differs.
 ## With the old sweep phase tooltip restored, its mutated table explanation differs.
 ## Editing Design in gendocs while the menu drew its old literal failed the entry check.
@@ -103,6 +105,9 @@ from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, 
   ColWritten
 from viewSEG/core/itempool import MaxItemThreads
 from viewSEG/core/outputtext import OutputText
+from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
+from viewSEG/view/cutwords import CutWindowTitle
+from tguicutgather import sliceFixture
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
 from viewSEG/core/project import MaxOutputTexts
@@ -112,7 +117,8 @@ import viewSEG/ui/imgui/[app, plotwindows]
 from viewSEG/ui/imgui/plotoutput import NoteWrapEm
 from viewSEG/ui/imgui/explainmenu import TipWidth
 from viewSEG/ui/imgui/icons import IconOpenFolder
-from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText
+from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText,
+  dkCutDest, dkCutSourceFolder
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/maplayers
 from viewSEG/view/outputbinaryedit import BinaryWindowTitle
@@ -296,9 +302,15 @@ proc main*() =
     createDir(outputDest)
     copyFile(land, textData / "shots.sgy")
     writeFile(textImport, "C 1 IMPORTED\n")
+    let recordings = fx.dir / "recordings"
+    createDir(recordings)
+    let recording = recordings / "node.sgy"
+    let logPath = fx.dir / "slice.csv"
+    let shotMap = sliceFixture(recording, logPath)
     let dialogs: DialogHook = proc (kind: DialogKind; location: string): seq[string] =
       case kind
-      of dkOutputDest: result = @[outputDest]
+      of dkCutSourceFolder: result = @[recordings]
+      of dkCutDest, dkOutputDest: result = @[outputDest]
       of dkOutputSource: result = @[textData]
       of dkOutputText: result = @[textImport]
       else: discard
@@ -1733,6 +1745,79 @@ proc main*() =
     referenceButton("overwrite.ok", "references.overwrite.overwrite")
     referenceButton("overwrite.cancel", "references.overwrite.cancel")
     click("references.overwrite.cancel")
+
+    let sliceJob = fx.dir / "slice job"
+    step("a project for slicing", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: sliceJob, dataFolders: @[recordings])),
+      proc (f: FrameInfo): bool = f.core.project.dir == sliceJob and f.core.projectOpening.len == 0)
+    step("a shot log for slicing", proc (f: FrameInfo) =
+      f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: shotMap, logMapped: true)
+      f.apply Command(kind: ckOutputText, textAction: otaSave, textTemplate: OutputText(
+        name: "Survey", encoding: teAscii, lines: @["SLICE {stem}"]))
+      f.apply Command(kind: ckOutputText, textAction: otaChoose,
+        textTemplate: OutputText(name: "Survey"))
+      f.apply Command(kind: ckOutputBinary, binaryAction: obaSave, binarySet: OutputBinary(
+        name: "Job", entries: @[BinaryEntry(field: "jobId", value: "12")]))
+      f.apply(Command(kind: ckOutputBinary, binaryAction: obaChoose,
+        binarySet: OutputBinary(name: "Job"))),
+      proc (f: FrameInfo): bool = f.core.shotTableListed)
+    proc sliceTip(id, mark: string; field = "explain") =
+      reportTip("Slice", "slice", id, "cut." & mark, field)
+    click("menu.Project")
+    click("menu.Slice by shot log...")
+    sliceTip("file", "chooseFile")
+    step("a continuous file is shown", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: recording)),
+      proc (f: FrameInfo): bool = f.markNames("cut.summary ").len > 0)
+    step("Slice draws the named button labels", noop, proc (f: FrameInfo): bool =
+      let rows = f.report("""{"parts":["sliceOptions"]}""")["sliceOptions"]["options"]
+      let draw = igFindWindowByName(CutWindowTitle.cstring).DrawList
+      for (i, mark) in [(0, "chooseFile"), (1, "chooseFolder"), (9, "changeFolder"),
+          (11, "run"), (12, "close")]:
+        doAssert drawsLabel(draw, f.markOf("cut." & mark), rows[i]["label"].getStr),
+          "Slice " & mark & " label differs"
+      true)
+    sliceTip("file", "chooseFile")
+    sliceTip("source", "chooseFolder")
+    sliceTip("length", "length")
+    sliceTip("align", "align")
+    sliceTip("format", "format")
+    click("cut.format")
+    click("cut.format SEG-Y")
+    sliceTip("order", "order")
+    sliceTip("text", "useText")
+    sliceTip("binary", "useBinary")
+    sliceTip("correlated", "correlate", "whyNot")
+    step("a stored sweep for slicing", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Slice sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
+        dtMs: 2, amplitude: 1))),
+      proc (f: FrameInfo): bool = f.core.references.findName("Slice sweep") >= 0)
+    step("the stored sweep enables correlation", proc (f: FrameInfo) =
+      let i = f.core.references.findName("Slice sweep")
+      f.apply(Command(kind: ckSelectReference, refId: f.core.references.entries[i].id)),
+      proc (f: FrameInfo): bool = f.markOf("cut.correlate.disabled").size.x == 0)
+    sliceTip("correlated", "correlate")
+    sliceTip("destination", "changeFolder")
+    sliceTip("name", "name")
+    sliceTip("close", "close")
+    click("cut.chooseFolder")
+    click("cut.changeFolder")
+    step("the folder and destination are checked", noop, proc (f: FrameInfo): bool =
+      f.markNames("cut.folderCheck ").len > 0 and f.markOf("cut.checking").size.x == 0)
+    sliceTip("run", "run")
+    step("the folder button is in view", noop, proc (f: FrameInfo): bool =
+      let dialog = f.markOf("cut")
+      result = f.markOf("cut.runFolder").centre.y < dialog.pos.y + dialog.size.y - 8
+      if not result and wait mod 4 == 1:
+        f.moveMouse(dialog.centre)
+        f.scrollWheel(dialog.centre, -2))
+    sliceTip("folder", "runFolder")
+    click("cut.run")
+    step("the slice can be opened", noop, proc (f: FrameInfo): bool =
+      f.markOf("cut.open").size.x > 0)
+    sliceTip("open", "open")
+    click("cut.close")
 
     var at = 0
     var started = false

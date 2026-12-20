@@ -8,7 +8,7 @@ import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks
   outputbinarydocs, outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
   projectdocs, seismicdocs, settingsdocs,
-  shortcuts, spectrogramdocs, spectrumdocs,
+  shortcuts, slicedocs, spectrogramdocs, spectrumdocs,
   state, traceorder,
   tracerules, treatas, units, versions, vibdocs, vibqcdocs]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
@@ -131,6 +131,8 @@ const
       about: "The reference archive and Store as reference controls. Only when named."),
     StatePart(name: "generateOptions",
       about: "The Generate a reference controls without draft edits. Only when named."),
+    StatePart(name: "sliceOptions",
+      about: "The Slice by shot log controls and accepted choices. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1387,6 +1389,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["referenceOptions"] = optionsJson(state.referenceDocs)
   if parts != nil and "generateOptions" in wanted:
     r["generateOptions"] = optionsJson(generateDocs(state.refsWritable))
+  if parts != nil and "sliceOptions" in wanted:
+    r["sliceOptions"] = optionsJson(state.sliceDocs)
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1488,6 +1492,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `crsOptions` gives the Choose the coordinate system controls, with empty values even
   ## while that window is closed, only when named.
   ## `referenceOptions` gives archive and store controls without the window's draft edits.
+  ## `sliceOptions` gives Slice by shot log controls without dialog drafts.
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.

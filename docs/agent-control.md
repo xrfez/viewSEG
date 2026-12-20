@@ -244,6 +244,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `crsOptions` | no | The Choose the coordinate system controls, with empty values even when the window is closed. Only when named. |  |
 | `referenceOptions` | no | The reference archive and Store as reference controls. Only when named. |  |
 | `generateOptions` | no | The Generate a reference controls without draft edits. Only when named. |  |
+| `sliceOptions` | no | The Slice by shot log controls and accepted choices. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -689,6 +690,27 @@ The read leaves the draft values empty. Use your own `refGenerate` with `generat
 for a sweep or your own `refFromRecord` with `reference from record` for a trace rule. The
 commands validate those settings and require keep. Cancel and adjustments to the dialog's
 draft belong to the user.
+
+### Slice by shot log controls
+
+Request `{"parts":["sliceOptions"]}` for the [Slice by shot log](user/slice-by-shot-log.md)
+labels and tooltips in draw order. Each row describes a control, including buttons.
+The read uses accepted choices even when the dialog is closed. An empty file name means
+the dialog proposes one. The trace order is the saved choice. The tooltip describes
+the order the recording allows.
+
+Use `window settings` with `window: "slice"` and fields under `windowPatch.slice` to set
+`align`, `format`, `order`, `useText`, `useBinary` or `name`. With no project the choices last
+for this run. The two header boxes appear for SEG-Y when the project has selected the
+corresponding template or set. Record length and correlation are user settings.
+
+The **Slice** row checks the shown file, shot table and running slice. Send
+`slice by shot log` with your own `cutOptions` and destination path `cutDest` at write
+level for the user's approval in Messages. The command and job check the supplied values
+and recording. After a successful write, **Open the sliced file** gives the path for
+`show file`. The folder run belongs to the user. Its row checks the shot table and
+running file slice. Folder choices,
+destination checks, shot counts and edits still being typed stay in the dialog.
 
 ### Commands
 

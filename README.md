@@ -81,7 +81,8 @@ covers [sample interval options](docs/user/signature-files.md#reopen-with-option
 **Slice continuous recordings.** The project keeps one
 [shot table](docs/user/QUICKSTART.md#import-a-shot-log), filled from your shot logs, and
 [slices a node recording by it](docs/user/slice-by-shot-log.md) into one record per shot,
-as SEG-D or SEG-Y, correlated with the sweep if you wish.
+as SEG-D or SEG-Y, correlated with the sweep if you wish. Agent control lists the
+[Slice by shot log controls](docs/agent-control.md#slice-by-shot-log-controls).
 The [agent import controls](docs/agent-control.md#what-the-parts-hold) return the complete staged column map.
 
 **Receiver gathers and trace edits.** Gather

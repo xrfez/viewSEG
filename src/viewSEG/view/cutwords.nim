@@ -5,6 +5,12 @@
 
 import std/[math, strutils]
 import ../core/[cutgather, writeest]
+from ../core/slicedocs import NoCarry, ChooseFileTip, OpenCut, ChooseFolderTip, alignTip, orderTip,
+  OptCorrelated, CorrelatedTip, CorrelatedPilotWhy, UseTextTip, UseBinaryTip, OrderOneComponent,
+  OrderKeepsHeaders
+export NoCarry, ChooseFileTip, OpenCut, ChooseFolderTip, alignTip, orderTip,
+  OptCorrelated, CorrelatedTip, CorrelatedPilotWhy, UseTextTip, UseBinaryTip, OrderOneComponent,
+  OrderKeepsHeaders
 export cutRefusal, standardExt, defaultName
 import processSEG/continuous/slice
 
@@ -21,10 +27,6 @@ const
   FormatSegd* = "SEG-D Rev 3"
   FormatSegdKeep* = "SEG-D (the source's revision)"
   FormatSegy* = "SEG-Y"
-  NoCarry* = "This recording's headers cannot be carried into the output (it has more than " &
-    "one record, or is in Rev 3 extended recording mode): they are built from the options, " &
-    "as Rev 3."
-  ChooseFileTip* = "Open the recording to slice; it is shown in the Seismic window"
   NeedSource* = "No recording is shown: choose the file to slice. It opens in the Seismic " &
     "window."
   NeedFolder* = "Choose the folder the file is written to."
@@ -36,9 +38,6 @@ const
   HeadersNotRead* = "The recording's headers are still being read."
   RecordingBeingRead* = "The recording is being read to see whether the slice can use it."
   CountingShots* = "Counting the shots whose record starts inside the recording..."
-  OpenCut* = "Open the sliced file"
-  ChooseFolderTip* = "Choose a folder: every recording in it is sliced in one run, each to a " &
-    "file of its own in the destination folder"
   NeedSourceFolder* = "Choose the folder whose recordings are sliced."
   FolderBeingRead* = "Reading the folder..."
 
@@ -50,14 +49,6 @@ func alignWords*(a: SliceAlign): string =
   of saCubic: AlignCubic
   of saSinc: AlignSinc
 
-func alignTip*(a: SliceAlign): string =
-  ## One plain sentence for each alignment.
-  case a
-  of saNearest: "Each record starts at the sample nearest the shot; nothing is interpolated."
-  of saLinear: "The sub-sample part of the start is shifted out by linear interpolation."
-  of saCubic: "The sub-sample part of the start is shifted out by cubic interpolation."
-  of saSinc: "Sinc is the most exact and the slowest."
-
 func orderWords*(o: CutOrder): string =
   ## The drop-down's words for the order of a record's traces.
   case o
@@ -65,37 +56,9 @@ func orderWords*(o: CutOrder): string =
   of coByFlag: "By flag (a station's components together)"
   of coByComponent: "By component (each component's stations together)"
 
-func orderTip*(o: CutOrder): string =
-  ## One plain sentence for each order.
-  case o
-  of coAsSource:
-    "The traces of a record keep the recording's order: by station, then channel."
-  of coByFlag:
-    "All the components of one station together (vertical, inline, crossline, hydrophone), " &
-      "then the next station."
-  of coByComponent:
-    "All the vertical traces, then all the inline, the crossline and the hydrophone, each " &
-      "in station order."
-
 const
-  OptCorrelated* = "Correlated with the project's reference##cut"
-  CorrelatedTip* = "Correlate each record with the project's stored sweep as it is cut and " &
-    "write the listen time only: the samples are those of slicing without this, then " &
-    "writing the sliced file from Output with Correlated, in one step and one file."
-  CorrelatedPilotWhy* = "A recording has no trace for each shot: choose the project's reference in " &
-    "References."
   CorrelatedNoCarry* = "The recording's own SEG-D headers are not carried: correlated " &
     "records are not the length of the recording's, so the headers are built from the options."
-  UseTextTip* = "The SEG-Y text header is the project's template, filled in for this file; " &
-    "the note that the file was sliced by this program follows its last line, in the cards " &
-    "it leaves free. Clear the box for the header a slice writes without one."
-  UseBinaryTip* = "The fields of the project's set are written into the SEG-Y binary file " &
-    "header; the rest of it is the slice's own. Clear the box to write none of them."
-  OrderOneComponent* = "The recording's headers code fewer than two components, so there " &
-    "is nothing to group."
-  OrderKeepsHeaders* = "A SEG-D slice that keeps the recording's headers cannot reorder " &
-    "its traces: it is written in the recording's order."
-
 func standardWords*(s: CutStandard; sourceSegd = false): string =
   ## The words for a file format. A SEG-D source cut into SEG-D keeps its own
   ## revision (the headers are its own); any other source gives Rev 3.

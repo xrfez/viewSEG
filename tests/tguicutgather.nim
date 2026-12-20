@@ -226,6 +226,11 @@ proc writeLog(path: string): ShotLogMap =
   result.roles = @[crFileNumber, crTime]
   result.dateTimePattern = EpochMicros
 
+proc sliceFixture*(recording, log: string): ShotLogMap =
+  ## Writes a continuous recording and a matching shot log for the Slice window.
+  makeRecording(recording)
+  result = writeLog(log)
+
 proc main*() =
   withFixtures fx:
     createDir(fx.dir / "cache")

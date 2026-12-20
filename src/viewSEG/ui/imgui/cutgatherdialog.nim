@@ -18,7 +18,7 @@ from explainmenu import TipWidth
 from parseSEG import skSegd
 import processSEG/continuous/slice
 import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
-  outputbinary, outputdocs, outputtext, panels, recordingkind, state, treatas, windowbook]
+  optiondocs, outputdocs, panels, recordingkind, slicedocs, state, treatas, windowbook]
 import ../../view/[cutfolderwords, cutwords, recordingwords, theme]
 from ../../view/shotlogwords import ShotTableName
 import marks, style
@@ -108,13 +108,6 @@ proc setName(ui: var CutUi; name: string) =
   for i in 0 ..< n: ui.nameBuf[i] = name[i]
   ui.nameBuf[n] = '\0'
 
-func alignOf(k: SliceAlignKind): SliceAlign =
-  case k
-  of sakNearest: saNearest
-  of sakLinear: saLinear
-  of sakCubic: saCubic
-  of sakSinc: saSinc
-
 func alignKind(a: SliceAlign): SliceAlignKind =
   case a
   of saNearest: sakNearest
@@ -124,12 +117,6 @@ func alignKind(a: SliceAlign): SliceAlignKind =
 
 func standardOf(k: SliceFormatKind): CutStandard =
   if k == sfkSegy: csSegy else: csSegdRev3
-
-func orderOf(k: SliceOrderKind): CutOrder =
-  case k
-  of sokSource: coAsSource
-  of sokStation: coByFlag
-  of sokComponent: coByComponent
 
 func orderKind(o: CutOrder): SliceOrderKind =
   case o
@@ -179,36 +166,16 @@ proc coloured(text: string; colour: Rgba; width: float32) =
   wrapped(text, width)
   igPopStyleColor(1)
 
-proc chosenText(st: AppState): Option[OutputText] =
-  ## The project's chosen text header template; none outside a project or with none chosen.
-  if st.inProject: chosenText(st.outputTextsInEffect, st.outputTextInEffect)
-  else: none(OutputText)
-
-proc chosenBinary(st: AppState): Option[OutputBinary] =
-  ## The project's chosen binary header set; none outside a project or with none chosen.
-  if st.inProject: chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)
-  else: none(OutputBinary)
-
-proc whyNotCorrelated(ui: CutUi; st: AppState; dtMs: float64): string =
-  ## Why the records cannot be correlated with the project's reference ("" when they can).
-  ## `dtMs` is the shown recording's interval, NaN while it is not known: the record length
-  ## and the interval are then judged by the job, each file by its own.
-  let sweep = chosenSweep(st)
-  if sweep.pilot.isSome: result = CorrelatedPilotWhy
-  elif sweep.why.len > 0: result = sweep.why
-  elif not dtMs.isNaN and usableRecordMs(ui.recordMs):
-    result = correlationWhy(sweep.samples, sweep.intervalUs, ui.recordMs, dtMs)
-
 proc options(ui: CutUi; st: AppState; groupable: bool; dtMs = NaN): CutOptions =
   result = initCutOptions(ui.recordMs, 0.0, ui.align, ui.standard) # a record begins at the shot
-  if ui.correlated and ui.whyNotCorrelated(st, dtMs).len == 0:
+  if ui.correlated and st.sweepProblem(ui.recordMs, dtMs).len == 0:
     let sweep = chosenSweep(st)
     result.sweepPath = sweep.path
     result.sweepName = sweep.name
   if groupable: result.order = ui.order
   if ui.standard == csSegy:
-    if not ui.skipText: result.headerText = chosenText(st)
-    if not ui.skipBinary: result.headerBinary = chosenBinary(st)
+    if not ui.skipText: result.headerText = st.chosenTextOf
+    if not ui.skipBinary: result.headerBinary = st.chosenBinaryOf
 
 proc sources(ui: var CutUi; st: AppState) =
   ## The shots of the shot table, worked out again only when it changed.
@@ -243,8 +210,8 @@ proc drawLog(ui: var CutUi; st: AppState; marks: var Marks) =
   marks.mark("cut.log")
   marks.mark("cut.log " & line)
 
-proc drawAlign(ui: var CutUi; marks: var Marks) =
-  if igBeginCombo("Alignment##cut".cstring, alignWords(ui.align).cstring, 0):
+proc drawAlign(ui: var CutUi; marks: var Marks; row: OptionDoc) =
+  if igBeginCombo((row.label & "##cut").cstring, alignWords(ui.align).cstring, 0):
     for a in SliceAlign:
       if igSelectable_Bool(alignWords(a).cstring, a == ui.align, 0, ImVec2_c(x: 0, y: 0)):
         ui.align = a
@@ -253,13 +220,13 @@ proc drawAlign(ui: var CutUi; marks: var Marks) =
       tip(alignTip(a))
     igEndCombo()
   marks.mark("cut.align")
-  tip(alignTip(ui.align))
+  tip(row.explain)
 
-proc drawOrder(ui: var CutUi; marks: var Marks; groupable, carried: bool) =
+proc drawOrder(ui: var CutUi; marks: var Marks; groupable: bool; row: OptionDoc) =
   ## The order of a record's traces. The grouped orders need a recording with two or more
   ## coded components; a SEG-D slice that keeps the recording's headers cannot take them.
   let shownOrder = if groupable: ui.order else: coAsSource
-  if igBeginCombo("Trace order##cut".cstring, orderWords(shownOrder).cstring, 0):
+  if igBeginCombo((row.label & "##cut").cstring, orderWords(shownOrder).cstring, 0):
     for o in CutOrder:
       let off = o != coAsSource and not groupable
       igBeginDisabled(off)
@@ -271,47 +238,45 @@ proc drawOrder(ui: var CutUi; marks: var Marks; groupable, carried: bool) =
       tip(if off: OrderOneComponent else: orderTip(o))
     igEndCombo()
   marks.mark("cut.order")
-  tip(if shownOrder != coAsSource and carried: OrderKeepsHeaders else: orderTip(shownOrder))
+  tip(row.explain)
 
-proc drawHeaders(ui: var CutUi; st: AppState; marks: var Marks) =
+proc drawHeaders(ui: var CutUi; st: AppState; marks: var Marks; textRow, binaryRow: OptionDoc) =
   ## For a SEG-Y output, the project's text header template and binary header set, when it
   ## has chosen them: each is used unless its box is cleared.
   if ui.standard != csSegy: return
-  let text = chosenText(st)
+  let text = st.chosenTextOf
   if text.isSome:
     var use = not ui.skipText
-    if igCheckbox(("Use the project's text header template '" & text.get.name &
-        "'##cut.text").cstring, addr use):
+    if igCheckbox((textRow.label & "##cut.text").cstring, addr use):
       ui.skipText = not use
       ui.post(SlicePatch(useText: some(use)))
     marks.mark("cut.useText")
-    tip(UseTextTip)
-  let binary = chosenBinary(st)
+    tip(textRow.explain)
+  let binary = st.chosenBinaryOf
   if binary.isSome:
     var use = not ui.skipBinary
-    if igCheckbox(("Use the project's binary header set '" & binary.get.name &
-        "'##cut.binary").cstring, addr use):
+    if igCheckbox((binaryRow.label & "##cut.binary").cstring, addr use):
       ui.skipBinary = not use
       ui.post(SlicePatch(useBinary: some(use)))
     marks.mark("cut.useBinary")
-    tip(UseBinaryTip)
+    tip(binaryRow.explain)
 
 proc drawCorrelated(ui: var CutUi; st: AppState; t: Theme; marks: var Marks;
-    dtMs: float64; wide: float32; sourceSegd: bool): seq[Command] =
+    dtMs: float64; wide: float32; sourceSegd: bool; row: OptionDoc): seq[Command] =
   ## The tick that correlates each record with the project's stored sweep. Dim with the
   ## reason when the reference cannot be used and the tick is off; a tick that cannot be
   ## honoured stays clearable, and the window refuses the slice meanwhile. The tick is
   ## remembered in the settings.
-  let why = ui.whyNotCorrelated(st, dtMs)
+  let why = st.sweepProblem(ui.recordMs, dtMs)
   igBeginDisabled(why.len > 0 and not ui.correlated) # a tick whose cause stays can be cleared
   var on = ui.correlated
-  if igCheckbox(OptCorrelated.cstring, addr on):
+  if igCheckbox((row.label & "##cut").cstring, addr on):
     ui.correlated = on
     var s = st.settings
     s.cutGather.correlated = on
     result.add Command(kind: ckSettings, settings: s)
   igEndDisabled()
-  tip(if why.len > 0: why else: CorrelatedTip)
+  tip(if why.len > 0: why else: row.explain)
   marks.mark("cut.correlate")
   if why.len > 0 and not ui.correlated: marks.mark("cut.correlate.disabled")
   if why.len > 0: marks.mark("cut.correlate.why " & why)
@@ -329,10 +294,9 @@ proc drawCorrelated(ui: var CutUi; st: AppState; t: Theme; marks: var Marks;
       coloured(CorrelatedNoCarry, t.roles[rlTextDim], wide)
       marks.mark("cut.correlate.noCarry")
 
-proc drawFormat(ui: var CutUi; marks: var Marks; sourceSegd, builtFromOptions: bool) =
-  ## `sourceSegd`: the output SEG-D keeps the source's revision. `builtFromOptions`: the
-  ## source is SEG-D but its headers cannot be carried (the window knows it already).
-  if igBeginCombo("Format##cut".cstring, standardWords(ui.standard, sourceSegd).cstring, 0):
+proc drawFormat(ui: var CutUi; marks: var Marks; sourceSegd: bool; row: OptionDoc) =
+  ## With `sourceSegd`, the output SEG-D keeps the source revision.
+  if igBeginCombo((row.label & "##cut").cstring, standardWords(ui.standard, sourceSegd).cstring, 0):
     for s in CutStandard:
       if igSelectable_Bool(standardWords(s, sourceSegd).cstring, s == ui.standard, 0,
           ImVec2_c(x: 0, y: 0)):
@@ -341,7 +305,7 @@ proc drawFormat(ui: var CutUi; marks: var Marks; sourceSegd, builtFromOptions: b
       marks.mark("cut.format " & standardWords(s, sourceSegd))
     igEndCombo()
   marks.mark("cut.format")
-  if builtFromOptions: tip(NoCarry)
+  tip(row.explain)
   marks.mark("cut.format " & standardWords(ui.standard, sourceSegd) & ".on")
 
 proc folderPlan(ui: CutUi; st: AppState; opts: CutOptions; write: bool): FolderPlan =
@@ -525,7 +489,7 @@ proc startFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
   ui.run = st.jobs.startFolder(ui.folderPlan(st, opts, true), ui.known)
 
 proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: float32;
-    opts: CutOptions) =
+    opts: CutOptions; row: OptionDoc) =
   ## The part of the window that slices a whole folder.
   igSeparator()
   wrapped("Folder of recordings: " & (if ui.srcFolder.len > 0: ui.srcFolder else: "not chosen"),
@@ -536,15 +500,15 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
   elif not st.shotTableListed: why = "Load a shot log first."
   elif not usableRecordMs(ui.recordMs): why = "The record length is not usable."
   elif ui.folder.len == 0: why = NeedFolder
-  elif ui.correlated and ui.whyNotCorrelated(st, NaN).len > 0:
-    why = ui.whyNotCorrelated(st, NaN)
+  elif ui.correlated and st.sweepProblem(ui.recordMs, NaN).len > 0:
+    why = st.sweepProblem(ui.recordMs, NaN)
   elif ui.check.job != NoJob or ui.checkKey.len == 0 or ui.lengthActive: why = FolderBeingRead
   elif ui.checked.reason.len > 0: why = ui.checked.reason
   elif ui.checked.refused.len > 0: why = ui.checked.refused
   elif ui.checked.countSliceable == 0: why = "No recording of the folder can be sliced."
   elif st.cutRunning: why = CutRunning
   if ui.srcFolder.len > 0:
-    if ui.correlated and ui.whyNotCorrelated(st, NaN).len > 0:
+    if ui.correlated and st.sweepProblem(ui.recordMs, NaN).len > 0:
       coloured(why, t.roles[rlWarning], wide)
       marks.mark("cut.folderRefused")
     elif ui.check.job != NoJob:
@@ -568,13 +532,12 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
         marks.mark("cut.folderUnplaced")
   let running = ui.run.job != NoJob
   igBeginDisabled(why.len > 0 or running)
-  if igButton("Slice the folder##cut".cstring, ImVec2_c(x: 0, y: 0)): ui.startFolder(st, opts)
+  if igButton((row.label & "##cut").cstring, ImVec2_c(x: 0, y: 0)): ui.startFolder(st, opts)
   igEndDisabled()
   marks.mark("cut.runFolder")
   tip(if running: "The folder is being sliced; the Jobs window shows its progress"
       elif why.len > 0: why
-      else: "Slice every recording of the folder and write a file for each in the folder " &
-        "above; nothing is replaced")
+      else: row.explain)
   if running:
     wrapped("Slicing the folder: the Jobs window shows how far it has come.", wide)
     marks.mark("cut.folderRunning")
@@ -604,6 +567,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
   let wide = igGetFontSize() * 34
   var open = true
   if igBegin(CutWindowTitle.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
+    let rows = st.sliceDocs
     marks.markWindow("cut")
     wrapped(Intro, wide)
     igSpacing()
@@ -614,17 +578,17 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       nil)
     marks.mark("cut.source")
     igSameLine(0, -1)
-    if igButton((if shown >= 0: "Choose another file...##cut" else: "Choose file...##cut").cstring,
+    if igButton((rows[slFile].label & "##cut").cstring,
         ImVec2_c(x: 0, y: 0)):
       result.askFile = true
     marks.mark("cut.chooseFile")
-    tip(ChooseFileTip)
+    tip(rows[slFile].explain)
     igSameLine(0, -1)
-    if igButton("Choose folder...##cut".cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((rows[slSource].label & "##cut").cstring, ImVec2_c(x: 0, y: 0)):
       result.askSourceFolder = true
       result.askSourceAt = ui.srcFolder
     marks.mark("cut.chooseFolder")
-    tip(ChooseFolderTip)
+    tip(rows[slSource].explain)
     let why = st.cutProblem()
     if shown < 0 and st.shotTableListed:
       coloured(NeedSource, t.roles[rlWarning], wide)
@@ -636,7 +600,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     let facts = st.recordingFacts
     ui.drawLog(st, marks)
     igSetNextItemWidth(igGetFontSize() * 10)
-    if igInputDouble("Record length (ms)##cut".cstring, addr ui.recordMs, 0, 0,
+    if igInputDouble((rows[slLength].label & "##cut").cstring, addr ui.recordMs, 0, 0,
         "%.3f".cstring, 0) and usableRecordMs(ui.recordMs) and
         ui.recordMs != st.settings.cutGather.recordMs:
       var s = st.settings
@@ -644,6 +608,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       result.commands.add Command(kind: ckSettings, settings: s)
     ui.lengthActive = igIsItemActive()
     marks.mark("cut.length")
+    tip(rows[slLength].explain)
     marks.mark("cut.recordMs " & $ui.recordMs)
     igSetNextItemWidth(igGetFontSize() * 10)
     let groupable = facts.ready and facts.componentCodes >= 2
@@ -662,7 +627,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     if problem.len == 0 and ui.haveShots and ui.shots.shots.len == 0:
       problem = "The shot log has no shot with a time."
     if problem.len == 0 and ui.correlated:
-      problem = ui.whyNotCorrelated(st, dtMs) # never an uncorrelated file while the tick is on
+      problem = st.sweepProblem(ui.recordMs, dtMs) # never an uncorrelated file while the tick is on
     let canCount = why.len == 0 and problem.len == 0 and shown >= 0 and facts.ready and
       ui.haveShots and ui.shots.shots.len > 0 and not st.recordingBusy
     let want = ui.considerHeld(st, opts, facts, shown, canCount)
@@ -683,30 +648,31 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     if shown >= 0 and tpKind in st.treatPendingOf(st.sessions[shown].path):
       coloured(PendingWords, t.roles[rlTextDim], wide)
       marks.mark("cut.kindPending")
-    ui.drawAlign(marks)
+    ui.drawAlign(marks, rows[slAlign])
     let segd = shown >= 0 and st.sessions[shown].facts.summary.standard == skSegd
     let uncarried = segd and facts.ready and facts.carryHeaderBytes == 0
-    ui.drawFormat(marks, segd and not uncarried and not corr, uncarried)
-    ui.drawOrder(marks, groupable,
-      segd and not uncarried and not corr and ui.standard == csSegdRev3)
-    ui.drawHeaders(st, marks)
-    result.commands.add ui.drawCorrelated(st, t, marks, dtMs, wide, segd)
+    ui.drawFormat(marks, segd and not uncarried and not corr, rows[slFormat])
+    ui.drawOrder(marks, groupable, rows[slOrder])
+    ui.drawHeaders(st, marks, rows[slText], rows[slBinary])
+    result.commands.add ui.drawCorrelated(st, t, marks, dtMs, wide, segd, rows[slCorrelated])
     igSeparator()
     wrapped("Folder: " & (if ui.folder.len > 0: ui.folder else: "not chosen"), wide)
     marks.mark("cut.folder " & ui.folder)
-    if igButton("Change folder...##cut".cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((rows[slDestination].label & "##cut").cstring, ImVec2_c(x: 0, y: 0)):
       result.askFolder = true
       result.askAt = ui.folder
     marks.mark("cut.changeFolder")
+    tip(rows[slDestination].explain)
     if not ui.nameTouched: ui.setName(defaultName(sourceName, ui.standard))
     igSetNextItemWidth(igGetFontSize() * 24)
-    if igInputText("File name##cut".cstring, cast[cstring](addr ui.nameBuf[0]),
+    if igInputText((rows[slName].label & "##cut").cstring, cast[cstring](addr ui.nameBuf[0]),
         csize_t(NameRoom), 0, nil, nil):
       ui.nameTouched = true
       let typed = ui.nameText
       if typed.isFileName and typed != st.windows.slice.name:
         ui.post(SlicePatch(name: some(typed)))
     marks.mark("cut.name")
+    tip(rows[slName].explain)
     let nameWhy = nameProblem(ui.nameText)
     if nameWhy.len > 0 and ui.nameTouched:
       coloured(nameWhy, t.roles[rlWarning], wide)
@@ -738,7 +704,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       nameWhy.len == 0 and not ui.dest.exists and not ui.dest.pending and
       summary.len > 0 and ui.run.job == NoJob
     igBeginDisabled(not canCut)
-    if igButton("Slice##cut".cstring, ImVec2_c(x: 0, y: 0)):
+    if igButton((rows[slRun].label & "##cut").cstring, ImVec2_c(x: 0, y: 0)):
       result.commands.add Command(kind: ckCutGather, cutOptions: opts, cutDest: ui.folder / ui.nameText)
     igEndDisabled()
     marks.mark("cut.run")
@@ -749,10 +715,11 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         elif ui.dest.pending: DestChecking
         elif ui.dest.exists: DestExists
         elif problem.len > 0: problem
-        else: "Slice the recording and write the file; the Jobs window shows its progress")
+        else: rows[slRun].explain)
     igSameLine(0, -1)
-    if igButton("Close##cut".cstring, ImVec2_c(x: 0, y: 0)): ui.closeCut(st)
+    if igButton((rows[slClose].label & "##cut").cstring, ImVec2_c(x: 0, y: 0)): ui.closeCut(st)
     marks.mark("cut.close")
+    tip(rows[slClose].explain)
     if st.cutRunning:
       wrapped("Slicing: the Jobs window shows how far it has come.", wide)
       marks.mark("cut.running")
@@ -761,13 +728,14 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         if st.cutWritten.len > 0: t.roles[rlText] else: t.roles[rlWarning], wide)
       marks.mark("cut.outcome " & st.cutOutcome)
       if st.cutWritten.len > 0:
-        if igButton((OpenCut & "##cut").cstring, ImVec2_c(x: 0, y: 0)):
+        if igButton((rows[slOpen].label & "##cut").cstring, ImVec2_c(x: 0, y: 0)):
           result.commands.add Command(kind: ckShowFile, panel: MainPanel,
             path: st.cutWritten, listFolder: true)
         marks.mark("cut.open")
+        tip(rows[slOpen].explain)
     let folderOpts = ui.options(st, false, NaN) # the grouped orders need a recording's headers
     ui.considerFolder(st, folderOpts)
-    ui.drawFolder(st, t, marks, wide, folderOpts)
+    ui.drawFolder(st, t, marks, wide, folderOpts, rows[slFolder])
   igEnd()
   result.commands.add ui.posts
   ui.posts.setLen 0

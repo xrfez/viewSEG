@@ -1,3 +1,7 @@
+## Without a written file check, Open the sliced file is available before a slice.
+## Without sliceOptions the named read fails. Removing its selection checks leaks rows
+## into the overview or another read. Dropping the availability, SEG-Y or chosen header
+## check enables a header box that the dialog does not show.
 ## On the base, the named Generate read is refused. Ignoring the archive check
 ## makes Generate available while the dialog has nowhere to store a reference.
 ## Without the named-only check, Generate appears in the overview.
@@ -267,11 +271,13 @@ from viewSEG/core/agentask import aaOnce, answer, takeAsks
 from viewSEG/core/coords import HaveCoords
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
-  pickstrip, session, state,
+  pickstrip, session, state, windowbook,
   viewport]
 import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs,
   references, seismicdocs, spectrumdocs, units, vibdocs]
 from viewSEG/core/analysis import PhaseAgainst
+from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
+from viewSEG/core/outputtext import OutputText
 from viewSEG/core/itempool import MaxItemThreads
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
@@ -722,6 +728,52 @@ proc newProjectCommands() =
         if "when a project is already open" notin change or "connection ends" notin change:
           failures.add id & ": creation started without the restart consequence"
   doAssert failures.len == 0, failures.join("\n")
+
+proc sliceOptionsNamed() =
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    let fe = Frontend()
+    proc check(headers = false) =
+      let reply = st.stateReport(fe, """{"parts":["sliceOptions"]}""")
+      doAssert not reply.isError and reply.body.hasKey("sliceOptions"),
+        "the named Slice read was refused"
+      let rows = reply.body["sliceOptions"]["options"]
+      doAssert rows.len == 15
+      for row in rows:
+        let id = row["id"].getStr
+        let enabled = if id in ["slice.text", "slice.binary"]: headers
+          else: id notin ["slice.correlated", "slice.run", "slice.open", "slice.folder"]
+        doAssert row["available"].getBool == enabled, id & " availability"
+        doAssert row.hasKey("whyNot") != enabled, id & " reason"
+        doAssert row.hasKey("change") != row.hasKey("refused"), id
+      doAssert rows[10]["value"].getStr == st.windows.slice.name
+      doAssert rows[11]["whyNot"].getStr == st.cutProblem
+    doAssert not st.inProject
+    check()
+    doAssert not st.stateReport(fe, "{}").body.hasKey("sliceOptions"), "Slice in overview"
+    doAssert not st.stateReport(fe, """{"parts":["generateOptions"]}""").body.hasKey(
+        "sliceOptions"),
+      "Slice in Generate"
+    doAssert "sliceOptions" in toolList()
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.referencesLoaded and not st.listSync.opening)
+    st.apply Command(kind: ckWindows, window: widSlice, windowPatch: WindowPatch(
+      slice: SlicePatch(name: some("chosen.sgy"), format: some(sfkSegy))))
+    doAssert st.windows.slice.name == "chosen.sgy"
+    check()
+    st.apply Command(kind: ckOutputText, textAction: otaSave, textTemplate: OutputText(
+      name: "Survey", encoding: teAscii, lines: @["SLICE {stem}"]))
+    st.apply Command(kind: ckOutputText, textAction: otaChoose,
+      textTemplate: OutputText(name: "Survey"))
+    st.apply Command(kind: ckOutputBinary, binaryAction: obaSave, binarySet: OutputBinary(
+      name: "Job", entries: @[BinaryEntry(field: "jobId", value: "12")]))
+    st.apply Command(kind: ckOutputBinary, binaryAction: obaChoose,
+      binarySet: OutputBinary(name: "Job"))
+    check(true)
+    st.apply Command(kind: ckWindows, window: widSlice, windowPatch: WindowPatch(
+      slice: SlicePatch(format: some(sfkSegd))))
+    check()
 
 proc generateOptionsNamed() =
   withFixtures fx:
@@ -1850,6 +1902,7 @@ proc gatherPickRows() =
       "the session-only source lost its reason"
 
 proc main*() =
+  sliceOptionsNamed()
   generateOptionsNamed()
   referenceOptionsNamed()
   gatherPickRows()
