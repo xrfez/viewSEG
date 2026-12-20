@@ -138,8 +138,7 @@ including [SNR figures for each receiver and shot](docs/project.md#the-projects-
 shows how many pick marks each file keeps before you remove records. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored
 marks on the displayed record or receiver gather.
-Reopening restores the survey from that database and skips any interrupted import
-listed in an older project. After a project folder
+Reopening restores the survey from that database. After a project folder
 moves on the same computer, viewSEG offers to reuse its database only if it can be moved
 into place. You confirm the move, and Messages explains any failure.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
