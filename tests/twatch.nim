@@ -124,7 +124,7 @@ proc main*() =
       let sps = fx.surveySps()
       let dir = fx.dir / "listed"
       createDir(dir)
-      let path = dir / "change.sps"
+      let path = dir / "change.txt"
       copyFile(sps.x, path)
       var st = initAppState(watchEvery = Look)
       defer: discard st.shutdown()

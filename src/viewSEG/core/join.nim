@@ -40,7 +40,7 @@ from app/surveyrequest import SpsChoices
 import surveyread
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
-from filekinds import FileKind, SpsKinds, fkP1
+from filekinds import FileKind, fkP1
 
 export TraceMatch, surveyunit
 
@@ -52,7 +52,7 @@ type
   JoinFile* = object
     ## A survey file to join.
     path*: string                ## Path of the survey file the join reads.
-    kind*: JoinFileKind          ## Initial kind from the name until the head identifies the format.
+    kind*: JoinFileKind          ## Reading format for headers and command input. Import checks the original.
     choices*: Option[SpsChoices] ## Explicit SPS description, absent when none was supplied.
 
   HeaderCoordinates* = enum
@@ -184,12 +184,9 @@ type
     headerRecords*: Extent
       ## the field record numbers the headers give
 
-func joinKindOf*(told: FileKind; guess: JoinFileKind): JoinFileKind =
-  ## The kind a survey file is imported and kept as: SEG P1 or SPS when its first bytes
-  ## told `told` so, else `guess`, the kind its name suggests (nothing was told yet).
-  if told == fkP1: jkP1
-  elif told in SpsKinds: jkSps
-  else: guess
+func joinKind*(kind: FileKind): JoinFileKind {.inline.} =
+  ## Selects the P1 header reader for SEG P1 and the SPS header reader for other files.
+  if kind == fkP1: jkP1 else: jkSps
 
 func incl*(s: var Extent; x: float64) {.inline.} =
   if not x.isNaN:

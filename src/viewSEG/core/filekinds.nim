@@ -1,57 +1,42 @@
-## What a file is, told from its first bytes: a seismic file (SEG-Y, SEG-D,
-## SEG-2: parseSEG's `detectKind`) or a survey file (SPS source, receiver or
-## relation records, or SEG P1 shotpoint positions). The file list sniffs
-## every file it lists this way (`filejobs.sniff`), and an open job does the
-## same before it opens a file, so survey files are listed as what they are
-## and opened into the survey instead of the plot.
+## Identifies survey, seismic and vibrator signature files for Files and Open.
+## Survey files need text evidence in the prefix (`SniffBytes`). A recognised extension
+## gives the kind. For other names, the prefix supplies the kind by its record fields or
+## an SPS declaration. A full prefix can end mid-record. That last fragment is skipped.
 ##
 ## **Signature files.** A vibrator controller's `.dat` and `.vib` files are told by their
 ## content (never their extension) before the SEG kinds, whose detection takes some of their
 ## bytes for a SEG-Y header, and after the survey (text) kinds; the kind-6 `.vib` and an empty file are not signature files (`core/signatures`
 ## gives their refusal on an explicit open).
 ##
-## **Survey files.** Text, in 80-column cards. A head (at most `SniffBytes`)
-## that holds anything but text (a NUL, control characters, mostly bytes
-## above 127) is not one. An SPS file is known by its data records (an `R`
-## or `S` record with grid coordinates in columns 47-65, an `X` or `O`
-## record with channel numbers in columns 39-48, as parseSEG's
-## `looksLikeSps` judges them) or, when the head holds only header records
-## (SPS headers are often longer than 4 KiB), by an `H00` record that names
-## SPS, or by three header records and a name ending as SPS files do. Which
-## records it holds comes from its data records, else from that ending. O records
-## and X records in `.o`, `.o01` or `.ops` files are receiver-domain. A SEG P1 file is
-## known by its data records: a blank first column, `N` or `S` in column 35
-## and `E` or `W` in column 45. Fixed 80-byte cards without line ends are
-## read as such; EBCDIC survey files are not recognised.
-
 import std/[os, strutils]
 from numbertext import toFloatGuarded
 import parseSEG/common/seismickind
 import parseSEG/model/indexwalk
-from parseSEG/survey/join import RelationDomain, rdReceiver, rdSource, relationDomainOf
+from parseSEG/survey/join import RelationDomain, rdReceiver, rdSource
 import sigdat, sigtypes, sigvib
 
 type
   FileKind* = enum
-    ## What a file holds, as far as its first bytes tell.
+    ## The type identified for a file.
     fkUnknown = "unknown"           ## neither seismic nor survey (or too short to tell yet)
     fkSegy = "SEG-Y"
     fkSegd = "SEG-D"
     fkSeg2 = "SEG-2"
-    fkSpsSource = "SPS S"           ## SPS source points (S records)
-    fkSpsReceiver = "SPS R"         ## SPS receiver points (R records)
-    fkSpsRelation = "SPS X"         ## SPS source-domain relations
+    fkSpsSource = "SPS S"           ## SPS source file
+    fkSpsReceiver = "SPS R"         ## SPS receiver file
+    fkSpsRelation = "SPS X"         ## SPS source-domain relation file
     fkSps = "SPS"                   ## SPS of more than one kind of record, or of no data yet
     fkP1 = "P1"                     ## SEG P1 shotpoint positions
     fkDat = "vibrator .dat"         ## a vibrator controller's .dat signature file (`core/sigdat`)
     fkVib = "vibrator .vib"         ## its .vib signature record (`core/sigvib`)
-    fkSpsReceiverRelation = "SPS O" ## SPS receiver-domain relations
+    fkSpsReceiverRelation = "SPS O" ## SPS receiver-domain relation file
 
 const
   SignatureFileKinds* = {fkDat, fkVib}
     ## signature files: decoded into SEG-Y in memory when opened (`core/signatures`)
   SeismicKinds* = {fkSegy, fkSegd, fkSeg2, fkDat, fkVib}
-  SpsRelationKinds* = {fkSpsRelation, fkSpsReceiverRelation} ## SPS files holding only relations.
+  SpsRelationKinds* = {fkSpsRelation, fkSpsReceiverRelation}
+    ## SPS relation labels. A file with either label can also contain point records.
   SpsKinds* = {fkSpsSource, fkSpsReceiver, fkSps} + SpsRelationKinds
   SurveyKinds* = SpsKinds + {fkP1}
 
@@ -109,30 +94,41 @@ func number(field: string): bool =
 func digitsOrBlank(field: string): bool =
   not field.isEmptyOrWhitespace and field.allCharsInSet(Digits + {' '})
 
-const
-  SourceEndings = [".s", ".sps", ".src", ".sou", ".shot", ".shp"]
-  ReceiverEndings = [".r", ".r01", ".rps"]
-  RelationEndings = [".x", ".x01", ".xps", ".o", ".o01", ".ops"]
+const SurveyExtensions = [
+  (".s", fkSpsSource), (".s01", fkSpsSource), (".sps", fkSpsSource),
+  (".r", fkSpsReceiver), (".r01", fkSpsReceiver), (".rps", fkSpsReceiver),
+  (".x", fkSpsRelation), (".x01", fkSpsRelation), (".xps", fkSpsRelation),
+  (".o", fkSpsReceiverRelation), (".o01", fkSpsReceiverRelation),
+  (".ops", fkSpsReceiverRelation),
+  (".p1", fkP1), (".sp1", fkP1), (".p190", fkP1)]
 
-func spsByName*(name: string): FileKind =
-  ## Infer the SPS kind from the filename, returning `fkSps` for an unknown ending.
-  ## Relation names are `.x`, `.x01` and `.xps` for X or `.o`, `.o01` and `.ops` for O.
+func namedKind*(name: string): FileKind =
+  ## The survey kind indicated by the filename's last extension, ignoring ASCII case.
+  ## Returns `fkUnknown` when the extension leaves the kind to the content check.
   let ext = name.splitFile.ext.toLowerAscii
-  if ext in SourceEndings: fkSpsSource
-  elif ext in ReceiverEndings: fkSpsReceiver
-  elif ext in RelationEndings:
-    if relationDomainOf(ext) == rdReceiver: fkSpsReceiverRelation else: fkSpsRelation
-  else: fkSps
-
-func surveyKind*(head: string; name: string; whole: bool): FileKind =
-  ## The survey kind of a file whose first bytes are `head` (all of it with
-  ## `whole`, else its last line may be cut short and is left out) and whose
-  ## name is `name`; `fkUnknown` when it is not a survey file. Relation-only data
-  ## is classified by domain. The name supplies the domain of X-letter records.
   result = fkUnknown
-  var at = 0
-  if head.len >= 3 and head[0] == '\xEF' and head[1] == '\xBB' and head[2] == '\xBF': at = 3
-  if not isText(head.toOpenArray(at, head.high)): return
+  for (ending, kind) in SurveyExtensions:
+    if ext == ending: return kind
+
+func surveyExtensions*(kinds: set[FileKind]): seq[string] =
+  ## The extensions for the specified survey kinds, without leading dots.
+  result = @[]
+  for (ext, kind) in SurveyExtensions:
+    if kind in kinds: result.add ext.substr(1)
+
+func xRecordDomain*(name: string): RelationDomain =
+  ## X-letter records have receiver domain under an O name and source domain otherwise.
+  ## O-letter records always have receiver domain.
+  if name.namedKind == fkSpsReceiverRelation: rdReceiver else: rdSource
+
+type
+  SurveyTally = object
+    sources, receivers, xRecords, oRecords, p1, headers, others: int
+    declared: bool
+
+func tally(head: string; at: int; whole: bool): SurveyTally =
+  ## Counts survey evidence in text, skipping a partial last record in a prefix.
+  result = SurveyTally()
   var lines: seq[Slice[int]]
   var hasEnds = false
   block cut:
@@ -149,56 +145,76 @@ func surveyKind*(head: string; name: string; whole: bool): FileKind =
         lines.add lo ..< lo + 80
         lo += 80
     if lo < head.len and whole: lines.add lo ..< head.len
-  var points: array[2, int] # S, R
-  var relations: array[RelationDomain, int]
-  var p1, headers, comments, others = 0
-  var declared = false
-  let xDomain = relationDomainOf(name)
   for s in lines:
     let line = head[s.a .. s.b]
     if line.len == 0 or line[0] notin {'H', 'S', 'R', 'X', 'O', 'C', ' '}:
-      if line.len > 0 and not line.col(1, line.len).isEmptyOrWhitespace: inc others
+      if not line.isEmptyOrWhitespace: inc result.others
     else:
       case line[0]
       of 'H':
-        inc headers
+        inc result.headers
         if line.col(2, 3) == "00" and "SPS" in line.col(1, line.len).toUpperAscii:
-          declared = true
+          result.declared = true
       of 'S', 'R':
         if number(line.col(47, 55)) and number(line.col(56, 65)):
-          inc points[ord(line[0] == 'R')]
-        else: inc others
+          if line[0] == 'R': inc result.receivers
+          else: inc result.sources
+        else: inc result.others
       of 'X', 'O':
         if digitsOrBlank(line.col(39, 48)):
-          inc relations[if line[0] == 'O': rdReceiver else: xDomain]
+          if line[0] == 'O': inc result.oRecords
+          else: inc result.xRecords
         else:
-          inc others
-      of 'C': inc comments
+          inc result.others
+      of 'C': discard
       else: # a blank first column: SEG P1 data, or a blank line
         if line.col(35, 35)[0] in {'N', 'S'} and line.col(45, 45)[0] in {'E', 'W'} and
             line.col(27, 34).allCharsInSet(Digits + {' '}):
-          inc p1
-  let sps = points[0] + points[1] + relations[rdSource] + relations[rdReceiver]
-  if p1 > sps:
+          inc result.p1
+
+func spsRecords(t: SurveyTally): int {.inline.} =
+  t.sources + t.receivers + t.xRecords + t.oRecords
+
+func contentKind(t: SurveyTally): FileKind =
+  let sps = t.spsRecords
+  if t.p1 > sps:
     result = fkP1
-  elif sps > 0 and sps >= others:
-    let kinds = ord(points[0] > 0) + ord(points[1] > 0) +
-      ord(relations[rdSource] > 0) + ord(relations[rdReceiver] > 0)
+  elif sps > 0 and sps >= t.others:
+    let kinds = ord(t.sources > 0) + ord(t.receivers > 0) +
+      ord(t.xRecords > 0) + ord(t.oRecords > 0)
     result = if kinds > 1: fkSps
-             elif points[0] > 0: fkSpsSource
-             elif points[1] > 0: fkSpsReceiver
-             elif relations[rdReceiver] > 0: fkSpsReceiverRelation
+             elif t.sources > 0: fkSpsSource
+             elif t.receivers > 0: fkSpsReceiver
+             elif t.oRecords > 0: fkSpsReceiverRelation
              else: fkSpsRelation
-  elif sps == 0 and p1 == 0 and others == 0 and headers > 0 and
-      (declared or (headers >= 3 and spsByName(name) != fkSps)):
-    # Header records only so far: the name says which records follow.
-    result = spsByName(name)
+  elif sps == 0 and t.others == 0 and t.declared:
+    result = fkSps
+  else:
+    result = fkUnknown
+
+func surveyKind*(head: string; name: string; whole: bool): FileKind =
+  ## Identifies a survey type from a filename and a text prefix with survey evidence.
+  ## A recognised extension supplies the kind. An X name with O records in the prefix
+  ## shows SPS O or mixed SPS according to the relations present. For other names,
+  ## recognises the type by the records in the prefix. With `whole`, includes the last
+  ## record even without a line ending. Returns `fkUnknown` when neither check succeeds.
+  result = fkUnknown
+  let at = if head.startsWith("\xEF\xBB\xBF"): 3 else: 0
+  if isText(head.toOpenArray(at, head.high)):
+    let t = tally(head, at, whole)
+    let named = namedKind(name)
+    let records = t.spsRecords + t.p1
+    if named == fkUnknown:
+      result = t.contentKind
+    elif (t.headers > 0 or records > 0) and t.others <= records:
+      if named == fkSpsRelation and t.oRecords > 0:
+        result = if t.xRecords > 0: fkSps else: fkSpsReceiverRelation
+      else:
+        result = named
 
 func fileKindOf*(head: openArray[byte]; name: string; whole: bool): FileKind =
-  ## What a file whose first bytes are `head` (all of it with `whole`) and
-  ## whose name is `name` holds. Text is never seismic (a SEG-Y file's head
-  ## holds its binary header), so a survey file whose comments start with
-  ## `C`, as a SEG-Y textual header does, is still a survey file.
+  ## Identifies a file from `head` (all of it with `whole`) and `name`.
+  ## Checks the survey type first, then signature and seismic formats.
   if head.len == 0: return fkUnknown
   var text = newString(head.len)
   copyMem(addr text[0], addr head[0], head.len)

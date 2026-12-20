@@ -3,10 +3,10 @@
 
 import std/[options, os]
 from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
-  SpsRelationColumns, SpsRevision, check, rdSource, relationDomainOf, spsAuto, sraLetter,
+  SpsRelationColumns, SpsRevision, check, rdSource, spsAuto, sraLetter,
   sraReceivers, sraRelation, sraSources
 from ../crsdef import SourceCrs
-from ../filekinds import FileKind, fkSps, fkSpsRelation, spsByName
+from ../filekinds import FileKind, fkSps, fkSpsRelation, namedKind, xRecordDomain
 from ../survey import SurveyContent
 
 type
@@ -88,9 +88,9 @@ template importChoices*(chosen: Option[SpsChoices]; kept: SpsChoices): SpsChoice
 
 func namesXRecords(spec: SurveyFileSpec): bool =
   result = false
-  if spec.kind == fkSps and relationDomainOf(spec.path) == rdSource:
+  if spec.kind == fkSps and xRecordDomain(spec.path) == rdSource:
     case spec.options.readAs
-    of sraLetter: result = spsByName(spec.path) == fkSpsRelation
+    of sraLetter: result = namedKind(spec.path) == fkSpsRelation
     of sraRelation: result = true
     of sraReceivers, sraSources: discard
 
@@ -110,9 +110,9 @@ proc noteX*(first: var string; path: string; supplied: bool): string =
       first = path
 
 func relationProblem*(request: SurveyRequest): string =
-  ## The refusal for the first two files known to supply X records, or an empty string.
-  ## Uses only the SPS kind, filename and chosen read-as. Receiver-domain files can
-  ## accompany an X file.
+  ## Refuses two X names under the standard reading or two inputs known to supply X by
+  ## their reading choices. Returns an empty string when there is no preflight conflict.
+  ## Import workers also check which records each file actually supplies.
   result = ""
   var first = ""
   for spec in request.files:

@@ -41,12 +41,12 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.25.1: capabilities | names | processSEG 0.17.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (31 in part) | 258 | 63 (34 in part) | 351 |
+| `built` | 73 (31 in part) | 257 | 63 (34 in part) | 351 |
 | `internal` | 25 | 77 | 10 | 94 |
 | `planned` | 31 | 210 | 32 | 306 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 22 | 338 | 7 | 77 |
-| all | 153 | 891 | 113 | 833 |
+| `not applicable` | 23 | 339 | 7 | 77 |
+| all | 154 | 891 | 113 | 833 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -162,7 +162,8 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Capability | Library calls | Viewer feature | Status |
 |---|---|---|---|
-| Read SPS 1.0 / 2.1 (S, R, X, O) | `parseSps` (a file a 4 MiB chunk at a time, the revision and layout of the first kept: `SpsOptions`), `detectLayout`, `addSps` (the relations), `relationDomainOf`; `readSps`, `looksLikeSps` not used (the file list tells SPS also from a head of header records only) | File → Open file..., drag and drop, a click in Files: survey files are loaded into the survey on a job, with progress, and listed as SPS S / R / X / O; drawn on the map, a layer per file's sources or receivers; Project → Import survey… reads them again with `addSps` a chunk at a time, with the join's options | built; planned (`readSps` and `looksLikeSps`, which read with progress and cancel: below) |
+| Read SPS 1.0 / 2.1 (S, R, X, O) | `parseSps` (a file a 4 MiB chunk at a time, the revision and layout of the first kept: `SpsOptions`), `detectLayout`, `addSps` (the relations); `readSps` and `looksLikeSps` are planned below | File → Open file..., drag and drop, and Files load and label surveys on a job. The survey kind comes from a recognized extension or, for other names, the prefix. Project → Import survey… reads the files with `addSps` a chunk at a time using the join's options. | built; planned (`readSps` and `looksLikeSps`, which read with progress and cancel: below) |
+| Domain of X-letter records | `relationDomainOf` | The viewer's survey extension table supplies the domain. | not applicable |
 | Describe an SPS read | `Columns`, `SpsRecordColumns`, `mpairs`, `SpsPointColumns`, `SpsRelationColumns`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`), `SpsOptions.readAs`, `SpsOptions.headerLines`, `check`, `ColumnProblem` | The survey request carries the record rule and header count, and uses the rule to identify known X inputs. The project reader checks each supplied column map. | internal |
 | Choose SPS point and relation columns | `Columns`, `SpsRecordColumns`, `SpsPointColumns`, `SpsRelationColumns`, `specPointColumns`, `specRelationColumns`, `mitems`, `mpairs`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`; `SpsPointField` (`pfLine`, `pfPoint`, `pfIndex`, `pfCode`, `pfStatic`, `pfDepth`, `pfDatum`, `pfUphole`, `pfWater`, `pfEasting`, `pfNorthing`, `pfElevation`, `pfDay`, `pfTime`); `SpsRelationField` (`rfTape`, `rfRecord`, `rfRecordIncrement`, `rfInstrument`, `rfSrcLine`, `rfSrcPoint`, `rfSrcIndex`, `rfFromChannel`, `rfToChannel`, `rfChannelIncrement`, `rfRcvLine`, `rfFromReceiver`, `rfToReceiver`, `rfRcvIndex`) | The preview job accepts a point or relation map, using kept choices for a project file or the specification for a new file | built in part (preview job); planned (column picker) |
 | Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The preview job reports invalid maps with the library's field and column errors | built in part (preview problem); planned (range feedback in the window) |

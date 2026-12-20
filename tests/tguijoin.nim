@@ -53,7 +53,8 @@
 ## Without the Add refusal, "Add accepted a CSV survey".
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
-## With 60 header cards the longer reads said P1 for a file Import refused as unknown.
+## Without extension precedence, long.p190 appeared unknown in the row and preview.
+## Without the shared survey filters, the Open or Add dialog hid .s01, .sp1 or .p190.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
@@ -700,7 +701,8 @@ proc importKinds() =
   let last = p1.splitLines[2]
   kindAtImport("exact.dat", "H" & repeat(' ', 4094 - last.len) & "\n" & last, "unknown", fkUnknown)
   kindAtImport("long.dat", long, "unknown", fkUnknown)
-  kindAtImport("long.p190", long, "unknown", fkUnknown, match = true)
+  kindAtImport("long.p190", long, "SEG P1", fkP1, match = true)
+  kindAtImport("long.ukooa", long, "unknown", fkUnknown)
   kindAtImport("land.dat", p1, "SEG P1", fkP1, match = true)
   kindAtImport("land.s", readFile(samples / "land.s"), "SPS S", fkSpsSource)
   kindAtImport("land.r", readFile(samples / "land.r"), "SPS R", fkSpsReceiver)
@@ -952,11 +954,17 @@ proc main*() =
     doAssert "csv" notin extensions, "Add files offered CSV as a survey format"
     for filter in [joinFilters[0], joinFilters[1], seismicFilters[0], seismicFilters[2]]:
       let names = ($filter.pattern).split(';')
-      for name in ["o", "o01", "ops", "x", "x01", "xps", "r", "r01", "rps"]:
-        doAssert name in names, "Add files hid ." & name
+      for name in ["o", "o01", "ops", "x", "x01", "xps", "r", "r01", "rps", "s01"]:
+        doAssert name in names, "Open or Add files hid ." & name
+    for filter in [joinFilters[0], joinFilters[2], seismicFilters[0], seismicFilters[2]]:
+      let names = ($filter.pattern).split(';')
+      for name in ["p1", "sp1", "p190"]:
+        doAssert name in names, "Open or Add files hid ." & name
+    doAssert "sp1" notin ($joinFilters[1].pattern).split(';'), "SPS filter offered SEG P1"
+    doAssert "s01" notin ($joinFilters[2].pattern).split(';'), "SEG P1 filter offered SPS"
 
-  overwriteWhereItActs()
   importKinds()
+  overwriteWhereItActs()
   previewDrawn()
   previewHeldChoices()
   overwriteIsSentOnlyInAProject()

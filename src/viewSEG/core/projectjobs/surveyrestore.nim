@@ -50,22 +50,34 @@ func pointOf(p: SurveyPoint; kind: SurveyPointKind): SpsPoint =
     easting: p.easting.get(NaN), northing: p.northing.get(NaN),
     elevation: p.elevation.get(NaN), code: p.code)
 
-proc headOf(draft: SurveyFileDraft): SurveyHead =
+func surveyReading*(kind: FileKind; choices: SpsChoices): string =
+  ## Encodes the identified file type and reading choices for the original's database row.
+  let reading = toJson(choices)
+  reading["toldKind"] = %($kind)
+  result = $reading
+
+proc readingOf(draft: SurveyFileDraft): tuple[kind: FileKind; choices: SpsChoices] =
+  result = (fkUnknown, SpsChoices())
+  if draft.choices.len > 0:
+    let reading = parseJson(draft.choices)
+    result.kind = parseEnum[FileKind](reading{"toldKind"}.getStr, fkUnknown)
+    result.choices = reading.jsonTo(SpsChoices, Joptions(allowExtraKeys: true))
+
+proc headOf(draft: SurveyFileDraft; kind: FileKind): SurveyHead =
   ## What the held headers of `draft` say of its unit, as the import read them.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let header = if fmt == jkP1: draft.head else: headerText(draft.headers)
-  SurveyHead(file: JoinFile(path: draft.path, kind: fmt), done: true,
+  result = SurveyHead(file: JoinFile(path: draft.path, kind: fmt), kind: kind, done: true,
     head: headUnitOf(header, fmt, whole = fmt == jkSps or header.len == draft.size.get(0)))
 
-proc entryOf(dir: string; draft: SurveyFileDraft): SurveyEntry =
+proc entryOf(dir: string; draft: SurveyFileDraft; choices: SpsChoices): SurveyEntry =
   # The original and import identity of a file held in the database.
   let fmt = if draft.format == sfP1: jkP1 else: jkSps
   let crs = if draft.crs.len > 0: parseJson(draft.crs).jsonTo(Option[SourceCrs])
             else: none(SourceCrs)
   result = SurveyEntry(kind: fmt, original: placeOf(dir, draft.path), size: draft.size.get(0),
     modified: timeOfNs(draft.modified.get(0)), quick: draft.quick.get(0),
-    full: draft.full.get(0), crs: crs)
-  if draft.choices.len > 0: result.choices = parseJson(draft.choices).jsonTo(SpsChoices)
+    full: draft.full.get(0), crs: crs, choices: choices)
   if draft.madeFrom.len > 0: result.original.path = "survey/made/" & draft.name
   for content in SurveyContent:
     if ($content)[0] in draft.contents: result.onlyKinds.incl content
@@ -87,22 +99,16 @@ proc heldListing*(access: RecordsAccess; dir: string): HeldListing =
   result = HeldListing()
   let answer = access.surveyAnswer(Request(kind: rqHeldSurveyFiles))
   for held in answer.surveyFiles:
-    result.files.add entryOf(dir, held.draft)
-    result.heads.add held.draft.headOf
+    let (kind, choices) = held.draft.readingOf
+    result.files.add entryOf(dir, held.draft, choices)
+    result.heads.add held.draft.headOf(kind)
   result.counts = answer.surveyCounts.storeOf
-
-func fileKind(draft: SurveyFileDraft): FileKind =
-  case draft.contents
-  of "R": result = fkSpsReceiver
-  of "S": result = if draft.format == sfP1: fkP1 else: fkSpsSource
-  of "X": result = fkSpsRelation
-  of "O": result = fkSpsReceiverRelation
-  else: result = fkSps
 
 proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target: FilePlace;
     layers: bool; ctx: JobContext;
     refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
+  ## Labels each file with its saved kind and builds geometry from its stored records.
   ## Places the held rows in the project system. P1 parts never supply map or match points.
   ## `refusePlacement` receives a file that cannot be placed (an SPS R or S file, a P1 file)
   ## before the reader skips it: its points and layer are left out, the other files' kept.
@@ -125,14 +131,14 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
   for held in files:
     ctx.checkCancelled()
     let draft = held.draft
-    let kind = draft.fileKind
+    let (kind, choices) = draft.readingOf
     let path = draft.path
     let fmt = if draft.format == sfP1: jkP1 else: jkSps
     let modified = timeOfNs(draft.modified.get(0))
     let headers = headerText(draft.headers)
     let header = if fmt == jkP1: draft.head else: headers
-    heads.add draft.headOf
-    result.heldFiles.add entryOf(dir, draft)
+    heads.add draft.headOf(kind)
+    result.heldFiles.add entryOf(dir, draft, choices)
     var fp = target
     fp.name = draft.name
     fp.source = result.heldFiles[^1].crs

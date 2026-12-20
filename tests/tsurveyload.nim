@@ -1,3 +1,4 @@
+## Without extension precedence, Files and File > Open missed a P1 behind 4 KiB of headers.
 ## Without the shared SPS filter a truncated point reached the layer as a missing position.
 ## An unread original can leave a manually loaded legacy layer visible. With the
 ## surviving layer's check left out, the message omitted its path and said nothing
@@ -680,7 +681,7 @@ proc main*() =
           else: "H" & align($i, 2, '0') & " Some header", 80) & "\r\n"
       let bytes = bytesOf(head[0 ..< SniffBytes])
       for (name, want) in [("a.sps", fkSpsSource), ("a.RPS", fkSpsReceiver),
-          ("a.xps", fkSpsRelation), ("a.s01", fkSps), ("a.ops", fkSpsReceiverRelation)]:
+          ("a.xps", fkSpsRelation), ("a.s01", fkSpsSource), ("a.ops", fkSpsReceiverRelation)]:
         doAssert fileKindOf(bytes, name, whole = false) == want, name
       # Without H00 naming SPS, the name must say SPS.
       let plain = bytesOf(head.replace("H00 SPS format version num.     SPS 2.1;",
@@ -695,6 +696,28 @@ proc main*() =
       var nul = readFile(sps.r)
       nul[100] = '\0'
       doAssert fileKindOf(bytesOf(nul), "survey.r", true) == fkUnknown
+
+  block p190Doors:
+    withFixtures fx:
+      let path = fx.dir / "long.p190"
+      let cards = repeat("H" & repeat(' ', 79) & "\n", 60)
+      writeFile(path, cards & readFile(fx.surveyP1()))
+      var opened = initAppState()
+      defer: opened.shutdown()
+      opened.apply Command(kind: ckOpen, paths: @[path])
+      doAssert opened.idle()
+      var listed = initAppState()
+      defer: listed.shutdown()
+      listed.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert listed.settle(not listed.fileList.scanning and listed.jobs.active.len == 0)
+      let entry = listed.fileList.find(path)
+      let layer = opened.survey.findFile(path)
+      doAssert entry >= 0 and listed.fileList.entries[entry].kind == fkP1 and
+        layer >= 0 and opened.survey.layers[layer].kind == fkP1,
+        "long.p190 was not P1 in Files or File > Open"
+      listed.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert listed.settle(listed.survey.findFile(path) >= 0), "Files did not load long.p190"
+      doAssert listed.fileLayer(path).kind == fkP1
 
   block listedAsWhatTheyAre:
     withFixtures fx:
@@ -737,26 +760,20 @@ proc main*() =
       let x = readFile(sps.x)
       let o = x.replace("\nX", "\nO")
       doAssert o != x
-      let r = readFile(sps.r)
-      let s = readFile(sps.s)
+      for (name, kind) in [("a.rel", fkUnknown), ("a.rcv", fkUnknown), ("a.rec", fkUnknown),
+          ("a.o", fkSpsReceiverRelation), ("a.o01", fkSpsReceiverRelation),
+          ("a.OPS", fkSpsReceiverRelation), ("a.x", fkSpsRelation), ("a.x01", fkSpsRelation),
+          ("a.xps", fkSpsRelation), ("a.r", fkSpsReceiver), ("a.r01", fkSpsReceiver),
+          ("a.rps", fkSpsReceiver), ("a.s01", fkSpsSource)]:
+        let path = fx.dir / name
+        let domain = if kind == fkSpsReceiverRelation: rdReceiver else: rdSource
+        doAssert xRecordDomain(path) == domain, name & " X record domain"
+        doAssert namedKind(path) == kind, name & " name kind"
+        let headerKind = if kind == fkUnknown: fkSps else: kind
+        doAssert surveyKind(headers, path, true) == headerKind, name & " header-only kind"
+      doAssert surveyKind(x, "no-ending", true) == fkSpsRelation
+      doAssert surveyKind(o, "no-ending", true) == fkSpsReceiverRelation
       doAssert surveyKind(x & o, "mixed.x", true) == fkSps, "mixed relation domains"
-      for (ext, nameKind, domain) in [
-          (".o", "SPS O", rdReceiver), (".o01", "SPS O", rdReceiver),
-          (".OPS", "SPS O", rdReceiver), (".x", "SPS X", rdSource),
-          (".x01", "SPS X", rdSource), (".xps", "SPS X", rdSource),
-          (".r", "SPS R", rdSource), (".r01", "SPS R", rdSource),
-          (".rps", "SPS R", rdSource), (".rel", "SPS", rdSource),
-          (".rcv", "SPS", rdSource), (".rec", "SPS", rdSource),
-          (".s01", "SPS", rdSource)]:
-        let path = fx.dir / ("names" & ext)
-        doAssert relationDomainOf(path) == domain, ext & " X record domain"
-        doAssert $surveyKind(headers & x, path, true) ==
-          (if domain == rdReceiver: "SPS O" else: "SPS X"), ext & " X record kind"
-        doAssert $surveyKind(headers & o, path, true) == "SPS O", ext & " O record kind"
-        doAssert $surveyKind(headers & r, path, true) == "SPS R", ext & " R record kind"
-        doAssert $surveyKind(headers & s, path, true) == "SPS S", ext & " S record kind"
-        doAssert $spsByName(path) == nameKind, ext & " name kind"
-        doAssert $surveyKind(headers, path, true) == nameKind, ext & " header-only kind"
 
   block receiverRelationsListedAndLoaded:
     withFixtures fx:

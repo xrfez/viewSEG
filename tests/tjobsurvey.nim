@@ -1,3 +1,4 @@
+## Without extension precedence, the keep-level import refused long.p190.
 ## Without the per-file check an unnamed P1 replaced all three sources. Counting a P1
 ## record that names no shot as unread everywhere changed the count of the Merge sentence.
 ## Without the cleanup on open, obsolete P1 parts stayed in the survey. Without
@@ -414,6 +415,34 @@ proc main*() =
     doAssert st.said(Busy), "An open requested during survey work was accepted after its probe"
     doAssert st.survey.findFile(pending) < 0
     discard st.shutdown()
+
+  block commandP190:
+    var st = start(root / "config-command-p190")
+    defer: discard st.shutdown()
+    st.openNew(root / "Project-p190")
+    let path = root / "long.p190"
+    let cards = repeat("H" & repeat(' ', 79) & "\n", 60)
+    writeFile(path, cards & readFile(Land & ".p1"))
+    st.useLiveAgentLevel(alKeep)
+    var applied = false
+    let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
+      {"path": path, "kind": "SPS"}]}), applied)
+    doAssert applied and not parseJson(reply)["isError"].getBool, reply
+    doAssert st.settle(st.joinReport.serial > 0 and st.jobs.active.len == 0)
+    doAssert st.joinReport.outcome == joMapOnly, "keep-level import refused long.p190"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6,
+      "keep-level import lost long.p190 shotpoints"
+    let layer = st.survey.findFile(path)
+    doAssert layer >= 0 and st.survey.layers[layer].kind == fkP1
+    let records = st.recordsFile
+    removeFile(path)
+    discard st.shutdown()
+    st = start(root / "config-command-p190")
+    st.apply Command(kind: ckOpenProject, projectPath: root / "Project-p190")
+    doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
+    doAssert st.recordsFile == records and st.survey.findFile(path) >= 0
+    doAssert st.survey.layers[st.survey.findFile(path)].kind == fkP1,
+      "reopen lost long.p190's kind after its original was removed"
 
   block commandJoin:
     var st = start(root / "config-command")

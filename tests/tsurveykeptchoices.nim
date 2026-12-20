@@ -159,9 +159,13 @@ proc checkReads(sample: Sample) =
     let job = fx.dir / "Job"
     let document = job / "project.nif"
     createDir(field)
-    let path = field / "north.r"
-    let text = (if sample == smP1: "H0100 P1/90\nH1500 Geodetic datum as plotted WGS 84\n" else: Headers) &
-        sample.station(1)
+    let name = if sample == smP1: "north.p190" else: "north.r"
+    let path = field / name
+    let headers = if sample == smP1:
+        repeat("H" & repeat(' ', 79) & "\n", 60) &
+          "H0100 P1/90\nH1500 Geodetic datum as plotted WGS 84\n"
+      else: Headers
+    let text = headers & sample.station(1)
     writeFile(path, text)
     let choices = if sample == smP1: SpsChoices() else: sample.supplied.get(SpsChoices())
     block first:
@@ -222,7 +226,7 @@ proc checkReads(sample: Sample) =
       doAssert st.settle(st.jobs.active.len == 0 and not st.surveyBusy), st.messages
       st.expect(sample, 2, kept, "Latest choices", files)
     let saved = readFile(document)
-    let at = saved.find("(path \"../field/north.r\")")
+    let at = saved.find("(path \"../field/" & name & "\")")
     doAssert at >= 0
     var broken = saved
     broken.insert("(points (line 2 11)) ", at)
@@ -230,7 +234,7 @@ proc checkReads(sample: Sample) =
     var st = start(config, job, field, reopen = true)
     defer: st.shutdown()
     st.expect(sample, 2, kept, "Held choices", files)
-    doAssert st.log.countIt("columns kept for north.r" in it.text) == 1, st.messages
+    doAssert st.log.countIt(("columns kept for " & name) in it.text) == 1, st.messages
 
 proc checkRewrites() =
   withFixtures fx:

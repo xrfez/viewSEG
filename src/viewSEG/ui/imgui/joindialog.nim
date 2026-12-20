@@ -90,12 +90,6 @@ type
     clearSurvey*: bool ## Clear survey was clicked: ask for its confirmation
     stopImport*: bool  ## Ask the current import to stop
 
-func kindByName(path: string): JoinFileKind =
-  # An initial kind while the units lookup identifies the survey file.
-  case path.splitFile.ext.toLowerAscii
-  of ".p1", ".p190", ".ukooa": jkP1
-  else: jkSps
-
 func sendsOverwrite*(ticked, inProject: bool): bool =
   ## Whether Import sends the overwrite flag for a ticked box in a project.
   ticked and inProject
@@ -139,7 +133,7 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
       for f in ui.added:
         if f.path == p: known = true
       if not known:
-        ui.added.add JoinFile(path: p, kind: kindByName(p))
+        ui.added.add JoinFile(path: p)
       ui.checkHeads = true
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
@@ -372,7 +366,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       elif l.origin == loSurveyFile:
         inc loaded
         igPushID_Str(l.path.cstring)
-        let f = JoinFile(path: l.path, kind: joinKindOf(l.kind, jkSps))
+        let f = JoinFile(path: l.path, kind: l.kind.joinKind)
         let loadedHead = SurveyHead(file: f, kind: l.kind, done: true, size: l.size,
           modified: l.modified, head: headUnitOf(l.gridUnit))
         let useLayerUnit = l.kind != fkP1 and l.gridUnit.known

@@ -1,10 +1,10 @@
-## Import keeps the format recognized from the records, including when the extension
-## suggests another format. Reopen uses the held rows and parts after originals disappear.
+## For a name with no survey kind, Import uses the prefix even if the command supplies
+## another format. Reopen uses the held rows and parts after originals disappear.
 ## Counting angular P1 parts separately doubled the same six SPS sources on the map.
 ## Leaving angles out of the source rows lost their positions on reopen.
 ## Reading P1 details during restore let a damaged part hide valid source rows.
 ## Re-importing an unread original leaves the previous held map and rows.
-## Trusting the filename's format lost the sources of a SEG P1 file named renamed.s.
+## Without saving the told kind, a source-named file with R records reopened as SPS R.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
 ## Superseding a different original lost its angular P1 parts. Superseding other formats
 ## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
@@ -57,8 +57,24 @@ proc checkSources(st: AppState; p1: bool) =
 
 proc main*() =
   withFixtures fx:
+    block savedKind:
+      let path = fx.dir / "receivers.s"
+      copyFile(Land & ".r", path)
+      let config = fx.dir / "config-told"
+      let project = fx.dir / "Project-told"
+      for reopen in [false, true]:
+        var st = openProject(config, project, reopen)
+        defer: discard st.shutdown()
+        if not reopen: st.importFile(path, jkSps)
+        let layer = st.survey.findFile(path)
+        doAssert st.mapCount(prReceiver) == 96 and st.rows(
+          "SELECT count(*) FROM preplot_receiver") == 96, "lost the file's R records"
+        doAssert layer >= 0 and st.survey.layers[layer].kind == fkSpsSource,
+          "receivers.s lost its SPS S kind (reopen: " & $reopen & ")"
+        if not reopen: removeFile(path)
+
     for p1 in [false, true]:
-      let path = fx.dir / (if p1: "renamed.s" else: "shots.p1")
+      let path = fx.dir / (if p1: "renamed.dat" else: "stations.dat")
       let guess = if p1: jkSps else: jkP1
       let actual = if p1: jkP1 else: jkSps
       let config = fx.dir / ("config-" & $p1)

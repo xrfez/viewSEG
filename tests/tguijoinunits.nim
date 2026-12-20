@@ -201,7 +201,7 @@ proc rewrittenKinds() =
     let sps = fx.surveySps()
     let dir = fx.dir / "listed"
     createDir(dir)
-    let path = dir / "change.sps"
+    let path = dir / "change.txt"
     copyFile(sps.x, path)
     let answer = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[path] else: @[]
@@ -209,7 +209,7 @@ proc rewrittenKinds() =
       let i = f.core.fileList.find(path)
       result = i >= 0 and f.core.fileList.entries[i].status == fsSteady and
         f.core.fileList.entries[i].size == getFileSize(path) and
-        f.markOf("join.kind change.sps " & $kind).size.x > 0
+        f.markOf("join.kind change.txt " & $kind).size.x > 0
       if result:
         doAssert f.core.fileList.entries.len == 1
         doAssert f.core.fileList.entries[i].kind == kind, "Files disagrees with Import"
@@ -235,11 +235,11 @@ proc rewrittenKinds() =
     proc reads(f: FrameInfo): int =
       result = 0
       for job in f.core.jobs.list:
-        if job.spec.title == "Read the units of change.sps": inc result
+        if job.spec.title == "Read the units of change.txt": inc result
     var before = 0
     steps.add Step(name: "remove the unknown file", act: proc (f: FrameInfo) =
       for entry in f.core.log:
-        doAssert "change.sps now reads as" notin entry.text, "unloaded file warning"
+        doAssert "change.txt now reads as" notin entry.text, "unloaded file warning"
       before = f.reads()
       removeWhenFree(path), done: proc (f: FrameInfo): bool =
       result = f.core.fileList.entries.len == 0 and f.core.heads.len == 1 and
@@ -251,8 +251,10 @@ proc rewrittenKinds() =
 proc rewrittenUnits() =
   withFixtures fx:
     let path = fx.surveySpsIn("rewrite", "feet", "0.3048006096").s
-    let watched = fx.surveySpsIn("watched", "metres", "1.0").s
-    let onMap = fx.surveySpsIn("on-map", "metres", "1.0").r
+    let watched = fx.dir / "watched.txt"
+    let onMap = fx.dir / "on-map.txt"
+    writeFile(watched, readFile(fx.surveySpsIn("watched", "metres", "1.0").s))
+    writeFile(onMap, readFile(fx.surveySpsIn("on-map", "metres", "1.0").r))
     let original = readFile(path)
     let metres = original.replace("0.3048006096", "1.0000000000")
     proc rewrite(text: string) =
@@ -340,7 +342,7 @@ proc rewrittenUnits() =
     steps.add Step(name: "reuse the units of a file already loaded on the map",
       act: proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[onMap])),
       done: proc (f: FrameInfo): bool =
-      result = f.markOf("join.survey on-map.r").size.x > 0
+      result = f.markOf("join.survey on-map.txt").size.x > 0
       if result:
         doAssert f.core.surveyHead(onMap) < 0, "a loaded file with known units reread its header")
     steps.add Step(name: "close before changing a loaded file", act: proc (f: FrameInfo) =
@@ -351,10 +353,10 @@ proc rewrittenUnits() =
     steps.add openImport()
     steps.add Step(name: "show X on reopening the loaded R", act: proc (f: FrameInfo) =
       discard, done: proc (f: FrameInfo): bool =
-      f.markOf("join.kind on-map.r SPS X").size.x > 0)
+      f.markOf("join.kind on-map.txt SPS X").size.x > 0)
     steps.add Step(name: "load S with known units", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckLoadSurvey, paths: @[watched])), done: proc (f: FrameInfo): bool =
-      f.markOf("join.survey watched.s").size.x > 0)
+      f.markOf("join.survey watched.txt").size.x > 0)
     steps.add Step(name: "watch the loaded S", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckBrowse, paths: @[fx.dir])), done: proc (f: FrameInfo): bool =
       f.core.fileList.find(watched) >= 0)
@@ -362,13 +364,13 @@ proc rewrittenUnits() =
       let i = f.core.fileList.find(watched)
       result = i >= 0 and f.core.fileList.entries[i].status == fsSteady and
         f.core.fileList.entries[i].kind == kind and
-        f.markOf("join.kind watched.s " & $kind).size.x > 0
+        f.markOf("join.kind watched.txt " & $kind).size.x > 0
       if result:
         let layer = f.core.survey.findFile(watched)
         doAssert layer >= 0 and f.core.survey.layers[layer].kind == fkSpsSource
         var count = 0
         for entry in f.core.log:
-          if entry.text == "watched.s now reads as " & $kind &
+          if entry.text == "watched.txt now reads as " & $kind &
               "; the survey keeps what was loaded.":
             inc count
         doAssert count == 1, "expected one notice for " & $kind & ", got " & $count
@@ -378,7 +380,7 @@ proc rewrittenUnits() =
     steps.add Step(name: "show unknown for the loaded S", act: proc (f: FrameInfo) =
       rewriteFile(watched, "unrecognised"), done: proc (f: FrameInfo): bool =
       f.checked(fkUnknown))
-    const row = "files.row watched.s"
+    const row = "files.row watched.txt"
     steps.add Step(name: "close Import survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
       f.markOf("join.add").size.x == 0 and f.markOf(row).size.x > 0)
@@ -393,7 +395,7 @@ proc rewrittenUnits() =
     steps.add Step(name: "click the unknown row", act: proc (f: FrameInfo) =
       f.click(f.markOf(row).centre), done: proc (f: FrameInfo): bool =
       for job in f.core.jobs.list:
-        doAssert job.spec.title != "Open watched.s", "opened unknown as seismic"
+        doAssert job.spec.title != "Open watched.txt", "opened unknown as seismic"
       result = true)
     drive(steps, @[], fx.dir, answer)
 

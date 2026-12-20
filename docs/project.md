@@ -239,11 +239,10 @@ the map keeps the later layer when two files contain the same kind of points.
 
 An X file replaces the X template as a whole. Its generated O
 follows it, and the import may supply a receiver-domain O file alongside it.
-The SPS filter in **Add files** includes receiver names (`.r`, `.r01`, `.rps`),
-X names (`.x`, `.x01`, `.xps`) and O names (`.o`, `.o01`, `.ops`).
 X-letter records in files with O names are receiver-domain. O-letter
-records are receiver-domain under any name. The file list and map show
-receiver-domain relations as **SPS O**.
+records are receiver-domain under any name. An X-named file whose prefix contains
+O relations shows **SPS O** if those are its only relations and **SPS** if it
+contains both X and O. The import places records according to their contents.
 
 Project imports merge by default. **Overwrite the whole survey** is offered only while a
 project is open, and is off each time Import survey opens.
@@ -319,15 +318,28 @@ reopen the project: Add can miss it too. Changing the file's modification time a
 the file again reads its header.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
 A tab occupies one marked column.
-The file row and preview heading show the same kind. For an added survey file, the
-units lookup identifies the kind from the first 4 KiB, just as Import does. A full
-4 KiB prefix can end mid-line. For files with line breaks, only complete lines
-ending within that prefix count. If the prefix contains only header cards, the
-reader uses the filename to tell the SPS record kind. An H00 declaration naming SPS
-is enough to identify SPS. Without it the reader needs at least three headers and
-an SPS filename ending, such as `.r` for receivers or `.x01` for relations.
-If the kind is **unknown**, Import cannot identify the file as SPS or SEG P1 even if
-the longer preview shows data below the headers.
+<a id="survey-file-types"></a>
+
+The file row and preview heading show the same kind that Files, Open and Import use.
+A survey prefix must contain text with survey evidence. These extensions then identify
+the file, ignoring case. Both Open and Add files offer them in their survey filters.
+
+| Survey kind | Extensions |
+| --- | --- |
+| SPS S | `.s`, `.s01`, `.sps` |
+| SPS R | `.r`, `.r01`, `.rps` |
+| SPS X | `.x`, `.x01`, `.xps` |
+| SPS O | `.o`, `.o01`, `.ops` |
+| SEG P1 | `.p1`, `.sp1`, `.p190` |
+
+Header cards are enough evidence for these extensions, even when the first record
+comes after 4 KiB. For a name with no specific kind, including `.dat` or `.ukooa`,
+the check uses the records in the first 4 KiB. It skips a final line
+that reaches the prefix limit before its line ending. An H00 declaration identifies
+generic SPS when the complete lines hold only headers and comments.
+The row shows **unknown** when the check finds no kind, even if the longer preview
+reaches data. For a project import, saved SPS columns and read-as can still let the
+reader identify records in that file.
 A SEG P1 file shows its lines as they are, with no bands and no marks.
 Any other file shows its lines as the SPS reader takes them, with the choices Import reads
 it with: each field of a point or relation line has a band behind it, one colour per
@@ -797,8 +809,10 @@ any records. A file that fails the check stops a project import. A join for the
 current session leaves that file out and reads the rest. A request that names a CSV
 is refused before any file is read. The project then reads each original in order and
 holds its path, identity and hash, headers, and the choices for reading and placing
-its records. SPS points and named SEG P1 shots retain their original station fields,
-coordinates and order within the supplying file. SPS points also retain their codes.
+its records. It saves the identified file kind with the reading choices. Reopen uses
+that kind for the label and uses the actual stored records for the map and match.
+SPS points and named SEG P1 shots retain their original station fields, coordinates and
+order within the supplying file. SPS points also retain their codes.
 X and O relations and SEG P1 shotpoint details are stored in packed parts, each with
 a hash that is checked when read.
 

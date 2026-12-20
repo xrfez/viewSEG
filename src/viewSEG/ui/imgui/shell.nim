@@ -30,6 +30,7 @@
 import std/[atomics, locks, options, strutils, typedthreads]
 from std/os import getEnv
 import sdl3_nim
+from ../../core/filekinds import SpsKinds, fkP1, surveyExtensions
 import ../../platform/[trayguard, trayhost]
 when defined(windows):
   import ../../platform/chrome # the tray icon's image at the notification area's size
@@ -302,14 +303,17 @@ proc postShellEvent*(ev: sink ShellEvent) =
 
 # ---------------------------------------------------------------- dialogs --
 
-const spsFilterPatterns = "sps;rps;xps;ops;s;r;x;o;r01;x01;o01"
+const
+  spsFilterPatterns = surveyExtensions(SpsKinds).join(";")
+  p1FilterPatterns = surveyExtensions({fkP1}).join(";")
+  surveyFilterPatterns = spsFilterPatterns & ";" & p1FilterPatterns
 
 let seismicFilters = [
   SDL_DialogFileFilter(name: "Seismic and survey files",
-    pattern: "sgy;segy;sgd;segd;sg2;dat;vib;" & spsFilterPatterns & ";p1"),
+    pattern: "sgy;segy;sgd;segd;sg2;dat;vib;" & surveyFilterPatterns),
   SDL_DialogFileFilter(name: "Seismic and signature files",
     pattern: "sgy;segy;sgd;segd;sg2;dat;vib"),
-  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)", pattern: spsFilterPatterns & ";p1"),
+  SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)", pattern: surveyFilterPatterns),
   SDL_DialogFileFilter(name: "Vibrator signature files (*.dat, *.vib)", pattern: "dat;vib"),
   SDL_DialogFileFilter(name: "SEG-Y (*.sgy, *.segy)", pattern: "sgy;segy"),
   SDL_DialogFileFilter(name: "SEG-D (*.sgd, *.segd)", pattern: "sgd;segd"),
@@ -328,9 +332,9 @@ let nifFilters = [
 
 let joinFilters = [
   SDL_DialogFileFilter(name: "Survey files (SPS, SEG P1)",
-    pattern: spsFilterPatterns & ";p1;p190;txt;tsv"),
+    pattern: surveyFilterPatterns & ";txt;tsv"),
   SDL_DialogFileFilter(name: "SPS files", pattern: spsFilterPatterns),
-  SDL_DialogFileFilter(name: "SEG P1 (*.p1)", pattern: "p1;p190"),
+  SDL_DialogFileFilter(name: "SEG P1 files", pattern: p1FilterPatterns),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
 let editsFilters = [

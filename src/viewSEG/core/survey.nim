@@ -541,7 +541,7 @@ func suppliesX*(f: SpsFile; domain: RelationDomain): bool {.inline.} =
   domain == rdSource and f.relations.anyIt(it.recordType != 'O')
 
 proc addRelations*(b: var SurveyFileBuilder; f: var SpsFile;
-    xDomain = relationDomainOf(f.name)) =
+    xDomain = xRecordDomain(f.name)) =
   ## The relation records (X, O) of `f`, part of an SPS file, as parseSEG's
   ## join reads them (its point records are left alone: `addPoint` takes
   ## them; they are out of `f` meanwhile, not copied); and its grid unit,

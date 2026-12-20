@@ -150,9 +150,12 @@ proc main*() =
     doAssert headUnitOf(unterminated, jkSps).unit == suFeet # (cut short, as far as one knows)
 
   block p1Headers:
+    var shot = initP1Record()
+    (shot.lineName, shot.point, shot.easting, shot.northing) = ("1001", 1.0, 609601.2, 1000.0)
+    (shot.latitude, shot.longitude) = (1.0, 1.0)
     let p1 = "H0100SURVEY AREA                  NORTH SEA\n" &
       "H2000GRID UNITS                   1US SURVEY FEET           0.304800609601\n" &
-      "S1001        1001       1                 0000000.0N00000000.0E 609601.2 1000.0\n"
+      encodeP1(shot) & "\n"
     let h = headUnitOf(p1, jkP1)
     doAssert h.unit == suUsFeet, $h
     doAssert h.said == "\"US SURVEY FEET\", 0.304800609601 m a unit (H2000)", h.said

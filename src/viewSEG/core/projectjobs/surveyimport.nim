@@ -4,7 +4,7 @@
 import std/[json, jsonutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import ../[coords, filesystem, inbox, jobs, jobsurvey, join, ofile, project, session, surveycrs, surveyjobs]
-from ../filekinds import fkUnknown
+from ../filekinds import fkSpsReceiverRelation, fkUnknown
 import ../app/surveyrequest
 import ../records/[jobqueries, storeprotocol, storethread, surveyparts]
 from ../records/queries import nsOf
@@ -126,7 +126,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
                 news.refusedCrsPaths = request.files.mapIt(it.path)
                 raise
           parsed.draft.crs = $toJson(fp.source)
-          parsed.draft.choices = $toJson(kind.choicesFor(input.choices))
+          parsed.draft.choices = surveyReading(parsed.toldKind, kind.choicesFor(input.choices))
           if id == 0:
             id = access.surveyAnswer(beginSurveyFileRequest(access.store,
               SurveyFileDraft(name: name, path: path))).surveyFile
@@ -165,7 +165,8 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
             let name = xFile.draft.name.splitFile.name & ".ops"
             let draft = SurveyFileDraft(name: name, path: dir / "survey" / "made" / name,
               contents: "O", madeFrom: $xFile.id, importedAt: nsOf(getTime()),
-              revision: $revision, headers: made.headers, domain: some(rdReceiver))
+              revision: $revision, headers: made.headers, domain: some(rdReceiver),
+              choices: surveyReading(fkSpsReceiverRelation, SpsChoices()))
             let id = access.surveyAnswer(beginSurveyFileRequest(access.store,
               SurveyFileDraft(name: draft.name, path: draft.path))).surveyFile
             incoming.add id

@@ -1,3 +1,4 @@
+## With .sps left to its contents, west.sps appeared as SPS X in Files.
 ## Two parsed X files used to replace one another on the map or match together.
 ## Dropping the reused layer's X flag alone let the carried match through.
 ## Discarding an earlier listed receiver file left its stations unmatched.
@@ -77,8 +78,11 @@ proc conflicts(route: Route) =
     let revision = if route == rtMap: 0 else: st.sessions[0].file.keysRevision
     for listed in [false, true]:
       if listed: st.browse(fx.dir)
-      for path in [input.x, west]:
-        doAssert (scXRecords in st.contentsListed(path)) == listed, path
+      doAssert (scXRecords in st.contentsListed(input.x)) == listed, input.x
+      if listed:
+        let entry = st.fileList.find(west)
+        doAssert entry >= 0 and st.fileList.entries[entry].kind == fkSpsSource,
+          "west.sps was not labelled SPS S beside survey.x"
       for mapped in [false, true]:
         for reverse in [false, true]:
           let (a, b) = if reverse: (west, input.x) else: (input.x, west)

@@ -43,8 +43,8 @@ check recording kinds and trace orders, and step through the results.
 
 **Put them on the map.** [Import the survey](docs/user/QUICKSTART.md#import-a-survey) (SPS or
 SEG P1 files only) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
-SPS receiver names end in `.r`, `.r01` or `.rps`. Only one file per import can supply X records
-(`.x`, `.x01`, `.xps` or another name). An O file (`.o`, `.o01`, `.ops`) can accompany it.
+Files, Open and Import use the same [survey file kinds](docs/project.md#survey-file-types).
+One file per import can supply X records, and an O file can accompany it.
 Project imports merge SPS stations and named SEG P1 shots into the
 [held survey](docs/project.md#the-held-survey) by default.
 Use **Import again** when the project

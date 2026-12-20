@@ -298,7 +298,7 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
   ## Chunks after the first are parsed by `ParseAtOnce` workers while earlier chunks
   ## are handed on: the parse is most of a read.
   var spec = input
-  let domain = relationDomainOf(input.path)
+  let domain = xRecordDomain(input.path)
   var r = ChunkReader(path: input.path, f: f, buf: newString(SurveyChunk), first: true,
     carry: prefix, read: prefix.len, onBytes: onBytes)
   var (lineBase, junk, binary) = (0, 0, 0)
@@ -559,7 +559,7 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
       if first:
         first = false
         if part.relations.len * 2 > part.order.len: # an X file: room for its records
-          b.reserveRelations(relationsIn(info.size), relationDomainOf(path))
+          b.reserveRelations(relationsIn(info.size), xRecordDomain(path))
       for q in part.points:
         b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
           pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
@@ -642,8 +642,8 @@ proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
 
 proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     lines = JoinOptions(); place = FilePlace()): SurveyLayer =
-  ## The layer of survey file `spec.path` (SPS or SEG P1, told from its first
-  ## bytes), read on a job as its door describes it, its text line names made numbers with `lines`'
+  ## The layer of survey file `spec.path`, identified by `sniff` and read on a job
+  ## as its door describes it, its text line names made numbers with `lines`'
   ## line names and trailing digits (as the import's join makes them); its
   ## incomplete SPS points are skipped and counted. Problems go to the log. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
@@ -705,7 +705,7 @@ proc surveyHeadWork*(file: JoinFile; previous: SurveyHead; to: Poster): JobWork 
         return
       let (head, whole) = startOfFile(file.path, info)
       h.kind = sniff(file.path, head.toOpenArrayByte(0, head.high))
-      h.file.kind = joinKindOf(h.kind, file.kind)
+      h.file.kind = h.kind.joinKind
       {.cast(gcsafe).}:
         h.head = headUnitOf(head, h.file.kind, whole)
         h.crs = headCrsOf(head, h.file.kind, whole)
@@ -931,7 +931,8 @@ proc pointsOnly(g: var SurveyGeometry; part: var SpsFile) =
 
 type
   ParsedSurveyFile* = object                          ## One original file parsed for a project import.
-    draft*: SurveyFileDraft                           ## Original identity, headers and kinds actually supplied.
+    draft*: SurveyFileDraft                           ## Original identity, headers and record sets.
+    toldKind*: FileKind                               ## The kind identified before reading records.
     points*: array[SurveyPointKind, seq[SurveyPoint]] ## Points in file order, before placement.
     unread*: int                                      ## Lines without readable survey data.
 
@@ -1050,7 +1051,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   let kind = readImportPrefix(f, path, info.size, prefix)
   hashBytes(prefix)
   let selected = spec.hasSpsOverride
-  var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
+  var parsed = ParsedSurveyFile(toldKind: kind, draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
   var contents: set[SurveyContent] = {}
@@ -1070,7 +1071,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
       notShots = parsed.stageP1(p1, stage)
       if parsed.points[spSource].len > 0: contents.incl scSources
   elif kind in SpsKinds or selected:
-    let domain = relationDomainOf(path)
+    let domain = xRecordDomain(path)
     parsed.draft.domain = some(domain)
     var ordinal = 0
     proc takePart(part: var SpsFile) =
@@ -1103,7 +1104,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
         " (" & unreadLines(parsed.unread) & ", nothing imported). You can set its columns " &
         "in Import survey.")
     if contents == {} and parsed.draft.headers.len > 0:
-      let named = spsByName(name)
+      let named = namedKind(name)
       if named == fkSpsReceiver: parsed.draft.contents = "R"
       elif named == fkSpsSource: parsed.draft.contents = "S"
     for content in contents: parsed.draft.contents.add $content
@@ -1278,7 +1279,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
         ctx.setPhase "reading " & name & (if files.len > 1: " (" & $(i + 1) & " of " &
           $files.len & ")" else: "")
         let sniffed = kinds[i]
-        let kind = if sniffed == fkP1: jkP1 else: jkSps # every file was told a survey kind
+        let kind = sniffed.joinKind
         if needCrs.len > 0:
           # A file wants a system: the rest are only checked for the same, so that one system
           # is chosen for all of them; nothing more is read into the join.
@@ -1302,7 +1303,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 var placement = SpsPlacement()
                 var f: File
                 let info = checkedOpen(jf.path, f)
-                let domain = relationDomainOf(jf.path)
+                let domain = xRecordDomain(jf.path)
                 var b = builderFor(jf.path, sniffed, info, opts)
                 var own: ref SurveyGeometry = nil # the relations read here, with `share`
                 var first = true
@@ -1425,7 +1426,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           try:
             let spec = request.files[s.file].forMap(fkSps)
             eachSpsPart(spec, f, info.size, ctx, quiet, proc (part: var SpsFile) =
-              rel[].relationsOnly(part, relationDomainOf(path)))
+              rel[].relationsOnly(part, xRecordDomain(path)))
           finally:
             close(f)
         reading = -1
@@ -1647,7 +1648,7 @@ proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
         elif kind.isSurvey:
           var f: File
           let info = checkedOpen(path, f)
-          let domain = relationDomainOf(path)
+          let domain = xRecordDomain(path)
           var g = addr result
           var placement = SpsPlacement()
           try:
