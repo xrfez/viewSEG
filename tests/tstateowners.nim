@@ -241,14 +241,14 @@ const
   AllowedIncludes: array[0, (string, string)] = []
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
-    ("shutdown", 103),
+    ("shutdown", 109),
     ("followInspect", 184),
     ("onFinished", 188),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78), ("stepTrace", 61),
     ("applyCommand", 282),
-    ("drainInbox", 248)]
+    ("drainInbox", 246)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).

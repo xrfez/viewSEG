@@ -1092,11 +1092,12 @@ the file, and every hold on it), the UI thread hands the file to the closer's th
 (`core/closer`, Network drives below), which posts `mkClosed` once it has let that mapping
 go. One release takes the oldest released closing entry of the path out. Messages says
 "Closed" only when that close was explicit, no closing entry of the path is left, and
-nothing maps or is opening it, including a file prepared ahead; the same at quit. Nothing
-is refused meanwhile: a file opened again before its release stops counting as closing when
-that release is taken, and that close says nothing. The close job cannot be cancelled or
-removed: until it has run, a job may still be reading the file. Paths are made absolute and
-normalized when a file is opened, so two names of one file are one path.
+no open or prepared session holds it and no open or prepare job for it is in flight.
+The same rule applies at quit. A file can always be opened again. If it is opened
+before its release, it stops counting as closing when that release is taken, and that close
+says nothing. The close job cannot be cancelled or removed: until it has run, a job may
+still be reading the file. Paths are made absolute and normalized when a file is opened,
+so two names of one file are one path.
 
 **The file list** (`core/filelist`). `ckBrowse` lists folders or files: a job on the
 background lane (`filejobs.scanWork`) reads each folder's names, puts them in natural order

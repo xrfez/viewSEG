@@ -27,7 +27,9 @@
 ## returning on a mapped path instead of dropping the entry, "the released entry was left"; with
 ## no mapped check at all, "Closed was said for a file open again".
 ## An open still in flight counts as a mapping: with `mapsPath` not reading `opening`, "Closed
-## was said while an open of the file was in flight". If a second session is already mapped,
+## was said while an open of the file was in flight". Waiting for any inbox message sometimes
+## failed with "the released entry was left" before the real release arrived.
+## If a second session is already mapped,
 ## "Closed" waits until that session is closed too. Seen to fail: "Closed was said while a
 ## session still maps the file".
 ##
@@ -46,10 +48,13 @@
 ## A file prepared ahead counts as an open, so that release says no "Closed" (and the
 ## line may stay unsaid). Seen to fail: with `mapsPath` not reading the prepared
 ## session, "Closed was said for a file prepared ahead".
+## The same holds while the prepare job is still opening the file. Seen to fail with
+## the in-flight prepare check removed from `mapsPath`: "Closed was said while a
+## prepare of the file was in flight".
 ##
 ## Linux only: it reads the process's maps and descriptors in /proc.
 
-import std/[importutils, os, strutils, times]
+import std/[assertions, importutils, os, strutils, times]
 import viewSEG/core/[appstate, filejobs, state, surveyjobs]
 from viewSEG/core/viewport import fitAll
 import utils/[faultyfs, fixtures, waiting]
@@ -256,12 +261,6 @@ proc main*() =
       for p in st.closing:
         if p.path == path: inc result
 
-    proc oneRelease(st: var AppState; path: string) =
-      ## One `mkClosed` for `path`, as the closer posts it, taken before the next.
-      privateAccess(AppState)
-      st.inbox.poster.post Msg(job: NoJob, kind: mkClosed, closedPath: path)
-      discard st.drainInbox()
-
     proc twoHeld(quietSecond: bool) =
       # Close, Show File again, then a second close, with the closer holding both.
       # One release drops the oldest entry and says nothing; the second says Closed
@@ -287,29 +286,46 @@ proc main*() =
             "the second close did not end"
         doAssert st.closingOf(path) == 2 and mapped(path),
           "the closer does not hold two mappings"
+        privateAccess(AppState)
+        st.holdCloser(false)
+        # Take the closer's two releases one at a time even if both have arrived.
+        var releases: seq[Msg] = @[]
+        doAssert waitUntil(block:
+          var mail: seq[Msg] = @[]
+          st.inbox.drainInto(mail)
+          for msg in mail.mitems:
+            if msg.kind == mkClosed and msg.closedPath == path:
+              releases.add move msg
+            else:
+              st.heldMail.add move msg
+          releases.len >= 2), "the closer did not post both releases"
+        doAssert releases.len == 2, "the closer posted more than two releases"
         let name = path.extractFilename
-        st.oneRelease(path)
+        st.heldMail.add releases[0]
+        discard st.drainInbox()
         doAssert st.closedCount(name) == 0, "the first release said Closed"
         doAssert st.closingOf(path) == 1 and st.isClosing(path),
           "the first release left no entry"
-        doAssert mapped(path), "the first release unmapped a mapping the closer still holds"
-        st.oneRelease(path)
+        st.heldMail.add releases[1]
+        discard st.drainInbox()
         if quietSecond:
           doAssert st.closedCount(name) == 0, "a quiet second close said Closed"
         else:
           doAssert st.closedCount(name) == 1, "the second release did not say Closed"
         doAssert st.closingOf(path) == 0 and not st.isClosing(path), "a closing entry was left"
+        doAssert not mapped(path), "the closer left the file mapped"
         let said = st.closedCount(name)
         discard st.shutdown()
         doAssert st.closedCount(name) == said, "a later release said Closed again"
-        doAssert not mapped(path), "the quit left the file mapped"
 
     block twoMappings:
       twoHeld(false)
       twoHeld(true)
 
-    block preparedAhead:
-      # A file prepared ahead counts as an open: the release of the close says nothing.
+    install()
+
+    proc prepareWhileClosing(inFlight: bool) =
+      # The release of b comes while a is shown and b is being prepared or already prepared.
       withFixtures fx:
         let folder = fx.dir / "prep"
         createDir(folder)
@@ -334,17 +350,35 @@ proc main*() =
           st.panel(MainPanel).laidOut), "a was not shown again"
         st.apply Command(kind: ckView, panel: MainPanel,
           view: fitAll(st.panel(MainPanel).layout, 800, 600))
-        doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0), "a has no tile"
-        st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
-        doAssert st.settle(st.hasPrepared(bPath)), "b was not prepared ahead"
+        doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0 and st.jobs.active.len == 0),
+          "a has no tile"
         doAssert st.closingOf(bPath) == 1 and mapped(bPath)
-        st.oneRelease(bPath)
-        doAssert st.closedCount("b.sgy") == 0, "Closed was said for a file prepared ahead"
-        doAssert not st.isClosing(bPath), "the released entry was left"
-        doAssert st.hasPrepared(bPath), "the prepared file was dropped"
+        if inFlight: fault(bPath, fkHang, {foMapped})
+        try:
+          st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
+          if inFlight:
+            doAssert waitUntil(hung() >= 1), "the prepare job was not held"
+            doAssert not st.hasPrepared(bPath), "b was already prepared"
+          else:
+            doAssert st.settle(st.hasPrepared(bPath)), "b was not prepared ahead"
+          st.holdCloser(false)
+          doAssert st.settle(not st.isClosing(bPath)), "the released entry was left"
+          if inFlight:
+            doAssert st.closedCount("b.sgy") == 0,
+              "Closed was said while a prepare of the file was in flight"
+          else:
+            doAssert st.closedCount("b.sgy") == 0, "Closed was said for a file prepared ahead"
+        finally:
+          if inFlight: release(bPath)
+        doAssert st.settle(st.hasPrepared(bPath)), "the prepared file was dropped"
+        doAssert mapped(bPath), "the prepared file was not mapped"
         discard st.shutdown()
 
-    install()
+    block preparedAhead:
+      prepareWhileClosing(false)
+
+    block prepareInFlight:
+      prepareWhileClosing(true)
 
     block reopenInFlight:
       # The release comes while an open of the path is still in flight (held in the file
@@ -358,11 +392,9 @@ proc main*() =
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
         doAssert waitUntil(hung() >= 1), "the open was not held"
         st.holdCloser(false)
-        doAssert waitUntil(st.mailWaiting), "the closer did not post the release"
-        discard st.drainInbox()
+        doAssert st.settle(not st.isClosing(path)), "the released entry was left"
         doAssert st.closedCount("flight.sgy") == 0,
           "Closed was said while an open of the file was in flight"
-        doAssert not st.isClosing(path), "the released entry was left"
         fault(path, fkNone)
         release(path)
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),

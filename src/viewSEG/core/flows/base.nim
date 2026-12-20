@@ -690,14 +690,14 @@ proc watchOpen*(state: var AppState) =
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths)
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
-  ## Takes open file `i` out of every view at once and asks the jobs that use
-  ## it to cancel; a protected job refuses, and a wanted reopen with `keepLayers`
-  ## keeps its job. When the close job ends, the file is released to the closer
-  ## thread, which closes it once no job reads it; `isClosing` holds until the closer has
-  ## let it go, and then the log says "Closed", once no session maps the path or opens it.
-  ## `quiet` logs nothing when it is closed. With `keepLayers`, the panels
-  ## that showed it keep their layers (display, order, view) for the file
-  ## to be shown again, opened anew; they show nothing meanwhile.
+  ## Takes open file `i` out of every view and asks the jobs that use it to cancel.
+  ## Protected jobs and wanted reopens with `keepLayers` keep running. When the close
+  ## job ends, the file goes to the closer thread. Each release removes one closing
+  ## entry. The log says "Closed" after the last closing entry for the path is released
+  ## if that close was explicit (`quiet` is false), no open or prepare job is in flight
+  ## for the path, and no open or prepared session holds it. With `keepLayers`, panels
+  ## keep their display, order and view for the reopened file. They show nothing
+  ## meanwhile.
   var s = move state.sessions[i]
   state.sessions.delete(i)
   if s.gathered: # (its edits are its files', shown while it is open)

@@ -1680,14 +1680,15 @@ proc noteScales(state: var AppState) =
     (if conflicts > 0: "; " & $conflicts & " differ from the file's headers" else: "") & ".")
 
 func mapsPath(state: AppState; path: string): bool =
-  ## Whether a session still maps `path`, an open of it is in flight, or it was prepared
-  ## ahead, so the file is not free and "Closed" would be said too soon.
+  # An open session, an open or prepare job in flight, or a prepared session
+  # keeps "Closed" from being said for this path.
   for s in state.sessions:
     if s.path == path: return true
   for o in state.opening:
     if o.path == path: return true
+  if state.preparing.job != NoJob and state.preparing.path == path: return true
   if not state.prepared.session.isNil and state.prepared.session.path == path: return true
-  return false
+  false
 
 proc takeClosed(state: var AppState; path: string) =
   ## The closer thread let go of one mapping of `path`: the oldest released closing

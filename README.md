@@ -18,6 +18,8 @@ it where the survey says it is, and did the vibrator do what it should have done
   the [Jobs window](docs/user/QUICKSTART.md#jobs), while you carry on. The windows
   [draw less often when idle](docs/user/QUICKSTART.md#themes) and return to full speed
   when something changes.
+- **It tells you when a file is free to replace.** See
+  [Files on a network drive](docs/user/QUICKSTART.md#files-on-a-network-drive).
 - **It checks, and says why.** Verdicts come with their reason in plain words and the
   limits they were judged against. Nothing is corrected silently: a reversed polarity or a
   moved station is reported as a finding, never hidden.

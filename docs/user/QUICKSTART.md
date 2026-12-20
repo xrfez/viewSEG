@@ -377,8 +377,9 @@ in the background, so the window stays responsive however slow the drive is.
   overwrite it, cut it or rename another file over it: close it in viewSEG first and
   replace it once Messages says "Closed <file>" (the file is let go a moment after the
   Close, and the message is the sign; opened again before that, it is not free and no
-  "Closed" comes for that Close). A file prepared ahead counts as open, so "Closed" waits,
-  and may go unsaid. Or reopen it unmapped with **Reopen with options...**,
+  "Closed" comes for that Close). A file being opened or held by
+  **File > Prepare the next file** counts as open, so "Closed" waits and may go unsaid.
+  Or reopen it unmapped with **Reopen with options...**,
   which allows an overwrite but still not a rename over it.
 
 ## Step through the records of a file
