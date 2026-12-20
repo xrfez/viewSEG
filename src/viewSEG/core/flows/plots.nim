@@ -817,13 +817,13 @@ func noFileReference*(traces: int): string =
   ## Said when the bounded scan finds no vibrator reference in a record of `traces` traces: it
   ## names the first `MaxCodeScan` traces only for a record longer than that.
   let which = if traces > MaxCodeScan: "first " & $MaxCodeScan & " traces" else: "traces"
-  "None of this record's " & which &
+  result = "None of this record's " & which &
     " has trace identification code 21 (the vibrator reference)."
 
 proc noFileReference(s: Session; g: int): string =
   ## `noFileReference` for gather `g` of `s`.
   let span = if g in 0 ..< s.gathers.len: s.gathers[g].traces else: 0 .. -1
-  noFileReference(span.b - span.a + 1)
+  result = noFileReference(span.b - span.a + 1)
 
 proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
@@ -850,11 +850,11 @@ proc hasFileReference*(state: AppState; w: int): bool =
 
 proc noFileReference*(state: AppState; w: int): string =
   ## What window `plots[w]` says when its record has no vibrator reference among the traces
-  ## the scan reads.
+  ## the scan reads. Returns "" when there is no record to search.
   template pw: untyped = state.plots[w]
   let i = if w in 0 ..< state.plots.len and pw.traces.len > 0: state.findTrace(pw.traces[0])
     else: -1
-  result = noFileReference(0)
+  result = ""
   if i >= 0:
     let s = state.sessions[i]
     result = noFileReference(s, s.gatherOf(pw.traces[0] - s.base))

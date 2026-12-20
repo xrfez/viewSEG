@@ -1140,7 +1140,8 @@ right of that line's first row. A change works it out again.
   button goes back. Nothing else chooses a reference from here. With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
-  and does not draw; the same button is there. A shorter reference is zero-padded and a
+  and does not draw. If the record's first 64 traces include code 21, the record button is
+  also offered in the plot area. A shorter reference is zero-padded and a
   longer one is not cut, as the recorded reference, or the aux reference, is (the sentence names
   the reference it is about: the project's, or the record's own). Its samples are used as stored: the
   plot's filters and a trace's own filter do not apply to them. Changing the choice
@@ -1250,14 +1251,13 @@ right of that line's first row. A change works it out again.
     reference, trace N" on a seismic record); the
     choice is kept with the plot's options and put back by Reset options.
   - **This record's recorded reference (the aux reference on a seismic record).** Ref's
-    list offers it when a trace of the window has the vibrator reference code (21): that
-    trace as Ref, measured against by itself, not against the project's reference. In a cross-correlation and an envelope (its phase
-    against the reference) the button **Use this record's recorded reference** (**Use this record's aux reference** on a
-    seismic record) takes the
-    record's code-21 trace, whole, as the reference instead of the project's, with
-    nothing stored in the archive; the same button goes back. It is never chosen for you:
-    with no project's reference a correlation says so and offers the button. The choice is
-    the window's, not an option remembered for new windows.
+    list offers it when a trace of the window has the vibrator reference code (21).
+    Choosing it measures against that trace as Ref.
+    Cross-correlation and reference-phase envelope windows offer **Use this record's recorded
+    reference** (**Use this record's aux reference** on a seismic record) when one of the
+    record's first 64 traces has code 21. The button uses that whole trace as the reference
+    without storing it in the archive, and the same button switches back to the project's
+    reference. The choice applies to this window.
   - **Polarity.** GF as recorded, reversed, or **automatic** (reversed when its mean
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
     (the baseplate moves against the mass: one reversed alone would make their force a

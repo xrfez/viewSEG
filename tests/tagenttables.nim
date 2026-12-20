@@ -241,6 +241,10 @@
 ## overview". The old rows fail the pair command, held Graph and Find, replacement arrays,
 ## Copy actions, sort row, gather refusal and absent paging checks.
 ## Removing the overlay check for stored marks made the picks table give the wrong reason.
+## With an unsearched record treated as a searched record of zero traces, the correlation
+## and envelope file-reference rows lost their selection prompts.
+## Removing the prompt fallback also fails "empty windows must give their selection prompts".
+## Removing the phase restriction's reason fails "the phase restriction must take precedence".
 
 import std/[assertions, atomics, importutils, json, math, monotimes, options, os, sequtils,
   strutils, tables, times]
@@ -2659,6 +2663,39 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("correlationOptions")
       doAssert not st.stateReport(fe, "{}").body.hasKey("correlationOptions"),
         "the overview includes Correlation options"
+
+  block emptyFileReferenceRows:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      const part = """{"parts":["correlationOptions","envelopeOptions"]}"""
+      for view in [avCorrelation, avEnvelope]:
+        st.apply Command(kind: ckOpenPlot, plotView: view, plotOf: MainPanel)
+        doAssert st.plots[^1].traces.len == 0, "the window already has a trace"
+      var params = st.plots[1].params
+      params.phaseAgainst = paSelf
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: params)
+      let held = st.stateReport(Frontend(), part).body["envelopeOptions"]["options"][3]
+      doAssert held{"whyNot"}.getStr == "Phase is not against the reference",
+        "the phase restriction must take precedence: " & $held
+      params.phaseAgainst = paReference
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: params)
+      let report = st.stateReport(Frontend(), part)
+      doAssert not report.isError, $report.body
+      let correlation = report.body["correlationOptions"]["options"][2]
+      let envelope = report.body["envelopeOptions"]["options"][3]
+      let correlationPrompt = "Click a trace in the Seismic window to correlate it with " &
+        "the chosen reference."
+      let envelopePrompt = "Click a trace in the Seismic window to show its envelope and " &
+        "instantaneous phase."
+      let correlationWhy = correlation{"whyNot"}.getStr
+      let envelopeWhy = envelope{"whyNot"}.getStr
+      doAssert not correlation["available"].getBool and
+        not envelope["available"].getBool and correlationWhy == correlationPrompt and
+        envelopeWhy == envelopePrompt,
+        "empty windows must give their selection prompts: " & correlationWhy & " / " & envelopeWhy
 
   block correlationErrorAreaRows:
     ## No project reference, and the record has a code-21 trace: the error area's References
