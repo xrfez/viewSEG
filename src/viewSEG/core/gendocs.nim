@@ -50,6 +50,9 @@ const
     ## The Source entries, in draw order.
   GenerateFilterKinds*: array[RefFilterKind, string] = ["None", "Linear phase", "Minimum phase"]
     ## The Filter entries, indexed by filter kind.
+  FilterFamilyLabel = "Family"
+  GenerateDefinitions*: array[RefFilterKind, string] = ["", "Design", FilterFamilyLabel]
+    ## The Defined by choices paired with Coefficients. No choice is shown for rfNone.
   GenerateTraceKinds*: array[bool, string] = ["Trace of the record", "Auxiliary trace"]
     ## The Which trace entries, indexed by whether the trace is auxiliary.
   GenerateRecordPhases*: array[0..1, string] = ["0 degrees", "180 degrees (polarity reversed)"]
@@ -98,7 +101,7 @@ func generateWords*(option: GenerateOption; length = 0.0; dtMs = 0.0): OptionDoc
     of goTaps: words("Number of taps",
       "The filter's length: an odd number (it delays by (taps - 1) / 2 samples, a whole " &
       "number). Up to 2047.", "samples")
-    of goFamily: words("Family", "Choose the minimum-phase filter family.")
+    of goFamily: words(FilterFamilyLabel, "Choose the minimum-phase filter family.")
     of goHigh: words("High-cut (Hz)", "The upper cutoff frequency. 0 Hz switches it off.", "Hz")
     of goHighSlope: words("High-cut slope (dB/oct)",
       "The roll-off in dB per octave above the cutoff (the gain is -3 dB at the cutoff). " &

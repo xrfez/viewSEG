@@ -1,6 +1,7 @@
 ## Reference archive actions and dialogs in draw order. The highlighted row and draft
 ## edits belong to the window. The named read reports whether any target is available.
 
+from std/strutils import join
 import command, optiondocs, references, state
 
 type
@@ -70,10 +71,12 @@ func buildReferenceWords(): array[ReferenceOption, OptionDoc] =
   rows[roName] = OptionDoc(label: "Name",
     explain: "Enter a new name and press Enter to rename the reference. Escape cancels.",
     change: Rename)
-  var sortTip = "Click a column header to sort by it: " & rows[roName].label
+  var sortHeaders: array[ReferenceSortHeader, string]
   for header in ReferenceSortHeader:
-    sortTip.add ", " & $header
-  rows[roSort] = OptionDoc(label: rows[roName].label, explain: sortTip & ".",
+    sortHeaders[header] = $header
+  let sortLabel = sortHeaders.join(", ")
+  rows[roSort] = OptionDoc(label: sortLabel,
+    explain: "Click a column header to sort by it: " & rows[roName].label & ", " & sortLabel & ".",
     refused: "Only the user can sort the reference archive.")
   rows[roConfirm] = OptionDoc(label: rows[aaDelete].label,
     explain: "Delete the reference. This cannot be undone.", change: Delete)
@@ -108,6 +111,7 @@ func buildReferenceWords(): array[ReferenceOption, OptionDoc] =
 
 const ReferenceWords* = buildReferenceWords()
   ## The controls' labels and tooltips. Use referenceDocs for current availability.
+  ## The sort row's label lists the sortable headers after Name.
 
 const
   NoSelection* = "Select a reference in the list first" ## No highlighted row.

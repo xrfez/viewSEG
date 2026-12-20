@@ -226,12 +226,12 @@ proc drawFilter(ui: var GenerateUi; t: Theme; marks: var Marks) =
   tip(generateWords(goFilter).explain)
   if ui.genFKind == rfNone: return
   let f = ui.askedFilter
-  let designLabel = if ui.genFKind == rfLinear: "Design" else: "Family"
+  let definition = GenerateDefinitions[ui.genFKind]
   let coefficients = generateWords(goCoefficients).label
-  let how = if ui.genFByCoef: coefficients else: designLabel
+  let how = if ui.genFByCoef: coefficients else: definition
   let byOption = if ui.genFKind == rfLinear: goLinearBy else: goMinimumBy
   if combo(byOption, how, "generate.filter.by", marks):
-    for (byCoef, label) in [(false, designLabel), (true, coefficients)]:
+    for (byCoef, label) in [(false, definition), (true, coefficients)]:
       if igSelectable_Bool(label.cstring, byCoef == ui.genFByCoef, 0, ImVec2_c(x: 0, y: 0)):
         ui.genFByCoef = byCoef
       marks.mark("generate.filter.by " & label)

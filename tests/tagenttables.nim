@@ -2,6 +2,7 @@
 ## makes Generate available while the dialog has nowhere to store a reference.
 ## Without the named-only check, Generate appears in the overview.
 ## Editing the shared archive header words fails the named sort explanation check.
+## With the sort row's old Name label, the named read misses the additional sortable headers.
 ## Removing the reference read, exposing it in the overview or Project, and enabling
 ## Rename on an empty archive each fail the reference checks. Giving enabled controls
 ## a refusal also fails the check on Use.
@@ -786,7 +787,8 @@ proc referenceOptionsNamed() =
         let value = if id == "reference.chosen": st.chosenReference else: ""
         doAssert row["value"].getStr == value, id
         if id == "reference.sort":
-          doAssert row["label"].getStr == "Name", "Sort must name a drawn header"
+          doAssert row["label"].getStr == "Length, Sample interval, Frequency, Source, Date",
+            "Sort must name the additional sortable headers"
           doAssert row["explain"].getStr ==
             "Click a column header to sort by it: Name, Length, Sample interval, " &
             "Frequency, Source, Date.", "The archive read does not explain the sortable headers"

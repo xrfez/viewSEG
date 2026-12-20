@@ -1,4 +1,5 @@
 ## Changing the phase row to a different command fails the store contract.
+## With the old Name label, the sort row fails the sortable-header label check.
 ## Listing choose crs for Use and OK fails the chooser command check.
 ## With the Automatic radio row of Settings giving the choice's name as its value instead of
 ## on or off, the settings-window assertion on soNoiseAuto fails.
@@ -112,7 +113,8 @@ proc main*() =
       doAssert row.id == "reference." & ids[ord(option)], row.id
       doAssert row.label.len > 0 and row.explain.len > 0, row.id
       if option == roSort:
-        doAssert row.label == ReferenceWords[roName].label, "sort row does not use a header"
+        doAssert row.label == "Length, Sample interval, Frequency, Source, Date",
+          "sort row does not name the additional sortable headers"
       let kind = case option
         of aaUse, roNone, roRadio, roChosen: "select reference"
         of aaView: "view reference"

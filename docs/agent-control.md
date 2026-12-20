@@ -666,10 +666,10 @@ tooltip for an unused reference and another for the chosen reference, which clea
 choice when clicked again. Compare needs a fixed waveform. A reference view with a cut
 of the record offers to store that cut.
 
-The `reference.sort` row uses the Name header as its label and lists the sortable
-headers in its tooltip. Clicking a header sorts the archive by that column. The sort order
-belongs to the window. The Store dialog's Phase combo offers **0 degrees** and
-**180 degrees (reversed)**.
+The `reference.sort` row is labeled **Length, Sample interval, Frequency, Source, Date**.
+Its tooltip lists all six sortable headers, including Name. Clicking a header sorts the
+archive by that column. The sort order belongs to the window. The Store dialog's Phase
+combo offers **0 degrees** and **180 degrees (reversed)**.
 
 Supply the reference id for an archive action. For `store reference`, supply your own
 `refStore` with the trace, name, time bounds and phase. Only the user can confirm replacing
@@ -679,8 +679,9 @@ the index. Availability does not grant permission or bypass command validation.
 
 Request `{"parts":["generateOptions"]}` for the dialog's labels and tooltips in draw order,
 including controls shown for alternate sources, taper shapes and recording filters. The source and
-filter choices determine which controls the dialog shows. The separate
-`generate` part still gives the Explain text of the drawn previews.
+filter choices determine which controls the dialog shows. **Defined by** offers **Design** or
+**Coefficients** for a linear-phase filter, and **Family** or **Coefficients** for a minimum-phase
+filter. The separate `generate` part gives the Explain text of the drawn previews.
 
 Generate is available when there is an archive in force. The project supplies that archive
 when open. The command also works in a run with the configuration archive and no project.

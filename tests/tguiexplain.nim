@@ -1,5 +1,6 @@
 ## With the Generate button wired to its old literal, its mutated table label differs.
 ## With the old sweep phase tooltip restored, its mutated table explanation differs.
+## Editing Design in gendocs while the menu drew its old literal failed the entry check.
 ## Without the draft refusal on the disabled button, its reason tooltip is missing.
 ## A literal Store label and a literal Phase tooltip fail the archive draw checks.
 ## Editing the Phase choices and sort headers in refdocs while the UI drew literals
@@ -94,7 +95,7 @@ import std/[assertions, json, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
-import viewSEG/core/[explain, geometry, join, refdocs, state, vibdocs, windowbook]
+import viewSEG/core/[explain, gendocs, geometry, join, refdocs, state, vibdocs, windowbook]
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
@@ -886,6 +887,19 @@ proc main*() =
     for field in ["source", "name", "f1", "f2", "dt", "amplitude", "law", "shape", "taper0",
         "taper1", "phase", "filter.kind", "ok", "cancel"]:
       reportTip("Generate", "generate", field, "generate." & field)
+    proc definitionChoices(kind: RefFilterKind) =
+      let label = GenerateDefinitions[kind]
+      click("generate.filter.by")
+      step("Defined by offers " & label, noop, proc (f: FrameInfo): bool =
+        let popup = igFindWindowByName("##Combo_00")
+        doAssert popup != nil, "the Defined by entries are missing"
+        let spacing = igGetStyle().ItemSpacing
+        let inset = ImVec2_c(x: floor(spacing.x / 2), y: floor(spacing.y / 2))
+        let rect = f.markOf("generate.filter.by " & label)
+        doAssert rect.size.x > 0 and drawsLabel(popup.DrawList, rect, label, inset),
+          "Defined by entry differs: " & label
+        true)
+      click("generate.filter.by " & label)
     click("generate.filter.kind")
     click("generate.filter.kind linear phase")
     reportTip("Generate", "generate", "filter.by.linear", "generate.filter.by")
@@ -898,6 +912,10 @@ proc main*() =
         durationMs: 8000, dtMs: 2, taperShape: tpCos2, filter: RefFilter(kind: rfLinear)))
       doAssert problem.len > 0
       result = drawsTooltip(problem, "Generate draft refusal", generateRefusalFrames))
+    definitionChoices(rfLinear)
+    click("generate.filter.kind")
+    click("generate.filter.kind minimum phase")
+    definitionChoices(rfMinimum)
     click("generate.source")
     click("generate.source 1")
     for field in ["record.kind", "record.n", "record.start", "record.phase"]:
