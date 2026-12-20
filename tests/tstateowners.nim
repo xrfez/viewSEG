@@ -95,6 +95,7 @@
 ## core/state.nim under IncludedLong and reported it missing from LongRoutines.
 ## Without the records flow's endMemoryWork entry, its 67 lines failed FlowLong.
 ## Without the records flow's takeImported entry, its 61 lines failed FlowLong.
+## Without the records flow's treatAs entry, its 67 lines failed FlowLong.
 ## Without the mapqc-to-plots pair, the import rule refused the calls that refresh and
 ## resample panels when the first-break model changes.
 ## With either QC storage pair removed on its own, importsPointDown named mapqc's import
