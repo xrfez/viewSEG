@@ -632,8 +632,9 @@ project file's), with `sensorsStored` and `vibWeightsStored` for what the file h
 Request `{"parts":["crsOptions"]}` for the Choose the coordinate system window's labels,
 tooltips and rows in draw order, even while that window is closed. Every value is empty:
 the search, the filters and the pick are the user's, and the read does not say which
-chooser is open. Search, Projected, Geographic and Include deprecated are refused. An
-agent does not set them, and there is no read of the coordinate-system list. Set a system
+chooser is open. Search, Projected, Geographic, Include deprecated and Search results are
+window-only choices. The results share one row, `crs.result`. Click a result to select it,
+or double-click to apply it. The read gives the shared tooltip. Set a system
 by its code with `project crs` or `choose crs`. Use and OK name those commands, and
 `underlay` with `underlayDo` `system`, because the same buttons set a project's system,
 a survey file's choice or an underlay's system. For an underlay added by an agent, setting

@@ -221,8 +221,8 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     marks: var Marks; needCatalog: var bool; gridsOnly = false; heading = "";
     popupId = ""): string =
   ## Draws the chooser while it is open. The result is the code of the system the user
-  ## accepted with OK this frame, else "". `needCatalog` is set while the list is wanted
-  ## and not yet asked for (the caller asks the state for it).
+  ## accepted this frame with OK, Use or a double-click, else "". `needCatalog` is set while
+  ## the list is wanted and the caller has yet to ask for it.
   ## `gridsOnly` switches to the grid view, which stays open until the user clicks Close.
   ## `heading`, when given, is said above the search: what the system is chosen for.
   ## `popupId`, when given, is this chooser's own popup, so that it is never drawn into
@@ -310,6 +310,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
             result = r.code
             c.close()
         if k == 0: marks.mark("crs.row.first")
+        tip(rows[crsResult].explain, $crsResult, marks)
         discard igTableNextColumn()
         igTextUnformatted(r.name.cstring, nil)
         discard igTableNextColumn()

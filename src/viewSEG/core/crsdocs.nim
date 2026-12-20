@@ -2,7 +2,7 @@
 ## draws from and the agent's `crsOptions` read gives. Rows follow the full chooser's
 ## draw order, then Close (the grid view only), even while the window is closed.
 ## Values stay empty: the search, the filters and the pick are the user's, and the
-## read does not say which chooser is open.
+## read does not say which chooser is open. Catalog results share one row.
 
 import command, optiondocs, state
 from underlays import uaSystem
@@ -13,6 +13,7 @@ type
     crsProjected = "crs.projected"
     crsGeographic = "crs.geographic"
     crsDeprecated = "crs.deprecated"
+    crsResult = "crs.result"
     crsUse = "crs.use"
     crsGrids = "crs.grids.open"
     crsOk = "crs.ok"
@@ -52,6 +53,8 @@ proc crsDocs*(st: AppState): array[CrsOption, OptionDoc] =
     "List geographic systems (latitude and longitude)")
   result[crsDeprecated] = view("Include deprecated",
     "Also list systems the library marks deprecated")
+  result[crsResult] = view("Search results",
+    "Click a result to select it. Double-click to apply it.")
   result[crsUse] = OptionDoc(label: "Use",
     explain: "Use this system, the one the files' headers name",
     available: true, change: SetChange)

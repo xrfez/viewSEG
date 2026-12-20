@@ -75,6 +75,7 @@
 ##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
+## Omitting the shared coordinate result row fails "no CRS explain for result".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -84,6 +85,7 @@ import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[explain, geometry, join, state, vibdocs, windowbook]
+from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
 from viewSEG/core/itempool import MaxItemThreads
@@ -1377,6 +1379,12 @@ proc main*() =
         doAssert drawsLabel(window.DrawList, rect, want, inset),
           id & " label differs from the named read: " & want
       true)
+    when HaveCoords:
+      click("crs.query")
+      step("coordinate catalog search results appear", proc (f: FrameInfo) =
+        f.typeText("texas south central"),
+        proc (f: FrameInfo): bool = f.markOf("crs.row.first").size.x > 0)
+      reportTip("CRS", "crs", "result", "crs.row.first")
     click("crs.cancel")
     step("the coordinate chooser is closed", noop, proc (f: FrameInfo): bool =
       f.markOf("crs.query").size.x == 0)

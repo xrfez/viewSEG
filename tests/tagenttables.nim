@@ -719,6 +719,7 @@ proc crsOptionsNamed() =
   ## "grids with no project".
   ## With only "Requires change" on the underlay command, "a kept agent underlay requires
   ## keep" fails after the command is refused for the agent's reopened underlay.
+  ## Without the shared result row, "with no project: expected 10 rows, got 9".
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
@@ -726,15 +727,15 @@ proc crsOptionsNamed() =
     defer: st.shutdown()
     st.rememberFilesIn(config)
     let fe = Frontend()
-    const ids = ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated", "crs.use",
-      "crs.grids.open", "crs.ok", "crs.cancel", "crs.grids.close"]
+    const ids = ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated", "crs.result",
+      "crs.use", "crs.grids.open", "crs.ok", "crs.cancel", "crs.grids.close"]
     proc readRows(): JsonNode =
       let reply = st.stateReport(fe, """{"parts":["crsOptions"]}""")
       doAssert not reply.isError and reply.body.hasKey("crsOptions"), $reply.body
       result = reply.body["crsOptions"]["options"]
     proc check(where: string; inProject: bool) =
       let rows = readRows()
-      doAssert rows.len == ids.len, where & ": " & $rows.len
+      doAssert rows.len == ids.len, where & ": expected " & $ids.len & " rows, got " & $rows.len
       for i, id in ids:
         let row = rows[i]
         doAssert row["id"].getStr == id, where & " row " & $i & " is " & $row["id"]
@@ -757,7 +758,7 @@ proc crsOptionsNamed() =
             "Requires change." in commands[2], id & ": choose crs requires change"
           doAssert commands[3].startsWith("underlay\": underlayDo system"), id & ": " & change
           doAssert "A file the user added is refused" in commands[3], id & ": " & change
-        elif id in ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated"]:
+        elif id in ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated", "crs.result"]:
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           doAssert "no read of the coordinate-system list" in row["refused"].getStr, $row
         else:

@@ -161,7 +161,8 @@ arrangement across projects while keeping each project's window settings.
 **Agent control.** An AI assistant can operate the program while you watch. It is off by
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
-Clients can inspect window controls and tooltips, and reconnect after a restart.
+Clients can inspect window controls and tooltips, including those in the coordinate chooser,
+and reconnect after a restart.
 See [agent control](docs/agent-control.md).
 
 ## Where it is strong
