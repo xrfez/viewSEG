@@ -170,9 +170,7 @@ arrangement across projects while keeping each project's window settings.
 default, uses a local connection, and you set how far it may go: Look, Change, Keep or
 Write, with Keep allowing saved Map and Files window options.
 Clients can inspect controls, tooltips and reasons for disabled actions, including the
-[Leap seconds controls](docs/agent-control.md#leap-seconds-controls) and
-[Keyboard shortcuts controls](docs/agent-control.md#keyboard-shortcuts-controls), and
-reconnect after a restart.
+[Leap seconds controls](docs/agent-control.md#leap-seconds-controls), and reconnect after a restart.
 See [agent control](docs/agent-control.md).
 
 ## Where it is strong
