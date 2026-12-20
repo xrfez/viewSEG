@@ -155,8 +155,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`killed`: the traces a project rule kills too, ascending).
   ## A reversal changes no time. `stored` are the record's stored marks in file trace order
   ## (`markRows`) and `basis` what the shown picks were made with (`basisOf`): each mark of
-  ## a trace in view is placed as the module's page says, `stale` by `staleOf`. Stored marks
-  ## follow the pick lines in line mode. An empty `stored` adds no marks.
+  ## a trace in view is placed as the module's page says, `stale` by `staleOf`. Line mode
+  ## appends stored marks after the pick lines and skips that pass when `stored` is empty.
   result = BreakGeometry()
   if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
   let ta = m.along[axTraces]
@@ -173,6 +173,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     let sh = b.shiftOf(trace)
     (b.modelOf(trace) + sh, b.pickOf(trace) + sh + displayShiftMs(edits, trace, layout.dtMs,
       killed.binarySearch(trace) >= 0))
+  func timeY(t, shift: float64): float32 =
+    if t.isNaN: NaN.float32 else: screenOf(view, m, plot, axTime, t + shift)
   let tick = 3 * ui ## half the length of a verdict's tick along time
   proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark]; trace, p: int;
       c, h: float32) =
@@ -183,21 +185,18 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     if i < rows.len and rows[i].trace == trace:
       let dead = killed.binarySearch(trace) >= 0 or edits.has(teKilled, trace)
       let live = b.pickOf(trace)
-      let move = b.shiftOf(trace) + displayShiftMs(edits, trace, layout.dtMs, dead)
-      func timeY(t: float64): float32 =
-        (if t.isNaN: NaN.float32 else: screenOf(view, m, plot, axTime, t + move))
+      let shift = b.shiftOf(trace) + displayShiftMs(edits, trace, layout.dtMs, dead)
       template put(which: MarkKind; x0, x1, y0, y1: float32; old: bool) =
         o.add BreakMark(kind: which, a: tb.other.at(x0, y0), b: tb.other.at(x1, y1),
           position: p, trace: trace, stale: old)
       while i < rows.len and rows[i].trace == trace:
-        let mk = rows[i]
-        inc i
+        template mk: untyped = rows[i]
         let stale = mk.staleOf(basis, live) != msCurrent
         if mk.verdict != pvNone:
-          var y = timeY(live)
+          var y = timeY(live, shift)
           var late = stale
           if y.isNaN and mk.algorithmMs.isSome:
-            (y, late) = (timeY(mk.algorithmMs.get), true)
+            (y, late) = (timeY(mk.algorithmMs.get, shift), true)
           if not y.isNaN and inside(y):
             case mk.verdict
             of pvGood:
@@ -206,11 +205,12 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
             of pvBad: put(bmRefused, c, c, y - tick, y + tick, late)
             else: put(bmUnjudged, c, c, y - tick / 2, y + tick / 2, late)
         if mk.pickMs.isSome and not dead:
-          let y = timeY(mk.pickMs.get)
-          let liveY = timeY(live)
+          let y = timeY(mk.pickMs.get, shift)
+          let liveY = timeY(live, shift)
           if not y.isNaN and inside(y): put(bmOverride, c - h, c + h, y, y, stale)
           if not y.isNaN and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
             put(bmOverride, c, c, liveY, y, stale)
+        inc i
   if not result.lines:
     let half = barWidth(size, perPos, ui) / 2
     for p in vis.a .. min(vis.b, shown.high):
@@ -274,8 +274,9 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
           let x = plot.pos.along(ta) + float32(col) + 0.5
           result.marks.add BreakMark(kind: kind, a: tb.other.at(x, y0), b: tb.other.at(x, y1),
             position: -1, trace: -1)
-    for p in vis.a .. min(vis.b, shown.high):
-      result.marks.addStored(stored, shown[p], p, centre(p), 2)
+    if stored.len > 0:
+      for p in vis.a .. min(vis.b, shown.high):
+        result.marks.addStored(stored, shown[p], p, centre(p), 2)
 
 proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;

@@ -665,10 +665,10 @@ becomes stale if the pick settings, guide model or killed traces changed, or if 
 differs from the one judged. A verdict whose trace has no live pick sits at the time it judged.
 Polarity is never drawn. With the picks hidden or the overlay off, no mark is drawn. Where the
 traces are closer than three pixels, every stored mark of a trace in view keeps its
-individual shape over the pick lines. The key counts marks in the record's file trace range as "marked N" and
-says "marked N, stale" when any of those marks are stale. The agent's strip (`screenshot`
-with `strip`) uses the same shade on the record's marks.
-A frame with no stored marks costs one table lookup.
+individual shape over the pick lines. The key counts marks in the record's file trace range
+as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
+(`screenshot` with `strip`) uses the same shade on the record's marks.
+With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
 
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
