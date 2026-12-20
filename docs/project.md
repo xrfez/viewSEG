@@ -822,8 +822,9 @@ any records. A file that fails the check stops a project import. A join for the
 current session leaves that file out and reads the rest. A request that names a CSV
 is refused before any file is read. The project then reads each original in order and
 holds its path, identity and hash, headers, and the choices for reading and placing
-its records. It saves the identified file kind with the reading choices. Reopen uses
-that kind for the label and uses the actual stored records for the map and match.
+its records. It saves the format (SPS or SEG P1); the label is derived from the name
+and the records as the survey kind table above says, and reopen uses the actual stored
+records for the map and match.
 SPS points and named SEG P1 shots retain their original station fields, coordinates and
 order within the supplying file. SPS points also retain their codes.
 X and O relations and SEG P1 shotpoint details are stored in packed parts, each with
