@@ -105,7 +105,7 @@ type EffectiveCache* = object
   data*: EffectiveEdits
 
 var effectivePasses* {.threadvar.}: int
-  ## how many passes over a gather `effectiveEdits` has made on this thread (a test's hook)
+  ## Counts rule passes on this thread for tests, and a read may bump it.
 var ruleLookups* {.threadvar.}: int
   ## how many traces' entries the lookups (`inForce`, `markOf`) have searched on this thread
   ## (a test's hook: what the screen asks every frame searches none)

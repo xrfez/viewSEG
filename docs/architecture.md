@@ -99,7 +99,8 @@ Each exposes only the `turn` or `dir` overloads for its own state type.
 inputs for checking relation files. Reopen checks interrupted entries before asking
 the database for the held survey. Update checks only changed originals.
 `core/reads/` holds routines that only read: they post nothing, start nothing and change
-nothing that outlives the call (a `var` parameter they fill is the caller's). The pins that
+nothing that outlives the call (a `var` parameter they fill is the caller's). A per-thread
+diagnostic counter that only tests read is not state a read must leave alone. The pins that
 keep a job's survey and refs alive write, so they are in `core/flows/base.nim`. The holds made
 of them, the kept join and the map copies kept in step with the records thread are also
 writes: `holdShotCalls`, `keepJoin` and `holdSurvey` are in `core/flows/survey.nim` and
@@ -472,7 +473,8 @@ belongs to, and a new field has such a type. The exported fields of the object t
 `core/flows/`, and `core/state` exports none of them by name, path or alias.
 A routine of `core/reads/` changes nothing that outlives the call: no call of a known writer (a
 hold, a kept join, a send, a post, a job, a sort step), no assignment to the state, no changing
-call on it (`add`, `incl`, `del`, `inc` and the like). A tripwire beside reading each body, not a
+call on it (`add`, `incl`, `del`, `inc` and the like). A per-thread diagnostic counter that only
+tests read is not state a read must leave alone. A tripwire beside reading each body, not a
 proof. It cannot see a write made by a callee, an alias, a state parameter under another name, a
 one-line proc, or a writer called without parentheses.
 `privateAccess` appears only in
