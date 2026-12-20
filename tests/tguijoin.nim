@@ -55,6 +55,8 @@
 ##
 ## Without extension precedence, long.p190 appeared unknown in the row and preview.
 ## Without the shared survey filters, the Open or Add dialog hid .s01, .sp1 or .p190.
+## With .sps in the extension table, west.sps (X records), job_R.sps (R) and mixed.sps rows
+## said SPS S; without .sps added to the filters by hand, the dialogs hid it.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
@@ -710,6 +712,10 @@ proc importKinds() =
   kindAtImport("land.x", relations, "SPS X", fkSpsRelation)
   kindAtImport("line.x01", headers & relations, "SPS X", fkSpsRelation)
   kindAtImport("land.o01", relations, "SPS O", fkSpsReceiverRelation)
+  kindAtImport("west.sps", relations, "SPS X", fkSpsRelation)
+  kindAtImport("job_R.sps", readFile(samples / "land.r"), "SPS R", fkSpsReceiver)
+  let points = readFile(samples / "land.r").splitLines.filterIt(not it.startsWith('H'))
+  kindAtImport("mixed.sps", relations & points.join("\n"), "SPS", fkSps)
 
 proc previewDrawn() =
   ## The selected file's preview under the file rows: bands for a point line, a header
@@ -954,7 +960,7 @@ proc main*() =
     doAssert "csv" notin extensions, "Add files offered CSV as a survey format"
     for filter in [joinFilters[0], joinFilters[1], seismicFilters[0], seismicFilters[2]]:
       let names = ($filter.pattern).split(';')
-      for name in ["o", "o01", "ops", "x", "x01", "xps", "r", "r01", "rps", "s01"]:
+      for name in ["o", "o01", "ops", "x", "x01", "xps", "r", "r01", "rps", "s01", "sps"]:
         doAssert name in names, "Open or Add files hid ." & name
     for filter in [joinFilters[0], joinFilters[2], seismicFilters[0], seismicFilters[2]]:
       let names = ($filter.pattern).split(';')

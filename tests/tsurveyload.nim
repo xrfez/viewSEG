@@ -680,7 +680,7 @@ proc main*() =
         head.add alignLeft(if i == 0: "H00 SPS format version num.     SPS 2.1;"
           else: "H" & align($i, 2, '0') & " Some header", 80) & "\r\n"
       let bytes = bytesOf(head[0 ..< SniffBytes])
-      for (name, want) in [("a.sps", fkSpsSource), ("a.RPS", fkSpsReceiver),
+      for (name, want) in [("a.sps", fkSps), ("a.RPS", fkSpsReceiver),
           ("a.xps", fkSpsRelation), ("a.s01", fkSpsSource), ("a.ops", fkSpsReceiverRelation)]:
         doAssert fileKindOf(bytes, name, whole = false) == want, name
       # Without H00 naming SPS, the name must say SPS.
@@ -718,6 +718,36 @@ proc main*() =
       listed.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert listed.settle(listed.survey.findFile(path) >= 0), "Files did not load long.p190"
       doAssert listed.fileLayer(path).kind == fkP1
+
+  block spsByContent:
+    # .sps names no kind: Files and File > Open tell it by its records.
+    withFixtures fx:
+      let sps = fx.surveySps()
+      let x = readFile(sps.x)
+      let r = readFile(sps.r)
+      let mixed = x & r.splitLines.filterIt(not it.startsWith('H')).join("\n")
+      var files: seq[(string, FileKind)]
+      for (name, text, kind) in [("west.sps", x, fkSpsRelation), ("job_R.sps", r, fkSpsReceiver),
+          ("mixed.sps", mixed, fkSps)]:
+        let path = fx.dir / name
+        writeFile(path, text)
+        files.add (path, kind)
+      var opened = initAppState()
+      defer: opened.shutdown()
+      var listed = initAppState()
+      defer: listed.shutdown()
+      listed.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert listed.settle(not listed.fileList.scanning and listed.jobs.active.len == 0)
+      for (path, kind) in files:
+        let entry = listed.fileList.find(path)
+        # One at a time: mixed.sps replaces the others on the map.
+        opened.apply Command(kind: ckOpen, paths: @[path])
+        doAssert opened.idle()
+        let layer = opened.survey.findFile(path)
+        doAssert entry >= 0 and listed.fileList.entries[entry].kind == kind,
+          path.extractFilename & " in Files"
+        doAssert layer >= 0 and opened.survey.layers[layer].kind == kind,
+          path.extractFilename & " from File > Open"
 
   block listedAsWhatTheyAre:
     withFixtures fx:
@@ -1120,7 +1150,8 @@ proc main*() =
       let s = st.fileLayer(survey[0])
       let r = st.fileLayer(survey[1])
       let x = st.fileLayer(survey[2])
-      doAssert r.kind == fkSpsReceiver and s.kind == fkSpsSource and x.kind == fkSpsRelation
+      # .sps names no kind, and the source file's first 4 KiB are header cards: generic SPS.
+      doAssert r.kind == fkSpsReceiver and s.kind == fkSps and x.kind == fkSpsRelation
       doAssert r.points[prReceiver].len > 1000 and s.points[prSource].len > 1000
       doAssert x.relationRuns > 100_000
       doAssert r.gridUnit.measurementSystem == 2, "the land survey is in US survey feet"

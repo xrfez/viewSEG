@@ -115,7 +115,8 @@ as usual.
 
 **Survey files** (SPS source, receiver and relation files, `.s` `.r` `.x` or `.sps` `.rps`
 `.xps`, and SEG P1 files) open the same ways: File > Open, a drop (several at once), the
-command line. viewSEG tells them by what they hold, not by their name, and loads them into
+command line. viewSEG tells them by their extension (`.sps` and a name that names no kind
+by what they hold; see [Survey file types](../project.md#survey-file-types)) and loads them into
 the survey (on a job, with progress, in the Jobs window) instead of the Seismic window,
 which stays on the file it shows. Messages says what each held ("Loaded land.r (SPS R):
 96 receiver points.") and what was left out: unread lines missing a line, point, easting or

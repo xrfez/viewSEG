@@ -304,7 +304,8 @@ proc postShellEvent*(ev: sink ShellEvent) =
 # ---------------------------------------------------------------- dialogs --
 
 const
-  spsFilterPatterns = surveyExtensions(SpsKinds).join(";")
+  # .sps names no kind (its records do), so the extension table leaves it out.
+  spsFilterPatterns = "sps;" & surveyExtensions(SpsKinds).join(";")
   p1FilterPatterns = surveyExtensions({fkP1}).join(";")
   surveyFilterPatterns = spsFilterPatterns & ";" & p1FilterPatterns
 

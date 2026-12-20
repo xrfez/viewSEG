@@ -5,11 +5,13 @@
 ## Reading P1 details during restore let a damaged part hide valid source rows.
 ## Re-importing an unread original leaves the previous held map and rows.
 ## Without saving the told kind, a source-named file with R records reopened as SPS R.
+## With .sps in the extension table, .sps files holding X, R or mixed records imported and
+## reopened as SPS S.
 ## Reusing a displayed layer let an edited original's old eastings into the import.
 ## Superseding a different original lost its angular P1 parts. Superseding other formats
 ## lost P1 details on an SPS import or tried to remove a file that still supplied receivers.
 
-import std/[assertions, os, strutils]
+import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
@@ -72,6 +74,25 @@ proc main*() =
         doAssert layer >= 0 and st.survey.layers[layer].kind == fkSpsSource,
           "receivers.s lost its SPS S kind (reopen: " & $reopen & ")"
         if not reopen: removeFile(path)
+
+    block spsByContent:
+      let mixed = readFile(Land & ".x") &
+        readFile(Land & ".r").splitLines.filterIt(not it.startsWith('H')).join("\n")
+      var files: seq[(string, FileKind)]
+      for (name, text, kind) in [("west.sps", readFile(Land & ".x"), fkSpsRelation),
+          ("job_R.sps", readFile(Land & ".r"), fkSpsReceiver), ("mixed.sps", mixed, fkSps)]:
+        writeFile(fx.dir / name, text)
+        files.add (fx.dir / name, kind)
+      for (path, kind) in files:
+        let config = fx.dir / ("config-" & path.extractFilename)
+        let project = fx.dir / ("Project-" & path.extractFilename)
+        for reopen in [false, true]:
+          var st = openProject(config, project, reopen)
+          defer: discard st.shutdown()
+          if not reopen: st.importFile(path, jkSps)
+          let layer = st.survey.findFile(path)
+          doAssert layer >= 0 and st.survey.layers[layer].kind == kind,
+            path.extractFilename & " was not " & $kind & " (reopen: " & $reopen & ")"
 
     for p1 in [false, true]:
       let path = fx.dir / (if p1: "renamed.dat" else: "stations.dat")

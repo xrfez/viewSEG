@@ -57,11 +57,13 @@
 ## Checking the interrupted import on reopen warned about two obsolete X files.
 ## Protecting b.x after reopen blocked export to that discarded original.
 ## Preserving the interrupted section on read made it survive the save to disk.
+## With .sps in the extension table, west.sps (X records) and mixed.sps loaded while
+## survey.r and survey.x were imported.
 
 import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/[exporttaken, filesystem, projectnif, state]
-from viewSEG/core/flows/survey import projectChanged
+from viewSEG/core/flows/survey import loadSurvey, projectChanged
 from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
 import utils/[fixtures, steps, waiting]
@@ -450,6 +452,39 @@ proc main*() =
       echo "tjoin: matched by trailing digits: ", st.words
 
   var gate: Gate
+
+  block spsRefusedMidImport:
+    # .sps names no kind: a file of X records, or of several kinds, waits for an import
+    # that reads an X file, as the Files window tells it by its records. User commands are
+    # refused while any import runs; this is the load of an Open admitted before it.
+    withFixtures fx:
+      let path = fx.stationsSegd()
+      let survey = fx.surveySps()
+      let x = readFile(survey.x)
+      writeFile(fx.dir / "west.sps", x)
+      writeFile(fx.dir / "mixed.sps", x & readFile(survey.r).splitLines.filterIt(
+        not it.startsWith('H')).join("\n"))
+      var st = initAppState()
+      st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+      doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+      st.opened(path)
+      installSteps()
+      let phase = "reading " & survey.r.extractFilename & " (1 of 2)"
+      holdStep(phase)
+      try:
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+          joinFiles: sps(survey.r, survey.x))
+        doAssert st.settle(inStep(phase).len == 1 and st.importing)
+        for name in ["west.sps", "mixed.sps"]:
+          # As an Open admitted before the import loads its file when the file is told.
+          st.loadSurvey(fx.dir / name)
+          doAssert st.log.anyIt(" is being imported" in it.text and ("load " & name) in it.text),
+            name & " loaded mid-import"
+          doAssert not st.surveyLoading(fx.dir / name), name & " is loading mid-import"
+      finally:
+        releaseStep(phase)
+      doAssert st.settle(st.joinUnderWay.job == NoJob and st.jobs.active.len == 0)
+      st.shutdown()
 
   block cancelled:
     withFixtures fx:

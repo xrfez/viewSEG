@@ -322,19 +322,20 @@ A tab occupies one marked column.
 
 The file row and preview heading show the same kind that Files, Open and Import use.
 A survey prefix must contain text with survey evidence. These extensions then identify
-the file, ignoring case. Both Open and Add files offer them in their survey filters.
+the file, ignoring case. Both Open and Add files offer them in their survey filters,
+with `.sps`.
 
 | Survey kind | Extensions |
 | --- | --- |
-| SPS S | `.s`, `.s01`, `.sps` |
+| SPS S | `.s`, `.s01` |
 | SPS R | `.r`, `.r01`, `.rps` |
 | SPS X | `.x`, `.x01`, `.xps` |
 | SPS O | `.o`, `.o01`, `.ops` |
 | SEG P1 | `.p1`, `.sp1`, `.p190` |
 
 Header cards are enough evidence for these extensions, even when the first record
-comes after 4 KiB. For a name with no specific kind, including `.dat` or `.ukooa`,
-the check uses the records in the first 4 KiB. It skips a final line
+comes after 4 KiB. For a name with no specific kind, including `.dat`, `.ukooa`, `.sps`,
+`.src`, `.sou`, `.shot` or `.shp`, the check uses the records in the first 4 KiB. It skips a final line
 that reaches the prefix limit before its line ending. An H00 declaration identifies
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview

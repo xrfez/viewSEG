@@ -95,7 +95,8 @@ func digitsOrBlank(field: string): bool =
   not field.isEmptyOrWhitespace and field.allCharsInSet(Digits + {' '})
 
 const SurveyExtensions = [
-  (".s", fkSpsSource), (".s01", fkSpsSource), (".sps", fkSpsSource),
+  # .sps, .src, .sou, .shot and .shp name no kind: the content check answers for them.
+  (".s", fkSpsSource), (".s01", fkSpsSource),
   (".r", fkSpsReceiver), (".r01", fkSpsReceiver), (".rps", fkSpsReceiver),
   (".x", fkSpsRelation), (".x01", fkSpsRelation), (".xps", fkSpsRelation),
   (".o", fkSpsReceiverRelation), (".o01", fkSpsReceiverRelation),
