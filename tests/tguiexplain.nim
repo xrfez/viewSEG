@@ -1,6 +1,6 @@
 ## A changed Refresh label in the File memory table with the old label drawn fails
-## "File memory refresh label differs from the named read". A changed Refresh explain
-## with the old tooltip drawn fails "File memory refresh tooltip matches the named read did
+## "memory.refresh label differs from the named read". A changed Refresh explain
+## with the old tooltip drawn fails "memory.refresh tooltip matches the table did
 ## not happen".
 ## Checking an unopened draft refused Apply before the Leap seconds window opened.
 ## With the date instructions as the disabled Apply tooltip, the January 2020 hover failed.
@@ -114,6 +114,7 @@ import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
 import viewSEG/core/[edits, explain, gendocs, geometry, join, refdocs, state, vibdocs, windowbook]
+import viewSEG/core/memorydocs
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
   ColWritten
@@ -137,7 +138,7 @@ from viewSEG/ui/imgui/icons import IconOpenFolder, IconRefresh, IconTrash
 from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkOutputText,
   dkCutDest, dkCutSourceFolder
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
-import viewSEG/view/maplayers
+import viewSEG/view/[maplayers, memorylist]
 from viewSEG/view/outputbinaryedit import BinaryWindowTitle
 import utils/[fixtures, jobseed, sigfiles, waiting]
 
@@ -1915,44 +1916,55 @@ proc main*() =
         f.core.recordsPage.planned and f.core.recordsPage.plan.len > 0 and
         f.core.memoryList.records.anyIt(it.path == gonePath and it.gone))
 
-    proc memoryTip(id: string; icon = ""; modal = "") =
-      let mark = "memory." & id
+    proc memoryTip(option: MemoryOption; icon = ""; modal = "") =
+      let mark = $option
       proc checkLabel(f: FrameInfo) =
         let rows = f.report("""{"parts":["memoryOptions"]}""")["memoryOptions"]["options"]
-        var label = ""
-        for row in rows:
-          if row["id"].getStr == mark:
-            label = row["label"].getStr
-        doAssert label.len > 0, "missing File memory label for " & mark
-        let rect = f.markOf(if id == "age": mark & ".label" else: mark)
+        let row = rows[ord(option)]
+        doAssert row["id"].getStr == mark, "missing File memory row for " & mark
+        if modal.len > 0:
+          doAssert not row["available"].getBool, "memoryOptions exposed " & mark
+        let label = row["label"].getStr
+        let rect = f.markOf(if option == moAge: mark & ".label" else: mark)
         let window = igFindWindowByName(("###memory" & modal).cstring)
         doAssert rect.size.x > 0 and window != nil, mark & " is not shown"
         var inset = igGetStyle().FramePadding
-        if id == "days":
+        if option == moDays:
           let scale = igGetIO_Nil().DisplayFramebufferScale.x
           let width = igCalcTextSize(label.cstring, nil, false, -1).x
           inset.x = rect.size.x / scale - width
-        elif id == "age":
+        elif option == moAge:
           inset = ImVec2_c()
         let text = if icon.len == 0: label else: icon & "  " & label
         doAssert drawsLabel(window.DrawList, rect, text, inset),
-          "File memory " & id & " label differs from the named read"
-      step("File memory " & id & " label matches the named read", checkLabel, after(2))
-      reportTip("File memory", "memory", id, mark)
+          mark & " label differs from the named read"
+      step(mark & " label matches the named read", checkLabel, after(2))
+      var expected = ""
+      var cutFrames = 0
+      proc hover(f: FrameInfo) =
+        const Days = 90
+        let rows = memoryRows(f.core.memoryList.records)
+        let choices = MemoryChoices(days: some(Days), gone: goneRows(rows).len,
+          old: notOpenedFor(rows, Days).len, confirmingForget: modal == ".confirm",
+          confirmingCompact: modal == ".compact.confirm")
+        expected = f.core.memoryDoc(option, choices).explain
+        f.moveMouse(f.markOf(mark).centre)
+      step(mark & " tooltip matches the table", hover,
+        proc (f: FrameInfo): bool = drawsTooltip(expected, mark, cutFrames))
 
-    memoryTip("refresh", IconRefresh)
-    for id in ["remove", "gone", "compact", "old"]:
-      memoryTip(id, IconTrash)
-    memoryTip("days")
-    memoryTip("age")
+    memoryTip(moRefresh, IconRefresh)
+    for option in [moRemove, moGone, moCompact, moOld]:
+      memoryTip(option, IconTrash)
+    memoryTip(moDays)
+    memoryTip(moAge)
     click("memory.about")
     click("memory.gone")
-    memoryTip("confirm.remove", IconTrash, ".confirm")
-    memoryTip("confirm.cancel", modal = ".confirm")
+    memoryTip(moConfirmRemove, IconTrash, ".confirm")
+    memoryTip(moConfirmCancel, modal = ".confirm")
     click("memory.confirm.cancel")
     click("memory.compact")
-    memoryTip("compact.go", IconTrash, ".compact.confirm")
-    memoryTip("compact.cancel", modal = ".compact.confirm")
+    memoryTip(moCompactGo, IconTrash, ".compact.confirm")
+    memoryTip(moCompactCancel, modal = ".compact.confirm")
     click("memory.compact.cancel")
 
     var at = 0

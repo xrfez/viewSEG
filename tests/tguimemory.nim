@@ -30,6 +30,8 @@
 ## - the age limit typed in the window (30 days) is the setting, saved at the end;
 ## - the data file is never changed.
 ##
+## With memoryOptions reading the last draw, it exposed the window's days.
+## Omitting the days row failed "File memory rows are out of order".
 ## Seen to fail: with the Edit menu's shortcuts left out (Ctrl+Z only in
 ## the focused plot, as before), "Ctrl+Z in Messages did not happen"; with
 ## the removals not asking first (`ckForgetFiles` at the button), "Remove
@@ -51,7 +53,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[json, math, monotimes, options, os, sequtils, strutils, times]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/schema
@@ -382,13 +384,18 @@ proc main*() =
     step("File memory controls without a project", noop, proc (f: FrameInfo): bool =
       doAssert not f.core.inProject
       let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["memoryOptions"]}"""))
-      let part = parseJson(reply["content"][0]["text"].getStr)["memoryOptions"]
-      for row in part["options"]:
+      let rows = parseJson(reply["content"][0]["text"].getStr)["memoryOptions"]["options"]
+      const ids = ["memory.remove", "memory.gone", "memory.refresh", "memory.compact",
+        "memory.old", "memory.days", "memory.age", "memory.confirm.remove",
+        "memory.confirm.cancel", "memory.compact.go", "memory.compact.cancel"]
+      doAssert rows.elems.mapIt(it["id"].getStr) == @ids, "File memory rows are out of order"
+      for row in rows:
         let id = row["id"].getStr
-        let enabled = id in ["memory.refresh", "memory.days", "memory.age"]
+        let enabled = id in ["memory.remove", "memory.refresh", "memory.old", "memory.days",
+          "memory.age"]
         doAssert row["available"].getBool == enabled, id
         if id == "memory.days":
-          doAssert row["value"].getStr == "90", "the visible days field is missing"
+          doAssert row["value"].getStr == "", "memoryOptions exposed the window's days"
       true)
     clickOn("try refreshing without a database", "memory.refresh", proc (f: FrameInfo): bool =
       wait > 3 and f.core.memoryList.problems.anyIt("nothing is remembered" in it))

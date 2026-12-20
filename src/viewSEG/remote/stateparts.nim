@@ -1400,8 +1400,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     let why = if fe.leapProblem != nil: fe.leapProblem() else: ""
     r["leapOptions"] = optionsJson(leapDocs(state.leapFilePath(), why))
   if parts != nil and "memoryOptions" in wanted:
-    r["memoryOptions"] = if fe.memoryOptions != nil: optionsJson(fe.memoryOptions())
-      else: optionsJson(state.memoryDocs())
+    r["memoryOptions"] = optionsJson(state.memoryDocs())
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1508,7 +1507,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## `leapSeconds` gives the current table in the window's order.
   ## `leapOptions` includes the open window's Apply refusal and omits draft values.
-  ## `memoryOptions` gives the File memory controls and disabled reasons when named.
+  ## When named, `memoryOptions` gives the File memory controls and disabled reasons from AppState.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.

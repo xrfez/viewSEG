@@ -2249,7 +2249,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   folder not reached, or "not answering" once a folder's look has been silent `StallAfter`,
   the folders after it looked at by a new job) and removes those the user confirms
   (`ckForgetFiles`, each said in the log). The window and the named `memoryOptions` read
-  share the labels, tooltips and availability in `core/memorydocs`. A job reads what the
+  build their rows with `core/memorydocs`. The read uses AppState. The window also supplies
+  its selection, days and open confirmations when drawing. A job reads what the
   database holds (`ckLookDatabase`) on the store thread (`countsRequest`: `counts`, including pick
   marks and how many files have them, the job tables' rows
    together and the file's pages; then `planRequest`: `compactionPlan`, sparing the contents

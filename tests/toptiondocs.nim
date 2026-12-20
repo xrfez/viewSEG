@@ -136,7 +136,8 @@ proc main*() =
     let rows = state.memoryDocs(MemoryChoices(selected: true, days: some(35), gone: 2,
       old: 3, confirmingForget: true, confirmingCompact: true))
     const Labels = ["Remove", "Remove the gone (2)", "Refresh", "Remove old records",
-      "Remove those not opened for", "days", "days: the age limit for removing old records (0: none)",
+      "Remove those not opened for", "days",
+      "days: the age limit for removing old records (0: none)",
       "Remove", "Cancel", "Remove old records", "Cancel"]
     for option, row in rows:
       doAssert row.id == $option and row.label == Labels[ord(option)], $row

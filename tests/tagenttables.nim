@@ -1,3 +1,6 @@
+## Holding the previous gone count in the frontend hook while relisting a returned file
+## failed "the gone count did not follow the File memory listing".
+## Restoring "Open a removal confirmation in File memory" failed the confirmation reason check.
 ## Without registration, the named memoryOptions part is refused.
 ## With disabled File memory controls reported as available, the read fails "remove availability".
 ## With memory.remove and memory.old again reporting a reason the closed window cannot know
@@ -322,7 +325,8 @@ from viewSEG/core/pathlist import `[]`, add, len, removeAt
 from viewSEG/core/flows/geometry import takeGathered
 from viewSEG/core/flows/records import rememberedVisits, sourceResolutions
 from viewSEG/core/records/pickstore import PickMark, psAgent, pvCannotJudge
-import viewSEG/core/records/[jobcountread, storeprotocol, storethread, travelnames]
+import viewSEG/core/records/[jobcountread, queries, schema, storeprotocol, storethread, travelnames]
+import viewSEG/core/store/db
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 from viewSEG/remote/schema import toJson
 import utils/[breakfiles, chosenref, fixtures, listprojects, sigfiles, vibfiles, waiting]
@@ -3895,6 +3899,9 @@ proc main*() =
           doAssert "The window's choice is the number of days" in rows[4]["explain"].getStr
         doAssert rows[6]["value"].getStr == $st.settings.recordsAgeDays
         doAssert rows[5]["value"].getStr == "", "the read invented a draft number of days"
+        for i in 7..10:
+          doAssert rows[i]["whyNot"].getStr.endsWith("confirmation is opened in File memory"),
+            rows[i]["id"].getStr & " must describe where the confirmation is opened"
       check()
       doAssert not st.inProject
       doAssert not st.stateReport(Frontend(), "{}").body.hasKey("memoryOptions"),
@@ -3924,6 +3931,41 @@ proc main*() =
       doAssert toSeq(st.log.items)[^1].text == "Ignored \"forget files\": " & RemovalRefusal
       st.apply(Command(kind: ckCompactDatabase, origin: coAgent))
       doAssert toSeq(st.log.items)[^1].text == "Ignored \"remove old records\": " & RemovalRefusal
+
+      let path = fx.dir / "returned.sgy"
+      block seed:
+        var conn = db.open(st.recordsFile, RecordsAppId, Migrations, dmReadWrite)
+        defer: conn.close()
+        let seen = nsOf(initTime(1_577_836_800, 0))
+        let edits = EditLists(allReversed: true)
+        conn.writing ch:
+          let id = conn.upsertContent(ch, 5000, 1, none(uint64), 0, seen)
+          doAssert conn.upsertSighting(ch, id, path, path.extractFilename, seen, seen)
+          doAssert conn.writeEdits(ch, id, 0, edits.toEditsRow(seen)).outcome == ewWritten
+
+      proc refresh(gone: bool) =
+        st.apply(Command(kind: ckFileMemory, origin: coAgent))
+        doAssert st.settle(st.memoryList.listed and not st.memoryList.listing and
+          st.memoryList.records.anyIt(it.path == path and not it.looking and it.gone == gone)),
+          "File memory did not finish checking " & path
+
+      let fe = Frontend()
+      proc checkGone(count: int) =
+        let body = st.stateReport(fe, """{"parts":["memory","memoryOptions"]}""").body
+        let files = body["memory"]["files"]
+        doAssert files.len == 1 and files[0]["path"].getStr == path
+        doAssert files[0]["gone"].getBool == (count == 1)
+        let row = body["memoryOptions"]["options"][1]
+        doAssert row["id"].getStr == "memory.gone"
+        doAssert row["label"].getStr == "Remove the gone (" & $count & ")",
+          "the gone count did not follow the File memory listing"
+        doAssert row["available"].getBool == (count == 1)
+
+      refresh(true)
+      checkGone(1)
+      writeFile(path, newString(5000))
+      refresh(false)
+      checkGone(0)
 
   block leapOptionsPart:
     let previous = currentLeapTable()

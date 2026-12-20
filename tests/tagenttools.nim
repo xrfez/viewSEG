@@ -2269,7 +2269,8 @@ proc main*() =
             "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",
             "compareOptions", "settingsOptions", "projectOptions", "crsOptions",
-            "referenceOptions", "generateOptions", "sliceOptions", "leapOptions", "memoryOptions"]), part
+            "referenceOptions", "generateOptions", "sliceOptions", "leapOptions",
+            "memoryOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

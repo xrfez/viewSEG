@@ -19,9 +19,9 @@ type
     moCompactCancel = "memory.compact.cancel"
 
   MemoryChoices* = object
-    ## The window's selection, days field, counts and open confirmations.
+    ## Counts and the window's choices, when drawing a control.
     selected*: bool                             ## a file from the current list is selected
-    days*: Option[int]                          ## the user's threshold; none: no window drew it
+    days*: Option[int]                          ## the user's threshold, supplied by the window
     gone*, old*: int                            ## counts of files matching each removal
     confirmingForget*, confirmingCompact*: bool ## which confirmation is shown
 
@@ -36,11 +36,11 @@ proc memoryDoc*(state: AppState; option: MemoryOption; choices: MemoryChoices): 
   ## Gives the label, tooltip and availability for one control with the current choices.
   const
     Listing = "The file memory is being read"
-    ForgetClosed = "Open a removal confirmation in File memory"
-    CompactClosed = "Open the Remove old records confirmation"
+    ForgetClosed = "The removal confirmation is opened in File memory"
+    CompactClosed = "The Remove old records confirmation is opened in File memory"
     UserChoice = "The user does this in the window."
     InWindow = ". The window's choice"
-  let drawn = choices.days.isSome ## the selection and the days exist only while drawn
+  let drawn = choices.days.isSome ## the window supplied its selection and days
   let listing = state.memoryList.listing
   case option
   of moRemove:
@@ -115,6 +115,7 @@ proc memoryDocs*(state: AppState; choices: MemoryChoices): array[MemoryOption, O
     result[option] = state.memoryDoc(option, choices)
 
 proc memoryDocs*(state: AppState): array[MemoryOption, OptionDoc] =
-  ## Gives the controls when there is no open window and hence no draft choices.
+  ## Gives the controls from AppState. The window holds the user's selection, days and
+  ## confirmations.
   let gone = state.memoryList.records.countIt(it.gone)
   result = state.memoryDocs(MemoryChoices(gone: gone))
