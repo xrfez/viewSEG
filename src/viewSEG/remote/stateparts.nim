@@ -1507,8 +1507,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## `leapSeconds` gives the current table in the window's order.
-  ## `memoryOptions` gives the File memory controls and disabled reasons when named.
   ## `leapOptions` includes the open window's Apply refusal and omits draft values.
+  ## `memoryOptions` gives the File memory controls and disabled reasons when named.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.
