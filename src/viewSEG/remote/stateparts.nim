@@ -19,6 +19,7 @@ from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts, snrLimitOf
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
+from ../core/shortcutdocs import ShortcutOptions
 import protocol, schema, agenttables, reportparts, toolargs
 
 type
@@ -138,6 +139,8 @@ const
       about: "The Leap seconds controls and reasons for disabled actions. Only when named."),
     StatePart(name: "memoryOptions",
       about: "The File memory controls and reasons for disabled actions. Only when named."),
+    StatePart(name: "shortcutsOptions",
+      about: "The Keyboard shortcuts filter and group controls. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1401,6 +1404,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["leapOptions"] = optionsJson(leapDocs(state.leapFilePath(), why))
   if parts != nil and "memoryOptions" in wanted:
     r["memoryOptions"] = optionsJson(state.memoryDocs())
+  if parts != nil and "shortcutsOptions" in wanted:
+    r["shortcutsOptions"] = optionsJson(ShortcutOptions)
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1508,6 +1513,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `leapSeconds` gives the current table in the window's order.
   ## `leapOptions` includes the open window's Apply refusal and omits draft values.
   ## When named, `memoryOptions` gives the File memory controls and disabled reasons from AppState.
+  ## When named, `shortcutsOptions` gives the Keyboard shortcuts controls in draw order.
   ## The Project databases part gives the window's last listing from this session.
   ## It includes the Explain text of the plots drawn in the windows. A state that cannot
   ## change sends no read: its `jobCounts` part says it was not asked.

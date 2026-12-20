@@ -18,8 +18,9 @@
 ## Needs a display: run under the test runner, or
 ## `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[assertions, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, strutils]
 import viewSEG/core/[edits, geometry, shotlog, state, tracerules]
+from viewSEG/remote/tools import stateReport
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 from utils/steps import holdStep, inStep, installSteps, releaseStep
@@ -71,30 +72,41 @@ proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): boo
   sequence.add Step(name: name, act: act, done: done)
 proc noop(f: FrameInfo) = discard
 
+proc shortcutOptions(f: FrameInfo): JsonNode =
+  let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["shortcutsOptions"]}"""))
+  result = parseJson(reply["content"][0]["text"].getStr)["shortcutsOptions"]["options"]
+
 proc shortcutList() =
   sequence.setLen 0
 
   let tmp = getTempDir() / ("viewseg-shortcuts-" & $getCurrentProcessId())
   createDir(tmp)
   createDir(repo / ".scratch")
+  var before: JsonNode = nil
 
   step("the window is up", noop, proc (f: FrameInfo): bool =
     f.markOf("menu.Help").size.x > 0 and f.markOf("shortcuts").size.x == 0)
   step("F1 opens the list", proc (f: FrameInfo) =
+    before = f.shortcutOptions()
     f.pressKey(skF1, true)
     f.pressKey(skF1, false), proc (f: FrameInfo): bool =
     let open = f.markOf("shortcuts").size.x > 40 and f.markOf("shortcuts.filter").size.x > 0 and
       f.markOf("shortcuts.row menu.maOpenFile").size.x > 0
-    if open: discard f.savePng(repo / ".scratch" / "shortcuts.png")
+    if open:
+      doAssert f.shortcutOptions() == before, "opening the list changed its controls"
+      discard f.savePng(repo / ".scratch" / "shortcuts.png")
     open)
   step("zoom filters the list", proc (f: FrameInfo) =
     f.typeText("zoom"), proc (f: FrameInfo): bool =
     f.markOf("shortcuts.row plot.zoomKeys").size.x > 0 and
       f.markOf("shortcuts.row menu.maOpenFile").size.x == 0)
   step("Escape closes the list", proc (f: FrameInfo) =
+    doAssert f.shortcutOptions() == before, "typing a filter changed the named read"
     f.pressKey(skEscape, true)
     f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
-    f.markOf("shortcuts").size.x == 0)
+    result = f.markOf("shortcuts").size.x == 0
+    if result:
+      doAssert f.shortcutOptions() == before, "closing the list changed its controls")
 
   drive(sequence, RunOptions(theme: forceDark, windowSize: (1400, 900),
     assetDirs: some(@[repo / "assets"]), userThemeDir: some(tmp / "themes"),

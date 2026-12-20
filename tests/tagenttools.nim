@@ -1,5 +1,6 @@
 ## Omitting referenceOptions, generateOptions or sliceOptions fails the overview check.
 ## Omitting memoryOptions from the named-only list fails the overview check with "memoryOptions".
+## Omitting shortcutsOptions from the named-only list fails the overview check.
 ## Omitting leapOptions from the named-only list fails the overview check with "leapOptions".
 ## Agent control without a window and without a socket:
 ##
@@ -2270,7 +2271,7 @@ proc main*() =
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",
             "compareOptions", "settingsOptions", "projectOptions", "crsOptions",
             "referenceOptions", "generateOptions", "sliceOptions", "leapOptions",
-            "memoryOptions"]), part
+            "memoryOptions", "shortcutsOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and
         p["picture"].getStr == "complete", $p["picture"]

@@ -1,13 +1,16 @@
 ## Help > Keyboard shortcuts: the list from `core/shortcuts`, menu rows named
 ## as this platform names them. A filter box has the focus when it opens;
-## groups are collapsible headers; Escape closes it. An ordinary dockable
+## groups are collapsible headers; Escape closes it. The labels and hover help
+## come from `core/shortcutdocs`. An ordinary dockable
 ## window: its place is Dear ImGui's, and whether it is open is kept with
 ## the other windows (`windows.shortcutsOpen`).
 
 import imguin/cimgui
+from ../../core/shortcutdocs import ShortcutOptions
 import ../../core/shortcuts
 import ../../view/theme
 import icons, marks, menus, shortcutkeys, style
+from plotoutput import tip
 
 type
   ShortcutsUi* = object
@@ -47,9 +50,11 @@ proc drawShortcuts*(ui: var ShortcutsUi; t: Theme; marks: var Marks) =
     if ui.focusFilter:
       igSetKeyboardFocusHere(0)
       ui.focusFilter = false
-    discard igInputTextWithHint("##filter", "Filter, such as zoom or ctrl",
+    let filter = ShortcutOptions[0]
+    discard igInputTextWithHint("##filter", filter.label.cstring,
       cast[cstring](addr ui.filter[0]), csize_t(ui.filter.len), 0, nil, nil)
-    marks.mark("shortcuts.filter")
+    marks.mark(filter.id)
+    tip(filter.explain)
     let typed = $cast[cstring](addr ui.filter[0])
     let rows = filtered(namedRows(), typed)
     if typed.len > 0 and rows.len == 0:
@@ -64,7 +69,12 @@ proc drawShortcuts*(ui: var ShortcutsUi; t: Theme; marks: var Marks) =
         if r.group == g: mine.add r
       if mine.len == 0: continue
       igSetNextItemOpen(true, (if filtering: ImGui_Cond_Always else: ImGui_Cond_Once).cint)
-      if not igCollapsingHeader_TreeNodeFlags(($g).cstring, ImGui_TreeNodeFlags_None.cint):
+      let group = ShortcutOptions[ord(g) + 1]
+      let expanded = igCollapsingHeader_TreeNodeFlags(group.label.cstring,
+        ImGui_TreeNodeFlags_None.cint)
+      marks.mark(group.id)
+      tip(group.explain)
+      if not expanded:
         continue
       marks.mark("shortcuts.group " & $g)
       if igBeginTable(("##" & $g).cstring, 2, tableFlags, ImVec2_c(x: 0, y: 0), 0):

@@ -247,6 +247,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `sliceOptions` | no | The Slice by shot log controls and accepted choices. Only when named. |  |
 | `leapOptions` | no | The Leap seconds controls and reasons for disabled actions. Only when named. |  |
 | `memoryOptions` | no | The File memory controls and reasons for disabled actions. Only when named. |  |
+| `shortcutsOptions` | no | The Keyboard shortcuts filter and group controls. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -742,6 +743,15 @@ part lists the files and records database details.
 **Refresh** sends `list file memory` followed by `look at records database`, at look level.
 The removal buttons open confirmations in the window. The user makes removals and changes
 the age limit there.
+
+### Keyboard shortcuts controls
+
+Request `{"parts":["shortcutsOptions"]}` for the labels and tooltips of the filter and
+collapsible headers in Help > Keyboard shortcuts. The rows are in draw order and are
+available with or without an open project, whether the window is open, closed or has
+never been opened. The filter text and the groups' open or closed state are the user's
+choices in the window, so the rows have empty values and explain the refusal to change them.
+The `program` part lists the keyboard and mouse gestures.
 
 ### Commands
 

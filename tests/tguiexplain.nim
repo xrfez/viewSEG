@@ -106,6 +106,11 @@
 ## not happen".
 ## The Remove last tooltip is checked while that button is disabled.
 ##
+## Changing the shortcut filter label or group help in the table while drawing the old
+## words fails "shortcuts.filter label differs from the named read" or
+## "Keyboard shortcuts group.files tooltip cut".
+## Drawing a group's table after collapse fails "shortcuts.group.files collapses did not happen".
+##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
@@ -482,6 +487,41 @@ proc main*() =
         f.moveMouse(rect.centre)
       step(window & " " & id & " tooltip matches the named read", start,
         proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
+
+    step("Keyboard shortcuts opens", proc (f: FrameInfo) =
+      f.pressKey(skF1, true)
+      f.pressKey(skF1, false), proc (f: FrameInfo): bool = f.typing and
+        f.markOf("shortcuts.filter").size.x > 0)
+    proc shortcutTip(id: string; group = false) =
+      let mark = "shortcuts." & id
+      var label = ""
+      proc checkLabel(f: FrameInfo) =
+        let window = igFindWindowByName("###shortcuts")
+        let rect = f.markOf(mark)
+        doAssert window != nil and rect.size.x > 0, mark & " is not shown"
+        for row in f.report("""{"parts":["shortcutsOptions"]}""")["shortcutsOptions"]["options"]:
+          if row["id"].getStr == mark:
+            label = row["label"].getStr
+        var inset = igGetStyle().FramePadding
+        if group:
+          # Framed headers extend half the window padding left of the cursor and have an arrow.
+          inset.x = trunc(window.WindowPadding.x / 2) + igGetFontSize() + 3 * inset.x
+        doAssert label.len > 0 and drawsLabel(window.DrawList, rect, label, inset),
+          mark & " label differs from the named read"
+      step(mark & " label matches the named read", checkLabel, after(2))
+      reportTip("Keyboard shortcuts", "shortcuts", id, mark)
+      if group:
+        # Collapsing each group brings the next header into view.
+        click(mark)
+        step(mark & " collapses", noop, proc (f: FrameInfo): bool =
+          f.markOf("shortcuts.group " & label).size.x == 0)
+
+    shortcutTip("filter")
+    for group in ["files", "plot", "edits", "spectrum", "map", "tables", "windows"]:
+      shortcutTip("group." & group, group = true)
+    step("Keyboard shortcuts closes", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false), proc (f: FrameInfo): bool = f.markOf("shortcuts").size.x == 0)
 
     step("Apply has no draft before the window opens", proc (f: FrameInfo) =
       let row = f.report("""{"parts":["leapOptions"]}""")["leapOptions"]["options"][4]

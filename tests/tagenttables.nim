@@ -2,6 +2,9 @@
 ## failed "the gone count did not follow the File memory listing".
 ## Restoring "Open a removal confirmation in File memory" failed the confirmation reason check.
 ## Without registration, the named memoryOptions part is refused.
+## Without registration, the named shortcutsOptions part is refused. Marking the filter
+## unavailable fails "shortcuts.filter availability". Removing either check on the named
+## read exposes it in the overview or in the program part.
 ## With disabled File memory controls reported as available, the read fails "remove availability".
 ## With memory.remove and memory.old again reporting a reason the closed window cannot know
 ## ("Select a file in the list", "No listed files match the number of days"), the memoryOptions
@@ -3868,6 +3871,32 @@ proc main*() =
       doAssert st.settle(st.projectDbs.listWhy.len > 0 and not st.projectDbs.listing),
         "the unreadable list gave no reason"
       doAssert st.status == "The list could not be read: " & st.projectDbs.listWhy, st.status
+
+  block shortcutsOptionsPart:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      const Named = """{"parts":["shortcutsOptions"]}"""
+      proc check(): JsonNode =
+        let reply = st.stateReport(Frontend(), Named)
+        doAssert not reply.isError, "the named shortcutsOptions part was refused: " & reply
+        result = reply.body["shortcutsOptions"]["options"]
+        doAssert result.len == 8, "expected the filter and seven shortcut groups"
+        for row in result:
+          let id = row["id"].getStr
+          doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " availability"
+          doAssert row["value"].getStr == "", id & " exposed a window choice"
+          doAssert row.hasKey("refused") and not row.hasKey("change"), id & " command"
+      doAssert not st.inProject
+      let withoutProject = check()
+      doAssert not st.stateReport(Frontend(), "{}").body.hasKey("shortcutsOptions"),
+        "the overview includes Keyboard shortcuts controls"
+      doAssert not st.stateReport(Frontend(), """{"parts":["program"]}""").body.hasKey(
+        "shortcutsOptions"), "the program part includes Keyboard shortcuts controls"
+      doAssert "shortcutsOptions" in toolList()
+      st.apply(Command(kind: ckNewProject, projectPath: fx.dir / "shortcuts"))
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project did not open"
+      doAssert check() == withoutProject, "a project changed the Keyboard shortcuts controls"
 
   block memoryOptionsPart:
     withFixtures fx:

@@ -75,6 +75,7 @@
 
 ## Binding the Processed widget to the Response row fails the Spectrum draw check.
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
+## Changing the shortcut filter hint fails the label check for shortcuts.filter.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
@@ -90,6 +91,7 @@ import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldj
 from viewSEG/core/vibjudge import ProjectReferencePrefix
 from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
 from viewSEG/core/orientation import turnOf
+from viewSEG/core/shortcutdocs import ShortcutOptions
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
 import viewSEG/view/[filetable, vibfolderwords]
@@ -107,6 +109,18 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   doAssert false, "no row " & id
 
 proc main*() =
+  block shortcutsOptions:
+    const
+      Ids = ["filter", "group.files", "group.plot", "group.edits", "group.spectrum", "group.map",
+        "group.tables", "group.windows"]
+      Labels = ["Filter, such as zoom or ctrl", "Files and projects", "Seismic plot",
+        "Selection and edits", "Spectrum and graphs", "Map", "Tables", "Windows"]
+    doAssert ShortcutOptions.len == Ids.len
+    for i, row in ShortcutOptions:
+      doAssert row.id == "shortcuts." & Ids[i] and row.label == Labels[i], $row
+      doAssert row.explain.len > 0 and row.refused.len > 0 and row.change.len == 0, $row
+      doAssert row.value == "", $row
+
   block archiveOptions:
     const ids = ["use", "view", "rename", "delete", "compare.a", "compare.b", "sort", "none",
       "radio", "chosen", "name", "confirm.delete", "confirm.cancel", "store.name",
