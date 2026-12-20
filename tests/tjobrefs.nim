@@ -52,6 +52,8 @@
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
 ## With the shot-trace pins listed under `core/state.nim`, the guard reported both shot log
 ## flow pins as new on PinnedRefs.
+## With the slice and SPS pins listed under `core/state.nim`, the guard reported both
+## transfer flow pins as new on PinnedRefs.
 ##
 ## A replaced map check keeps its stations and relations while its worker is stopped in
 ## the read, including after abandonment and a file or project close. Quit pins its inputs
@@ -308,8 +310,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
       "ShotTableSink ShotEditSink StoreSink ShotLogSink ShotInput"),
     ("core/flows/shotlog.nim", "index", "ShotIndex"),
     ("core/flows/shotlog.nim", "state.stSink", "ShotTraceSink"),
-    ("core/state.nim", "state.cutSink", "CutSink"),
-    ("core/state.nim", "state.spsSink", "SpsSink"),
+    ("core/flows/transfer.nim", "state.cutSink", "CutSink"),
+    ("core/flows/transfer.nim", "state.spsSink", "SpsSink"),
     ("core/flows/files.nim", "state.recSink", "RecordingSink"),
     ("core/state.nim", "state.jobCounts.commitPin", "CountSink"),
     ("core/state.nim", "state.jobCounts.commitPin", "CountSink"),

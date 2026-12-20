@@ -109,6 +109,8 @@
 ## Without the single-module check, `export command, appstate except Pending` reported
 ## two problems. Without the list of known names, `importsPointDown` rejected `crsstate.placeOf`.
 ## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
+## Without the transfer flow's AllowedImports entries, importsPointDown reported its
+## imports of core/flows/base and core/flows/files.
 
 import std/[algorithm, os, parseutils, sequtils, strutils, tables]
 
@@ -196,6 +198,9 @@ const
     ("core/flows/references", "core/flows/files"),
     ("core/flows/references", "core/flows/plots"),
     ("core/flows/references", "core/flows/survey"),
+    # Transfers use shared job holds and command refusals, including the survey work check.
+    ("core/flows/transfer", "core/flows/base"),
+    ("core/flows/transfer", "core/flows/files"),
     # The shot log shows records, pins the trace-map job's inputs and stops obsolete maps;
     # what its jobs bring back is held through the records flow's pins and the survey flow's
     # holds, and marks the project document changed.

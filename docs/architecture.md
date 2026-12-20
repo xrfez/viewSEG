@@ -361,6 +361,12 @@ the project document changed, `files` to restart correlation and
 `plots` to show when a deleted reference is no longer available. `core/state` dispatches
 the commands and job replies.
 
+`core/flows/transfer.nim` starts slices of recordings by shot log (`cutGatherCmd`),
+exports the shot table's source points as SPS (`exportShotSpsCmd`), and queues records
+database transfers (`importDatabase`, `backupDatabase`). It records slice and SPS
+job outcomes (`finishCut`, `finishSps`). `core/state` supplies the slice check
+(`cutProblem`) and applies the import result (`finishDbImport`).
+
 `core/flows/shotlog.nim` follows the trace under the pointer, the selected signature or the
 selected file to a shot-table row. It advances the table's sort and maps selected rows to
 survey points and to traces of the file shown. It uses `base` to show a record and pin a trace
