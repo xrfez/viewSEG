@@ -76,6 +76,7 @@
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
 ## Replacing the coordinate search hint fails "crs.query label differs from the named read".
+## Calling the Code column Search results fails "crs.result label differs from the named read".
 ## Omitting the shared coordinate result row fails "no CRS explain for result".
 ## Skipping the catalog result tooltip fails "CRS result tooltip matches the named read did
 ## not happen".
@@ -1388,6 +1389,18 @@ proc main*() =
       step("coordinate catalog search results appear", proc (f: FrameInfo) =
         f.typeText("texas south central"),
         proc (f: FrameInfo): bool = f.markOf("crs.row.first").size.x > 0)
+      step("the Code column matches the named read", proc (f: FrameInfo) =
+        let window = igFindWindowByName("###crs.chooser")
+        doAssert window != nil, "the coordinate chooser is missing"
+        let table = igTableFindByID(window.ImGuiWindow_GetID_Str("##crslist", nil))
+        doAssert table != nil, "the coordinate catalog is missing"
+        let label = $igTableGetColumnName_TablePtr(table, 0)
+        let part = f.report("""{"parts":["crsOptions"]}""")["crsOptions"]
+        var want = ""
+        for row in part["options"]:
+          if row["id"].getStr == "crs.result": want = row["label"].getStr
+        doAssert(label == "Code" and label == want,
+          "crs.result label differs from the named read: " & want), after(2))
       reportTip("CRS", "crs", "result", "crs.row.first")
     click("crs.cancel")
     step("the coordinate chooser is closed", noop, proc (f: FrameInfo): bool =

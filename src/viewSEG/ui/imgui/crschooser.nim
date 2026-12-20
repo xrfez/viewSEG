@@ -293,7 +293,8 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
         ImVec2_c(x: 0, y: -footer), 0):
       igTableSetupScrollFreeze(0, 1)
-      igTableSetupColumn("Code", ImGui_TableColumnFlags_WidthFixed.cint, igGetFontSize() * 7, 0)
+      igTableSetupColumn(rows[crsResult].label.cstring, ImGui_TableColumnFlags_WidthFixed.cint,
+        igGetFontSize() * 7, 0)
       igTableSetupColumn("Name", ImGui_TableColumnFlags_WidthStretch.cint, 3, 0)
       igTableSetupColumn("Unit", ImGui_TableColumnFlags_WidthFixed.cint, igGetFontSize() * 4, 0)
       igTableSetupColumn("Area", ImGui_TableColumnFlags_WidthStretch.cint, 2, 0)

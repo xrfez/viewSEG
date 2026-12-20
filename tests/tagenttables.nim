@@ -1,3 +1,4 @@
+## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
 ## reason for each new, identifying, unconfirmed and never-seen source.
@@ -753,16 +754,17 @@ proc crsOptionsNamed() =
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           let change = row["change"].getStr
           let commands = change.split("command \"")
-          doAssert commands.len == 4, id & ": " & change
+          doAssert commands.len == 3, id & ": " & change
           doAssert commands[1].startsWith("project crs\": crsCode") and
             "Requires keep." in commands[1], id & ": project crs requires keep"
-          doAssert commands[2].startsWith("choose crs\": crsChoice") and
-            "Requires change." in commands[2], id & ": choose crs requires change"
-          doAssert commands[3].startsWith("underlay\": underlayDo system"), id & ": " & change
-          doAssert "A file the user added is refused" in commands[3], id & ": " & change
+          doAssert commands[2].startsWith("underlay\": underlayDo system"), id & ": " & change
+          doAssert "A file the user added is refused" in commands[2], id & ": " & change
         elif id in ["crs.query", "crs.projected", "crs.geographic", "crs.deprecated", "crs.result"]:
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
-          doAssert "no read of the coordinate-system list" in row["refused"].getStr, $row
+          let refused = row["refused"].getStr
+          doAssert "no read of the coordinate-system list" in refused, $row
+          doAssert "project crs" in refused and "choose crs" in refused and
+            "\"underlay\" with underlayDo system" in refused, id & " omits a way to set a system"
         else:
           doAssert row["available"].getBool and not row.hasKey("whyNot"), id & " " & where
           doAssert "Only the user" in row["refused"].getStr, $row
@@ -794,7 +796,7 @@ proc crsOptionsNamed() =
     for row in readRows():
       let id = row["id"].getStr
       if id in ["crs.use", "crs.ok"]:
-        let underlay = row["change"].getStr.split("command \"")[3]
+        let underlay = row["change"].getStr.split("command \"")[2]
         doAssert "Requires keep for a project-kept underlay" in underlay,
           id & ": a kept agent underlay requires keep"
         doAssert "change for a session-only underlay" in underlay,

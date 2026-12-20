@@ -1,3 +1,4 @@
+## Listing choose crs for Use and OK fails the chooser command check.
 ## With the Automatic radio row of Settings giving the choice's name as its value instead of
 ## on or off, the settings-window assertion on soNoiseAuto fails.
 ## With the Headers combo label left as "Find field", the Find label assertion fails.
@@ -1071,7 +1072,7 @@ proc main*() =
       "no read of the coordinate-system list" in docs[crsQuery].refused
     doAssert docs[crsUse].change == docs[crsOk].change
     doAssert "command \"project crs\"" in docs[crsOk].change and
-      "command \"choose crs\"" in docs[crsOk].change and
+      "choose crs" notin docs[crsOk].change and
       "underlayDo system" in docs[crsOk].change
     let chooser = readFile(currentSourcePath.parentDir.parentDir / "src" / "viewSEG" /
       "ui" / "imgui" / "crschooser.nim")

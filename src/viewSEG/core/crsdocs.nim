@@ -2,7 +2,7 @@
 ## draws from and the agent's `crsOptions` read gives. Rows follow the full chooser's
 ## draw order, then Close (the grid view only), even while the window is closed.
 ## Values stay empty: the search, the filters and the pick are the user's, and the
-## read does not say which chooser is open. Catalog results share one row.
+## read does not say which chooser is open. Catalog results share the Code column's row.
 
 import command, optiondocs, state
 from underlays import uaSystem
@@ -26,17 +26,14 @@ const
   UserChoice = "This is the user's choice in the window; it is not kept and no command " &
     "sets it. An agent does not set the search or the filters, and there is no read of " &
     "the coordinate-system list. Set a system by its code with \"" & $ckProjectCrs &
-    "\" or \"" & $ckChooseCrs & "\"."
+    "\", \"" & $ckChooseCrs & "\", or \"" & $ckUnderlay & "\" with underlayDo " & $uaSystem & "."
   DismissRefusal = "Only the user can dismiss the chooser. A command makes nothing until " &
     "it is sent."
   GridsRefusal = "No command opens the project grids folder. The user opens it here."
   SetChange = "The window returns the code; the caller sets it. command \"" & $ckProjectCrs &
     "\": crsCode (the project's system, or the run's when no project is open; \"\" clears). " &
-    "Requires keep. Refused while the project has a survey. command \"" & $ckChooseCrs &
-    "\": crsChoice (path, code, byHand). Requires change. Stores the choice and loads " &
-    "nothing. Refused while that survey file is loaded. The survey window's OK is not " &
-    "this command: it sets one system for every waiting file, then loads them. command \"" &
-    $ckUnderlay & "\": underlayDo " & $uaSystem & ", underlayFile, underlayCode. " &
+    "Requires keep. Refused while the project has a survey. command \"" & $ckUnderlay &
+    "\": underlayDo " & $uaSystem & ", underlayFile, underlayCode. " &
     "Requires keep for a project-kept underlay and change for a session-only underlay. " &
     "A file the user added is refused: an agent does not set its coordinate system."
 
@@ -53,7 +50,7 @@ proc crsDocs*(st: AppState): array[CrsOption, OptionDoc] =
     "List geographic systems (latitude and longitude)")
   result[crsDeprecated] = view("Include deprecated",
     "Also list systems the library marks deprecated")
-  result[crsResult] = view("Search results",
+  result[crsResult] = view("Code",
     "Click a result to select it. Double-click to apply it.")
   result[crsUse] = OptionDoc(label: "Use",
     explain: "Use this system, the one the files' headers name",

@@ -632,17 +632,22 @@ project file's), with `sensorsStored` and `vibWeightsStored` for what the file h
 Request `{"parts":["crsOptions"]}` for the Choose the coordinate system window's labels,
 tooltips and rows in draw order, even while that window is closed. Every value is empty:
 the search, the filters and the pick are the user's, and the read does not say which
-chooser is open. Search, Projected, Geographic, Include deprecated and Search results are
-window-only choices. The results share one row, `crs.result`. Click a result to select it,
-or double-click to apply it. The read gives the shared tooltip. Set a system
-by its code with `project crs` or `choose crs`. Use and OK name those commands, and
-`underlay` with `underlayDo` `system`, because the same buttons set a project's system,
-a survey file's choice or an underlay's system. For an underlay added by an agent, setting
-its system requires Keep if the project keeps it, including after reopening the project,
+chooser is open. The search, Projected, Geographic, Include deprecated and the result
+selection are window-only choices. The results share one row, `crs.result`. Its label
+matches the first column heading, Code. Click a result to select it or double-click
+to apply it. The read gives the shared tooltip.
+
+Use accepts a system proposed from the files' headers. OK accepts the selected system.
+In the project chooser these buttons set the project's system (`project crs`), or the
+run's system when no project is open. In the Map chooser they set the underlay's system
+(`underlay` with `underlayDo` set to `system`). For an underlay added by an agent,
+setting its system requires Keep if the project keeps it, even after reopening the project,
 and Change if the underlay lasts only for the session. Only the user can set the system of
-an underlay they added. The survey window's OK is not `choose crs`:
-it sets one system for every waiting file, then loads them. Open project grids folder is
-refused and is available only while a project is open. Cancel and Close are the user's.
+an underlay they added. In the Files window, OK sets one system for every waiting survey
+file, then loads them together.
+
+Only the user can open the project grids folder, and only while a project is open.
+Cancel and Close are also the user's.
 
 ### Commands
 
