@@ -3,9 +3,9 @@
 
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel, gendocs,
-  geometry, join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs,
-  outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
+import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
+  gendocs, geometry, join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs,
+  outputbinarydocs, outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
   projectdocs, seismicdocs, settingsdocs,
   shortcuts, spectrogramdocs, spectrumdocs,

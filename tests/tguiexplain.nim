@@ -1,6 +1,8 @@
 ## With the Generate button wired to its old literal, its mutated table label differs.
 ## With the old sweep phase tooltip restored, its mutated table explanation differs.
 ## Editing Design in gendocs while the menu drew its old literal failed the entry check.
+## Removing the shared length tip made the sweep Length hover time out.
+## Removing the tip after the Family combo made its named-read hover time out.
 ## Without the draft refusal on the disabled button, its reason tooltip is missing.
 ## A literal Store label and a literal Phase tooltip fail the archive draw checks.
 ## Editing the Phase choices and sort headers in refdocs while the UI drew literals
@@ -887,6 +889,31 @@ proc main*() =
     for field in ["source", "name", "f1", "f2", "dt", "amplitude", "law", "shape", "taper0",
         "taper1", "phase", "filter.kind", "ok", "cancel"]:
       reportTip("Generate", "generate", field, "generate." & field)
+    proc generateTip(field: string; mark = "") =
+      let widget = if mark.len > 0: mark else: field
+      reportTip("Generate", "generate", field, "generate." & widget)
+    proc generateLengthTip(option: GenerateOption) =
+      let mark = $option
+      var cutFrames = 0
+      step(mark & " tooltip includes the sample count", proc (f: FrameInfo) =
+        let rect = f.markOf(mark)
+        doAssert rect.size.x > 0, mark & " is not shown"
+        f.moveMouse(rect.centre), proc (f: FrameInfo): bool =
+        let dtMs = f.core.shownIntervalMs
+        let words = if option == goLength:
+          generateWords(option, 8000, (if dtMs > 0: dtMs else: 2.0))
+        else:
+          generateWords(option, f.core.shownLengthMs, dtMs)
+        result = drawsTooltip(words.explain, mark, cutFrames))
+    proc typeGenerateNumber(field, text: string) =
+      click("generate." & field)
+      step("type " & text & " in " & field, proc (f: FrameInfo) =
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.typeText("a")
+        f.pressKey(skCtrl, false)
+        f.typeText(text)
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false), after(4))
     proc definitionChoices(kind: RefFilterKind) =
       let label = GenerateDefinitions[kind]
       click("generate.filter.by")
@@ -900,10 +927,13 @@ proc main*() =
           "Defined by entry differs: " & label
         true)
       click("generate.filter.by " & label)
+    generateLengthTip(goLength)
     click("generate.filter.kind")
     click("generate.filter.kind linear phase")
-    reportTip("Generate", "generate", "filter.by.linear", "generate.filter.by")
-    reportTip("Generate", "generate", "filter.taps", "generate.filter.taps")
+    generateTip("filter.by.linear", "filter.by")
+    for field in ["taps", "high", "highslope", "low", "lowslope"]:
+      generateTip("filter." & field)
+    generateTip("filter.shift.linear", "filter.shift")
     var generateRefusalFrames = 0
     step("the disabled Generate button explains the draft refusal", proc (f: FrameInfo) =
       doAssert f.markOf("generate.message").size.x > 0, "the draft with zero taps was accepted"
@@ -912,14 +942,52 @@ proc main*() =
         durationMs: 8000, dtMs: 2, taperShape: tpCos2, filter: RefFilter(kind: rfLinear)))
       doAssert problem.len > 0
       result = drawsTooltip(problem, "Generate draft refusal", generateRefusalFrames))
+    typeGenerateNumber("filter.shift", "3")
+    step("the calculated-delay button is shown", noop, proc (f: FrameInfo): bool =
+      f.markOf("generate.filter.shiftcalc").size.x > 0)
+    generateTip("filter.shiftcalc")
+    click("generate.filter.shiftcalc")
     definitionChoices(rfLinear)
+    click("generate.filter.by")
+    click("generate.filter.by " & generateWords(goCoefficients).label)
+    generateTip("filter.coef")
+    click("generate.filter.by")
+    click("generate.filter.by " & GenerateDefinitions[rfLinear])
     click("generate.filter.kind")
     click("generate.filter.kind minimum phase")
+    generateTip("filter.by.minimum", "filter.by")
+    generateTip("filter.family")
+    for field in ["high", "highorder", "low", "loworder"]:
+      generateTip("filter." & field)
+    generateTip("filter.shift.minimum", "filter.shift")
     definitionChoices(rfMinimum)
+    typeGenerateNumber("filter.high", "100")
+    typeGenerateNumber("filter.highorder", "6")
+    step("the suggested-delay button is in view", noop, proc (f: FrameInfo): bool =
+      let button = f.markOf("generate.filter.usesuggested")
+      let footer = f.markOf("generate.ok")
+      let dialog = f.markOf("generate")
+      result = button.size.x > 0 and button.centre.y < footer.pos.y
+      if button.size.x > 0 and not result and wait mod 3 == 1:
+        f.scrollWheel(vec2(dialog.pos.x + dialog.size.x / 4, dialog.centre.y), -3))
+    generateTip("filter.usesuggested")
+    click("generate.filter.family")
+    click("generate.filter.family " & $rfChebyshev)
+    generateTip("filter.ripple")
+    click("generate.filter.kind")
+    click("generate.filter.kind none")
+    click("generate.law")
+    click("generate.law " & $rlDbPerOctave)
+    generateTip("boost")
+    for (shape, field) in [(tpKaiser, "beta"), (tpGaussian, "sigma"), (tpPower, "exponent")]:
+      click("generate.shape")
+      click("generate.shape " & $shape)
+      generateTip(field, "param")
     click("generate.source")
     click("generate.source 1")
     for field in ["record.kind", "record.n", "record.start", "record.phase"]:
-      reportTip("Generate", "generate", field, "generate." & field)
+      generateTip(field)
+    generateLengthTip(goRecordLength)
     click("generate.cancel")
     step("the dialog closes", noop, proc (f: FrameInfo): bool =
       f.markOf("generate.explain").size.x == 0)

@@ -214,7 +214,8 @@ proc drawFilter(ui: var GenerateUi; t: Theme; marks: var Marks) =
   igSeparatorText("Recording filter")
   if combo(goFilter, GenerateFilterKinds[ui.genFKind], "generate.filter.kind", marks):
     for k in RefFilterKinds:
-      if igSelectable_Bool(GenerateFilterKinds[k].cstring, k == ui.genFKind, 0, ImVec2_c(x: 0, y: 0)):
+      if igSelectable_Bool(GenerateFilterKinds[k].cstring, k == ui.genFKind, 0,
+          ImVec2_c(x: 0, y: 0)):
         if k != ui.genFKind:
           # each kind's delay starts from its own: computed (linear) or 0 (minimum)
           ui.genFShift = 0
