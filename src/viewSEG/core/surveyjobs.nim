@@ -102,7 +102,8 @@ proc append(s: var string; part: openArray[char]) =
   s.setLen at + part.len
   if part.len > 0: copyMem(addr s[at], addr part[0], part.len)
 
-func unreadLines(n: int): string =
+func unreadLines*(n: int): string =
+  ## How a survey import says `n` lines it did not use: "1 unread line", "3 unread lines".
   $n & (if n == 1: " unread line" else: " unread lines")
 
 proc finish(p: var Problems) =

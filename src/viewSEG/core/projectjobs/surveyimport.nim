@@ -20,7 +20,7 @@ func geometry(opts: JoinOptions): SurveyGeometry =
 proc sentence(report: SurveyCommitReport; unread: int): string =
   result = "Survey imported with " & plural(report.added, "point record") & " added, " &
     $report.updated & " updated, " & $report.retained & " kept from earlier imports, " &
-    plural(unread, "unread line") & " and " & plural(report.repeated, "repeated record")
+    unreadLines(unread) & " and " & plural(report.repeated, "repeated record")
   if report.omitted > 0:
     result.add " (the imported originals no longer name " & plural(report.omitted, "station") & ")"
   if report.conflicts > 0:
@@ -61,7 +61,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
   ## kinds it kept (`onlyKinds`; all when none are named).
   ## Checks every original's format on a worker before reading or staging records. Merges or
   ## overwrites in one transaction and rebuilds the layers from the committed survey.
-  ## Overwrite requires a usable record per selected kind in every file and at least
+  ## Overwrite requires a usable record per selected kind each file contains and at least
   ## one station across the files. A refusal drops all staged parts.
   ## If the rebuild fails, reports that the survey was saved and the previous map stays
   ## visible until reopen, and still posts the
@@ -139,7 +139,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
               points: move parsed.points)
         if overwrite and not commit.files.anyIt(it.points.anyIt(it.len > 0)):
           raise newException(IOError, "Overwrite found no usable point (" &
-            plural(unread, "unread line") & "). Nothing imported.")
+            unreadLines(unread) & "). Nothing imported.")
         if news.missingDatum.len > 0:
           raise newException(CoordError, noDatumWords(news.missingDatum.mapIt(it.extractFilename),
             joined = session != NoSession))
