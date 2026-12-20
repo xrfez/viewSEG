@@ -12,8 +12,10 @@
 ##
 ## Seen to fail: with `chosenReferenceFor` ignoring `fileReference`, the correlation
 ## still said "No reference is chosen".
+## With the old whole-record message, the trace 65 case failed to report the scan limit.
 
-import std/strutils
+import std/[assertions, os, strutils]
+import parseSEG
 import viewSEG/core/[analysis, references, state]
 import utils/[fixtures, vibfiles, waiting]
 
@@ -92,6 +94,37 @@ proc main*() =
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert st.settle(st.answered(0) and st.plots[0].result.problem == NoFileReference),
       st.plots[0].result.problem
+    discard st.shutdown()
+  withFixtures late:
+    let path = late.dir / "late-reference.sgy"
+    var writer = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
+    var keys = initTraceKeys()
+    (keys.record, keys.intervalUs, keys.t0Ms) = (1.0, 1000.0, 0.0)
+    (keys.traceCode, keys.status) = (1'i16, tsLive)
+    let samples = [1'f32, -1, 0.5, 0]
+    for channel in 1..64:
+      keys.channel = float64(channel)
+      writer.writeTrace(keys, samples)
+    (keys.channel, keys.traceCode, keys.status) = (65.0, 21'i16, tsAuxiliary)
+    writer.writeTrace(keys, samples)
+    let log = writer.close()
+    doAssert log.len == 0, $log
+
+    var st = initAppState()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let base = st.sessions[0].base
+    st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base, base + 64])
+    doAssert st.settle(st.answered(0))
+    doAssert st.vibReferencePlace(0) == 1
+    doAssert not st.hasFileReference(0)
+    var p = st.plots[0].params
+    p.fileReference = true
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+    doAssert st.settle(st.answered(0) and st.plots[0].result.problem != NoReferenceChosen)
+    let problem = st.plots[0].result.problem
+    doAssert problem == "None of this record's first 64 traces has trace identification code 21 " &
+      "(the vibrator reference).", problem
     discard st.shutdown()
   echo "tfilereference: ok"
 

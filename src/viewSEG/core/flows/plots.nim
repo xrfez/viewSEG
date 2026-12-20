@@ -801,9 +801,11 @@ proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
   0.0
 
 const
-  MaxCodeScan = 64              ## traces of a record whose identification codes are read on the UI thread
-  NoFileReference* = "This record has no trace with trace identification code 21 " &
-    "(the vibrator reference)." ## The message when the record has no trace 21.
+  MaxCodeScan = 64
+    ## Maximum number of traces per record whose codes the UI thread reads.
+  NoFileReference* = "None of this record's first " & $MaxCodeScan &
+    " traces has trace identification code 21 (the vibrator reference)."
+    ## Shown when the bounded scan finds no vibrator reference.
 
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
   ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
@@ -816,7 +818,8 @@ func fileReferenceName*(noun: string): string =
 
 proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
-  ## vibrator reference code (counted from 1); 0 when it has none.
+  ## vibrator reference code (counted from 1). Returns 0 if the first `MaxCodeScan`
+  ## traces contain no match.
   if g notin 0 ..< s.gathers.len or s.filePtr == nil: return 0
   var aux = 0
   let span = s.gathers[g].traces
@@ -827,13 +830,13 @@ proc fileReferencePlace(s: Session; g: int): int =
 
 proc fileReferenceRule(s: Session; g: int; name: string): PilotRule =
   ## The rule that takes the record's vibrator reference trace whole; `trace` 0 when
-  ## the record has none.
+  ## the scan finds none.
   PilotRule(name: name, aux: true, trace: fileReferencePlace(s, g),
     startMs: 0, spanMs: 1e9)
 
 proc hasFileReference*(state: AppState; w: int): bool =
-  ## Whether window `plots[w]`'s record has a trace with the vibrator reference code (found
-  ## when the window last asked, not at every frame).
+  ## Whether the last scan of up to `MaxCodeScan` traces in the record for window
+  ## `plots[w]` found the vibrator reference code.
   state.plots[w].fileRef
 
 proc vibReferencePlace*(state: AppState; w: int): int =
