@@ -816,7 +816,8 @@ proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
 
 func fileReferenceName*(noun: string): string =
   ## What a window calls the record's own reference when it is drawn: "This record's recorded
-  ## reference" or "This record's aux reference", from `noun` (`vibRefNoun`).
+  ## reference", "This record's aux reference", or "This record's reference" when its file is
+  ## closed, from `noun` (`vibRefNoun`).
   "This record's " & noun
 
 func noFileReference*(traces: int): string =

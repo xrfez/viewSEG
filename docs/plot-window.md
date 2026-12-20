@@ -1135,8 +1135,9 @@ right of that line's first row. A change works it out again.
 - **Cross-correlation:** the reference is the one chosen in Analysis > References,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
   The one other choice is the button **Use this record's recorded reference** (**aux
-  reference** on a seismic record), described under Ref in the vibrator signature: the bar
-  then says "This record's recorded reference" or "This record's aux reference", and the
+  reference** on a seismic record; **Use this record's reference** once the window's file is
+  closed), described under Ref in the vibrator signature: the bar then says "This record's
+  recorded reference" or "This record's aux reference", and the
   button goes back. Nothing else chooses a reference from here. With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
@@ -1254,8 +1255,9 @@ right of that line's first row. A change works it out again.
     list offers it when a trace of the window has the vibrator reference code (21).
     Choosing it measures against that trace as Ref.
     Cross-correlation and reference-phase envelope windows offer **Use this record's recorded
-    reference** (**Use this record's aux reference** on a seismic record) when one of the
-    record's first 64 traces has code 21. The button uses that whole trace as the reference
+    reference** (**Use this record's aux reference** on a seismic record; **Use this record's
+    reference** once the window's file is closed) when one of the record's first 64 traces
+    has code 21. The button uses that whole trace as the reference
     without storing it in the archive, and the same button switches back to the project's
     reference. It is never chosen for you: with no project's reference a correlation says
     so and offers the button. The choice is the window's, not an option remembered for new
