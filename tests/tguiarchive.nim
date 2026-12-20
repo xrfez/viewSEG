@@ -1,3 +1,4 @@
+## Hiding the None mark only on an empty archive fails the second project check.
 ## The Reference archive window as a selectable list, headless, on samples/ only: a click on
 ## a row selects that one row, the buttons above the table act on it and do nothing with no
 ## row selected, a double click views, the mark in the first column is the reference in use,
@@ -216,6 +217,9 @@ proc main*() =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", dataFolders: @[])),
         proc (f: FrameInfo): bool =
       f.core.project.dir == fx.dir / "job" and f.core.referencesLoaded)
+
+    step("the empty archive still offers None", noop, proc (f: FrameInfo): bool =
+      f.markOf("references.none").size.x > 0 and f.markOf("references.row.0").size.x == 0)
 
     proc storeProjectSweeps(f: FrameInfo) =
       for i in 0..2:

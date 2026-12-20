@@ -1,3 +1,6 @@
+## Removing the reference read, exposing it in the overview or Project, and enabling
+## Rename on an empty archive each fail the reference checks. Giving enabled controls
+## a refusal also fails the check on Use.
 ## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
@@ -714,6 +717,64 @@ proc newProjectCommands() =
         if "when a project is already open" notin change or "connection ends" notin change:
           failures.add id & ": creation started without the restart consequence"
   doAssert failures.len == 0, failures.join("\n")
+
+proc referenceOptionsNamed() =
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    let fe = Frontend()
+    let dir = fx.dir / "config"
+    st.readyArchive(dir)
+    doAssert st.settle(st.referencesLoaded)
+    proc check(populated, selected, trace: bool) =
+      let reply = st.stateReport(fe, """{"parts":["referenceOptions"]}""")
+      doAssert not reply.isError and reply.body.hasKey("referenceOptions"), "missing reference read"
+      let rows = reply.body["referenceOptions"]["options"]
+      doAssert rows.len == 21, $rows.len
+      for row in rows:
+        let id = row["id"].getStr
+        let enabled = case id
+          of "reference.radio": populated and not selected
+          of "reference.chosen": selected
+          of "reference.fix": false
+          of "reference.store.name", "reference.store.phase", "reference.store.from",
+              "reference.store.to", "reference.store.ok": trace
+          of "reference.none", "reference.store.cancel", "reference.overwrite.ok",
+              "reference.overwrite.cancel": true
+          else: populated
+        doAssert row["available"].getBool == enabled, id & " availability"
+        doAssert row.hasKey("whyNot") != enabled, id & " reason"
+        doAssert row.hasKey("change") != row.hasKey("refused"), id
+        let value = if id == "reference.chosen": st.chosenReference else: ""
+        doAssert row["value"].getStr == value, id
+    doAssert not st.inProject
+    check(false, false, false)
+    st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+      name: "Sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400, dtMs: 2, amplitude: 1))
+    doAssert st.settle(st.references.entries.len == 1)
+    check(true, false, false)
+    doAssert not st.stateReport(fe, "{}").body.hasKey("referenceOptions"), "archive in overview"
+    doAssert not st.stateReport(fe, """{"parts":["project"]}""").body.hasKey("referenceOptions"),
+      "archive in Project"
+    doAssert "referenceOptions" in toolList()
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.referencesLoaded and not st.listSync.opening)
+    check(false, false, false)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let trace = st.sessions[0].base
+    let id = st.chooseStored(dir, trace)
+    check(true, true, true)
+    st.apply Command(kind: ckSelectReference, refId: "absent")
+    doAssert st.chosenReference == id and "there is no reference" in st.log[st.log.len - 1].text
+    st.apply Command(kind: ckRenameReference, refId: id, refNewName: " ")
+    doAssert "a reference needs a name" in st.log[st.log.len - 1].text
+    st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "bad phase",
+      trace: trace, toMs: -1, phaseDeg: 90))
+    doAssert "the phase of a recorded trace is 0 or 180 degrees" in st.log[st.log.len - 1].text
+    st.apply Command(kind: ckRenameReference, refId: id, refNewName: "New name")
+    doAssert st.settle(st.references.entries[0].name == "New name")
+    doAssert st.chosenReference == id
 
 proc crsOptionsNamed() =
   ## The chooser's rows in the named read, with a project and with none.
@@ -1744,6 +1805,7 @@ proc gatherPickRows() =
       "the session-only source lost its reason"
 
 proc main*() =
+  referenceOptionsNamed()
   gatherPickRows()
   block traceQualityOptions:
     var st = initAppState()

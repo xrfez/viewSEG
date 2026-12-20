@@ -4,7 +4,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
-import ../../core/[explain, references, state, viewport]
+import ../../core/[explain, refdocs, references, state, viewport]
 import ../../view/[curveplot, theme]
 import curveplot as curves, explainmenu, icons, marks, placement, style
 import refoutput, refstore
@@ -91,15 +91,13 @@ proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
         if w.pilot.trace > 0:
           igTextWrapped("%s", pilotLine(w).cstring)
           marks.mark("reference.view.record")
-          if w.pilotTrace >= 0 and igButton("Store this cut as a fixed reference",
+          if w.pilotTrace >= 0 and igButton(ReferenceWords[roFix].label.cstring,
               ImVec2_c(x: 0, y: 0)):
             ui.fixed.openStore(w.pilotTrace, w.name & " (" & w.record & ")", w.pilotFrom,
               w.pilotTo, (if w.dtMs > 0: int(round(w.pilotTraceMs / w.dtMs)) else: 0), w.dtMs,
               false, w.pilot.phaseDeg)
           marks.mark("reference.view.fix")
-          tip("Saves this record's cut as an ordinary stored waveform, as the " &
-            "rule gives it for this record: the recorded trace, reversed when the " &
-            "trace is, the cut, and the rule's phase. No filter, nothing of the plot's.")
+          tip(ReferenceWords[roFix].explain)
         if w.pilotNote.len > 0:
           igTextWrapped("%s", ("From the record: " & w.pilotNote).cstring)
           marks.mark("reference.view.recordnote")
@@ -169,15 +167,18 @@ proc drawOverwrite(ui: var ReferencesUi; st: AppState; marks: var Marks): seq[Co
   igTextWrapped("%s", ("Overwrite index starts a new index holding \"" & name &
     "\" alone. The references the old index listed leave the archive; their files " &
     "stay in the folder, and the old index is kept as index.nif.damaged.").cstring)
-  if igButton("Overwrite index", ImVec2_c(x: 0, y: 0)):
+  if igButton(ReferenceWords[roOverwrite].label.cstring, ImVec2_c(x: 0, y: 0)):
     var again = ui.overwrite
     again.overwriteIndex = true
     result.add again
     igCloseCurrentPopup()
   marks.mark("references.overwrite.overwrite")
+  tip(ReferenceWords[roOverwrite].explain)
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+  if igButton(ReferenceWords[roOverwriteCancel].label.cstring, ImVec2_c(x: 0,
+      y: 0)): igCloseCurrentPopup()
   marks.mark("references.overwrite.cancel")
+  tip(ReferenceWords[roOverwriteCancel].explain)
   igEndPopup()
 
 proc drawReferences*(ui: var ReferencesUi; title: string; st: AppState; t: Theme;

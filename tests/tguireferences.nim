@@ -1,3 +1,4 @@
+## Removing the phase choice marks fails the reversed phase step.
 ## Analysis > References, the Store dialog and the archive table, driven
 ## headless. Screenshots of the three dialogs are written under .scratch
 ## (the sample file only).
@@ -121,6 +122,13 @@ proc main*() =
       if f.markOf("store").size.x == 0: discard f.clickMark("plot.menu.store")
       result = f.markOf("store").size.x > 0 and f.markOf("store.raw").size.x > 0
       if result and not shotStore: shotStore = f.savePng(shots / "store-reference.png"))
+
+    step("choose the reversed phase", noop, proc (f: FrameInfo): bool =
+      if f.markOf("store.deg 180").size.x == 0:
+        discard f.clickMark("store.phase")
+        result = false
+      else:
+        result = f.clickMark("store.deg 180"))
 
     step("the trace is stored", noop, proc (f: FrameInfo): bool =
       if f.markOf("store").size.x > 0: discard f.clickMark("store.ok")

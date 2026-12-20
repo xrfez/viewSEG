@@ -5,7 +5,7 @@ import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables
 import parseSEG
 import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
   geometry, join, log, filesdocs, headersdocs, mapdocs, mapunits, optiondocs, outputbinarydocs,
-  outputdocs, outputtextdocs, plotdocs, properties, reopendocs,
+  outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
   projectdocs, seismicdocs, settingsdocs,
   shortcuts, spectrogramdocs, spectrumdocs,
@@ -127,6 +127,8 @@ const
     StatePart(name: "crsOptions",
       about: "The Choose the coordinate system controls, with empty values even " &
         "when the window is closed. Only when named."),
+    StatePart(name: "referenceOptions",
+      about: "The reference archive and Store as reference controls. Only when named."),
     StatePart(name: "vendorMaps",
       about: "The vendor header maps, their folders and problems."),
     StatePart(name: "quality",
@@ -1379,6 +1381,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     let options = newJArray()
     for row in state.crsRows: options.add optionJson(row)
     r["crsOptions"] = %*{"options": options}
+  if parts != nil and "referenceOptions" in wanted:
+    r["referenceOptions"] = optionsJson(state.referenceDocs)
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
@@ -1479,6 +1483,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## with empty values even while New project is closed.
   ## `crsOptions` gives the Choose the coordinate system controls, with empty values even
   ## while that window is closed, only when named.
+  ## `referenceOptions` gives archive and store controls without the window's draft edits.
   ## `headersOptions` includes the saved columns, trace-table fields and default fields as arrays.
   ## The Leap seconds part gives the current table in the window's order.
   ## The Project databases part gives the window's last listing from this session.

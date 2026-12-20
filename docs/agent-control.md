@@ -242,6 +242,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `settingsOptions` | no | The Settings window controls and their current values, only when named. |  |
 | `projectOptions` | no | The current Project controls and the New project rows with empty values even when New project is closed. Only when named. |  |
 | `crsOptions` | no | The Choose the coordinate system controls, with empty values even when the window is closed. Only when named. |  |
+| `referenceOptions` | no | The reference archive and Store as reference controls. Only when named. |  |
 | `vendorMaps` | no | The vendor header maps, their folders and problems. |  |
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
@@ -648,6 +649,24 @@ file, then loads them together.
 
 Only the user can open the project grids folder, and only while a project is open.
 Cancel and Close are also the user's.
+
+### Reference archive controls
+
+Request `{"parts":["referenceOptions"]}` for the archive actions, Use radios, inline name,
+delete confirmation, Store as reference fields, index confirmation and fixed reference button.
+The `options` array follows drawing order. The existing `references` part describes open plots.
+
+Availability describes whether there is a target for the control, even with the window
+closed. The highlighted row, draft name, times and phase belong to the user, so the rows
+leave `value` empty except for `reference.chosen`, which gives the current reference id.
+None is available even in an empty archive. The Use column has one
+tooltip for an unused reference and another for the chosen reference, which clears the
+choice when clicked again. Compare needs a fixed waveform. A reference view with a cut
+of the record offers to store that cut.
+
+Supply the reference id for an archive action. For `store reference`, supply your own
+`refStore` with the trace, name, time bounds and phase. Only the user can confirm replacing
+the index. Availability does not grant permission or bypass command validation.
 
 ### Commands
 

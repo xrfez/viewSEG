@@ -1,3 +1,4 @@
+## A literal Store label and a literal Phase tooltip fail the archive draw checks.
 ## The Explain icon of every plot in the running frontend, headless, on files
 ## of samples/: the Seismic plot, the map, an FFT window's two plots and the
 ## live Spectrum panel, each analysis window (spectrogram, envelope, phase
@@ -443,6 +444,28 @@ proc main*() =
       step(window & " " & id & " tooltip matches the named read", start,
         proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
 
+    point("plot.data")
+    step("the trace menu", proc (f: FrameInfo) =
+      f.pressMouse(pointAt, true, 3)
+      f.pressMouse(pointAt, false, 3), proc (f: FrameInfo): bool =
+      f.markOf("plot.menu.store").size.x > 0)
+    click("plot.menu.store")
+    step("Store label", noop, proc (f: FrameInfo): bool =
+      let window = igFindWindowByName("###store-reference")
+      let part = f.report("""{"parts":["referenceOptions"]}""")["referenceOptions"]
+      let rect = f.markOf("store.ok")
+      let scale = igGetIO_Nil().DisplayFramebufferScale.x
+      var label = ""
+      for row in part["options"]:
+        if row["id"].getStr == "reference.store.ok": label = row["label"].getStr
+      doAssert label.len > 0 and rect.size.x > 0 and window != nil
+      let width = igCalcTextSize(label.cstring, nil, false, -1).x
+      let inset = ImVec2_c(x: (rect.size.x / scale - width) / 2, y: igGetStyle().FramePadding.y)
+      doAssert drawsLabel(window.DrawList, rect, label, inset), "Store label differs"
+      true)
+    for field in ["name", "phase", "from", "to", "ok", "cancel"]:
+      reportTip("Store", "reference", "store." & field, "store." & field)
+    click("store.cancel")
     step("the Output source folder", proc (f: FrameInfo) =
       f.apply(Command(kind: ckBrowse, paths: @[land.parentDir], showFirst: false)),
       proc (f: FrameInfo): bool = f.core.fileList.folder == land.parentDir)
@@ -1471,6 +1494,41 @@ proc main*() =
     click("newproject.remove.0")
     step("Remove takes the data folder out of the draft", noop,
       proc (f: FrameInfo): bool = f.projectWindows.data.len == 0)
+
+    click("newproject.cancel")
+    step("archive waveform", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Archive sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
+        dtMs: 2, amplitude: 1))), proc (f: FrameInfo): bool =
+      f.core.references.entries.len > 0)
+    click("menu.Analysis")
+    click("menu.Reference archive...")
+    step("archive action labels", noop, proc (f: FrameInfo): bool =
+      let window = igFindWindowByName("###refs")
+      let part = f.report("""{"parts":["referenceOptions"]}""")["referenceOptions"]
+      let scale = igGetIO_Nil().DisplayFramebufferScale.x
+      for i, action in ["use", "view", "rename", "delete", "compareA", "compareB"]:
+        let label = part["options"][i]["label"].getStr
+        let rect = f.markOf("references.act." & action)
+        let width = igCalcTextSize(label.cstring, nil, false, -1).x
+        let inset = ImVec2_c(x: (rect.size.x / scale - width) / 2, y: igGetStyle().FramePadding.y)
+        doAssert drawsLabel(window.DrawList, rect, label, inset), action & " archive label"
+      true)
+    reportTip("Archive", "reference", "none", "references.none")
+    reportTip("Archive", "reference", "radio", "references.use.0")
+    click("references.row.0")
+    reportTip("Archive", "reference", "use", "references.act.use")
+    click("references.act.use")
+    reportTip("Archive", "reference", "chosen", "references.use.0")
+    for (id, mark) in [("view", "view"), ("rename", "rename"), ("delete", "delete"),
+        ("compare.a", "compareA"), ("compare.b", "compareB")]:
+      reportTip("Archive", "reference", id, "references.act." & mark)
+    click("references.act.delete")
+    reportTip("Archive", "reference", "confirm.delete", "references.confirm.delete")
+    reportTip("Archive", "reference", "confirm.cancel", "references.confirm.cancel")
+    click("references.confirm.cancel")
+    click("references.act.rename")
+    reportTip("Archive", "reference", "name", "references.rename")
 
     var at = 0
     var started = false

@@ -1,3 +1,4 @@
+## Changing the phase row to a different command fails the store contract.
 ## Listing choose crs for Use and OK fails the chooser command check.
 ## With the Automatic radio row of Settings giving the choice's name as its value instead of
 ## on or off, the settings-window assertion on soNoiseAuto fails.
@@ -76,7 +77,7 @@ import std/[assertions, importutils, json, options, os, sequtils, sets, strutils
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, headersdocs,
   mapdocs, mapkinds, optiondocs, outputdocs,
   outputbinarydocs, outputtextdocs,
-  reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
+  refdocs, reopendocs, seismicdocs, plotdocs, reportdocs, processing, settingsdocs, sigtypes,
   spectrogramdocs, spectra,
   spectrumdocs, state,
   traceorder, tracetable,
@@ -101,6 +102,26 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   doAssert false, "no row " & id
 
 proc main*() =
+  block archiveOptions:
+    const ids = ["use", "view", "rename", "delete", "compare.a", "compare.b", "none",
+      "radio", "chosen", "name", "confirm.delete", "confirm.cancel", "store.name",
+      "store.phase", "store.from", "store.to", "store.ok", "store.cancel", "overwrite.ok",
+      "overwrite.cancel", "fix"]
+    for option, row in ReferenceWords:
+      doAssert row.id == "reference." & ids[ord(option)], row.id
+      doAssert row.label.len > 0 and row.explain.len > 0, row.id
+      let kind = case option
+        of aaUse, roNone, roRadio, roChosen: "select reference"
+        of aaView: "view reference"
+        of aaRename, roName: "rename reference"
+        of aaDelete, roConfirm: "delete reference"
+        of aaCompareA, aaCompareB: "set compare"
+        of roStoreName..roStore: "store reference"
+        of roCancel, roFix, roStoreCancel, roOverwrite, roOverwriteCancel: ""
+      doAssert row.change.startsWith("command \"" & kind & "\"") == (kind.len > 0), row.id
+      doAssert (row.refused.len > 0) == (kind.len == 0), row.id
+    doAssert "phaseDeg" in ReferenceWords[roPhase].change
+    doAssert "refNewName" in ReferenceWords[roName].change
   block qualityWindowOptions:
     let st = initAppState()
     let rows = st.qualityDocs

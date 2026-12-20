@@ -2,7 +2,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
-import ../../core/[references, state]
+import ../../core/[refdocs, references, state]
 import ../../view/theme
 import marks, style
 import refoutput
@@ -61,14 +61,15 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
       ". No filter, reverse-all or gain is applied.").cstring)
   marks.mark("store.raw")
   marks.mark("store.applied:" & applied)
-  igTextUnformatted("Name", nil)
+  igTextUnformatted(ReferenceWords[roStoreName].label.cstring, nil)
   igSameLine(igGetFontSize() * 8, -1)
   igSetNextItemWidth(igGetFontSize() * 22)
   if d.name.len < 160: setBuf(d.name, "")
   discard igInputText("##store.name", cast[cstring](addr d.name[0]), csize_t(d.name.len),
     0, nil, nil)
   marks.mark("store.name")
-  igTextUnformatted("Phase", nil)
+  tip(ReferenceWords[roStoreName].explain)
+  igTextUnformatted(ReferenceWords[roPhase].label.cstring, nil)
   igSameLine(igGetFontSize() * 8, -1)
   igSetNextItemWidth(igGetFontSize() * 14)
   let phaseText = if d.phase == 180: "180 degrees (reversed)" else: "0 degrees"
@@ -79,14 +80,13 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
       marks.mark("store.deg " & $int(deg))
     igEndCombo()
   marks.mark("store.phase")
-  tip("A recorded trace takes 0 or 180 degrees; 180 turns the stored window over, after " &
-    "the trace's own reversal (a trace you reversed is turned twice: as recorded).")
-  igTextUnformatted("From ms", nil)
+  tip(ReferenceWords[roPhase].explain)
+  igTextUnformatted(ReferenceWords[roFrom].label.cstring, nil)
   igSameLine(igGetFontSize() * 8, -1)
   discard igInputDouble("##store.from", addr d.fromMs, 0, 0, "%.9g", 0)
   marks.mark("store.from")
-  tip("The time of the first sample taken (0 is the trace's first sample).")
-  igTextUnformatted("To ms", nil)
+  tip(ReferenceWords[roFrom].explain)
+  igTextUnformatted(ReferenceWords[roTo].label.cstring, nil)
   igSameLine(igGetFontSize() * 8, -1)
   let lastMs = if d.samples > 0 and d.dtMs > 0: float64(d.samples - 1) * d.dtMs else: Inf
   if igInputDouble("##store.to", addr d.toMs, 0, 0, "%.9g", 0):
@@ -95,8 +95,7 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
     d.clamped = if clamped: "The trace's last sample is at " & msWords(lastMs) &
       " ms: To is brought back to it." else: ""
   marks.mark("store.to")
-  tip("The time of the last sample taken: the window includes it (inclusive). A trace of " &
-    "12 000 samples at 1 ms ends at 11 999 ms and is 12 000 ms long.")
+  tip(ReferenceWords[roTo].explain)
   if d.samples > 0 and d.dtMs > 0:
     let r = cutRange(d.samples, d.dtMs * 1000, d.fromMs, d.toMs)
     let taken = max(r.b - r.a + 1, 0)
@@ -120,7 +119,7 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
     igPopStyleColor(1)
     marks.mark("store.message")
   let name = bufText(d.name).strip
-  if igButton("Store", ImVec2_c(x: 0, y: 0)):
+  if igButton(ReferenceWords[roStore].label.cstring, ImVec2_c(x: 0, y: 0)):
     let problem = if st.referencesLoaded: st.references.nameProblem(name) else: ""
     if name.len == 0 or problem.len > 0:
       d.message = if name.len == 0: "a reference needs a name" else: problem
@@ -129,7 +128,10 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
         trace: d.trace, fromMs: d.fromMs, toMs: d.toMs, phaseDeg: d.phase))
       igCloseCurrentPopup()
   marks.mark("store.ok")
+  tip(ReferenceWords[roStore].explain)
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+  if igButton(ReferenceWords[roStoreCancel].label.cstring, ImVec2_c(x: 0,
+      y: 0)): igCloseCurrentPopup()
   marks.mark("store.cancel")
+  tip(ReferenceWords[roStoreCancel].explain)
   igEndPopup()

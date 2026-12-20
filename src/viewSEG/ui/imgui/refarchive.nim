@@ -3,7 +3,7 @@
 
 import std/[algorithm, math, strutils]
 import imguin/cimgui
-import ../../core/[references, state]
+import ../../core/[refdocs, references, state]
 import ../../view/theme
 import fittext, focus, listkeys, marks, placement, style
 import refoutput
@@ -75,7 +75,7 @@ proc archiveColumns(index: ReferenceIndex): ArchiveColumns =
   let pad = 2 * st.CellPadding.x + 2
   let arrow = igGetFontSize() + st.ItemInnerSpacing.x
   func head(h: string): float32 = textWidth(h) + arrow
-  result.name = head("Name")
+  result.name = head(ReferenceWords[roName].label)
   result.length = head("Length")
   result.interval = head("Sample interval")
   result.frequency = head("Frequency")
@@ -93,7 +93,7 @@ proc archiveColumns(index: ReferenceIndex): ArchiveColumns =
   for w in [addr result.name, addr result.length, addr result.interval, addr result.frequency,
       addr result.date, addr result.source]:
     w[] = round(w[] + pad)
-  result.use = round(max(textWidth("Use"), igGetFontSize()) + pad)
+  result.use = round(max(textWidth(ReferenceWords[roRadio].label), igGetFontSize()) + pad)
 
 func tableKey(c: ArchiveColumns): string =
   ## Part of the table's id: its widths, so that texts that grew give the columns a fresh fit.
@@ -103,8 +103,10 @@ proc setupArchiveColumns(c: ArchiveColumns) =
   ## The columns, in the order `drawRows` fills them: Use, the name that takes the spare
   ## width, then the fixed ones.
   const fixed = ImGui_TableColumnFlags_WidthFixed.cint
-  igTableSetupColumn("Use", ImGui_TableColumnFlags_NoSort.cint or fixed, c.use, 0)
-  igTableSetupColumn("Name", ImGui_TableColumnFlags_WidthStretch.cint, 1, 1)
+  igTableSetupColumn(ReferenceWords[roRadio].label.cstring, ImGui_TableColumnFlags_NoSort.cint or
+      fixed, c.use, 0)
+  igTableSetupColumn(ReferenceWords[roName].label.cstring,
+    ImGui_TableColumnFlags_WidthStretch.cint, 1, 1)
   igTableSetupColumn("Length", fixed, c.length, 2)
   igTableSetupColumn("Sample interval", fixed, c.interval, 3)
   igTableSetupColumn("Frequency", fixed, c.frequency, 4)
@@ -131,10 +133,7 @@ proc rightText(text: string) =
   igTextUnformatted(text.cstring, nil)
 
 type
-  ArchiveAct = enum
-    aaUse = "Use", aaView = "View", aaRename = "Rename", aaDelete = "Delete",
-    aaCompareA = "Compare as A", aaCompareB = "Compare as B"
-
+  ArchiveAct = range[aaUse..aaCompareB]
   ActState = array[ArchiveAct, tuple[enabled: bool; why: string]]
     ## Which actions the selected row allows, and why one does not (its tooltip).
 
@@ -145,24 +144,19 @@ const ActMark: array[ArchiveAct, string] = ["use", "view", "rename", "delete", "
 
 proc actionsOf(st: AppState; id: string): ActState =
   # What the selected row allows.
-  const none = "Select a reference in the list first"
-  for a in ArchiveAct: result[a] = (false, none)
+  for a in ArchiveAct: result[a] = (false, NoSelection)
   let index = st.references
   if id == NoneRow:
-    const notOne = "None is not a reference"
-    for a in ArchiveAct: result[a] = (false, notOne)
-    result[aaUse] = (st.chosenReference.len > 0, "No reference is in use already")
+    for a in ArchiveAct: result[a] = (false, NoneSelected)
+    result[aaUse] = (st.chosenReference.len > 0, AlreadyNone)
   elif id.len > 0 and index.findId(id) >= 0:
     let e = index.entries[index.findId(id)]
     let used = e.id == st.chosenReference
-    let unusable = e.missing or e.blocked
-    result[aaUse] = (not used, "The plots already use this reference")
-    result[aaView] = (not unusable and st.referencesHome.len > 0, "Its file is not there")
+    result[aaUse] = (not used, AlreadyUsed)
+    result[aaView] = (e.viewable(st), NoFile)
     result[aaRename] = (true, "")
     result[aaDelete] = (true, "")
-    let noCompare = if e.isPilot: "A trace of each record is not one waveform: view it, and " &
-        "store it as a fixed reference first" else: "Its file is not there"
-    result[aaCompareA] = (not unusable and not e.isPilot, noCompare)
+    result[aaCompareA] = (e.comparable, if e.isPilot: NoWaveform else: NoFile)
     result[aaCompareB] = result[aaCompareA]
 
 proc perform(ui: var ArchiveUi; res: var ReferencesOutput; a: ArchiveAct; id: string;
@@ -195,11 +189,11 @@ proc drawActionBar(ui: var ArchiveUi; st: AppState; marks: var Marks;
   for a in ArchiveAct:
     if a != aaUse: igSameLine(0, -1)
     igBeginDisabled(not acts[a].enabled)
-    if igButton(($a).cstring, ImVec2_c(x: 0, y: 0)) and acts[a].enabled:
+    if igButton(ReferenceWords[a].label.cstring, ImVec2_c(x: 0, y: 0)) and acts[a].enabled:
       ui.perform(res, a, ui.selected, st)
     igEndDisabled()
     marks.mark("references.act." & ActMark[a])
-    tip(if acts[a].enabled: ($a & " the selected reference") else: acts[a].why)
+    tip(if acts[a].enabled: ReferenceWords[a].explain else: acts[a].why)
 
 proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
     marks: var Marks; res: var ReferencesOutput) =
@@ -217,7 +211,7 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
     let start = igGetCursorScreenPos()
     let selected = ui.selected == id
     var missing = false
-    var name = NoneChoiceLabel
+    var name = ReferenceWords[roNone].label
     if not isNone:
       missing = index.entries[i].missing
       name = index.entries[i].name
@@ -246,8 +240,9 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
     if igBeginPopupContextItem("##rowmenu", ImGui_PopupFlags_MouseButtonRight.cint):
       let acts = st.actionsOf(id)
       for a in ArchiveAct:
-        if igMenuItem_Bool(($a).cstring, nil, false, acts[a].enabled):
+        if igMenuItem_Bool(ReferenceWords[a].label.cstring, nil, false, acts[a].enabled):
           ui.perform(res, a, id, st)
+        tip(if acts[a].enabled: ReferenceWords[a].explain else: acts[a].why)
       igEndPopup()
     # the radio over the row's selectable
     igSetCursorScreenPos(start)
@@ -266,8 +261,8 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
       res.commands.add Command(kind: ckSelectReference,
         refId: (if used or isNone: "" else: id))
     marks.mark(if isNone: "references.none" else: "references.use." & $(n - 1))
-    tip(if isNone: NoneChoiceTip elif used: "The plots use this reference. Click again for none."
-        else: "Use this reference in the plots")
+    let radio = if isNone: roNone elif used: roChosen else: roRadio
+    tip(ReferenceWords[radio].explain)
     discard igTableNextColumn()
     if ui.renameId == id and not isNone:
       if ui.renameFocus:
@@ -277,6 +272,7 @@ proc drawRows(ui: var ArchiveUi; index: ReferenceIndex; st: AppState;
       let enter = igInputText("##rename", cast[cstring](addr ui.rename[0]),
         csize_t(ui.rename.len), ImGui_InputTextFlags_EnterReturnsTrue.cint, nil, nil)
       marks.mark("references.rename")
+      tip(ReferenceWords[roName].explain)
       if (igIsItemActive() or igIsItemDeactivated()) and
           igIsKeyPressed_Bool(ImGui_Key_Escape, false):
         ui.renameId = ""
@@ -436,12 +432,14 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
     let i = st.references.findId(ui.confirmId)
     if i >= 0: name = st.references.entries[i].name
     igTextWrapped("%s", ("Delete the reference \"" & name & "\"? This cannot be undone.").cstring)
-    if igButton("Delete", ImVec2_c(x: 0, y: 0)):
+    if igButton(ReferenceWords[roConfirm].label.cstring, ImVec2_c(x: 0, y: 0)):
       result.commands.add Command(kind: ckDeleteReference, refId: ui.confirmId)
       ui.confirmId = ""
       igCloseCurrentPopup()
     marks.mark("references.confirm.delete")
+    tip(ReferenceWords[roConfirm].explain)
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
+    if igButton(ReferenceWords[roCancel].label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
     marks.mark("references.confirm.cancel")
+    tip(ReferenceWords[roCancel].explain)
     igEndPopup()
