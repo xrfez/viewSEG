@@ -1201,7 +1201,8 @@ proc followLeap*(state: var AppState) =
         return
 
 proc takeLeap*(state: var AppState; m: Msg) =
-  ## A leap-second re-read did it (its end, `finishLeap`, publishes the revision).
+  ## Records the running leap-second re-read's result (a stale job or session is ignored);
+  ## `finishLeap` publishes the revision.
   if m.job != state.leapJob or m.leapSession != state.leapSession: return
   state.leapDone = true
   state.leapChanged = m.leapChanged
