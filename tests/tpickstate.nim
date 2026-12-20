@@ -42,7 +42,10 @@
 ## Removing the change checks refreshed unrelated contents. A superseded answer became visible
 ## without its dirty check. Removing the stale checks lost the basis or live-pick reason.
 ## Without the mark hashes a new source changed no revision, and without the marked filter
-## the read included unmarked traces.
+## the read included unmarked traces. Removing the store guard returned rows
+## ("a removed store guard returned rows"). Counting every row failed
+## "markedIn counted outside the record". A copying `markRows` failed
+## "markRows copied the rows".
 ## Reading the first content for another record exposed the earlier marks.
 ## With the close queued ahead of the make, fvMakeFailed could reach the write refusal.
 ## Without the drop after handover, fvQuit lost its "not kept" message. Letting a stopped
@@ -350,8 +353,16 @@ proc kept(dir: string; shot: Session) =
     cache.takeRead(content, reopened[0])
     doAssert cache.readContent(reopened[0]) == ContentId(0), "a completed read stayed in flight"
     doAssert cache.marksFor(store, content).rows.len == 2
-    doAssert cache.markRows(store, content).len == 2 and cache.markRows(store, ContentId(99)).len == 0 and
-      cache.markRows(NoStore, content).len == 0, "the borrowed rows are not the cached ones"
+    let borrowed {.cursor.} = cache.markRows(store, content)
+    doAssert borrowed.len == 2
+    doAssert cache.markRows(store, ContentId(99)).len == 0
+    doAssert cache.markRows(NoStore, content).len == 0,
+      "a removed store guard returned rows"
+    doAssert cast[pointer](borrowed[0].unsafeAddr) ==
+      cast[pointer](cache.markRows(store, content)[0].unsafeAddr),
+      "markRows copied the rows"
+    doAssert @[PickMark(trace: 2), PickMark(trace: 9)].markedIn(0 .. 3) == 1,
+      "markedIn counted outside the record"
     doAssert cache.agentMarkAt(store, content, 3).known and
       cache.agentMarkAt(store, content, 3).mark.get.trace == 3,
       "the cached agent-mark lookup missed a ready mark"

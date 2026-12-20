@@ -670,10 +670,11 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
   let ink = plotInk(ui.look.theme, layer.display)
   # the overlay's scale (the font's, as `drawBreakMarks` takes it) in the image's pixels
   let scale = max(1'f32, igGetFontSize() / 15) * igGetIO_Nil().DisplayFramebufferScale.x
+  let stored {.cursor.} = ui.core.shownPickRows(k)
+  let basis = if stored.len == 0: 0'u64 else: basisOf(breaks)
   let g = breakGeometry(breaks, ui.core.panels[k].shown, ui.core.panels[k].layout, view,
     layer.display.turn, plot, layer.display.breakSize, scale, layer.display.breakShowWeak,
-    ui.core.editsOf(k), ui.core.cachedEffective(k).killed, ui.core.shownPickRows(k),
-    basisOf(breaks))
+    ui.core.editsOf(k), ui.core.cachedEffective(k).killed, stored, basis)
   pixels.paintMarks(w, h, g, layer.display.breakSize, scale, layer.display.breakShowPicks,
     layer.display.breakShowModel, ink.breakPick, ink.breakModel, ink.breakKept)
   var cut = newSeq[Rgba](region.w * region.h)

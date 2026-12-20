@@ -6,7 +6,8 @@
 ## The bars are marked ("plot.first break model N", "plot.first break pick N",
 ## "plot.first break link N", and "plot.first break kept N", `refused`, `unjudged` and
 ## `override` for a stored mark, for the first few in view) for tests. The key adds the
-## stored marks' swatch and their count only when the record has some.
+## stored marks' swatch and their count only when the record has some, and names that
+## count "plot.first break key marked".
 
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
@@ -307,10 +308,11 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     partW[i] = swatch + 4 * u + igCalcTextSize(w.cstring, nil, false, -1).x + 10 * u
     width += partW[i]
   let wheelW = igGetFontSize() + 6 * u
-  let storedWords = "marked " & $stored
-  let storedW = if stored > 0 and d.breakShowPicks:
-      swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
-    else: 0'f32
+  var storedWords = ""
+  var storedW = 0'f32
+  if stored > 0 and d.breakShowPicks:
+    storedWords = "marked " & $stored
+    storedW = swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
   let keyWidth = width + givenW + offW + storedW
   width = keyWidth
   if note.len > 0: width += igCalcTextSize(note.cstring, nil, false, -1).x
@@ -401,10 +403,12 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   x += offW
   if storedW > 0:
     let kx = x + swatch / 4
-    ImDrawList_AddLine(dl, ImVec2_c(x: kx, y: y + h / 2 - 4 * u), ImVec2_c(x: kx, y: y + h / 2 + 4 * u),
-      u32(ink.breakKept), 3 * u)
+    ImDrawList_AddLine(dl, ImVec2_c(x: kx, y: y + h / 2 - 4 * u),
+      ImVec2_c(x: kx, y: y + h / 2 + 4 * u), u32(ink.breakKept), 3 * u)
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + swatch / 2 + 4 * u, y: y), u32(t.roles[rlText]),
       storedWords.cstring, nil)
+    marks.markRect("plot.first break key marked", ImVec2_c(x: x, y: top.y),
+      ImVec2_c(x: x + storedW, y: top.y + height))
     x += storedW
   marks.markRect(KeyMarks[0], top, ImVec2_c(x: top.x + keyWidth, y: top.y + height))
   if note.len > 0:

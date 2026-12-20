@@ -1058,7 +1058,7 @@ text names the trace ids it holds. The plot's view decides what is in it: the pa
 the plot shows (change the view with command `view`), and a strip outside the view is refused
 with a sentence. The bars are painted at the overlay's size for the display's scale and in its
 colours (a flagged trace's link and a weak pick lighter), and the record's stored marks (kept,
-refused, cannot judge, override; in outline when stale: the plot window's page) in their own colour; with the traces closer than three
+refused, cannot judge, override joined to its live pick; in outline when stale: the plot window's page) in their own colour; with the traces closer than three
 pixels the overlay's lines are painted instead of bars; the Aux window draws no overlay, so its
 strip is refused (receiver gathers and correlated views both support the strip).
 If the plot's image is not the size of the view it was drawn for the strip

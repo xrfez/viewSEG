@@ -6,6 +6,8 @@ import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/seismicdocs
 import ../../core/[components, geometry, state, wiggle]
+from ../../core/app/pickstate import markedIn
+from ../../core/records/pickstore import PickMark
 from ../../core/numbertext import toFloatGuarded
 import ../../view/[plotink, strip, theme]
 import breakdraw, chrome, dpi, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
@@ -195,7 +197,8 @@ func templateCaption*(v: TemplateView): string =
   else: "no template for this record: every trace shown"
 
 proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks: var Marks;
-    res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; view: Viewport) =
+    res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; view: Viewport;
+    rows: openArray[PickMark]) =
   ## The strip at the top of the window, in groups that wrap onto more lines
   ## when the window is narrow. The gear stays at the right end of the first
   ## line: a group on that line wraps when it would reach the gear's place,
@@ -311,8 +314,15 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
             res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
           if d.firstBreaks:
             let unit = st.breakOffsetUnit(pk)
+            var marked = 0
+            if rows.len > 0:
+              let i = st.shownFile(pk)
+              if i >= 0 and p.layers.len > 0:
+                let g = p.layers[0].source.gather
+                if g in 0 ..< st.sessions[i].gathers.len:
+                  marked = rows.markedIn(st.sessions[i].gathers[g].traces)
             let chosen = drawBreakKey(shownBreaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks, st.shownPickRows(pk).len)
+              plotInk(t, d), t, icon, marks, marked)
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:

@@ -132,13 +132,29 @@ func inkOf(t: Theme; d: DisplaySettings): PlotInk =
     result.wiggle.negative = paper.wiggle.line
     (result.breakModel, result.breakPick) = breakInk(t, paper.background)
 
+func keptInk(role, pick, background: Rgba): Rgba =
+  ## The stored marks' ink: `role` tuned to read on `background`, or another hue when that
+  ## would match `pick`. Chosen after the user's colours, and never equal to `pick`.
+  result = tuned(role, background, VividContrast)
+  if result != pick and deltaE(result, pick) >= BreaksApart: return
+  let (h, s, l) = toHsl(opaque(pick))
+  for step in 1 .. 12:
+    let trial = tuned(fromHsl(h + step.float64 / 12, max(s, 0.65), l), background,
+      VividContrast)
+    if trial != pick and deltaE(trial, pick) >= BreaksApart: return trial
+  result = tuned(fromHsl(h + 0.5, 0.85, if luminance(background) > 0.18: 0.25 else: 0.78),
+    background, VividContrast)
+  if result == pick:
+    result = Rgba(r: if pick.r > 128: 20 else: 230, g: 40, b: 180, a: 255)
+
 func plotInk*(t: Theme; d: DisplaySettings): PlotInk =
   ## The colours of a layer drawn with `d` in theme `t`; the overlay's bars in the
-  ## colours the user chose, as chosen, else in the theme's, tuned to read.
+  ## colours the user chose, as chosen, else in the theme's, tuned to read. The stored
+  ## marks' ink is chosen after those colours, and is never the pick's.
   result = inkOf(t, d)
-  result.breakKept = tuned(t.roles[rlOk], result.background, VividContrast)
   if d.breakModelColour.a != 0: result.breakModel = opaque(d.breakModelColour)
   if d.breakPickColour.a != 0: result.breakPick = opaque(d.breakPickColour)
+  result.breakKept = keptInk(t.roles[rlOk], result.breakPick, result.background)
 
 func drawnComponentColours*(stored: array[4, Rgba]; background: Rgba): array[4, Rgba] =
   ## `stored` (hydrophone, vertical, inline, crossline) darkened or lightened

@@ -143,6 +143,16 @@ func firstMark*(marks: seq[PickMark]; trace: int): int {.inline.} =
   ## Lower bound of `trace` in marks ordered by trace ordinal.
   marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
 
+func markedIn*(rows: openArray[PickMark]; traces: Slice[int]): int =
+  ## How many of `rows` (file trace order) lie in the file trace range `traces`.
+  if rows.len == 0 or traces.b < traces.a: return
+  var i = rows.lowerBound(int64(traces.a), proc (mark: PickMark; key: int64): int =
+    cmp(mark.trace, key))
+  let last = int64(traces.b)
+  while i < rows.len and rows[i].trace <= last:
+    inc result
+    inc i
+
 func known*(r: Replaced): bool {.inline.} =
   ## Whether the marks were read, so `mark` is the whole answer; `Replaced()` is not known.
   r.standing == pmReady
@@ -159,14 +169,21 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
     if fresh and (read.dirty or read.request != NoRequest): return PickMarks()
     result = read.snapshot
 
+proc emptyMarkRows*(): lent seq[PickMark] {.inline.} =
+  ## The empty list `markRows` lends when nothing is cached.
+  NoRows
+
 proc markRows*(p: PickState; store: StoreId; content: ContentId): lent seq[PickMark] =
   ## The cached completed marks of `content`, in file trace order, borrowed (no copy, for a
   ## caller that asks every frame); empty when none are cached or were read. Not `fresh`:
-  ## the last snapshot stays while it is read again.
-  if p.readStore == store and int64(content) in p.reads:
+  ## the last snapshot stays while it is read again. One table lookup: `[]` lends the rows,
+  ## and a missing key is the empty list.
+  result = NoRows
+  if p.readStore != store or p.reads.len == 0: return
+  try:
     result = p.reads[int64(content)].snapshot.rows
-  else:
-    result = NoRows
+  except KeyError:
+    discard
 
 func agentMarkAt*(p: PickState; store: StoreId; content: ContentId; trace: int;
     fresh = false): Replaced =

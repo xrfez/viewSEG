@@ -11,13 +11,15 @@
 ## with the edit shift left out of the pick bar, "trace 5's pick bar is at
 ## 20.3 px, the shifted trace is drawn at 21.9"; with the first-pass pick gated
 ## on a confidence (`firstConf`) the stimulus does not set, "the far-off marker
-## did not move" and "the first-pass marker did not move".
+## did not move" and "the first-pass marker did not move". With the override join
+## left out, "an override is not joined to its live pick". With the stale thin-axis
+## growth left out, "a stale line-mode override matches a current one".
 
 import std/[math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
   viewport]
 import std/options
-import viewSEG/view/breakbars
+import viewSEG/view/[breakbars, breakpaint]
 import viewSEG/core/records/pickstore
 
 proc markY(g: BreakGeometry; kind: MarkKind; position: int): float32 =
@@ -308,6 +310,24 @@ proc main*() =
       "an unshifted override is not at its own time"
     doAssert go.ofKind(bmOverride, 8).len == 0, "an override on a killed trace"
     doAssert go.ofKind(bmOverride, 9).len == 0, "an override on a trace a rule kills"
+    # a live pick at 100.3 ms and an override at 350 ms are joined in the stored ink
+    let joined = @[mark(1, pvNone, b, some(350.0))]
+    let gj = breakGeometry(b, shown, layout, view, TimeDown, plot, stored = joined,
+      basis = basis)
+    var link = false
+    for m in gj.marks:
+      if m.kind == bmOverride and abs(m.a.y - m.b.y) > 1 and abs(m.a.x - m.b.x) < 0.01:
+        link = true
+    doAssert link, "an override is not joined to its live pick"
+    doAssert bmOverride.shows(true, false), "the join is hidden when the model is"
+    var gone = made(60)
+    gone.pickMs[1] = NaN
+    let gn = breakGeometry(gone, shown, layout, view, TimeDown, plot, stored = joined,
+      basis = basis)
+    var dangling = false
+    for m in gn.marks:
+      if m.kind == bmOverride and abs(m.a.y - m.b.y) > 1: dangling = true
+    doAssert not dangling, "an override with no live pick is joined"
     # picks hidden: no stored kind is shown; the overlay's other switches leave them be
     for k in bmKept .. bmOverride:
       doAssert not k.shows(false, true) and k.shows(true, false), "a stored mark and the picks"
@@ -327,6 +347,28 @@ proc main*() =
     for m in gm.marks:
       if m.kind == bmKept: inc ticks
     doAssert ticks == 2 * MaxLineMarks, "line mode draws " & $ticks & " ticks, wanted the cap"
+    # real line-mode size: a 1.8 px override, scale 1, stale interior still visible
+    let one = @[mark(1, pvNone, big, some(350.0))]
+    let cur = breakGeometry(big, all, lay, vw, TimeDown, plot, stored = one, basis = basis)
+    let old = breakGeometry(big, all, lay, vw, TimeDown, plot, stored = one, basis = basis + 1)
+    doAssert cur.lines and old.lines, "3000 traces in 600 px is not line mode"
+    proc picture(g: BreakGeometry): seq[Rgba] =
+      result = newSeq[Rgba](600 * 400)
+      let paper = Rgba(r: 255, g: 255, b: 255, a: 255)
+      for p in result.mitems: p = paper
+      result.paintMarks(600, 400, g, bzMedium, 1, true, false,
+        Rgba(r: 0, g: 0, b: 0, a: 255), Rgba(r: 0, g: 0, b: 255, a: 255),
+        Rgba(r: 0, g: 255, b: 0, a: 255))
+    let now = cur.picture
+    let was = old.picture
+    let green = Rgba(r: 0, g: 255, b: 0, a: 255)
+    let paper = Rgba(r: 255, g: 255, b: 255, a: 255)
+    var differ, interior = false
+    for i in 0 ..< now.len:
+      if now[i] != was[i]: differ = true
+      if now[i] == green and was[i] == paper: interior = true
+    doAssert differ, "a stale line-mode override matches a current one"
+    doAssert interior, "a stale line-mode override has no visible interior"
 
   echo "tbreakbars: ok"
 

@@ -216,6 +216,15 @@ proc main*() =
       doAssert ink.breakModel == plain.breakModel, "the model colour moved with the pick's"
       let both = plotInk(t, DisplaySettings(colours: colours, breakModelColour: mine))
       doAssert both.breakModel == mine and both.breakPick == plain.breakPick
+    # the user's pick colour, resolved first: stored ink is never that colour.
+    # Seen to fail: with kept set to the pick, "the stored ink is the pick's colour".
+    let userPick = Rgba(r: 0x6C, g: 0x9B, b: 0x21, a: 255)
+    let kept = plotInk(EverforestDark, DisplaySettings(colours: pcPaper,
+      breakPickColour: userPick))
+    doAssert kept.breakPick == userPick, "the pick colour was changed"
+    doAssert kept.breakKept != kept.breakPick, "the stored ink is the pick's colour"
+    doAssert deltaE(kept.breakKept, kept.breakPick) >= BreaksApart,
+      "the stored ink is not apart from the pick: " & $deltaE(kept.breakKept, kept.breakPick)
 
   block allShipped:
     # the Omarchy themes that may ship, and Everforest Light, under its own

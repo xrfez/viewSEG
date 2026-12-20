@@ -23,7 +23,8 @@
 ## plot's order puts there, "position 0 model bar at 225.0, its time at 392.55" (the
 ## sorted step); with the menu's action not toggling, "the menu did not turn the
 ## overlay off"; with the pick bar drawn at the model's time, "position 20 pick bar at
-## 296.0, its time at 310.77".
+## 296.0, its time at 310.77". Without the key's marked rectangle, the count mark is
+## absent after a verdict.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -312,7 +313,9 @@ proc main*() =
             reason: "a clear break"))
         result = f.markOf("plot.first break kept 1").size.x > 0
         if result:
-          doAssert f.markOf("plot.first break pick 1").size.x > 0, "the pick is gone")
+          doAssert f.markOf("plot.first break pick 1").size.x > 0, "the pick is gone"
+          doAssert f.markOf("plot.first break key marked").size.x > 0,
+            "the key does not name the record's marks")
       steps.add Step(name: "overlay off", act: proc (f: FrameInfo) = f.toggle(false),
         done: proc (f: FrameInfo): bool =
         result = not f.core.breaksOn(MainPanel) and f.ready
