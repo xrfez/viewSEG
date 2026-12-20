@@ -803,9 +803,6 @@ proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
 const
   MaxCodeScan = 64
     ## Maximum number of traces per record whose codes the UI thread reads.
-  NoFileReference* = "None of this record's first " & $MaxCodeScan &
-    " traces has trace identification code 21 (the vibrator reference)."
-    ## Shown when the bounded scan finds no vibrator reference.
 
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
   ## `vibRefWords` without its article ("recorded reference", "aux reference"), for a label
@@ -815,6 +812,18 @@ func fileReferenceName*(noun: string): string =
   ## What a window calls the record's own reference when it is drawn: "This record's recorded
   ## reference" or "This record's aux reference", from `noun` (`vibRefNoun`).
   "This record's " & noun
+
+func noFileReference*(traces: int): string =
+  ## Said when the bounded scan finds no vibrator reference in a record of `traces` traces: it
+  ## names the first `MaxCodeScan` traces only for a record longer than that.
+  let which = if traces > MaxCodeScan: "first " & $MaxCodeScan & " traces" else: "traces"
+  "None of this record's " & which &
+    " has trace identification code 21 (the vibrator reference)."
+
+proc noFileReference(s: Session; g: int): string =
+  ## `noFileReference` for gather `g` of `s`.
+  let span = if g in 0 ..< s.gathers.len: s.gathers[g].traces else: 0 .. -1
+  noFileReference(span.b - span.a + 1)
 
 proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
@@ -838,6 +847,17 @@ proc hasFileReference*(state: AppState; w: int): bool =
   ## Whether the last scan of up to `MaxCodeScan` traces in the record for window
   ## `plots[w]` found the vibrator reference code.
   state.plots[w].fileRef
+
+proc noFileReference*(state: AppState; w: int): string =
+  ## What window `plots[w]` says when its record has no vibrator reference among the traces
+  ## the scan reads.
+  template pw: untyped = state.plots[w]
+  let i = if w in 0 ..< state.plots.len and pw.traces.len > 0: state.findTrace(pw.traces[0])
+    else: -1
+  result = noFileReference(0)
+  if i >= 0:
+    let s = state.sessions[i]
+    result = noFileReference(s, s.gatherOf(pw.traces[0] - s.base))
 
 proc vibReferencePlace*(state: AppState; w: int): int =
   ## The place, among window `plots[w]`'s traces, of the one with the vibrator
@@ -872,7 +892,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   let e = state.editsAt(s.path)
   let g = s.gatherOf(pw.traces[0] - s.base)
   if pw.params.fileReference: rule = fileReferenceRule(s, g, "")
-  if rule.trace < 1: return "none|" & NoFileReference
+  if rule.trace < 1: return "none|" & noFileReference(s, g)
   let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.traceRules)
   if rt < 0: return "none|" & problem
   $rt & "|" & pilotKeyOf(e, rt)
@@ -929,7 +949,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     let g = s.gatherOf(local)
     let fileName = fileReferenceName(state.vibRefNoun(pw))
     let rule = fileReferenceRule(s, g, fileName)
-    if rule.trace < 1: return (NoFileReference, fileName)
+    if rule.trace < 1: return (noFileReference(s, g), fileName)
     var records: seq[int] = @[]
     for t in pw.traces:
       if t in s:

@@ -375,7 +375,7 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 import flows/plots as flowPlots
 export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
-  flowPlots.NoFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
+  flowPlots.noFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
   flowPlots.fileReferenceName, flowPlots.hasFileReference, flowPlots.vibReferencePlace,
   flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,

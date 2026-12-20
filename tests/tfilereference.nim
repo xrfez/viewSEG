@@ -13,10 +13,13 @@
 ## Seen to fail: with `chosenReferenceFor` ignoring `fileReference`, the correlation
 ## still said "No reference is chosen".
 ## With the old whole-record message, the trace 65 case failed to report the scan limit.
+## Broken to see it fail: the length condition of `noFileReference` forced to "first 64" (the
+## 4-trace record failed), and the option row's whyNot put back to its own sentence (the
+## trace 65 record failed).
 
-import std/[assertions, os, strutils]
+import std/[assertions, os]
 import parseSEG
-import viewSEG/core/[analysis, references, state]
+import viewSEG/core/[analysis, optiondocs, plotdocs, references, state]
 import utils/[fixtures, vibfiles, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -92,8 +95,11 @@ proc main*() =
     var p = st.plots[0].params
     p.fileReference = true
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
-    doAssert st.settle(st.answered(0) and st.plots[0].result.problem == NoFileReference),
+    doAssert st.settle(st.answered(0) and st.plots[0].result.problem == noFileReference(4)),
       st.plots[0].result.problem
+    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation", true, "")
+    doAssert row.whyNot == "None of this record's traces has trace identification code 21 " &
+      "(the vibrator reference).", row.whyNot
     discard st.shutdown()
   withFixtures late:
     let path = late.dir / "late-reference.sgy"
@@ -125,6 +131,8 @@ proc main*() =
     let problem = st.plots[0].result.problem
     doAssert problem == "None of this record's first 64 traces has trace identification code 21 " &
       "(the vibrator reference).", problem
+    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation", true, "")
+    doAssert row.whyNot == problem, row.whyNot
     discard st.shutdown()
   echo "tfilereference: ok"
 

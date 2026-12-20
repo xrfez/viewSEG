@@ -107,8 +107,7 @@ func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: b
   if w.params.fileReference: result.label = "Use the project's reference"
   elif plot >= 0: result.label = "Use this record's " & st.vibRefNoun(w)
   if not result.available:
-    result.whyNot = if not allowed: notAllowed else: "The record has no trace with the " &
-      "vibrator reference code"
+    result.whyNot = if not allowed: notAllowed else: st.noFileReference(plot)
   result.change = w.plotChange("plotParams (fileReference: true or false)")
 
 type

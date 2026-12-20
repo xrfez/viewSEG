@@ -2551,7 +2551,7 @@ Freeze, the zoom. **Reset options** (on the window's control line) puts the buil
 back, and they become the remembered ones. The node orientation plot has no options (the
 envelope's is its Phase drop-down, "Against the reference" or "Of the trace itself").
 A cross-correlation and an envelope take the reference chosen in References; when the record
-has a trace with the vibrator reference code (21), **Use this record's aux reference** (on a signature file or a converter's SEG-Y, **Use this
+has a trace with the vibrator reference code (21) among its first 64 traces, **Use this record's aux reference** (on a signature file or a converter's SEG-Y, **Use this
 record's recorded reference**) in the
 window uses it instead (nothing is stored), and the same button goes back. It is never chosen
 for you. The vibrator signature's Ref list has the same entry.

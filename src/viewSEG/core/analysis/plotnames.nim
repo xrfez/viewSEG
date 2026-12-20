@@ -28,8 +28,8 @@ type
     archiveSeen*: string ## the chosen reference it was asked with; "" for none
     archiveRev*: int = -1 ## the archive's revision then
     fileRef*: bool
-      ## its record has a trace with the vibrator reference code (21), found when the
-      ## window asked (a correlation's, an envelope's): the button is offered
+      ## one of its record's first 64 traces has the vibrator reference code (21), found
+      ## when the window asked (a correlation's, an envelope's): the button is offered
     pilotKey*: string
       ## a correlation against a pilot of the record: its trace and what changes it
       ## (reversal, a kill, its own filter) when it was asked; "" for none
