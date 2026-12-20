@@ -125,8 +125,8 @@ for project and record references.
 [display presets](docs/plot-window.md#display-presets), plot filters,
 [first-break model](docs/plot-window.md#first-break-overlay) and
 [reference archive](docs/user/references.md#reference-archive) live in the project folder.
-[Agent control](docs/agent-control.md#reference-archive-controls) explains the archive and
-its sort headers, along with the Store as reference controls.
+[Agent control](docs/agent-control.md#reference-archive-controls) explains the archive's
+controls, its sort headers and Store as reference.
 [New projects](docs/project.md#opening-making-and-closing-a-project) can copy the display
 presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the
