@@ -4,8 +4,9 @@
 ## asks for a minidump of the threads and their stacks, not of the whole
 ## memory, beside the crash file (`dumpFault`), and every other faulting
 ## thread waits for that dump (`awaitDump`). The thread that wrote the line
-## then ends the process (`faultline`). A second fault waits for the dump and
-## ends the process too. Nothing is handed on: Nim's stack trace and Windows'
+## then ends the process (`faultline`). A second fault waits for the dump,
+## then `Grace` for that thread to end the process first, and ends it if that
+## thread did not. Nothing is handed on: Nim's stack trace and Windows'
 ## own crash report are not produced.
 ##
 ## The process is broken when this runs: the faulting thread may hold the
@@ -89,10 +90,10 @@ when defined(windows):
   const
     IncludeThreadCallback = 3'u32
     DumpWait = 10_000'i32    ## ms a faulting thread, or the quit, waits for the dump
-    Grace = 2_000'i32
-      ## ms the quit waits for the thread that wrote the line to end the process
-      ## after the dump. A second fault waits for the dump and ends the process
-      ## too. Nothing is handed on.
+    Grace* = 2_000'i32
+      ## ms the quit, and a second fault, wait after the dump for the thread
+      ## that wrote the line to end the process, so that thread's line and the
+      ## one saying the dump is missing are written. Nothing is handed on.
     DumperStack = 256 * 1024 ## dbghelp walks every thread's stack on this one
     StackSizeIsReservation = 0x10000'u32
     MiniDumpWithUnloadedModules = 0x20'u32

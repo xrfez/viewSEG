@@ -44,6 +44,10 @@
 ## true, so the previous filter or handler ran), two workers faulting
 ## together, or a signal after another fault claimed the line, write HANDED
 ## while the first end waits: "handed: HANDED", "handedsignal: HANDED".
+## With a second fault ending the process as soon as its wait for the dump
+## returned, not after a grace, eight workers faulting at once with no dump
+## readied left an empty crash file under wine ("manydumpoff run 1: ", in
+## each of three runs).
 ## Without the crash file's text and the dump's size in that message, a child
 ## that did not end said only "did not end by itself". Without the worker
 ## saying it runs before the holder takes the heap lock, a holder that locked
@@ -232,6 +236,7 @@ when defined(windows) and not defined(console):
     FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE
   from viewSEG/platform/faultline import armFaultLine, disarmFaultLine, faultUnderWay,
     OverflowReserve
+  from viewSEG/platform/crashdump import disarmCrashDump
   from viewSEG/platform/trayguard import guardFatalSignals, guardUnhandled
 
   type
@@ -777,6 +782,21 @@ when defined(windows) and not defined(console):
       if mode == "handedsignal":
         doAssert (code and 0xFF) == 1, label & ": exit " & $code
 
+  proc checkManyFaults(dir: string) =
+    ## Eight workers fault at once with no dump readied. The thread that wrote
+    ## the line ends the process before the others, so every run's crash file
+    ## holds that line and the one saying why there is no dump.
+    const mode = "manydumpoff"
+    for i in 1 .. Repeats:
+      let session = dir / (mode & "-" & $i & ".log")
+      let code = launch(mode, session)
+      let crash = session.changeFileExt("crash")
+      let text = if fileExists(crash): readFile(crash) else: "no file"
+      let label = mode & " run " & $i
+      doAssert code != 0, label & ": exit 0"
+      doAssert text.count("Fault: ") == 1 and NilStore in text, label & ": " & text
+      doAssert "No crash dump: none was readied at start" in text, label & ": " & text
+
   proc checkWarning(dir: string) =
     ## The next start quotes the line, alone or before Nim's own.
     for (mode, after) in [("workerfault", ""), ("fault", "")]:
@@ -954,6 +974,13 @@ proc child(mode, session: string) =
       if not faultUnderWay(): quit(7)
       discard raiseSignal(SIGSEGV)
       joinThread(thread)
+    of "manydumpoff": # eight workers fault at once with no dump readied
+      disarmCrashDump()
+      var threads: array[8, Thread[void]]
+      for t in threads.mitems: createThread(t, gatedWorker)
+      sleepFor(100)
+      discard setEvent(gate)
+      joinThreads(threads)
     of "quitlocked": # the quit meets a dump stuck behind the faulting worker's heap lock
       discard setErrorMode(SemNoFaultBox)
       var thread: Thread[void]
@@ -1052,6 +1079,7 @@ proc main*() =
     checkWarning(dir)
     checkNotHanded(dir, "handed")
     checkNotHanded(dir, "handedsignal")
+    checkManyFaults(dir)
     checkLateDump(dir)
   block hang:
     # A child that does not end is ended by the test and reported as not ended.

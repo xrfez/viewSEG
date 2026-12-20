@@ -23,8 +23,9 @@
 ## session bus first (`platform/trayhost`), off the UI thread.
 ## Hiding the tray and `SDL_Quit` remove the icon. On Windows `platform/trayguard`
 ## also removes it on an unhandled Nim exception on any thread or a fatal signal
-## delivered to its handler. A fault ends the process before those handlers, so
-## the icon can stay behind.
+## delivered to its handler. A fault that reaches only the top-level filter (a
+## worker thread's) ends the process before those handlers, so the icon can stay
+## behind; one delivered as a signal runs them first.
 
 import std/[atomics, locks, options, strutils, typedthreads]
 from std/os import getEnv

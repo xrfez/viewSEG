@@ -20,7 +20,9 @@
 ## thread, such as `No crash dump: not finished within 10 s`. The thread that
 ## wrote the line then ends the process itself, after the dump, with the
 ## exception's code (1 for a signal with no exception). A second fault waits
-## for that dump and ends the process too. Nothing is handed on: Nim's stack
+## for that dump, then `crashdump.Grace` for the thread that wrote the line to
+## end the process with its lines written, and ends it if that thread did not.
+## Nothing is handed on: Nim's stack
 ## trace and Windows' own crash report are not produced. The handlers after
 ## this line would wait on a lock a fault may hold, and under wine that wait
 ## never ended.
@@ -77,8 +79,8 @@
 ##   for the dump a bounded time (`awaitDump`: only the wait);
 ## - a second `WriteFile` for a dump not written, then `GetCurrentProcess` and
 ##   `TerminateProcess` (the thread that wrote the line, and a second fault
-##   after its wait), so nothing is handed on to handlers that would wait
-##   for a lock a fault may hold.
+##   after its wait and a `Sleep` of `Grace`), so nothing is handed on to
+##   handlers that would wait for a lock a fault may hold.
 ##
 ## None of them takes either lock or loads a library; the dump itself is
 ## written on the dumper thread. The note is three words that only the main
@@ -91,7 +93,7 @@ when defined(windows):
   import std/atomics
   from std/winlean import Handle, INVALID_HANDLE_VALUE, writeFile, terminateProcess,
     getCurrentProcess
-  from crashdump import DumpEnd, dumpFault, awaitDump
+  from crashdump import DumpEnd, dumpFault, awaitDump, Grace
 
   type
     ExceptionRecord {.importc: "EXCEPTION_RECORD", header: "<windows.h>",
@@ -143,11 +145,11 @@ when defined(windows):
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>", raises: [].}
   proc signalException(): ptr pointer {.importc: "__pxcptinfoptrs",
     header: "<signal.h>", raises: [].}
+    ## Where the C runtime keeps the exception it delivers as a signal on this
+    ## thread; nil inside `raise`.
   proc sleep(ms: int32) {.stdcall, importc: "Sleep", header: "<windows.h>", raises: [].}
   proc getEnvironmentVariableA(name, buf: cstring; size: uint32): uint32 {.stdcall,
     importc: "GetEnvironmentVariableA", header: "<windows.h>", raises: [].}
-    ## Where the C runtime keeps the exception it delivers as a signal on this
-    ## thread; nil inside `raise`.
 
   var
     SIGSEGV {.importc, header: "<signal.h>".}: cint
@@ -367,7 +369,8 @@ when defined(windows):
     ## Writes the line of the fault `info` (nil for a signal `sig` with no
     ## exception), then has its dump written, or waits for the dump of the
     ## fault that has the line. The thread that wrote the line, and a second
-    ## fault that waited, then end the process, so nothing is handed on. True
+    ## fault that waited and then gave that thread `Grace` to end first, then
+    ## end the process, so nothing is handed on. True
     ## only when the line was closed and the previous filter or handler should
     ## still run.
     case writeLine(if info != nil: info.ExceptionRecord else: nil, sig)
@@ -381,6 +384,7 @@ when defined(windows):
       result = false
     of lineTaken:
       awaitDump()
+      sleep(Grace) # the line's writer ends the process first, its lines written
       let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
       discard terminateProcess(getCurrentProcess(), int(code))
       result = false

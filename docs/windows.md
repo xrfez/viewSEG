@@ -145,8 +145,9 @@ When a fault ends the program on Windows, viewSEG first writes one line about
 it where Nim's last words go (the crash file, or the standard error given at
 start), on the faulting thread. The thread that wrote the line then ends the
 process itself, after the dump, with the exception's code (1 for a signal with
-no exception). A second fault waits for that dump and ends the process too.
-Nothing is handed on: Nim's stack trace and Windows' own crash report are not
+no exception). A second fault waits for that dump, then two seconds for the
+thread that wrote the line to end the process with its lines written, and ends
+it if that thread did not. Nothing is handed on: Nim's stack trace and Windows' own crash report are not
 produced. A fault here is a structured
 exception nobody handles, on any thread (an invalid memory access, an in-page
 error, a stack overflow, an illegal instruction, an arithmetic fault), or an
@@ -200,7 +201,8 @@ calls the signal's handler without the exception, so viewSEG notes in memory
 where the main thread's exception lies when Windows first raises it, and the
 line uses that note while the exception is still being handled. Nim does not
 write its own line after it, and Windows does not show its crash report: the
-process has already ended. The fault's line is all the crash file gets.
+process has already ended. The fault's line, and the dump's line when the dump
+was not written, are all the crash file gets.
 
 Nothing is written while the program runs normally; for the line itself no
 thread is made and no library loaded (the dump's thread and `dbghelp.dll` are,
@@ -270,8 +272,9 @@ dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
 and waits for it, for at most 10 seconds. The thread that wrote the line then
 ends the process itself, after the dump, with the exception's code (1 for a
-signal with no exception). A second fault waits for that dump and ends the
-process too. Nothing is handed on: Nim's stack trace and Windows' own crash
+signal with no exception). A second fault waits for that dump, then two
+seconds for the thread that wrote the line to end the process first, and ends
+it if that thread did not. Nothing is handed on: Nim's stack trace and Windows' own crash
 report are not produced, because the handlers after the line would wait on a
 lock a fault may hold. A dump not written says so on the next line of the crash file,
 for example
@@ -304,7 +307,9 @@ leaving the line and the dump or the line saying it is missing. Under wine the
 dump is then missing and the program ends after 10 seconds. A worker faulting
 while the loader lock is held ends the same way; under wine the dump is not
 finished, and the next start quotes `No crash dump: not finished within 10 s`
-instead of naming a dump, and removes the unfinished file.
+instead of naming a dump, and removes the unfinished file. Eight workers
+faulting at once with no dump readied leave, in each of 20 runs, the line and
+`No crash dump: none was readied at start`.
 
 To report such an end, send the three files of that run from the logs folder:
 the `.crash`, the `.dmp` when the warning names one, and the session log `.log` of
