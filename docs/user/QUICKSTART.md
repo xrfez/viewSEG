@@ -1641,7 +1641,8 @@ value, with a no-data swatch. Point at a station to see a description such as "f
 **Mean SNR** divides the pooled sum in dB by the number of measured units at each station.
 Rows with zero measured units contribute nothing. The legend runs from blue at the lowest
 measured station mean to yellow at the highest, with labels rounded to one decimal place.
-The colour bar grows with the UI scale. Values that round to zero are labelled `0`.
+Values that round to zero are labelled `0`. Colour bars make room for their end labels,
+and the missing swatch has its own row below the labels.
 A single measured value uses the midpoint.
 Unmeasured stations use the "not measured" swatch. With no measurements the legend shows
 only that swatch. Point at a measured station to see its mean and count, for example
@@ -1716,7 +1717,8 @@ was recorded than planned, a light grey where the two agree (so the bins as plan
 white map), the largest difference at either end of the legend "Fold difference (planned -
 recorded)", labelled "short" and "more"; a bin with no plan and no trace is clear. Zoomed far
 out, a block of bins shows its largest difference, the shortfall where a block holds a
-shortfall and an excess of one size. In a narrow window the legend stands above the scale bar, and a title wider than the map wraps to stay inside it.
+shortfall and an excess of one size. The fold bar makes room for all its labels. In a
+narrow window the legend stands above the scale bar, and its title wraps to fit the plot.
 Its description says "2 short of the plan" or "2 more than planned". Only one of the three fold
 layers is drawn at a time: ticking one unticks the others. Both are dim, with the reason, when
 the survey cannot give a pre-plot fold or no seismic file is listed ("No seismic files are

@@ -677,9 +677,8 @@ func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
   let station = st.survey.layers[i].points[p.role].station[p.point]
   st.mapCounts.tipAt(station.line, station.point)
 
-proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; t: Theme;
-    marks: var Marks) =
-  ## Draws the published scale with a bar that grows with the UI font, and the missing swatch.
+proc drawColourLegend(st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
+  ## Draws the published scale with room for its measured labels and the missing swatch.
   if not st.colourReady: return
   let by = st.settings.map.colourBy
   let snr = by == cbSnr
@@ -696,24 +695,27 @@ proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; t: Th
   let missing = if snr: "not measured" else: "no data"
   let dl = igGetWindowDrawList()
   let ts = igCalcTextSize(title.cstring, nil, false, -1)
+  let ls = igCalcTextSize(low.cstring, nil, false, -1)
   let hs = igCalcTextSize(high.cstring, nil, false, -1)
   let ms = igCalcTextSize(missing.cstring, nil, false, -1)
-  let k = igGetFontSize() / t.metrics.fontSize # the UI scale: sizes grow with the text
-  let pad = 6'f32 * k
-  let barW = 110'f32 * k
-  let barH = 10'f32 * k
-  let swatch = 10'f32 * k
-  let rowGap = 3'f32 * k # under the labels, before the "not measured" row
-  let w = max(barW, ts.x) + 2 * pad
-  let scaleH = if showRange: barH + k + hs.y + rowGap else: 0'f32
-  let h = ts.y + 2 * k + scaleH + max(ms.y, swatch) + 2 * pad
+  let pad = 6'f32
+  let barW = max(110'f32, ls.x + 8 + hs.x)
+  let barH = 10'f32
+  let swatch = 10'f32
+  let titleGap = ts.y / 8
+  let labelGap = 1'f32
+  let rowGap = 3'f32
+  let rowW = max(barW, ms.x + 8 + swatch)
+  let w = max(rowW, ts.x) + 2 * pad
+  let scaleH = if showRange: barH + labelGap + hs.y + rowGap else: 0'f32
+  let h = ts.y + titleGap + scaleH + max(ms.y, swatch) + 2 * pad
   let lo = ImVec2_c(x: pos.x + 10, y: pos.y + 10)
   let hi = ImVec2_c(x: lo.x + w, y: lo.y + h)
   ImDrawList_AddRectFilled(dl, lo, hi, u32(withAlpha(ink.background, 210)), 3, 0)
   let c = u32(ink.outline)
   let x = lo.x + pad
   ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: lo.y + pad), c, title.cstring, nil)
-  let y0 = lo.y + pad + ts.y + 2
+  let y0 = lo.y + pad + ts.y + titleGap
   var swatchY = y0
   var label = "map.colour legend " & title.toLowerAscii & " "
   if showRange:
@@ -725,24 +727,25 @@ proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; t: Th
       ImDrawList_AddRectFilled(dl, ImVec2_c(x: a, y: y0), ImVec2_c(x: b + 0.5, y: y0 + barH),
         u32(col), 0, 0)
     if single:
-      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + (barW - hs.x) / 2, y: y0 + barH + k),
+      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + (barW - hs.x) / 2, y: y0 + barH + labelGap),
         c, low.cstring, nil)
       label.add low
     else:
-      let y = y0 + barH + k
+      let y = y0 + barH + labelGap
       let lowPos = ImVec2_c(x: x, y: y)
       let highPos = ImVec2_c(x: x + barW - hs.x, y: y)
-      let ls = igCalcTextSize(low.cstring, nil, false, -1)
       ImDrawList_AddText_Vec2(dl, lowPos, c, low.cstring, nil)
       ImDrawList_AddText_Vec2(dl, highPos, c, high.cstring, nil)
       marks.markRect("map.colour low", lowPos, ImVec2_c(x: x + ls.x, y: y + ls.y))
       marks.markRect("map.colour high", highPos, ImVec2_c(x: x + barW, y: y + hs.y))
       label.add low & " .. " & high
-    swatchY += barH + k + hs.y + rowGap
+    swatchY += scaleH
   else:
     label.add missing
-  ImDrawList_AddRectFilled(dl, ImVec2_c(x: x + barW - swatch, y: swatchY),
-    ImVec2_c(x: x + barW, y: swatchY + swatch), u32(ColourNone), 0, 0)
+  let swatchLo = ImVec2_c(x: x + rowW - swatch, y: swatchY)
+  let swatchHi = ImVec2_c(x: x + rowW, y: swatchY + swatch)
+  ImDrawList_AddRectFilled(dl, swatchLo, swatchHi, u32(ColourNone), 0, 0)
+  marks.markRect("map.colour missing swatch", swatchLo, swatchHi)
   marks.markRect("map.colour missing", ImVec2_c(x: x, y: swatchY),
     ImVec2_c(x: x + ms.x, y: swatchY + ms.y))
   ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: swatchY), c, missing.cstring, nil)
@@ -997,7 +1000,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       mu.drawRuler(view, plot, lengths, ink, t, marks)
       let scale = mu.drawScaleBar(view, pos, size, fb.x, lengths, ink, t, marks)
       mu.folds.drawFoldLegend(mu.renderer.foldKey, st, pos, size, scale, st.unitsOf, ink, marks)
-      mu.drawColourLegend(st, pos, ink, t, marks)
+      drawColourLegend(st, pos, ink, marks)
       if mu.hovered.len > 0:
         let said = stationTip(st, mu, mu.hovered[0])
         if said.len > 0:

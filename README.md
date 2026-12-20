@@ -50,7 +50,8 @@ Project imports merge SPS stations and named SEG P1 shots into the
 Use **Import again** when the project
 lists missing SEG P1 files.
 Click a trace to see its station or a station to see its traces. The map shows planned and recorded fold, missing shots and
-receivers, and stations that are not where the survey says. Choose the project's
+receivers, and stations that are not where the survey says. Its [map legends](docs/user/QUICKSTART.md#the-map)
+make room for longer labels. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 [underlays](docs/plot-window.md#underlays).

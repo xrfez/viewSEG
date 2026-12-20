@@ -22,6 +22,10 @@
 ## left in the formatter, a lowest mean of -0.04 dB labels the end "-0". With the row
 ## under the labels a fixed 14 px below the bar, "not measured" starts inside the labels
 ## at 125, 175 and 200 %.
+## With the bar sized by UI scale alone, the wide endpoints overlap at 100 % with a
+## 30 px theme font. At that size, removing the 110 px minimum narrowed the RMS bar,
+## aligning the missing swatch to the end of the bar overlapped "not measured", and
+## using a fixed 2 px gap failed the title spacing check.
 ##
 ## Needs a display.
 
@@ -157,6 +161,9 @@ proc main*() =
     checkSnrPages(fx.dir / "snr-pages.vsdb")
     let config = fx.dir / "config"
     let proj = makeDefaultProject(config)
+    let themes = fx.dir / "themes"
+    createDir(themes)
+    writeFile(themes / "large-text.toml", "mode = \"dark\"\n[fonts]\nsize = 30\n")
     let records = defaultRecordsIn(config)
     seed(records)
     let sps = fx.mapSps()
@@ -434,24 +441,66 @@ proc main*() =
           doAssert labels[0] == prefix & "0 .. 18.7", "Mean SNR legend displayed negative zero"
           doAssert f.core.mapCounts.tipAt(100, 101) == "Mean SNR -0.04 dB (1 measured unit)",
             "SNR tooltip lost precision"
+          var d = open(records, RecordsAppId, Migrations)
+          d.exec "UPDATE job_receiver SET snr_sum = CASE point WHEN 101 THEN -12345 " &
+            "ELSE 67890 END, snr_count = 1 WHERE line = 100 AND point IN (101, 102)"
+          d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+          d.close()
+          f.apply Command(kind: ckTheme, theme: "large-text")
+          next()
+      of 36:
+        let range = f.core.mapCounts.snrRange
+        let low = f.markOf("map.colour low")
+        let pixels = igGetIO_Nil().DisplayFramebufferScale
+        if range.isSome and range.get.low == -12345 and f.theme.metrics.fontSize == 30 and
+            abs(low.size.y / pixels.y - 30) <= 1:
+          doAssert f.markOf("map.colour legend mean snr (db) -12345 .. 67890").size.x > 0
+          let high = f.markOf("map.colour high")
+          doAssert high.pos.x - (low.pos.x + low.size.x) >= 8 * pixels.x,
+            "wide Mean SNR endpoints overlap at 100 % with a 30 px theme font"
+          let missing = f.markOf("map.colour missing")
+          let swatch = f.markOf("map.colour missing swatch")
+          doAssert missing.pos.y >= low.pos.y + low.size.y,
+            "wide Mean SNR labels overlap the not measured row"
+          doAssert swatch.size.x > 0 and missing.pos.x + missing.size.x < swatch.pos.x,
+            "Mean SNR not measured text overlaps its swatch"
+          let legend = f.markOf("map.colour legend")
+          # The padding, bar and endpoint inset take 6, 10 and 1 px respectively.
+          let titleGap = (low.pos.y - legend.pos.y - low.size.y) / pixels.y - 17
+          doAssert abs(titleGap - low.size.y / pixels.y / 8) <= 0.25,
+            "Mean SNR title gap did not follow the measured title height"
           var s = f.core.settings
           s.map.colourBy = cbRms
           f.apply Command(kind: ckSettings, settings: s)
           next()
-      of 36:
-        if f.core.mapCounts.readyFor(cbRms, 0, -1):
-          doAssert f.core.mapCounts.tipAt(100, 102) == "mean RMS 2.5 (1 sample)",
-            "RMS tip needs singular sample"
+      of 37, 38:
+        let by = if stage == 37: cbRms else: cbFaults
+        if f.core.mapCounts.readyFor(by, 0, -1):
+          let (low, high) = (f.markOf("map.colour low"), f.markOf("map.colour high"))
+          let missing = f.markOf("map.colour missing")
+          let pixels = igGetIO_Nil().DisplayFramebufferScale
+          doAssert low.size.x > 0 and high.size.x > 0 and
+            abs((high.pos.x + high.size.x - low.pos.x) / pixels.x - 110) <= 0.25,
+            "the " & $by & " bar is narrower than 110 px"
+          doAssert missing.size.x > 0 and missing.pos.y >= low.pos.y + low.size.y,
+            "the " & $by & " labels overlap the no data row"
+          if by == cbRms:
+            doAssert f.core.mapCounts.tipAt(100, 102) == "mean RMS 2.5 (1 sample)",
+              "RMS tip needs singular sample"
+            var s = f.core.settings
+            s.map.colourBy = cbFaults
+            f.apply Command(kind: ckSettings, settings: s)
+          else:
+            f.stop()
           next()
-          f.stop()
       else:
         f.stop()
     let code = run(RunOptions(persist: true, configDir: some(config), project: some(proj),
       openPaths: @[sps.s, sps.r], windowSize: (1600, 1000), theme: forceDark,
-      userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(themes), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 37, "stopped at stage " & $stage
+    doAssert stage == 39, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

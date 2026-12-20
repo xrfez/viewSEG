@@ -424,11 +424,8 @@ func foldFrameChanged*(fu: FoldUi; st: AppState): bool {.inline.} =
 
 proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVec2_c;
     scale: tuple[lo, hi: ImVec2_c]; unit: string; ink: MapInk; marks: var Marks) =
-  ## The fold's colour bar in the plot's bottom-right corner: 0 to the highest fold, or for
-  ## the difference the diverging bar from the most short of the plan to the most more than
-  ## planned. Where it would cover the scale bar (`scale`, bottom-left: a narrow window) it
-  ## stands above it. A title wider than the plot wraps at the plot's width, so the legend
-  ## stays inside the map.
+  ## Draws fold in the plot's bottom-right corner, with room for its measured labels.
+  ## Wraps the title to the available width and moves above `scale` when they would overlap.
   let r = fu.foldNow(st)
   fu.foldLegend = ""
   if r.isNil or foldKey == 0: return
@@ -443,11 +440,13 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
   let pad = 6'f32
   let wrapW = max(1'f32, size.x - 20 - 2 * pad) # the plot less the corner gap and the padding
   let ts = igCalcTextSize(title.cstring, nil, false, wrapW)
+  let ls = igCalcTextSize(top.cstring, nil, false, -1)
+  let ms = igCalcTextSize(mid.cstring, nil, false, -1)
   let hs = igCalcTextSize(high.cstring, nil, false, -1)
-  let barW = if diff: 150'f32 else: 110'f32
+  let barW = max(150'f32, ls.x + ms.x + hs.x + 16)
   let barH = 10'f32
   let w = max(barW, ts.x) + 2 * pad
-  let h = ts.y + barH + hs.y + 2 * pad + 2
+  let h = ts.y + barH + hs.y + 2 * pad + 3
   var hi = ImVec2_c(x: pos.x + size.x - 10, y: pos.y + size.y - 10)
   if scale.hi.x > scale.lo.x and hi.x - w < scale.hi.x + 6:
     hi.y = scale.lo.y - 6 # beside it there is no room: above it
@@ -467,13 +466,19 @@ proc drawFoldLegend*(fu: var FoldUi; foldKey: int; st: AppState; pos, size: ImVe
       u32(col), 0, 0)
   ImDrawList_AddRect(dl, ImVec2_c(x: lo.x + pad, y: y0), ImVec2_c(x: lo.x + pad + barW,
     y: y0 + barH), c, 0, 1, 0)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 1), c, top.cstring, nil)
+  let x = lo.x + pad
+  let y = y0 + barH + 1
+  let lowPos = ImVec2_c(x: x, y: y)
+  ImDrawList_AddText_Vec2(dl, lowPos, c, top.cstring, nil)
+  marks.markRect("map.fold low", lowPos, ImVec2_c(x: x + ls.x, y: y + ls.y))
   if mid.len > 0:
-    let ms = igCalcTextSize(mid.cstring, nil, false, -1)
-    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + (barW - ms.x) / 2, y: y0 + barH + 1),
-      c, mid.cstring, nil)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + 1), c,
-    high.cstring, nil)
+    # Centre zero in the space between the two end labels.
+    let midPos = ImVec2_c(x: x + (ls.x + barW - hs.x - ms.x) / 2, y: y)
+    ImDrawList_AddText_Vec2(dl, midPos, c, mid.cstring, nil)
+    marks.markRect("map.fold mid", midPos, ImVec2_c(x: midPos.x + ms.x, y: y + ms.y))
+  let highPos = ImVec2_c(x: x + barW - hs.x, y: y)
+  ImDrawList_AddText_Vec2(dl, highPos, c, high.cstring, nil)
+  marks.markRect("map.fold high", highPos, ImVec2_c(x: x + barW, y: y + hs.y))
   marks.markRect("map.fold legend", lo, hi)
 
 func foldBinLine*(fu: FoldUi; drawn: ref FoldResult; bin: int; unit: string): string =

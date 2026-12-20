@@ -39,6 +39,8 @@
 ## Seen to fail (the small window, 1024x768): with the legend title not wrapped, "the legend
 ## leaves the map at (1024, 768)"; with the sampling not leaving out the bins under the source
 ## and receiver marks, "the difference's colours at (1024, 768): 25 of 64 right".
+## With a fixed 150 px bar, the five-digit difference labels overprint at 100 %
+## with a 30 px theme font. Removing the minimum made the standard bar narrower than 150 px.
 ##
 ## Seen to fail: with a press held 500 ms and frames of 30 ms, "a click on the dim tick"
 ## counted seven frames from queueing, so the click landed after the X file and turned the
@@ -321,7 +323,7 @@ proc runStages(fx: Fixtures; config: string; paths: seq[string]; list: seq[Step]
         failed = if pressMiss.len > 0: pressMiss else: steps[at].name & " did not happen"
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: size, theme: forceDark,
-    userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+    userThemeDir: some(fx.dir / "themes"), indexCacheDir: some(fx.dir / "cache"),
     persist: true, maxTextureSize: texture, configDir: some(config), logDir: some(fx.dir / "logs"),
         onFrame: onFrame))
   doAssert code == 0, "run() exit code " & $code
@@ -332,6 +334,9 @@ proc main*() =
   withFixtures fx:
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     let config = fx.dir / "config"
+    let themes = fx.dir / "themes"
+    createDir(themes)
+    writeFile(themes / "large-text.toml", "mode = \"dark\"\n[fonts]\nsize = 30\n")
     let (sFile, rFile, xFile) = (fx.dir / "land.s", fx.dir / "land.r", absolutePath(Land & ".x"))
     rotated(Land & ".s", sFile, 30)
     rotated(Land & ".r", rFile, 30)
@@ -624,6 +629,45 @@ proc main*() =
             legend.pos.y + legend.size.y <= scale.pos.y, "the legend covers the scale bar: " &
             $legend & " " & $scale
       step("the difference is drawn", noop, differenceDrawn)
+      proc checkDifferenceLabels(f: FrameInfo; at: string) =
+        let (low, mid, high) = (f.markOf("map.fold low"), f.markOf("map.fold mid"),
+          f.markOf("map.fold high"))
+        let pixelScale = igGetIO_Nil().DisplayFramebufferScale.x
+        doAssert low.size.x > 0 and mid.size.x > 0 and high.size.x > 0
+        doAssert mid.pos.x - (low.pos.x + low.size.x) >= 8 * pixelScale and
+          high.pos.x - (mid.pos.x + mid.size.x) >= 8 * pixelScale,
+          "the fold difference labels overprint " & at
+        doAssert high.pos.x + high.size.x - low.pos.x >= 150 * pixelScale,
+          "the fold bar is narrower than 150 px"
+      var originalMaxFold: int32
+      step("a large fold difference at 100 %", proc (f: FrameInfo) =
+        let fold = f.mapWindow.foldResult
+        originalMaxFold = fold.maxFold
+        fold.maxFold = 67890
+        f.apply(Command(kind: ckTheme, theme: "large-text")), proc (f: FrameInfo): bool =
+        let high = f.markOf("map.fold high")
+        let pixelScale = igGetIO_Nil().DisplayFramebufferScale.y
+        result = f.theme.metrics.fontSize == 30 and abs(high.size.y / pixelScale - 30) <= 1
+        if result:
+          f.checkDifferenceLabels("at 100 % with a 30 px theme font")
+          f.mapWindow.foldResult.maxFold = originalMaxFold
+          f.apply Command(kind: ckTheme, theme: ""))
+      step("the difference legend at 100 %", noop, proc (f: FrameInfo): bool =
+        result = wait > 4 and f.theme.metrics.fontSize != 30
+        if result:
+          f.checkDifferenceLabels("at 100 %"))
+      step("the difference legend at 200 %", proc (f: FrameInfo) =
+        igGetStyle().FontScaleMain = 2, proc (f: FrameInfo): bool =
+        let low = f.markOf("map.fold low")
+        result = wait > 4 and abs(low.size.y / igGetIO_Nil().DisplayFramebufferScale.y -
+          f.theme.metrics.fontSize * 2) <= 1
+        if result:
+          f.checkDifferenceLabels("at 200 %")
+          igGetStyle().FontScaleMain = 1)
+      step("the difference legend back at 100 %", noop, proc (f: FrameInfo): bool =
+        let low = f.markOf("map.fold low")
+        wait > 6 and abs(low.size.y / igGetIO_Nil().DisplayFramebufferScale.y -
+          f.theme.metrics.fontSize) <= 1)
       var diffBin = 0
       proc hoverDifference(f: FrameInfo) =
         let r = f.mapWindow.foldResult[]
