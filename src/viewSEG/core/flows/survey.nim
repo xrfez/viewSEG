@@ -48,8 +48,9 @@ proc loaded*(state: var AppState; job: JobId; layer: SurveyLayerId; path = ""; e
   ## Finishes one load. A failed read excludes `path` from the import and reports
   ## `error`. The last load ends a map-only import.
 
-proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "")
+proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = false)
   ## Ends the match and rolls back the import's map changes on failure or cancellation.
+  ## A refused selection keeps even the old layers of unreadable files.
 
 proc projectChanged*(state: var AppState)
   ## Marks the project document for saving after `SaveDelay`.
@@ -364,7 +365,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       let problem = j.xPath.noteX(layer.path, at >= 0 and layer.suppliesX)
       if problem.len > 0:
         j.loads.delete(at)
-        state.endJoin(joFailed, problem)
+        state.endJoin(joFailed, problem, refused = true)
         return
       break
   let (name, path) = (layer.name, layer.path)
@@ -1066,7 +1067,7 @@ proc resumeReaders(state: var AppState) =
         state.newSource(k)
   state.survey.joining.paused.setLen 0
 
-proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
+proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = false) =
   ## The match ends: the panels it paused read their file again, and what it
   ## did, or why it did nothing, is kept for the import's end (once its files
   ## are on the map: `finishImport`). A file joined keeps what it was joined
@@ -1109,7 +1110,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = "") =
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
   of joFailed:
     # The whole selection was refused. Even an earlier unread file keeps its old layer.
-    if error.startsWith(RelationConflictPrefix): j.leftOut.setLen(0)
+    if refused: j.leftOut.setLen(0)
     for path in state.crs.dropNotGeographic(error, j.files.mapIt(
         it.path)): state.dropChosenOnSurvey(path)
     if j.carried: words = @[error] # the drop line names it; not shown as the words too

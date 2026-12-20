@@ -1,13 +1,18 @@
 ## Two parsed X files used to replace one another on the map or match together.
 ## Dropping the reused layer's X flag alone let the carried match through.
 ## Discarding an earlier listed receiver file left its stations unmatched.
+## Waiting for layer completion reported a whole chunk before refusing the second X.
+## Reading the refusal from the message dropped the earlier layer after rewording.
+## A separate project message missed a change to the shared refusal.
 ## Applying the unread-file list on a conflict dropped an earlier layer.
 ## Counting standalone loads as an import broke loading two layers. Skipping the X check in
 ## either reader accepted a pair, as did forgetting an unmapped X on a reread.
 
-import std/[assertions, os, sequtils, strutils]
+import std/[assertions, importutils, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[jobs, state]
+import viewSEG/core/jobs
+import viewSEG/core/state {.all.}
+from viewSEG/core/app/surveystate import releaseSurvey
 from viewSEG/core/app/surveyrequest import noteX
 from viewSEG/core/flows/survey import startJoin
 from viewSEG/core/reads/project import contentsListed
@@ -80,6 +85,11 @@ proc conflicts(route: Route) =
           let start = st.log.nextSerial
           st.load([input.r, a, b], mapped)
           doAssert st.joinReport.outcome == joFailed, $route & " accepted two X files"
+          if route == rtProject:
+            var first = a
+            let refusal = first.noteX(b, true)
+            doAssert toSeq(st.log.since(start)).anyIt(refusal in it.text),
+              $route & " missed shared refusal"
           let errors = toSeq(st.log.since(start)).filterIt("Name one relation file" in it.text)
           doAssert errors.len == 1 and "west.sps" in errors[0].text and
             "survey.x" in errors[0].text, st.joinReport.words.join(" ")
@@ -203,6 +213,37 @@ proc earlierUnread(route: Route) =
     doAssert st.joinReport.outcome == joFailed and st.layerIds == before,
       $route & " dropped earlier layer"
 
+proc rewordedConflict() =
+  withFixtures fx:
+    let input = fx.surveySps()
+    let west = fx.westFile(input.x)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.prepare(fx, rtDirect)
+    st.load([input.r])
+    let before = st.layerIds
+    writeFile(input.r, "unreadable")
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+      joinUnits: JoinUnits(survey: suMetres),
+      joinFiles: [input.r, west, input.x].mapIt(JoinFile(path: it, kind: jkSps)))
+    doAssert waitUntil(st.jobs.active.len == 0)
+    privateAccess(AppState)
+    var finished = st.jobs.takeFinished()
+    discard st.drainInbox() # take the unread file before delivering the failure
+    var failure: JobInfo
+    for job in finished.mitems:
+      if job.id == st.survey.joining.job:
+        failure = job
+        job.error = "Conflicting survey inputs"
+      st.onFinished(job)
+      st.survey.releaseSurvey(job)
+    doAssert failure.state == jsFailed and "survey.x" in failure.error,
+      "second X file was not refused"
+    doAssert failure.progress.done == 0, "finished the conflicting X chunk"
+    doAssert st.settle(not st.importing)
+    doAssert st.joinReport.outcome == joFailed and st.layerIds == before,
+      "reworded refusal dropped earlier layer"
+
 proc main*() =
   ## Checks X suppliers, receiver-domain companions and overlapping point files.
   block distinctPaths:
@@ -211,6 +252,7 @@ proc main*() =
     doAssert first.noteX("one/file.sps", true) == "", "refused the first X"
     doAssert first.noteX("one/file.sps", true) == "", "counted the same path twice"
     doAssert first.noteX("two/file.sps", true).len > 0, "ignored a distinct path"
+  rewordedConflict()
   for route in Route: conflicts(route)
   pendingLoads()
   for route in [rtMap, rtDirect]: earlierUnread(route)

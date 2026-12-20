@@ -1137,7 +1137,7 @@ proc checkX(first: var string; path: string; supplied: bool) =
   let problem = first.noteX(path, supplied)
   if problem.len > 0:
     # endJoin reports this once. A per-file retry would accept half the request.
-    raise newException(ReportedJobError, problem)
+    raise newException(RefusedJobError, problem)
 
 type
   ReusedRelations* = object
@@ -1172,7 +1172,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## leaves unreadable files out of the match, each posted when its check or read fails
   ## (`mkUnreadSurvey`). File formats are checked before reading records. A rematch
   ## still needs the whole set. A second file supplying X records, including
-  ## reused or unmapped records, fails the whole import before matching.
+  ## reused or unmapped records, fails the whole import as soon as the first
+  ## conflicting part is read, before its layer is built.
   ## The posted reports keep the short names and any formatted table.
   ##
   ## A failed read can leave part of a file in the geometry. In that case the
@@ -1280,6 +1281,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 var first = true
                 try:
                   eachSpsPart(spec.forMap(sniffed), f, info.size, ctx, p, proc (part: var SpsFile) =
+                    xPath.checkX(jf.path, part.suppliesX(domain))
                     if not relations: placing.place(part)
                     if first:
                       first = false
@@ -1296,8 +1298,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                       for q in part.points:
                         b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
                           pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
-                    else:
-                      xPath.checkX(jf.path, part.suppliesX(domain))
                     if not share:
                       if wantLayer: b.addRelations(part)
                       g[].addSps(part, domain)
@@ -1317,7 +1317,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 if wantLayer:
                   p.sayJoin(b.relationsLog, 0)
                   var layer = b.finish()
-                  xPath.checkX(jf.path, layer.suppliesX)
                   if relations: layer.keepHeadOf(jf.path, jkSps)
                   else:
                     layer.placed = report

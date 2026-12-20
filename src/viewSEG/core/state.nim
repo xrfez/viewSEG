@@ -1764,7 +1764,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
         else: state.endJoin(joFailed, "it ended without matching")
       else: state.endJoin(joCancelled) # the file was closed before its plan came
     of jsCancelled: state.endJoin(joCancelled)
-    of jsFailed: state.endJoin(joFailed, job.error)
+    of jsFailed: state.endJoin(joFailed, job.error, job.refused)
     of jsQueued, jsRunning: discard
   if job.id == state.preparing.job: # quietly: the user did not ask
     if job.state == jsFailed: state.prepareFailed = state.preparing.path

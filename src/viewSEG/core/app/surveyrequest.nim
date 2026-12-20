@@ -94,11 +94,9 @@ func namesXRecords(spec: SurveyFileSpec): bool =
     of sraRelation: result = true
     of sraReceivers, sraSources: discard
 
-const RelationConflictPrefix* = "Name one relation file: "
-  ## Identifies the whole-import refusal in a job's error text.
-
-func relationConflict(first, second: string): string =
-  RelationConflictPrefix & first.extractFilename & " and " & second.extractFilename &
+func relationConflict*(first, second: string): string =
+  ## Names both files supplying X records in the refusal of a survey import.
+  "Name one relation file: " & first.extractFilename & " and " & second.extractFilename &
     " both hold relations"
 
 proc noteX*(first: var string; path: string; supplied: bool): string =

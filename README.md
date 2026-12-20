@@ -46,6 +46,7 @@ refresh the type of a listed survey file when its size or modification time chan
 SEG P1 files only) to link the plot and [the map](docs/user/QUICKSTART.md#the-map).
 SPS receiver names end in `.r`, `.r01` or `.rps`. Only one file per import can supply X records
 (`.x`, `.x01`, `.xps` or another name). An O file (`.o`, `.o01`, `.ops`) can accompany it.
+An import refused for two X files keeps the previous map layers and trace keys.
 Project imports merge SPS stations and named SEG P1 shots into the
 [held survey](docs/project.md#the-held-survey) by default.
 Use **Import again** when the project

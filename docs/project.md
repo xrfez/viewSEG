@@ -231,6 +231,9 @@ counts names ending in `.x`, `.x01` or `.xps` as X files even when the preview
 says **unknown**. If two files supply X records when read, Import refuses the whole
 selection, even if a line name has no mapping. The previous map layers and trace
 keys stay in place. This also applies to a map-only import and a direct match.
+A direct match stops at the first chunk that supplies X records from a second
+file, before building that file's layer. Even a file that could not be read earlier
+in the same selection keeps its previous layer.
 A direct match reads all selected point files in order. Outside the project survey,
 the map keeps the later layer when two files contain the same kind of points.
 

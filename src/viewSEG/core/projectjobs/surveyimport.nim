@@ -100,8 +100,7 @@ proc importSurveyWork*(access: RecordsAccess; dir: string; doc: ProjectDoc;
               let domain = if part.kind == spX: rdSource else: rdReceiver
               if names[domain].len > 0 and names[domain] != path:
                 if domain == rdSource:
-                  raise newException(IOError, "Name one relation file: " &
-                    names[domain].extractFilename & " and " & name & " both hold relations")
+                  raise newException(IOError, relationConflict(names[domain], path))
                 geos[domain] = geometry(opts)
               names[domain] = path
               geos[domain].addSps(SpsFile(name: name, relations: @relations), domain)

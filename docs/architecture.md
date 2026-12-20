@@ -1079,8 +1079,9 @@ so the wait the user notices is never behind a long job.
   shows for a few seconds; a listing of the file list does not, the list shows it, and
   neither does a job the program started itself (`JobSpec.auto`: the records' check, the
   prepared next file) that went well: its failure is still said. Jobs that raise
-  `ReportedJobError` have already posted their error through the inbox. The job keeps its
-  failure reason, and the frontend uses the message the operation posted. A file whose traces are
+  `ReportedJobError` leave the error message to the operation. The job keeps its
+  failure reason. Its subtype `RefusedJobError` also sets `JobInfo.refused`, so a survey
+  match can roll back the whole selection independently of the wording. A file whose traces are
   all auxiliary (`Session.noSeismic`) is neither matched to the project's survey nor
   checked against a survey, and takes no part in `unitsDisagree`.
 
