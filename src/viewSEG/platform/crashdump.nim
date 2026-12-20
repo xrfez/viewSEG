@@ -64,6 +64,8 @@ when defined(windows):
 
     Stage = enum
       ## Who owns the dumper thread: nobody yet, the first fault, or the disarm.
+      ## Read only while there is a dumper thread: with none, `armed` (the
+      ## default) readies nothing.
       armed, dumping, disarmed
 
     DumpEnd* = enum
@@ -142,13 +144,14 @@ when defined(windows):
   proc dumpFault*(pointers: pointer): DumpEnd {.raises: [].} =
     ## On the thread whose fault has the line: has the dump written, with the
     ## fault's `EXCEPTION_POINTERS` (nil for a raised signal), and waits for it,
-    ## at most `DumpWait`. `dumpOff` when not armed or after the disarm.
+    ## at most `DumpWait`. `dumpOff` at once when no dump was readied (the arm
+    ## failed or never ran) or after the disarm.
     ## A dump not written leaves its file, empty or cut short, for the next
     ## start to remove: nothing is removed here, as deleting a file takes the
     ## process heap, whose lock a fault may hold for good.
     result = dumpOff
     var expected = armed
-    if stage.compareExchange(expected, dumping):
+    if dumper != 0 and stage.compareExchange(expected, dumping):
       fault = pointers
       faultThread = getCurrentThreadId()
       discard setEvent(asked)

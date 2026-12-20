@@ -47,7 +47,10 @@
 ## With a second fault ending the process as soon as its wait for the dump
 ## returned, not after a grace, eight workers faulting at once with no dump
 ## readied left an empty crash file under wine ("manydumpoff run 1: ", in
-## each of three runs).
+## each of three runs). With the line's writer asking for a dump whose thread
+## was never started, the same eight workers with dbghelp.dll not found left
+## only the line ("manynodbghelp run 1: "), and with the dump never
+## armed the line said "not finished within 10 s" ("manyunarmed run 1: ").
 ## Without the crash file's text and the dump's size in that message, a child
 ## that did not end said only "did not end by itself". Without the worker
 ## saying it runs before the holder takes the heap lock, a holder that locked
@@ -283,12 +286,17 @@ when defined(windows) and not defined(console):
   proc getProcAddress(module: Handle; name: cstring): pointer {.stdcall, dynlib: "kernel32",
     importc: "GetProcAddress".}
 
+  proc setDefaultDllDirectories(flags: uint32): int32 {.stdcall, dynlib: "kernel32",
+    importc: "SetDefaultDllDirectories".}
+
   let underWine = getProcAddress(getModuleHandleA("ntdll.dll"), "wine_get_version") != nil
     ## Wine keeps one signal table for all threads; real Windows' C runtime
     ## keeps SIGSEGV, SIGILL and SIGFPE per thread (see `checkExit`).
 
   const
     SemNoFaultBox = 0x0002'u32 # SEM_NOGPFAULTERRORBOX: no system dialog to wait on
+    LoadLibrarySearchUserDirs = 0x400'u32
+      ## LOAD_LIBRARY_SEARCH_USER_DIRS: with none added, a library named alone is not found
     ByNim = ["main", "worker", "defect", "signal", "memory", "abort"]
       ## ended by Nim's own handler, with exit code 1
 
@@ -783,19 +791,20 @@ when defined(windows) and not defined(console):
         doAssert (code and 0xFF) == 1, label & ": exit " & $code
 
   proc checkManyFaults(dir: string) =
-    ## Eight workers fault at once with no dump readied. The thread that wrote
-    ## the line ends the process before the others, so every run's crash file
-    ## holds that line and the one saying why there is no dump.
-    const mode = "manydumpoff"
-    for i in 1 .. Repeats:
-      let session = dir / (mode & "-" & $i & ".log")
-      let code = launch(mode, session)
-      let crash = session.changeFileExt("crash")
-      let text = if fileExists(crash): readFile(crash) else: "no file"
-      let label = mode & " run " & $i
-      doAssert code != 0, label & ": exit 0"
-      doAssert text.count("Fault: ") == 1 and NilStore in text, label & ": " & text
-      doAssert "No crash dump: none was readied at start" in text, label & ": " & text
+    ## Eight workers fault at once with no dump readied: disarmed, its arm
+    ## failed as dbghelp.dll could not be loaded, or never armed. The thread
+    ## that wrote the line ends the process before the others, so every run's
+    ## crash file holds that line and the one saying why there is no dump.
+    for mode in ["manydumpoff", "manynodbghelp", "manyunarmed"]:
+      for i in 1 .. Repeats:
+        let session = dir / (mode & "-" & $i & ".log")
+        let code = launch(mode, session)
+        let crash = session.changeFileExt("crash")
+        let text = if fileExists(crash): readFile(crash) else: "no file"
+        let label = mode & " run " & $i
+        doAssert code != 0, label & ": exit 0"
+        doAssert text.count("Fault: ") == 1 and NilStore in text, label & ": " & text
+        doAssert "No crash dump: none was readied at start" in text, label & ": " & text
 
   proc checkWarning(dir: string) =
     ## The next start quotes the line, alone or before Nim's own.
@@ -903,7 +912,16 @@ proc child(mode, session: string) =
       discard c_signal(SIGSEGV, segv)
   when defined(windows) and not defined(console):
     let kept = getStdHandle(STD_ERROR_HANDLE) != 0 # the line's own for the process's life
-  discard startCrashLog(session, redirectCrash)
+    if mode == "manynodbghelp": # the arm finds no dbghelp.dll
+      doAssert setDefaultDllDirectories(LoadLibrarySearchUserDirs) != 0, mode
+    if mode == "manyunarmed": # the line armed by hand: its dump is never readied
+      let crash = createFileW(newWideCString(session.changeFileExt("crash")), GENERIC_WRITE,
+        FILE_SHARE_READ, nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+      doAssert armFaultLine(crash), mode & ": not armed"
+    else:
+      discard startCrashLog(session, redirectCrash)
+  else:
+    discard startCrashLog(session, redirectCrash)
   writeDiagnostic("ordinary diagnostic")
   if mode in ["main", "inherited"]:
     raise newException(ValueError, "main thread failed")
@@ -974,8 +992,9 @@ proc child(mode, session: string) =
       if not faultUnderWay(): quit(7)
       discard raiseSignal(SIGSEGV)
       joinThread(thread)
-    of "manydumpoff": # eight workers fault at once with no dump readied
-      disarmCrashDump()
+    of "manydumpoff", "manyunarmed", "manynodbghelp":
+      # eight workers fault at once with no dump readied
+      if mode == "manydumpoff": disarmCrashDump()
       var threads: array[8, Thread[void]]
       for t in threads.mitems: createThread(t, gatedWorker)
       sleepFor(100)

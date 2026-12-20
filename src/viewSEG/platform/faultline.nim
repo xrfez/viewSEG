@@ -86,8 +86,8 @@
 ## written on the dumper thread. The note is three words that only the main
 ## thread writes and reads. The first fault claims the buffer; a second one,
 ## on another thread or inside the first's writing, writes nothing and waits
-## for the first's dump, then ends the process too and is not handed on, so
-## lines never recurse or interleave. Linux and macOS: nothing here.
+## for the first's dump, then `Grace`, then ends the process too and is not
+## handed on, so lines never recurse or interleave. Linux and macOS: nothing here.
 
 when defined(windows):
   import std/atomics

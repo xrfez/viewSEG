@@ -211,9 +211,10 @@ and written with one call to the handle opened at start, because the program
 is broken at that moment (the faulting thread may hold the memory allocator's
 or the loader's lock, or have almost no stack left). Only the first fault
 writes: a second one, on another thread or inside the first's handling, writes
-nothing, waits for the first's dump and ends the process too, so nothing is
-handed on and lines never mix. A fault while the run is returning normally and
-the crash file is being closed keeps the file and its line, and the program
+nothing, waits for the first's dump, then two seconds, and ends the process
+too, so nothing is handed on and lines never mix. A fault while the run is
+returning normally and the crash file is being closed keeps the file and its
+line, and the program
 then ends with exit code 1 (see [Crash dumps](#crash-dumps)). A fault after the
 file was closed and removed (a job still running as the program ends) leaves
 no line. The line does not give the callers or the other threads: the
@@ -283,7 +284,9 @@ for example
 No crash dump: not finished within 10 s
 ```
 
-(or `dbghelp could not write it`). A dump not finished in time is stuck on a
+(or `dbghelp could not write it`, or, at once, `none was readied at start`
+when `dbghelp.dll` or the dump's thread could not be had at start). A dump not
+finished in time is stuck on a
 lock that the fault, or another thread, holds; ending the process after the
 dump step, whether or not the dump was written, is what keeps that lock from
 leaving the program hanging. The faulting thread
@@ -308,7 +311,9 @@ dump is then missing and the program ends after 10 seconds. A worker faulting
 while the loader lock is held ends the same way; under wine the dump is not
 finished, and the next start quotes `No crash dump: not finished within 10 s`
 instead of naming a dump, and removes the unfinished file. Eight workers
-faulting at once with no dump readied leave, in each of 20 runs, the line and
+faulting at once with no dump readied (the dump's thread ended before the
+fault, not started as `dbghelp.dll` could not be found, or never armed)
+leave, in each of 20 runs, the line and
 `No crash dump: none was readied at start`.
 
 To report such an end, send the three files of that run from the logs folder:
