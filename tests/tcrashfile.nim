@@ -34,9 +34,11 @@
 ## crash file was removed under the fault ("quitfault: exit 8", "piped
 ## quitfault: exit 8"); without the quit's wait for the dump the line saying
 ## it is missing was never written ("quitlocked: no dump").
-## Without the faulting thread ending the process after a dump not finished
-## in time, a worker faulting while another thread holds the heap lock was
-## handed on to the system and never ended ("heapheld did not end by itself").
+## Without the faulting thread ending the process after the dump step, not only
+## when that step is late, a main-thread fault is handed on and the next start
+## quotes Nim's "SIGSEGV: Illegal storage access" after the fault's line
+## ("fault handed on:"). A worker faulting while another thread holds the heap
+## lock was handed on and never ended ("heapheld did not end by itself").
 ## Without the crash file's text and the dump's size in that message, a child
 ## that did not end said only "did not end by itself". Without the worker
 ## saying it runs before the holder takes the heap lock, a holder that locked
@@ -276,7 +278,7 @@ when defined(windows) and not defined(console):
 
   const
     SemNoFaultBox = 0x0002'u32 # SEM_NOGPFAULTERRORBOX: no system dialog to wait on
-    ByNim = ["main", "worker", "defect", "signal", "fault", "memory", "abort"]
+    ByNim = ["main", "worker", "defect", "signal", "memory", "abort"]
       ## ended by Nim's own handler, with exit code 1
 
   var
@@ -607,6 +609,7 @@ when defined(windows) and not defined(console):
       doAssert expected in text and ("ordinary diagnostic" in text) != desktop,
         "the file lacks the expected line or the diagnostic"
       if expected.startsWith("Fault: "):
+        doAssert "SIGSEGV: Illegal storage access" notin text, mode & " handed on: " & text
         let line = lineOf(text)
         let worker = base notin ["fault", "signal", "abort", "overflow", "deepoverflow",
           "jump", "translated", "handled", "workernoted"]
@@ -720,8 +723,7 @@ when defined(windows) and not defined(console):
 
   proc checkWarning(dir: string) =
     ## The next start quotes the line, alone or before Nim's own.
-    for (mode, after) in [("workerfault", ""),
-        ("fault", " — SIGSEGV: Illegal storage access. (Attempt to read from nil?)")]:
+    for (mode, after) in [("workerfault", ""), ("fault", "")]:
       let sub = dir / ("next-" & mode)
       createDir(sub)
       discard launch(mode, sub / "viewSEG-20261215-000001-1.log")

@@ -103,11 +103,12 @@ console build keeps its standard error too.
 The file starts empty. viewSEG writes it through a handle of its own, not through
 the C runtime's standard error, which cannot be reopened in a process started
 without one. The runtime's error writer puts there an unhandled exception or
-Defect on any thread and a fault it catches (`SIGSEGV: Illegal storage access`);
-a failure to allocate memory writes `out of memory`. viewSEG's own diagnostics,
-all written on the main thread, are left out while the file is open. A fault
-the runtime does not see (on a worker thread) leaves the fault's line alone. A
-normal exit removes the file.
+Defect on any thread; a failure to allocate memory writes `out of memory`.
+A fault viewSEG's own filter sees is not also reported by Nim or by Windows:
+the process ends itself after its line and the dump step, so the file holds
+that line and, when the dump was not written, the line saying so. viewSEG's own
+diagnostics, all written on the main thread, are left out while the file is
+open. A normal exit removes the file.
 At startup viewSEG takes the newest crash file by when it was written, not by the
 time in its name and not by a session log. It keeps five, counting files already
 renamed `.seen.crash`. Empty files older than the newest crash file are removed with no line.
@@ -121,8 +122,9 @@ earlier run ended unexpectedly. The warning quotes the line that names the error
 read from the last 4096 bytes of the file: the runtime writes the frames first and
 the error last. It is the line starting `Error:`, else the signal line
 (`SIGSEGV: ...`) or `out of memory`. A fault's line (`Fault: ...`, below; looked
-for in the file's first 512 bytes too) comes before it, joined by ` — `. With
-neither, it is the last line that is not blank. The warning also gives the path
+for in the file's first 512 bytes too) comes before a runtime line, joined by
+` — `, when the runtime also wrote one. A fault that ends the process itself
+has only its own line. With neither, it is the last line that is not blank. The warning also gives the path
 of the file, and then `Crash dump: <path>` when the run left a dump that holds
 data and the crash file does not say the dump is missing. A line starting
 `No crash dump:` is quoted instead of naming a dump, and what the run left of
@@ -141,8 +143,9 @@ still named in its own line.
 
 When a fault ends the program on Windows, viewSEG first writes one line about
 it where Nim's last words go (the crash file, or the standard error given at
-start), on the faulting thread, and then hands the fault on: Nim's own report
-and Windows' error reporting run as before. A fault here is a structured
+start), on the faulting thread, and then ends the process itself, with the
+exception's code (1 for a signal with no exception). Nim's stack trace and
+Windows' own crash report are not produced. A fault here is a structured
 exception nobody handles, on any thread (an invalid memory access, an in-page
 error, a stack overflow, an illegal instruction, an arithmetic fault), or an
 `abort` or a raised signal, as a C library does. For example:
@@ -193,9 +196,9 @@ thread gives the same line as on a worker, although the C runtime hands it to
 Nim as a signal: the program start-up code of some compilers (MinGW-w64's)
 calls the signal's handler without the exception, so viewSEG notes in memory
 where the main thread's exception lies when Windows first raises it, and the
-line uses that note while the exception is still being handled. Nim writes its
-own line after it for a fault on the main thread (`SIGSEGV: Illegal storage
-access.`); for a worker thread's fault the line is all there is.
+line uses that note while the exception is still being handled. Nim does not
+write its own line after it, and Windows does not show its crash report: the
+process has already ended. The fault's line is all the crash file gets.
 
 Nothing is written while the program runs normally; for the line itself no
 thread is made and no library loaded (the dump's thread and `dbghelp.dll` are,
@@ -263,17 +266,20 @@ The program is broken when this runs, so it was all prepared at start: the
 dump's path, the dump function of `dbghelp.dll`, and an idle thread that waits
 for the fault. The faulting thread writes its line, then only wakes that thread
 and waits for it, for at most 10 seconds; a second faulting thread waits for the
-same dump. Then the fault goes on to Nim's and Windows' own handling. A dump not
-written says so on the next line of the crash file, for example
+same dump. Then that thread ends the process itself, with the exception's code
+(1 for a signal with no exception). Nim's stack trace and Windows' own crash
+report are not produced: the handlers after the line would wait on a lock a
+fault may hold. A dump not written says so on the next line of the crash file,
+for example
 
 ```
 No crash dump: not finished within 10 s
 ```
 
 (or `dbghelp could not write it`). A dump not finished in time is stuck on a
-lock that the fault, or another thread, holds and that Windows' own handling
-would wait for too, so the faulting thread then ends the program itself, with
-the exception's code: the program never hangs on its dump. The faulting thread
+lock that the fault, or another thread, holds; ending the process after the
+dump step, whether or not the dump was written, is what keeps that lock from
+leaving the program hanging. The faulting thread
 removes nothing, so the `.dmp` of a dump not written stays beside the crash file,
 empty or cut short, until the next start: that start removes a `.dmp` that is
 empty, and the `.dmp` of the crash file it warns about when that file says
@@ -281,8 +287,9 @@ empty, and the `.dmp` of the crash file it warns about when that file says
 
 If the fault comes while the program is quitting normally, the quit does not
 finish as a clean exit: it waits for that dump (at most 10 seconds) and 2
-seconds more for Windows' own handling, then ends the program with exit code 1,
-keeping the crash file with its line. A clean quit does not wait.
+seconds more, in case the faulting thread ends the process first with the
+fault's own code, then ends the program with exit code 1, keeping the crash
+file with its line. A clean quit does not wait.
 `tests/tcrashfile.nim` checks under wine, and in the Windows job of the CI on
 Windows itself, that a worker faulting while it holds the memory allocator's
 lock, or while another thread holds it, a worker faulting with that lock

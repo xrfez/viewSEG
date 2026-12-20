@@ -17,12 +17,11 @@
 ## (one line in the file). The thread that wrote it then has the crash dump
 ## written (`crashdump`) and any other faulting thread waits for that dump,
 ## each a bounded time. A dump not written gets a second line from the same
-## thread, such as `No crash dump: not finished within 10 s`. A dump not
-## finished is stuck on a lock that the handlers after it would wait for too
-## (under wine the system's handler then never ended), so that thread ends the
-## process itself, with the exception's code (1 for a signal). Else the fault
-## goes on to the filter or handler that was there before, so Nim and the
-## system report and end the program as they would have.
+## thread, such as `No crash dump: not finished within 10 s`. That thread then
+## ends the process itself, with the exception's code (1 for a signal with no
+## exception), and nothing is handed on: Nim's stack trace and Windows' own
+## crash report are not produced. The handlers after this line would wait on a
+## lock a fault may hold, and under wine that wait never ended.
 ##
 ## A worker thread whose whole stack was committed at its start (Nim's threads
 ## ask for that) has no guard page left at its end, so Windows reports its
@@ -74,15 +73,15 @@
 ## - in `dumpFault`: `GetCurrentThreadId`, for the thread the dump shows,
 ##   `SetEvent`, to wake the dumper thread, and `WaitForSingleObject`, to wait
 ##   for the dump a bounded time (`awaitDump`: only the wait);
-## - a second `WriteFile` for a dump not written, and when its wait ran out
-##   `GetCurrentProcess` and `TerminateProcess`, as the handlers after it would
-##   wait for the same lock.
+## - a second `WriteFile` for a dump not written, then `GetCurrentProcess` and
+##   `TerminateProcess`, so nothing is handed on to handlers that would wait
+##   for a lock a fault may hold.
 ##
 ## None of them takes either lock or loads a library; the dump itself is
 ## written on the dumper thread. The note is three words that only the main
 ## thread writes and reads. The first fault claims the buffer; a second one,
-## on another thread or inside the first's writing, writes nothing and is
-## handed on at once, so lines never recurse or interleave. Linux and macOS:
+## on another thread or inside the first's writing, writes nothing and waits
+## for the first's dump, so lines never recurse or interleave. Linux and macOS:
 ## nothing here.
 
 when defined(windows):
@@ -152,6 +151,7 @@ when defined(windows):
 
   const
     ExceptionContinueSearch = 0.clong
+    ExceptionExecuteHandler = 1.clong
     OverflowReserve* = 32 * 1024
       ## Bytes of stack each thread keeps for the handlers of its stack
       ## overflow (`SetThreadStackGuarantee`), so the overflow is raised while
@@ -356,34 +356,42 @@ when defined(windows):
     var written: int32
     discard writeFile(lineHandle, addr line[0], int32(lineLen), addr written, nil)
 
-  proc report(info: ptr ExceptionPointers; sig: cint) =
+  proc report(info: ptr ExceptionPointers; sig: cint): bool =
     ## Writes the line of the fault `info` (nil for a signal `sig` with no
     ## exception), then has its dump written, or waits for the dump of the
-    ## fault that has the line. Nothing after the disarm.
+    ## fault that has the line. The thread that wrote the line then ends the
+    ## process, so nothing is handed on. True only when this fault wrote
+    ## nothing and the previous filter or handler should still run.
     case writeLine(if info != nil: info.ExceptionRecord else: nil, sig)
     of wroteLine:
       let ended = dumpFault(info)
       if ended != dumpWritten: writeNoDump(ended)
-      if ended == dumpLate:
-        let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
-        discard terminateProcess(getCurrentProcess(), int(code))
-    of lineTaken: awaitDump()
-    of lineClosed: discard
+      let code = if info != nil: info.ExceptionRecord.ExceptionCode else: 1'u32
+      discard terminateProcess(getCurrentProcess(), int(code))
+      result = false
+    of lineTaken:
+      awaitDump()
+      result = true
+    of lineClosed: result = true
 
   proc onFault(info: ptr ExceptionPointers): clong {.stdcall.} =
-    ## The top-level filter; the previous filter then decides as before.
-    report(info, 0)
-    result = if previousFilter != nil: previousFilter(info) else: ExceptionContinueSearch
+    ## The top-level filter. A fault that wrote the line ends the process in
+    ## `report`; only a fault that wrote nothing goes on to the previous filter.
+    if report(info, 0):
+      result = if previousFilter != nil: previousFilter(info) else: ExceptionContinueSearch
+    else:
+      result = ExceptionExecuteHandler
 
   proc onSignal(sig: cint) {.noconv.} =
-    ## The C runtime's signal for a fault on this thread, an abort or a raise;
-    ## then the handler installed before, else the system's default. Without
-    ## the runtime's exception, the main thread's live note stands in.
+    ## The C runtime's signal for a fault on this thread, an abort or a raise.
+    ## A fault that wrote the line ends the process in `report`. Otherwise the
+    ## handler installed before, else the system's default. Without the
+    ## runtime's exception, the main thread's live note stands in.
     var info: ptr ExceptionPointers = nil
     if sig != SIGABRT:
       info = cast[ptr ExceptionPointers](signalException()[])
       if info == nil: info = liveNote()
-    report(info, sig)
+    if not report(info, sig): return
     for (s, handler) in previousSignals:
       if s == sig and cast[int](handler) > 1: # not SIG_DFL (0) or SIG_IGN (1)
         handler(sig)

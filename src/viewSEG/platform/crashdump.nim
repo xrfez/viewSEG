@@ -3,9 +3,9 @@
 ## `faultline` writes the fault's line first; the thread that wrote it then
 ## asks for a minidump of the threads and their stacks, not of the whole
 ## memory, beside the crash file (`dumpFault`), and every other faulting
-## thread waits for that dump (`awaitDump`). Then the fault goes on to the
-## filter or handler that was there before, so the program reports and ends as
-## it would have.
+## thread waits for that dump (`awaitDump`). The thread that wrote the line
+## then ends the process (`faultline`), so Nim's stack trace and Windows' own
+## crash report are not produced.
 ##
 ## The process is broken when this runs: the faulting thread may hold the
 ## heap's or the loader's lock, or have almost no stack left. So everything is
@@ -14,16 +14,17 @@
 ## fault, wakes that thread and waits for it, at most `DumpWait` (10 s); the
 ## waiting thread opens the dump and writes it, leaving itself out. If dbghelp
 ## or the file system blocks on a lock a faulting thread holds, the wait ends
-## and `dumpFault` says so: the line's writer then says the dump is missing and
-## ends the process (`faultline`). The faulting thread removes nothing: the
+## and `dumpFault` says so: the line's writer says the dump is missing when it
+## was not written, and ends the process either way (`faultline`). The faulting
+## thread removes nothing: the
 ## file of a dump not written stays, empty or cut short, until the next start
 ## removes it (core/crashlogs).
 ##
 ## Nothing here ends the process except at quit: a normal return that finds a
 ## fault already under way (`endAfterFault`) waits for that fault's dump at
-## most `DumpWait`, then `Grace` for the handlers it goes on to, and then
-## ends the process with exit code 1, so a dump stuck on a lock cannot keep
-## the quit from ending.
+## most `DumpWait`, then `Grace` in case the faulting thread ends the process
+## first, and then ends the process with exit code 1, so a dump stuck on a
+## lock cannot keep the quit from ending.
 
 when defined(windows):
   import std/[atomics, dynlib]
@@ -186,11 +187,10 @@ proc armCrashDump*(path: string): bool =
 
 proc endAfterFault*() {.noreturn, raises: [].} =
   ## At a normal return that finds a fault already under way: waits for its
-  ## dump at most `DumpWait`, then `Grace` for the handlers the fault goes on
-  ## to (the system may end the process first, with the fault's own code),
-  ## then ends the process with exit code 1. Never returns: whatever the
-  ## faulting thread holds, nothing else runs at exit. Elsewhere than on
-  ## Windows it just ends with code 1.
+  ## dump at most `DumpWait`, then `Grace` in case the faulting thread ends
+  ## the process first, with the fault's own code, then ends the process with
+  ## exit code 1. Never returns: whatever the faulting thread holds, nothing
+  ## else runs at exit. Elsewhere than on Windows it just ends with code 1.
   when defined(windows):
     if done != 0: discard waitForSingleObject(done, DumpWait)
     sleep(Grace)

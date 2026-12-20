@@ -2,7 +2,8 @@
 ## a notification-area icon until the program that added it removes it; a
 ## program that dies leaves a ghost there until the pointer passes over it.
 ## `guardFatalSignals` cleans up before the previous handler of a fatal signal.
-## A Windows worker fault can bypass the signal handlers entirely.
+## A Windows fault that writes its line ends the process before these handlers
+## and before Nim's report, so the icon can stay behind.
 ## Nim writes its diagnostic only for failures that reach the runtime.
 ## `guardUnhandled` runs it when an exception is not handled on any thread;
 ## `removeTrayIcons` is the cleanup for icons added through a hidden window
