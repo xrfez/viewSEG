@@ -1257,7 +1257,9 @@ right of that line's first row. A change works it out again.
     reference** (**Use this record's aux reference** on a seismic record) when one of the
     record's first 64 traces has code 21. The button uses that whole trace as the reference
     without storing it in the archive, and the same button switches back to the project's
-    reference. The choice applies to this window.
+    reference. It is never chosen for you: with no project's reference a correlation says
+    so and offers the button. The choice is the window's, not an option remembered for new
+    windows.
   - **Polarity.** GF as recorded, reversed, or **automatic** (reversed when its mean
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
     (the baseplate moves against the mass: one reversed alone would make their force a
