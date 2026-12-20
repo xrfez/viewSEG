@@ -1402,8 +1402,9 @@ right of that line's first row. A change works it out again.
     maximum phase, THD, mean and minimum force, maximum peak, in the same unit as that
     signal's axis; the column names the unit when every row shares it, and a row in another
     unit names its own); M and B are summarised, not judged.
-    The **Details** tooltip says “this record's reference” while the window has no trace.
-    Once a trace is shown, it names the recorded reference or the aux reference.
+    The **Details** tooltip says “this record's reference” when the window has no trace
+    or when it holds frozen traces from a closed file. With a trace from an open file,
+    it names the recorded reference or the aux reference.
   - The values are as recorded (no calibration yet): the force in the recorded units,
     or a weighted sum of M and B's recorded values.
   - All the plots share sweep time, so the held cursor reads them at the same time.

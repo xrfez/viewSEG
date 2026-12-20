@@ -210,6 +210,7 @@
 ## Removing the F-K view check includes the Spectrogram window.
 ## Without registering vibratorOptions, "the named vibratorOptions part was refused".
 ## Without the Details trace check, "empty Vibrator Details must name this record's reference".
+## Without the open-record check, "frozen Vibrator Details must name this record's reference".
 ## Removing the Vibrator view check in vibratorDocs includes the Spectrogram window's rows.
 ## Removing the `problem` check on the ground force's rows leaves them available.
 ## Removing the `problem` check on the 100 % force, Set from this sweep and target rows
@@ -3068,6 +3069,18 @@ proc main*() =
         doAssert st.settle(st.plots[0].traces.len > 0 and not st.plots[0].waiting)
         let filledTip = detailsTip()
         doAssert "B, the " & noun & " and the harmonics" in filledTip, filledTip
+
+        let traces = st.plots[0].traces
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id,
+          plotParams: st.plots[0].params, plotFrozen: true)
+        doAssert st.plots[0].frozen
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.sessions.len == 0 and st.plots.len == 1
+        doAssert st.plots[0].traces == traces
+        let frozenTip = detailsTip()
+        doAssert frozenTip == st.vibTip(st.plots[0], voDetails)
+        doAssert "B, this record's reference and the harmonics" in frozenTip,
+          "frozen Vibrator Details must name this record's reference: " & frozenTip
 
   block vibratorOptionsNamed:
     withFixtures fx:

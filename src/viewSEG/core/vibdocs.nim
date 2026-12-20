@@ -136,7 +136,7 @@ func vibHow(st: AppState; w: AnalysisWindow): string =
 
 func vibTip*(st: AppState; w: AnalysisWindow; option: VibOption): string =
   ## The tooltip of `option` in window `w`: the table's words, with what names the file.
-  ## Details names the reference type only when the window has a trace.
+  ## Details names the reference type when the window has a trace from an open file.
   let planeAt = st.findPlot(w.id)
   let forceNote = st.vibForceNote(planeAt)
   case option
@@ -148,7 +148,8 @@ func vibTip*(st: AppState; w: AnalysisWindow; option: VibOption): string =
       (if forceNote.len > 0: "\n" & forceNote.broken else: "") &
       (if how.len > 0: "\n" & how.broken else: "")
   of voDetails:
-    let reference = if w.traces.len == 0: "this record's reference"
+    let reference = if w.traces.len == 0 or st.findTrace(w.traces[0]) < 0:
+      "this record's reference"
       else: "the " & st.vibRefNoun(w)
     result = "Details" & (if w.params.details: " (on)" else: " (off)") & ": off, the judged " &
       "signal alone, one force plot, the limits table.\nOn, the other ground force, M and B, " &
