@@ -60,7 +60,8 @@ files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
 **Judge a whole folder.** Reports list [missing traces](docs/user/QUICKSTART.md#missing-traces)
 and [trace quality](docs/user/QUICKSTART.md#trace-quality) (dead, clipped, spiky, noisy, weak),
 with tables you can sort and CSV files for the daily report. Their counts can be stored in the
-project and used to colour the stations on the map.
+project and used to [colour the stations on the map](docs/user/QUICKSTART.md#the-map).
+The map can also colour stations by their stored mean SNR.
 
 **Vibrator QC.** Phase, force, frequency and distortion of each sweep, judged against the
 sweep the project planned. A wrong band, a late start or reversed polarity fails,
@@ -194,8 +195,7 @@ viewSEG is released often. Later:
 
 - Brute stack, CMP gathers and binning.
 - A velocity model window.
-- Signal-to-noise limits, flags and map colours (each trace's ratio is in the
-  [first-break overlay](docs/plot-window.md#first-break-overlay)), and rotation of node components.
+- Rotation of node components.
 - Printable PDF reports.
 - Reading and writing tape.
 

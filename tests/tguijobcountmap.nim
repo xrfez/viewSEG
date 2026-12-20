@@ -10,13 +10,20 @@
 ## program's own store thread recolours the source as no data (broken once: only another
 ## connection's commit was reported, and stage 24 never saw the no-data colour).
 ##
+## Mean SNR tests signed endpoints, a constant range, and unmeasured stations on both
+## sides. Before adding the picker, stage 27 could not find Mean SNR. Initialising
+## the high endpoint to zero or keeping endpoints on a stale page broke the range check.
+## Allowing unmeasured rows into the scale or tooltip, or colouring them as measured,
+## broke the zero-count checks. Removing the empty-range and constant-value checks
+## broke the corresponding range, legend and disc assertions.
+##
 ## Needs a display.
 
-import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state]
+import std/[assertions, math, monotimes, options, os, strutils]
+import viewSEG/core/[geometry, inbox, state]
 import viewSEG/core/app/mapcounts
 import viewSEG/core/store/db
-import viewSEG/core/records/[schema, storeprotocol, storethread]
+import viewSEG/core/records/[jobcountread, schema, storeprotocol, storethread]
 import viewSEG/ui/imgui/app
 import utils/[defaultproj, fixtures, waiting]
 
@@ -60,9 +67,85 @@ proc seed(path: string) =
   d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 3, shot_revision = 1"
   d.close()
 
+proc seedSnr(path: string) =
+  var d = open(path, RecordsAppId, Migrations)
+  d.exec "UPDATE job_receiver SET snr_sum = CASE point WHEN 101 THEN -8.0 " &
+    "WHEN 102 THEN -2.0 ELSE 18.0 END, snr_count = CASE point WHEN 103 THEN 0 ELSE 1 END " &
+    "WHERE line = 100 AND point IN (101, 102, 103)"
+  d.exec "INSERT INTO job_receiver_part(receiver_id, component, snr_sum, snr_count) " &
+    "SELECT id, 1, -2, 1 FROM job_receiver WHERE line = 100 AND point = 102"
+  d.exec "INSERT INTO job_source(time_utc_us, source_line, shot_point, valid, " &
+    "status_text, status_known, source_type, source_id, snr_sum, snr_count) VALUES" &
+    "(9201, 1, 1001, 1, '', 0, '', '', -8.0, 1), " &
+    "(9202, 1, 1001, 1, '', 0, '', '', -4.0, 2), " &
+    "(9203, 1, 1001, 1, '', 0, '', '', 18.0, 0), " &
+    "(9204, 1, 1002, 1, '', 0, '', '', 18.0, 0)"
+  d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+  d.close()
+
+proc checkSnrPages(path: string) =
+  var d = open(path, RecordsAppId, Migrations)
+  defer: d.close()
+  d.exec "INSERT INTO job_receiver(line, point, snr_sum, snr_count) VALUES" &
+    "(1, 1, -18, 1), (1, 2, -6, 1), (1, 3, -90, 0), (1, 4, 0, 1)"
+  d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 1"
+  let box = initInbox()
+  let thread = newStoreThread(box.poster())
+  defer: doAssert thread.stop()
+  let store = thread.openStore(path, skProject)
+  let copy = MapCounts()
+  doAssert copy.snrRange.isNone, "the empty SNR copy published a range"
+
+  proc nextPage(): CountState =
+    copy.follow(thread, store, cbSnr, 0, -1)
+    var messages: seq[Msg] = @[]
+    var reply = none(CountState)
+    proc takePage(): bool =
+      box.drainInto(messages)
+      for m in messages:
+        if m.kind == mkRecordsPage and copy.take(m.recAnswer):
+          doAssert m.recAnswer.kind == akOk, m.recAnswer.why
+          reply = some(m.recAnswer.stationPage.state)
+      reply.isSome
+    doAssert waitUntil(takePage()), "station page did not arrive"
+    result = reply.get
+
+  doAssert nextPage() == cpPage
+  let original = copy.snrRange
+  doAssert original.isSome and original.get.low == -18 and original.get.high == 0,
+    "zero-count residue or measured zero changed the range"
+  doAssert copy.inkAt(1, 3) == ColourNone, "zero-count receiver got a value"
+  doAssert copy.inkAt(1, 4) == ColourHigh, "measured zero lost its colour"
+  let gen = copy.generation
+  d.exec "WITH RECURSIVE points(p) AS (VALUES(5) UNION ALL SELECT p + 1 FROM points WHERE p < " &
+    $(MaxStationPage + 1) & ") INSERT INTO job_receiver(line, point) SELECT 1, p FROM points"
+  d.exec "UPDATE job_receiver SET snr_sum = -50 WHERE point = 1"
+  d.exec "UPDATE job_meta SET count_revision = 2"
+  copy.noteChanged(store)
+  doAssert nextPage() == cpPage and not copy.finished
+  doAssert copy.snrRange == original and copy.generation == gen,
+    "a partial SNR page changed the published range"
+
+  d.exec "UPDATE job_receiver SET snr_sum = -4 WHERE point = 1"
+  d.exec "UPDATE job_receiver SET snr_sum = -2 WHERE point = 4"
+  d.exec "UPDATE job_receiver SET snr_sum = -1, snr_count = 1 WHERE point = " & $(MaxStationPage + 1)
+  d.exec "UPDATE job_meta SET count_revision = 3"
+  doAssert nextPage() == cpStale
+  doAssert copy.snrRange == original and copy.generation == gen,
+    "a stale SNR page changed the published range"
+  doAssert nextPage() == cpPage and not copy.finished
+  doAssert nextPage() == cpPage and copy.finished
+  let refreshed = copy.snrRange
+  doAssert refreshed.isSome and refreshed.get.low == -6 and refreshed.get.high == -1,
+    "the refreshed SNR range retained stale endpoints or clipped negative values"
+  doAssert copy.inkAt(1, 2) == ColourLow, "SNR minimum did not use blue"
+  let last = float64(MaxStationPage + 1)
+  doAssert copy.inkAt(1, last) == ColourHigh, "SNR maximum did not use yellow"
+
 proc main*() =
   pollEveryMs = 20
   withFixtures fx:
+    checkSnrPages(fx.dir / "snr-pages.vsdb")
     let config = fx.dir / "config"
     let proj = makeDefaultProject(config)
     let records = defaultRecordsIn(config)
@@ -77,6 +160,8 @@ proc main*() =
     let (x102, y102) = mapRcv(0, 1)
     let (x103, y103) = mapRcv(0, 2)
     let (sx, sy) = mapSrc(0, 0)
+    let (sx2, sy2) = mapSrc(0, 1)
+    let midpoint = attrColour(0.5, 1, true)
     const North = 30.0
     let moved = fx.mapSpsNorth(North)
     var surveyAt = 0
@@ -234,6 +319,58 @@ proc main*() =
           next()
       of 25:
         if f.says("no stored count"):
+          seedSnr(records)
+          next()
+      of 26:
+        if f.markOf("map.colour by").size.x > 0: next()
+        elif due(): f.click(f.markOf("map.layers").centre)
+      of 27:
+        if f.markOf("map.colour by snr").size.x > 0: next()
+        elif due(): f.click(f.markOf("map.colour by").centre)
+      of 28:
+        if f.markOf("map.colour by snr").size.x > 0:
+          if due(): f.click(f.markOf("map.colour by snr").centre)
+        elif $f.core.settings.map.colourBy == "mean SNR":
+          f.esc()
+          f.zoom(sx, sy + North)
+          f.moveMouse(vec2(5, 5))
+          next()
+      of 29:
+        if f.core.mapCounts.finished and f.markOf("map.colour legend mean snr (db) -4").size.x > 0:
+          doAssert f.nearColour(sx, sy + North, midpoint), "constant SNR did not use midpoint"
+          doAssert f.nearColour(sx2, sy2 + North, ColourNone), "unmeasured source got a value"
+          next()
+      of 30:
+        f.moveMouse(f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(sx, sy + North)))
+        if f.says("Mean SNR -4 dB (3 measured units)"):
+          var s = f.core.settings
+          s.map.colourComponent = 1
+          f.apply Command(kind: ckSettings, settings: s)
+          next()
+      of 31:
+        if f.core.mapCounts.finished and
+            f.markOf("map.colour legend mean snr (db) not measured").size.x > 0:
+          doAssert f.says("Mean SNR not measured"), "unmeasured source tooltip gave a value"
+          var s = f.core.settings
+          s.map.colourSide = 0
+          s.map.colourComponent = -1
+          f.apply Command(kind: ckSettings, settings: s)
+          f.zoom((x101 + x103) / 2, y101)
+          f.moveMouse(vec2(5, 5))
+          next()
+      of 32:
+        if f.core.mapCounts.finished and
+            f.markOf("map.colour legend mean snr (db) -8 .. -2").size.x > 0:
+          doAssert f.nearColour(x101, y101, ColourLow), "negative SNR minimum was clipped"
+          doAssert f.nearColour(x102, y102, ColourHigh), "negative SNR maximum was clipped"
+          doAssert f.nearColour(x103, y103, ColourNone), "zero-count receiver got a value"
+          var s = f.core.settings
+          s.map.colourComponent = 1
+          f.apply Command(kind: ckSettings, settings: s)
+          next()
+      of 33:
+        if f.core.mapCounts.finished and f.markOf("map.colour legend mean snr (db) -2").size.x > 0:
+          doAssert f.nearColour(x102, y102, midpoint), "receiver component did not use its range"
           next()
           f.stop()
       else:
@@ -243,7 +380,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit " & $code & ", stage " & $stage & ")"
-    doAssert stage == 26, "stopped at stage " & $stage
+    doAssert stage == 34, "stopped at stage " & $stage
     echo "tguijobcountmap: ok"
 
 when isMainModule:

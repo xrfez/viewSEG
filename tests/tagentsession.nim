@@ -932,6 +932,18 @@ proc main*() =
           "offsets": "0, 10, 20", "offsetClass": 2, "sectors": 4},
         "colourBy": "faults", "colourSide": "sources", "colourComponent": "vertical",
         "folderShots": false}})
+      # Before adding the Mean SNR choice, map options refused it.
+      st.agent(%*{"kind": "map options", "mapOptions": {"colourBy": "mean SNR"}})
+      let mapState = parseJson(parseJson(st.stateReport(fe, """{"parts":["map","mapOptions"]}"""))[
+        "content"][0]["text"].getStr)
+      doAssert mapState["map"]["colourBy"] == %*{"kind": "mean SNR", "side": "sources",
+        "component": "vertical"}, "state did not return the Mean SNR selection"
+      var choice = false
+      for option in mapState["mapOptions"]["options"]:
+        if option["id"].getStr == "map.colour.by":
+          choice = option["value"].getStr == "mean SNR" and
+            "\"mean SNR\"" in option["change"].getStr
+      doAssert choice, "map options did not describe Mean SNR"
       st.agent(%*{"kind": "noise options", "noiseOptions": {"choice": "radius", "edgeMs": 85,
         "radius": 50}})
       st.agent(%*{"kind": "headers options", "headersOptions": {"tab": "Trace table",

@@ -1,6 +1,6 @@
 ## The map's copy of stored station figures (`readStationAttrs`), filled by asks to the
-## store thread and never by a read on the UI thread. Colour by faults or mean RMS draws
-## from here. A change of side, component or store drops the copy and asks again. A commit
+## store thread. Colour by faults, mean RMS or mean SNR draws
+## from here. A change of metric, side, component or store drops the copy and asks again. A commit
 ## to the job tables (`noteChanged`), another connection's or one of this program's own
 ## job-table writes (a shot-log merge, a clear, a survey fill), reads it again; the
 ## colours drawn stay until the new read is complete.
@@ -17,9 +17,14 @@ type
     found*: bool
     measured*: bool
     value*: float64
-    samples*: int64
+    samples*: int64 ## Number of RMS samples or SNR measured units.
     shots*: int
     tip*: string
+
+  SnrRange* = object
+    ## The lowest and highest measured station means in dB.
+    low: float64 = Inf
+    high: float64 = -Inf
 
   MapCounts* = ref object
     by: ColourBy
@@ -31,6 +36,8 @@ type
     published: bool                              ## `rows` is a complete read of this question
     incoming: Table[(int64, int64), StationAttr] ## the pages of the read in hand
     incomingMax: float64
+    incomingSnr: SnrRange
+    publishedSnr: SnrRange
     gen: int
     complete: bool                               ## no read is in hand
     pending: RequestId
@@ -40,7 +47,7 @@ type
     maxValue: float64
 
 const
-  ColourLow* = Rgba(r: 37, g: 99, b: 235, a: 255)    ## a measured 0
+  ColourLow* = Rgba(r: 37, g: 99, b: 235, a: 255)    ## Zero for faults and RMS, the minimum for SNR.
   ColourHigh* = Rgba(r: 250, g: 204, b: 21, a: 255)  ## the highest value drawn
   ColourNone* = Rgba(r: 148, g: 130, b: 168, a: 255) ## unmeasured, or not in the copy
 
@@ -64,8 +71,21 @@ func status*(c: MapCounts): string =
   ""
 
 func maxValue*(c: MapCounts): float64 =
-  ## The highest measured value in the copy; 0 when there is none.
+  ## The highest faults or RMS value in the copy, starting at zero.
   if c.isNil: 0 else: c.maxValue
+
+func low*(limits: SnrRange): float64 {.inline.} =
+  ## Lowest measured mean in dB.
+  limits.low
+
+func high*(limits: SnrRange): float64 {.inline.} =
+  ## Highest measured mean in dB.
+  limits.high
+
+func snrRange*(c: MapCounts): Option[SnrRange] =
+  ## The last complete Mean SNR copy's measured endpoints. None when it has no measured station.
+  let limits = c.publishedSnr
+  result = if limits.low <= limits.high: some(limits) else: none(SnrRange)
 
 func readyFor*(c: MapCounts; by: ColourBy; side, component: int): bool =
   ## Whether the copy is of this Colour by question and a read of it is complete (it
@@ -92,13 +112,24 @@ func faultOf(a: StationAttr): tuple[known: bool; value: int64; error: float64; e
       result.err = true
       result.error += a.errorFaults[f].get
 
-func lookOf(by: ColourBy; a: StationAttr; found: bool): StationLook =
-  result.found = found
-  result.shots = a.shots
-  if not found:
-    result.tip = "no stored count"
-    return
-  if by == cbFaults:
+func snrOf(a: StationAttr): Option[float64] =
+  let mean = snrMean(a.snrSum.get(NaN), a.snrCount.get(0))
+  result = if abs(mean) < Inf: some(mean) else: none(float64)
+
+func lookOf(by: ColourBy; a: StationAttr): StationLook =
+  result = StationLook(found: true, shots: a.shots)
+  case by
+  of cbSnr:
+    let mean = snrOf(a)
+    if mean.isSome:
+      result.measured = true
+      result.value = mean.get
+      result.samples = a.snrCount.get
+      result.tip = "Mean SNR " & trimFloat(result.value) & " dB (" & $result.samples &
+        " measured units)"
+    else:
+      result.tip = "Mean SNR not measured"
+  of cbFaults:
     let t = faultOf(a)
     if not t.known:
       result.tip = "no stored count"
@@ -108,7 +139,7 @@ func lookOf(by: ColourBy; a: StationAttr; found: bool): StationLook =
     result.tip = "faults " & $t.value
     if t.err: result.tip.add " (error " & trimFloat(t.error) & ")"
     if a.shots > 1: result.tip.add ", " & $a.shots & " shots"
-  else:
+  of cbRms, cbOff:
     if a.rmsCount.isNone or a.rmsCount.get <= 0 or a.rmsSum.isNone:
       result.tip = "no stored count"
       return
@@ -132,6 +163,7 @@ proc restart(c: MapCounts) =
   ## Reads again from the first page. The copy drawn stays until that read is complete.
   c.incoming.clear()
   c.incomingMax = 0
+  c.incomingSnr = SnrRange()
   c.complete = false
   c.cursor = AttrCursor()
   c.failed = ""
@@ -141,6 +173,7 @@ proc clearRows(c: MapCounts) =
   c.rows.clear()
   c.published = false
   c.maxValue = 0
+  c.publishedSnr = SnrRange()
   inc c.gen
 
 proc publish(c: MapCounts) =
@@ -148,7 +181,9 @@ proc publish(c: MapCounts) =
   c.rows = move c.incoming
   c.incoming = initTable[(int64, int64), StationAttr]()
   c.maxValue = c.incomingMax
+  c.publishedSnr = c.incomingSnr
   c.incomingMax = 0
+  c.incomingSnr = SnrRange()
   c.published = true
   c.complete = true
   c.cursor = AttrCursor()
@@ -218,29 +253,43 @@ proc take*(c: MapCounts; ans: Answer): bool =
     return
   c.revision = page.revision
   if page.state == cpEmpty:
-    c.incoming.clear()
-    c.incomingMax = 0
+    c.restart()
     c.publish()
     return
   for row in page.rows:
     if not (row.line.isNaN or row.point.isNaN):
       c.incoming[stationAttrKey(row.line, row.point)] = row
-      let look = lookOf(c.by, row, true)
-      if look.measured and look.value > c.incomingMax: c.incomingMax = look.value
+      case c.by
+      of cbSnr:
+        let mean = snrOf(row)
+        if mean.isSome:
+          c.incomingSnr.low = min(c.incomingSnr.low, mean.get)
+          c.incomingSnr.high = max(c.incomingSnr.high, mean.get)
+      of cbOff, cbFaults, cbRms:
+        let look = lookOf(c.by, row)
+        if look.measured and look.value > c.incomingMax: c.incomingMax = look.value
   if page.next.isSome: c.cursor = page.next.get
   else: c.publish()
 
 proc stationAt*(c: MapCounts; line, point: float64): StationLook =
-  ## What the copy says of the station. Not in the copy, or unmeasured, is no stored count.
+  ## What the copy says of the station. An absent station has no stored count or measured SNR.
   if c.isNil or c.by == cbOff: return StationLook(tip: "no stored count")
   let key = stationAttrKey(line, point)
-  if key notin c.rows: return StationLook(tip: "no stored count")
-  lookOf(c.by, c.rows[key], true)
+  if key in c.rows:
+    result = lookOf(c.by, c.rows[key])
+  else:
+    result.tip = if c.by == cbSnr: "Mean SNR not measured" else: "no stored count"
 
 proc inkAt*(c: MapCounts; line, point: float64): Rgba =
   ## The disc colour of the station: no-data when it is not measured.
   let look = c.stationAt(line, point)
-  attrColour(look.value, c.maxValue, look.measured)
+  if c.by == cbSnr and look.measured:
+    let limits = c.publishedSnr
+    let fraction = if limits.low == limits.high: 0.5
+                   else: (look.value - limits.low) / (limits.high - limits.low)
+    result = attrColour(fraction, 1, true)
+  else:
+    result = attrColour(look.value, c.maxValue, look.measured)
 
 proc tipAt*(c: MapCounts; line, point: float64): string =
   ## The tooltip line for the station.

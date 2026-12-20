@@ -676,43 +676,70 @@ func stationTip(st: AppState; mu: MapUi; p: PointRef): string =
   let station = st.survey.layers[i].points[p.role].station[p.point]
   st.mapCounts.tipAt(station.line, station.point)
 
+func colourLabel(value: float64; precision: int): string =
+  result = formatFloat(value, ffDecimal, precision)
+  while result.len > 1 and result[^1] == '0': result.setLen(result.len - 1)
+  if result[^1] == '.': result.setLen(result.len - 1)
+
 proc drawColourLegend(mu: MapUi; st: AppState; pos: ImVec2_c; ink: MapInk; marks: var Marks) =
-  ## The Colour by bar in the plot's top-left: 0 to the highest value, and a no-data swatch.
+  ## Draws the published scale and the swatch for stations without a stored figure.
   if not st.colourReady: return
+  let by = st.settings.map.colourBy
+  let snr = by == cbSnr
+  let limits = st.mapCounts.snrRange
+  let showRange = not snr or limits.isSome
+  let bounds = limits.get(SnrRange())
+  let single = snr and bounds.low == bounds.high
+  let title = case by
+    of cbSnr: "Mean SNR (dB)"
+    of cbFaults: "Faults"
+    of cbOff, cbRms: "Mean RMS"
+  let low = if snr: colourLabel(bounds.low, 4) else: "0"
+  let high = if snr: colourLabel(bounds.high, 4) else: colourLabel(st.mapCounts.maxValue, 1)
+  let missing = if snr: "not measured" else: "no data"
   let dl = igGetWindowDrawList()
-  let title = if st.settings.map.colourBy == cbFaults: "Faults" else: "Mean RMS"
-  let peak = st.mapCounts.maxValue
-  var high = formatFloat(peak, ffDecimal, 1)
-  while high.len > 1 and high[^1] == '0': high.setLen(high.len - 1)
-  if high[^1] == '.': high.setLen(high.len - 1)
-  let none = "no data"
   let ts = igCalcTextSize(title.cstring, nil, false, -1)
   let hs = igCalcTextSize(high.cstring, nil, false, -1)
   let pad = 6'f32
   let barW = 110'f32
   let barH = 10'f32
   let w = max(barW, ts.x) + 2 * pad
-  let h = ts.y + barH + hs.y + 16 + 2 * pad
+  let scaleH = if showRange: barH + hs.y else: 0'f32
+  let h = ts.y + scaleH + 16 + 2 * pad
   let lo = ImVec2_c(x: pos.x + 10, y: pos.y + 10)
   let hi = ImVec2_c(x: lo.x + w, y: lo.y + h)
   ImDrawList_AddRectFilled(dl, lo, hi, u32(withAlpha(ink.background, 210)), 3, 0)
   let c = u32(ink.outline)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: lo.y + pad), c, title.cstring, nil)
+  let x = lo.x + pad
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: lo.y + pad), c, title.cstring, nil)
   let y0 = lo.y + pad + ts.y + 2
-  for k in 0 ..< 32:
-    let a = lo.x + pad + barW * float32(k) / 32
-    let b = lo.x + pad + barW * float32(k + 1) / 32
-    let col = attrColour(float64(k) / 31, 1, true)
-    ImDrawList_AddRectFilled(dl, ImVec2_c(x: a, y: y0), ImVec2_c(x: b + 0.5, y: y0 + barH),
-      u32(col), 0, 0)
-  ImDrawList_AddRectFilled(dl, ImVec2_c(x: lo.x + pad + barW - 10, y: y0 + barH + 14),
-    ImVec2_c(x: lo.x + pad + barW, y: y0 + barH + 24), u32(ColourNone), 0, 0)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 1), c, "0", nil)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad + barW - hs.x, y: y0 + barH + 1), c,
-    high.cstring, nil)
-  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: lo.x + pad, y: y0 + barH + 14), c, none.cstring, nil)
+  var swatchY = y0
+  var label = "map.colour legend " & title.toLowerAscii & " "
+  if showRange:
+    for k in 0..<32:
+      let a = x + barW * float32(k) / 32
+      let b = x + barW * float32(k + 1) / 32
+      let fraction = if single: 0.5 else: float64(k) / 31
+      let col = attrColour(fraction, 1, true)
+      ImDrawList_AddRectFilled(dl, ImVec2_c(x: a, y: y0), ImVec2_c(x: b + 0.5, y: y0 + barH),
+        u32(col), 0, 0)
+    if single:
+      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + (barW - hs.x) / 2, y: y0 + barH + 1),
+        c, low.cstring, nil)
+      label.add low
+    else:
+      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y0 + barH + 1), c, low.cstring, nil)
+      ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x + barW - hs.x, y: y0 + barH + 1),
+        c, high.cstring, nil)
+      label.add low & " .. " & high
+    swatchY += barH + 14
+  else:
+    label.add missing
+  ImDrawList_AddRectFilled(dl, ImVec2_c(x: x + barW - 10, y: swatchY),
+    ImVec2_c(x: x + barW, y: swatchY + 10), u32(ColourNone), 0, 0)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: swatchY), c, missing.cstring, nil)
   marks.markRect("map.colour legend", lo, hi)
-  marks.markRect("map.colour legend " & title.toLowerAscii & " 0 .. " & high, lo, hi)
+  marks.markRect(label, lo, hi)
 
 proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink: MapInk;
     t: Theme; marks: var Marks; res: var MapOutput; ask: MapAskKind) =

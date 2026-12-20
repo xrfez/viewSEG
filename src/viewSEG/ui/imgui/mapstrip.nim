@@ -397,15 +397,15 @@ proc colourPick(id, mark, now: string; items, itemMarks: openArray[string]; pick
   marks.mark(mark)
 
 proc drawColourBy(st: AppState; marks: var Marks; res: var MapOutput) =
-  ## Colour by stored faults or mean RMS, in the Layers list, before the groups.
+  ## Colour by stored faults, mean RMS or mean SNR.
   igAlignTextToFramePadding()
   igTextUnformatted(mapLabelArg(mapWords(moColourBy).id, mapWords(moColourBy).label).cstring, nil)
   igSameLine(0, 8)
   var s = st.settings
   const byItems = ColourByItems
   let by = colourPick("##map.colour.by", "map.colour by", $s.map.colourBy, byItems,
-    ["map.colour by off", "map.colour by faults", "map.colour by mean"], ord(s.map.colourBy),
-    marks)
+    ["map.colour by off", "map.colour by faults", "map.colour by mean", "map.colour by snr"],
+    ord(s.map.colourBy), marks)
   if by >= 0: s.map.colourBy = ColourBy(by)
   tip(mapTipArg(mapWords(moColourBy).id, mapWords(moColourBy).explain))
   if s.map.colourBy != cbOff:

@@ -557,6 +557,7 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   result["fold"] = %*{"layer": $layer, "stored": map.foldStored, "along": map.foldAlong,
     "across": map.foldAcross, "offsets": map.foldOffsets, "offsetClass": map.foldOffsetClass,
     "sectors": map.foldSectors, "sector": map.foldSector}
+  # The kind uses the same spelling as the map options command.
   result["colourBy"] = %*{"kind": $map.colourBy, "side": $MapColourSide(map.colourSide),
     "component": $MapColourComponent(map.colourComponent + 1)}
   # The units the files name, and whether they disagree.

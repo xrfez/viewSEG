@@ -55,7 +55,7 @@ type
     sectors*: Option[int]            ## 2 to 36 azimuth sectors, or zero for none
     sector*: Option[int]             ## one-based sector, or zero for all
 
-  MapColourSide* = enum ## The stations coloured by faults or mean RMS.
+  MapColourSide* = enum ## The stations selected for colouring.
     mcsReceivers = "receivers"
     mcsSources = "sources"
 
@@ -69,7 +69,7 @@ type
   MapOptionEdit* = object         ## A partial edit of the Map window's saved options.
     spreadTemplate*: TemplateEdit ## lines, channels and the box, each optional
     fold*: FoldEdit               ## layer, bins, offsets and sectors, each optional
-    colourBy*: Option[ColourBy]   ## off, faults or mean RMS
+    colourBy*: Option[ColourBy]   ## off, faults, mean RMS or mean SNR
     colourSide*: Option[MapColourSide]
       ## receivers or sources
     colourComponent*: Option[MapColourComponent]

@@ -784,7 +784,9 @@ Omitted fields keep their current values, including fields inside `spreadTemplat
   sectors in effect after this edit is refused, not clamped. A change of offsets or sectors
   clears a pick that no longer exists. Setting a class clears the sector, and setting a sector
   clears the class. Two picks above zero are refused. A zero beside a pick is accepted.
-- `colourBy` is `off`, `faults` or `mean RMS`. `colourSide` is `receivers` or `sources`.
+- `colourBy` is `off`, `faults`, `mean RMS` or `mean SNR`. `colourSide` is `receivers` or
+  `sources`. The map part's `colourBy` returns the selected `kind`, `side` and `component`.
+  Mean SNR pools dB over measured units for the chosen side and component.
   `colourComponent` is `all traces`, `hydrophone`, `vertical`, `inline` or `crossline`.
   `folderShots` is a boolean.
 

@@ -53,6 +53,7 @@ type
     cbOff = "off"
     cbFaults = "faults"
     cbRms = "mean RMS"
+    cbSnr = "mean SNR" ## Mean dB per measured unit.
 
   MapGroup* = enum
     ## A group of the map's layers.

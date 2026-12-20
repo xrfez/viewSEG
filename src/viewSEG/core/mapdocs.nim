@@ -78,7 +78,7 @@ const
     "the map."                           ## what the Layers popover says when no underlay is listed
   FoldNames*: array[FoldKind, string] = ["Pre-plot fold", "Actual fold", "Fold difference"]
     ## the fold layers' names
-  ColourByItems*: array[ColourBy, string] = ["Off", "Faults", "Mean RMS"]
+  ColourByItems*: array[ColourBy, string] = ["Off", "Faults", "Mean RMS", "Mean SNR"]
     ## the choices of the Colour by list
   ColourSides*: array[2, string] = ["Receivers", "Sources"]
     ## the choices of the list that picks the stations to colour
@@ -144,7 +144,7 @@ const
       moMore: row("more", "Map settings", "Where the map describes the point under the " &
         "pointer, and the unit of its lengths"),
       moColourBy: row("colour.by", "Colour by", "Colour each survey station by its stored " &
-        "faults, or by its mean RMS. Unmeasured stations stay a labelled no-data colour."),
+        "faults, mean RMS or mean SNR. Unmeasured stations stay a labelled no-data colour."),
       moColourSide: row("colour.side", "Colour by, stations list (beside Colour by)"),
       moColourComponent: row("colour.component",
         "Colour by, traces list (beside the stations)"),
@@ -360,7 +360,7 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
     explain = rulerTip(lengthUnitName(st.shownLengths.unit)))
   result.add described(moMore, "", refused = NoPopoverCommand)
   result.add described(moColourBy, $m.colourBy, MapChange &
-    "colourBy: \"off\", \"faults\" or \"mean RMS\")" &
+    "colourBy: \"off\", \"faults\", \"mean RMS\" or \"mean SNR\")" &
     NeedsKeep)
   let colourOff = if m.colourBy == cbOff: "Shown once Colour by is not Off" else: ""
   result.add described(moColourSide, ColourSides[m.colourSide].toLowerAscii,

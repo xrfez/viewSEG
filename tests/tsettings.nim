@@ -253,6 +253,18 @@ proc main*() =
     doAssert s.map.colourBy == cbOff and s.map.colourSide == 0 and s.map.colourComponent == -1 and
       problems.len == 3, $s.map.colourSide & " " & $s.map.colourComponent & " " & $problems
 
+  block meanSnrColour:
+    # Before adding the snr choice, reading it fell back to Off.
+    var problems: seq[string] = @[]
+    let s = readSettings("(settings (version 1) (map (colourBy snr) (colourSide 1) " &
+      "(colourComponent 2)))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0 and $s.map.colourBy == "mean SNR",
+      "settings did not read the snr choice: " & $problems
+    let saved = settingsDocument(s)
+    doAssert "(colourBy snr)" in saved, "settings did not write the snr key"
+    doAssert readSettings(saved, "settings.nif", Settings(), problems).map == s.map,
+      "Mean SNR map settings did not round-trip"
+
   block foldBounds:
     let base = Settings(map: MapOptions(foldAlong: 25, foldAcross: 50, foldSectors: 8,
       positionTolerance: 10, foldOffsets: "0, 100"))

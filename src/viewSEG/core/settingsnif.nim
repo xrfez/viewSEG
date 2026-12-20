@@ -116,7 +116,7 @@ const
   LengthNames: array[LengthUnit, string] = ["inch", "cm"]
   MapInfoNames: array[MapInfo, string] = ["popup", "strip"]
   MapLengthNames: array[MapLengths, string] = ["survey", "metres", "feet", "usFeet"]
-  ColourByNames: array[ColourBy, string] = ["off", "faults", "rms"]
+  ColourByNames: array[ColourBy, string] = ["off", "faults", "rms", "snr"]
   MapGroupNames: array[MapGroup, string] = ["preplot", "recorded", "underlays"]
   TemplateShapeNames: array[TemplateShape, string] = ["patch", "box"]
   MapFilterNames: array[MapFilter, string] = ["dead", "undecodable", "killed", "noisy",
