@@ -13,8 +13,9 @@ through 30 June 2026. A time after that date is still read, with the last offset
 a choice of **+1** or **-1**. A leap second takes effect at 00:00:00 UTC on the first of that
 month, and it must come after the last entry. **+1** puts GPS one second further ahead of UTC;
 **-1** puts it one second less. A line under the fields says that, or, in a warning colour, why
-the leap cannot be added; **Apply** is dim while it cannot. When the new leap is later than the
-date the table is known complete through, that date becomes the new leap's date.
+the leap cannot be added. Hover over a dimmed **Apply** to see the same warning.
+When the new leap is later than the date the table is known complete through, that date
+becomes the new leap's date.
 
 **Remove last** drops a leap second added here, not one the program ships with, and is dim
 otherwise. **Reload** reads the file again; it is dim when there is no settings folder.

@@ -47,6 +47,8 @@ type
       ## Whether a plot's drawing area was marked in the last frame.
     generateExplain*: proc (): GenerateExplain {.closure.}
       ## The explanations of Generate's previews, as drawn in the last frame.
+    leapProblem*: proc (): string {.closure.}
+      ## Why the open Leap seconds window refuses Apply, or empty when there is no refusal.
     reopenOptions*: proc (): seq[OptionDoc] {.closure.}
       ## The Reopen dialog's current rows, including edits while it is open.
     seismicOptions*: proc (): seq[OptionDoc] {.closure.}

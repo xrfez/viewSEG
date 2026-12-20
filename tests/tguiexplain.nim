@@ -1,3 +1,5 @@
+## Checking an unopened draft refused Apply before the Leap seconds window opened.
+## With the date instructions as the disabled Apply tooltip, the January 2020 hover failed.
 ## Drawing "Slice the folder" literally while its row said "Slice every recording"
 ## failed the runFolder label comparison.
 ## Editing Close and the file name explanation in the Slice table while drawing the
@@ -474,6 +476,9 @@ proc main*() =
       step(window & " " & id & " tooltip matches the named read", start,
         proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
 
+    step("Apply has no draft before the window opens", proc (f: FrameInfo) =
+      let row = f.report("""{"parts":["leapOptions"]}""")["leapOptions"]["options"][4]
+      doAssert(row["available"].getBool, "closed Leap seconds window refused Apply"), after(2))
     point("plot.data")
     step("the trace menu", proc (f: FrameInfo) =
       f.pressMouse(pointAt, true, 3)
@@ -1858,6 +1863,33 @@ proc main*() =
       reportTip("Leap seconds", "leap", id, "leap." & id)
     for id in ["year", "month", "plus", "minus", "apply", "remove", "reload", "reset"]:
       leapTip(id)
+
+    # Add January 2027 so January 2020 precedes the last entry.
+    click("leap.apply")
+    step("focus the leap year", proc (f: FrameInfo) =
+      let rect = f.markOf("leap.year")
+      let pos = vec2(rect.pos.x + 10, rect.centre.y)
+      f.moveMouse(pos)
+      f.pressMouse(pos, true, 1)
+      f.pressMouse(pos, false, 1), after(3))
+    step("enter January 2020", proc (f: FrameInfo) =
+      f.typeText("2020")
+      f.pressKey(skEnter, true)
+      f.pressKey(skEnter, false), after(4))
+    point("leap.apply")
+    var leapCutFrames = 0
+    step("disabled Apply explains January 2020", noop, proc (f: FrameInfo): bool =
+      const Why = "leap date must be after 2027-1-1"
+      result = drawsTooltip(Why, "disabled Apply", leapCutFrames)
+      if result:
+        let draw = igFindWindowByName(leapwords.WindowTitle.cstring).DrawList
+        doAssert drawsLabel(draw, f.markOf("leap.year"), "2020"), "expected Year 2020"
+        doAssert drawsLabel(draw, f.markOf("leap.month"), "1"), "expected Month 1"
+        doAssert drawsLabel(draw, f.markOf("leap.why"), Why, ImVec2_c()), "Apply warning differs"
+        let row = f.report("""{"parts":["leapOptions"]}""")["leapOptions"]["options"][4]
+        doAssert row["id"].getStr == "leap.apply" and not row["available"].getBool
+        doAssert row{"whyNot"}.getStr == Why and row["explain"].getStr == Why)
+    click("leap.reset")
 
     var at = 0
     var started = false

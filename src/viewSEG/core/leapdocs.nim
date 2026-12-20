@@ -15,7 +15,7 @@ type LeapOption* = enum
 
 const AddHelp* = "A leap second takes effect at 00:00:00 UTC on the first of a month, " &
   "after the last entry. +1 puts GPS one second further ahead of UTC; -1, one second less."
-  ## The Apply tooltip and the instruction beneath the date fields.
+  ## The instruction beneath the date fields.
 
 func row(option: LeapOption; label, explain: string; action: CommandKind;
     why = ""): OptionDoc =
@@ -26,16 +26,21 @@ func row(option: LeapOption; label, explain: string; action: CommandKind;
     result.whyNot = why
     result.explain = why
 
-proc leapDocs*(path: string): array[LeapOption, OptionDoc] =
+func applyRow*(why: string): OptionDoc =
+  ## Gives Apply its tooltip and availability after the date fields have been edited.
+  row(lpApply, "Apply", "Add the leap second entered above.", ckAddLeap, why)
+
+proc leapDocs*(path: string; addWhy = ""): array[LeapOption, OptionDoc] =
   ## Returns the controls for the leap-second file at `path`. An empty path
-  ## means there is no settings folder. Apply checks the user's draft on screen.
+  ## means there is no settings folder. Pass the open window's draft refusal
+  ## in `addWhy`, or an empty string when there is no refusal.
   result[lpYear] = row(lpYear, "Year", "The year the leap second takes effect (1972 to 2099).",
     ckAddLeap)
   result[lpMonth] = row(lpMonth, "Month", "The month the leap second takes effect (1 to 12).",
     ckAddLeap)
   result[lpPlus] = row(lpPlus, "+1", "Put GPS one second further ahead of UTC.", ckAddLeap)
   result[lpMinus] = row(lpMinus, "-1", "Put GPS one second less ahead of UTC.", ckAddLeap)
-  result[lpApply] = row(lpApply, "Apply", AddHelp, ckAddLeap)
+  result[lpApply] = applyRow(addWhy)
   result[lpRemove] = row(lpRemove, "Remove last",
     "Remove the last leap second added here. Shipped entries are kept.", ckRemoveLeap,
     removeLeapProblem())

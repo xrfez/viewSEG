@@ -1,3 +1,5 @@
+## Calling a missing leap draft hook crashed the named read without a frontend.
+## Reusing the date instructions for Apply failed the enabled tooltip check.
 ## Without the missing project reason, Slice asks for a template or set in a closed project.
 ## Without a written file check, Open the sliced file is available before a slice.
 ## Without sliceOptions the named read fails. Removing its selection checks leaks rows
@@ -3883,6 +3885,7 @@ proc main*() =
           doAssert row.hasKey("whyNot") != enabled, id & " reason"
           if not enabled:
             doAssert row["explain"] == row["whyNot"], id & " tooltip reason"
+        doAssert rows[4]["explain"].getStr == "Add the leap second entered above."
         if not canRemove:
           doAssert rows[5]["whyNot"].getStr ==
             "Only a leap second added here can be removed, not one the program ships with."

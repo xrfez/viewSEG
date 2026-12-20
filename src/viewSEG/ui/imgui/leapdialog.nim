@@ -28,6 +28,11 @@ proc open*(ui: var LeapUi) =
   ui.shown = true
   ui.bringUp = true
 
+proc draftProblem*(ui: LeapUi): string =
+  ## Returns the open window's Apply refusal, or an empty string when none is shown.
+  if ui.shown: addLeapProblem(ui.year, ui.month, ui.step)
+  else: ""
+
 proc button(row: OptionDoc; enabled: bool; marks: var Marks): bool =
   if not enabled: igBeginDisabled(true)
   result = igButton(row.label.cstring, ImVec2_c(x: 0, y: 0))
@@ -47,7 +52,8 @@ proc steppedWidth(sample: string): float32 =
 proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Command] =
   ## The window, while it is open. Apply, Remove, Reload and Reset post a
   ## command when they can; a candidate that would be refused is dim. Labels
-  ## and tooltips come from the Leap seconds controls read.
+  ## and tooltips come from the Leap seconds controls read. A dimmed Apply
+  ## repeats the warning beneath the fields on hover.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(WindowTitle.cstring)
@@ -114,8 +120,9 @@ proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Co
     marks.mark(rows[lpMinus].id)
     marks.mark("leap.step")
     tipAlways(rows[lpMinus].explain)
-    let addWhy = addLeapProblem(ui.year, ui.month, ui.step)
-    let said = if addWhy.len > 0: addWhy else: rows[lpApply].explain
+    let addWhy = ui.draftProblem()
+    let apply = applyRow(addWhy)
+    let said = if addWhy.len > 0: addWhy else: AddHelp
     if addWhy.len > 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 28)
@@ -123,7 +130,7 @@ proc drawLeap*(ui: var LeapUi; st: AppState; t: Theme; marks: var Marks): seq[Co
     igPopTextWrapPos()
     if addWhy.len > 0: igPopStyleColor(1)
     marks.mark("leap.why")
-    if button(rows[lpApply], addWhy.len == 0, marks):
+    if button(apply, addWhy.len == 0, marks):
       result.add Command(kind: ckAddLeap, leapYear: ui.year, leapMonth: ui.month,
         leapStep: ui.step)
     igSeparator()
