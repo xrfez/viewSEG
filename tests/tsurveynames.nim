@@ -18,7 +18,6 @@ import viewSEG/core/state {.all.}
 from viewSEG/core/app/surveystate import releaseSurvey
 from viewSEG/core/app/surveyrequest import noteX
 from viewSEG/core/flows/survey import startJoin
-from viewSEG/core/reads/project import contentsListed
 import utils/[fixtures, records, waiting]
 
 type
@@ -81,7 +80,9 @@ proc conflicts(route: Route) =
     for listed in [false, true]:
       if listed: st.browse(fx.dir)
       for path in [input.x, west]:
-        doAssert (scXRecords in st.contentsListed(path)) == listed, path
+        let i = st.fileList.find(path)
+        doAssert (i >= 0) == listed, path
+        if listed: doAssert st.fileList.entries[i].kind == fkSpsRelation, path
       for mapped in [false, true]:
         for reverse in [false, true]:
           let (a, b) = if reverse: (west, input.x) else: (input.x, west)

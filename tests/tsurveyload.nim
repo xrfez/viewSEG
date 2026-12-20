@@ -73,7 +73,6 @@ from viewSEG/core/app/surveyrequest import initSurveyFileSpec, initSurveyRequest
 from viewSEG/core/flows/survey import startJoin
 import viewSEG/core/state {.all.}
 from viewSEG/core/reads/panels import surveyLengthUnit
-from viewSEG/core/reads/project import contentsListed
 import viewSEG/view/filetable
 import privatefiles
 import utils/[fixtures, owntime, waiting]
@@ -818,9 +817,9 @@ proc main*() =
       st.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert st.settle(not st.fileList.scanning)
       for path in [letter, named]:
-        doAssert st.contentsListed(path) == {scORecords}, path.extractFilename & " listed domain"
         let e = st.fileList.find(path)
-        doAssert e >= 0 and st.fileList.entries[e].typeText == "SPS O",
+        doAssert e >= 0 and st.fileList.entries[e].kind == fkSpsReceiverRelation and
+          st.fileList.entries[e].typeText == "SPS O",
           path.extractFilename & " file-list label"
         st.load(path)
         doAssert st.settle(st.survey.findFile(path) >= 0)

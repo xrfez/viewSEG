@@ -26,7 +26,6 @@ import ../outputnames
 import ../outputtext
 import ../stationmoves
 import ../shotlog
-import ../survey
 import ../vendormaps
 import parseSEG
 import std/strutils
@@ -77,14 +76,6 @@ proc surveyNotice*(state: AppState): string =
       not state.survey.askingHeld and state.project.survey != srLoading and
       not state.dbFind.waits(state.project.dir):
     result = state.project.doc.missingSurveyWords
-
-func contentsListed*(state: AppState; path: string): set[SurveyContent] =
-  ## The records the file list identifies for survey file `path`. Uses the domain
-  ## determined by the scan for relations. Empty for an unlisted or mixed survey file.
-  let e = state.files.find(path)
-  if e < 0: return {}
-  contentsOf(state.files.entries[e].kind)
-
 
 func settingsGridFolder*(state: AppState): string {.inline.} =
   ## The settings grid path supplied by the frontend, or "" before it is supplied.

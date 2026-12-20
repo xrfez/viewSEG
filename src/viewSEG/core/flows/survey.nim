@@ -30,7 +30,7 @@ from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recor
   recordsWanted
 from ../reads/helpers import onTheMap, plural
 from ../reads/panels import joinedOf, joinedRelations, keptJoin, surveyLoading
-from ../reads/project import contentsListed, surveyNotice
+from ../reads/project import surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
 from ../reads/survey import fileNames, gridFolders, importing, joinOptions, mapCrs,
   moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
@@ -244,21 +244,13 @@ proc takeChecked*(state: var AppState; m: sink Msg) =
       m.duplicates)
 
 func importRefusal(state: AppState; path: string): string =
-  ## Why survey file `path` is not loaded now: an import is under way that reads a file of
-  ## its kind (or the file's kind is not known before it is read); "" when it may be.
-  if not state.importing or state.survey.joining.auto: return "" # (the project's own match is none)
-  let name = path.extractFilename
-  let kinds = state.contentsListed(path)
-  let orCancel = if state.inProject and not state.survey.joining.carried: "" else: " or cancel it"
-  var first = ""
-  for f in state.survey.joining.files:
-    let theirs = state.contentsListed(f.path)
-    if first.len == 0: first = f.path.extractFilename
-    if f.path == path or kinds == {} or theirs == {} or kinds * theirs != {}:
-      return f.path.extractFilename & " is being imported: wait for the import" & orCancel &
-        ", then load " & name & "."
-  if kinds == {}:
-    return "A survey import is under way: wait for it" & orCancel & ", then load " & name & "."
+  ## A delayed Open can reach this point during an import. Its label cannot tell
+  ## which layers it would replace. An automatic match reads only the held geometry.
+  result = ""
+  if state.importing and not state.survey.joining.auto:
+    let orCancel = if state.inProject and not state.survey.joining.carried: "" else: " or cancel it"
+    result = "A survey is being imported. Wait for it" & orCancel & ", then load " &
+      path.extractFilename & "."
 
 proc placeOfSurvey*(state: AppState; path: string): FilePlace =
   ## Uses the source chosen for the original, or the system kept on its held entry.
@@ -332,7 +324,8 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
   ## numbers as the import's options `lines` say, unless it is being loaded
   ## already, or is loaded as the file list says it is now with those
   ## options; `quiet` says nothing then. A file the project keeps is placed from
-  ## the system recorded on its entry.
+  ## the system recorded on its entry. During an import or a carried rematch,
+  ## a new load is refused even if its label differs from every imported file.
   let name = path.extractFilename
   let place = state.placeOfSurvey(path)
   let refusal = state.importRefusal(path)

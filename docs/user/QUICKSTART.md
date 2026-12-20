@@ -137,8 +137,9 @@ R and S file, then an S file), Messages warns that no R file is loaded now. An i
 replaces a file the project holds skips that warning because the missing kind may
 still be in the database. A project import merges stations from the selected files.
 Choose only one X file per import. Untick the loaded X before importing its replacement.
-While a project import runs, a file of a kind it reads is not loaded. Messages tells you to
-wait for the import to finish before loading the file.
+Wait for the import to finish before loading another survey file. Even a file with a
+different label can replace the layers being imported. If an earlier Open identifies a
+survey file during the import, Messages tells you when to try again.
 
 **File > Open recent** lists the files and the folders opened last (the start screen
 shows the newest ones); the file dialogs start in the folder of the last file opened. Every file and

@@ -58,12 +58,13 @@
 ## Protecting b.x after reopen blocked export to that discarded original.
 ## Preserving the interrupted section on read made it survive the save to disk.
 ## With .sps in the extension table, west.sps (X records) and mixed.sps loaded while
-## survey.r and survey.x were imported.
+## survey.r and survey.x were imported. Comparing file labels let mixed.s load
+## during a rematch and replace the R and X layers despite its S label.
 
 import std/[assertions, importutils, json, math, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/[exporttaken, filesystem, projectnif, state]
-from viewSEG/core/flows/survey import loadSurvey, projectChanged
+from viewSEG/core/flows/survey import loadSurvey, projectChanged, startJoin
 from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
 import utils/[fixtures, steps, waiting]
@@ -454,37 +455,40 @@ proc main*() =
   var gate: Gate
 
   block spsRefusedMidImport:
-    # .sps names no kind: a file of X records, or of several kinds, waits for an import
-    # that reads an X file, as the Files window tells it by its records. User commands are
-    # refused while any import runs; this is the load of an Open admitted before it.
-    withFixtures fx:
-      let path = fx.stationsSegd()
-      let survey = fx.surveySps()
-      let x = readFile(survey.x)
-      writeFile(fx.dir / "west.sps", x)
-      writeFile(fx.dir / "mixed.sps", x & readFile(survey.r).splitLines.filterIt(
-        not it.startsWith('H')).join("\n"))
-      var st = initAppState()
-      st.apply Command(kind: ckBrowse, paths: @[fx.dir])
-      doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
-      st.opened(path)
-      installSteps()
-      let phase = "reading " & survey.r.extractFilename & " (1 of 2)"
-      holdStep(phase)
-      try:
-        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
-          joinFiles: sps(survey.r, survey.x))
-        doAssert st.settle(inStep(phase).len == 1 and st.importing)
-        for name in ["west.sps", "mixed.sps"]:
-          # As an Open admitted before the import loads its file when the file is told.
-          st.loadSurvey(fx.dir / name)
-          doAssert st.log.anyIt(" is being imported" in it.text and ("load " & name) in it.text),
-            name & " loaded mid-import"
-          doAssert not st.surveyLoading(fx.dir / name), name & " is loading mid-import"
-      finally:
-        releaseStep(phase)
-      doAssert st.settle(st.joinUnderWay.job == NoJob and st.jobs.active.len == 0)
-      st.shutdown()
+    # An Open admitted before the import finishes identifying its file during the read.
+    for carried in [true, false]:
+      withFixtures fx:
+        let path = fx.stationsSegd()
+        let survey = fx.surveySps()
+        let x = readFile(survey.x)
+        let mixed = x & readFile(survey.r).splitLines.filterIt(not it.startsWith('H')).join("\n")
+        writeFile(fx.dir / "west.sps", x)
+        writeFile(fx.dir / "mixed.sps", mixed)
+        writeFile(fx.dir / "mixed.s", mixed)
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckBrowse, paths: @[fx.dir])
+        doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+        let entry = st.fileList.find(fx.dir / "mixed.s")
+        doAssert entry >= 0 and st.fileList.entries[entry].kind == fkSpsSource, "mixed.s label"
+        st.opened(path)
+        installSteps()
+        let phase = "reading " & survey.r.extractFilename & " (1 of 2)"
+        holdStep(phase)
+        try:
+          let cmd = Command(kind: ckJoin, joinFile: st.sessions[0].id,
+            joinFiles: sps(survey.r, survey.x))
+          if carried: st.startJoin(0, cmd, carried = true)
+          else: st.apply(cmd)
+          doAssert st.settle(inStep(phase).len == 1 and st.importing)
+          for name in ["mixed.s", "west.sps", "mixed.sps"]:
+            st.loadSurvey(fx.dir / name)
+            doAssert not st.surveyLoading(fx.dir / name), name & " is loading mid-import"
+            doAssert st.log.anyIt(" is being imported" in it.text and
+              it.text.endsWith("load " & name & ".")), name & " loaded mid-import"
+        finally:
+          releaseStep(phase)
+        doAssert st.settle(st.joinUnderWay.job == NoJob and st.jobs.active.len == 0)
 
   block cancelled:
     withFixtures fx:

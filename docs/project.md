@@ -374,8 +374,11 @@ Database > Import runs, a second survey request is refused with “Survey work i
 try again when it ends”. While a newly opened project checks what survey its database
 holds, the refusal says “The project's survey is being checked: try again in a moment”.
 Open, Browse and dropped files may need to identify the file first. Messages gives the
-reason captured when you requested the file. Close project, quit and project switching
-wait for active survey work. A map-only load or a session-only join leaves the project
+reason captured when you requested the file. If Open identifies a survey file after
+an import or a rematch of reopened files has started, the load is refused even when the
+filenames indicate different kinds. A file labelled **SPS S** can hold both receivers
+and relations. Close project, quit and project switching wait for active survey work.
+A map-only load or a session-only join leaves the project
 tables as they were.
 The same refresh runs with no seismic file open. A map-only import summarizes
 coordinate warnings with station names and a count of any remaining stations.
