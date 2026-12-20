@@ -2,7 +2,8 @@
 ## check let a good file mask a bad one. Without the point requirement X alone cleared
 ## the stations. Without filtering, incomplete points reached the map and match and
 ## a bad X or O passed beside valid R. Omitting the warning hid the unread count.
-## The format refusal for an empty input gave no count.
+## The format refusal for an empty input gave no count. Judging relations by the SPS 1.0
+## name rule on Overwrite dropped an SPS 2.1 X with a text source line that Merge stages.
 
 import std/[assertions, json, os, sequtils, strutils, tables]
 import parseSEG
@@ -147,6 +148,17 @@ proc main*() =
       st.load([partial])
       doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == 1 and
         st.project.doc.store.relations == 1, "unmapped names and zeros must count"
+      let named21 = fx.dir / "named.x"
+      var line21 = encodeSps(readSps(input.x).relations[0], sps21)
+      let span = specRelationColumns(sps21)[rfSrcLine]
+      line21[span.first - 1 .. span.last - 1] = align("WEST", span.last - span.first + 1)
+      writeFile(named21, "H00 SPS format version num.     SPS 2.1;\n" & line21 & "\n")
+      for overwrite in [false, true]:
+        let paths = if overwrite: @[input.r, named21] else: @[named21]
+        st.load(paths, overwrite = overwrite)
+        doAssert st.joinReport.outcome != joFailed and st.project.doc.store.relations == 1,
+          "a text source line in SPS 2.1 was dropped: " & st.joinReport.words.join(" ")
+      doAssert heldRows(st.recordsFile) == HeldRows(files: 2, receivers: Channels, x: 1)
 
     writeFile(partial, mixed)
     for direct in [false, true]:
