@@ -219,7 +219,7 @@ proc newJobCountInputs*(table: ref ShotTableView; joined: JoinedSurvey;
   ## no shots) and `joined`, whose receiver stations the job reads on its own thread:
   ## nothing here copies a row or a station, and the caller keeps both alive until the work
   ## is back (the app's `holdRef`). `shots` holds the X records, `receivers` the O records,
-  ## loaded or derived (nil: none, and every gather of that kind is unmatched). With a
+  ## loaded or derived (nil: the scan can derive O records from its X records). With a
   ## `grid`, fold is counted too. A side's rows past the in-memory bound, and the fold's
   ## identities, spill to a file in `scratchDir` (the program's index cache folder, else the
   ## temp folder; never a data folder).
@@ -581,7 +581,7 @@ type
     deriveFrom: ptr SurveyGeometry
       ## with no `receiverTemplate`: the X records the receiver gathers' O records are derived
       ## from, by the first receiver gather measured (`derived`); nil for none
-    derived: ptr OnceGeometry ## the O records derived, the job's own
+    derived: ptr OnceGeometry ## the O records derived, shared by the preview or Add
     traceMatch: TraceMatch
     templates: bool ## the template is asked for, and some relation records are given
     join: ptr JoinedSurveyObj ## what is joined to each file (nil: nothing)
@@ -654,6 +654,19 @@ proc qualityFile(edits: Table[string, FileEdits]; forced: Table[string, Recordin
     result.forced = true
     result.forcedKind = forced[key]
 
+proc receiverRecords[C: JobContext | ItemContext](a: ptr QualityItems;
+    ctx: C): ptr SurveyGeometry =
+  ## The ready O records or the derivation shared by the noise check and the job count.
+  result = a.receiverTemplate
+  if a.deriveFrom != nil:
+    ctx.checkCancelled()
+    let x = a.deriveFrom
+    result = builtOnce(a.derived, ctx, proc (g: var SurveyGeometry) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        g = derivedReceiverRecords(x[])
+        discard derivedBuilds.fetchAdd(1))
+    ctx.checkCancelled()
+
 proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
     {.nimcall, gcsafe.} =
   ## Opens file `i`, tells its side and, when it has one, measures it into a build of its own.
@@ -711,17 +724,9 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
             let alone = a.files.len == 1 or a.sizes[i] * 2 > a.budget
             workers = newProcessPool(if alone: a.wide else: a.narrow)
           let shot = fileSide.side == rsShot
-          var relation = if shot: a.shotTemplate else: a.receiverTemplate
-          if not shot and relation == nil and a.deriveFrom != nil and s.gathers.len > 0:
-            # the O records derived from the X records, once for the job, by the first
-            # receiver gather measured
-            it.checkCancelled()
-            let x = a.deriveFrom
-            relation = builtOnce(a.derived, it, proc (g: var SurveyGeometry) {.gcsafe.} =
-              {.cast(gcsafe).}:
-                g = derivedReceiverRecords(x[])
-                discard derivedBuilds.fetchAdd(1))
-            it.checkCancelled()
+          let relation = if shot: a.shotTemplate
+            elif a.noise.templateOnly and s.gathers.len > 0: a.receiverRecords(it)
+            else: a.receiverTemplate
           var killed = a.files[i].killed
           if a.rules.anyKill: # one pass over this file's keys, only with a rule that kills
             for t in a.rules.ruleTraces(s.filePtr[], 0 ..< s.file.len, rkKilled): killed.incl t
@@ -764,32 +769,32 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
     s = nil
     clearCycleRoots()
 
-proc feed(st: var ScanState; feeds: openArray[JobGatherFeed]) =
+proc feed(st: var ScanState; feeds: openArray[JobGatherFeed]; o: ptr SurveyGeometry) =
   ## Adds a file's gathers to the selection's job reduction. A failure of its workspace
   ## stops the reduction (`jobWhy`); the report goes on.
   try:
     for g in feeds:
       if g.shot:
         st.rows.addShotGather(st.plan, g.query, g.calls, g.traces)
-      elif st.job.receiversAt != nil:
-        st.rows.addReceiverGather(st.plan, st.job.receiversAt[], g.station, g.traces)
+      elif o != nil:
+        st.rows.addReceiverGather(st.plan, o[], g.station, g.traces)
       else:
         st.rows.addReceiverGather(st.plan, SurveyGeometry(), g.station, g.traces)
   except CatchableError as e:
     st.jobWhy = if e.msg.len > 0: e.msg else: $e.name
 
-proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne; round: int;
-    untold: UntoldKind) =
+proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne;
+    args: ptr QualityItems; ctx: JobContext) =
   ## Takes what file `path` came to, as the files before it were: the files are taken in
   ## order, so a mix seen by the files before this one leaves it only counted.
   var why = one.why
   var shortWhy = ""
   if one.missingDone and st.missingOn:
-    st.missing.noteMissing(path, one.missingRel, move one.missing, untold)
-  if round == 0 and one.seismic: st.read.add path
+    st.missing.noteMissing(path, one.missingRel, move one.missing, args.untold)
+  if args.round == 0 and one.seismic: st.read.add path
   if one.sided:
     if one.chose:
-      st.takenAs = if untold == ukShot: rsShot else: rsReceiver
+      st.takenAs = if args.untold == ukShot: rsShot else: rsReceiver
       inc st.taken
     if one.deferred:
       st.deferred.add (path: path, why: one.sideWhy)
@@ -806,7 +811,11 @@ proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne; round
           let side = if one.side == rsReceiver: ssSources else: ssReceivers
           st.builds[side].absorb one.build
           st.unread.add one.unread
-          if st.job != nil and st.jobWhy.len == 0: st.feed(one.feeds)
+          if st.job != nil and st.jobWhy.len == 0:
+            let o = if one.side == rsReceiver and st.job.receiversAt == nil and one.feeds.len > 0:
+                args.receiverRecords(ctx)
+              else: st.job.receiversAt
+            st.feed(one.feeds, o)
           shortWhy = one.shortWhy
   if why.len > 0: st.unread.add (path: path, why: why)
   if shortWhy.len > 0: st.unread.add (path: path, why: shortWhy)
@@ -829,7 +838,7 @@ proc runRound(ctx: JobContext; st: ptr ScanState; args: ptr QualityItems; at: se
   proc take(k: int; outcome: sink ItemOutcome[QualityOne]) {.closure, gcsafe.} =
     if ctx.cancelled: raise newException(JobCancelledError, "cancelled")
     if outcome.ok:
-      st[].apply(args.files[k].path, at[k], outcome.value, args.round, args.untold)
+      st[].apply(args.files[k].path, at[k], outcome.value, args, ctx)
       if st.counts.isMixed: args.mixed.store(true)
     elif outcome.failure.cancelled:
       raise newException(JobCancelledError, "cancelled")
@@ -876,7 +885,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
     relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
-    amplitude: AmplitudeParams; jobCounts: JobCountScan; minSnrDb = none(float64);
+    amplitude: AmplitudeParams; jobCounts: JobCountScan; derived: var OnceGeometry;
+    minSnrDb = none(float64);
     folder = "";
     fileOut: ptr JobFileRows = nil; fileSide: ptr ReportSide = nil) =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
@@ -906,10 +916,9 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     ctx.checkCancelled()
     # no O records given: those of `relations`, else derived from its X records, once, when a
     # receiver gather is measured (a scan of shot gathers derives none)
-    var derived = OnceGeometry()
     var oRecords = receivers
     var deriveFrom: ptr SurveyGeometry = nil
-    if oRecords == nil and relations != nil and noise.templateOnly:
+    if oRecords == nil and relations != nil:
       if relations[].relationCount(rdReceiver) > 0: oRecords = relations
       elif relations[].relationCount(rdSource) > 0: deriveFrom = relations
     # the files, each path once (compared normalised)
@@ -1032,12 +1041,15 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: ptr
   ## the work is back (`Jobs.workingOn`; the app's `holdGeometry`). So are `join.survey` and
   ## `sink`: the work fills the sink through its address and touches no `ref` (the app's
   ## `holdRef`). With `jobCounts.inputs`, the same pass reduces the files to the job's
-  ## subtotal (`QualityJobResult.jobCounts.traces`). Rows, fold, issues and a spill file
-  ## are dropped when the scan finishes; Add counts each file afresh and does not read them.
+  ## subtotal (`QualityJobResult.jobCounts.traces`). Receiver job counts use the ready O
+  ## records or derive them from X even with the noise template filter off.
+  ## Rows, fold, issues and a spill file are dropped when the scan finishes. Add counts
+  ## each file afresh.
   let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
+    var derived = OnceGeometry()
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,
-      receivers, traceMatch, join, amplitude, jobCounts, minSnrDb)
+      receivers, traceMatch, join, amplitude, jobCounts, derived, minSnrDb)
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
@@ -1093,8 +1105,9 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
       raise newException(ValueError, CannotList)
     if noted != nil: noted.capped = capped
     ctx.checkCancelled()
+    var derived = OnceGeometry()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
-      relations, receivers, traceMatch, join, amplitude, jobCounts, minSnrDb, folder)
+      relations, receivers, traceMatch, join, amplitude, jobCounts, derived, minSnrDb, folder)
 
 proc relationsKey(st: AppState; domain: RelationDomain): string =
   ## Names the relation records of `domain` a scan is given (`qcRelations`), or for a receiver
@@ -1381,6 +1394,7 @@ type
     xAt, oAt: ptr SurveyGeometry
     join: QualityJoin
     derived: bool
+    derivedO: OnceGeometry
     access: RecordsAccess
     survey: Option[Binning]
   AddScan = ref AddScanObj
@@ -1396,7 +1410,7 @@ proc countOne(env: ptr AddEnv; ctx: JobContext; path: string): tuple[rows: JobFi
     scanInto(ctx, @[path], editsFor(@[path], scan.snap), nil, scan.cacheDir, scan.noise,
       scan.forced, scan.choice, false, scan.xAt, scan.oAt, scan.traceMatch, scan.join,
       scan.amplitude, JobCountScan(inputs: addr scan.mine[], receiversDerived: scan.derived),
-      fileOut = addr rows, fileSide = addr side)
+      scan.derivedO, fileOut = addr rows, fileSide = addr side)
     (rows, true, side in {rsShot, rsReceiver})
   except JobCancelledError:
     raise

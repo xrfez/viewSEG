@@ -15,8 +15,10 @@
 ## A shot table made of two logs' rows, with a joined survey, counts the expected subtotal
 ## and leaves the station tables of a scan without job counts and the figures of the Missing
 ## traces job.
+## Removing the geometry checks caused a nil dereference. Without the template filter check,
+## a scan with neither job counts nor a template filter derived O records.
 
-import std/[atomics, math, monotimes, options, os, strutils, tables, times]
+import std/[assertions, atomics, math, monotimes, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
 import processSEG/synth
@@ -103,11 +105,11 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op in {foOpen, foMapped, foHeaders} and path.endsWith(".sgd"): discard opens.fetchAdd(1)
 
 proc scan(paths: seq[string]; kind: RecordingKind; x, o: ref SurveyGeometry;
-    inputs: JobCountInputs; join = QualityJoin()): QualityJobResult =
+    inputs: JobCountInputs; join = QualityJoin(); templateOnly = true): QualityJobResult =
   let sink = QualitySink()
   let jobs = initJobs()
   let work = scanQuality(paths, initTable[string, FileEdits](), addr sink[], "",
-    NoiseSettings(templateOnly: true), forcedKinds(paths, kind),
+    NoiseSettings(templateOnly: templateOnly), forcedKinds(paths, kind),
     relations = (if x.isNil: nil else: addr x[]), receivers = (if o.isNil: nil else: addr o[]),
     join = join,
     jobCounts = JobCountScan(inputs: (if inputs.isNil: nil else: addr inputs[])))
@@ -353,11 +355,19 @@ proc main*() =
         Shot(timeUtcUs: some(shotTime(a)), sourceLine: 5, shotPoint: 1),
         Shot(timeUtcUs: some(shotTime(b)), sourceLine: 5, shotPoint: 2),
         Shot(timeUtcUs: some(1_700_000_300_000_000'i64), sourceLine: 5, shotPoint: 3)])
-      let inputs = tableInputs(shots, @[stationKey(20, 90, 0)], xs, o)
+      let inputs = tableInputs(shots, @[stationKey(20, 90, 0)], xs, o, scratchDir = scratch)
       let r = scan(@[a, b], rkReceiverSliced, xs, o, inputs)
       doAssert r.jobCountsWhy.len == 0, r.jobCountsWhy
       doAssert r.jobCounts.traces == 2, "the job subtotal: " & $r.jobCounts.traces
       unshownGone(r, "split receiver")
+      let noRelations = tableInputs(shots, @[stationKey(20, 90, 0)], nil, nil, scratchDir = scratch)
+      let unmatched = scan(@[a, b], rkReceiverSliced, nil, nil, noRelations)
+      doAssert unmatched.jobCountsWhy.len == 0 and unmatched.jobCounts.traces == 0,
+        "a receiver gather without X or O records must stay unmatched"
+      let before = derivedBuilds.load
+      discard scan(@[a], rkReceiverSliced, xs, nil, nil, templateOnly = false)
+      doAssert derivedBuilds.load == before,
+        "a scan without job counts or a template filter derived O records"
 
     block a_table_of_two_logs_rows_with_a_joined_survey_counts:
       # shot gathers 1/99 .. 1/102, the last in no log, each calling receivers the survey

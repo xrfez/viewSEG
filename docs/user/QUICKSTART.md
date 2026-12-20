@@ -658,7 +658,9 @@ leave the shot unmatched. When X runs at that source overlap, each run keeps its
 receivers (a channel both runs list is each run's). Trace Quality and the record's
 noise check use those same calls.
 With no O file loaded, the O records are derived from the X file, as the map
-derives them. A trace at a station the template does not list is not measured, is in no
+derives them. The job subtotal and **Add job counts** also use those derived records
+for receiver gathers, even with **Only inside the template** unticked.
+A trace at a station the template does not list is not measured, is in no
 row and in no figure, and is counted apart on a line **Left out as outside the template**
 (and in a column of the statistics file). Before that, the survey files loaded on the map,
 the join options and the station moves are joined to each file in memory, as for the

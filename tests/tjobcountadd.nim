@@ -82,6 +82,11 @@
 ## File and Folder Add in both reports, and Add by command, carry the preview's SNR
 ## tallies for each station and component group in both gather directions.
 ## Seen to fail with SNR dropped on the Add rescan: shot 1/99 had zero instead of four units.
+## Sliced receiver 10/1 and logged shot 1/99 give the same SNR and RMS totals with X records
+## alone as with O records ready. With empty geometry fed to the reducer, the X-only preview
+## failed with zero SNR and RMS units at shot 1/99.
+## Applying the receiver fallback to shot gathers failed with "jgkShot jcMissing preview O
+## derivations".
 
 import std/[assertions, atomics, math, options, os, strutils, tables, times]
 import parseSEG
@@ -93,6 +98,7 @@ import viewSEG/core/app/[foldcopy, jobcountadd, jobcountcommit, jobcountpark, jo
   mapfold]
 from viewSEG/core/records/jobcountrows import JobCountRow, JobCountRows, JobFileRows, JobOwner,
   JobTraceCounts, `[]`, contains
+from viewSEG/core/relationcheck import receiverRelationsBySource
 from viewSEG/core/records/jobqueries import ShotColumn
 import viewSEG/core/records/[foldread, jobcountread, jobcountswitches, jobcountwrite,
   queries, schema, storeprotocol, storethread]
@@ -932,35 +938,38 @@ proc rosterOf(): seq[StationKey] =
   for p in 1 .. 4: result.add stationKey(10, float64(p), 0)
 
 type
-  SnrTally = object
+  Tally = object
     sum: float64
     count: int64
-  StationSnr = object
-    all: SnrTally
-    groups: array[ckHydrophone..ckCrossline, SnrTally]
-  GatherSnr = object
-    shot: StationSnr
-    receivers: array[1..4, StationSnr]
+  TraceTallies = object
+    snr, rms: Tally
+  StationTallies = object
+    all: TraceTallies
+    groups: array[ckHydrophone..ckCrossline, TraceTallies]
+  GatherTallies = object
+    shot: StationTallies
+    receivers: array[1..4, StationTallies]
 
 # One scan at a time sends its rows to this tap. The test waits for job completion
 # before reading or resetting the captured values.
 var tappedShotTime: int64
-var tappedSnr: GatherSnr
+var tappedTallies: GatherTallies
 
-func snrOf(counts: JobTraceCounts): SnrTally =
-  SnrTally(sum: counts.snrSum, count: counts.snrCount)
+func talliesOf(counts: JobTraceCounts): TraceTallies =
+  TraceTallies(snr: Tally(sum: counts.snrSum, count: counts.snrCount),
+    rms: Tally(sum: counts.rmsSum, count: counts.rmsCount))
 
-func snrOf(row: JobCountRow): StationSnr =
-  result = StationSnr(all: snrOf(row.all))
+func talliesOf(row: JobCountRow): StationTallies =
+  result = StationTallies(all: talliesOf(row.all))
   for group in ckHydrophone..ckCrossline:
-    result.groups[group] = snrOf(row.components[group])
+    result.groups[group] = talliesOf(row.components[group])
 
-proc tapSnr(rows: JobCountRows) {.nimcall, gcsafe.} =
-  tappedSnr.shot = snrOf(rows.sources[tappedShotTime])
-  for p in low(tappedSnr.receivers)..high(tappedSnr.receivers):
+proc tapTallies(rows: JobCountRows) {.nimcall, gcsafe.} =
+  tappedTallies.shot = talliesOf(rows.sources[tappedShotTime])
+  for p in low(tappedTallies.receivers)..high(tappedTallies.receivers):
     let key = stationKey(10, float64(p), 0)
     if key in rows.receivers:
-      tappedSnr.receivers[p] = snrOf(rows.receivers[key])
+      tappedTallies.receivers[p] = talliesOf(rows.receivers[key])
 
 proc writeSnrGather(path: string; kind: JobGatherKind) =
   # The first-break fit needs a spread of arrivals. Only the listed receivers of
@@ -968,6 +977,7 @@ proc writeSnrGather(path: string; kind: JobGatherKind) =
   const Time = 1_700_000_000.0
   let receiver = kind == jgkReceiver
   let record = if receiver: 1.0 else: 7.0
+  let amplitude = 0.1 * sqrt(200.0)
   var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
     numSamples: 1000, time: Time, receiverGather: receiver))
   var samples: array[1000, float32]
@@ -990,19 +1000,22 @@ proc writeSnrGather(path: string; kind: JobGatherKind) =
     let firstBreak = 20.0 + 0.4 * k.offset
     for i in 0..<samples.len:
       let t = float64(i) * 2.0 - firstBreak
-      samples[i] = if t >= 0: float32(1.4 * sin(2.0 * PI * 25.0 * t / 1000.0)) else: 0.0'f32
+      samples[i] = if t >= 0: float32(amplitude * sin(2.0 * PI * 25.0 * t / 1000.0))
+        else: 0.0'f32
     samples.addNoise(0.1, int64(p))
     w.writeTrace(k, samples)
   doAssert w.close().len == 0, "file was not written: " & path
 
-proc assertStationSnr(got, want: StationSnr; label: string) =
+proc assertStationTallies(got, want: StationTallies; label: string) =
   doAssert got.all == want.all, label & " All: " & $got.all & " vs preview " & $want.all
   for group in ckHydrophone..ckCrossline:
     let (added, preview) = (got.groups[group], want.groups[group])
     doAssert added == preview, label & " " & $group & ": " & $added & " vs preview " & $preview
 
-proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = false) =
-  let label = $kind & " " & (if byCommand: "Add by command" else: $consumer)
+proc checkAddTallies(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = false;
+    readyO = true; templateOnly = true): GatherTallies =
+  let label = $kind & " " & (if byCommand: "Add by command" else: $consumer) &
+    (if readyO: "" else: " with X alone")
   let opened = projectWith("snr")
   var st = opened.st
   try:
@@ -1012,41 +1025,63 @@ proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = f
     createDir(folder)
     let path = folder / "snr.sgd"
     writeSnrGather(path, kind)
+    let folderPreview = consumer in {jcMissingFolder, jcQualityFolder}
+    let duplicate = receiver and folderPreview
+    if duplicate:
+      copyFile(path, folder / "copy.sgd")
     let time = shotTime(path)
     seedShot(st.recordsFile, time)
+    var noise = st.noiseInEffect
+    noise.templateOnly = templateOnly
+    st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: noise)
+    doAssert st.noiseInEffect.templateOnly == templateOnly, label & " noise template setting"
     let x = st.qcRelations(rdSource)[0]
-    if receiver:
+    if receiver and readyO:
       let ops = opened.dir / "data" / "door.o"
       let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
       doAssert writeSps(SpsFile(headers: @[header],
-        relations: x[].receiverRelations()), ops).len == 0
+        relations: x[].receiverRelationsBySource()), ops).len == 0
       st.apply Command(kind: ckLoadSurvey, paths: @[ops])
       doAssert st.settled(st.jobs.active.len == 0 and st.qcRelations(rdReceiver)[0] != nil),
         "the O records did not load"
     let o = st.qcRelations(rdReceiver)[0]
+    if not readyO:
+      doAssert o.isNil and x != nil, "the fixture needs X records without ready O records"
     let log = ShotView(rows: @[shotlog.Shot(timeUtcUs: some(time), sourceLine: 1, shotPoint: 99)])
     let inputs = tableInputs(log, rosterOf(), x, o, st.jobFoldGrid, opened.dir / "scratch")
     tappedShotTime = time
-    tappedSnr = GatherSnr()
-    jobRowsTap = tapSnr
-    let sink = if consumer in {jcMissingFolder, jcQualityFolder}:
+    tappedTallies = GatherTallies()
+    jobRowsTap = tapTallies
+    let before = derivedBuilds.load
+    let derivations = ord(not readyO)
+    let sink = if folderPreview:
         st.requestJobCountPreview(consumer, inputs, "snr", folder = folder)
       else:
         st.requestJobCountPreview(consumer, inputs, "snr", @[path])
     doAssert st.settled(st.jobCounts.previewStatus(consumer) == psReady and
       st.jobs.active.len == 0), label & " preview did not finish"
+    doAssert derivedBuilds.load - before == derivations, label & " preview O derivations"
     let sides = sink.result.sides
-    doAssert (sides.shots, sides.receivers) == (ord(not receiver), ord(receiver)),
+    doAssert (sides.shots, sides.receivers) == (ord(not receiver), ord(receiver) + ord(duplicate)),
       label & " preview used the wrong gather direction: " & $sides
+    let preview = tappedTallies
+    doAssert preview.shot.all.snr.count == traces, label & " preview shot: " & $preview.shot.all
     doAssert sink.result.jobCounts.traces == traces, label & " preview: " & sink.result.jobCountsWhy
-    let preview = tappedSnr
-    doAssert preview.shot.all.count == traces, label & " preview shot: " & $preview.shot.all
+    doAssert preview.shot.all.rms.count == traces, label & " preview shot: " & $preview.shot.all
+    if receiver:
+      let missing = sink.result.missing.receiver.stats
+      doAssert (missing.expectedInRecords, missing.presentInRecords, missing.missingInRecords) ==
+        (1, 1, 0), label & " Missing: " & $missing
     for p in 1..traces:
       let row = preview.receivers[p]
-      doAssert row.all.count == 1 and row.all.sum > 0 and row.groups[ckHydrophone] == row.all,
+      let snr = row.all.snr
+      doAssert snr.count == 1 and snr.sum > 0 and row.groups[ckHydrophone] == row.all and
+          row.all.rms.count == 1,
         label & " preview receiver 10/" & $p & ": " & $row
+      if receiver:
+        doAssert abs(snr.sum - 17.6) < 0.1, label & " receiver 10/1 SNR: " & $snr.sum
 
-    tappedSnr = GatherSnr()
+    tappedTallies = GatherTallies()
     if byCommand:
       st.useLiveAgentLevel(alKeep)
       var applied = false
@@ -1059,9 +1094,12 @@ proc snrAddParity(kind: JobGatherKind; consumer: JobCountConsumer; byCommand = f
     doAssert st.settled(st.jobCounts.commitRun.applied and st.jobs.active.len == 0),
       label & " did not land: " & st.jobCounts.commitRun.why & " " &
           $st.jobCounts.commitRun.outcomes
-    assertStationSnr(tappedSnr.shot, preview.shot, label & " shot 1/99")
+    doAssert derivedBuilds.load - before == derivations * 2, label & " Add O derivations"
+    assertStationTallies(tappedTallies.shot, preview.shot, label & " shot 1/99")
     for p in low(preview.receivers)..high(preview.receivers):
-      assertStationSnr(tappedSnr.receivers[p], preview.receivers[p], label & " receiver 10/" & $p)
+      assertStationTallies(tappedTallies.receivers[p], preview.receivers[p], label &
+          " receiver 10/" & $p)
+    result = preview
   finally:
     discard st.shutdown()
     jobRowsTap = nil
@@ -1576,8 +1614,14 @@ proc main*() =
   windowed()
   for kind in JobGatherKind:
     for consumer in JobCountConsumer:
-      snrAddParity(kind, consumer)
-    snrAddParity(kind, jcQuality, byCommand = true)
+      let ready = checkAddTallies(kind, consumer)
+      if kind == jgkReceiver:
+        doAssert checkAddTallies(kind, consumer, readyO = false) == ready, $consumer & " tallies"
+    let ready = checkAddTallies(kind, jcQuality, byCommand = true)
+    if kind == jgkReceiver:
+      doAssert checkAddTallies(kind, jcQuality, byCommand = true, readyO = false,
+        templateOnly = false) == ready,
+        "Add by command tallies"
   echo "tjobcountadd: ok"
 
 when isMainModule:
