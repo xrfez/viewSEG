@@ -250,6 +250,8 @@ at the survey originals and at the project's folders (`lookAtOriginals`, `lookAg
 It also keeps the join the trace quality scans use (`qualityJoin`, made once for each
 `qualityJoinKey` and kept by `keepJoin`), pins the project's survey for a job (`holdSurvey`) and
 holds and names what a shot-table write's worker reads (`holdShotCalls`, `shotCallSource`).
+The join key includes the project revision when a project is open. Otherwise it includes
+the station moves revision so the next scan picks up moved receivers.
 `keepJoin`, `qualityJoin` and `holdSurvey` are still called through `core/state`.
 The join: `startJoin` (and the join command, `applyCmdJoin`) starts an import for an open
 file, or for the map alone when none is open, and refuses a survey file known to give

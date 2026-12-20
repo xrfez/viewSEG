@@ -40,6 +40,7 @@
 ## forced kind, station moves or exclusion radius served the earlier reading.
 ## With the project revision as the memo key, lowering agent access served the scan
 ## that used the dropped temporary station move.
+## With a constant join revision outside projects, a second scan skipped the moved receiver.
 ## Without memo reuse, every read compared the moves again at the same revision.
 
 import std/[algorithm, assertions, json, options, os, sequtils, strutils]
@@ -181,6 +182,29 @@ proc runQuality(st: var AppState; folder: string): JsonNode =
   st.runOf("quality", %*{"rows": 50})
 
 proc main*() =
+  block movedWithoutProject:
+    withFixtures fx:
+      let folder = fx.dir / "moves"
+      createDir(folder)
+      discard fx.mapShotSegd(0, 0, name = "moves/shot.sgd")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckNoiseOptions,
+        noiseOptions: NoiseOptions(choice: nocRadius, radius: 300))
+      let first = st.runQuality(folder)
+      let original = st.folderRun(frQuality)
+      let tested = first["columns"].elems.find(%"noisyTested")
+      doAssert tested >= 0 and first["rows"][0][tested].getInt == 0
+      doAssert not st.inProject and st.qualityFolderMatches(original)
+      st.apply Command(kind: ckStationMove, moveLine: 100, movePoint: 101, moveIndex: 1,
+        moveX: 200, moveY: 400)
+      doAssert st.stationMoves.len == 1
+      let second = st.runQuality(folder)
+      doAssert not st.qualityFolderMatches(original)
+      doAssert second["rows"].elems.anyIt(it[0].getFloat == 100 and it[1].getFloat == 101 and
+        it[tested].getInt == 1), "the second scan skipped the moved receiver"
+      doAssert st.qualityJoin.moves == st.stationMoves
+      doAssert st.qualityFolderMatches(st.folderRun(frQuality))
   block droppedStationMove:
     withFixtures fx:
       let folder = fx.dir / "moves"
