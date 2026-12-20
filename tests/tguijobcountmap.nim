@@ -19,7 +19,9 @@
 ## At 125 %, four-decimal labels overprinted on the Mean SNR bar. Removing either
 ## singular count check restored the plural wording in the corresponding tip.
 ## With a fixed bar width, the endpoint labels overlap at 200 %. With signed zero
-## left in the formatter, a lowest mean of -0.04 dB labels the end "-0".
+## left in the formatter, a lowest mean of -0.04 dB labels the end "-0". With the row
+## under the labels a fixed 14 px below the bar, "not measured" starts inside the labels
+## at 125, 175 and 200 %.
 ##
 ## Needs a display.
 
@@ -407,6 +409,9 @@ proc main*() =
             "Mean SNR legend did not draw at " & $pct & " %"
           doAssert high.size.x > 0 and low.pos.x + low.size.x < high.pos.x,
             "Mean SNR legend endpoints overprint at " & $pct & " %"
+          let missingRow = f.markOf("map.colour missing")
+          doAssert missingRow.size.x > 0 and low.pos.y + low.size.y <= missingRow.pos.y,
+            "Mean SNR labels overlap the not measured row at " & $pct & " %"
           inc legendScale
           if legendScale < LegendScales.len:
             igGetStyle().FontScaleMain = LegendScales[legendScale]
