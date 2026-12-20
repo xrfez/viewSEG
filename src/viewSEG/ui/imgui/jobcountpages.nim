@@ -75,9 +75,12 @@ proc cells(r: CountRow; side: CountSide; report: CountReport): seq[string] =
   of ctQuality:
     result.add [countCell(r.traces, r.errorTraces), countCell(r.unusable, r.errorUnusable)]
     for f in CountFault: result.add countCell(r.faults[f], r.errorFaults[f])
+    var snrSum = if r.snrSum.isSome: $r.snrSum.get else: "-"
+    let error = r.errorSnrSum.get(0)
+    if error != 0:
+      snrSum.add " \xC2\xB1" & $error
     result.add [(if r.rmsSum.isSome: $r.rmsSum.get else: "-"),
-      countCell(r.rmsCount, r.errorRmsCount), meanCell(r), meanErrorCell(r),
-      (if r.snrSum.isSome: $r.snrSum.get else: "-"),
+      countCell(r.rmsCount, r.errorRmsCount), meanCell(r), meanErrorCell(r), snrSum,
       countCell(r.snrCount, r.errorSnrCount), meanSnrCell(r), meanSnrErrorCell(r)]
 
 proc drawTable(rows: openArray[CountRow]; side: CountSide; report: CountReport;

@@ -1037,8 +1037,9 @@ A node contributes once to the overall figures only. A count of zero means no un
 was measured. A measured zero dB contributes one to the count.
 The Trace quality Database tab, its CSV and the agent's job counts show each row's
 SNR sum, measured units, mean SNR (dB) and the error of that mean. Each row keeps
-its stored sum, count and errors. A row without a positive SNR count says
-“not measured” in the tab, has a blank CSV mean and uses null for the agent's mean.
+its stored sum, count and errors. The tab shows a nonzero sum error beside the sum,
+even when the mean says “not measured”. With no positive SNR count, the CSV leaves the
+mean blank and the agent's page uses null.
 Summaries and source station groups pool SNR sums and counts only from rows
 with a positive SNR count, using valid shots on the source side. Source station
 groups pool errors from those same rows. The pooled mean is the summed dB
