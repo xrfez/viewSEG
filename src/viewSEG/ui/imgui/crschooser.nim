@@ -173,7 +173,7 @@ proc close(c: var CrsChooser) =
   c.shownFrame = 0
   igCloseCurrentPopup()
 
-proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
+proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks; grids: OptionDoc) =
   let folders = st.gridFolders
   if not c.gridsRead or folders != c.gridPaths:
     c.gridsRead = true
@@ -183,7 +183,6 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
       c.grids.requestGrids(st.jobs, folders)
   var height = 5 * igGetFontSize()
   if st.inProject:
-    let grids = crsDocs(st)[crsGrids]
     igBeginDisabled(c.grids.creating)
     if igButton((grids.label & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
       c.grids.requestGrids(st.jobs, folders, create = folders[0])
@@ -243,7 +242,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   let rows = crsDocs(st)
   c.gridsOnly = c.gridsOnly or gridsOnly
   if c.gridsOnly:
-    c.drawGrids(st, t, marks)
+    c.drawGrids(st, t, marks, rows[crsGrids])
     if igButton(rows[crsClose].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
       c.close()
     marks.mark("crs.grids.close")
@@ -332,7 +331,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if proposed.len > 0:
     result = proposed
     c.close()
-  c.drawGrids(st, t, marks)
+  c.drawGrids(st, t, marks, rows[crsGrids])
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
   if igButton(rows[crsOk].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):

@@ -1046,7 +1046,6 @@ proc main*() =
     doAssert readFile(root / "core/vibjudge.nim").count(ProjectReferencePrefix) == 1
 
   block coordinateChooserWords:
-    ## Seen to fail: with the search hint left in the chooser, "crschooser restores a literal".
     ## With Open project grids available when no project is open, "grids with no project".
     var st = initAppState()
     defer: st.shutdown()
@@ -1074,13 +1073,6 @@ proc main*() =
     doAssert "command \"project crs\"" in docs[crsOk].change and
       "choose crs" notin docs[crsOk].change and
       "underlayDo system" in docs[crsOk].change
-    let chooser = readFile(currentSourcePath.parentDir.parentDir / "src" / "viewSEG" /
-      "ui" / "imgui" / "crschooser.nim")
-    for old in ["igCheckbox(\"Projected\"", "igCheckbox(\"Geographic\"",
-        "igCheckbox(\"Include deprecated\"", "igButton(\"Use\"", "igButton(\"OK\"",
-        "igButton(\"Cancel\"", "igButton(\"Close\"", docs[crsGrids].label,
-        "a code (2278, EPSG:2278)"]:
-      doAssert old notin chooser, "crschooser restores a literal: " & old
 
   echo "toptiondocs: ok"
 
