@@ -557,9 +557,10 @@ AND NOT EXISTS (SELECT 1 FROM preplot_source WHERE file=survey_file.id)
 AND NOT EXISTS (SELECT 1 FROM preplot_receiver WHERE file=survey_file.id)
 AND NOT EXISTS (SELECT 1 FROM survey_part WHERE file=survey_file.id AND (""" &
     OldP1Kind & ") IS NOT TRUE)"
-  DropOldP1Parts* = ## Within step 5, retire files held only as obsolete P1 parts, with their
-                    ## headers, then remove obsolete parts from the surviving files. Run in one
-                    ## transaction. The document keeps retired originals for Import again.
+  DropOldP1Parts* = ## On a writable open of the project, retire files held only as obsolete
+                    ## P1 parts, with their headers, then remove obsolete parts from the
+                    ## surviving files. Run in one transaction. The document keeps retired
+                    ## originals for Import again.
     "DELETE FROM survey_file WHERE " & OldP1Only & ";\n" &
     "DELETE FROM survey_part WHERE " & OldP1Kind & ";"
 

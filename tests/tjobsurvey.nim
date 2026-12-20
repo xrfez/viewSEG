@@ -1017,7 +1017,8 @@ proc main*() =
           back.checkSource(101, 500030)
           back.checkSource(103, 500040)
         if keepP1Rows:
-          doAssert cell(path, "SELECT count(*) FROM preplot_source p JOIN survey_file f ON p.file=f.id " &
+          doAssert cell(path,
+            "SELECT count(*) FROM preplot_source p JOIN survey_file f ON p.file=f.id " &
             "WHERE f.name='angles.p1' AND p.point=104 AND p.easting=-110 AND p.northing=43") == 1,
             "the cleanup lost or moved a held P1 source"
         let notice = back.surveyNotice
