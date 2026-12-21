@@ -3,7 +3,7 @@
 This folder holds vendor header maps: files ending in `.nif` that tell viewSEG how to read a
 recording system's own header blocks. viewSEG loads every map in this folder, in the
 `vendormaps` folder of the project open and in the other places the user guide names
-(`docs/user/vendor-maps.md`); File > Reload vendor maps picks up a map dropped here while the
+(`docs/user/vendor-maps.md`); Tools > Reload vendor maps picks up a map dropped here while the
 program runs. The Headers window then shows the decoded fields by name.
 
 What follows is parseSEG's own guide to the format, which decodes the maps. It is a copy

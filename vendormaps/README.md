@@ -19,7 +19,7 @@ map, viewSEG shows the fields by name, like any standard header.
      prints where that is; make the folder if it is not there);
    - **for everyone using this copy of the program**: this folder, `vendormaps/`, next to the
      program (viewSEG makes it at start when it can write there).
-3. Choose File > Reload vendor maps. A map dropped in while the program runs is read without
+3. Choose Tools > Reload vendor maps. A map dropped in while the program runs is read without
    a restart, and the files already open show the new decode.
 
 ## The sensor serial
