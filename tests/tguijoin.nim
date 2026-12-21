@@ -107,6 +107,7 @@
 ## With the old blank selectors the added rows have no visible selection controls.
 ## With index-based IDs, removing the preceding file changes the surviving selector's ID.
 ## Without fitting on open, Import survey reopened outside the smaller main window.
+## Clicking View without opening Grids failed with "open Import survey from View did not happen".
 ## Fitting every frame or when only bringing the dialog forward moved it back after a drag.
 ## Letting the fit take priority over Reset kept the saved position.
 ## Reading a missing live window or saved placement crashed on first use.
@@ -354,23 +355,14 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
     f.core.survey.layers[r].points[prReceiver].len == Channels
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
-proc openImport(firstShown = ""; fromView = false): Step =
+proc openImport(firstShown = ""): Step =
   var importFrames = 0
   var clicked = false
-  let menu = if fromView: "View" else: "Project"
-  let name = if fromView: "open Import survey from View" else: "Project > Survey > Import survey..."
-  result = Step(name: name, act: proc (f: FrameInfo) =
-    f.click(f.markOf("menu." & menu).centre), done: proc (f: FrameInfo): bool =
-    if fromView:
-      let item = f.markOf("menu.window.join")
-      if not clicked and item.size.x > 0:
-        clicked = true
-        f.click(item.centre)
-      result = clicked and item.size.x == 0 and f.markOf("join.add").size.x > 0
-    else:
-      if not clicked:
-        clicked = f.chooseProjectItem("Survey", "Import survey...", importFrames)
-      result = f.markOf("join.add").size.x > 0
+  result = Step(name: "Project > Survey > Import survey...", act: proc (f: FrameInfo) =
+    f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
+    if not clicked:
+      clicked = f.chooseProjectItem("Survey", "Import survey...", importFrames)
+    result = f.markOf("join.add").size.x > 0
     if result and firstShown.len > 0:
       doAssert f.markNames("join.selected ") == @["join.selected " & firstShown] and
         f.markNames("join.selector " & firstShown & " v ").len == 1,
@@ -396,7 +388,14 @@ proc fitImportWindow() =
       done: proc (f: FrameInfo): bool = not f.windowPlace("join").shown),
       Step(name: "shrink the main window", act: proc (f: FrameInfo) = f.resizeWindow(900, 600),
         done: proc (f: FrameInfo): bool = f.mainWindowRect.size == vec2(900, 600)),
-      openImport(fromView = true),
+      Step(name: "open View", act: proc (f: FrameInfo) = f.click(f.markOf("menu.View").centre),
+        done: proc (f: FrameInfo): bool = f.markOf("menu-submenu.Grids").size.x > 0),
+      Step(name: "View > Grids", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool = f.viewItem("Grids", "menu.window.join").size.x > 0),
+      Step(name: "open Imported Survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.window.join").centre),
+        done: proc (f: FrameInfo): bool = f.markOf("menu.window.join").size.x == 0 and
+          f.markOf("join.add").size.x > 0),
       Step(name: "reopen fits", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool = f.fitted("reopen is outside the main window")),
       Step(name: "grab the Import survey title bar", act: proc (f: FrameInfo) =
