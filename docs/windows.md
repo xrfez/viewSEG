@@ -165,11 +165,21 @@ or a worker faulted, and that thread's id. An in-page error means a file read
 through memory could not be read: its drive went away or failed. An abort or a
 raised signal names the signal instead and has no address.
 
-A worker thread's stack overflow on Windows is usually an access violation,
-not exception `0xC00000FD`: the program's threads commit their whole stack
-when they start, which leaves no guard page at its end. An access that faults
-inside the faulting thread's own stack reserve can only be that end, so the
-line names it, with the code Windows gave:
+A stack overflow on any thread gives Windows' stack overflow code:
+
+```
+Fault: stack overflow (exception 0xC00000FD) at 0x00007FF66C46CB36, image base 0x00007FF66C310000, worker thread 6744
+```
+
+The Windows builds (`nim winRelease`, and the tests built with MinGW's gcc in
+CI) link a 16 MiB stack reserve (`-Wl,--stack,16777216`, config.nims). A
+worker thread reserves the same and commits only the 2 MiB Nim asks for, so
+its stack keeps a guard page below what is committed, as the main thread's
+does, and its overflow is raised there. A stack committed whole (a build linked
+with a reserve no larger than Nim's commit, such as MinGW's 2 MiB default)
+keeps no guard page: Windows then reports its overflow as an access violation.
+An access that faults inside the faulting thread's own stack reserve can only
+be that end, so the line still names it, with the code Windows gave:
 
 ```
 Fault: stack overflow, access violation writing address 0x000000F29AC00980 in the thread's stack reserve (exception 0xC0000005) at 0x00007FF66C46CB36, image base 0x00007FF66C310000, worker thread 6744
@@ -185,9 +195,11 @@ and an overflow through frames of 4 KiB leaves no line there (the main thread
 hangs, a worker ends). The main thread takes it when the line is armed at
 start, every later thread through a thread callback that Windows calls on each
 new thread before it runs (MinGW-w64's start-up code, which both the release
-build and the test builds use). It works through the guard page, so a stack with none left gains
-nothing from it. `tests/tcrashfile.nim` overflows the stack 20 times on each
-thread through frames of 16 KiB (wine and Windows) and of 4 KiB (Windows only).
+build and the test builds use). It works through the guard page, so a stack
+committed whole gains nothing from it. `tests/tcrashfile.nim` checks that a
+worker's stack reaches past Nim's commit and the 32 KiB, and overflows the
+stack 20 times on each thread through frames of 16 KiB (wine and Windows) and
+of 4 KiB (Windows only), expecting the stack overflow code.
 
 A `SIGSEGV`, `SIGILL` or `SIGFPE` that a C library raises itself (`raise`) on a
 worker thread leaves no line: the C runtime keeps those signals' handlers per
@@ -225,8 +237,8 @@ standard handles (as from Explorer; the crash file), with standard error a file
 It imitates a start-up handler that calls the signal's handler without the
 exception. Under wine every case gives its line. On Windows itself (CI's native
 job) a worker's stack overflow and a worker's raised signal end as described
-above; the stack overflow's wording there is checked under wine with a write
-raised by hand into a worker's stack reserve, and waits for a run on Windows.
+above. The wording for a stack committed whole is checked, under wine and on
+Windows, with a write raised by hand into a worker's stack reserve.
 
 At the next start the warning in Messages quotes this line, and Nim's line
 after it when there is one.

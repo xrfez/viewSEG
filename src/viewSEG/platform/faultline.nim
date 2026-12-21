@@ -27,12 +27,15 @@
 ## this line would wait on a lock a fault may hold, and under wine that wait
 ## never ended.
 ##
-## A worker thread whose whole stack was committed at its start (Nim's threads
-## ask for that) has no guard page left at its end, so Windows reports its
-## stack overflow as an access violation, not as exception 0xC00000FD. An
-## access that faults inside the faulting thread's own stack reserve can only
-## be that end: its line says "stack overflow, access violation ... in the
-## thread's stack reserve", with the code Windows gave.
+## A stack overflow is exception 0xC00000FD on every thread, its line "stack
+## overflow (exception 0xC00000FD)": the Windows builds link a 16 MiB stack
+## reserve (config.nims) and a worker commits only the 2 MiB Nim asks for, so
+## its stack keeps a guard page below what is committed. A stack committed
+## whole (a reserve no larger than that commit) keeps none, and Windows reports
+## its overflow as an access violation. An access that faults inside the
+## faulting thread's own stack reserve can only be that end: its line says
+## "stack overflow, access violation ... in the thread's stack reserve", with
+## the code Windows gave.
 ##
 ## Each thread keeps `OverflowReserve` bytes at the end of its stack for the
 ## handlers of its own overflow (`SetThreadStackGuarantee`): Windows raises
@@ -42,7 +45,7 @@
 ## main thread is given it by `armFaultLine`, every thread started after that
 ## by a thread callback the C runtime has Windows call on each new thread
 ## before it runs (MinGW-w64's start-up code; not built for MSVC). The reserve
-## works through the guard page, so a stack with none left (above) gains
+## works through the guard page, so a stack committed whole (above) gains
 ## nothing from it.
 ##
 ## Some start-up code (MinGW-w64's, where it does not ask the C runtime's own
