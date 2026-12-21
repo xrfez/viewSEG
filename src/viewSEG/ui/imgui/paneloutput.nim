@@ -17,8 +17,9 @@ type
     ## What the plot window asks for.
     commands*: seq[Command]
     actions*: set[MenuAction]
-    pick*: Pick         ## what lies under the mouse; `noPick()` when it is not over the plot
-    notes*: seq[string] ## warnings for the log (a scale that is not a number)
+    showTraceEdits*: bool ## Bring Headers forward for the trace edits requested.
+    pick*: Pick           ## what lies under the mouse; `noPick()` when it is not over the plot
+    notes*: seq[string]   ## warnings for the log (a scale that is not a number)
     stepFile*: int
       ## Page Down (1) or Page Up (-1) at the last or first record of a signature file: the
       ## Files window's next or previous file is wanted (its order and filters), as its arrow

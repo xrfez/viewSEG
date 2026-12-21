@@ -137,7 +137,7 @@ const
   UntoldKindNames: array[UntoldKind, string] = ["notChecked", "shot", "receiver"]
   OutputRevisionNames: array[OutputRevision, string] = ["same", "segy0", "segy1", "segy20",
     "segy21", "segd30", "segd31"]
-  TraceTabNames: array[TraceTab, string] = ["header", "data"]
+  TraceTabNames: array[TraceTab, string] = ["header", "data", "edits"]
   HeaderColumnNames: array[HeaderColumn, string] = ["description", "name", "bytes", "offset"]
   SpectrumScaleNames: array[SpectrumScale, string] = ["db", "linear"]
   SpectrumTimeNames: array[SpectrumTime, string] = ["whole", "visible"]

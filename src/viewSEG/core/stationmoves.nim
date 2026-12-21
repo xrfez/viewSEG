@@ -184,10 +184,27 @@ proc remove*(moves: var StationMoves; station: StationKey; fromTime: Option[floa
   moves.list.delete(at)
   true
 
-func movedPosition*(moves: StationMoves; station: StationKey; traceTime: float64):
-    Option[MovedPosition] =
-  ## The position that applies to `station` at `traceTime`: `(x, y, elev)`.
-  ## `elev` is none when that move gives no elevation.
+func moveIndexAt(moves: StationMoves; station: StationKey; traceTime: float64): int =
+  let probe = stationKey(station.line, station.point, station.index)
+  result = -1
+  if finite(probe.line) and finite(probe.point):
+    let timed = finite(traceTime)
+    for indexTry in stationIndexTries(station.index):
+      let key = stationKey(station.line, station.point, indexTry)
+      var chosen = -1
+      var found = false
+      var i = slot(moves, key, none(float64))
+      while i < moves.list.len and moves.list[i].station == key:
+        found = true
+        let fromTime = moves.list[i].fromTime
+        if fromTime.isNone: chosen = i
+        elif timed and fromTime.get <= traceTime: chosen = i
+        inc i
+      if found: return chosen
+
+func moveInForce*(moves: StationMoves; station: StationKey; traceTime: float64):
+    Option[StationMove] =
+  ## The move that applies to `station` at `traceTime`, if any.
   ##
   ## The station is the one the join would find (`stationIndexTries`): the
   ## same index, else a move stored with index 0 (any index of this line and
@@ -197,25 +214,18 @@ func movedPosition*(moves: StationMoves; station: StationKey; traceTime: float64
   ## undated move applies when no dated move does, and is the only move a
   ## trace with no time (not a finite `traceTime`) can take. None when no
   ## move applies: the trace keeps the position it has.
-  let probe = stationKey(station.line, station.point, station.index)
-  if not finite(probe.line) or not finite(probe.point): return none(MovedPosition)
-  let timed = finite(traceTime)
-  for indexTry in stationIndexTries(station.index):
-    let key = stationKey(station.line, station.point, indexTry)
-    var chosen = -1
-    var found = false
-    var i = slot(moves, key, none(float64))
-    while i < moves.list.len and moves.list[i].station == key:
-      found = true
-      let fromTime = moves.list[i].fromTime
-      if fromTime.isNone: chosen = i
-      elif timed and fromTime.get <= traceTime: chosen = i
-      inc i
-    if found:
-      if chosen < 0: return none(MovedPosition)
-      let move = moves.list[chosen]
-      return some((x: move.x, y: move.y, elev: move.elev))
-  none(MovedPosition)
+  let i = moves.moveIndexAt(station, traceTime)
+  if i >= 0: some(moves.list[i]) else: none(StationMove)
+
+func movedPosition*(moves: StationMoves; station: StationKey; traceTime: float64):
+    Option[MovedPosition] =
+  ## The position and optional elevation of the move in force at `traceTime`.
+  let i = moves.moveIndexAt(station, traceTime)
+  if i >= 0:
+    let m {.cursor.} = moves.list[i]
+    result = some((x: m.x, y: m.y, elev: m.elev))
+  else:
+    result = none(MovedPosition)
 
 proc applyMoves*(moves: StationMoves; keys: var TraceKeys): bool =
   ## Sets `keys.rcvX` and `keys.rcvY` from the move that applies to the

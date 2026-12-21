@@ -138,6 +138,10 @@ proc toJson*[T](x: T): JsonNode =
   else:
     {.error: "no JSON form for " & $T.}
 
+proc traceEditsJson*(state: AppState; trace: int): JsonNode =
+  ## The edit lines for the survey-wide trace ID, in the Edits tab's order.
+  %*{"trace": trace, "lines": toJson(state.editsOn(trace))}
+
 # ------------------------------------------------------------- schema --
 
 proc schemaOf*[E](t: typedesc[seq[E]]): JsonNode

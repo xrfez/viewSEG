@@ -10,12 +10,15 @@
 ## Seen to fail: with the mark menu never opened, "the menu did not open on
 ## the kill mark"; with the removal sending nothing, "the kill mark stayed";
 ## with undo not restoring it, "undo did not bring the kill mark back".
+## Renaming the Edits action fails 'the menu has no "All edits of this trace"'.
+## Leaving Headers closed fails "the Edits action left Headers closed".
 ##
 ## Needs a display: the tester gives it one.
 
 import std/[math, monotimes, os]
 import viewSEG/core/[geometry, processing, state]
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/windows import askClose, awHeaders
 import utils/[fixtures, waiting]
 
 type
@@ -143,12 +146,24 @@ proc main*() =
           f.markOf("plot.header.edit 4").size.x > 4 and
           f.markOf("plot.header.filter 6").size.x > 4)
 
+    step("close Headers before opening Edits", proc (f: FrameInfo) = askClose(awHeaders),
+      proc (f: FrameInfo): bool = awHeaders in f.hiddenWindows)
     point("point at the kill mark", "plot.header.edit 2")
     rightClick("the menu did not open on the kill mark")
     step("the kill menu", noop, proc (f: FrameInfo): bool =
       f.markOf("plot.editmenu.title").size.x > 0 and
         f.tracePanel.menuTarget.len >= 0 and
         f.markOf("plot.editmenu.item Remove kill").size.x > 0)
+    choose("open the Edits tab", "All edits of this trace")
+    step("Headers > Trace > Edits shows the killed trace", noop, proc (f: FrameInfo): bool =
+      doAssert awHeaders notin f.hiddenWindows, "the Edits action left Headers closed"
+      f.core.settings.headers.traceTab == ttEdits and
+        f.core.inspection.chosen.traces == @[f.idOf(1)] and
+        f.markOf("headers.edits Killed").size.x > 0)
+    step("clear the trace chosen for Edits", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClearSelection)), after(2))
+    point("point at the kill mark again", "plot.header.edit 2")
+    rightClick("the menu did not reopen on the kill mark")
     choose("remove the kill", "Remove kill")
     step("the kill mark stayed", noop, proc (f: FrameInfo): bool =
       not f.has(1, teKilled) and f.markOf("plot.header.edit 2").size.x == 0 and f.answered)

@@ -95,6 +95,7 @@ proc drawAux(ui: var Ui) =
     ui.say(n, mlWarning)
   for c in aux.commands.mitems:
     ui.core.apply move c
+  if aux.showTraceEdits: ui.windows.bringForward(awHeaders)
 
 proc drawUi*(ui: var Ui): set[MenuAction] =
   ## Draws one frame of the main window and returns the menu actions the
@@ -259,6 +260,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.say(n, mlWarning)
   for c in plot.commands.mitems:
     ui.core.apply move c
+  if plot.showTraceEdits: ui.windows.bringForward(awHeaders)
   ui.drawAux()
   # Once, whichever panel the pick came from (the Aux window's replaces the plot's).
   ui.pick.convertRaw(ui.core.sensors, ui.core.settings.amplitudeIn,

@@ -2233,14 +2233,14 @@ proc main*() =
     doAssert not envelope.isError, "the named Headers read was refused"
     let part = envelope.body["headersOptions"]
     let rows = part["options"]
-    doAssert rows.len == 33, "the Headers read should cover all controls"
+    doAssert rows.len == 34, "the Headers read should cover all controls"
     var ids: seq[string]
     for row in rows:
       ids.add row["id"].getStr
       doAssert row["label"].getStr.len > 0 and row["explain"].getStr.len > 0, $row
       doAssert row.hasKey("change") != row.hasKey("refused"), $row
     let original = ["tab", "summary.reopen", "summary.pair", "find", "find.clear",
-      "sets.previous", "sets.next", "follow-pointer", "trace-tab", "as-displayed",
+      "sets.previous", "sets.next", "follow-pointer", "trace-tab", "trace.edits", "as-displayed",
       "columns", "table-scope", "table-scope.record", "table-scope.file", "table-fields",
       "table-fields.filter", "table-fields.defaults", "table.graph", "table.find.field",
       "table.find.value", "table.find.clear"].mapIt("headers." & it)
@@ -2258,6 +2258,7 @@ proc main*() =
     let overview = st.stateReport(fe, "{}").body
     doAssert not overview.hasKey("headersOptions"), "the named read appeared in the overview"
     doAssert overview["headers"]["options"].len == 7, "the overview lost the original rows"
+    doAssert not overview["headers"]["trace"].hasKey("edits"), "the overview included edit rows"
     doAssert "headersOptions" in toolList(), "the Headers read is missing from the tool list"
     doAssert st.stateReport(fe, headers).body["headers"]["options"] == rows
 

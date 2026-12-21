@@ -127,7 +127,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, underlays, underlaystate, vendorfieldlist,
   vendormaps, vibprofile, viewport, watch, windowbook, zoom
-import records/[jobcountread, pickstore, schema, storeprotocol, storethread]
+import records/[jobcountread, schema, storeprotocol, storethread]
 import records/queries except JoinOutcome
 from inboxshutdown import drainForShutdown
 from writeest import sizeWords
@@ -161,6 +161,8 @@ import reads/files as readFiles
 import reads/panels as readPanels
 import reads/survey as readSurvey
 import reads/project as readProject
+from reads/traceedits import editsOn
+export editsOn
 from reads/helpers import onTheMap, plural, utcWords
 export utcWords
 from reads/files import auxPositionOf, gatherOf, recordText, canonical,
@@ -286,7 +288,7 @@ export readSurvey.movesAppliedTo
 export readFiles.canonical, readFiles.treatOf, readFiles.treatPendingOf, readFiles.samePath
 # The trace rules in effect and a panel's kept effective edits, read by window and agent code
 # (ui/imgui/ruleswindow, tracepanel, remote/stateparts, agenttables among them).
-export readFiles.traceRules, readFiles.cachedEffective
+export readFiles.traceRules, readFiles.cachedEffective, readFiles.shownPickRows
 export readFiles.reversedOwnOrRule
 export readFiles.ruleEditsOf, readFiles.traceFileEdits, readFiles.traceEdits,
   readFiles.editsRevision, readFiles.EditsSnapshot, readFiles.editsSnapshot, readFiles.ownAt,
@@ -2799,10 +2801,6 @@ func pickWritesOut*(state: AppState): seq[string] {.inline.} =
 proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
   ## Cached marks or refusal for panel index `panel`, including known gather sources.
   flowRecords.shownPickMarks(state, panel)
-
-proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] {.inline.} =
-  ## Borrow the cached marks of the record or receiver gather shown at panel index `panel`.
-  flowRecords.shownPickRows(state, panel)
 
 func gatherMarksChanged*(state: AppState; file: SessionId): bool {.inline.} =
   ## Whether a source of the shown gather changed since the gather read it.

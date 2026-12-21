@@ -98,7 +98,8 @@ const
     StatePart(name: "survey",
       about: "The survey's layers and missing datum grids."),
     StatePart(name: "headers",
-      about: "The Headers window: its tab, options and what it has on screen.", args: @["limit"]),
+      about: "The Headers window: its tab, options and what it has on screen. " &
+        "When named, trace.edits lists the chosen traces' edit lines.", args: @["limit"]),
     StatePart(name: "memory",
       about: "What is remembered about files, as File memory listed it last, and what " &
         "the records database holds.", args: @["limit"]),
@@ -915,6 +916,11 @@ proc headersJson(state: AppState; fe: Frontend; limit: int; overview: bool): Jso
           "vendor": vendorJson(d.vendor)}
   result["trace"] = %*{"chosenBy": $ins.chosen.by, "traces": clipped(ins.chosen.traces, limit),
     "total": ins.chosen.total, "reading": ins.waiting, "read": answered}
+  if not overview:
+    var edits = newJArray()
+    for i in 0..<min(ins.chosen.traces.len, limit):
+      edits.add state.traceEditsJson(ins.chosen.traces[i])
+    result["trace"]["edits"] = edits
   result["notAnswering"] = %state.headersWait.words # "" while its reader answers
   template tab: untyped = ins.answer.table
   var rows = newJArray()

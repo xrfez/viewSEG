@@ -48,7 +48,7 @@ from ../memoryjobs import exportEditsWork, importEditsWork, listMemoryWork, Look
 from ../shotfollowtarget import drop
 from ../shotselect import ShotRows
 from ../survey import findShotLog, layers, remove
-import ../records/[pickstore, storeprotocol, storethread]
+import ../records/[storeprotocol, storethread]
 from ../records/travelnames import isProjectId
 from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
@@ -59,7 +59,8 @@ import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, l
 from ../app/surveystate import waitingForHeldStore
 from ../app/vibchoices import setRoles
 from ../reads/files import boundPath, canonical, checkingWords, editsAt, editsWaitWords,
-  importRunning, keyOf, pendingParts, recordsAccess, recordsOn, recordsWanted, rememberedAt,
+  importRunning, keyOf, pendingParts, pickMarksStore, pickReadTarget, recordsAccess, recordsOn,
+      recordsWanted, rememberedAt,
   shownTraces, shownTreat, showsOpen, storeFor, tableAccess, traceRules, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
@@ -1528,35 +1529,6 @@ type DropOldJoins* = proc (state: var AppState) {.nimcall.}
 
 proc takeRecords*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins)
 
-proc pickMarksStore(state: AppState): StoreId =
-  if state.recordsState in {ssReady, ssReadOnly} and state.project.dir.len > 0 and
-      state.recordsPath != state.userRecordsPath and state.recordsPath == state.recordsWanted:
-    result = state.recordsStore
-
-type PickReadTarget = object
-  gather: Session
-  content: ContentId
-  whyNot: string
-
-func pickReadTarget(state: AppState; panel: int; store: StoreId): PickReadTarget =
-  if panel < 0:
-    return PickReadTarget(whyNot: "there is no such panel")
-  let i = state.shownFile(panel)
-  if i < 0:
-    return PickReadTarget(whyNot: "no record is shown")
-  if not state.panels[panel].layers[0].display.firstBreaks:
-    return PickReadTarget(whyNot: "the first-break overlay is off")
-  let file = state.sessions[i]
-  if file.derived and not file.gathered:
-    return PickReadTarget(whyNot: "stored marks are read on a record as recorded")
-  if store == NoStore:
-    return PickReadTarget(whyNot: "the project's records database is not available")
-  if file.gathered: return PickReadTarget(gather: file)
-  let r = state.rememberedAt(file.path)
-  if r < 0 or state.remembered[r].state != rsConfirmed or state.remembered[r].verifying:
-    return PickReadTarget(whyNot: "the shown file has no confirmed content")
-  result = PickReadTarget(content: state.remembered[r].content)
-
 type
   SourceProblem = enum
     spNone, spChanged, spUnknown
@@ -1717,16 +1689,6 @@ proc shownPickMarks*(state: AppState; panel: int): PickMarks =
       contents[i] = source.gatherContent
       reasons[i] = source.markNote(look)
     result = state.verdicts.gatherMarks(store, target.gather, contents, reasons)
-
-proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] =
-  ## Borrow the shown record or gather's marks in trace order. Empty with the overlay
-  ## off or until a read completes. The plot and strip share the same snapshot.
-  let store = state.pickMarksStore()
-  let target = state.pickReadTarget(panel, store)
-  if not target.gather.isNil:
-    result = state.verdicts.gatherRows(target.gather.id)
-  else:
-    result = state.verdicts.markRows(store, target.content)
 
 proc replacedPick*(state: AppState; panel: PanelId; trace: int): Replaced =
   ## The agent's stored mark on survey-wide trace `trace` of the record `panel` shows, from

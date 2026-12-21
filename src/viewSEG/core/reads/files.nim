@@ -23,7 +23,8 @@ import ../records/queries except JoinOutcome
 import ../app/[comparestate, listsync, refindexask, vibchoices]
 import ../appstate
 import ../join
-import ../app/gathersources
+import ../app/[gathersources, pickstate]
+from ../records/pickstore import PickMark
 import ../records/travelnames
 import ../app/shottable
 
@@ -858,3 +859,45 @@ func traceReversed*(state: AppState; s: Session; t: int): bool =
   ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
   ## against reverse-all (`effectivelyReversed`'s rule).
   state.reversedOwnOrRule(s, t) != state.editsAt(s.path).allReversed
+
+func pickMarksStore*(state: AppState): StoreId =
+  ## Identifies the project store eligible to lend cached pick marks.
+  if state.recordsState in {ssReady, ssReadOnly} and state.project.dir.len > 0 and
+      state.recordsPath != state.userRecordsPath and state.recordsPath == state.recordsWanted:
+    result = state.recordsStore
+
+type PickReadTarget* = object
+  ## The cache key or reason why a panel has no pick marks to read.
+  gather*: Session    ## The receiver gather, if the panel shows one.
+  content*: ContentId ## The stored content of a regular file.
+  whyNot*: string     ## Why no cache key is available, or empty when it is.
+
+func pickReadTarget*(state: AppState; panel: int; store: StoreId): PickReadTarget =
+  ## Resolves the shown panel to its cached pick marks without reading its store.
+  if panel < 0:
+    return PickReadTarget(whyNot: "there is no such panel")
+  let i = state.shownFile(panel)
+  if i < 0:
+    return PickReadTarget(whyNot: "no record is shown")
+  if not state.panels[panel].layers[0].display.firstBreaks:
+    return PickReadTarget(whyNot: "the first-break overlay is off")
+  let file = state.sessions[i]
+  if file.derived and not file.gathered:
+    return PickReadTarget(whyNot: "stored marks are read on a record as recorded")
+  if store == NoStore:
+    return PickReadTarget(whyNot: "the project's records database is not available")
+  if file.gathered: return PickReadTarget(gather: file)
+  let r = state.rememberedAt(file.path)
+  if r < 0 or state.remembered[r].state != rsConfirmed or state.remembered[r].verifying:
+    return PickReadTarget(whyNot: "the shown file has no confirmed content")
+  result = PickReadTarget(content: state.remembered[r].content)
+
+proc shownPickRows*(state: AppState; panel: int): lent seq[PickMark] =
+  ## Borrow the shown record or gather's marks in trace order. Empty with the overlay
+  ## off or until a read completes. The plot and strip share the same snapshot.
+  let store = state.pickMarksStore()
+  let target = state.pickReadTarget(panel, store)
+  if not target.gather.isNil:
+    result = state.verdicts.gatherRows(target.gather.id)
+  else:
+    result = state.verdicts.markRows(store, target.content)

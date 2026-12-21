@@ -154,6 +154,11 @@ const
   Question = "Could this live in the feature's module under core/app/?"
   # (importer, imported) let through the import rule. A pair that is gone fails.
   AllowedImports = [
+    # The edit list combines in-memory file, panel and survey reads.
+    ("core/reads/traceedits", "core/reads/files"),
+    ("core/reads/traceedits", "core/reads/helpers"),
+    ("core/reads/traceedits", "core/reads/panels"),
+    ("core/reads/traceedits", "core/reads/survey"),
     ("core/app/foldcopy", "core/app/mapfold"),
     ("core/app/gatheredits", "core/app/gathersources"),
     ("core/app/jobcountadd", "core/app/jobcountcommit"),

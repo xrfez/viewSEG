@@ -252,6 +252,11 @@ func stationMoves*(state: AppState): StationMoves =
   if state.moveOverlay.on: state.moveOverlay.value
   else: state.project.doc.stationMoves
 
+func stationMoveAt*(state: AppState; key: StationKey; time: float64): Option[StationMove] =
+  ## The receiver's move in force at `time`, looked up in the active list in memory.
+  if state.moveOverlay.on: state.moveOverlay.value.moveInForce(key, time)
+  else: state.project.doc.stationMoves.moveInForce(key, time)
+
 func stationMovesRevision*(state: AppState): int {.inline.} =
   ## The revision of the station moves in effect, carried across project switches.
   state.project.stationMovesRevision

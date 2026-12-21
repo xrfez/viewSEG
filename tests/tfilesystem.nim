@@ -167,7 +167,7 @@ const
     "core/reads/",
     "core/flows/", "remote/", "view/", "ui/"]
     ## modules (or folders) whose code runs on the UI thread; `core/reads/` and
-    ## `core/flows/` are folders, so a module added there is scanned
+    ## `core/flows/` are folders. The scan includes the trace edits read.
 
 func code(line: string): string =
   ## `line` without its comment and its string literals.

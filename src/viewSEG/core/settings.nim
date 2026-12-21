@@ -185,6 +185,7 @@ type
     ## The Trace tab's own tabs.
     ttHeader = "Header" ## every header field of the traces
     ttData = "Data"     ## their samples
+    ttEdits = "Edits"   ## the edits on each of the traces
 
   HeaderColumn* = enum
     ## The columns of the header tables that can be shown or hidden.

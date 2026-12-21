@@ -2908,7 +2908,12 @@ holds, read-only, in four tabs:
   displayed** (after kills, polarity reversals, the trace's own filter and the gain's
   processing: what the status bar's amplitude reads); the row at the time under the pointer in the plot is marked and
   kept in view. A line says so when the file gives no sample interval (the times then
-  count samples, 1 ms each) or a trace has no samples.
+  count samples, 1 ms each) or a trace has no samples. **Edits** lists what each edit
+  does, where it comes from, when it applies and where to remove or change it. It shows
+  the file's edits, the project rules and receiver move in force, cached pick marks
+  and auxiliary correlation marks. Right-click an edit mark and choose **All edits of
+  this trace** to open the tab for that trace. If several traces share the mark, the
+  menu offers **All edits of these traces**, and the tab shows the first 32.
 - **Trace table:** a row per trace of the record shown, or of **The whole file**, with
   the header fields you choose as columns (**Columns...**: the keys the plot and the map
   use, layout-aware inline and crossline and the values a survey import gave included,

@@ -41,7 +41,8 @@ type
     hoSetsPrevious = "sets.previous"          ## Show the previous channel-set page.
     hoSetsNext = "sets.next"                  ## Show the next channel-set page.
     hoFollow = "follow-pointer"               ## Use the pointer trace when no trace is selected.
-    hoTraceTab = "trace-tab"                  ## Choose Header or Data for the selected traces.
+    hoTraceTab = "trace-tab"                  ## Choose Header, Data or Edits for the selected traces.
+    hoEdits = "trace.edits"                   ## List the edits on the trace.
     hoVendor = "trace.vendor"                 ## Expand or fold the trace's decoded vendor blocks.
     hoAsDisplayed = "as-displayed"            ## Show samples with the plot's edits and processing.
     hoColumns = "columns"                     ## Choose description, name, byte and offset columns.
@@ -107,6 +108,7 @@ func headersLabel*(o: HeadersOption): string =
   of hoSetsNext: "Next"
   of hoFollow: "Follow the pointer"
   of hoTraceTab: "Trace tab"
+  of hoEdits: $ttEdits
   of hoVendor: "Vendor"
   of hoAsDisplayed: "As displayed"
   of hoColumns: "Columns of the header tables"
@@ -150,7 +152,10 @@ func headersTip*(o: HeadersOption): string =
     "With no trace selected, show the trace under the pointer in the plot (or the traces " &
       "of the receiver under it on the map). Off: only the traces selected."
   of hoTraceTab:
-    $ttHeader & " shows the trace header fields. " & $ttData & " shows the samples."
+    $ttHeader & " shows the trace header fields. " & $ttData & " shows the samples. " &
+      $ttEdits & " lists the edits."
+  of hoEdits:
+    "See each edit on the trace, its source, when it applies and where to remove it."
   of hoVendor: "Expand or fold the trace's decoded vendor headers."
   of hoAsDisplayed:
     "The samples after the edits (kills, polarity reversals), the polarity of the plot " &
@@ -223,7 +228,7 @@ func hasSetsPaging(st: AppState; shown: int): bool =
 func whyNot(o: HeadersOption; st: AppState; shown: int): string =
   ## "" when the control can be used now.
   case o
-  of hoTab, hoFollow, hoTraceTab, hoAsDisplayed, hoColumns, hoScope: ""
+  of hoTab, hoFollow, hoTraceTab, hoEdits, hoAsDisplayed, hoColumns, hoScope: ""
   of hoReopen:
     if shown < 0: NoFileShown
     elif st.sessions[shown].gathered: GatherNoReopen
@@ -249,6 +254,9 @@ func headersDoc(o: HeadersOption; st: AppState): OptionDoc =
   of hoColumns: result.change = ColumnsChange
   of hoFields: result.change = FieldsChange
   of hoFieldDefaults: result.change = DefaultsChange
+  of hoEdits:
+    result.change = HeadersChange & " Set tab to Trace and traceTab to Edits. " &
+      "Read the lines at headers.trace.edits."
   of hoReopen: result.change = ReopenChange
   of hoPair:
     result.change = PairChange

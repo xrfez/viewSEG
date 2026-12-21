@@ -779,6 +779,11 @@ proc throughTheTool(malformed = false) =
         doAssert st.settle(st.picks("marked")["rows"].len == 1 and
           st.picks("marked")["rows"][0][^1].len == 2),
           "a records change did not refresh the stored marks"
+        let edits = st.editsOn(base + 5)
+        doAssert edits.len == 2, "the cached user and agent pick marks must both show"
+        doAssert "user" in edits[0].what and "25.0 ms file time" in edits[0].what
+        doAssert "File memory... > Remove" in edits[0].undo
+        doAssert "agent" in edits[1].what and edits[1].undo == "Replace with pick verdict"
         let updated = st.picks("marked")
         let both = updated["rows"][0][^1]
         doAssert updated["total"].getInt == 1 and both[0]["source"].getStr == "user" and

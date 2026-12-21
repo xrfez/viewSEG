@@ -49,6 +49,7 @@ type
     shiftPos: ImVec2_c ## where the popover opens
     markAsk: bool ## open the mark menu this frame
     markTitle: string
+    markTraces: seq[int] ## traces at the clicked mark, in survey-wide ids
     markChoices: seq[MarkChoice]
     markMouse: ImVec2_c ## where it opened, for the filter popover
     store: StoreDialog ## Store as reference, opened from the plot's menu
@@ -456,7 +457,7 @@ proc openMarkMenu*(mu: var TraceMenusUi; st: AppState; k, base: int; hit: MarkHi
   ## Snapshots the menu for `hit` (file indices) of the file panel `k`
   ## shows, whose first survey-wide id is `base`. Nothing opens when there
   ## are neither edits to remove nor rule marks to explain; a rule-only hit
-  ## opens a disabled explanation row. The selection is met with the file's
+  ## opens an explanation and the Edits action. The selection is met with the file's
   ## edit lists, not walked trace by trace.
   var rows: seq[TraceEditView]
   var selected: seq[int]
@@ -510,6 +511,9 @@ proc openMarkMenu*(mu: var TraceMenusUi; st: AppState; k, base: int; hit: MarkHi
   mu.markAsk = true
   mu.markMouse = mouse
   mu.markTitle = markTitle(hit)
+  mu.markTraces.setLen 0
+  for trace in hit.traces:
+    mu.markTraces.add base + trace
   mu.markChoices.setLen 0
   for e in entries:
     var ids = newSeq[int](e.traces.len)
@@ -564,6 +568,16 @@ proc drawMarkMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
         mu.askShift(st, choice.traces, mu.markMouse)
     marks.mark("plot.editmenu.item " & choice.text)
     if wait.len > 0: tipAlways(wait)
+  igSeparator()
+  let allEdits = if mu.markTraces.len == 1: "All edits of this trace"
+                 else: "All edits of these traces"
+  if igMenuItem_Bool(allEdits.cstring, nil, false, true):
+    res.commands.add Command(kind: ckSelect, traces: mu.markTraces, mode: smReplace)
+    var settings = st.settings
+    (settings.headers.tab, settings.headers.traceTab) = (htTrace, ttEdits)
+    res.commands.add Command(kind: ckSettings, settings: settings)
+    res.showTraceEdits = true
+  marks.mark("plot.editmenu.item " & allEdits)
   igEndPopup()
 
 

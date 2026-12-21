@@ -916,6 +916,23 @@ proc tend*(jobs: Jobs; now = fs.now()): bool {.discardable.} =
           inc q.revision
           result = true
 
+iterator exclusiveBlockers(q: ptr JobsObj; path: string): JobId =
+  ## Exclusive work queued or still running. The caller holds the queue lock.
+  for r in q.recs:
+    if r.info.state in {jsQueued, jsRunning} and path in r.info.spec.exclusive:
+      yield r.info.id
+  for r in q.runners:
+    if path in r.exclusive: yield r.job
+
+proc exclusivePending*(jobs: Jobs; path: string): bool =
+  ## Whether exclusive work is queued or running for `path`, including abandoned work.
+  ## Use for immediate reads on the thread that submits the exclusive work.
+  let q = jobs.obj
+  result = false
+  withLock q.lock:
+    for id in q.exclusiveBlockers(path):
+      return true
+
 proc holdWithBlockers*(jobs: Jobs; path: string): seq[JobId] {.raises: [].} =
   ## Tries to take a reader's hold on `path`. Returns the IDs of every job that
   ## prevented the hold, including abandoned work still running. Empty when the
@@ -923,11 +940,7 @@ proc holdWithBlockers*(jobs: Jobs; path: string): seq[JobId] {.raises: [].} =
   let q = jobs.obj
   result = @[]
   withLock q.lock:
-    for r in q.recs:
-      if r.info.state in {jsQueued, jsRunning} and path in r.info.spec.exclusive:
-        result.add r.info.id
-    for r in q.runners:
-      if path in r.exclusive: result.add r.job
+    for id in q.exclusiveBlockers(path): result.add id
     if result.len == 0: q.holds.add path
   when defined(testJobOrder):
     if afterHold != nil: afterHold(jobs, result)

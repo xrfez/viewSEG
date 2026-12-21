@@ -1141,11 +1141,33 @@ proc drawTraceData(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerIn
   igEndTable()
   marks.mark("headers.data")
 
+proc drawTraceEdits(st: AppState; t: Theme; marks: var Marks) =
+  let traces = st.inspection.chosen.traces
+  if igBeginChild_Str("##traceedits", ImVec2_c(x: 0, y: 0), 0, 0):
+    for trace in traces:
+      if traces.len > 1:
+        let i = st.findTrace(trace)
+        if i >= 0:
+          let s = st.sessions[i]
+          igSeparatorText(("Trace " & $(trace - s.base + 1) & " in " & s.name).cstring)
+      let lines = st.editsOn(trace)
+      if lines.len == 0:
+        dim(t, "No edits on this trace.")
+      else:
+        for line in lines:
+          let text = line.what & " · " & line.source & " · " & line.since & " · " & line.undo
+          igPushTextWrapPos(0)
+          igTextUnformatted(text.cstring, nil)
+          igPopTextWrapPos()
+          marks.mark("headers.edits " & line.what)
+  igEndChild()
+  marks.mark("headers.edits")
+
 proc drawTrace(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerInPlot: bool;
     fonts: Fonts; t: Theme; marks: var Marks; output: var HeadersOutput;
     parts: var set[InspectPart]) =
   ## The Trace tab: the traces chosen (the selection, or the one under the
-  ## pointer), with Header and Data.
+  ## pointer), with Header, Data and Edits.
   let view = st.settings.headers
   if st.toggle(hoFollow.headersLabel, hoFollow.headersTip, view.followPointer, marks,
       "headers.follow"):
@@ -1178,6 +1200,16 @@ proc drawTrace(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerInPlot
       shown = ttData
       parts.incl ipTraceSamples
       ui.drawTraceData(st, cursorMs, pointerInPlot, fonts, t, marks, output)
+      igEndTabItem()
+    let editsFlags = if select and wanted == ttEdits: ImGui_TabItemFlags_SetSelected.cint
+                     else: 0.cint
+    let edits = igBeginTabItem(hoEdits.headersLabel.cstring, nil, editsFlags)
+    marks.mark("headers.trace tab edits")
+    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
+      setWrappedTooltip(hoEdits.headersTip.cstring)
+    if edits:
+      shown = ttEdits
+      st.drawTraceEdits(t, marks)
       igEndTabItem()
     igEndTabBar()
     if select: ui.shownTraceTab = wanted

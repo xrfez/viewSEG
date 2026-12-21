@@ -374,7 +374,7 @@ proc main*() =
       if row.refused.len > 0:
         doAssert row.value == "" and ("user's choice" in row.refused or
           "clipboard" in row.refused), $row
-      if o notin {hoTab, hoFollow, hoTraceTab, hoAsDisplayed, hoColumns, hoScope}:
+      if o notin {hoTab, hoFollow, hoTraceTab, hoEdits, hoAsDisplayed, hoColumns, hoScope}:
         doAssert not row.available and row.whyNot == NoFileShown, "no file shown: " & $row
       else:
         doAssert row.available and row.whyNot == "", $row

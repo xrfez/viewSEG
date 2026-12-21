@@ -436,6 +436,16 @@ proc main*() =
           doAssert f.core.selection.hover == -1
           doAssert f.core.inspection.chosen.traces == @[f.idAt(3)], "the trace pointed at went"
           doAssert f.shown("headers.trace trace.fieldRecord 0"))),
+      ("Edits on the pointed trace", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.trace tab edits")
+        result = wait > 8 and f.shown("headers.edits")
+        if result:
+          doAssert f.core.settings.headers.traceTab == ttEdits
+          doAssert f.core.inspection.chosen.traces == @[f.idAt(3)]
+          doAssert f.core.inspection.parts == {}, "Edits requested a header or sample read")),
+      ("back to Header", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.trace tab header")
+        wait > 8 and f.shown("headers.trace trace.fieldRecord 0"))),
       ("a click selects a trace", Step(proc (f: FrameInfo; wait: int): bool =
         f.clickAt(wait, f.pointAt(5), twice = true)
         result = wait > 12 and f.answered([f.idAt(5)])
