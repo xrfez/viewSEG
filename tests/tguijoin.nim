@@ -56,6 +56,10 @@
 ## Without the Add refusal, "Add accepted a CSV survey".
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
+## Without the closed flag, hiding bad.s left its lines visible.
+## Without the shown path comparison good.s had the wrong selector. Treating every
+## name as clicked restarted the preview of exact.dat every frame.
+## Repeated menu clicks selected the first file when the window reopened.
 ## Omitting row details hid added file sizes and loaded counts. Summarizing every
 ## row duplicated the selection. Ignoring an unchanged reading repeated the job.
 ## Without extension precedence, long.p190 appeared unknown in the row and preview.
@@ -331,10 +335,13 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
 proc openImport(): Step =
+  var clicked = false
   result = Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
     f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
     let item = f.markOf("menu.Import survey...")
-    if item.size.x > 0: f.click(item.centre)
+    if not clicked and item.size.x > 0:
+      clicked = true
+      f.click(item.centre)
     f.markOf("join.add").size.x > 0)
 
 proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
@@ -819,8 +826,8 @@ proc previewDrawn() =
       if kind == dkJoinFiles: @[good, bad, p1, p1Txt, titled, named, gone] else: @[]
     var steps: seq[Step]
     var p1Selector = ""
-    proc selector(f: FrameInfo; name: string): string =
-      for mark in f.markNames("join.selector " & name & " > "):
+    proc selector(f: FrameInfo; name: string; label = ">"): string =
+      for mark in f.markNames("join.selector " & name & " " & label & " "):
         return mark
     proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
     proc previewJob(f: FrameInfo; name: string): JobId =
@@ -862,7 +869,8 @@ proc previewDrawn() =
           f.markNames("join.preview.settings:").len == 1
         f.followsReader()
         for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s"]:
-          doAssert f.selector(name).len > 0, "a row has no visible selector: " & name
+          let label = if name == "good.s": "v" else: ">"
+          doAssert f.selector(name, label).len > 0, "wrong selector for " & name
         doAssert f.has("join.selected good.s"), "the first ticked row is not highlighted"
         p1Selector = f.selector("land.dat")
         let r = f.markOf("join.preview.band 7 easting")
@@ -903,6 +911,26 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.under 8 line"), "a field that reads is underlined"
         doAssert not f.has("join.preview.gutter ! 7"), "a line that reads is marked"
         f.followsReader())
+    var beforeHide = NoJob
+    proc hidden(f: FrameInfo): bool =
+      doAssert not f.has("join.preview.box"), "hidden lines still drawn"
+      doAssert f.core.latestSurveyPreviewJob == beforeHide, "hidden preview started a job"
+      doAssert f.markNames("join.selected ").len == 0, "hidden preview selected a row"
+      let details = f.markNames("join.details bad.s ")
+      result = details.len == 1 and "unread in preview: 1" in details[0]
+    steps.add Step(name: "hide the bad file's lines", act: proc (f: FrameInfo) =
+      doAssert f.selector("bad.s", "v").len > 0, "no toggle on the shown row"
+      beforeHide = f.core.latestSurveyPreviewJob
+      f.click(f.markOf("join.select bad.s").centre), done: hidden)
+    steps.add Step(name: "close with lines hidden", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      not f.joinWindow.shown)
+    steps.add openImport()
+    steps.add Step(name: "reopening keeps lines hidden", act: proc (f: FrameInfo) = discard,
+      done: hidden)
+    steps.add Step(name: "show the bad file by name", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.name bad.s").centre), done: proc (f: FrameInfo): bool =
+      f.has("join.preview.under 8 easting"))
     steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) =
       let at = f.markOf("join.preview.line 4").centre
       f.moveMouse(at)
@@ -1034,7 +1062,7 @@ proc previewDrawn() =
       act: proc (f: FrameInfo) =
       failedJob = f.previewJob("gone.s")
       writeFile(gone, readFile(good))
-      f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
+      f.click(f.markOf("join.name gone.s").centre), done: proc (f: FrameInfo): bool =
       doAssert f.previewJob("gone.s") != failedJob, "reselecting did not reread the file"
       if not f.has("join.preview.reading"):
         doAssert not f.has("join.preview.failed"), "the restored file still shows its error"
@@ -1135,6 +1163,28 @@ proc previewHeldChoices() =
           f.markOf("join.read as receivers").size.x > 0 and
           f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0,
           "the saved settings look detected")
+    let draft = initSpsChoices(headerLines = 2, readAs = sraReceivers)
+    steps.add Step(name: "change the saved reading", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: some(draft)))),
+      done: proc (f: FrameInfo): bool =
+      f.core.importRow(JoinFile(path: path)).choices == some(draft))
+    steps.add Step(name: "hide the first ticked file", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select held.r").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.selected ").len == 0, "first ticked file reopened"
+      result = f.markNames("join.selector held.r > ").len == 1)
+    var initialSerial = 0
+    steps.add Step(name: "import with lines hidden", act: proc (f: FrameInfo) =
+      initialSerial = f.core.joinReport.serial
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.selected ").len == 0, "Import opened the preview"
+      result = f.core.joinReport.serial > initialSerial and not f.core.importing
+      if result:
+        let layer = f.core.survey.findFile(path)
+        doAssert layer >= 0 and f.core.survey.layers[layer].spsChoices == draft,
+          "hidden file lost its choices")
+    steps.add Step(name: "the loaded name shows its lines", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.name held.r").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.preview.line 3").size.x > 0)
     var columns = specPointColumns(sps21)
     columns[pfNorthing] = Columns()
     let bad = some(initSpsChoices(pointColumns = some(columns)))

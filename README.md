@@ -149,7 +149,8 @@ into place. You confirm the move, and Messages explains any failure.
 [Backup](docs/user/QUICKSTART.md#database-backup-and-import) puts a copy in the project
 folder for travel. Importing it refreshes the survey and open files. See [Projects](docs/project.md)
 for opening older projects, locating moved data folders across Linux and Windows, merging or
-replacing surveys, choosing how to read SPS files in the survey preview,
+replacing surveys, showing or hiding the [survey preview](docs/project.md#survey-file-rows),
+choosing how to read SPS files,
 updating changed originals, importing a missing survey again (including older SEG P1 files),
 how older CSV survey entries and settings are handled, and maintaining the database.
 On startup, named files wait for the project's database and survey checks, including any

@@ -30,8 +30,9 @@
 ## nothing the headers say replaces them, and "As the headers say" in the
 ## dropdown takes one back.
 ##
-## **The preview:** a file row's `>` button selects it (the first ticked file when the window
-## opens). An added row gets its kind from the units lookup. The preview job
+## **The preview:** a row's name or `>` shows its lines. The first ticked file is shown
+## by default. The outlined `v` hides the lines until another selection or program exit.
+## An added row gets its kind from the units lookup. The preview job
 ## reads each ticked file with that kind for its row summary. Only the selected
 ## file keeps its lines, including when selected while unticked.
 ## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
@@ -87,7 +88,9 @@ type
     crsFormat: string
     fileUnits: SurveyUnit       ## what its headers say (`headerUnitOf`)
     reported: int               ## the join report shown last (its serial)
-    selected: string            ## the file row selected: the preview is of it
+    selected: string            ## Explicit selection, ahead of the first ticked file.
+    shownPath: string           ## Row shown last frame, including the first ticked file.
+    linesHidden: bool           ## Kept across window opens until a file is selected.
     previewed: PreviewSource
     summaries: Table[string, RowJob]
     checkHeads: bool            # recheck the rows once after opening, adding files or an import
@@ -109,6 +112,7 @@ proc open*(ui: var JoinUi) =
   ui.overwrite = false
   ui.addRefusal = ""
   ui.selected = ""
+  ui.shownPath = ""
   ui.previewed = PreviewSource()
   ui.previewJob = NoJob
   for reading in ui.summaries.mvalues:
@@ -322,7 +326,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
   ## are drawn in the monospaced face of `fonts`. The effective row's selector is
-  ## outlined. Selection may submit its preview job.
+  ## outlined. Its toggle hides the lines and stops preview requests until the
+  ## next selection. Ticked rows still get summaries.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -375,17 +380,27 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
     var rows: seq[SurveyHead] # every file row, ticked or not, in order
     var selectors: seq[(ImVec2_c, ImVec2_c)]
+    template choose(path: string; hide: bool) =
+      ui.linesHidden = hide
+      ui.selected = path
+      ui.previewed = PreviewSource()
+      ui.previewJob = NoJob
     template selectRow(path: string; name: string) =
-      const label = ">"
-      if igSelectable_Bool(label, false, 0, ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
-        ui.selected = path
-        ui.previewed = PreviewSource()
-        ui.previewJob = NoJob
+      let expanded = ui.shownPath == path
+      let label = if expanded: "v" else: ">"
+      if igSelectable_Bool((label & "###lines").cstring, false, 0,
+          ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
+        choose(path, expanded)
       selectors.add (igGetItemRectMin(), igGetItemRectMax())
       marks.marked("join.select " & name)
       marks.mark("join.selector " & name & " " & label & " " & $igGetItemID())
-      tip("Show this file's first lines below")
+      tip(if expanded: "Hide the first lines" else: "Show this file's first lines below")
       igSameLine(0, -1)
+    template fileName(path, name, kindLabel: string) =
+      igTextUnformatted((name & "  (" & kindLabel & ")").cstring, nil)
+      marks.mark("join.name " & name)
+      if igIsItemClicked(0):
+        choose(path, false)
     var ask: seq[JoinFile]
     template headOf(f: JoinFile): SurveyHead =
       block:
@@ -418,10 +433,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         rows.add row
         selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
-        if igCheckbox((l.name & "  (" & row.kind.surveyKindLabel & ")").cstring, addr on):
+        if igCheckbox("##include", addr on):
           if on: ui.unticked.delete(ui.unticked.find(l.path))
           else: ui.unticked.add l.path
         marks.marked("join.survey " & l.name)
+        igSameLine(0, igGetStyle().ItemInnerSpacing.x)
+        fileName(l.path, l.name, row.kind.surveyKindLabel)
         marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
         let summary = ui.drawDetails(st, row, l.summary, t, marks)
@@ -452,8 +469,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ui.added[a].kind = row.file.kind
       let label = if row.done: row.kind.surveyKindLabel else: "reading..."
       selectRow(ui.added[a].path, ui.added[a].path.extractFilename)
-      igTextUnformatted((ui.added[a].path.extractFilename & "  (" & label &
-        ")").cstring, nil)
+      fileName(ui.added[a].path, ui.added[a].path.extractFilename, label)
       marks.mark("join.added " & ui.added[a].path.extractFilename)
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
@@ -478,11 +494,13 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.mark("join.add refusal:" & ui.addRefusal)
     # -- the preview of the selected row, else of the first ticked file
     var shownRow = -1
-    for r in 0 ..< rows.len:
-      if rows[r].file.path == ui.selected: shownRow = r
-    if shownRow < 0 and files.len > 0:
-      for r in 0 ..< rows.len:
-        if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
+    ui.shownPath = ""
+    if not ui.linesHidden:
+      for r in 0..<rows.len:
+        if rows[r].file.path == ui.selected: shownRow = r
+      if shownRow < 0 and files.len > 0:
+        for r in 0..<rows.len:
+          if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
     let wanted = if shownRow >= 0 and rows[shownRow].done:
         rows[shownRow].source(st)
       else: PreviewSource()
@@ -494,6 +512,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     ui.updateSummaries(st, heads)
     if shownRow >= 0:
       let row = rows[shownRow]
+      ui.shownPath = row.file.path
       # Draw the highlight after all selectors have handled clicks and the fallback is known.
       let (a, b) = selectors[shownRow]
       ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),

@@ -320,7 +320,7 @@ four warnings for unreadable headers.
 
 **File rows.** A loaded file shows the points and relations kept from its last read.
 Once available, an added file's size appears as in the file list, for example **167.8 MB**.
-Each ticked file and the selected file get a preview. For SPS files, a revision
+Each ticked file keeps its row summary even when the preview is hidden. For SPS files, a revision
 fixed by a saved choice shows **(saved)**; otherwise **(says H00)** when the header
 states the revision, else **(detected)** from the records. **columns: specification** means all fields
 use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
@@ -333,16 +333,18 @@ the row shows the counts by letter and flags the difference. For example, a file
 named `job.r` with S records keeps its **SPS R** label. The warning leaves
 **Read as** and Import unchanged.
 
-**The preview.** In Project > Import survey, the window shows the first lines of the file
-you select with its `>` button, or the first ticked file when the window opens. Each file
-has a selector and the active selector is outlined. Selecting a row again rereads its file.
+**The preview.** Project > Import survey initially shows the first lines of the first
+ticked file. Click a file's name or `>` to show its lines. Click the outlined `v` to
+hide them. They stay hidden even if you reopen the window, until you select a file
+or restart viewSEG. Hiding the lines keeps your import choices. Click the file's name
+again to reread it.
 While the selected file is being read, the window says so. A read failure or cancellation
 appears in the preview and stays there if you clear finished jobs.
 Import survey checks file stamps when it opens, you add files, you start an import, and
 again when the import's report arrives. With seismic open the import's layers come first, so
 a row may show its old units until the match publishes its report. The check reuses a
 successful read while the file's size and modification time match. When the file watch
-reports a change, the window refreshes its header units and its preview if ticked or selected.
+reports a change, the window refreshes its header units, its row summary if ticked and its lines if shown.
 Headers that could not be read are retried after a change or when you open Import survey
 again. A rewrite that keeps the file's size and modification time is not noticed until you
 reopen the project: Add can miss it too. Changing the file's modification time and adding
