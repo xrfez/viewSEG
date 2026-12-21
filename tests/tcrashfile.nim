@@ -82,7 +82,13 @@
 ## Without the stack faultline has each thread keep for the handlers of its
 ## overflow (`SetThreadStackGuarantee`), the main thread kept none once armed
 ## ("reserve child failed 12"), and without the thread callback a worker kept
-## none ("reserve child failed 13"). An overflow through frames of 4 KiB
+## none ("reserve child failed 13"). Linked with MinGW ld's default stack reserve
+## (`-Wl,--stack,2097152` in place of config.nims' 16 MiB) a worker's stack was
+## no more than Nim's commit, with no guard page left ("reserve child failed 14").
+## A worker's overflow must say Windows' stack overflow code: with
+## "workeroverflow" made to raise a write in its stack reserve instead, its runs
+## failed ("the file lacks the expected line", under wine).
+## An overflow through frames of 4 KiB
 ## ("deepoverflow", "workerdeepoverflow") leaves the handlers only that kept
 ## stack; it runs on Windows itself: wine 8.0 raises the overflow within two
 ## pages of the stack's end whatever the thread keeps, and there the main thread
@@ -93,7 +99,8 @@
 ## leaves the handler nothing and the child never ends. `wineOverflow` shifts
 ## that landing; real Windows keeps 32 KiB and is not shifted.
 ## Without the stack reserve rule a write that faulted in a worker's own stack
-## reserve, as real Windows reports a worker's stack overflow, said only
+## reserve, as Windows reports a worker's stack overflow when no guard page is
+## left (a stack no larger than Nim's commit), said only
 ## "access violation" ("stackreserve"); without its upper bound a write just
 ## above the stack said "stack overflow" ("stacktop"), and without its lower
 ## bound so did a worker's nil store ("fault unsaid", the inherited file).
@@ -123,9 +130,10 @@ const NilStore = "Fault: access violation writing address 0x0000000000000000 " &
 
 const
   StackOverflowCode = "(exception 0xC00000FD) at 0x"
-    ## a stack overflow as wine, and Windows with a guard page left, raise it
+    ## a stack overflow as Windows raises it while a guard page is left, as on
+    ## every thread of a build with config.nims' stack reserve, and as wine does
   StackReserveWrite = " in the thread's stack reserve (exception 0xC0000005) at 0x"
-    ## a worker's stack overflow as real Windows reports it (no guard page left)
+    ## a worker's stack overflow as Windows reports it with no guard page left
 
 const
   Repeated = ["overflow", "workeroverflow", "deepoverflow", "workerdeepoverflow"]
@@ -377,9 +385,20 @@ when defined(windows) and not defined(console):
     doAssert setThreadStackGuarantee(addr size) != 0
     result = int(size)
 
-  var workerKept: int ## `keptStack` of the latest `keptWorker`
+  const NimCommit = 1024 * 256 * sizeof(int) - 4096
+    ## the stack Nim's `createThread` commits for a thread (std/typedthreads'
+    ## `ThreadStackSize`). Windows reserves the executable's stack reserve for
+    ## it, or the commit rounded up to 1 MiB when that is larger.
 
-  proc keptWorker() {.thread.} = workerKept = keptStack()
+  var
+    workerKept: int  ## `keptStack` of the latest `keptWorker`
+    workerSpan: uint ## the stack limits' span of the latest `keptWorker`
+
+  proc keptWorker() {.thread.} =
+    var low, high = 0'u
+    getCurrentThreadStackLimits(addr low, addr high)
+    workerSpan = high - low
+    workerKept = keptStack()
 
   proc failWorker() {.thread.} =
     raise newException(ValueError, "worker failed")
@@ -400,9 +419,9 @@ when defined(windows) and not defined(console):
     raiseException(0xC0000005'u32, 0, 2, addr arguments[0])
 
   proc stackReserveWorker() {.thread.} =
-    # Raised by hand: under wine a thread's stack keeps its guard page, and a
-    # worker's overflow is 0xC00000FD. Nim's threads commit their whole stack,
-    # so on real Windows it is a write to the reserve's uncommitted end.
+    # Raised by hand: a worker's stack keeps its guard page (config.nims'
+    # reserve, and wine's), so its overflow is 0xC00000FD. A stack committed
+    # whole would report it as a write to the reserve's uncommitted end.
     var low, high = 0'u
     getCurrentThreadStackLimits(addr low, addr high)
     raiseWrite(low + 0x980)
@@ -1046,10 +1065,12 @@ proc child(mode, session: string) =
       discard closeHandle(other)
     of "blocked":
       if errorMessageWriter != writer or outOfMemHook != memory: quit(5)
-    of "reserve": # each thread keeps stack for the handlers of its overflow
+    of "reserve": # each thread keeps stack for the handlers of its overflow, past a guard page
       if keptStack() < OverflowReserve: quit(12)
       run(keptWorker)
       if workerKept < OverflowReserve: quit(13)
+      # A guard page, and the kept stack, need room past what was committed.
+      if workerSpan <= uint(NimCommit + OverflowReserve): quit(14)
     of "clean": # the crash file of a run without standard error is still empty
       let path = session.changeFileExt("crash")
       if fileExists(path) != (errorMessageWriter != writer): quit(2)
@@ -1122,10 +1143,9 @@ proc main*() =
   var modes = @[("fault", NilStore), ("workerfault", NilStore),
       ("jump", Jump), ("workerjump", Jump),
       ("overflow", "Fault: stack overflow " & StackOverflowCode),
-      # Either form of `checkExit`'s stack overflow line: wine and real Windows differ.
-      ("workeroverflow", "Fault: stack overflow"),
+      ("workeroverflow", "Fault: stack overflow " & StackOverflowCode),
       ("deepoverflow", "Fault: stack overflow " & StackOverflowCode),
-      ("workerdeepoverflow", "Fault: stack overflow"),
+      ("workerdeepoverflow", "Fault: stack overflow " & StackOverflowCode),
       ("stackreserve", "Fault: stack overflow, access violation writing address 0x"),
       ("stacktop", "Fault: access violation writing address 0x"),
       ("inpage", "Fault: in-page error (a mapped file could not be read) reading address " &

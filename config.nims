@@ -17,6 +17,18 @@ switch("outdir", "bin")
 # (the release build) aligns the stack and keeps v3.
 const mingwGcc = defined(windows) and not defined(zigcc)
 
+# Builds with MinGW's gcc (the tests of CI's Windows job) and `nim winRelease`
+# link a 16 MiB stack reserve, said here rather than left to the linker's
+# default (MinGW's ld: 2 MiB; zig's: 16 MiB), so the tests run the shipped
+# layout. A worker thread reserves the same and commits only what Nim asks for
+# (2 MiB less a page), so its stack keeps a guard page: its overflow is Windows'
+# stack overflow, raised while the 32 KiB the thread keeps for its handlers is
+# left (platform/faultline). tests/tcrashfile.nim ("reserve") checks it.
+const windowsStackReserve = "-Wl,--stack,16777216"
+
+when mingwGcc:
+  switch("passL", windowsStackReserve)
+
 when defined(amd64) and not defined(baselineCpu) and not mingwGcc:
   when defined(zigcc):
     switch("passC", "-mcpu=x86_64_v3")
@@ -154,7 +166,8 @@ task zigDebug, "Build debug binary using Zig CC with debug symbols":
 
 let winReleaseBuild = "c -d:zigcc --os:windows --cpu:amd64 --cc:clang --clang.exe:\"" &
   zigccExe & "\" --clang.linkerexe:\"" & zigccExe & "\" --passC:\"-target x86_64-windows-gnu\"" &
-  " --passL:\"-target x86_64-windows-gnu\" -d:release -d:danger --opt:speed" &
+  " --passL:\"-target x86_64-windows-gnu\" --passL:" & windowsStackReserve &
+  " -d:release -d:danger --opt:speed" &
   " -o:bin/viewSEG.exe src/viewSEG.nim"
 
 task winRelease, "Cross-build bin/viewSEG.exe for Windows x86-64 with zig cc (no MinGW needed)":
