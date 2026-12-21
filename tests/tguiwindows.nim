@@ -414,8 +414,8 @@ proc main*() =
 
     step("the Files tick lights the icon", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
-        doAssert f.filesLit, "Files icon is dark"
-        result = true)
+      doAssert f.filesLit, "Files icon is dark"
+      result = true)
     step("the lit Files icon unticks View", proc (f: FrameInfo) =
       f.click(f.markOf("tool.Files").centre), proc (f: FrameInfo): bool =
       result = wait > 4

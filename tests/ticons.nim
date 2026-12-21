@@ -11,7 +11,8 @@
 
 import std/[assertions, sets, strutils]
 import imguin/cimgui
-import viewSEG/ui/imgui/[headerstable, icons, menus, windows]
+import viewSEG/ui/imgui/[headerstable, icons, menus]
+from viewSEG/ui/imgui/windows import AppWindow, WindowNames
 
 proc main*() =
 

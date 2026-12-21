@@ -412,7 +412,7 @@ type
     of tkWindow: window: AppWindow
     of tkSurvey, tkArchive: discard
 
-func windowTool(w: AppWindow; input: MenuInput; count = ""): WindowTool =
+func describe(w: AppWindow; input: MenuInput; count = ""): WindowTool =
   WindowTool(kind: tkWindow, window: w, name: WindowNames[w], icon: windowIcons[w],
     selected: w in input.shown, count: count)
 
@@ -426,16 +426,16 @@ proc drawWindowTools(t: Theme; size: float32; marks: var Marks; input: MenuInput
     res: var ToolbarResult) =
   const Popup = "##moreWindows"
   let tools = [
-    windowTool(awFiles, input), windowTool(awRecords, input), windowTool(awMap, input),
-    windowTool(awHeaders, input), windowTool(awSpectrum, input), windowTool(awAux, input),
-    windowTool(awMessages, input), windowTool(awJobs, input, $input.jobsRunning),
-    windowTool(awShotLog, input),
+    describe(awFiles, input), describe(awRecords, input), describe(awMap, input),
+    describe(awHeaders, input), describe(awSpectrum, input), describe(awAux, input),
+    describe(awMessages, input), describe(awJobs, input, $input.jobsRunning),
+    describe(awShotLog, input),
     WindowTool(kind: tkSurvey, name: "Imported Survey", icon: IconSurvey,
-        selected: input.joinShown),
-    windowTool(awRules, input),
+      selected: input.joinShown),
+    describe(awRules, input),
     WindowTool(kind: tkArchive, name: "Reference archive", icon: menuIcon(maReferenceArchive),
       selected: input.archiveShown),
-    windowTool(awMissing, input), windowTool(awQuality, input), windowTool(awVibFolder, input)]
+    describe(awMissing, input), describe(awQuality, input), describe(awVibFolder, input)]
   groupDivider(t, size)
   # Keep room for a short project name, independent of the current project.
   let room = igGetContentRegionAvail().x - GroupGap - max(3 * size,
