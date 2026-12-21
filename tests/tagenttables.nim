@@ -27,8 +27,9 @@
 ## Rename on an empty archive each fail the reference checks. Giving enabled controls
 ## a refusal also fails the check on Use.
 ## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
-## Without the Files window advice in change, "crs.use omits the waiting files in change" fails;
-## with that advice back in the explain row, "crs.use changed the tooltip" fails.
+## The old promise that every waiting file loads fails the conditional batch request check.
+## Replacing "When files are waiting in the Files window" with "In the Files window" also fails it.
+## With the Files window advice back in explain, "crs.use changed the tooltip" fails.
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
 ## reason for each new, identifying, unconfirmed and never-seen source.
@@ -990,9 +991,13 @@ proc crsOptionsNamed() =
           "Use this system, the one the files' headers name"
         else: "Use the system that is picked"), id & " changed the tooltip"
         let words = row["change"].getStr
-        doAssert "sets the chosen system for every waiting file and loads them" in words,
-          id & " omits the waiting files in change"
-        doAssert "double-click on a result" in words, id & " omits the double-click"
+        doAssert ("When files are waiting in the Files window, OK, Use or a double-click " &
+          "on a result sends one load request") in words, id & " omits the conditional batch request"
+        doAssert "At most 32 choices are kept" in words and
+          "the first choice is dropped and its file stays waiting" in words,
+          id & " omits the choice limit and its effect"
+        doAssert "the choice is recorded and the load is refused" in words and
+          "Retry when survey work ends" in words, id & " omits the advice for running survey work"
         doAssert "\"choose crs\" sets the system for one file and loads nothing" in words,
           id & " omits the single-file limit in change"
         let underlay = row["change"].getStr.split("command \"")[2]

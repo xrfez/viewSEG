@@ -31,7 +31,10 @@ const
     "it is sent."
   GridsRefusal = "No command opens the project grids folder. The user opens it here."
   FilesChoice = "When files are waiting in the Files window, OK, Use or a double-click on a " &
-    "result sets the chosen system for every waiting file and loads them together. " &
+    "result sends one load request for the waiting survey files. At most 32 choices are kept. " &
+    "With 33 waiting files, the first choice is dropped and its file stays waiting. " &
+    "If survey work is running, the choice is recorded and the load is refused. " &
+    "Retry when survey work ends. " &
     "The agent's \"" & $ckChooseCrs &
     "\" sets the system for one file and loads nothing."
   SetChange = "The window returns the code to the caller. " & FilesChoice &
