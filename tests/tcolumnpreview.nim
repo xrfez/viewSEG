@@ -1,3 +1,7 @@
+## Submitting rejected ranges queued a new job instead of holding the lines.
+## Letting a rejected summary update the selection cleared another file's reading.
+## Accepting late mail for a held selection changed its last preview and summary.
+## Checking SPS ranges on SEG P1 held back its fixed-column preview.
 ## Forgetting the selected summary before copying it blanked the row during edits.
 ## Taking lines on a column error unwrapped an empty preview.
 ## Dropping a background reply lost the untold row. Treating it as selected replaced the lines.
@@ -19,12 +23,12 @@
 ## The longer preview read retold an unknown 60-card head as P1. Giving a P1 the
 ## SPS reading instead changes its raw lines. Ignoring either preview limit keeps
 ## a partial last line or too many lines.
-import std/[assertions, importutils, options, os, strutils, tempfiles, times]
+import std/[assertions, importutils, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, jobs, join, project, state]
 import viewSEG/core/app/[surveypreview, surveyrequest]
 from viewSEG/core/inbox import Msg, mkSurveyPreview
-import viewSEG/view/[columnbands, surveyrows]
+import viewSEG/view/columnbands
 import utils/[faultyfs, waiting]
 
 when defined(posix):
@@ -168,8 +172,10 @@ proc main*() =
     let p1Text = readFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1")
     let p1 = dir / "land.dat"
     writeFile(p1, p1Text)
-    let p1Job = state.requestSurveyPreview(p1, fkP1)
-    doAssert state.waitFor(p1Job).state == jsDone
+    let unusedMap = some(initSpsChoices(pointColumns = some(default(SpsPointColumns))))
+    let p1Job = state.requestSurveyPreview(p1, fkP1, unusedMap)
+    doAssert p1Job != NoJob and state.waitFor(p1Job).state == jsDone,
+      "unused SPS ranges held back a SEG P1 preview"
     doAssert state.previewSummary(p1Job).revision == spsAuto, "P1 acquired a revision"
     let raw = state.latestSurveyPreview.get
     let rows = p1Text.splitLines
@@ -307,18 +313,39 @@ proc main*() =
     let path = dir / "invalid-columns.r"
     writeFile(path, rows)
     var cols = specPointColumns(sps21)
-    cols[pfEasting] = Columns()
+    cols[pfWater] = Columns()
+    cols[pfEasting] = Columns(first: 46, last: 54)
+    cols[pfNorthing] = Columns(first: 54, last: 65)
     let invalid = some(initSpsChoices(pointColumns = some(cols)))
     let first = state.requestSurveyPreview(path, fkSps)
     doAssert state.waitFor(first).state == jsDone
+    let before = state.latestSurveyPreview.get
+    let count = state.jobs.list.len
+    let summary = state.requestSurveyPreview(copy, fkSps, invalid, summaryOnly = true)
+    doAssert summary == NoJob and state.jobs.list.len == count, "rejected ranges queued a summary"
+    doAssert state.latestSurveyPreviewJob == first and state.latestSurveyPreviewReceived,
+      "a rejected summary changed the selection"
+    proc keepsLines(state: AppState; before: SpsPreview): bool =
+      let current = state.latestSurveyPreview
+      current.isSome and current.get.lines.mapIt((it.text, it.columnBands(1))) ==
+        before.lines.mapIt((it.text, it.columnBands(1)))
     let cleared = state.requestSurveyPreview(path, fkSps, invalid)
-    doAssert cleared != first, "clearing required columns submits a preview job"
-    let clearedInfo = state.waitFor(cleared)
-    doAssert clearedInfo.state == jsDone,
-      "invalid columns are a preview problem, not a failed job: " & clearedInfo.error
-    doAssert "easting" in state.latestSurveyPreviewProblem and state.latestSurveyPreview.isNone,
-      "invalid columns report the missing easting"
-    doAssert "easting" in SurveyHead().details("", state.previewSummary(cleared)), "column problem"
+    doAssert state.jobs.list.len == count and cleared == first,
+      "rejected ranges queued a preview job"
+    const Sentence = "Easting (46-54) and Northing (54-65) overlap"
+    doAssert state.latestSurveyPreviewProblem == Sentence, "the selected range problem was lost"
+    doAssert state.keepsLines(before), "rejected ranges lost the lines or bands"
+    doAssert not state.latestSurveyPreviewReceived, "rejected ranges enabled the old proposal"
+    privateAccess(AppState)
+    var late = Msg(kind: mkSurveyPreview, job: first, spsPreview: some(SpsPreview()))
+    state.surveyPreview.store(late)
+    doAssert state.keepsLines(before) and not state.latestSurveyPreviewReceived,
+      "a late preview replaced the held reading"
+    state.surveyPreview.finish(JobInfo(id: first, state: jsFailed, error: "old read"))
+    doAssert state.keepsLines(before) and state.latestSurveyPreviewFailure == "",
+      "a late failure replaced the held reading"
+    doAssert state.previewSummary(first).data == before.dataLines and
+        state.previewSummary(first).problem.len == 0, "late mail replaced the held summary"
     let corrected = state.requestSurveyPreview(path, fkSps)
     doAssert corrected != cleared, "correcting the columns submits a preview job"
     doAssert state.waitFor(corrected).state == jsDone
@@ -411,12 +438,11 @@ proc main*() =
 
     var invalid = specPointColumns(sps21)
     invalid[pfEasting] = Columns()
-    let invalidJob = state.requestSurveyPreview(original, fkSpsReceiver,
+    let invalidJob = state.requestSurveyPreview(copy, fkSpsReceiver,
       some(initSpsChoices(pointColumns = some(invalid))))
-    doAssert state.waitFor(invalidJob).state == jsDone and
-        "easting" in state.latestSurveyPreviewProblem and
-        state.latestSurveyPreview.isNone,
-      "a first read with invalid columns reports the field problem"
+    doAssert invalidJob == NoJob and state.latestSurveyPreview.isNone and
+        state.latestSurveyPreviewProblem == "Easting has no columns",
+      "a new selection with invalid columns kept the previous file or queued a job"
     let corrected = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert corrected != invalidJob, "correcting columns submits a preview job"
     doAssert state.waitFor(corrected).state == jsDone

@@ -406,8 +406,13 @@ in the first 200 lines lets you proceed because later lines may hold records.
 data line, or the file's kind when there is no data line. R and S use point fields,
 X and O use relation fields. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
-ends. Press Enter or Tab, or click elsewhere, to apply a box and reread the preview.
-Clear either box to omit a field. The first edit starts from the preview revision's
+ends. Press Enter or Tab, or click elsewhere, to apply a changed value. Clear either box
+to omit a field. If the reader rejects a range or needs an omitted field, the last lines and
+bands stay visible. The window waits for usable ranges before reading the preview or summary
+again. The affected boxes get an error outline. The first problem appears below **Columns**,
+in the file's row and above the dimmed **Import** for an included file.
+
+The first edit starts from the preview revision's
 specification unless the file already has chosen ranges, and keeps that revision, so a
 file with no H00 is not read again as another revision. Changing **Read as** afterwards
 keeps the typed ranges and that revision. SEG P1 uses fixed columns.
@@ -421,7 +426,7 @@ The window reports how many of those lines are not H records.
 choose **Receivers**, **Sources** or **Relation**. Exactly the first **Header rows**
 lines are then skipped. A station starting with H below them is data too.
 While the preview rereads an edit, the previous lines and row summary stay visible. **Use n**
-is dimmed because the count belongs to the previous reading. Import uses the
+is dimmed until the preview matches the current reading choices. Import uses the
 settings on each included row, even if another row is selected. The project keeps
 them with the imported file. Removing a row, clearing the survey or changing projects
 discards temporary edits. The original file stays untouched.

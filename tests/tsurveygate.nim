@@ -1,3 +1,4 @@
+## Using the reader's raw message lost the names and wording from the Columns pane.
 ## Omitting the range check admitted missing, reversed and overlapping columns.
 ## Dropping the kind check admitted unknown files. Applying it before the head arrived
 ## or despite an explicit SPS reading blocked usable files. Without the summary check
@@ -32,13 +33,22 @@ proc main*() =
         initSpsChoices(relationColumns = some(specRelationColumns(sps21)))]:
       doAssert gate(fkUnknown, pending, choices).allowed, "explicit SPS reading refused"
   block invalidRanges:
-    for span in [Columns(), Columns(first: 50, last: 47), Columns(first: 48, last: 59)]:
+    for (field, span, expected) in [
+        (pfEasting, Columns(first: 46, last: 54), "Easting (46-54) and Northing (54-65) overlap"),
+        (pfPoint, Columns(), "Point has no columns"),
+        (pfEasting, Columns(first: 55, last: 47), "Easting: from 55 is after to 47"),
+        (pfTime, Columns(first: 75, last: 79), "Time (75-79) must be 6 columns (hhmmss)"),
+        (pfTime, Columns(first: 75, last: 81), "Time (75-81) must be within columns 2-80")]:
       var columns = specPointColumns(sps21)
-      columns[pfEasting] = span
+      columns[pfWater] = Columns()
+      columns[pfNorthing] = Columns(first: 54, last: 65)
+      if field != pfEasting:
+        columns[pfEasting] = Columns(first: 46, last: 53)
+      columns[field] = span
       let bad = initSpsChoices(pointColumns = some(columns))
       var first = gate(fkSpsReceiver, empty, bad)
-      doAssert not first.allowed and first.sentences == @["line: " & $bad.problems[0] & "."],
-        "invalid draft"
+      doAssert not first.allowed and first.sentences == @["line: " & expected & "."],
+        "Import must refuse with " & expected & ", got " & $first.sentences
       first.checkRow(row(fkUnknown), SpsChoices(), empty)
       doAssert first.sentences.len == 1, "multiple refusals"
       doAssert gate(fkP1, pending, bad).allowed, "P1 checked as SPS"
@@ -46,6 +56,18 @@ proc main*() =
     columns[rfSrcLine] = Columns()
     let bad = initSpsChoices(relationColumns = some(columns))
     doAssert not gate(fkSpsRelation, pending, bad).allowed, "invalid relation draft"
+    columns[rfSrcLine] = specRelationColumns(sps21)[rfSrcLine]
+    columns[rfInstrument] = Columns(first: 16, last: 17)
+    let wide = gate(fkSpsRelation, pending, initSpsChoices(relationColumns = some(columns)))
+    doAssert not wide.allowed and
+      wide.sentences == @["line: Instrument code (16-17) must be 1 column."]
+    columns = specRelationColumns(sps21)
+    columns[rfTape] = Columns(first: 1, last: 7)
+    let letter = initSpsChoices(relationColumns = some(columns))
+    doAssert gate(fkSpsRelation, pending, letter).sentences ==
+      @["line: Field tape (1-7) must be within columns 2-80."]
+    let forced = initSpsChoices(relationColumns = some(columns), readAs = sraRelation)
+    doAssert gate(fkSpsRelation, pending, forced).allowed, "Read as permits column 1"
   block preview:
     doAssert gate(fkSps, pending).sentences.len == 0, "pending summary warned"
     let warned = gate(fkSpsSource, empty)

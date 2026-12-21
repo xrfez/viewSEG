@@ -1,3 +1,8 @@
+## Queuing invalid ranges blanked the old lines and left the offending boxes unmarked.
+## Hiding Columns before the first read left nothing to correct. Using the old map
+## hid the rejected relation fields. Giving the whole pane to the boxes clipped its problem.
+## Leaving out the border style hid the error outlines even with the boxes marked.
+## Rebuilding options in Read as lost the pinned revision and typed range.
 ## Closing with a background read left it running and kept completed row summaries.
 ## The added size in raw bytes differed from the file list.
 ## The "Import survey" window in the running frontend, headless, driven by
@@ -139,7 +144,7 @@ import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
 from viewSEG/core/screens import inside
 from viewSEG/core/app/surveypreview import PreviewSummary
-from viewSEG/core/app/surveyrequest import initSpsChoices
+from viewSEG/core/app/surveyrequest import initSpsChoices, pointColumns, revision
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, fonts, marks, messages, surveypreviewdraw]
 from viewSEG/ui/imgui/style import u32
@@ -1183,7 +1188,9 @@ proc previewDrawn() =
       f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: gone, choices: some(
           invalid)))),
       done: proc (f: FrameInfo): bool =
-      f.checkFooter("gone.s: " & $columns.check()[0] & ".")
+      f.checkFooter("gone.s: Easting has no columns.")
+      doAssert "Easting has no columns" in f.markNames("join.details gone.s ")[0],
+        "the unselected row omitted its column problem"
       doAssert f.markNames("join.gate ").len == 1, "duplicate warning"
       result = true)
     steps.add Step(name: "Import stays off", act: proc (f: FrameInfo) =
@@ -1343,7 +1350,7 @@ proc previewHeldChoices() =
     steps.add Step(name: "invalid columns on the loaded row", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: bad))),
       done: proc (f: FrameInfo): bool =
-      f.checkFooter("held.r: " & $columns.check()[0] & ".")
+      f.checkFooter("held.r: Northing has no columns.")
       result = true)
     steps.add Step(name: "a click on the name unticks the row", act: proc (f: FrameInfo) =
       # Well right of the box, on the name: the box and its label are one control.
@@ -1455,16 +1462,40 @@ proc previewHeight() =
           doAssert east.size.x > 0, "line 15 disappeared after editing"
           doAssert abs(east.pos.x - (north.pos.x -
             8 * north.size.x / 10)) < 1, "Easting does not start at column 48"),
+      Step(name: "open Read as after typing a range", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
+        f.markOf("join.read receivers").size.x > 0),
+      Step(name: "force Receivers after typing a range", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.read receivers").centre), done: proc (f: FrameInfo): bool =
+        result = f.markOf("join.read as receivers").size.x > 0 and
+            f.core.latestSurveyPreviewReceived
+        if result:
+          let saved = f.core.importRow(JoinFile(path: survey.s)).choices.get
+          doAssert saved.revision == sps21 and
+            saved.pointColumns.get[pfEasting] == Columns(first: 48, last: 55),
+            "Read as lost the saved revision or changed range"
+          doAssert f.core.latestSurveyPreviewOptions.pointColumns == saved.pointColumns
+          doAssert "SPS 2.1 (saved)" in f.markNames("join.details survey.s ")[0]),
       Step(name: "edit Easting To", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.column easting To").centre),
         done: proc (f: FrameInfo): bool = f.typing),
-      Step(name: "invert Easting", act: proc (f: FrameInfo) =
-        f.typeText("46"), done: proc (f: FrameInfo): bool = true),
+      Step(name: "overlap Easting and Northing", act: proc (f: FrameInfo) =
+        f.typeText("56"), done: proc (f: FrameInfo): bool = true),
       Step(name: "click away from To", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.preview.box").centre), done: proc (f: FrameInfo): bool =
-        result = f.markOf("join.preview.failed").size.x > 0
+        const Sentence = "Easting (48-56) and Northing (56-65) overlap"
+        result = f.core.latestSurveyPreviewOptions.pointColumns.get[pfEasting].last == 56
         if result:
-          doAssert f.markOf("join.column easting To").size.x > 0, "cannot correct rejected range"),
+          doAssert f.markOf("join.columns.problem " & Sentence).size.x > 0, "overlap missing under Columns"
+          for field in ["easting", "northing"]:
+            for side in ["From", "To"]:
+              doAssert f.markOf("join.column error " & field & " " & side).size.x > 0,
+                field & " " & side & " did not use the error colour"
+          doAssert f.markNames("join.column error ").len == 4, "unaffected boxes coloured"
+          doAssert f.markOf("join.preview.band 15 easting").size.x > 0, "overlap hid the last reading"
+          doAssert f.markOf("join.proposal.disabled true").size.x > 0, "overlap enabled the old proposal"
+          doAssert Sentence in f.markNames("join.details survey.s ")[0], "row omitted the overlap"
+          f.checkFooter("survey.s: " & Sentence & ".")),
       Step(name: "correct Easting To", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.column easting To").centre),
         done: proc (f: FrameInfo): bool = f.typing),
@@ -1473,7 +1504,7 @@ proc previewHeight() =
       Step(name: "tab out of To", act: proc (f: FrameInfo) =
         f.pressKey(skTab, true)
         f.pressKey(skTab, false), done: proc (f: FrameInfo): bool =
-        f.markOf("join.preview.band 15 easting").size.x > 0),
+        f.core.latestSurveyPreviewReceived and f.markNames("join.column error ").len == 0),
       Step(name: "point into the lines box", act: proc (f: FrameInfo) =
       f.moveMouse(f.markOf("join.preview.box").centre),
       done: proc (f: FrameInfo): bool = true),
@@ -1539,6 +1570,47 @@ proc previewCells() =
       "the horizontal scrollbar must account for the width taken by vertical scrolling"
     igEnd()
     igRender()
+  block heldRelation:
+    var columns = specRelationColumns(sps21)
+    columns[rfSrcLine] = Columns()
+    let opts = SpsOptions(revision: sps21, relationColumns: some(columns))
+    let p = previewSps("H00 SPS format version num.     SPS 2.1;\n", SpsOptions())
+    for preview in [none(SpsPreview), some(p)]:
+      igNewFrame()
+      igSetNextWindowSize(ImVec2_c(x: 1000, y: 760), 0)
+      discard igBegin("Held relation ranges", nil, ImGui_WindowFlags_NoScrollbar.cint)
+      var marks: Marks
+      const Sentence = "Source line has no columns"
+      let lastTextRow = igGetCursorScreenPos().y + igGetContentRegionAvail().y -
+        igGetTextLineHeightWithSpacing() - igGetStyle().ItemSpacing.y
+      discard drawSurveyPreview("survey.s", fkSpsSource, preview, Sentence, "", opts, false,
+        0, faces, EverforestDark, marks)
+      doAssert marks.anyIt(it[0] == "join.columns.problem " & Sentence),
+        "a held first request must show the column problem"
+      doAssert marks.anyIt(it[0] == "join.column error srcLine From") and
+        marks.anyIt(it[0] == "join.column error srcLine To"),
+        "the table omitted the rejected relation range"
+      doAssert marks.anyIt(it[0] == "join.preview.line 1") == preview.isSome,
+        "a held request must show only its retained lines"
+      let win = igGetCurrentWindow()
+      doAssert win.DC.ChildWindows.Size == 1 + ord(preview.isSome),
+        "a held first request drew an empty lines box"
+      for (name, rect) in marks:
+        if name == "join.columns.problem " & Sentence:
+          doAssert rect.pos.y + rect.size.y <= lastTextRow + 1,
+            "the column problem was clipped below the pane"
+      let columns = win.DC.ChildWindows.Data[]
+      let vertices = columns.DrawList.VtxBuffer
+      let data = cast[ptr UncheckedArray[ImDrawVert]](vertices.Data)
+      let error = u32(EverforestDark.roles[rlError])
+      var outlined = false
+      for i in 0..<vertices.Size:
+        if data[i].col == error:
+          outlined = true
+          break
+      doAssert outlined, "the failing boxes did not draw an error outline"
+      igEnd()
+      igRender()
   withFixtures fx:
     for rev in [sps21, sps10]:
       for (name, kind, letter) in [("test.rps", fkSpsReceiver, 'R'), ("test.s", fkSpsSource, 'S'),

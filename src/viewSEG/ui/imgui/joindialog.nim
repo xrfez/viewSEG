@@ -49,7 +49,8 @@ import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, state]
-from ../../core/app/surveyrequest import SpsChoices
+from ../../core/app/surveyrequest import SpsChoices, problems, readAs
+from ../../core/app/surveycolumns import columnProblem
 import ../../core/app/surveygate
 from ../../core/app/surveypreview import PreviewSummary
 import ../../view/[surveyrows, theme]
@@ -308,12 +309,13 @@ func source(row: SurveyHead; st: AppState): PreviewSource =
   PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
     kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
 
-proc drawDetails(ui: JoinUi; st: AppState; row: SurveyHead; loaded: string; t: Theme;
-    marks: var Marks): PreviewSummary =
+proc drawDetails(ui: JoinUi; st: AppState; row: SurveyHead; loaded: string;
+    choices: SpsChoices; t: Theme; marks: var Marks): PreviewSummary =
   let path = row.file.path
   let job = if ui.previewed.path == path: ui.previewJob else: ui.summaries.getOrDefault(path).job
   result = st.previewSummary(job)
-  let words = row.details(loaded, result)
+  let problem = columnProblem(row.kind, choices.problems, choices.readAs)
+  let words = row.details(loaded, result, problem)
   igSameLine(0, -1)
   dim(words, t)
   marks.mark("join.details " & path.extractFilename & " " & words)
@@ -470,11 +472,13 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         marks.marked("join.survey " & l.name)
         marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
-        let summary = ui.drawDetails(st, row, l.summary, t, marks)
+        let input = st.importRow(row.file)
+        let choices = input.choices.get(l.spsChoices)
+        let summary = ui.drawDetails(st, row, l.summary, choices, t, marks)
         igPopID()
         if on:
-          files.add st.importRow(row.file)
-          gate.checkRow(row, files[^1].choices.get(l.spsChoices), summary)
+          files.add input
+          gate.checkRow(row, choices, summary)
           heads.add(if useLayerUnit and not changed: loadedHead else: cached)
     var drop = -1
     for a in 0 ..< ui.added.len:
@@ -494,10 +498,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.mark("join.added " & ui.added[a].path.extractFilename)
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
-      let summary = ui.drawDetails(st, row, "", t, marks)
+      let input = st.importRow(ui.added[a])
+      let choices = input.choices.get(SpsChoices())
+      let summary = ui.drawDetails(st, row, "", choices, t, marks)
       igPopID()
-      files.add st.importRow(ui.added[a])
-      gate.checkRow(row, files[^1].choices.get(SpsChoices()), summary)
+      files.add input
+      gate.checkRow(row, choices, summary)
     let shownRow = ui.previewRow(st)
     if drop >= 0:
       result.commands.add Command(kind: ckSurveyDraft, draftFile: ui.added[drop])

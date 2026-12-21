@@ -7,12 +7,15 @@ from ../core/app/surveycolumns import PointLabels, RelationLabels, RequiredPoint
 
 type FieldRow* = object
   ## One field with its chosen and standard one-based inclusive ranges.
-  label*: string
-  required*: bool
-  columns*, specification*: Columns
-  case relation*: bool
-  of true: link*: SpsRelationField
-  of false: point*: SpsPointField
+  label*: string            ## Name in the Columns pane.
+  required*: bool           ## Whether the reader needs this field.
+  columns*: Columns         ## Chosen range. A zero first column means the field is omitted.
+  specification*: Columns   ## Range specified for the preview's SPS revision.
+  case relation*: bool      ## Selects an X/O relation field when true, or an R/S point field.
+  of true:
+    link*: SpsRelationField ## The X/O field.
+  of false:
+    point*: SpsPointField   ## The R/S field.
 
 func fieldRows*(p: SpsPreview; kind: FileKind; opts: SpsOptions): seq[FieldRow] =
   ## Return the point or relation fields in specification order for this reading.

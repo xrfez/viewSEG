@@ -6,15 +6,18 @@ import ../core/filekinds
 import ../core/app/surveypreview
 from ./filetable import sizeText
 
-func details*(row: SurveyHead; loaded: string; summary: PreviewSummary): string =
-  ## Show loaded counts or the file list's formatted size alongside the preview reading.
+func details*(row: SurveyHead; loaded: string; summary: PreviewSummary;
+    columnProblem = ""): string =
+  ## Show the loaded count or file size alongside the current range problem or preview reading.
   ## Compare the record letters with the filename only when it specifies an SPS kind.
   var parts: seq[string] = @[]
   if loaded.len > 0:
     parts.add loaded & " loaded"
   elif row.size >= 0:
     parts.add sizeText(row.size)
-  if summary.problem.len > 0:
+  if columnProblem.len > 0:
+    parts.add columnProblem
+  elif summary.problem.len > 0:
     parts.add summary.problem
   elif summary.revision != spsAuto:
     let origin =

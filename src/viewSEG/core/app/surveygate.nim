@@ -1,9 +1,9 @@
 ## Collects the Import survey footer messages from the included rows.
 import std/[options, os]
-from parseSEG/survey/sps import spsAuto, sraLetter, `$`
+from parseSEG/survey/sps import spsAuto, sraLetter
 from ../filekinds import fkUnknown
 from ../join import SurveyHead
-import ./[surveypreview, surveyrequest]
+import ./[surveycolumns, surveypreview, surveyrequest]
 
 type ImportGate* = object
   ## The preview warnings and first refusal for one press of Import.
@@ -28,10 +28,10 @@ func checkRow*(gate: var ImportGate; row: SurveyHead; choices: SpsChoices;
   ## Reject invalid ranges or an unidentified file without an explicit SPS reading.
   ## A preview without data only warrants a warning. A failed head has its own message.
   if row.kind.hasSpsReading:
-    let issues = choices.problems
+    let problem = columnProblem(row.kind, choices.problems, choices.readAs)
     let name = row.file.path.extractFilename
-    if issues.len > 0:
-      gate.refuse(name & ": " & $issues[0] & ".")
+    if problem.len > 0:
+      gate.refuse(name & ": " & problem & ".")
     elif row.done and row.problem.len == 0 and row.kind == fkUnknown and
         choices.readAs == sraLetter and choices.pointColumns.isNone and
         choices.relationColumns.isNone:

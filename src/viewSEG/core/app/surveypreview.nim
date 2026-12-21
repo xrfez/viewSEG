@@ -33,6 +33,7 @@ type
     kind: FileKind
     job: JobId = NoJob
     received: bool
+    heldProblem: string
     preview: Option[SpsPreview]
     problem: string
     failure: string
@@ -139,56 +140,76 @@ proc forget*(state: var SurveyPreviewState; jobs: Jobs; job: JobId) =
   discard jobs.cancel(job)
 
 proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: string;
-    kind: FileKind; opts: SpsOptions; maxLines, maxBytes: Positive; summaryOnly = false): JobId =
-  ## Submit a peeks job for the row. A summary-only job leaves the selection alone.
-  ## A new selection clears the previous read failure and column problem.
-  ## Keep the last lines and summary only while editing the same file and format.
-  let title = (if summaryOnly: "Summarize " else: "Preview ") & path.extractFilename
-  result = jobs.submit(JobSpec(title: title,
-    lane: jlPeeks, reads: @[path], cancellable: true),
-    previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
-  state.rows[int(result)] = RowRead(options: opts)
-  if not summaryOnly:
-    if state.path != path or state.kind != kind or state.options == opts:
-      state.preview = none(SpsPreview)
-    else:
-      state.rows[int(result)].summary = state.summary(state.job)
-    state.forget(jobs, state.job)
-    state.path = path
-    state.kind = kind
-    state.problem = ""
-    state.failure = ""
-    state.options = opts
-    state.received = false
-    state.job = result
+    kind: FileKind; opts: SpsOptions; problem: string; maxLines, maxBytes: Positive;
+    summaryOnly = false): JobId =
+  ## Submit a peeks job, or hold back unreadable SPS choices with a validation `problem`.
+  ## A held summary returns `NoJob`. A held selection keeps the same file's last
+  ## lines and job ID, or resets to `NoJob` for a different file or format.
+  let sameSelection = state.path == path and state.kind == kind
+  if problem.len > 0:
+    result = NoJob
+    if not summaryOnly:
+      if not sameSelection:
+        state.preview = none(SpsPreview)
+        state.forget(jobs, state.job)
+        state.job = NoJob
+      state.path = path
+      state.kind = kind
+      state.options = opts
+      state.heldProblem = problem
+      state.failure = ""
+      state.received = false
+      result = state.job
+  else:
+    let title = (if summaryOnly: "Summarize " else: "Preview ") & path.extractFilename
+    result = jobs.submit(JobSpec(title: title,
+      lane: jlPeeks, reads: @[path], cancellable: true),
+      previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
+    state.rows[int(result)] = RowRead(options: opts)
+    if not summaryOnly:
+      if not sameSelection or state.options == opts:
+        state.preview = none(SpsPreview)
+      else:
+        state.rows[int(result)].summary = state.summary(state.job)
+      state.forget(jobs, state.job)
+      state.path = path
+      state.kind = kind
+      state.heldProblem = ""
+      state.problem = ""
+      state.failure = ""
+      state.options = opts
+      state.received = false
+      state.job = result
 
 proc store*(state: var SurveyPreviewState; m: var Msg) =
   ## Apply the selected job's read and update the summary of any row still tracked.
-  state.rows.withValue(int(m.job), row):
-    if m.spsPreview.isSome:
-      row.summary = summarize(m.spsPreview.get, row.options)
-    row.summary.problem = m.spsProblem
-  if m.job == state.job:
-    state.received = true
-    state.preview = move m.spsPreview
-    state.problem = move m.spsProblem
+  if m.job != state.job or state.heldProblem.len == 0:
+    state.rows.withValue(int(m.job), row):
+      if m.spsPreview.isSome:
+        row.summary = summarize(m.spsPreview.get, row.options)
+      row.summary.problem = m.spsProblem
+    if m.job == state.job:
+      state.received = true
+      state.preview = move m.spsPreview
+      state.problem = move m.spsProblem
 
 proc finish*(state: var SurveyPreviewState; job: JobInfo) =
-  ## Remember the current read's ending independently of the Jobs window.
-  state.rows.withValue(int(job.id), row):
-    case job.state
-    of jsFailed: row.summary.problem = job.error
-    of jsCancelled: row.summary.problem = "Reading the first lines was cancelled."
-    else: discard
-  if job.id == state.job:
-    case job.state
-    of jsFailed:
-      state.preview = none(SpsPreview)
-      state.failure = job.error
-    of jsCancelled:
-      state.preview = none(SpsPreview)
-      state.failure = "Reading the first lines was cancelled."
-    else: discard
+  ## Remember a failed or cancelled read independently of the Jobs window.
+  if job.id != state.job or state.heldProblem.len == 0:
+    state.rows.withValue(int(job.id), row):
+      case job.state
+      of jsFailed: row.summary.problem = job.error
+      of jsCancelled: row.summary.problem = "Reading the first lines was cancelled."
+      else: discard
+    if job.id == state.job:
+      case job.state
+      of jsFailed:
+        state.preview = none(SpsPreview)
+        state.failure = job.error
+      of jsCancelled:
+        state.preview = none(SpsPreview)
+        state.failure = "Reading the first lines was cancelled."
+      else: discard
 
 func failure*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's file read error or cancellation, or an empty string.
@@ -202,18 +223,19 @@ func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
 
 func problem*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's column validation error, or an empty string.
-  result = state.problem
+  if state.heldProblem.len > 0: result = state.heldProblem
+  else: result = state.problem
 
 func received*(state: SurveyPreviewState): bool {.inline.} =
   ## Whether the current request's reply has reached the preview.
   state.received
 
 func optionsUsed*(state: SurveyPreviewState): lent SpsOptions {.inline.} =
-  ## The reading choices supplied with the current request.
+  ## The requested choices, including a range held back from the reader.
   result = state.options
 
 func job*(state: SurveyPreviewState): JobId {.inline.} =
-  ## The job of the current request, `NoJob` before the first.
+  ## The selected job, or `NoJob` before a job has been accepted for the selection.
   result = state.job
 
 func revision*(s: PreviewSummary): SpsRevision {.inline.} =

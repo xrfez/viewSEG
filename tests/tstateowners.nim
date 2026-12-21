@@ -167,7 +167,8 @@ const
     ("core/app/shottable", "core/app/shotcalls"),
     # The window edits the same SpsChoices value that Import reads.
     ("core/app/surveydraft", "core/app/surveyrequest"),
-    # Import checks the row's reading choices and uses its existing summary.
+    # Import shares the range wording with the Columns pane and uses the row's summary.
+    ("core/app/surveygate", "core/app/surveycolumns"),
     ("core/app/surveygate", "core/app/surveypreview"),
     ("core/app/surveygate", "core/app/surveyrequest"),
     ("core/app/surveystate", "core/app/joinreports"),
