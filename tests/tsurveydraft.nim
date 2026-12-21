@@ -1,3 +1,4 @@
+## Looking up an absent row without checking membership raised KeyError.
 ## Ignoring edits in changed hid a reset of a kept reading. Leaving an empty
 ## row in place of its previous choices must restore the project's reading.
 import std/[assertions, options]

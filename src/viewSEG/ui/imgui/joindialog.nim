@@ -456,9 +456,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           result.commands.add Command(kind: ckSurveyDraft,
             draftFile: JoinFile(path: row.file.path, choices: edit))
       else:
-        discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "",
-            "",
-          SpsOptions(), false, fonts, t, marks)
+        discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown,
+          none(SpsPreview), "", "", SpsOptions(), false, fonts, t, marks)
     # -- the seismic file
     igSeparatorText("Match to")
     if target < 0:

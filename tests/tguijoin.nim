@@ -879,7 +879,8 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.gutter ! 3"), "a warned station is marked unread"
         doAssert f.has("join.preview.gutter ! 4"), "a point without coordinates reads"
         doAssert f.has("join.header 0") and f.has("join.read as letter") and
-          f.has("join.preview.settings:SPS 2.1 (says H00)."), "the settings are not the ones the lines were read with"
+          f.has("join.preview.settings:SPS 2.1 (says H00)."),
+          "the settings are not the ones the lines were read with"
         doAssert f.has("join.preview.proposed:Use 2"),
           "the proposed header rows are not said"
         doAssert f.has("join.preview.header note:1 line above the data is not a header record."),
@@ -1008,7 +1009,8 @@ proc previewHeldChoices() =
         doAssert f.markOf("join.preview.dim 3").size.x == 0, "forced receiver dimmed as a header"
         doAssert f.markOf("join.header 2").size.x > 0 and
           f.markOf("join.read as receivers").size.x > 0 and
-          f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0, "the saved settings look detected")
+          f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0,
+          "the saved settings look detected")
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =

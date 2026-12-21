@@ -100,7 +100,8 @@ proc dimText(text: string; t: Theme) =
 
 proc reading(opts: SpsOptions; proposed: Natural; current: bool;
     marks: var Marks): Option[SpsChoices] =
-  const Labels: array[SpsReadAs, string] = ["Letter in column 1", "Receivers", "Sources", "Relation"]
+  const Labels: array[SpsReadAs, string] =
+    ["Letter in column 1", "Receivers", "Sources", "Relation"]
   func edited(count: Natural; kind: SpsReadAs): Option[SpsChoices] =
     some(initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns, count, kind))
 
