@@ -435,9 +435,9 @@ func waitingForCrs*(state: AppState): seq[string] =
   state.crs.waitingForCrs.filterIt(not state.surveyLoading(it))
 
 proc chooseWaitingCrs*(state: var AppState; code: string) =
-  ## Choose system...'s OK in the Files window: `code` is chosen for every file of
-  ## `waitingForCrs`, one system for all (D331); they load together once it is looked up
-  ## and survey work is admitted (they keep waiting while other survey work runs).
+  ## Looks up `code` for all files waiting in the Files window and records the choices
+  ## before requesting a load. If other survey work is running, the load is refused
+  ## and the files stay waiting.
   state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
 proc projectCrs*(state: var AppState; cmd: Command) =

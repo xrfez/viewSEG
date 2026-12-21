@@ -58,9 +58,12 @@ is cleared (Project > Clear survey)." Clear the survey and load it again.
 
 The chooser does not open by itself. The Files window shows a line naming the waiting
 files (at most 3, then a count), and its **Choose system...** button opens the chooser
-on the geographic systems. Pick the system they are in and press **OK**. That one
-system is used for all of them, and they load onto the map. **OK** does not run
-**Import survey** again: the user starts **Import survey** again to match traces.
+on the geographic systems. Pick the system they are in and press **OK** to choose it
+for the waiting files and request a load onto the map. At most 32 choices are kept,
+so with 33 waiting files the first choice is dropped and its file stays waiting.
+If survey work is running, the choice is recorded and the load is refused. Open
+**Choose system...** and press **OK** again when the work ends. Run **Import survey**
+again to match the loaded survey to traces.
 
 **Cancel** closes the chooser and the files stay waiting on the Files window line. Nothing
 is written to **Messages**.

@@ -2117,9 +2117,13 @@ options).
 **Survey files that give latitude and longitude and name no datum** are not placed into the
 project's coordinate system on a guess. The load is refused ("... its headers name no datum:
 use Choose system... in the Files window."). Nothing opens by itself. The Files window shows
-one line naming the waiting files of that load (at most 3, then a count), with **Choose system...**. Press it, pick the
-geographic system they are in and press **OK**: that one system is used for each of them, and
-they load. viewSEG does not check that the files are in it. **Cancel** changes nothing: they
+one line naming the waiting files of that load (at most 3, then a count), with
+**Choose system...**. Press it, pick the geographic system they are in and press **OK** to
+choose it for the waiting files and request a load onto the map. At most 32 choices are kept,
+so with 33 waiting files the first choice is dropped and its file stays waiting.
+If survey work is running, the choice is recorded and the load is refused. Open
+**Choose system...** and press **OK** again when the work ends. viewSEG does not check that
+the files are in the chosen system. **Cancel** changes nothing: they
 stay refused and the line stays. Files whose headers name their system load as before. A wrong
 choice is undone by **Project > Clear survey**, which also forgets the choice: load the files
 again and the line returns. The button's chooser lists geographic systems only. A projected
@@ -2127,8 +2131,8 @@ system chosen for such a file another way (an agent's `choose crs`) is not kept:
 refused, and loading the file again shows the line. A file
 whose headers state a projected system, and whose coordinates are latitude and longitude, stays
 refused, and that refusal does not offer a choice. With a seismic file open, Import survey
-refuses every such file in one sentence and names them on the line. **OK** loads them on the
-map only. The refusal and the button's tooltip say to import the survey again to match them to
+refuses every such file in one sentence and names them on the line. The refusal and the
+button's tooltip say to import the survey again to match the loaded survey to
 the open file's traces. A file already on the map (loaded while the project had no system) is
 refused until the survey is cleared (**Project > Clear survey**), by a load as by Import
 survey, and is not named on the line.

@@ -29,6 +29,7 @@
 ## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
 ## The old promise that every waiting file loads fails the conditional batch request check.
 ## Replacing "When files are waiting in the Files window" with "In the Files window" also fails it.
+## Leaving the generic retry advice fails the check for "load survey" on each waiting file.
 ## With the Files window advice back in explain, "crs.use changed the tooltip" fails.
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
@@ -992,12 +993,15 @@ proc crsOptionsNamed() =
         else: "Use the system that is picked"), id & " changed the tooltip"
         let words = row["change"].getStr
         doAssert ("When files are waiting in the Files window, OK, Use or a double-click " &
-          "on a result sends one load request") in words, id & " omits the conditional batch request"
+          "on a result sends one load request") in words,
+          id & " omits the conditional batch request"
         doAssert "At most 32 choices are kept" in words and
           "the first choice is dropped and its file stays waiting" in words,
           id & " omits the choice limit and its effect"
-        doAssert "the choice is recorded and the load is refused" in words and
-          "Retry when survey work ends" in words, id & " omits the advice for running survey work"
+        doAssert "the choice is recorded and the load is refused" in words,
+          id & " omits the refusal during survey work"
+        doAssert "send \"load survey\" for each waiting file" in words,
+          id & " omits load survey for each waiting file"
         doAssert "\"choose crs\" sets the system for one file and loads nothing" in words,
           id & " omits the single-file limit in change"
         let underlay = row["change"].getStr.split("command \"")[2]
