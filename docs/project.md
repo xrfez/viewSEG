@@ -429,8 +429,9 @@ to omit a field.
 To set **From** with the mouse, click a field name in **Columns**. The name stays
 highlighted. Click a column on a record line to show that line and set **From** for
 the highlighted field. **To** stays in place. For an omitted field, both ends start
-at the clicked column. Click the name again or press Escape to clear the highlight.
-With no field selected, clicking a record only shows its values.
+at the clicked column. Click the name again or press Escape while **Columns** has focus
+to clear the highlight. Showing a different file also clears it. With no field selected,
+clicking a record only shows its values.
 
 The same checks apply to clicks and typed ranges. If the reader rejects a range or
 needs an omitted field, the last lines and bands stay visible under that file's name

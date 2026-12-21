@@ -12,6 +12,18 @@ from ../../view/columnbands import fieldColour
 from ../../view/theme import Theme, rlError
 import marks, style
 
+type ColumnField* = object
+  ## Stable identity of a point or relation field in the Columns pane.
+  relation: bool
+  point: SpsPointField
+  link: SpsRelationField
+
+func identity(row: FieldRow): ColumnField =
+  if row.relation:
+    result = ColumnField(relation: true, link: row.link)
+  else:
+    result = ColumnField(point: row.point)
+
 const ColumnsWidth* = 27'f32 ## Pane width in font-size units.
 
 proc box(name, side: string; at: float32; value: int; failed: bool;
@@ -32,16 +44,19 @@ proc box(name, side: string; at: float32; value: int; failed: bool;
     marks.mark("join.column error " & name & " " & side)
 
 proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOptions; size: ImVec2_c;
-    problem: string; t: Theme; marks: var Marks; selected: var Option[FieldRow]): Option[SpsChoices] =
+    problem: string; t: Theme; marks: var Marks; selected: var Option[ColumnField];
+    target: var Option[FieldRow]): Option[SpsChoices] =
   ## Return the whole reading when a changed box loses focus, Enter accepts it, or Back
   ## restores the specification's ranges and clears the fixed header count.
   ## Dim Back for standard ranges with no fixed header count, including explicit ranges.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
-  ## Click a name to toggle the selected From target. Escape clears the selection.
+  ## Click a name to toggle the From target. Escape clears it while Columns has focus.
+  ## Put the selected field's current range in `target`, including a same-frame edit.
   ## Match each field label to its preview band with a colour chip.
   ## Show values and reader diagnostics for the line at `lineIndex`, or no line at -1.
   result = none(SpsChoices)
+  target = none(FieldRow)
   let read = kind.hasSpsReading
   let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
     opts.headerLines, opts.readAs)
@@ -81,10 +96,12 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
             relationMap = some(true)
             break
       let rows = fieldRows(p, kind, opts, lineIndex, relationMap)
-      var label = selected.get(FieldRow()).label
-      if igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-        label = ""
-      selected = none(FieldRow)
+      var wanted = selected
+      selected = none(ColumnField)
+      # Route Escape to Columns before ImGui uses it to leave the child window.
+      if wanted.isSome and igShortcut_Nil(ImGui_Key_Escape.cint,
+          ImGui_InputFlags_RouteFocused.cint):
+        wanted = none(ColumnField)
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, false)
       for i, row in rows:
         let name = if row.relation: $row.link else: $row.point
@@ -99,10 +116,10 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
         igPushID_Str(name.cstring)
         igAlignTextToFramePadding()
         let caption = row.label & (if row.required: " *" else: "")
-        let active = label == row.label
+        let field = some(row.identity)
+        let active = wanted == field
         if igSelectable_Bool(caption.cstring, active, 0, ImVec2_c(x: 9.5 * igGetFontSize())):
-          label = if active: "" else: row.label
-          selected = none(FieldRow)
+          wanted = if active: none(ColumnField) else: field
         marks.mark("join.column name " & name)
         if active:
           marks.mark("join.column selected " & name)
@@ -133,10 +150,11 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
         if edit.isSome:
           result = some(if row.relation: choices.withColumns(row.link, edit.get, p.revision)
             else: choices.withColumns(row.point, edit.get, p.revision))
-        if label == row.label:
-          var target = row
-          target.columns = edit.get(row.columns)
-          selected = some(target)
+        if wanted == field:
+          selected = field
+          var current = row
+          current.columns = edit.get(row.columns)
+          target = some(current)
         igPopID()
       igPopItemFlag()
     else:

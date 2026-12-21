@@ -38,9 +38,9 @@ const
   RulerRows = 2
 
 type ColumnPick* = object
-  ## The preview window's clicked SPS line and selected From target. Zero follows the first data line.
-  line: Natural
-  selected: Option[FieldRow]
+  ## The clicked SPS line and the selected field's identity.
+  line: Natural ## Zero follows the first data line.
+  selected: Option[ColumnField]
 
 func shownText(line: SpsPreviewLine): string =
   ## The line as drawn: every tab is one cell, so the columns stay the reader's.
@@ -273,8 +273,9 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     let space = igGetContentRegionAvail()
     let paneHeight = max(3 * igGetFrameHeight(), space.y - reservedHeight - countsHeight -
       style.ItemSpacing.y)
+    var target = none(FieldRow)
     let edit = drawColumns(kind, p, lineIndex, opts, ImVec2_c(x: paneWidth, y: paneHeight),
-      problem, t, marks, pick.selected)
+      problem, t, marks, pick.selected, target)
     if edit.isSome: result = edit
     if preview.isSome:
       igSameLine(0, -1)
@@ -294,8 +295,8 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
       let rows = max(1, int((room - float32(ord(horizontal)) * style.ScrollbarSize) /
         height) - RulerRows)
       let column = drawLines(p, read, rows, widest, cell, height, horizontal, pick, t, marks)
-      if column.isSome and pick.selected.isSome:
-        let row = pick.selected.get
+      if column.isSome and target.isSome:
+        let row = target.get
         let choices = result.get(initSpsChoices(opts.revision, opts.pointColumns,
           opts.relationColumns, opts.headerLines, opts.readAs))
         let span = row.columns.editedColumns(column, none(int)).get

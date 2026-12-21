@@ -155,6 +155,10 @@
 ## either option check an empty selection or absent click was unpacked.
 ## Suppressing held tips lost the last readable Easting range. Ignoring horizontal scroll
 ## or choosing labels by record letter lost the wide relation's Source line tip.
+## The bare Escape check cleared Easting with focus outside Columns.
+## Claiming Escape without an active field reserved the shortcut in Columns.
+## Without the file-change reset, Easting stayed selected in the receiver file.
+## Ignoring the sideways scroll for clicks kept Source line's From away from column 104.
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
 ## With the example files present it also saves the land record joined with its S, R and X files
@@ -169,7 +173,7 @@ import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
 from viewSEG/core/screens import inside
 from viewSEG/core/app/surveypreview import PreviewSummary
-from viewSEG/core/app/surveyrequest import initSpsChoices, pointColumns, revision
+from viewSEG/core/app/surveyrequest import initSpsChoices, pointColumns, relationColumns, revision
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, fonts, marks, messages, surveypreviewdraw]
 from viewSEG/ui/imgui/style import u32
@@ -299,10 +303,8 @@ proc joinWindow() =
         doAssert f.markOf("join.line options").pos.y > f.markOf("join.unit options").pos.y
         f.shot("join-window.png"))
     var seen: seq[string]
-    step("focus a file row", proc (f: FrameInfo) =
-      f.click(f.markOf("join.name survey.s").centre), proc (f: FrameInfo): bool =
-      doAssert f.focused == "join.row survey.s", "click did not focus the file row"
-      result = true)
+    step("focus Import survey", proc (f: FrameInfo) =
+      igSetWindowFocus_Str("###join"), proc (f: FrameInfo): bool = true)
     step("Tab moves between the controls", proc (f: FrameInfo) =
       f.pressKey(skTab, true)
       f.pressKey(skTab, false), proc (f: FrameInfo): bool =
@@ -1453,10 +1455,11 @@ proc previewHeldChoices() =
           "Import kept held.r")
     drive(steps, @[], fx.dir, persist = true)
 
-proc linesChild(win: ptr ImGuiWindow): ptr ImGuiWindow =
+proc previewChildren(win: ptr ImGuiWindow): tuple[columns, lines: ptr ImGuiWindow] =
   let children = win.DC.ChildWindows
   doAssert children.Size == 2, "expected Columns and lines"
-  result = cast[ptr UncheckedArray[ptr ImGuiWindow]](children.Data)[1]
+  let windows = cast[ptr UncheckedArray[ptr ImGuiWindow]](children.Data)
+  result = (windows[0], windows[1])
 
 proc previewHeight() =
   withFixtures fx:
@@ -1476,7 +1479,7 @@ proc previewHeight() =
     proc checkRows(f: FrameInfo) =
       let box = f.markOf("join.preview.box")
       let win = igFindWindowByName("###join")
-      let child = linesChild(win.DC.ChildWindows.Data[])
+      let child = previewChildren(win.DC.ChildWindows.Data[]).lines
       let clipBottom = (child.InnerClipRect.Max.y - igGetMainViewport().Pos.y) *
         igGetIO_Nil().DisplayFramebufferScale.y
       for name in f.markNames("join.preview.line "):
@@ -1719,6 +1722,19 @@ proc previewHeight() =
         done: proc (f: FrameInfo): bool =
         f.core.latestSurveyPreviewReceived and
           f.core.latestSurveyPreviewOptions.pointColumns == some(specPointColumns(sps21))),
+      Step(name: "focus outside Columns", act: proc (f: FrameInfo) =
+        igSetWindowFocus_Str("###join"), done: proc (f: FrameInfo): bool = true),
+      Step(name: "Escape outside Columns keeps the target", act: proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column selected easting").size.x > 0,
+          "Escape outside Columns cleared the selection"
+        result = true),
+      Step(name: "focus Columns again by selecting Northing", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column name northing").centre), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column selected northing").size.x > 0,
+          "Columns did not select Northing"
+        result = true),
       Step(name: "clear with Escape", act: proc (f: FrameInfo) =
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false), done: proc (f: FrameInfo): bool =
@@ -1737,6 +1753,20 @@ proc previewHeight() =
         f.click(f.markOf("join.column name easting").centre), done: proc (f: FrameInfo): bool =
         doAssert f.markNames("join.column selected ").len == 0, "second click left a selection"
         result = true),
+      Step(name: "select Easting before changing files", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column name easting").centre),
+        done: proc (f: FrameInfo): bool = f.markOf("join.column selected easting").size.x > 0),
+      Step(name: "show the receiver file", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.name survey.r").centre), done: proc (f: FrameInfo): bool =
+        result = f.markOf("join.selected survey.r").size.x > 0 and
+          f.markOf("join.column name easting").size.x > 0
+        if result:
+          doAssert f.markNames("join.column selected ").len == 0,
+            "changing survey files kept the selected field"),
+      Step(name: "return to the source file", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.name survey.s").centre), done: proc (f: FrameInfo): bool =
+        f.markOf("join.selected survey.s").size.x > 0 and
+          f.markOf("join.preview.band 17 easting").size.x > 0),
       Step(name: "point into the lines box", act: proc (f: FrameInfo) =
       f.moveMouse(f.markOf("join.preview.box").centre),
       done: proc (f: FrameInfo): bool = true),
@@ -1847,7 +1877,7 @@ proc previewCells() =
     var pick: ColumnPick
     discard drawSurveyPreview("survey.r", fkSpsReceiver, some(p), "", "", SpsOptions(),
       true, 1000, faces, EverforestDark, marks, pick)
-    let child = linesChild(igGetCurrentWindow())
+    let child = previewChildren(igGetCurrentWindow()).lines
     doAssert child.ScrollbarX == (n == 2),
       "the horizontal scrollbar must account for the width taken by vertical scrolling"
     igEnd()
@@ -1861,24 +1891,55 @@ proc previewCells() =
       columns: Columns(first: 101, last: 108))
     let p = SpsPreview(revision: sps21, lines: @[line])
     var pick: ColumnPick
-    for frame in 0..2:
+    var columns = specRelationColumns(sps21)
+    columns[rfSrcLine] = Columns(first: 101, last: 108)
+    let opts = SpsOptions(revision: sps21, relationColumns: some(columns))
+    for frame in 0..11:
       igNewFrame()
       igSetNextWindowSize(ImVec2_c(x: 1000, y: 760), 0)
       discard igBegin("Wide relation", nil, ImGui_WindowFlags_NoScrollbar.cint)
       var marks: Marks
-      discard drawSurveyPreview("survey.x", fkSpsRelation, some(p), "", "", SpsOptions(),
+      let edit = drawSurveyPreview("survey.x", fkSpsRelation, some(p), "", "", opts,
         true, 0, faces, EverforestDark, marks, pick)
-      let child = linesChild(igGetCurrentWindow())
+      let panes = previewChildren(igGetCurrentWindow())
       let band = marks.filterIt(it[0] == "join.preview.band 1 srcLine")[0][1]
       case frame
       of 0:
-        igSetScrollX_WindowPtr(child, 90 * band.size.x / 8)
+        igSetScrollX_WindowPtr(panes.lines, 90 * band.size.x / 8)
       of 1:
-        doAssert child.Scroll.x > 80 * band.size.x / 8, "preview did not scroll past 80"
+        doAssert panes.lines.Scroll.x > 80 * band.size.x / 8, "preview did not scroll past 80"
         ImGuiIO_AddMousePosEvent(io, band.centre.x, band.centre.y)
-      else:
+      of 2:
         doAssert marks.anyIt(it[0] == "join.preview.tip Source line, columns 101-108"),
           "scrolled relation tip missed Source line"
+        let name = marks.filterIt(it[0] == "join.column name srcLine")[0][1].centre
+        ImGuiIO_AddMousePosEvent(io, name.x, name.y)
+        ImGuiIO_AddMouseButtonEvent(io, 0, true)
+      of 3:
+        ImGuiIO_AddMouseButtonEvent(io, 0, false)
+      of 4:
+        doAssert edit.isNone, "selecting Source line edited the field"
+        ImGuiIO_AddMousePosEvent(io, band.pos.x + 3.5 * band.size.x / 8, band.centre.y)
+        ImGuiIO_AddMouseButtonEvent(io, 0, true)
+      of 5:
+        doAssert edit.isSome and edit.get.relationColumns.get[rfSrcLine] ==
+          Columns(first: 104, last: 108), "scrolled relation click did not set From to 104"
+        ImGuiIO_AddMouseButtonEvent(io, 0, false)
+      of 6:
+        igFocusWindow(panes.columns, 0)
+      of 8:
+        doAssert igTestShortcutRouting(ImGui_Key_Escape.cint, panes.columns.NavRootFocusScopeId),
+          "Columns did not route Escape with a selection"
+        ImGuiIO_AddKeyEvent(io, ImGui_Key_Escape, true)
+      of 9:
+        doAssert not marks.anyIt(it[0] == "join.column selected srcLine"),
+          "Escape left Source line selected"
+        ImGuiIO_AddKeyEvent(io, ImGui_Key_Escape, false)
+      of 11:
+        doAssert not igTestShortcutRouting(
+          ImGui_Key_Escape.cint, panes.columns.NavRootFocusScopeId),
+          "Columns reserved Escape with no selection"
+      else: discard
       igEnd()
       igRender()
   block heldRelation:
@@ -1953,7 +2014,7 @@ proc previewCells() =
               var pick: ColumnPick
               discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, 0, faces,
                 EverforestDark, marks, pick)
-              let child = linesChild(igGetCurrentWindow())
+              let child = previewChildren(igGetCurrentWindow()).lines
               doAssert child.ScrollbarX, "a wide preview has no horizontal scrollbar"
               doAssert child.ScrollMax.y == 0, "the horizontal scrollbar cuts a preview row"
               doAssert child.Scroll.x == scroll.float32
