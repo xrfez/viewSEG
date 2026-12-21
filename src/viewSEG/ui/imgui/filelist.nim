@@ -5,8 +5,9 @@
 ## in place of the one it shows, keeping the display settings; while the
 ## window has the focus, the arrow keys step to the next or previous seismic
 ## file and show it, Home and End to the first and last.
-## Clicking a survey file's row (SPS, P1) loads it into the survey instead:
-## a pin marks it once loaded. The click that only brings the window forward
+## Clicking a survey row (SPS, P1) or pressing Enter or Space on it opens
+## Import survey on that file. A pin marks it once loaded.
+## The click that only brings the window forward
 ## does neither (`focus`). Only the rows in view are drawn (ImGui's list
 ## clipper), so a folder of thousands of files costs a frame no more than a
 ## few.
@@ -64,6 +65,7 @@ type
     ## What the window asks for.
     commands*: seq[Command]
     actions*: set[MenuAction]
+    surveyPath*: string     ## Survey file to preview in Import survey, or empty for none.
     toggleFollow*: bool     ## "Follow the latest" was clicked
     toggleSignatures*: bool ## "Signature files" was clicked
     crsCode*: string
@@ -165,7 +167,7 @@ proc surveyText(e: FileEntry; st: AppState): string =
   let i = st.survey.findFile(e.path)
   if i >= 0: "\nLoaded into the survey: " & st.survey.layers[i].summary & "."
   elif st.surveyLoading(e.path): "\nBeing loaded into the survey."
-  else: "\nA survey file: click to load it into the survey."
+  else: "\nA survey file: click to open it in Import survey."
 
 proc markRow(marks: var Marks; name: string) =
   ## Marks the row just drawn as the part of it a click reaches. The row spans the whole table,
@@ -660,11 +662,16 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       let shown = r == chosenRow
       if shown: ui.keys.beforeShownRow()
       pushRowTabStop(shown)
-      if igSelectable_Bool("##row", e.path == f.chosen,
-          ImGui_SelectableFlags_SpanAllColumns.cint, ImVec2_c(x: 0, y: 0)) and
-          e.kind != fkUnknown and e.path != f.chosen and ui.focus.acts:
-        res.commands.add(if survey: Command(kind: ckLoadSurvey, paths: @[e.path])
-          else: Command(kind: ckShowFile, panel: MainPanel, path: e.path))
+      let pressed = igSelectable_Bool("##row", e.path == f.chosen,
+        ImGui_SelectableFlags_SpanAllColumns.cint, ImVec2_c(x: 0, y: 0))
+      if survey:
+        # A focus-only click leaves the cursor on the row but the mouse press cannot act.
+        let byKey = igIsItemFocused() and (igIsKeyPressed_Bool(ImGui_Key_Enter, false) or
+          igIsKeyPressed_Bool(ImGui_Key_Space, false))
+        if byKey or (pressed and ui.focus.acts):
+          res.surveyPath = e.path
+      elif pressed and ui.focus.acts and e.kind != fkUnknown and e.path != f.chosen:
+        res.commands.add Command(kind: ckShowFile, panel: MainPanel, path: e.path)
       popRowTabStop()
       if e.kind.isSeismic and igBeginPopupContextItem("##filemenu",
           ImGui_PopupFlags_MouseButtonRight.cint):

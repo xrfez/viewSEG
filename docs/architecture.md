@@ -1121,8 +1121,10 @@ background lane (`filejobs.scanWork`) reads each folder's names, puts them in na
 SEG-2 apart (parseSEG's `detectKind`), and SPS (S, R, X) and SEG P1 survey files
 (`core/filekinds`), and posts what it found in batches (`mkListed`), so
 the list fills as the scan goes and no file is opened. Survey files are listed as what
-they are; stepping through the list passes them by, and a click on one loads it into the
-survey (below), as do the survey files among the files named to `ckBrowse` (a drop). What is not a regular file (a named
+they are. Stepping through the list passes them by. Clicking a survey row or pressing
+Enter or Space on it passes its path through `FileListOutput` to `JoinUi.offer` for preview
+in Import survey. Survey files named to `ckBrowse` (a drop) load directly.
+What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its
 folder. The first batch of files also names the folders inside the folders listed
@@ -1323,8 +1325,8 @@ model, two sources of positions, each a `SurveyLayer`:
   its keys (`traceKeysInto`: source and receiver coordinates with the SEG-Y scalar
   applied) a chunk at a time into a layer, which goes when the file closes;
 - **survey files** loaded on their own, with or without a seismic file: SPS source,
-  receiver and relation files and SEG P1 files (`ckLoadSurvey`). File → Open, a drop, the
-  command line and a click in Files all reach them: the open job reads a file's first
+  receiver and relation files and SEG P1 files (`ckLoadSurvey`). File → Open, a drop and the
+  command line reach them: the open job reads a file's first
   bytes and loads a survey file into the survey instead of opening it (`openFileWork`),
   and the plot stays as it is. An SPS file is read in 4 MiB chunks (`parseSps`, the
   revision and layout of the first chunk kept), each cut after its last line end and
@@ -1345,7 +1347,7 @@ its path, format, contents, parsing options and chosen source coordinate system.
 `SpsChoices` groups the SPS revision, point and relation columns, header count and record
 kind rule. The parser detects the text layout separately. Each
 door builds it once and passes it to the job that reads the file: a map load (File >
-Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
+Open, a drop, Browse or an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), Update of changed originals and the spreads' reread.
 The spreads request gets each file's choices from its map layer.
 A join can supply choices for each file. Project import keeps the choices and provenance

@@ -82,7 +82,7 @@ type
     focus: FocusClicks
     overwrite: bool             ## "Overwrite the whole survey": off at each opening
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
-    added: seq[JoinFile]        ## the files added with "Add files..."
+    added: seq[JoinFile]        ## Files added for import, including from Files.
     addRefusal: string          ## why a file was refused by the latest Add
     unticked: seq[string]       ## loaded survey files left out (their paths)
     drawn: JoinUnits            ## the units Import would send
@@ -146,7 +146,7 @@ proc placeAgain*(ui: var JoinUi) =
   ui.placeAgain = true
 
 proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
-  ## Adds paths from the survey file dialog and remembers the refusal if any end in .csv.
+  ## Adds survey paths and remembers the refusal if any end in .csv.
   ui.addRefusal = ""
   for given in paths:
     if given.csvSurveyPath:
@@ -159,6 +159,17 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
       if not known:
         ui.added.add JoinFile(path: p)
       ui.checkHeads = true
+
+proc offer*(ui: var JoinUi; paths: openArray[string]) =
+  ## Brings Import survey forward, includes the files and shows the first one's lines.
+  ## Pass at least one path. An open window keeps its edits and Overwrite setting.
+  if ui.shown:
+    ui.bringUp = true
+  else:
+    ui.open()
+  ui.addFiles(paths)
+  ui.selected = canonical(paths[0])
+  ui.linesHidden = false
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

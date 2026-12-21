@@ -275,8 +275,11 @@ vendor header maps change, since a start time may come from a vendor block.
 
 - **Click a seismic file** to show it in the Seismic window, in place of the one shown. The display
   (mode, gain, filters, sort order, display header) and the scales stay as they were, so records
-  compare one after the other. **Click a survey file** to load it into the survey: a pin
-  marks it once loaded (its tooltip says what it holds); the Seismic window stays as it is.
+  compare one after the other.
+- **Click a survey file** or press **Enter** or **Space** on its row to preview it in
+  **Import survey**. Click another survey file to add it to the same window. Check the
+  files and press **Import** when ready. A pin marks a loaded file. The Seismic window
+  stays as it is.
 - **With the Files window focused** (click in it), **Up / Down** step to the next or
   previous seismic file and show it (survey files are passed by); **Page Up / Page Down**
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in

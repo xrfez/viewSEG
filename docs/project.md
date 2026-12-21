@@ -318,7 +318,13 @@ four warnings for unreadable headers.
 
 <a id="survey-file-rows"></a>
 
-**File rows.** The table keeps each file on one line. Hover over a row to read
+**File rows.** In **Files**, click a survey file or press **Enter** or **Space** on
+its row to open **Import survey** with that file included and its lines shown.
+If the window is already open, it comes forward and keeps the other files' ticks,
+your column edits and **Overwrite the whole survey**. Choosing a file again includes
+it again without adding a duplicate row. Only **Import** loads the selected files.
+
+The table keeps each file on one line. Hover over a row to read
 its full path and details when cells are clipped. A loaded file shows the points
 and relations kept from its last read. An added file shows its size once available.
 Each ticked file keeps its row summary even when the preview is hidden. For SPS files, a revision

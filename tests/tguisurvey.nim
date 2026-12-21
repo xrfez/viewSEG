@@ -1,25 +1,28 @@
-## Survey files in the running frontend, headless: a folder's SPS and P1
-## files are listed as what they are beside its seismic file; a click on a
-## survey file's row (a real pointer move and button press) loads it into
-## the survey and marks the row with a pin, and the plot stays on the
-## seismic file; survey files dropped on the window are loaded too; the
-## shown file's positions are in the survey. One file of each kind (R, S, X, O) is loaded at
+## Files skips survey rows on arrow steps. A click, Enter or Space opens Import survey
+## on the row and keeps the other rows and Overwrite. A direct load pins the file.
+## With direct loading on click the window stayed closed. Resetting an open window lost
+## Overwrite. Offering a row on Down opened Import survey.
+## Without key activation after a focus click, Enter missed planted.r and Space missed second.r.
+## The shown file's positions are in the survey. One file of each kind (R, S, X, O) is loaded at
 ## a time: a second R file loaded takes the first one's place, and of a dropped S file and
 ## P1 file (both sources) the later stays.
 ##
 ## Seen to fail: with a second R file added to the first, "replaced" found both pinned;
 ## with the pin not drawn (its mark taken out), it "stopped
-## before clicked"; with `drop` sending no command for what was dropped, it
+## before pinned"; with `drop` sending no command for what was dropped, it
 ## "stopped before dropped".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves files-survey.png there (survey files
 ## listed and loaded).
 
-import std/[math, monotimes, options, os, sequtils, strutils]
-import viewSEG/core/[geometry, state]
+import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
+import viewSEG/core/[geometry, jobs, state]
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/joindialog import JoinUi
 import utils/[fixtures, waiting]
+
+privateAccess(JoinUi)
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
@@ -39,6 +42,9 @@ proc main*() =
     let second = dir / "second.r"
     copyFile(sps.r, second)
     let shown = dir / "survey-clean.sgy"
+    let last = dir / "z.sgy"
+    copyFile(shown, last)
+    let first = dir / "planted.r"
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     var
       stage = 0
@@ -56,35 +62,99 @@ proc main*() =
       reached.add what
       inc stage
       (wait, since) = (0, getMonoTime())
+    proc click(f: FrameInfo; mark: string) =
+      let pos = f.markOf(mark).centre
+      f.moveMouse(pos)
+      f.pressMouse(pos, true)
+      f.pressMouse(pos, false)
+    proc key(f: FrameInfo; k: SimKey) =
+      f.pressKey(k, true)
+      f.pressKey(k, false)
     proc onFrame(f: FrameInfo) =
       inc wait
       if f.index == 0: f.moveMouse(vec2(4, 4))
-      if stage > 0 and f.shownPath != shown: stayed = false
+      if stage > 2 and f.shownPath != shown: stayed = false
       case stage
       of 0: # listed, the seismic file shown, its positions read
         if not f.core.fileList.scanning and f.shownPath == shown and
             f.core.survey.layers.len == 1 and f.markOf("files.row planted.r").size.x > 0:
           for e in f.core.fileList.entries: kinds.add e.name & " " & $e.kind
-          at = f.markOf("files.row planted.r").centre
-          f.moveMouse(at)
           f.next "listed"
-      of 1: # a click on planted.r: loaded, pinned (the first click brings the
-        # Files window forward only)
-        if wait == 3: f.pressMouse(at, true)
-        if wait == 5: f.pressMouse(at, false)
-        if wait == 10: f.pressMouse(at, true)
-        if wait == 12: f.pressMouse(at, false)
-        if wait > 12 and f.core.survey.findFile(dir / "planted.r") >= 0 and
-            f.markOf("files.loaded planted.r").size.x > 0:
+      of 1:
+        if wait == 3: f.click("files.row survey-clean.sgy")
+        if wait == 9: f.key(skDown)
+        doAssert not f.joinWindow.shown, "Down opened Import survey"
+        if f.shownPath == last: f.next "stepped across P1"
+      of 2:
+        if wait == 3: f.key(skUp)
+        doAssert not f.joinWindow.shown, "Up opened Import survey"
+        if f.shownPath == shown: f.next "stepped back"
+      of 3:
+        if wait == 4: f.click("files.row planted.r")
+        if wait == 12:
+          doAssert f.joinWindow.shown, "click did not open Import survey"
+          doAssert f.markOf("join.row planted.r").size.x > 0
+          doAssert f.markOf("join.selected planted.r").size.x > 0
+          doAssert f.core.survey.findFile(first) < 0
+          for job in f.core.jobs.list:
+            doAssert job.spec.title != "Load planted.r", "click queued a load"
+          f.apply Command(kind: ckLoadSurvey, paths: @[first])
           f.next "clicked"
-      of 2: # a second R file loaded: it takes the first one's place
+      of 4:
+        if f.markOf("files.loaded planted.r").size.x > 0 and
+            f.markOf("join.survey planted.r").size.x > 0:
+          f.next "pinned"
+      of 5:
+        if wait == 4: f.click("join.survey planted.r")
+        if wait == 9:
+          doAssert f.markOf("join.overwrite").size.x > 0
+          f.click("join.overwrite")
+        if wait == 15: f.click("join.select planted.r")
+        if wait == 21:
+          doAssert first in f.joinWindow.unticked
+          doAssert f.joinWindow.linesHidden
+          doAssert f.markOf("join.replacement").size.x > 0
+          # The window starts over Files. Drag its title to uncover the rows.
+          let pos = f.markOf("join").pos
+          at = vec2(pos.x + 120, pos.y + 10)
+          f.moveMouse(at)
+        if wait == 23: f.pressMouse(at, true)
+        if wait == 26: f.moveMouse(vec2(at.x + 380, at.y))
+        if wait == 29: f.pressMouse(vec2(at.x + 380, at.y), false)
+        if wait == 34:
+          doAssert f.markOf("join").pos.x > f.markOf("files.row second.r").centre.x
+          f.click("files.row second.r")
+        if wait == 40: f.click("files.row second.r")
+        if wait == 48:
+          doAssert f.markOf("join.row planted.r").size.x > 0
+          doAssert f.markOf("join.row second.r").size.x > 0, "second row missing"
+          doAssert f.markOf("join.selected second.r").size.x > 0, "second preview hidden"
+          doAssert first in f.joinWindow.unticked, "first tick changed"
+          doAssert f.markOf("join.replacement").size.x > 0, "Overwrite lost"
+          f.next "added"
+      of 6, 7:
+        let name = if stage == 6: "planted.r" else: "second.r"
+        if wait == 3: f.click("files.row " & name)
+        if wait == 8:
+          doAssert f.markOf("files.focused") == f.markOf("files.row " & name)
+          doAssert f.joinWindow.selected != dir / name, "focus click offered a file"
+          f.key(if stage == 6: skEnter else: skSpace)
+        if wait == 15:
+          doAssert f.markOf("join.selected " & name).size.x > 0, "key missed " & name
+          doAssert first notin f.joinWindow.unticked, "offered file still unticked"
+          doAssert f.joinWindow.added.len == 1, "duplicate row"
+          f.next name
+      of 8:
+        if wait == 3: f.click("join.close")
+        if not f.joinWindow.shown: f.next "closed"
+      of 9: # a second R file loaded: it takes the first one's place
         if wait == 1: f.apply Command(kind: ckLoadSurvey, paths: @[second])
         if wait > 1 and f.core.survey.findFile(second) >= 0 and
             f.markOf("files.loaded second.r").size.x > 0:
           pinned = f.markOf("files.loaded planted.r").size.x > 0
           once = f.core.survey.findFile(dir / "planted.r") < 0
           f.next "replaced"
-      of 3: # dropped: the other survey files, from where the fixtures are
+      of 10: # dropped: the other survey files, from where the fixtures are
         if wait == 2:
           if shots.len > 0:
             createDir(shots)
@@ -103,15 +173,17 @@ proc main*() =
         f.stop()
 
     let code = run(RunOptions(openPaths: @[dir], windowSize: (1600, 1000),
+      persist: true, configDir: some(fx.dir / "config"),
       indexCacheDir: some(fx.dir / "cache"), theme: forceDark,
       userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
-    const order = ["listed", "clicked", "replaced", "dropped"]
+    const order = ["listed", "stepped across P1", "stepped back", "clicked", "pinned",
+      "added", "planted.r", "second.r", "closed", "replaced", "dropped"]
     for i, s in order:
       doAssert reached.len > i, "stopped before \"" & s & "\": reached " & $reached &
         "; Messages: " & $lines
     doAssert kinds == @["planted.r SPS R", "planted.s SPS S", "second.r SPS R",
-      "survey-clean.sgy SEG-Y", "survey.p1 P1"], $kinds
+      "survey-clean.sgy SEG-Y", "survey.p1 P1", "z.sgy SEG-Y"], $kinds
     doAssert once and not pinned, "the first R file stayed with the second: " & $(once, pinned)
     doAssert stayed, "the plot left the seismic file"
     var said = false

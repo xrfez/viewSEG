@@ -3,7 +3,7 @@
 ## survey files of latitude and longitude written here that name no datum (SEG P1 sources,
 ## SPS receivers in degrees):
 ##
-## - a click on such a file in Files loads it; it is refused, and the line under the folder
+## - a direct load of such a file is refused, and the line under the folder
 ##   names it, with "Choose system...": nothing opens by itself; a second refused file is
 ##   named in the same line;
 ## - the button opens the chooser (its own popup, crs.surveyfiles) on the geographic systems,
@@ -18,7 +18,7 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
-## Seen to fail: with `drawSurveyCrsLine` not called by the Files window, the first click did
+## Seen to fail: with `drawSurveyCrsLine` not called by the Files window, the first load did
 ## not bring the line. With the survey files' chooser drawing the Projected checkbox, "it
 ## offers projected systems"; with its header rows not filtered, "it offers a header's
 ## projected system".
@@ -167,7 +167,8 @@ when HaveCoords:
       proc browse(f: FrameInfo) = f.apply Command(kind: ckBrowse, paths: @[field])
       step("Files lists the folder", browse, proc (f: FrameInfo): bool =
         f.markOf("files.row a.p1").size.x > 0)
-      press("files.row a.p1", proc (f: FrameInfo): bool = f.names(@[a]))
+      proc loadA(f: FrameInfo) = f.apply Command(kind: ckLoadSurvey, paths: @[a])
+      step("the first direct load is refused", loadA, proc (f: FrameInfo): bool = f.names(@[a]))
       step("the line names the file; nothing opens by itself", noop, proc (f: FrameInfo): bool =
         doAssert f.core.survey.findFile(a) < 0
         doAssert f.core.said("a.p1 gives latitude and longitude, and its headers name no " &

@@ -17,7 +17,7 @@ type
     skEquals, skMinus, skKeypadPlus, skKeypadMinus, skLeft, skRight, skUp, skDown,
     skBackspace, skZero, skEscape, skEnter, skCtrl, skShift, skAlt, skTab, skHome, skEnd,
     skPageUp, skPageDown, skW, skG, skR, skK, skZ, skLeftBracket, skRightBracket, skM, skY, skP, skF,
-    skF1, skE, skQ, skF2
+    skF1, skE, skQ, skF2, skSpace
 
   SimMod* = enum
     ## Modifier keys held with a pressed key (`pressKey`).
@@ -166,7 +166,7 @@ proc pressKey*(sim: var SimInput; w: ptr SDL_Window; key: SimKey; down: bool;
     SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_W, SDL_SCANCODE_G, SDL_SCANCODE_R,
     SDL_SCANCODE_K, SDL_SCANCODE_Z, SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET,
     SDL_SCANCODE_M, SDL_SCANCODE_Y, SDL_SCANCODE_P, SDL_SCANCODE_F, SDL_SCANCODE_F1,
-    SDL_SCANCODE_E, SDL_SCANCODE_Q, SDL_SCANCODE_F2]
+    SDL_SCANCODE_E, SDL_SCANCODE_Q, SDL_SCANCODE_F2, SDL_SCANCODE_SPACE]
   var m = 0'u16
   if smCtrl in mods: m = m or uint16(SDL_KMOD_LCTRL)
   if smShift in mods: m = m or uint16(SDL_KMOD_LSHIFT)
