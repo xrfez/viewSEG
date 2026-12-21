@@ -43,9 +43,9 @@ Capabilities are the rows below, each counted by the first part of its status ("
 |---|---:|---:|---:|---:|
 | `built` | 73 (30 in part) | 260 | 63 (34 in part) | 352 |
 | `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 207 | 32 | 306 |
+| `planned` | 31 | 206 | 32 | 306 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 23 | 339 | 7 | 77 |
+| `not applicable` | 23 | 340 | 7 | 77 |
 | all | 154 | 891 | 113 | 834 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
