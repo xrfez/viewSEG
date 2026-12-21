@@ -1,6 +1,8 @@
-## Submitting rejected ranges queued a new job instead of holding the lines.
+## Removing the summary hold failed with "rejected ranges queued a summary".
+## Removing the preview hold failed with "rejected ranges queued a preview job".
 ## Letting a rejected summary update the selection cleared another file's reading.
-## Accepting late mail for a held selection changed its last preview and summary.
+## Removing the held reply guard failed with "a late preview replaced the held reading".
+## Removing the held failure guard failed with "a late failure replaced the held reading".
 ## Checking SPS ranges on SEG P1 held back its fixed-column preview.
 ## Forgetting the selected summary before copying it blanked the row during edits.
 ## Taking lines on a column error unwrapped an empty preview.

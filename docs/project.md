@@ -408,7 +408,8 @@ Click a record line, including one marked `!`, to outline it and see its values.
 The choice stays through edits while that line remains a record in the preview.
 Otherwise, the pane returns to the first data line. When there is no shown line, the
 file's kind supplies the fields. R and S use point fields, and X and O use relation
-fields. An asterisk marks a required field. Type the first
+fields. The first invalid map supplies the fields until corrected, even when the
+retained lines use a different record type. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
 ends. Press Enter or Tab, or click elsewhere, to apply a changed value. Clear either box
 to omit a field. If the reader rejects a range or needs an omitted field, the last lines and
@@ -416,8 +417,8 @@ bands stay visible, under that file's name only. Another selected file, includin
 kind is still being read, never shows those lines, boxes or the sentence. A file still being
 identified says it is being read. The window waits for usable
 ranges before reading the preview or summary again. The affected boxes get an error outline.
-The first problem appears below **Columns**, in the file's row and above the dimmed **Import**
-for an included file.
+The first problem appears below **Columns** and in the file's row. Only the first
+blocking file in row order gets a refusal above the dimmed **Import** button.
 
 The first edit starts from the preview revision's
 specification unless the file already has chosen ranges, and keeps that revision, so a

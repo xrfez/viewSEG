@@ -1518,14 +1518,17 @@ proc previewHeight() =
         const Sentence = "Easting (48-56) and Northing (56-65) overlap"
         result = f.core.latestSurveyPreviewOptions.pointColumns.get[pfEasting].last == 56
         if result:
-          doAssert f.markOf("join.columns.problem " & Sentence).size.x > 0, "overlap missing under Columns"
+          doAssert f.markOf("join.columns.problem " & Sentence).size.x > 0,
+            "overlap missing under Columns"
           for field in ["easting", "northing"]:
             for side in ["From", "To"]:
               doAssert f.markOf("join.column error " & field & " " & side).size.x > 0,
                 field & " " & side & " did not use the error colour"
           doAssert f.markNames("join.column error ").len == 4, "unaffected boxes coloured"
-          doAssert f.markOf("join.preview.band 15 easting").size.x > 0, "overlap hid the last reading"
-          doAssert f.markOf("join.proposal.disabled true").size.x > 0, "overlap enabled the old proposal"
+          doAssert f.markOf("join.preview.band 15 easting").size.x > 0,
+            "overlap hid the last reading"
+          doAssert f.markOf("join.proposal.disabled true").size.x > 0,
+            "overlap enabled the old proposal"
           doAssert Sentence in f.markNames("join.details survey.s ")[0], "row omitted the overlap"
           f.checkFooter("survey.s: " & Sentence & ".")),
       Step(name: "correct Easting To", act: proc (f: FrameInfo) =

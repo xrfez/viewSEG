@@ -969,5 +969,6 @@ func latestSurveyPreviewOptions*(state: AppState): lent SpsOptions {.inline.} =
   result = optionsUsed(state.surveyPreview)
 
 func latestSurveyPreviewJob*(state: AppState): JobId {.inline.} =
-  ## Identifies the request whose result the preview accessors give.
+  ## Identifies the selected preview job. Holding invalid ranges keeps the previous ID
+  ## for the same file and format, or gives `NoJob` when that selection has no prior job.
   result = job(state.surveyPreview)
