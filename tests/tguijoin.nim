@@ -59,6 +59,7 @@
 ## With .sps in the extension table, west.sps (X records), job_R.sps (R) and mixed.sps rows
 ## said SPS S; without .sps added to the filters by hand, the dialogs hid it.
 ## Starting a preview before the header read used the SPS reader for a .dat P1.
+## Without disabling Use n, the old proposal stayed active after changing Read as.
 ## Sending an empty edit every frame undid Use 2. Without the reading controls
 ## the selected row could not take the proposal.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
@@ -899,12 +900,20 @@ proc previewDrawn() =
     steps.add Step(name: "open Read as", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
       f.has("join.read receivers"))
-    steps.add Step(name: "force receivers", act: proc (f: FrameInfo) =
+    var sawOldLines = false
+    steps.add Step(name: "force receivers", minFrames: 1, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.read receivers").centre), done: proc (f: FrameInfo): bool =
-      result = f.has("join.read as receivers") and
-        f.core.latestSurveyPreview.get.lines[2].recordType == 'R'
-      if result:
-        doAssert f.has("join.header 2"), "Read as discarded the header")
+      result = false
+      if f.has("join.read as receivers"):
+        doAssert f.has("join.header 2"), "Read as discarded the header"
+        doAssert f.has("join.preview.proposed:Use 2"), "missing proposal during edit"
+        result = f.core.latestSurveyPreview.get.lines[2].recordType == 'R'
+        if result:
+          doAssert sawOldLines, "missed the reread"
+          doAssert f.has("join.proposal.disabled false"), "new proposal stayed disabled"
+        else:
+          sawOldLines = true
+          doAssert f.has("join.proposal.disabled true"), "old proposal still enabled")
     steps.add Step(name: "edit Header rows", act: proc (f: FrameInfo) =
       let r = f.markOf("join.header")
       f.click(vec2(r.pos.x + 10, r.centre.y)), done: proc (f: FrameInfo): bool = f.typing)

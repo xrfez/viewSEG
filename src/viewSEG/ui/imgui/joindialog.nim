@@ -450,7 +450,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         igPushID_Str(row.file.path.cstring)
         let edit = drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
-          st.latestSurveyPreviewOptions, fonts, t, marks)
+          st.latestSurveyPreviewOptions, st.latestSurveyPreviewReceived, fonts, t, marks)
         igPopID()
         if edit.isSome:
           result.commands.add Command(kind: ckSurveyDraft,
@@ -458,7 +458,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       else:
         discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown, none(SpsPreview), "",
             "",
-          SpsOptions(), fonts, t, marks)
+          SpsOptions(), false, fonts, t, marks)
     # -- the seismic file
     igSeparatorText("Match to")
     if target < 0:

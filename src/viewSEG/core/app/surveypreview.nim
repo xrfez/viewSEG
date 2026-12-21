@@ -17,6 +17,7 @@ type
     path: string
     kind: FileKind
     job: JobId = NoJob
+    received: bool
     preview: Option[SpsPreview]
     problem: string
     failure: string
@@ -105,6 +106,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
   state.problem = ""
   state.failure = ""
   state.options = opts
+  state.received = false
   state.job = jobs.submit(JobSpec(title: "Preview " & path.extractFilename,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
@@ -113,6 +115,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
 proc store*(state: var SurveyPreviewState; m: var Msg) =
   ## Apply a read only if the window still wants that job.
   if m.job == state.job:
+    state.received = true
     state.preview = move m.spsPreview
     state.problem = move m.spsProblem
 
@@ -141,6 +144,10 @@ func preview*(state: SurveyPreviewState): lent Option[SpsPreview] {.inline.} =
 func problem*(state: SurveyPreviewState): lent string {.inline.} =
   ## The current request's column validation error, or an empty string.
   result = state.problem
+
+func received*(state: SurveyPreviewState): bool {.inline.} =
+  ## Whether the current request's reply has reached the preview.
+  state.received
 
 func optionsUsed*(state: SurveyPreviewState): lent SpsOptions {.inline.} =
   ## The reading choices supplied with the current request.

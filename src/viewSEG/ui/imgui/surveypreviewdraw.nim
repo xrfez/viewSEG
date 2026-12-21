@@ -98,7 +98,8 @@ proc dimText(text: string; t: Theme) =
   igPopTextWrapPos()
   igPopStyleColor(1)
 
-proc reading(opts: SpsOptions; proposed: Natural; marks: var Marks): Option[SpsChoices] =
+proc reading(opts: SpsOptions; proposed: Natural; current: bool;
+    marks: var Marks): Option[SpsChoices] =
   const Labels: array[SpsReadAs, string] = ["Letter in column 1", "Receivers", "Sources", "Relation"]
   func edited(count: Natural; kind: SpsReadAs): Option[SpsChoices] =
     some(initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns, count, kind))
@@ -111,9 +112,17 @@ proc reading(opts: SpsOptions; proposed: Natural; marks: var Marks): Option[SpsC
   marks.mark("join.header")
   marks.mark("join.header " & $opts.headerLines)
   igSameLine(0, -1)
+  igBeginDisabled(not current)
   if igButton(("Use " & $proposed).cstring, ImVec2_c()):
     result = edited(proposed, opts.readAs)
+  igEndDisabled()
+  const Hints: array[bool, string] = [
+    "This count is from the previous reading. Wait for the new preview.",
+    "Copy the proposed count into Header rows."]
+  igSetItemTooltip(Hints[current].cstring)
   marks.mark("join.preview.proposed:Use " & $proposed)
+  let disabled = (igGetItemFlags() and ImGui_ItemFlags_Disabled.cint) != 0
+  marks.mark("join.proposal.disabled " & $disabled)
   igSetNextItemWidth(igGetFontSize() * 13)
   if igBeginCombo("Read as", Labels[opts.readAs].cstring, 0):
     for choice in SpsReadAs:
@@ -125,10 +134,12 @@ proc reading(opts: SpsOptions; proposed: Natural; marks: var Marks): Option[SpsC
   marks.mark("join.read as " & $opts.readAs)
 
 proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview];
-    problem, failure: string; opts: SpsOptions; fonts: Fonts; t: Theme; marks: var Marks): Option[SpsChoices] =
+    problem, failure: string; opts: SpsOptions; current: bool; fonts: Fonts; t: Theme;
+    marks: var Marks): Option[SpsChoices] =
   ## The preview of file `name` with the selected row's `kind`, the lines returned
   ## by the preview job and the current choices. Return the whole reading on an edit.
-  ## The last lines remain visible while the new reading is under way.
+  ## Until the lines match the new reading (`current`), they stay visible
+  ## with their proposed header count disabled.
   ## `failure` (the file could not be read) or `problem` (its columns do not
   ## hold) take the place of the lines; with neither and no preview the read is under
   ## way. Lines, verdicts, counts and the proposed header rows are drawn as returned.
@@ -154,7 +165,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     marks.mark("join.preview.head")
     marks.mark("join.preview.kind:" & kind.surveyKindLabel)
     if read:
-      result = reading(opts, p.headerLines, marks)
+      result = reading(opts, p.headerLines, current, marks)
       igSameLine(0, -1)
       let revisionOrigin =
         if opts.revision != spsAuto: "saved"

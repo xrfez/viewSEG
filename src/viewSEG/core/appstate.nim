@@ -956,6 +956,10 @@ func latestSurveyPreviewFailure*(state: AppState): lent string {.inline.} =
   ## Why the latest preview read failed or was cancelled, or an empty string.
   result = failure(state.surveyPreview)
 
+func latestSurveyPreviewReceived*(state: AppState): bool {.inline.} =
+  ## Whether the preview has received the current request's reply.
+  state.surveyPreview.received
+
 func latestSurveyPreviewOptions*(state: AppState): lent SpsOptions {.inline.} =
   ## The reading choices supplied for the current preview.
   result = optionsUsed(state.surveyPreview)
