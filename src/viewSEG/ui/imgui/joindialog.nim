@@ -41,7 +41,7 @@
 ## Selecting a file whose kind is still being read says so and does not show
 ## another file's columns, lines or sentence.
 ## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
-## A preview click shows that SPS line's field values in Columns.
+## A record click shows that SPS line's values in Columns and sets From for a selected field.
 ##
 ## Fits inside the main window when opened and can be dragged out afterward.
 ## Tab moves between its controls. Import and Select act only in a window

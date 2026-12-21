@@ -26,7 +26,7 @@ import ../../core/filekinds
 import ../../core/app/[surveypreview, surveyrequest]
 from ../../core/app/surveycolumns import PointLabels, RelationLabels
 import ../../view/[columnbands, theme]
-from ../../view/fieldtable import previewCount, shownLine
+from ../../view/fieldtable import editedColumns, FieldRow, previewCount, shownLine
 import columnstable, fonts, marks, style
 from explainmenu import setWrappedTooltip
 
@@ -36,8 +36,9 @@ const
   RulerRows = 2
 
 type ColumnPick* = object
-  ## The preview window's clicked SPS line. Zero follows the first data line.
+  ## The preview window's clicked SPS line and selected From target. Zero follows the first data line.
   line: Natural
+  selected: Option[FieldRow]
 
 func shownText(line: SpsPreviewLine): string =
   ## The line as drawn: every tab is one cell, so the columns stay the reader's.
@@ -153,7 +154,8 @@ proc reading(opts: SpsOptions; proposed: Natural; current: bool;
   marks.mark("join.read as " & $opts.readAs)
 
 proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, height: float32;
-    horizontal: bool; pick: var ColumnPick; t: Theme; marks: var Marks) =
+    horizontal: bool; pick: var ColumnPick; t: Theme; marks: var Marks): Option[int] =
+  result = none(int)
   let style = igGetStyle()
   let visible = min(p.lines.len, rows)
   let contentHeight = float32(p.lines.len + RulerRows) * height
@@ -190,9 +192,12 @@ proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, hei
       let row = findRow(igGetMousePos().y, dataTop, height, visible)
       if row >= 0 and p.lines[first + row].verdict != lvNone:
         let line {.cursor.} = p.lines[first + row]
+        let x = igGetMousePos().x - x0
         if igIsMouseClicked_Bool(ImGui_MouseButton_Left.cint, false):
           pick.line = line.number
-        let field = line.columnBands(cell).findFieldAt(igGetMousePos().x - x0)
+          if x >= 0 and x < line.cellsOf.float32 * cell:
+            result = some(int(x / cell) + 1)
+        let field = line.columnBands(cell).findFieldAt(x)
         if field >= 0:
           let label = if line.recordType in {'X', 'O'}: RelationLabels[SpsRelationField(field)]
             else: PointLabels[SpsPointField(field)]
@@ -219,6 +224,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   ## A column problem is shown under the Columns pane while the last lines stay visible.
   ## A file read failure replaces the lines. The pane returns edits through the same reading.
   ## Hover a band to see its field, column range and any problem on that line.
+  ## A record click also sets From for the selected field, following the box edit rules.
   ## Keep the clicked record in `pick` while it remains in the SPS preview.
   ## The lines fill the available height in whole rows above `reservedHeight` pixels
   ## for the controls that follow the preview. The ruler stays at the top of the box.
@@ -244,7 +250,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     let lineIndex = if read: p.shownLine(pick.line) else: -1
     let lineNumber = if lineIndex >= 0: p.lines[lineIndex].number else: 0
     if preview.isSome and pick.line != lineNumber:
-      pick = ColumnPick()
+      pick.line = 0
     var heading = "PREVIEW " & name & " (" & kind.surveyKindLabel & ")"
     if preview.isSome:
       heading.add ", " & (if p.truncated: "first " else: "all ") & $p.lines.len & " lines"
@@ -272,7 +278,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     let paneHeight = max(3 * igGetFrameHeight(), space.y - reservedHeight - countsHeight -
       style.ItemSpacing.y)
     let edit = drawColumns(kind, p, lineIndex, opts, ImVec2_c(x: paneWidth, y: paneHeight),
-      problem, t, marks)
+      problem, t, marks, pick.selected)
     if edit.isSome: result = edit
     if preview.isSome:
       igSameLine(0, -1)
@@ -291,7 +297,14 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
       let horizontal = width + float32(ord(vertical)) * style.ScrollbarSize > lineWidth
       let rows = max(1, int((room - float32(ord(horizontal)) * style.ScrollbarSize) /
         height) - RulerRows)
-      drawLines(p, read, rows, widest, cell, height, horizontal, pick, t, marks)
+      let column = drawLines(p, read, rows, widest, cell, height, horizontal, pick, t, marks)
+      if column.isSome and pick.selected.isSome:
+        let row = pick.selected.get
+        let choices = result.get(initSpsChoices(opts.revision, opts.pointColumns,
+          opts.relationColumns, opts.headerLines, opts.readAs))
+        let span = row.columns.editedColumns(column, none(int)).get
+        result = some(if row.relation: choices.withColumns(row.link, span, p.revision)
+          else: choices.withColumns(row.point, span, p.revision))
       if hasFont: fonts.pop()
       marks.mark("join.preview.box")
       if read:

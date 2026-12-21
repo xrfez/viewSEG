@@ -146,6 +146,10 @@
 ## A window just wide enough without its vertical scrollbar lost the last column when
 ## the scrollbar's width was omitted. A single row never needs that scrollbar.
 ##
+## Without name selection or click edits, Easting stayed at 47 on line 17. Ignoring Escape
+## or a second name click left it selected. Gutter and past-end clicks changed its range
+## without the bounds. Ignoring the field kind accessed a point on a relation. Without
+## either option check an empty selection or absent click was unpacked.
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
 ## With the example files present it also saves the land record joined with its S, R and X files
@@ -1233,6 +1237,16 @@ proc previewDrawn() =
       doAssert f.markNames("join.preview.tip ") == @["join.preview.tip Source line, columns 14-29"],
         "the relation band did not name Source line"
       result = true)
+    steps.add Step(name: "select Source line", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.column name srcLine").centre), done: proc (f: FrameInfo): bool =
+      f.has("join.column selected srcLine"))
+    steps.add Step(name: "set the relation start", act: proc (f: FrameInfo) =
+      let band = f.markOf("join.preview.band 2 srcLine")
+      f.click(vec2(band.pos.x + band.size.x * 1.5 / 16, band.centre.y)),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markOf("join.column box srcLine From 15").size.x > 0,
+        "relation click missed Source line"
+      result = f.core.latestSurveyPreviewReceived)
     steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
       removeFile(gone)
       f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
@@ -1411,7 +1425,7 @@ proc previewHeight() =
     let source = readFile(survey.s).splitLines()
     var unread = source[1]
     unread[46 ..< 55] = "4X1234.5 "
-    writeFile(survey.s, source[0] & "\n" & repeat(source[1] & "\n", 15) &
+    writeFile(survey.s, source[0] & "\n" & repeat(source[1] & "\n", 14) & "S1\n" &
       unread & "\n" & repeat(source[1] & "\n", 85))
     let dialogs = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[survey.s, survey.r, survey.x] else: @[]
@@ -1608,6 +1622,76 @@ proc previewHeight() =
         if result:
           doAssert f.markOf("join.columns.back.disabled true").size.x > 0,
             "Back stayed enabled for an explicit specification map"),
+      Step(name: "show line 15 before selecting", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.preview.band 15 easting").centre), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.preview.picked 15").size.x > 0 and
+          f.core.latestSurveyPreviewOptions.pointColumns == some(specPointColumns(sps21)),
+          "click before selection changed a range"
+        result = true),
+      Step(name: "select Easting", act: proc (f: FrameInfo) =
+        let name = f.markOf("join.column name easting")
+        doAssert name.size.x > 0, "missing selectable Easting name"
+        f.click(name.centre), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column selected easting").size.x > 0, "Easting was not selected"
+        result = true),
+      Step(name: "pick column 48 on line 17", act: proc (f: FrameInfo) =
+        let east = f.markOf("join.preview.band 17 easting")
+        f.click(vec2(east.pos.x + east.size.x / 6, east.centre.y)),
+        done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column box easting From 48").size.x > 0, "From did not read 48"
+        doAssert f.markOf("join.column box easting To 55").size.x > 0, "click changed To"
+        doAssert f.markOf("join.preview.picked 17").size.x > 0 and
+          f.markOf("join.columns.title Columns (line 17)").size.x > 0, "click lost line 17"
+        result = f.core.latestSurveyPreviewReceived
+        if result:
+          let east = f.markOf("join.preview.band 17 easting")
+          let north = f.markOf("join.preview.band 17 northing")
+          doAssert abs(east.pos.x - (north.pos.x - 0.8 * north.size.x)) < 1,
+            "click did not move the band to 48"),
+      Step(name: "pick the gutter", act: proc (f: FrameInfo) =
+        let line = f.markOf("join.preview.line 17")
+        f.click(vec2(line.pos.x + 6, line.centre.y)), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column box easting From 48").size.x > 0, "gutter changed From"
+        result = true),
+      Step(name: "click beyond a short line", act: proc (f: FrameInfo) =
+        let line = f.markOf("join.preview.line 16")
+        f.click(vec2(line.pos.x + line.size.x + 20, line.centre.y)),
+        done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.column box easting From 48").size.x > 0, "past end changed From"
+        result = true),
+      Step(name: "pick column 56 past To", act: proc (f: FrameInfo) =
+        let north = f.markOf("join.preview.band 15 northing")
+        f.click(vec2(north.pos.x + north.size.x / 20, north.centre.y)),
+        done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.problem Easting: from 56 is after to 55").size.x > 0,
+          "invalid click was not explained"
+        doAssert f.markOf("join.preview.picked 15").size.x > 0 and
+          f.markOf("join.preview.band 15 easting").size.x > 0, "invalid click lost the reading"
+        result = true),
+      Step(name: "restore From by clicking", act: proc (f: FrameInfo) =
+        let east = f.markOf("join.preview.band 15 easting")
+        f.click(vec2(east.pos.x - east.size.x / 16, east.centre.y)),
+        done: proc (f: FrameInfo): bool =
+        f.core.latestSurveyPreviewReceived and
+          f.core.latestSurveyPreviewOptions.pointColumns == some(specPointColumns(sps21))),
+      Step(name: "clear with Escape", act: proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false), done: proc (f: FrameInfo): bool =
+        doAssert f.markNames("join.column selected ").len == 0, "Escape left a selection"
+        result = true),
+      Step(name: "pick without a field", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.preview.band 17 easting").centre), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.preview.picked 17").size.x > 0 and
+          f.core.latestSurveyPreviewOptions.pointColumns == some(specPointColumns(sps21)),
+          "unselected click must only show the line"
+        result = true),
+      Step(name: "select again", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column name easting").centre), done: proc (f: FrameInfo): bool =
+        f.markOf("join.column selected easting").size.x > 0),
+      Step(name: "toggle off", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column name easting").centre), done: proc (f: FrameInfo): bool =
+        doAssert f.markNames("join.column selected ").len == 0, "second click left a selection"
+        result = true),
       Step(name: "point into the lines box", act: proc (f: FrameInfo) =
       f.moveMouse(f.markOf("join.preview.box").centre),
       done: proc (f: FrameInfo): bool = true),

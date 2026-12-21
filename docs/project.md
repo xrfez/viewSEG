@@ -423,8 +423,17 @@ fields. The first invalid map supplies the fields until corrected, even when the
 retained lines use a different record type. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
 ends. Press Enter or Tab, or click elsewhere, to apply a changed value. Clear either box
-to omit a field. If the reader rejects a range or needs an omitted field, the last lines and
-bands stay visible, under that file's name only. Another selected file, including one whose
+to omit a field.
+
+To set **From** with the mouse, click a field name in **Columns**. The name stays
+highlighted. Click a column on a record line to show that line and set **From** for
+the highlighted field. **To** stays in place. For an omitted field, both ends start
+at the clicked column. Click the name again or press Escape to clear the highlight.
+With no field selected, clicking a record only shows its values.
+
+The same checks apply to clicks and typed ranges. If the reader rejects a range or
+needs an omitted field, the last lines and bands stay visible under that file's name
+only. Another selected file, including one whose
 kind is still being read, never shows those lines, boxes or the sentence. A file still being
 identified says it is being read. The window waits for usable
 ranges before reading the preview or summary again. The affected boxes get an error outline.

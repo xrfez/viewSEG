@@ -7,7 +7,7 @@ from ../../core/filekinds import FileKind
 from ../../core/app/surveypreview import hasSpsReading
 from ../../core/app/surveyrequest import SpsChoices, atSpecification, backToSpecification,
   initSpsChoices, problems, withColumns
-from ../../view/fieldtable import editedColumns, fieldRows
+from ../../view/fieldtable import editedColumns, FieldRow, fieldRows
 from ../../view/theme import Theme, rlError, withAlpha
 import marks, style
 
@@ -30,16 +30,18 @@ proc box(name, side: string; at: float32; value: int; failed: bool;
   else:
     result = none(int)
   marks.mark("join.column " & name & " " & side)
+  marks.mark("join.column box " & name & " " & side & " " & $value)
   if failed:
     marks.mark("join.column error " & name & " " & side)
 
 proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOptions; size: ImVec2_c;
-    problem: string; t: Theme; marks: var Marks): Option[SpsChoices] =
+    problem: string; t: Theme; marks: var Marks; selected: var Option[FieldRow]): Option[SpsChoices] =
   ## Return the whole reading when a changed box loses focus, Enter accepts it, or Back
   ## restores the specification's ranges and clears the fixed header count.
   ## Dim Back for standard ranges with no fixed header count, including explicit ranges.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
+  ## Click a name to toggle the selected From target. Escape clears the selection.
   ## Match each field label to its preview band with a colour chip.
   ## Show values and reader diagnostics for the line at `lineIndex`, or no line at -1.
   result = none(SpsChoices)
@@ -82,6 +84,10 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
             relationMap = some(true)
             break
       let rows = fieldRows(p, kind, opts, lineIndex, relationMap)
+      var label = selected.get(FieldRow()).label
+      if igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+        label = ""
+      selected = none(FieldRow)
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, false)
       for i, row in rows:
         let name = if row.relation: $row.link else: $row.point
@@ -95,7 +101,14 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
         igSetCursorPosX(igGetCursorPosX() + igGetFontSize())
         igPushID_Str(name.cstring)
         igAlignTextToFramePadding()
-        igTextUnformatted((row.label & (if row.required: " *" else: "")).cstring, nil)
+        let caption = row.label & (if row.required: " *" else: "")
+        let active = label == row.label
+        if igSelectable_Bool(caption.cstring, active, 0, ImVec2_c(x: 9.5 * igGetFontSize())):
+          label = if active: "" else: row.label
+          selected = none(FieldRow)
+        marks.mark("join.column name " & name)
+        if active:
+          marks.mark("join.column selected " & name)
         var failed = false
         for issue in issues:
           if name == issue.field or name == issue.other:
@@ -123,6 +136,10 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
         if edit.isSome:
           result = some(if row.relation: choices.withColumns(row.link, edit.get, p.revision)
             else: choices.withColumns(row.point, edit.get, p.revision))
+        if label == row.label:
+          var target = row
+          target.columns = edit.get(row.columns)
+          selected = some(target)
         igPopID()
       igPopItemFlag()
     else:
