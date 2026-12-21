@@ -62,11 +62,16 @@
 ## With .sps in the extension table, west.sps (X records) and mixed.sps loaded while
 ## survey.r and survey.x were imported. Comparing file labels let mixed.s load
 ## during a rematch and replace the R and X layers despite its S label.
+## Requiring a recognised prefix in the direct join refused the chosen SPS kind.
+## The same prefix check in the map-only reader left the receivers off the map.
+## Dropping the format check let the same file through without a choice.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/app/surveyrequest
 import viewSEG/core/[exporttaken, filesystem, projectnif, state]
+from viewSEG/core/app/surveyrequest import initSpsChoices
+from viewSEG/core/filejobs import sniff
 from viewSEG/core/flows/survey import loadSurvey, projectChanged, startJoin
 from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
@@ -210,6 +215,68 @@ proc main*() =
       doAssert "No seismic file is open, so no trace was matched" in st.words, st.words
       doAssert st.words.startsWith("On the map: " & $Shots & " source points"), st.words
       echo "tjoin: no file open: ", st.words
+
+  block chosenKindWithUnknownPrefix:
+    withFixtures fx:
+      let survey = fx.surveySps()
+      let path = fx.dir / "forced.stations"
+      var cards = @["Survey title"]
+      for line in lines(survey.r):
+        if line.startsWith('R'):
+          var card = line
+          card[0] = 'A'
+          cards.add card
+      writeFile(path, cards.join("\n"))
+      doAssert sniff(path) == fkUnknown
+      var st = initAppState()
+      defer: st.shutdown()
+      st.opened(fx.stationsSegd())
+      st.join(sps(path))
+      doAssert st.joinReport.outcome == joFailed and
+        "forced.stations is not an SPS or SEG P1 file" in st.words,
+        "the join accepted an unknown prefix without a choice: " & st.words
+      let choices = initSpsChoices(revision = sps21, headerLines = 1, readAs = sraReceivers)
+      st.join(@[JoinFile(path: path, kind: jkSps, choices: some(choices))],
+        units = JoinUnits(survey: suMetres))
+      doAssert st.joinReport.outcome == joJoined, "the join refused the chosen SPS kind: " & st.words
+      doAssert near(st.keysOf(1).rcvX, rcvX(1)), "the join did not place the chosen receiver"
+
+      block mapOnly:
+        var map = initAppState()
+        defer: map.shutdown()
+        map.apply Command(kind: ckJoin, joinFiles: sps(path))
+        doAssert map.settle(map.joinReport.serial > 0 and not map.importing)
+        doAssert map.joinReport.outcome == joFailed and
+          "is not an SPS or SEG P1 file" in map.words,
+          "the map-only import accepted an unknown prefix without a choice: " & map.words
+        let before = map.joinReport.serial
+        map.apply Command(kind: ckJoin, joinFiles: @[
+          JoinFile(path: path, kind: jkSps, choices: some(choices))])
+        doAssert map.settle(map.joinReport.serial > before and not map.importing)
+        let layer = map.survey.findFile(path)
+        doAssert layer >= 0 and map.survey.layers[layer].points[prReceiver].len == Channels,
+          "the map-only import refused the chosen SPS kind: " & map.words
+
+      block savedChoicesForAgent:
+        var saved = initAppState()
+        defer: saved.shutdown()
+        saved.rememberFilesIn(fx.dir / "config")
+        saved.apply Command(kind: ckNewProject, projectPath: fx.dir / "Project")
+        doAssert saved.settle(saved.inProject and saved.jobs.active.len == 0)
+        saved.apply Command(kind: ckJoin, joinFiles: @[
+          JoinFile(path: path, kind: jkSps, choices: some(choices))])
+        doAssert saved.settle(saved.project.survey == srLoaded and saved.jobs.active.len == 0),
+          saved.words
+        saved.opened(fx.stationsSegd())
+        saved.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+        let before = saved.joinReport.serial
+        var applied = false
+        let answer = saved.runCommand(Frontend(), $(%*{"kind": "join geometry",
+          "joinFiles": [{"path": path, "kind": "SPS"}]}), applied)
+        doAssert applied and not parseJson(answer)["isError"].getBool, answer
+        doAssert saved.settle(saved.joinReport.serial > before and not saved.importing)
+        doAssert saved.joinReport.outcome == joJoined,
+          "the agent's join refused the saved SPS kind: " & saved.words
 
   block twoRelationFiles:
     withFixtures fx:

@@ -351,9 +351,10 @@ comes after 4 KiB. For a name with no specific kind, including `.dat`, `.ukooa`,
 that reaches the prefix limit before its line ending. An H00 declaration identifies
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview
-reaches data. Even outside a project, Import uses **Read as** to interpret records in
-an **unknown** file and can put its points on the map. Only a project saves **Read as**
-and the SPS columns with the file for later imports.
+reaches data. Import survey can read that file using chosen SPS columns or a forced
+record kind (**Read as**), whether it puts the survey on the map or matches traces,
+inside a project or not. Only a project saves **Read as** and the SPS columns with the
+file for later imports.
 
 On the map and when the project reopens, a recognised filename still gives the label,
 even with a different **Read as** choice. An X name with O relations shows **SPS O**

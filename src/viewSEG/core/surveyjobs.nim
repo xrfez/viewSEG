@@ -646,9 +646,17 @@ proc readP1Layer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
   result.placed = placing.finish()
   result.keepHeadCrs fp
 
+func hasSpsOverride(choices: SpsChoices): bool =
+  choices.pointColumns.isSome or choices.relationColumns.isSome or
+    choices.readAs != sraLetter
+
+func withSpsOverride(kind: FileKind; choices: SpsChoices): FileKind =
+  if not kind.isSurvey and choices.hasSpsOverride: fkSps else: kind
+
 proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     lines = JoinOptions(); place = FilePlace()): SurveyLayer =
   ## Reads survey file `spec.path` on a job. The prefix and name identify the format.
+  ## Explicit SPS columns or a record kind let the SPS reader handle an unrecognised prefix.
   ## The layer label uses the name and retained records. As in a join, `lines` maps
   ## text line names to numbers by name or trailing digits. Incomplete SPS points
   ## are skipped and counted. Problems go to the log. Raises `IOError` for a
@@ -670,7 +678,7 @@ proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial:
     raise newException(IOError, "it is not a regular file (a named pipe, a device)")
   var opened = true
-  let kind = sniff(path, opened)
+  let kind = sniff(path, opened).withSpsOverride(spec.choices)
   if not opened: raise newException(IOError, "it cannot be read")
   if not kind.isSurvey:
     raise newException(IOError, "it is not an SPS or SEG P1 file")
@@ -997,11 +1005,6 @@ proc readImportPrefix(f: File; path: string; size: int64; prefix: var string): F
     prefix.setLen fs.readBuffer(f, path, addr prefix[0], prefix.len)
   result = sniff(path, prefix.toOpenArrayByte(0, prefix.high))
 
-func hasSpsOverride(spec: SurveyFileSpec): bool =
-  let choices = spec.choices
-  result = choices.pointColumns.isSome or choices.relationColumns.isSome or
-    choices.readAs != sraLetter
-
 proc refuseNonSurvey(name: string; empty = false) {.noinline, noreturn.} =
   let reason = if empty: " is empty (0 unread lines)" else: " is not an SPS or SEG P1 file"
   raise newException(IOError, name & reason)
@@ -1017,7 +1020,7 @@ proc precheckImportFile*(spec: SurveyFileSpec) =
   defer: close(f)
   var prefix: string
   let kind = readImportPrefix(f, spec.path, info.size, prefix)
-  if not (kind.isSurvey or spec.hasSpsOverride):
+  if not kind.withSpsOverride(spec.choices).isSurvey:
     refuseNonSurvey(spec.path.extractFilename, info.size == 0)
 
 proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
@@ -1055,7 +1058,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   var prefix: string
   let kind = readImportPrefix(f, path, info.size, prefix)
   hashBytes(prefix)
-  let selected = spec.hasSpsOverride
+  let selected = spec.choices.hasSpsOverride
   var parsed = ParsedSurveyFile(draft: SurveyFileDraft(name: name, path: path,
     size: some(info.size), modified: some(nsOf(info.lastWriteTime)), importedAt: nsOf(getTime())))
   var problems = Problems(to: to, job: ctx.id, name: name, told: MaxProblems)
@@ -1205,7 +1208,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## so a file of relations alone needs no conversion. A direct import
   ## (`direct`) formats the flagged-station tables before posting the result and
   ## leaves unreadable files out of the match, each posted when its check or read fails
-  ## (`mkUnreadSurvey`). File formats are checked before reading records. A rematch
+  ## (`mkUnreadSurvey`). File formats are checked before reading records. Explicit SPS columns
+  ## or a record kind let the SPS reader handle an unrecognised prefix. A rematch
   ## still needs the whole set. A second file supplying X records, including
   ## reused or unmapped records, fails the whole import as soon as the first
   ## conflicting part is read, before its layer is built.
@@ -1269,7 +1273,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           raise newException(IOError, jf.path.extractFilename &
             " is not a regular file (a named pipe, a device)")
         var opened: bool
-        kinds[i] = sniff(jf.path, opened)
+        kinds[i] = sniff(jf.path, opened).withSpsOverride(request.files[i].choices)
         let name = jf.path.extractFilename
         if not opened: raise newException(IOError, name & " cannot be read")
         if not kinds[i].isSurvey: refuseNonSurvey(name)
