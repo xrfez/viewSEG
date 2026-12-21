@@ -351,8 +351,9 @@ comes after 4 KiB. For a name with no specific kind, including `.dat`, `.ukooa`,
 that reaches the prefix limit before its line ending. An H00 declaration identifies
 generic SPS when the complete lines hold only headers and comments.
 The row shows **unknown** when the check finds no kind, even if the longer preview
-reaches data. For a project import, selected or saved SPS columns and Read as can let the
-reader identify records in that file. Outside a project the map needs a recognised file kind.
+reaches data. Even outside a project, Import uses **Read as** to interpret records in
+an **unknown** file and can put its points on the map. Only a project saves **Read as**
+and the SPS columns with the file for later imports.
 
 On the map and when the project reopens, a recognised filename still gives the label,
 even with a different **Read as** choice. An X name with O relations shows **SPS O**
