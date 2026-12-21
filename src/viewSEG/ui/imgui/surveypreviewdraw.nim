@@ -23,6 +23,7 @@ import ../../core/filekinds
 import ../../core/app/[surveypreview, surveyrequest]
 import ../../view/[columnbands, theme]
 import fonts, marks, style
+from explainmenu import setWrappedTooltip
 
 const
   TabMark = "\xE2\x86\x92" ## "→": the one-column mark a tab is shown as
@@ -120,7 +121,8 @@ proc reading(opts: SpsOptions; proposed: Natural; current: bool;
   const Hints: array[bool, string] = [
     "This count is from the previous reading. Wait for the new preview.",
     "Copy the proposed count into Header rows."]
-  igSetItemTooltip(Hints[current].cstring)
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
+    setWrappedTooltip(Hints[current].cstring)
   marks.mark("join.preview.proposed:Use " & $proposed)
   let disabled = (igGetItemFlags() and ImGui_ItemFlags_Disabled.cint) != 0
   marks.mark("join.proposal.disabled " & $disabled)
