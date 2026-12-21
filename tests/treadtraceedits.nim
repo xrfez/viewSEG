@@ -1,6 +1,11 @@
 ## The Edits tab reads the file and project edits of the chosen trace.
+## The stored filter placement fails both exclusion checks. Reading the panel cache
+## skips the single pass over the trace. Listing every effective filter invents a file edit.
+## Checking only the overlay hides the reason why the pick marks cannot be read.
 ## Returning an empty list from editsOn fails "expected four edit rows and the pick note".
 ## Omitting the edits read from the Headers response fails "the agent's edit rows are missing".
+## Searching the index during exclusive work fails "exclusive work allowed a rule lookup".
+## Reading the filter placement during that work indexes an empty list.
 ## Leaving out the overlay line fails "expected four edit rows and the pick note".
 ## Leaving out the exclusive-work line fails "exclusive work left no note of the held rows".
 ## Guarding station moves by the seismic check fails "the auxiliary trace's station move is
@@ -38,8 +43,8 @@ proc main*() =
     doAssert lines.anyIt(it.what.startsWith("Receiver moved") and
       it.source.startsWith("Station move") and it.since == "All records")
     doAssert lines.anyIt(it.what ==
-      "Pick marks: turn on the first-break overlay to list them"),
-      "pick marks must say to turn the overlay on"
+      "Pick marks: the first-break overlay is off"),
+      "missing the overlay reason for unavailable pick marks"
 
     block agentRead:
       st.apply Command(kind: ckSelect, traces: @[trace], mode: smReplace)
@@ -55,43 +60,76 @@ proc main*() =
       doAssert st.editsOn(-1).len == 0, "an unknown trace has edit rows"
       let neighbour = st.editsOn(trace + 1)
       doAssert neighbour.len == 1 and neighbour[0].what ==
-        "Pick marks: turn on the first-break overlay to list them",
+        "Pick marks: the first-break overlay is off",
         "a neighbouring trace has edit rows: " & $neighbour
 
+    let filter = Processing(band: pbBandPass, f1: 8, f2: 10, f3: 40, f4: 48)
+    st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[trace], on: true,
+      processing: filter, filterPlace: fpAfter)
+    doAssert st.settle(st.jobs.active.len == 0)
     block busyTrace:
       let path = st.sessions[0].path
       doAssert st.jobs.hold(path)
       let job = st.jobs.submit(JobSpec(title: "Change the index", exclusive: @[path],
         cancellable: true), proc (ctx: JobContext) {.gcsafe.} = discard)
+      let passes = effectivePasses
       let whileBusy = st.editsOn(trace)
+      let searched = effectivePasses != passes
       doAssert st.jobs.cancel(job)
       discard st.jobs.release(path)
       doAssert st.settle(st.jobs.info(job).get.state == jsCancelled)
-      doAssert whileBusy.countIt(it.source.len > 0) == 2,
+      doAssert not searched, "exclusive work allowed a rule lookup"
+      doAssert whileBusy.anyIt(it.what == "Own filter (Band-pass 10-40 Hz)"),
+        "pending rules need a filter without placement"
+      doAssert whileBusy.countIt(it.source.len > 0) == 3,
         "exclusive work left index-dependent edit rows"
       doAssert whileBusy.anyIt(it.what == "Rules, station moves and auxiliary marks are " &
         "listed once Change the index finishes"),
         "exclusive work left no note of the held rows"
 
+    block marksWithoutStore:
+      var display = st.panel(MainPanel).layers[0].display
+      display.firstBreaks = true
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+      doAssert st.editsOn(trace).anyIt(it.what ==
+        "Pick marks: the project's records database is not available"),
+        "missing the database reason for unavailable pick marks"
+      display.firstBreaks = false
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+      doAssert st.settle(st.jobs.active.len == 0)
+
     block moreEdits:
       st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: true)
+      doAssert st.editsOn(trace).anyIt("after the plot's filters" in it.what)
       st.apply Command(kind: ckEdit, panel: MainPanel, edited: @[trace], edit: teExcluded, on: true)
-      let filter = Processing(band: pbBandPass, f1: 8, f2: 10, f3: 40, f4: 48)
-      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[trace], on: true,
-        processing: filter, filterPlace: fpAfter)
+      let excluded = st.editsOn(trace)
+      const Instead = "Own filter (Band-pass 10-40 Hz, instead of the plot's filters)"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edited: @[trace], edit: teExcluded,
+        on: false)
       for kind in [rkKilled, rkExcluded, rkFilter]:
         st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
           ruleIndex: int(keys.rcvIndex), ruleComponent: int(keys.component), ruleKind: kind,
           ruleAlways: true, ruleOn: true, ruleProcessing: filter)
       doAssert st.settle(st.jobs.active.len == 0)
+      let passes = effectivePasses
       let lookups = ruleLookups
       let all = st.editsOn(trace)
-      doAssert ruleLookups == lookups, "the shown trace's cached rule mark was skipped"
+      doAssert all.anyIt(it.what == Instead and it.source == "File edit"),
+        "rule exclusion left the filter after the plot's filters: " & $all
+      doAssert excluded.anyIt(it.what == Instead and it.source == "File edit"),
+        "file exclusion left the filter after the plot's filters: " & $excluded
+      doAssert effectivePasses == passes + 1 and ruleLookups == lookups + 1,
+        "expected one pass and one rule lookup for the chosen trace"
       doAssert all.countIt(it.source == "Project rule") == 4, "a project rule is missing"
       doAssert all.countIt(it.what == "Killed") == 2, "the file kill and rule kill must both show"
       doAssert all.anyIt(it.what == "Polarity reversed for all traces")
-      doAssert all.anyIt(it.what.startsWith("Own filter (") and it.source == "File edit")
-      doAssert all.anyIt(it.source == "File edit" and it.what == "Excluded from the plot's filters")
+      doAssert excluded.anyIt(it.source == "File edit" and
+        it.what == "Excluded from the plot's filters")
+      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[trace], on: false)
+      let ruled = st.editsOn(trace)
+      doAssert ruled.countIt(it.what.startsWith("Own filter")) == 1 and
+        ruled.anyIt(it.source == "Project rule" and it.what == "Own filter"),
+        "a rule's filter was listed as a file edit"
       let other = st.sessions[0].base + 2
       let otherKeys = st.keysInMemory(other).get()
       doAssert otherKeys.time > 0 and otherKeys.time < Inf, "the dated trace has no time"

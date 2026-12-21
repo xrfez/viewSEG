@@ -1,9 +1,10 @@
 ## An agent's pick verdicts (`core/app/pickstate`): each refusal, the program's own numbers in a
 ## kept mark, a failed write's Messages line, and an answer of a records database no longer
 ## open; then the `pick verdict` command through the agent's `command` tool on a shown record
-## of a project. Comparing a stored mark in the Edits read always as current (`msCurrent`)
-## fails "the Edits row of a moved pick did not say stale" and "... of a changed basis ...";
-## comparing it while the picks failed fails "the Edits row compared a mark with failed picks".
+## of a project.
+## Comparing the stored verdict with the live pick fails "moving a live pick changed
+## the stored edit". The picks table still reports the mismatch. Stopping at a panel
+## with its overlay off hides the verdict. Reading both panels duplicates it.
 ##
 ## Seen to fail, each guard of `core/app/pickstate` taken out alone (its condition made false, or
 ## its words ""): every refusal's check (the origin, no project, each records database state,
@@ -749,14 +750,23 @@ proc throughTheTool(malformed = false) =
       let k = st.findPanel(MainPanel)
       let bi = st.breaksIndex(k)
       let saved = st.breaks[bi]
+      let stored = st.editsOn(base + 5)
+      doAssert stored.len == 1 and stored[0].what == "Pick (agent: good, a clear break)" and
+        stored[0].source == "Pick mark" and stored[0].since.len > 0, $stored
+      block twoPanels:
+        st.panels.add st.panels[k]
+        doAssert st.editsOn(base + 5) == stored, "two panels duplicated a pick mark"
+        st.panels[k].layers[0].display.firstBreaks = false
+        doAssert st.editsOn(base + 5) == stored, "the first panel hid the second panel's mark"
+        st.panels[k].layers[0].display.firstBreaks = true
+        st.panels.setLen(st.panels.len - 1)
       block movedPick:
         st.breaks[bi].pickMs[5 - b.first] += 1
         inc st.breaks[bi].revision
         let moved = st.picks("marked")["rows"][0][^1][0]
         doAssert moved["stale"].getStr == "the live pick changed",
           "a moved pick did not say stale: " & $moved
-        doAssert st.editsOn(base + 5).anyIt("the live pick changed" in it.what),
-          "the Edits row of a moved pick did not say stale: " & $st.editsOn(base + 5)
+        doAssert st.editsOn(base + 5) == stored, "moving a live pick changed the stored edit"
         st.breaks[bi] = saved
       block changedBasis:
         st.breaks[bi].pickWindowMs += 1
@@ -764,15 +774,6 @@ proc throughTheTool(malformed = false) =
         let changed = st.picks("marked")["rows"][0][^1][0]
         doAssert changed["stale"].getStr == "the pick settings or killed traces changed",
           "a changed basis did not say stale: " & $changed
-        doAssert st.editsOn(base + 5).anyIt("judged with other pick settings" in it.what),
-          "the Edits row of a changed basis did not say stale: " & $st.editsOn(base + 5)
-        st.breaks[bi] = saved
-      block failedPicks:
-        st.breaks[bi].state = bkFailed
-        inc st.breaks[bi].revision
-        doAssert st.editsOn(base + 5).anyIt(
-          "not compared with the live pick: the picks could not be made" in it.what),
-          "the Edits row compared a mark with failed picks: " & $st.editsOn(base + 5)
         st.breaks[bi] = saved
       block changedKills:
         st.breaks[bi].key.killed = @[5]

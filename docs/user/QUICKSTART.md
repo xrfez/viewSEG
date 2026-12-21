@@ -2908,12 +2908,12 @@ holds, read-only, in four tabs:
   displayed** (after kills, polarity reversals, the trace's own filter and the gain's
   processing: what the status bar's amplitude reads); the row at the time under the pointer in the plot is marked and
   kept in view. A line says so when the file gives no sample interval (the times then
-  count samples, 1 ms each) or a trace has no samples. **Edits** lists what each edit
-  does, where it comes from and when it applies. It shows the file's edits, the project
-  rules and receiver move in force, cached pick marks (with the plot's note when a mark
-  no longer matches the live pick or its settings) and auxiliary correlation marks. When
-  the first-break overlay is off, a line says to turn it on to list pick marks; when no
-  plot shows the trace's file, a line says to show the record with the overlay on. Rules,
+  count samples, 1 ms each) or a trace has no samples. **Edits** lists each stored
+  edit, its source and when it applies. It shows the file's edits, project rules, receiver
+  moves, cached pick marks and auxiliary correlation marks. The trace's own filter shows
+  where it runs relative to the plot's filters once the rules can be read. The plot and
+  the picks table show when a pick mark is stale. If the overlay is off or the file
+  or its database is unavailable, a line explains why pick marks cannot be listed. Rules,
   station moves and auxiliary marks are listed once exclusive work on that file
   finishes, and a line names that work until then. Right-click an edit mark and choose
   **All edits of this trace** to open the tab for that trace. If several traces share the mark, the
