@@ -1,13 +1,16 @@
 ## Stored edits on a trace and notes about any gaps in the list.
 
 import std/[options, strutils]
+from std/importutils import privateAccess
 from parseSEG import stationKey
 import ../[appstate, edits, jobs, session, stationmoves, tracerules]
-from ../app/pickstate import firstMark, markWords, msCurrent
+from ../app/pickstate import firstMark, markReadNote, markWords, msCurrent
 from ../editmarks import shiftWords
 from ../processing import ownBrief
 from ./panels import jobs, panels, sessions
 import files, helpers, survey
+
+privateAccess(AppState)
 
 const
   NoStart = "No start time recorded"
@@ -33,8 +36,8 @@ proc pendingTitle(state: AppState; path: string): string =
 
 proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
   ## Lists stored edits on survey-wide `trace` using state already in memory.
-  ## Includes cached pick marks without comparing them with live picks. A note
-  ## explains when no panel can supply marks. The file's own filter includes its
+  ## Lists cached pick marks as stored. A note explains when they are unavailable
+  ## or their first read is pending. The file's own filter includes its
   ## placement on the plot unless exclusive work is pending. A line names that work
   ## while placement, rules, station moves and auxiliary marks await the index.
   result = @[]
@@ -64,10 +67,13 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
         source: "File edit", since: NoStart)
 
     var whyNot = PickShowNote
+    let store = state.pickMarksStore
     for k in 0..<state.panels.len:
       if state.shownFile(k) == i:
-        whyNot = state.pickReadTarget(k, state.pickMarksStore).whyNot
+        let target = state.pickReadTarget(k, store)
+        whyNot = target.whyNot
         if whyNot.len == 0:
+          whyNot = state.verdicts.markReadNote(store, target.content, target.gather, local)
           let rows {.cursor.} = state.shownPickRows(k)
           var at = rows.firstMark(local)
           while at < rows.len and rows[at].trace == local:

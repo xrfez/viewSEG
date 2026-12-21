@@ -182,6 +182,29 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
     if fresh and (read.dirty or read.request != NoRequest): return PickMarks()
     result = read.snapshot
 
+func markReadNote*(p: PickState; store: StoreId; content: ContentId; gather: Session;
+    trace: int): string =
+  ## Explains a gap in cached marks for a record or one trace of a followed gather.
+  ## Returns empty once the source has a completed snapshot, including during a refresh.
+  result = "stored marks are being read"
+  if p.readStore == store:
+    var id = content
+    if not gather.isNil:
+      p.followed.snapshots.withValue(int(gather.id), snapshot):
+        let source = gather.gatherSourceIndex(trace)
+        if source in 0..<snapshot.contents.len:
+          id = snapshot.contents[source]
+          if id == ContentId(0) or gather.gatherSourceTrace(trace) < 0:
+            id = ContentId(0)
+            result = "the gather source trace is unavailable"
+    p.reads.withValue(int64(id), read):
+      let marks {.cursor.} = read.snapshot
+      case marks.standing
+      of pmReading: discard
+      of pmReady: result = ""
+      of pmWhyNot:
+        result = if marks.whyNot.len > 0: marks.whyNot else: "the stored marks could not be read"
+
 proc emptyMarkRows*(): lent seq[PickMark] {.inline.} =
   ## The empty list `markRows` lends when nothing is cached.
   NoRows

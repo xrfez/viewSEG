@@ -2,6 +2,8 @@
 ## The stored filter placement fails both exclusion checks. Reading the panel cache
 ## skips the single pass over the trace. Listing every effective filter invents a file edit.
 ## Checking only the overlay hides the reason why the pick marks cannot be read.
+## Reading just the cached rows hides the gap while the first read is absent, pending or failed.
+## Ignoring the store or gather source can treat the wrong snapshot as a completed read.
 ## Returning an empty list from editsOn fails "expected four edit rows and the pick note".
 ## Omitting the edits read from the Headers response fails "the agent's edit rows are missing".
 ## Searching the index during exclusive work fails "exclusive work allowed a rule lookup".
@@ -13,10 +15,18 @@
 ## gave no note on its pick marks". Listing rules on auxiliary traces fails "a project rule was
 ## listed on an auxiliary trace".
 
-import std/[assertions, json, math, options, os, sequtils, strutils]
+import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables]
+from viewSEG/core/appstate import Remembered
 import viewSEG/core/[processing, settingsnif, state, tracerules]
+import viewSEG/core/app/pickstate {.all.} except `==`
+from viewSEG/core/panels import recordLayer
+from viewSEG/core/pathlist import `[]`
+from viewSEG/core/reads/files import pickReadTarget, rememberedAt
+from viewSEG/core/records/queries import ContentId
+from viewSEG/core/records/storeprotocol import NoStore, RequestId
+from viewSEG/core/session import asGathered, id, register
 import viewSEG/remote/[schema, tools]
-import utils/[fixtures, waiting]
+import utils/[fixtures, gatherfiles, records, waiting]
 
 proc main*() =
   withFixtures fx:
@@ -213,6 +223,79 @@ proc main*() =
       doAssert st.editsOn(seismic).anyIt(it.source == "Project rule")
       doAssert st.editsOn(aux).allIt(it.source != "Project rule"),
         "a project rule was listed on an auxiliary trace"
+
+  block marksBeforeFirstReadCompletes:
+    privateAccess(AppState)
+    privateAccess(MarkRead)
+    privateAccess(PickMarks)
+    privateAccess(PickState)
+    privateAccess(Remembered)
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady)
+      let path = fx.stationsSegd()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.recordState(path) == rsNew)
+      let trace = st.sessions[0].base + 1
+      let panel = st.findPanel(MainPanel)
+      st.panels[panel].layers[0].display.firstBreaks = true
+      let r = st.rememberedAt(path)
+      st.remembered[r].state = rsConfirmed
+      st.remembered[r].content = ContentId(1)
+      let store = st.recordsStore
+      doAssert st.pickReadTarget(panel, store).whyNot.len == 0
+      const Reading = "Pick marks: stored marks are being read"
+      const Failure = "the database could not read the marks"
+      st.verdicts = PickState(readStore: store)
+      doAssert st.editsOn(trace).anyIt(it.what == Reading),
+        "a missing mark cache gave no gap note"
+      st.verdicts.reads[1'i64] = MarkRead(request: RequestId(1))
+      doAssert st.editsOn(trace).anyIt(it.what == Reading),
+        "an in-flight marks read gave no gap note"
+      st.verdicts.reads[1'i64] = MarkRead(snapshot: unavailableMarks(Failure))
+      let failed = st.editsOn(trace)
+      doAssert failed.anyIt(it.what == "Pick marks: " & Failure),
+        "a failed marks read gave no gap reason"
+      st.apply Command(kind: ckSelect, traces: @[trace], mode: smReplace)
+      let response = parseJson(st.stateReport(Frontend(), """{"parts":["headers"]}"""))
+      let headers = parseJson(response["content"][0]["text"].getStr)["headers"]
+      doAssert headers["trace"]["edits"][0]["lines"] == toJson(failed)
+      st.verdicts.reads[1'i64] = MarkRead(snapshot: unavailableMarks(""))
+      doAssert st.editsOn(trace).anyIt(it.what == "Pick marks: the stored marks could not be read"),
+        "a read failure without details gave no gap reason"
+      st.verdicts.reads[1'i64] = MarkRead(request: RequestId(2),
+        snapshot: PickMarks(standing: pmReady))
+      doAssert st.editsOn(trace).len == 0, "a completed empty marks read gave a gap note"
+      st.verdicts.readStore = NoStore
+      doAssert st.editsOn(trace).anyIt(it.what == Reading),
+        "a marks read from another store hid the gap"
+      st.verdicts.readStore = store
+
+      let gather = gatherSession([0, 1])
+      gather.register(SessionId(2), st.sessions[0].len)
+      st.sessions.add gather
+      st.panels[panel].layers = @[recordLayer(gather.id, 0)]
+      st.panels[panel].layers[0].display.firstBreaks = true
+      doAssert st.editsOn(gather.base).anyIt(it.what == Reading),
+        "an unfollowed gather gave no gap note"
+      st.verdicts.followed.addGather(gather, @[ContentId(1), ContentId(0)], changed = false)
+      doAssert "Pick marks: " & st.verdicts.markReadNote(store, ContentId(0), gather, -1) == Reading
+      doAssert st.editsOn(gather.base).len == 0, "a ready gather source gave a gap note"
+      doAssert st.editsOn(gather.base + 1).anyIt(
+        it.what == "Pick marks: the gather source trace is unavailable"),
+        "an unconfirmed gather source gave no reason"
+      st.verdicts.reads[1'i64] = MarkRead(snapshot: unavailableMarks(Failure))
+      doAssert st.editsOn(gather.base).anyIt(it.what == "Pick marks: " & Failure),
+        "a failed gather source read gave no gap reason"
+      st.verdicts.reads[1'i64] = MarkRead(snapshot: PickMarks(standing: pmReady))
+      gather.asGathered("Receiver gather", @["first.sgy", "second.sgy"], @[0'i32, 1])
+      doAssert st.editsOn(gather.base).anyIt(
+        it.what == "Pick marks: the gather source trace is unavailable"),
+        "a gather trace without a source trace number gave no gap reason"
 
   block fileNotShown:
     withFixtures fx:
