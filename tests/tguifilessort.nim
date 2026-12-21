@@ -1,4 +1,5 @@
 ## The Files window's sort in the running frontend, headless.
+## Clicking Files on the first submenu frame stopped at stage 3.
 ##
 ## The layout is the default project's, open at the start (`layout.nif` below is its own).
 ##
@@ -39,6 +40,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
 import viewSEG/core/[geometry, layouts, state]
@@ -400,7 +402,6 @@ proc main*() =
       var since = getMonoTime()
       var failed = ""
       var at: Vec2
-      var shown = false
       var clicks = 0
       var noneLayout = ""
       proc clickAt(f: FrameInfo; p: Vec2) =
@@ -413,7 +414,6 @@ proc main*() =
         template next(n: int) =
           stage = n
           wait = 0
-          shown = false
         if overdue(f.index, 4000, since):
           failed = "stopped at stage " & $stage &
             (if failed.len > 0: " after " & failed else: "")
@@ -440,18 +440,11 @@ proc main*() =
           if wait > 10 and awFiles in f.hiddenWindows: next(stage + 1)
         of 2, 7:
           igGetIO_Nil().ConfigMemoryCompactTimer = 0
-          if wait > 3: next(stage + 1)
+          if wait > 3 and f.viewItem("Windows", "menu.window.files").size.x > 0:
+            next(stage + 1)
         of 3, 8: # show the window again
-          let item = f.markOf("menu.window.files")
-          if not shown:
-            if item.size.x > 0:
-              clickAt(f, item.centre)
-              shown = true
-            elif wait == 1 or wait mod 12 == 0:
-              clickAt(f, f.markOf("menu.View").centre)
-          elif wait > 24 and awFiles in f.hiddenWindows:
-            shown = false
-            wait = 0
+          if wait == 1:
+            clickAt(f, f.markOf("menu.window.files").centre)
           elif awFiles notin f.hiddenWindows and
               f.markOf("files.row shot.sgy").size.x > 0:
             igGetIO_Nil().ConfigMemoryCompactTimer = 60

@@ -2,7 +2,7 @@
 ## real clicks and keys, on a record of four seismic traces and a pilot
 ## (an auxiliary trace):
 ##
-## - Analysis > New plot > Spectrogram, with two traces selected, opens a
+## - View > Analysis > Spectrogram, with two traces selected, opens a
 ##   window of them: an image in many colours (the colour map), and its
 ##   scale;
 ## - its cursor, the window focused, steps a frame with Right and a
@@ -15,7 +15,7 @@
 ##   window of the trace under the pointer; with no reference chosen it says
 ##   so and the old reference buttons are gone;
 ## - closed (`close plot`), a window goes;
-## - Analysis > New plot > Vibrator signature on four selected traces shows
+## - View > Analysis > Vibrator signature on four selected traces shows
 ##   its roles' table and four plots; Details adds the other signals and the table of every signal;
 ##   Limits... opens the six limits of the verdict and the window length (no point limits);
 ## - an f-k of the record: its image's cursor, held by the keys, reads the
@@ -31,7 +31,7 @@
 ## with the pin's click not flipping `frozen`, "frozen new plot
 ## 1.freeze did not happen"; with the image's keys not read (`keyMove` never called),
 ## "Right did not move the cursor"; with the menu's entry not sent
-## (`newPlot` dropped in the app), "Analysis > New plot did not open a window";
+## (`newPlot` dropped in the app), "View > Analysis did not open a window";
 ## with a curve view's Right not read, "Right did not hold the curve plot's
 ## cursor: (held: false, ...)"; with the windows placed a step further for
 ## each number from the middle, whether or not they fit (`placeNext` not
@@ -46,6 +46,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, options, os, sets, strutils]
 import viewSEG/core/[analysis, geometry, state]
 import viewSEG/ui/imgui/app
@@ -130,11 +131,11 @@ proc main*() =
     step("two selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[0, 1], mode: smReplace)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 2)
-    click("menu.Analysis")
-    to("menu.window.newplot")
+    step("View > Analysis", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Analysis", "menu.newplot." & $avSpectrogram).size.x > 0)
     click("menu.newplot." & $avSpectrogram)
     step("its window", noop, proc (f: FrameInfo): bool =
-      doAssert f.core.plots.len == 1, "Analysis > New plot did not open a window"
+      doAssert f.core.plots.len == 1, "View > Analysis did not open a window"
       result = not f.core.plots[0].waiting and f.markOf("new plot 1.image").size.x > 0
       if result:
         let w = f.core.plots[0]
@@ -228,8 +229,8 @@ proc main*() =
     step("four selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[0, 1, 2, 3], mode: smReplace)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 4)
-    click("menu.Analysis")
-    to("menu.window.newplot")
+    step("View > Analysis", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Analysis", "menu.newplot." & $avVibrator).size.x > 0)
     click("menu.newplot." & $avVibrator)
     step("a vibrator signature", noop, proc (f: FrameInfo): bool =
       result = f.core.plots.len == 2 and not f.core.plots[1].waiting and
@@ -357,7 +358,7 @@ proc main*() =
               r.pos.y + r.size.y <= room.pos.y + room.size.y,
               "new plot " & $w.id & " at " & $r & " is not inside the main window's " & $room)
 
-    # the toolbar's Spectrogram button, as Analysis > New plot > Spectrogram: enabled
+    # the toolbar's Spectrogram button, as View > Analysis > Spectrogram: enabled
     # with no trace selected, where it opens a window that says what to click; two
     # traces clicked then fill that window without reopening it
     var plots = 0

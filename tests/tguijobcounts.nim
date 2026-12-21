@@ -31,6 +31,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/core/app/jobcountcommit
@@ -323,16 +324,7 @@ proc main*() =
       d.close()
     step("SNR is stored", proc (f: FrameInfo) = seedSnr(f.core.recordsFile),
       proc (f: FrameInfo): bool = true)
-    var openedQuality = false
-    step("Reports > Trace quality", proc (f: FrameInfo) =
-      if f.markOf("menu.Trace quality").size.x == 0:
-        f.click(f.markOf("menu.Reports").centre),
-      proc (f: FrameInfo): bool =
-      if not openedQuality:
-        let it = f.markOf("menu.Trace quality")
-        if it.size.x > 0 and wait mod 5 == 0:
-          f.click(it.centre)
-          openedQuality = true
+    viewStep("Trace quality", "Grids", "menu.window.quality", proc (f: FrameInfo): bool =
       f.shown("quality.tab Database"))
     step("receiver SNR sums show stored nonzero errors", noop, proc (f: FrameInfo): bool =
       if f.shown("quality.tab Database") and wait mod 5 == 0:

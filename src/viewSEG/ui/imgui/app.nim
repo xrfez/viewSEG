@@ -348,7 +348,7 @@ proc mainWindowRect*(frame: FrameInfo): Rect =
   Rect(pos: vec2(vp.Pos.x, vp.Pos.y), size: vec2(vp.Size.x, vp.Size.y))
 
 proc hiddenWindows*(frame: FrameInfo): set[AppWindow] =
-  ## The windows the Window menu shows unticked (for tests).
+  ## The hidden dockable windows (for tests).
   frame.ui.windows.hidden
 
 proc screens*(frame: FrameInfo): seq[Rect] =

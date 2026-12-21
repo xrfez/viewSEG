@@ -5,7 +5,7 @@
 ## or removed; a finished job says how it ended and how long it took, and
 ## can be cleared from the list. The row shows the first line of its detail,
 ## and the job title's tooltip shows the full detail. The status bar's job
-## field, the toolbar and View > Jobs bring the window forward.
+## field, the toolbar and View > Windows > Jobs bring the window forward.
 
 import std/[monotimes, strutils]
 import imguin/cimgui

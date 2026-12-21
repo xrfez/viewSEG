@@ -1,4 +1,5 @@
-## Reports > Vibrator QC of a folder in the running frontend, headless: the item
+## Clicking a grid on its first menu frame missed the Vibrator QC tick.
+## View > Grids > Vibrator QC in the running frontend, headless: the item
 ## is always active; the window is closed at the start, then a tab beside the
 ## Seismic window. With no vibrator QC profile it says only that signature QC is
 ## not configured (and where to set it) and lists nothing, though a folder is open;
@@ -12,9 +13,9 @@
 ## started by a command is followed in the open window: a file unticked while it
 ## judges stays unticked at its end, also when the run's record reads judging for some
 ## frames after its job ended, and the user's Run after it keeps the list. The
-## window closes from the Window menu and comes back from it.
+## window closes from the View menu and comes back from it.
 ##
-## Seen to fail: with the Window menu's close left out of the app (the close
+## Seen to fail: with the View menu's close left out of the app (the close
 ## button's answer not honoured), "the close button hides the window did not
 ## happen". With the job weights group left out of the settings wheel, "the
 ## settings wheel holds the job's weights did not happen". With the mass left as
@@ -43,6 +44,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
+import support/viewmenu
 import std/[json, math, monotimes, options, os, strutils]
 import viewSEG/core/units
 import parseSSDAT
@@ -267,24 +269,7 @@ proc main*() =
       not f.core.fileList.scanning and f.core.fileList.folder.len > 0
     step("a folder is open in the file list", listFolder, folderListed)
 
-    proc openMenu(f: FrameInfo) = f.click(f.markOf("menu.Reports").centre)
-    proc itemActive(f: FrameInfo): bool =
-      f.markOf("menu.Vibrator QC of a folder").size.x > 0 and
-        f.markOf("menu.Vibrator QC of a folder.disabled").size.x == 0
-    step("the Reports item is active without a folder", openMenu, itemActive)
-
-    var opened = false
-    var windowMenuClicks = 0
-    proc openWindow(f: FrameInfo) =
-      if f.markOf("menu.Vibrator QC of a folder").size.x == 0:
-        f.click(f.markOf("menu.Reports").centre)
     proc windowOpen(f: FrameInfo): bool =
-      if not opened:
-        let it = f.markOf("menu.Vibrator QC of a folder")
-        if it.size.x > 0:
-          f.click(it.centre)
-          opened = true
-        return false
       if f.markOf("vibfolder.notconfigured").size.x == 0: return false
       doAssert f.markOf("vibfolder.configure where").size.x > 0, "no line says where"
       doAssert f.markNames("vibfolder.profile ").len == 0, "a configuration is shown"
@@ -302,33 +287,14 @@ proc main*() =
         "not a tab beside the Seismic window: " & $m.rect & " plot " & $p.rect
       doAssert f.savePng(notConfiguredShot), "the not-configured shot was not written"
       true
-    step("the window asks for no setting and lists nothing", openWindow, windowOpen)
+    viewStep("No settings or files yet", "Grids", "menu.window.vibfolder", windowOpen)
 
-    proc viewMenu(f: FrameInfo) =
-      windowMenuClicks = 0
-      f.click(f.markOf("menu.View").centre)
-    proc hideFromMenu(f: FrameInfo): bool =
-      if windowMenuClicks == 0:
-        let it = f.markOf("menu.window.vibfolder")
-        if it.size.x > 0:
-          f.click(it.centre)
-          inc windowMenuClicks
-        return false
-      awVibFolder in f.hiddenWindows
-    step("the Window menu closes the window", viewMenu, hideFromMenu)
-
-    proc viewMenuAgain(f: FrameInfo) =
-      windowMenuClicks = 0
-      f.click(f.markOf("menu.View").centre)
-    proc showFromMenu(f: FrameInfo): bool =
-      if windowMenuClicks == 0:
-        let it = f.markOf("menu.window.vibfolder")
-        if it.size.x > 0:
-          f.click(it.centre)
-          inc windowMenuClicks
-        return false
-      awVibFolder notin f.hiddenWindows and f.markOf("vibfolder.notconfigured").size.x > 0
-    step("the Window menu brings it back", viewMenuAgain, showFromMenu)
+    viewStep("the View menu closes the window", "Grids", "menu.window.vibfolder", proc (
+        f: FrameInfo): bool =
+      awVibFolder in f.hiddenWindows)
+    viewStep("the View menu brings it back", "Grids", "menu.window.vibfolder", proc (
+        f: FrameInfo): bool =
+      awVibFolder notin f.hiddenWindows and f.markOf("vibfolder.notconfigured").size.x > 0)
 
     proc makeProject(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])

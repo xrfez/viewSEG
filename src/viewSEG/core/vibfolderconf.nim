@@ -9,14 +9,14 @@ import analysis, openchoice, project, references, settings, state, vibfolderqc, 
 
 const
   NotConfigured* = "Vibrator signature QC is not configured."
-  WhereToConfigure* = "Set it in a Vibrator signature window: Analysis > New plot > " &
-    "Vibrator, on a signature file."
+  WhereToConfigure* = "Set it in a Vibrator signature window: View > Analysis > " &
+    "Vibrator signature, on a signature file."
 
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReferencesLoading* = "The references are being read."
   ReferenceMissing* = "The project's reference is not in the archive: choose one " &
-    "(Analysis > References). To measure against each file's recorded reference, choose " &
-    "one that is a trace of the record (Analysis > References)."
+    "(View > Grids > Reference archive). To measure against each file's recorded reference, " &
+    "choose one that is a trace of the record (View > Grids > Reference archive)."
 
 type
   ReferenceState* = enum

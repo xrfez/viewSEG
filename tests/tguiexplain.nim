@@ -114,6 +114,7 @@
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
+import support/viewmenu
 import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
 import imguin/cimgui
 from parseSEG import teAscii
@@ -699,14 +700,16 @@ proc main*() =
     step("the FFT window closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseSpectrum, spectrum: 1)),
       proc (f: FrameInfo): bool = f.core.spectra.len == 1)
-    click("menu.View")
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.spectrum").size.x > 0)
     click("menu.window.spectrum")
     step("the Spectrum panel", noop, proc (f: FrameInfo): bool =
       f.core.spectra[0].shown and not f.core.spectra[0].waiting and
         f.markOf("spectrum.explain").size.x > 0)
     hover("spectrum.explain", proc (f: FrameInfo): string =
       f.core.explainSpectrum(f.core.spectra[0], false))
-    click("menu.View")
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.spectrum").size.x > 0)
     click("menu.window.spectrum")
     step("the Spectrum panel closes", noop, proc (f: FrameInfo): bool =
       not f.core.spectra[0].shown)
@@ -1150,8 +1153,9 @@ proc main*() =
       proc (f: FrameInfo): bool =
       let shown = f.core.shownFile(f.core.findPanel(MainPanel))
       shown >= 0 and f.core.sessions[shown].diskPath == land)
-    click("menu.Reports")
-    click("menu.Trace quality")
+    step("View > Grids", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Grids", "menu.window.quality").size.x > 0)
+    click("menu.window.quality")
     step("Trace quality is drawn", noop,
       proc (f: FrameInfo): bool = f.markOf("quality.tab File").size.x > 0)
     qualityTip("tab.file", "quality.tab File")
@@ -1195,8 +1199,9 @@ proc main*() =
     let missingSps = fx.mapSps()
     let missingX = fx.mapXps()
     let missingShot = fx.mapShotSegd(0, 2, {mdMissing})
-    click("menu.Reports")
-    click("menu.Missing traces...")
+    step("View > Grids", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Grids", "menu.window.missing").size.x > 0)
+    click("menu.window.missing")
     step("Missing traces File is drawn", noop,
       proc (f: FrameInfo): bool = f.markOf("missing.tab File").size.x > 0)
     missingTip("tab.file", "missing.tab File")
@@ -1319,7 +1324,8 @@ proc main*() =
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
           f.markOf("new plot 1.advanced").size.x == 0)
-      click("menu.View")
+      step("View > Windows", noop, proc (f: FrameInfo): bool =
+        f.viewItem("Windows", "menu.window.headers").size.x > 0)
       click("menu.window.headers")
       step("the signature partner button is drawn", noop,
         proc (f: FrameInfo): bool = f.markOf("headers.summary pair").size.x > 0)
@@ -1499,7 +1505,8 @@ proc main*() =
     # The menu item toggles, so Headers is closed first, then opened from the menu.
     step("Headers is closed before the results", proc (f: FrameInfo) = askClose(awHeaders),
       proc (f: FrameInfo): bool = f.markOf("headers").size.x == 0)
-    click("menu.View")
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.headers").size.x > 0)
     click("menu.window.headers")
     step("Headers is drawn beside the results", noop, proc (f: FrameInfo): bool =
       f.markOf("headers").size.x > 0)
@@ -1723,7 +1730,8 @@ proc main*() =
         name: "Archive sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
         dtMs: 2, amplitude: 1))), proc (f: FrameInfo): bool =
       f.core.references.entries.len > 0)
-    click("menu.Analysis")
+    step("View > Grids", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Grids", "menu.Reference archive...").size.x > 0)
     click("menu.Reference archive...")
     step("the archive headers use the shared words", noop, proc (f: FrameInfo): bool =
       const prefix = "references.table.id."

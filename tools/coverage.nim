@@ -1131,7 +1131,7 @@ proc run*(root: string; work = ""): Result =
     let src = sourceNames(root / "src")
     let viewer = root / "src" / "viewSEG"
     var ui = uiNames(viewer / "ui")
-    # The Analysis and View menus also use labels from the Seismic controls.
+    # The View menu also uses a label from the Seismic controls.
     ui.addUiNames(viewer / "core" / "seismicdocs.nim")
     result.coverage = check(result.page, result.libs, result.next, src,
       sourceDeclared(root / "src"), ui)

@@ -163,7 +163,8 @@ and saved [Seismic display choices](docs/plot-window.md) override site defaults 
 you turn an option off or clear a value. Open **Project > Program settings...** for
 program-wide choices.
 
-**Work across screens.** Panels dragged out of the main window get system
+**Work across screens.** Use [View](docs/user/QUICKSTART.md#what-viewseg-remembers)
+to show windows and grids, open analysis plots or compare two traces. Panels dragged out of the main window get system
 frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels
 back to the main window's screen. See [window frames](docs/windows.md).
 Use [named layouts](docs/user/QUICKSTART.md#what-viewseg-remembers) to reuse a window

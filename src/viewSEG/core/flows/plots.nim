@@ -615,7 +615,7 @@ proc closeSpectrum*(state: var AppState; cmd: Command) =
   ## `ckCloseSpectrum`: the FFT window goes, its work with it.
   let w = state.findSpectrum(cmd.spectrum)
   if cmd.spectrum == LiveSpectrum:
-    state.ignore(cmd, "the live spectrum panel is hidden from the Window menu")
+    state.ignore(cmd, "hide the live spectrum panel from View > Windows > Spectrum")
     return
   if w < 0:
     state.ignore(cmd, "there is no FFT window " & $cmd.spectrum)

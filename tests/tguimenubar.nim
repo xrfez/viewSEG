@@ -7,6 +7,11 @@
 ## A click on Window > Draw less often when idle flips the setting, saves it and closes
 ## the menu; with the click's result dropped in `uicontent`, "idle clicked" failed.
 ## The new File tree with the old menu failed because Output was followed by Quit.
+## With the previous View layout the bar still showed Analysis and Reports.
+## Drawing a closed Windows, Grids or Analysis submenu failed at EndMenu.
+## Enabling plots without a file let a Spectrogram click close the menu.
+## Dropping the Compare action left its window closed.
+## With either View click or submenu hover omitted the plot row never appeared.
 ## With either Survey or Shot log drawn while its submenu was closed, ImGui
 ## stopped with "Calling EndMenu() in wrong window!".
 ## Omitting either settings cross-reference failed at the corresponding tooltip.
@@ -20,8 +25,8 @@
 
 import std/[assertions, monotimes, options, os, strutils]
 from std/algorithm import sorted
-import support/menutree
-import viewSEG/core/[edits, geometry, state]
+import support/[menutree, viewmenu]
+import viewSEG/core/[analysis, edits, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -173,6 +178,19 @@ proc main*() =
       result = false
       for entry in f.core.log:
         if entry.text == "No file is shown in Seismic.": return true)
+
+    let plot = "menu.newplot." & $avSpectrogram
+    step("Spectrogram without a file", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      f.viewItem("Analysis", plot).size.x > 0)
+    step("plots are disabled", proc (f: FrameInfo) =
+      f.click(f.markOf(plot).centre), proc (f: FrameInfo): bool =
+      doAssert f.markOf(plot).size.x > 0, "a disabled plot closed the menu"
+      true)
+    step("Compare two traces still opens", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Compare two traces").centre), proc (f: FrameInfo): bool =
+      doAssert f.core.compareOpen, "Compare two traces did not open"
+      true)
 
     var started = false
     var failed = ""

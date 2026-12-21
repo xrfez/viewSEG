@@ -36,6 +36,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state, viewport]
@@ -110,6 +111,7 @@ proc vibShots(dir: string) =
       if wait == 8:
         f.pressMouse(f.markOf("menu.View").centre, true)
         f.pressMouse(f.markOf("menu.View").centre, false)
+      if wait == 14: discard f.viewItem("Windows", "menu.window.aux")
       if wait == 30:
         if f.savePng(dir / "aux-vib-view.png"): saved.add "aux-vib-view.png"
         f.stop()
@@ -227,7 +229,7 @@ proc main*() =
     step("View", openView,
       proc (f: FrameInfo): bool =
 
-      result = f.markOf("menu.window.aux").size.x > 0 and wait > 3
+      result = f.viewItem("Windows", "menu.window.aux").size.x > 0 and wait > 3
       if result: f.shoot("aux-view-closed.png"))
     step("the Aux entry", proc (f: FrameInfo) = f.click(f.markOf("menu.window.aux").centre),
       proc (f: FrameInfo): bool =
@@ -252,7 +254,7 @@ proc main*() =
         f.shoot("aux-docked.png"))
     step("View, ticked", openView,
       proc (f: FrameInfo): bool =
-      result = f.markOf("menu.window.aux").size.x > 0 and wait > 3
+      result = f.viewItem("Windows", "menu.window.aux").size.x > 0 and wait > 3
       if result:
         f.shoot("aux-view.png")
         f.click(f.markOf("statusbar").centre)) # closes the menu
@@ -450,7 +452,7 @@ proc main*() =
     step("first breaks off", setBreaks(false), after(2))
     # ---------------------------------------------------------------- closed again --
     step("View again", openView,
-      proc (f: FrameInfo): bool = f.markOf("menu.window.aux").size.x > 0 and wait > 3)
+      proc (f: FrameInfo): bool = f.viewItem("Windows", "menu.window.aux").size.x > 0 and wait > 3)
     step("untick Aux", proc (f: FrameInfo) = f.click(f.markOf("menu.window.aux").centre),
       proc (f: FrameInfo): bool =
       result = not f.core.auxOpen and f.markOf("aux.data").size.x == 0
@@ -458,7 +460,7 @@ proc main*() =
         doAssert awAux in f.hiddenWindows
         doAssert f.aux.layers.len == 0, "closed, the Aux panel still shows a record")
     step("View, once more", openView,
-      proc (f: FrameInfo): bool = f.markOf("menu.window.aux").size.x > 0 and wait > 3)
+      proc (f: FrameInfo): bool = f.viewItem("Windows", "menu.window.aux").size.x > 0 and wait > 3)
     step("tick Aux again", proc (f: FrameInfo) = f.click(f.markOf("menu.window.aux").centre),
       proc (f: FrameInfo): bool =
       result = f.core.auxOpen and f.auxAnswered and wait > 6
@@ -470,7 +472,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = awAux in f.hiddenWindows and not f.windowPlace("aux").inSight and wait > 6)
     step("View after reset", openView,
-      proc (f: FrameInfo): bool = f.markOf("menu.window.aux").size.x > 0 and wait > 3)
+      proc (f: FrameInfo): bool = f.viewItem("Windows", "menu.window.aux").size.x > 0 and wait > 3)
     step("Aux after reset", proc (f: FrameInfo) = f.click(f.markOf("menu.window.aux").centre),
       proc (f: FrameInfo): bool =
       result = f.core.auxOpen and f.auxAnswered and f.windowPlace("aux").inSight and wait > 8

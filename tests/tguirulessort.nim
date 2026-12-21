@@ -20,6 +20,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
 import parseSEG
@@ -101,11 +102,11 @@ proc click(f: FrameInfo; mark: string) =
   f.pressMouse(c, false)
 
 proc openWindow(): Step =
-  step("View > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
+  step("View > Grids > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
     if f.hasMark("rules"): return true
     if f.hasMark("menu.window.rules"):
       if waited mod 8 == 3: f.click("menu.window.rules")
-    elif waited mod 8 == 3: f.click("menu.View")
+    elif waited mod 8 == 3: discard f.viewItem("Grids", "menu.window.rules")
     false)
 
 proc fileShown(): Step =

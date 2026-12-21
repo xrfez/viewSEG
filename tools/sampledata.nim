@@ -1040,7 +1040,7 @@ proc cutReceiverGathers(ss: SurveySet; logPath, fromDir, toDir: string) =
     f.close()
 
 proc writeSetReference(dir: string) =
-  ## The sweep as Analysis > References keeps one: a one-trace SEG-Y and `index.nif`.
+  ## The sweep as View > Grids > Reference archive keeps one: a one-trace SEG-Y and `index.nif`.
   let g = setSweep()
   let name = defaultGenerateName(g)
   let origin = ReferenceOrigin(generated: true, law: g.law, f1Hz: g.f1Hz, f2Hz: g.f2Hz,

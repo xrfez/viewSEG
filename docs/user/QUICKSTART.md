@@ -107,7 +107,7 @@ Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The
 theme is changed from **Window > Theme** and **Window > Light / dark**, not from the
 toolbar. **Project > Generate a reference...** makes and stores a sweep.
-**Analysis > Reference archive...** keeps the project's references for the plots that need
+**View > Grids > Reference archive** keeps the project's references for the plots that need
 one ([References](references.md)).
 
 Files and folders can also be dragged from a file manager and dropped on the window.
@@ -439,7 +439,7 @@ so records compare one after the other.
 
 ## Missing traces
 
-**Reports > Missing traces...** lists the stations the survey's relation records call
+**View > Grids > Missing traces** lists the stations the survey's relation records call
 for that a file does not hold. It needs relation records (X records) imported; without
 them the window says so in one sentence and shows no table. A shot gather is checked
 against the X record of its shot (the receiver stations expected). A receiver gather is
@@ -509,7 +509,7 @@ or four components is one station, and it is present when any of its traces is i
 record.
 
 The **Missing traces** window stays closed until you ask for it. It opens as a tab beside
-the **Seismic** window; its close button (or the View menu) hides it, and opening it again
+the **Seismic** window; its close button (or its entry in **View > Grids**) hides it, and opening it again
 keeps the place you last gave it. It has three tabs.
 
 - **File** checks the file shown in the Seismic window, as soon as the window is drawn,
@@ -570,7 +570,7 @@ extension and the filter text in its last column.
 
 ## Trace quality
 
-**Reports > Trace quality** measures the traces of the file shown, or of the files of a
+**View > Grids > Trace quality** measures the traces of the file shown, or of the files of a
 folder you choose. The item is always active, and opening the window computes nothing on
 a folder: the **File** tab measures the file shown in the main window (it follows the
 file, and measures it again after a kill or an undo), and the **Folder** tab does nothing
@@ -578,7 +578,7 @@ until you press **Run**. A third tab, **Database**, is described below.
 
 The **Trace quality** window stays closed until you ask for it. It opens as a tab beside
 the **Seismic** window, and that tab is the one in front. The close button on its tab (or
-**View**, the window's entry) hides it. A Folder run goes on while it is hidden and its answer is kept; the File tab starts nothing while hidden and lets a scan already running go on; when the window is back it measures the file then shown, and the same file is not started again. A vibrator signature file is not measured here; the entry brings it back where
+its entry in **View > Grids**) hides it. A Folder run goes on while it is hidden and its answer is kept; the File tab starts nothing while hidden and lets a scan already running go on; when the window is back it measures the file then shown, and the same file is not started again. A vibrator signature file is not measured here; the entry brings it back where
 you last left it.
 
 **Folder** takes the folder from **Folder...** (remembered, with the **Include
@@ -717,7 +717,7 @@ started the scan and the result for the whole side.
 
 ## Vibrator QC of a folder
 
-**Reports > Vibrator QC of a folder** judges the vibrator signature files you choose, with
+**View > Grids > Vibrator QC** judges the vibrator signature files you choose, with
 the project's vibrator QC configuration. The item is always active; nothing is listed or run
 until you choose a folder or files and press **Run**. The files are judged several at a time
 (up to eight, fewer on a machine with fewer cores), so the progress counts the files done and
@@ -725,14 +725,14 @@ names the one just finished; the table is the same, in the same order, as one fi
 
 The **Vibrator QC** window stays closed until you ask for it. It opens as a tab beside
 the **Seismic** window, and that tab is the one in front. The close button on its tab (or
-**View**, the window's entry) hides it; the entry brings it back where you last left it.
+its entry in **View > Grids**) hides it; the entry brings it back where you last left it.
 
 The window asks for no setting. A line at the top shows the configuration in force, as
 text: the reference measured against (the project's chosen reference, else the one stored with
 the profile, else each file's recorded reference), the file it was configured from, the
 statistics window, the harmonics, the accelerometer set, the force scale, the 100 % force and
 drive level, the top frequency and the limits, and the job's weights when set. You set all of
-this in a Vibrator signature window (**Analysis > New plot > Vibrator**, on a signature file):
+this in a Vibrator signature window (**View > Analysis > Vibrator signature**, on a signature file):
 it is kept in the project as you set it, with no button. With no project, or with nothing set
 yet, the window says only "Vibrator signature QC is not configured." and where to set it, and
 **Run** stays inactive. The job's three weights (hold-down, baseplate, reaction mass) are in that
@@ -746,7 +746,7 @@ sweep)"), or each file's own recorded reference, which is what you get when you 
 reference that is a trace of the record ("<name> is a trace of the record") or none at all.
 When the chosen stored reference is not in the archive, or the references are still being
 read, the window says so and **Run** waits; to measure against each file's recorded reference,
-choose a reference that is a trace of the record (**Analysis > References**).
+choose a reference that is a trace of the record (**View > Grids > Reference archive**).
 
 The line also says which ground force the run judges: **in the record** (the default) or **made
 from mass and baseplate**, the Ground force switch of the Vibrator window when you chose **Use as
@@ -920,7 +920,7 @@ files correlated with the project's reference: see [Correlate](correlate.md).
 Anything that takes a while (opening a large file, listing a folder) runs while you go
 on working. The status bar shows the running job, its progress and the time left.
 **Cancel** appears when the job can be stopped. Click the job field (or use the toolbar's Jobs
-button or **View > Jobs**) to open the **Jobs** window, which lists every job:
+button or **View > Windows > Jobs**) to open the **Jobs** window, which lists every job:
 
 - **Running:** a progress bar for each, with **Cancel** when available.
   Cancel is unavailable during protected project import steps.
@@ -1375,7 +1375,7 @@ and their order.
 
 **Only the traces in the template.** When the project has a relation file (it says which
 receivers each shot should have recorded), a table-grid button in the display group of the
-Seismic window's strip, or **View > Only traces in the template**, leaves out the seismic
+Seismic window's strip, or **View > Template only**, leaves out the seismic
 traces the record's template does not list: the plot shows, say, the 1100 planned traces
 of the 3950 recorded, and the traces beside them close up. The window's title says
 "template only: 1100 of 3950". When you step to another record, the plot waits a moment
@@ -1387,7 +1387,7 @@ so, the button staying on. It is remembered with the other plot choices, as Seis
 is, and is off at first.
 
 **First-break overlay.** The last button of the display group on the Seismic window's strip,
-or **Analysis > First-break overlay** (ticked while on), draws over each trace two thin bars:
+or **View > First-break overlay** (ticked while on), draws over each trace two thin bars:
 one where a refraction model fitted to the record's picks expects the first break (the cool
 colour) and one where the first break was picked (the warm colour). A line joins them for a
 trace that is flagged. A trace is **off the model** when its pick is farther from the model
@@ -1465,7 +1465,7 @@ from a time on.
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
     time, shown in UTC), and a note.
-- **See them.** **View > Trace rules** lists every move in its own table, **Station
+- **See them.** **View > Grids > Trace rules** lists every move in its own table, **Station
   moves**, under the trace rules: the receiver station, from when, the position and the
   note. A line above it counts them; with none it says so.
 - **Trace rules in bulk.** In the same window, tick rules and press **Remove selected**,
@@ -1578,7 +1578,7 @@ traces only (a vibrator's reference and force traces, say) is not "without coord
 Messages says that only auxiliary traces carry them and that they are not placed. A line
 about traces left off the map is said once for a folder, so files of one kind do not repeat it.
 
-The **Map** window (right of the plot at a first start; View > Map brings it
+The **Map** window (right of the plot at a first start; View > Windows > Map brings it
 forward) draws the survey: each survey file's **sources** (the theme's red) and
 **receivers** (its blue, or its green where the blue is the selection's colour, as in
 Everforest; another of its colours where those would be hard to tell apart) as dots, the open file's own
@@ -2164,7 +2164,7 @@ South Central, US survey feet, factor 0.3048006096. The file itself is never cha
 **Project > Shot log > Import shot log...** reads a table of shots (CSV, or a text file with commas, tabs,
 semicolons or spaces). The Shot log window opens once a file is chosen, docked as a tab
 beside Jobs and Messages under the plot (drag it elsewhere, or close it with its close
-button; View brings it back). It works with no project open: the window then says the log
+button). **View > Grids > Shot log** brings it back. With no project open, the window says the log
 is for this run only. In a project whose database cannot be opened, the log
 fills a shot table for this run only (shown, put on the map and exported as SPS like the
 project's, but not edited, and gone when the project closes), and Messages and the window's
@@ -2671,7 +2671,7 @@ trace and an axis you have not zoomed fits it, one you have zoomed stays. (The l
 panel keeps your view when its data changes.) The window's line of words says how many traces were averaged and what
 was left out (killed, dead, unreadable).
 
-**View > Spectrum** is the same, docked and live (a tab beside the map at first): the
+**View > Windows > Spectrum** is the same, docked and live (a tab beside the map at first): the
 spectrum of the selection in the record on show, or of the traces in view when nothing
 is selected, over the time it shows, updated as you pan, zoom, select, change record or
 file, or move a filter's slider. A selection left in another record does not keep it
@@ -2684,7 +2684,7 @@ or behind another tab.
 
 ## Filling in the Vibrator window
 
-Analysis > New plot > Vibrator signature judges one vibrator unit (its reference, ground
+View > Analysis > Vibrator signature judges one vibrator unit (its reference, ground
 force, reaction mass and baseplate traces) and says at the top whether the sweep passed.
 It is meant to answer one question: did the vibrator do what it should, when it should,
 all the way through the sweep. So it shows the ground force judged, the six limits of the
@@ -2805,7 +2805,7 @@ hand (double click shows it all again), so records can be flipped through.
 
 ## Compare two traces
 
-Analysis > Compare two traces opens a window with two slots, A and B. Each holds one
+View > Analysis > Compare two traces opens a window with two slots, A and B. Each holds one
 trace: right-click that trace (seismic or auxiliary) and choose Compare, then Set as A or
 Set as B. With several traces selected, the entries still copy the trace under
 the pointer. A stored reference goes into a slot from Compare as A or Compare as B on
@@ -2855,7 +2855,7 @@ Double-click an axis to fit it. The view stays where you left it until the pair 
 
 ## Headers
 
-The **Headers** window (View > Headers) shows what the file in the Seismic window
+The **Headers** window (View > Windows > Headers) shows what the file in the Seismic window
 holds, read-only, in four tabs:
 
 - **Summary:** what the file is, in plain words: its standard and revision, byte order,
@@ -3076,7 +3076,14 @@ Loading or importing one keeps the current project's window settings, including 
 filters, Output ticks, Slice choices and map layer settings. A layout file from an older
 version may contain window settings. Load and Import use its arrangement only.
 
-The **View** menu ticks each window (Seismic, Files, Records, Map, Headers, Jobs, Messages, Spectrum, Aux, Missing traces, Trace quality, Vibrator QC, Output, Shot log, Imported Survey): a click on a window in sight hides it, on one hidden (or behind another tab) shows it in front; the Seismic window is always shown. A window's close button (the X on its tab or in its title bar) does the same as unticking it here, and its entry brings it back. It also holds the theme.
+**View > Windows** lists Seismic, Files, Records, Map, Headers, Jobs, Messages, Spectrum
+and Aux. **View > Grids** lists Shot log, Imported Survey, Trace rules, Reference archive,
+Missing traces, Trace quality and Vibrator QC. A tick means the window is open.
+Click a docked window's entry to show it, bring its tab forward or hide it when in sight.
+Seismic always stays open. Open Output from **File > Output...**.
+
+**View > Analysis** opens plots and compares two traces. The **View** menu also holds
+**Template only** and **First-break overlay**. Change the theme under **Window**.
 
 A layout saved before a window existed (before the map came, say) docks that window beside
 its neighbours, and shows it. A window a layout puts off every screen (left on a monitor

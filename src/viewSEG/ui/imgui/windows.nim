@@ -1,6 +1,5 @@
-## The windows the main window docks, and what the Window menu does with
-## them: which are shown (each with a tick: shown or hidden, and brought
-## forward), all put back as at a first start (`resetWindows`, in `app`), all
+## The main window docks panels. View shows, hides and brings them forward.
+## Window manages their layout: all put back as at a first start (`resetWindows`, in `app`), all
 ## brought onto the main window's screen, a window that a layout does not
 ## know docked beside its neighbours and shown, and the windows a layout
 ## puts off every screen brought back at start. The rules on screens are
@@ -24,7 +23,7 @@
 ## every window, and so does one that does not name a window (one a later
 ## build added): a window is hidden only when a layout says so. The live
 ## spectrum panel (`OffUnlessNamed`) works while it is on screen, so a layout
-## from before it came keeps it hidden until the Window menu shows it. The Aux
+## from before it came keeps it hidden until View > Windows > Spectrum shows it. The Aux
 ## window, Missing traces, Trace quality and Vibrator QC (`ClosedAtStart`) are
 ## closed unless a layout shows them, also at a first start and after Reset the
 ## windows. Missing traces, Trace quality, Vibrator QC and Output, the first time
@@ -37,7 +36,7 @@ import ../../core/[geometry, screens]
 
 type
   AppWindow* = enum
-    ## The windows the main window docks, in the Window menu's order, by
+    ## The windows the main window docks, by
     ## the IDs their titles end with (`"###plot"`): what layouts store.
     awSeismic = "plot", awFiles = "files", awRecords = "records", awMap = "map",
     awHeaders = "headers", awJobs = "jobs", awMessages = "Messages", awSpectrum = "spectrum",
@@ -49,7 +48,7 @@ type
     ## The windows' state between frames.
     hidden*: set[AppWindow] =
       {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
-      ## not drawn: unticked in the Window menu (the same set as `ClosedAtStart`)
+      ## not drawn (the same set as `ClosedAtStart`)
     front: set[AppWindow]   ## brought forward when next drawn
     unknown: set[AppWindow] ## the layout arranged last does not name them
     placeAux: bool = true
@@ -80,7 +79,7 @@ const
   WindowNames*: array[AppWindow, string] = ["Seismic", "Files", "Records", "Map", "Headers",
     "Jobs", "Messages", "Spectrum", "Aux", "Missing traces", "Trace quality",
     "Vibrator QC", "Output", "Shot log", "Trace rules"]
-    ## what the Window menu calls them (the Seismic window's title follows
+    ## window names (the Seismic window's title follows
     ## what it shows: `windowTitle`)
   AlwaysShown* = {awSeismic} ## the plot: brought forward, never hidden
   OffUnlessNamed* =
@@ -91,9 +90,8 @@ const
     {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
     ## hidden until opened: a first start, a layout that does not say, and Reset the
     ## windows. The Aux window shows a second plot, which most work does not want;
-    ## Missing traces, Trace quality and Vibrator QC are reports, opened from the
-    ## Reports menu; Output is opened from the File menu; the Shot log opens when a shot
-    ## log is imported. Trace rules opens from View > Trace rules.
+    ## View > Grids opens the reports, Shot log and Trace rules. Importing a shot log
+    ## also opens Shot log. File > Output... opens Output.
   SectionHeader = "[viewSEG][Windows]"
   neighbours: array[AppWindow, seq[AppWindow]] = [awSeismic: @[], awFiles: @[awRecords],
     awRecords: @[awFiles], awMap: @[awHeaders], awHeaders: @[awMap], awJobs: @[awMessages],
@@ -214,7 +212,7 @@ proc shows*(ws: WindowsUi; w: AppWindow): bool {.inline.} =
   w notin ws.hidden
 
 proc willShow*(ws: WindowsUi; w: AppWindow): bool =
-  ## Whether a Window-menu click on `w` shows it (hidden, always shown, or a
+  ## Whether a View tick on `w` shows it (hidden, always shown, or a
   ## tab behind another) rather than hiding it.
   w in ws.hidden or w in AlwaysShown or behind(w)
 
@@ -241,13 +239,13 @@ proc hide*(ws: var WindowsUi; w: AppWindow) =
 
 proc closeClicked*(ws: var WindowsUi) =
   ## Once a frame, after the windows are drawn: hides each window whose close button was
-  ## clicked, as unticking it in the Window menu does.
+  ## clicked, as unticking a window under View does.
   let asked = closeAsked
   closeAsked = {}
   for w in asked: ws.hide(w)
 
 proc picked*(ws: var WindowsUi; w: AppWindow) =
-  ## Its Window menu entry was clicked: a hidden window is shown in front, a
+  ## Its View entry was clicked: a hidden window is shown in front, a
   ## tab hidden behind another is brought forward, a window in sight is
   ## hidden (the plot is brought forward).
   if w in ws.hidden or w in AlwaysShown or behind(w): ws.bringForward(w)

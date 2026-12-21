@@ -18,6 +18,7 @@
 ## Needs a display: run under the test runner, or
 ## `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
+import support/viewmenu
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import viewSEG/core/[edits, geometry, shotlog, state, tracerules]
 from viewSEG/remote/tools import stateReport
@@ -148,13 +149,13 @@ proc historyKeys() =
     proc fileHistory(f: FrameInfo): FileHistory =
       let e = f.core.editsOf(f.core.findPanel(MainPanel))
       result = FileHistory(undoText: e.undoText, redoText: e.redoText, revision: e.revision)
-    proc menuClick(menu, item: string) =
-      step(menu & " opens", proc (f: FrameInfo) = f.click(menu),
-        proc (f: FrameInfo): bool = f.marked(item))
+    proc menuClick(submenu, item: string) =
+      step(submenu & " opens", noop, proc (f: FrameInfo): bool =
+        f.viewItem(submenu, item).size.x > 0)
       step(item & " is clicked", proc (f: FrameInfo) = f.click(item),
         proc (f: FrameInfo): bool = not f.marked(item))
     proc openRules() =
-      menuClick("menu.View", "menu.window.rules")
+      menuClick("Grids", "menu.window.rules")
       step("Trace rules has focus", noop,
         proc (f: FrameInfo): bool = f.marked("rules.focused"))
 
@@ -182,7 +183,7 @@ proc historyKeys() =
     openRules()
     ruleKey("Ctrl+Z without a file", skZ, {smCtrl}, 1, 0)
     ruleKey("Ctrl+Shift+Z without a file", skZ, {smCtrl, smShift}, 1, 1)
-    menuClick("menu.View", "menu.window.rules")
+    menuClick("Grids", "menu.window.rules")
     proc showWaiting(f: FrameInfo) =
       holdStep(Phase)
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -254,7 +255,7 @@ proc historyKeys() =
     fileUndo("Ctrl+Z with Trace rules visible and unfocused", "", key = true)
     step("redo that file edit outside Trace rules", proc (f: FrameInfo) = f.chord(skY, {smCtrl}),
       proc (f: FrameInfo): bool = f.fileHistory.undoText.len > 0)
-    menuClick("menu.View", "menu.window.rules")
+    menuClick("Grids", "menu.window.rules")
     step("Ctrl+Y with Trace rules hidden redoes the file edit", proc (f: FrameInfo) =
       doAssert awRules in f.hiddenWindows
       f.chord(skY, {smCtrl}), proc (f: FrameInfo): bool =
@@ -265,7 +266,7 @@ proc historyKeys() =
     step("open Edit for Undo", proc (f: FrameInfo) = f.click("menu.Edit"),
       proc (f: FrameInfo): bool = f.marked("menu.Undo"))
     fileUndo("Edit menu Undo", "menu.Undo")
-    menuClick("menu.View", "menu.window.plot")
+    menuClick("Windows", "menu.window.plot")
     step("the Seismic plot is visible", noop,
       proc (f: FrameInfo): bool = f.marked("plot.data"))
     step("redo a file edit before changing a rule from the plot",

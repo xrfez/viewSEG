@@ -1,7 +1,7 @@
 ## The plots of the special views open with a file shown and no trace selected,
 ## in the running frontend, headless, by real clicks:
 ##
-## - Analysis > New plot > each view (spectrogram, envelope, phase spectrum,
+## - View > Analysis > each view (spectrogram, envelope, phase spectrum,
 ##   cross-correlation, vibrator signature, f-k) with no trace selected opens a
 ##   window that is shown and says what to click (`awaitingWords`), not a
 ##   refusal;
@@ -10,7 +10,7 @@
 ##   vibrator signature of a record with no pilot says so instead).
 ##
 ## Seen to fail: with `openPlot` ignoring a command that has no trace (the old
-## refusal), "Analysis > New plot > spectrogram opened no window"; with the menu's
+## refusal), "View > Analysis > spectrogram opened no window"; with the menu's
 ## New plot greyed while `plotTraces` is 0, the same step; with the toolbar greyed
 ## while no trace is selected, "the FFT button opened no window"; with the empty window
 ## not following the selection, "the windows filled in did not happen".
@@ -20,6 +20,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, options, os]
 import viewSEG/core/[analysis, geometry, state]
 import viewSEG/view/theme
@@ -87,13 +88,13 @@ proc main*() =
       f.apply(Command(kind: ckClearSelection)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 0)
     proc openView(n: int; v: AnalysisView) =
-      click("menu.Analysis")
-      to("menu.window.newplot")
+      step("View > Analysis", noop, proc (f: FrameInfo): bool =
+        f.viewItem("Analysis", "menu.newplot." & $v).size.x > 0)
       if n == 0: shot("menu-enabled-no-trace", park = false)
       click("menu.newplot." & $v)
-      step("Analysis > New plot > " & $v & " opened its window", noop,
+      step("View > Analysis > " & $v & " opened its window", noop,
         proc (f: FrameInfo): bool =
-        doAssert f.core.plots.len == n + 1, "Analysis > New plot > " & $v &
+        doAssert f.core.plots.len == n + 1, "View > Analysis > " & $v &
           " opened no window: " & $f.core.plots.len
         let w = f.core.plots[n]
         doAssert w.view == v and w.traces.len == 0 and w.result.awaiting and

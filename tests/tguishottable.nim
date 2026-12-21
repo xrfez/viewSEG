@@ -40,6 +40,7 @@
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, shotlog, state]
 import viewSEG/ui/imgui/app
@@ -369,14 +370,11 @@ proc main*() =
         why = $f.core.shotTableListed & " " & $f.core.project.dir
         f.core.project.dir == job and f.core.shotTableListed and v != nil and
           v.view.rows.len == 2)
-    step("Shot log", proc (f: FrameInfo) =
-      if f.markOf("shotlog").size.x == 0: f.click(f.markOf("menu.View").centre),
-      proc (f: FrameInfo): bool =
-        if f.markOf("shotlog").size.x == 0 and f.markOf("menu.window.shotlog").size.x > 0:
-          f.click(f.markOf("menu.window.shotlog").centre)
-        elif f.markOf("shotlog").size.x == 0 and wait mod 10 == 0:
-          f.click(f.markOf("menu.View").centre)
-        f.markOf("shotlog").size.x > 0)
+    step("Shot log", noop, proc (f: FrameInfo): bool =
+      result = f.markOf("shotlog").size.x > 0
+      if not result:
+        let item = f.viewItem("Grids", "menu.window.shotlog")
+        if item.size.x > 0: f.click(item.centre))
     step("room for the table", proc (f: FrameInfo) =
       f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &
         "Collapsed=0\n\n[viewSEG][Windows]\nHidden=aux,missing,quality,vibfolder,output\n\n"),

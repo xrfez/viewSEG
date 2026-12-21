@@ -239,7 +239,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     s.readout = status.fields
     ui.core.apply Command(kind: ckSettings, settings: s)
   ui.layout.drawDockSpace(ui.windows, ui.look.theme)
-  # Each window is drawn when it is shown (the Window menu), after it is
+  # Each window is drawn when it is shown (the View menu), after it is
   # brought forward or placed as asked (`beforeDrawing`).
   ui.windows.beforeDrawing(awSeismic) # always shown
   var plot = ui.trace.drawTracePanel(plotId, ui.core, MainPanel, ui.look.theme, ui.look.fonts,
@@ -361,7 +361,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   if ui.windows.shows(awSpectrum): ui.windows.beforeDrawing(awSpectrum)
   var spectra = SpectraOutput()
   ui.spectra.drawLive(ui.core, ui.windows.shows(awSpectrum), ui.look.theme, ui.marks, spectra)
-  ui.windows.closeClicked() # the title bars' close buttons, as the Window menu's unticking
+  ui.windows.closeClicked() # the title bars' close buttons, as the View menu's unticking
   ui.spectra.drawFfts(ui.core, ui.look.theme, ui.look.scale, ui.marks, spectra)
   var plotWins = PlotWindowsOutput()
   ui.plotWins.drawPlotWindows(ui.core, ui.look.theme, ui.look.scale, ui.marks, plotWins)

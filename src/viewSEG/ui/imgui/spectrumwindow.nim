@@ -1,6 +1,6 @@
 ## The spectrum windows: the FFT windows opened from the plot's menu (`F`),
 ## each a window of its own that docks, titled by what it shows, and the
-## live Spectrum panel (View > Spectrum), which follows the Seismic
+## live Spectrum panel (View > Windows > Spectrum), which follows the Seismic
 ## window's view or selection while it is on screen.
 ##
 ## Each shows a line of controls in three groups (the scale: dB or linear and
@@ -280,7 +280,7 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
 
 proc drawLive*(ui: var SpectraUi; st: AppState; shown: bool; t: Theme; marks: var Marks;
     res: var SpectraOutput) =
-  ## The live panel's window, when the Window menu shows it (`shown`); it
+  ## The live panel's window, when the View menu shows it (`shown`); it
   ## tells `core` when it comes on screen and leaves it (behind another
   ## tab, hidden, collapsed).
   template live: untyped = st.spectra[0]

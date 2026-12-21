@@ -164,7 +164,7 @@ carries a warning sign.
   with them too, and when a window on such a file would open with other ones (those remembered
   for a SEG-Y window), its row says "Judged with the project's QC profile limits; a window on
   this file opens with its own remembered limits". A change made by an agent, or with no
-  project open, is for that run only and is not kept. **Reports > Vibrator QC of a folder** reads
+  project open, is for that run only and is not kept. **View > Grids > Vibrator QC** reads
   this configuration; until a window has set it, that window says that vibrator signature QC is
   not configured.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate

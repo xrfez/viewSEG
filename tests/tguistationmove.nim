@@ -17,6 +17,7 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, mapview, spatial, state, stationmoves]
@@ -198,10 +199,7 @@ proc main*() =
         return true
       f.pressItem("plot.menu.station")
       false)
-    step("View > Trace rules", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.window.rules")
-      if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
+    viewStep("Trace rules", "Grids", "menu.window.rules", proc (f: FrameInfo): bool =
       f.hasMark("rules") and f.hasMark("rules.moves.remove 0"))
     step("the Trace rules window lists the move", noop, proc (f: FrameInfo): bool =
       if wait < 6: return false

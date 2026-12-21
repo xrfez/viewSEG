@@ -1,4 +1,5 @@
-## Reports > Missing traces... in the running frontend, headless: the window is
+## Clicking a grid on its first menu frame missed the Missing traces tick.
+## View > Grids > Missing traces in the running frontend, headless: the window is
 ## closed at the start and then a tab beside the Seismic window; with no
 ## relation records it says what to import and shows no table; with a file
 ## shown it computes only the File tab (no job lists a folder), and the tab
@@ -51,6 +52,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, settings, state]
@@ -211,17 +213,7 @@ proc main*() =
         doAssert awMissing in f.hiddenWindows, $f.hiddenWindows
         doAssert not f.windowPlace("missing").inSight)
 
-    var opened = false
-    proc openReport(f: FrameInfo) =
-      if f.markOf("menu.Missing traces...").size.x == 0:
-        f.click(f.markOf("menu.Reports").centre)
     proc noTemplate(f: FrameInfo): bool =
-      if not opened:
-        let it = f.markOf("menu.Missing traces...")
-        if it.size.x > 0:
-          doAssert not f.has("menu.Missing traces.disabled"), "the menu item is inactive"
-          f.click(it.centre)
-          opened = true
       result = f.has("missing.tab File") and f.has("missing.message " & NoTemplate)
       if result:
         doAssert f.missingOptions() == beforeOpen,
@@ -232,7 +224,7 @@ proc main*() =
           "not a tab beside the Seismic window: " & $m.rect & " plot " & $p.rect
         doAssert f.markNames("missing.row ").len == 0 and not f.has("missing.header Receiver line"),
           "a table without relation records"
-    step("no relation records: one sentence and no table", openReport, noTemplate)
+    viewStep("No relations: one sentence and no table", "Grids", "menu.window.missing", noTemplate)
 
     proc showFile(f: FrameInfo) =
       f.apply Command(kind: ckLoadSurvey, paths: @[plan])
@@ -494,19 +486,9 @@ proc main*() =
           "closing Missing traces changed the saved settings"
     step("the window's close button hides it", closeIt, closedDone)
 
-    var shownAgain = false
-    proc showAgain(f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre)
     proc returned(f: FrameInfo): bool =
-      let item = f.markOf("menu.window.missing")
-      if not shownAgain:
-        if item.size.x > 0:
-          f.click(item.centre)
-          shownAgain = true
-        elif wait mod 12 == 0:
-          f.click(f.markOf("menu.View").centre)
-      result = shownAgain and f.windowPlace("missing").inSight and f.has("missing.tab File")
-    step("the View menu brings it back", showAgain, returned)
+      f.windowPlace("missing").inSight and f.has("missing.tab File")
+    viewStep("the View menu brings it back", "Grids", "menu.window.missing", returned)
 
     const sheet = "Missing traces in "
     proc fileScans(f: FrameInfo; name: string): int =
@@ -559,10 +541,11 @@ proc main*() =
 
     var hiddenBefore = 0
     var frames = 0
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.plot").size.x > 0)
     proc hide(f: FrameInfo) =
       frames = 0
       hiddenBefore = f.fileScans("one.sgd")
-      f.click(f.markOf("menu.View").centre)
     proc hidden(f: FrameInfo): bool =
       inc frames
       let item = f.markOf("menu.window.plot")
@@ -580,9 +563,10 @@ proc main*() =
     step("a hidden window starts no job", hide, hidden)
 
     var back = 0
+    step("View > Grids", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Grids", "menu.window.missing").size.x > 0)
     proc comeBack(f: FrameInfo) =
       back = 0
-      f.click(f.markOf("menu.View").centre)
     proc computes(f: FrameInfo): bool =
       inc back
       let item = f.markOf("menu.window.missing")

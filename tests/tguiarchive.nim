@@ -13,6 +13,7 @@
 ## With the second project's sweep generation skipped, "three sweeps are stored
 ## in the second project did not happen".
 
+import support/viewmenu
 import std/[algorithm, assertions, math, monotimes, options, os, strutils]
 import imguin/cimgui
 import viewSEG/core/[geometry, references, state]
@@ -86,9 +87,6 @@ proc main*() =
       names.len == 1 and abs(f.markOf("references.selected").pos.y -
         f.markOf("references.row." & $row).pos.y) < 1
 
-    proc openArchive(f: FrameInfo) =
-      f.click(f.markOf("menu.Analysis").centre)
-
     step("the file opens", noop, proc (f: FrameInfo): bool =
       f.core.referencesLoaded and f.markOf("plot.data").size.x > 0)
 
@@ -99,11 +97,7 @@ proc main*() =
       f.apply(Command(kind: ckPilotReference, refFromRecord: pilot)), proc (f: FrameInfo): bool =
       f.core.references.entries.len == 5)
 
-    step("Analysis > Reference archive...", openArchive, proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Reference archive...")
-      if it.size.x == 0:
-        if wait mod 8 == 0: f.click(f.markOf("menu.Analysis").centre)
-      elif wait mod 6 == 3: f.click(it.centre)
+    viewStep("Reference archive", "Grids", "menu.Reference archive...", proc (f: FrameInfo): bool =
       f.markOf("references.row.4").size.x > 0 and wait > 6)
 
     step("no row is selected, and the buttons do nothing", noop, proc (f: FrameInfo): bool =

@@ -19,6 +19,7 @@
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
@@ -279,7 +280,8 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.core.spectra.len == 2 and not f.core.spectra[1].waiting and
           f.markOf("fft 1.freeze").size.x > 0)
-    click("menu.View")
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.spectrum").size.x > 0)
     click("menu.window.spectrum")
     step("spectrum on screen", noop, proc (f: FrameInfo): bool =
       f.core.spectra[0].shown and f.markOf("spectrum.freeze").size.x > 0 and

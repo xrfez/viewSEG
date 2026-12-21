@@ -2,8 +2,7 @@
 ## ways, and its shortcut is shown in the menu and in the toolbar's tooltips.
 ## Drawing returns what the user asked for; the caller acts on it.
 ##
-## The bar, left to right: File, Project, Edit, View, Analysis, Reports, Tools,
-## Window, Help (Process, after Reports, is not here yet).
+## The bar, left to right: File, Project, Edit, View, Tools, Window, Help.
 ## File opens, follows and closes files, and opens Output and Slice by shot log.
 ## Project holds the job's folder, Project settings, its vendor map and database,
 ## survey and shot-log controls, reference generation and Program settings.
@@ -11,8 +10,9 @@
 ## The undo and redo keys go to a focused text field, Trace rules or editable Shot log
 ## when one takes them. Edit also imports and exports the file's trace edits (open a
 ## source file when showing a receiver gather) and opens File memory.
-## View shows, hides and brings forward each window. Analysis makes new plots, compares
-## two traces and opens the Reference archive. Tools holds the vendor maps, the messages'
+## View groups windows, grids and analysis plots, compares two traces and
+## controls template filtering and the first-break overlay.
+## Tools holds the vendor maps, the messages'
 ## export and Agent control. Window puts the windows right, manages layouts, changes the
 ## theme and idle drawing, and controls the tray. Help lists the keyboard shortcuts (F1)
 ## and says what viewSEG is (About: its version and its libraries').
@@ -116,7 +116,7 @@ type
       ## the Seismic window shows a file: the plots (FFT, New plot) can be opened, with
       ## or without a trace selected
     plotTraces*: int
-      ## Analysis > New plot: the selected traces of the file shown; 0: none
+      ## View > Analysis: the selected traces of the file shown; 0: none
       ## (its views are then offered on the trace under the pointer, from
       ## the plot's menu)
     recentProjects*: seq[string] ## Project > Recent projects, newest first
@@ -161,12 +161,12 @@ type
     toggleAgent*: bool        ## Tools > Agent control was clicked
     togglePrepare*: bool      ## File > Prepare the next file was clicked
     pickedWindows*: set[AppWindow]
-      ## their entries under Window were clicked (`picked`)
-    toggleJoin*: bool         ## the "Import survey" window's entry under View was clicked
+      ## their ticks under View were clicked (`picked`)
+    toggleJoin*: bool         ## the Imported Survey tick in Grids was clicked
     toggleTrayIcon*: bool     ## Window > Icon in the tray was clicked
     toggleTrayMinimize*: bool ## Window > Minimize to the tray was clicked
     toggleIdleDraw*: bool     ## Window > Draw less often when idle was clicked
-    newPlot*: bool            ## Analysis > New plot > a view was clicked: `newPlotView`
+    newPlot*: bool            ## a plot in View > Analysis was clicked: `newPlotView`
     newPlotView*: AnalysisView
     openProject*: string      ## a recent project to open; "" for none
     vendorMap*: string        ## Project > Vendor map: the rule chosen ("automatic", "none" or a name); "" for none
@@ -260,7 +260,7 @@ proc namedRows*(): seq[shortcutTable.ShortcutRow] =
         elif shortcuts[a] != 0: r.keys = shortcutName(a)
 
 func menuLabel*(a: MenuAction): string =
-  ## What `a` is called, the same words in its menu, its button and its tooltip.
+  ## The action name used by buttons and tooltips. Some View rows use shorter labels.
   $a
 
 proc label(a: MenuAction): string =
@@ -581,42 +581,42 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
     "reversals, kept beside them, never in them): see it, and remove what is no " &
     "longer wanted")
 
-proc drawNewPlot(input: MenuInput; res: var MenuResult) =
-  ## Analysis > New plot: a window of the selected traces for each view.
-  let open = markedMenu(IconPulse & "  New plot", input.canPlot)
-  if marked != nil: marked[].mark("menu.window.newplot")
-  tip(if input.plotTraces > 0: "A window of the " & $input.plotTraces & " selected traces: " &
-        "a spectrogram, their envelope and instantaneous phase, the phase spectrum, a " &
-        "cross-correlation against the project's reference. It follows the Seismic window unless frozen"
-      elif input.canPlot: "A window of the selected traces: it opens now and shows them " &
-        "once you click a trace in the Seismic window"
-      else: OpenFileFirst)
-  if open:
-    for e in PlotEntries:
-      if not e.fft:
-        if markedItem(e.icon & "  " & e.name, nil, false, true, "menu-child."):
-          (res.newPlot, res.newPlotView) = (true, e.view)
-        tip(e.sentence)
-        if marked != nil: marked[].mark("menu.newplot." & $e.view)
-    igEndMenu()
-
-proc drawWindowTicks(input: MenuInput; res: var MenuResult) =
-  ## View's window ticks: each window, then Imported Survey.
-  markedHeading("Windows")
-  for w in AppWindow:
-    let name = if w == awSeismic and input.seismicName.len > 0: input.seismicName
-               else: WindowNames[w]
-    if markedItem(windowIcons[w] & "  " & name, nil, w in input.shown, true):
-      res.pickedWindows.incl w
-    if marked != nil: marked[].mark("menu.window." & $w)
+proc windowTick(w: AppWindow; input: MenuInput; res: var MenuResult) =
+  let name = if w == awSeismic and input.seismicName.len > 0: input.seismicName
+             else: WindowNames[w]
+  if markedItem(windowIcons[w] & "  " & name, nil, w in input.shown, true, "menu-child."):
+    res.pickedWindows.incl w
+  marked[].mark("menu.window." & $w)
+  case w
+  of awMissing: tip(MenuTip)
+  of awQuality: tip(QualityTip)
+  of awVibFolder: tip(FolderTip)
+  else:
     tip((if w in AlwaysShown: "Always shown: a click brings it forward"
       else: "Ticked while shown. A click shows it in front when it is hidden or behind " &
         "another tab, and hides it when it is in sight") &
         (if w == awShotLog: ". " & WindowTip else: ""))
-  if markedItem(IconSurvey & "  Imported Survey", nil, input.joinShown, true):
-    res.toggleJoin = true
-  if marked != nil: marked[].mark("menu.window.join")
-  tip("Ticked while open: a click opens it in front, or closes it")
+
+proc drawWindowTicks(input: MenuInput; res: var MenuResult) =
+  if markedMenu("Windows", true):
+    for w in awSeismic..awAux:
+      windowTick(w, input, res)
+    igEndMenu()
+  if markedMenu("Grids", true):
+    windowTick(awShotLog, input, res)
+    if markedItem(IconSurvey & "  Imported Survey", nil, input.joinShown, true, "menu-child."):
+      res.toggleJoin = true
+    marked[].mark("menu.window.join")
+    tip("Ticked while open: a click opens it in front, or closes it")
+    windowTick(awRules, input, res)
+    if markedItem(menuIcon(maReferenceArchive) & "  Reference archive", nil, input.archiveShown,
+        true, "menu-child."):
+      res.actions.incl maReferenceArchive
+    marked[].mark("menu." & $maReferenceArchive)
+    tip("The stored references, and which one the plots use")
+    for w in [awMissing, awQuality, awVibFolder]:
+      windowTick(w, input, res)
+    igEndMenu()
 
 proc drawWindowMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
   ## Draws window placement, layouts, appearance and tray controls.
@@ -681,36 +681,27 @@ proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
     "program (viewSEG --paths says where)") &
     ". For this run only. See the Agent control guide (docs/agent-control.md).")
 
-proc drawReportsMenu(input: MenuInput; res: var MenuResult) =
-  ## Reports: the missing-trace scan, the trace-quality scan, then vibrator
-  ## QC of the folder or files you choose. Each opens its window; Missing traces says
-  ## what it needs (an open file, imported relation records).
-  item(maMissingTraces, res)
-  tip(MenuTip)
-  item(maTraceQuality, res)
-  tip(QualityTip)
-  item(maVibFolder, res)
-  tip(FolderTip)
-
 proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
-  ## Draws new plots, the comparison and the Reference archive.
-  drawNewPlot(input, res)
-  if markedItem(label(maCompare), nil, input.compareShown, true):
-    res.actions.incl maCompare
-  marked[].mark("menu." & $maCompare)
-  tip("Overlay two traces, from one file or from two, for QC")
-  if markedItem(label(maFirstBreaks), nil, input.firstBreaksOn, true):
-    res.actions.incl maFirstBreaks
-  marked[].mark("menu." & $maFirstBreaks)
-  tip("Draw, over each trace of the Seismic window, a bar where a refraction model fitted to " &
-    "the picks expects the first break and another where it was picked. The model needs " &
-    "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
-    "window's strip.")
-  markedHeading("References")
-  if markedItem(label(maReferenceArchive), nil, input.archiveShown, true):
-    res.actions.incl maReferenceArchive
-  marked[].mark("menu." & $maReferenceArchive)
-  tip("The stored references, and which one the plots use")
+  let open = markedMenu("Analysis", true)
+  tip(if input.plotTraces > 0: "A window of the " & $input.plotTraces & " selected traces: " &
+        "a spectrogram, their envelope and instantaneous phase, the phase spectrum, a " &
+        "cross-correlation against the project's reference. The plot follows Seismic unless frozen"
+      elif input.canPlot: "A window of the selected traces: it opens now and shows them " &
+        "once you click a trace in the Seismic window"
+      else: "Open a file to plot traces, or open Compare two traces.")
+  if open:
+    for e in PlotEntries:
+      if not e.fft:
+        if markedItem(e.icon & "  " & e.name, nil, false, input.canPlot, "menu-child."):
+          (res.newPlot, res.newPlotView) = (true, e.view)
+        tip(if input.canPlot: e.sentence else: OpenFileFirst)
+        marked[].mark("menu.newplot." & $e.view)
+    igSeparator()
+    if markedItem(label(maCompare), nil, input.compareShown, true, "menu-child."):
+      res.actions.incl maCompare
+    marked[].mark("menu." & $maCompare)
+    tip("Overlay two traces, from one file or from two, for QC")
+    igEndMenu()
 
 proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
   ## Draws the open, navigation and output controls before Quit.
@@ -764,10 +755,9 @@ proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
 proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   ## The menu bar over the main window, plus the shortcuts, which work whether
   ## or not a menu is open. Its menus are marked "menu.File", "menu.Project",
-  ## "menu.Edit", "menu.View", "menu.Analysis", "menu.Reports", "menu.Tools",
-  ## "menu.Window" and
-  ## "menu.Help", its items "menu." and their
-  ## names, the windows' entries "menu.window." and their IDs, the presets
+  ## "menu.Edit", "menu.View", "menu.Tools", "menu.Window" and "menu.Help",
+  ## its items "menu." and their action names, the windows' entries
+  ## "menu.window." and their IDs, the presets
   ## "menu.layout." and their names. The text passed to ImGui is marked separately
   ## with menu-title. for bar titles, menu-label. for rows, menu-child. for fixed
   ## submenu choices and menu-entry. for names from the current lists.
@@ -806,9 +796,10 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
     let view = barMenu("View")
     if view:
       drawWindowTicks(input, result)
+      drawAnalysisMenu(input, result)
       igSeparator()
       igBeginDisabled(not input.templateAvailable)
-      if markedItem(label(maTemplateOnly), nil, input.templateOnlyOn, true):
+      if markedItem(menuIcon(maTemplateOnly) & "  Template only", nil, input.templateOnlyOn, true):
         result.actions.incl maTemplateOnly
       igEndDisabled()
       marks.mark("menu." & $maTemplateOnly)
@@ -817,14 +808,13 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
           "(the relation file): the others are left out of the plot, the traces beside " &
           "them close up. Also a button on the window's strip."
       else: NeedsRelationFile)
-      igEndMenu()
-    let analysis = barMenu("Analysis")
-    if analysis:
-      drawAnalysisMenu(input, result)
-      igEndMenu()
-    let reports = barMenu("Reports")
-    if reports:
-      drawReportsMenu(input, result)
+      if markedItem(label(maFirstBreaks), nil, input.firstBreaksOn, true):
+        result.actions.incl maFirstBreaks
+      marked[].mark("menu." & $maFirstBreaks)
+      tip("Draw, over each trace of the Seismic window, a bar where a refraction model fitted to " &
+        "the picks expects the first break and another where it was picked. The model needs " &
+        "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
+        "window's strip.")
       igEndMenu()
     let tools = barMenu("Tools")
     if tools:

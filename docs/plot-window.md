@@ -625,7 +625,7 @@ edit could only take effect for this run.
 ## First-break overlay
 
 A toggle button on the Seismic window's strip, beside the display modes and fills, and
-**Analysis > First-break overlay** (ticked while it is on; it has no shortcut) turn on the
+**View > First-break overlay** (ticked while it is on; it has no shortcut) turn on the
 same setting. For each trace of the record shown the plot draws, in the theme's two roles
 `break_model` and `break_pick`, a short thin bar across the trace's column:
 
@@ -951,7 +951,7 @@ time on. **Remove this rule** shows when a rule starts at this very record. A tr
 receiver station cannot have a rule, and one with no time cannot have one that starts at a
 time; the entries say so.
 
-**View > Trace rules** opens the **Trace rules** window, which lists every trace rule of
+**View > Grids > Trace rules** opens the **Trace rules** window, which lists every trace rule of
 the project in a table: the receiver's station (line,
 point, and index when above 1), its component, the edit (Reversed, Killed, Excluded or
 Filter with the filter's wording; "Ends reversed" and so on for an entry that ends the edit
@@ -1066,7 +1066,7 @@ given by its first and last sample times. A trace longer than the reference
 lead-in up (a delay), but the phase to the reference, measured as if both started together,
 does not.
 
-- **Analysis > New plot**, on the traces selected in the Seismic window (greyed out only
+- **View > Analysis**, on the traces selected in the Seismic window (greyed out only
   while no file is shown: with no trace selected the window opens and says what to click,
   for example "Click a trace in the Seismic window to show its spectrogram.", and fills in
   as soon as one is selected);
@@ -1164,7 +1164,7 @@ right of that line's first row. A change works it out again.
   A trace with a sample that is not a number is left out and counted in the window's line of
   words ("1 left out (killed, dead or unreadable; 1 with a sample that is not a number)"),
   as the FFT window does, not drawn as 0; so are such traces of a spectrogram and an f-k.
-- **Cross-correlation:** the reference is the one chosen in Analysis > References,
+- **Cross-correlation:** the reference is the one chosen in View > Grids > Reference archive,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
   The one other choice is the button **Use this record's recorded reference** (**aux
   reference** on a seismic record; **Use this record's reference** once the window's file is
@@ -2299,7 +2299,7 @@ window's number is the lowest free one, so a window opened again takes the place
 layout kept for that number; a layout that names FFT windows not open loads without a
 word.
 
-**The live Spectrum panel** (View > Spectrum; a tab behind the map in the first
+**The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the
 record on show when there are some, else the traces in view, over the visible time (or
 the whole trace). A selection left in another record does not keep it there. It follows

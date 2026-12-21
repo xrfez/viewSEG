@@ -1,4 +1,4 @@
-## The Window menu in the running frontend, headless, driven by real clicks
+## The View and Window menus in the running frontend, headless, driven by real clicks
 ## on the menu bar (SDL mouse events), with the settings and layouts in a
 ## folder of the test's own:
 ##
@@ -30,7 +30,7 @@
 ## tested on made-up screens in `tscreens`).
 ##
 ## - a window's title-bar close button (`askClose`, what the button raises) hides it as
-##   unticking it in the Window menu does, and its entry brings it back.
+##   unticking it in the View menu does, and its entry brings it back.
 ##
 ## Seen to fail: with `closeClicked` not called, "close files by its button did not happen"; with `resetWindows` not showing the hidden windows, the
 ## reset never showed Records ("Reset the windows did not happen"); with the Files window's entry
@@ -50,6 +50,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/app
@@ -314,14 +315,13 @@ proc main*() =
     var screen: Rect
     var main: Rect
 
-    proc menu(name, item: string; then: proc (f: FrameInfo): bool) =
-      ## The menu (View for a window's tick, else Window) opened by a click on its title, then a click on `item` while
+    proc menu(name, bar, item: string; then: proc (f: FrameInfo): bool) =
+      ## Click the menu title, then `item` while
       ## that item is still drawn. The title can lie off the left of the screen
       ## (the main window hangs there): the pointer warp is clamped to the
       ## screen's edge, which can rest on the next title and take the open
       ## menu, so the pointer is parked past the last title at once.
       var clicked = false
-      let bar = if item.startsWith("menu.window."): "menu.View" else: "menu.Window"
       step(name & ": " & bar, proc (f: FrameInfo) =
         clicked = false
         let title = f.markOf(bar)
@@ -391,25 +391,27 @@ proc main*() =
         doAssert f.hiddenWindows == {awRecords, awMessages, awAux, awMissing, awQuality,
             awVibFolder, awOutput, awShotLog, awRules},
           $f.hiddenWindows)
-    menu("Reset the windows", "menu.Reset the windows", proc (f: FrameInfo): bool =
+    menu("Reset the windows", "menu.Window", "menu.Reset the windows", proc (f: FrameInfo): bool =
       result = wait > 10 and f.windowPlace("records").shown
       if result: f.allDocked("after the reset"))
     # ------------------------------------------------------ each window --
-    menu("Files, in sight: hidden", "menu.window.files", proc (f: FrameInfo): bool =
+    viewStep("Files, in sight: hidden", "Windows", "menu.window.files", proc (f: FrameInfo): bool =
       result = wait > 4
       if result:
         doAssert not f.windowPlace("files").shown, "files is still drawn"
         doAssert awFiles in f.hiddenWindows
         doAssert "Hidden=files" in f.layoutText, "the layout does not say that files is hidden")
-    menu("Files, hidden: shown", "menu.window.files", proc (f: FrameInfo): bool =
+    viewStep("Files, hidden: shown", "Windows", "menu.window.files", proc (f: FrameInfo): bool =
       result = wait > 4 and f.windowPlace("files").inSight
       if result: doAssert f.windowPlace("files").docked, "files came back undocked")
     step("Jobs is behind Messages", noop, proc (f: FrameInfo): bool =
       f.windowPlace("Messages").inSight and not f.windowPlace("jobs").inSight)
-    menu("Jobs, behind a tab: brought forward", "menu.window.jobs", proc (f: FrameInfo): bool =
+    viewStep("Jobs, behind a tab: brought forward", "Windows", "menu.window.jobs", proc (
+        f: FrameInfo): bool =
       result = wait > 4 and f.windowPlace("jobs").inSight
       if result: doAssert not f.windowPlace("Messages").inSight and awJobs notin f.hiddenWindows)
-    menu("the Seismic window: never hidden", "menu.window.plot", proc (f: FrameInfo): bool =
+    viewStep("the Seismic window: never hidden", "Windows", "menu.window.plot", proc (
+        f: FrameInfo): bool =
       result = wait > 4
       if result: doAssert f.windowPlace("plot").inSight and
         f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog,
@@ -427,7 +429,7 @@ proc main*() =
             splitLines[0].split(',')), "the layout does not say that " & id & " is hidden")
     proc closedAndBack(id: string; w: AppWindow) =
       closing(id, w)
-      menu(id & " closed: brought back by the menu", "menu.window." & $w,
+      viewStep(id & " closed: brought back by the menu", "Windows", "menu.window." & $w,
         proc (f: FrameInfo): bool =
         result = wait > 4 and f.windowPlace(id).shown
         if result:
@@ -440,10 +442,11 @@ proc main*() =
     closedAndBack("jobs", awJobs)
     closedAndBack("Messages", awMessages)
     closedAndBack("spectrum", awSpectrum)
-    menu("Output: opened", "menu.window.output", proc (f: FrameInfo): bool =
+    menu("Output: opened", "menu.File", "menu.Output...", proc (f: FrameInfo): bool =
       wait > 4 and f.windowPlace("output").shown)
     closing("output", awOutput)
-    menu("Shot log: opened from the menu", "menu.window.shotlog", proc (f: FrameInfo): bool =
+    viewStep("Shot log: opened from the menu", "Grids", "menu.window.shotlog", proc (
+        f: FrameInfo): bool =
       result = wait > 4 and f.windowPlace("shotlog").shown
       if result: doAssert f.windowPlace("shotlog").docked, "the Shot log opened undocked")
     closing("shotlog", awShotLog)
@@ -473,7 +476,8 @@ proc main*() =
       if result:
         doAssert not f.windowPlace("files").rect.inside(screen)
         doAssert not f.windowPlace("map").rect.inside(screen))
-    menu("Bring all windows onto this screen", "menu.Bring all windows onto this screen",
+    menu("Bring all windows onto this screen", "menu.Window",
+      "menu.Bring all windows onto this screen",
       proc (f: FrameInfo): bool =
       result = wait > 10
       if result:
@@ -497,7 +501,8 @@ proc main*() =
         f.allDocked("after Ctrl+Shift+R")
         doAssert not f.core.panels[f.core.findPanel(MainPanel)].layers[0].reversed,
           "the shortcut reversed the polarity too")
-    menu("Jobs hidden for the next run", "menu.window.jobs", proc (f: FrameInfo): bool =
+    viewStep("Hide Jobs for the next run", "Windows", "menu.window.jobs", proc (
+        f: FrameInfo): bool =
       wait > 4 and awJobs in f.hiddenWindows)
     step("wait for the layout to be noted", noop, proc (f: FrameInfo): bool = wait > 90)
     drive(steps, opts)
@@ -513,7 +518,7 @@ proc main*() =
           "hidden at start: " &
           $f.hiddenWindows
         doAssert not f.windowPlace("jobs").shown)
-    menu("Jobs shown", "menu.window.jobs", proc (f: FrameInfo): bool =
+    viewStep("Jobs shown", "Windows", "menu.window.jobs", proc (f: FrameInfo): bool =
       wait > 4 and f.windowPlace("jobs").inSight and
         f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog,
           awRules})

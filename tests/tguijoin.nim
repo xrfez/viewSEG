@@ -125,6 +125,7 @@
 ## (`join-land-1.png`: the record beside its map, a trace hovered;
 ## `join-land-2.png`: the window with what the join did).
 
+import support/viewmenu
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 from std/times import inMilliseconds
 import imguin/cimgui
@@ -1254,9 +1255,8 @@ proc previewDrawn() =
       f.click(vec2(win.pos.x + win.size.x - inset, win.pos.y + inset)), done: closed)
     steps.add openImport()
     steps.add Step(name: "read rows again", act: proc (f: FrameInfo) = discard, done: hasSummary)
-    steps.add Step(name: "open View", act: proc (f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre), done: proc (f: FrameInfo): bool =
-      f.has("menu.window.join"))
+    steps.add Step(name: "View > Grids", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool = f.viewItem("Grids", "menu.window.join").size.x > 0)
     steps.add Step(name: "hide Imported Survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("menu.window.join").centre), done: closed)
     steps.add openImport()

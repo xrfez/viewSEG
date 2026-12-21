@@ -1,6 +1,6 @@
 ## The first-break overlay in the running frontend, headless, driven by real
 ## clicks: the Seismic window's strip has its button ("plot.First-break
-## overlay") and the Analysis menu its ticked item ("menu.First-break
+## overlay") and the View menu its ticked item ("menu.First-break
 ## overlay"), off at first; each turns the overlay on and off, and it is the
 ## same setting. With it on, the plot draws a bar across each trace at the
 ## time the model expects the first break and another at the pick, marked
@@ -237,7 +237,7 @@ proc session(fx: Fixtures; name: string; choice: ThemeChoice; file: string;
       if result: f.shoot(name & "-tooltip"))
   if not wantOn:
     step("the menu turns it off", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
+      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
       f.markOf("menu.First-break overlay").size.x > 0)
     step("the menu item", proc (f: FrameInfo) =
       f.click(f.markOf("menu.First-break overlay").centre), proc (f: FrameInfo): bool =
@@ -245,7 +245,7 @@ proc session(fx: Fixtures; name: string; choice: ThemeChoice; file: string;
       doAssert waited < 200 or result, "the menu did not turn the overlay off"
       if result: doAssert f.markOf("plot.first break key").size.x == 0, "still drawn")
     step("the menu turns it on", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
+      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
       f.markOf("menu.First-break overlay").size.x > 0)
     step("the menu item again", proc (f: FrameInfo) =
       f.click(f.markOf("menu.First-break overlay").centre), proc (f: FrameInfo): bool =

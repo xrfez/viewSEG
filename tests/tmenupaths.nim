@@ -27,7 +27,7 @@ const
     "File > Open", "Project > Open, New and Close", "Project > Open, New or Close",
     "Edit > Select all", "Edit > Clear all edits", "Help > About", "Window > a preset",
     "File > Load velocities…"] # Listed as planned in the coverage table.
-  ShortChoices = ["Analysis > New plot > Vibrator", "Analysis > New plot > a view"]
+
   # Window sections, the project reference and the Windows settings page.
   Places = ["Project > Sensors", "Project > QC limits", "Project > References",
     "Settings > Agent", "Settings > Units", "Settings > Personalization > Colors",
@@ -64,8 +64,6 @@ func known(text: string; pos: int; tree: Tree): bool =
     let prefix = menu & Separator & title & Separator
     if text.continuesWith(prefix, pos):
       inSubmenu = true
-      for path in ShortChoices:
-        if path.startsWith(prefix) and text.ends(pos, path): result = true
       for child in children:
         if text.begins(pos, prefix & child): result = true
   if not inSubmenu:

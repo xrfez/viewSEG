@@ -1,4 +1,4 @@
-## Words for the Trace quality window and the Reports menu. Drawing lives in
+## Words for the Trace quality window and View > Grids. Drawing lives in
 ## the frontend; this module holds the sentences.
 
 import std/[options, strutils]

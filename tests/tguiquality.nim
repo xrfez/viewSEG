@@ -1,4 +1,5 @@
-## Reports > Trace quality in the running frontend, headless: the menu item is always
+## Clicking a grid on its first menu frame missed the Trace quality tick.
+## View > Grids > Trace quality in the running frontend, headless: the menu item is always
 ## active; the window is closed at the start and then a tab beside the Seismic window;
 ## opening it computes nothing, not even on a listed folder; the File tab measures the
 ## file shown only, with the statistics lines on top and a table of one row per station
@@ -15,7 +16,8 @@
 ## ignored by the walk, "Run: the folder without its subfolders" did not happen (2 files,
 ## not 1); with the station counts of the second file not added to the first's, "Run with
 ## subfolders" saw a row of 1 trace; with the menu item disabled without a folder,
-## "Reports > Trace quality" found a disabled mark; with the mix measured as one side, "a folder of shot and receiver gathers is not measured" found figures.
+## "View > Grids > Trace quality" found a disabled mark; with the mix measured as one side,
+## "a folder of shot and receiver gathers is not measured" found figures.
 ## Folder keeps the last run and serves it at the scan's minimum when the other inputs match.
 ## With the old drop and restore, the warning was lost at 8 dB, a report reverted while hidden
 ## stayed hidden, a wider exclusion could show old noisy counts, and clearing the minimum
@@ -45,6 +47,7 @@
 ## the scan minimum left Folder without its warning on setting, changing or clearing it.
 ## Leaving the SNR comments out of either CSV lost the applied limit or the reason.
 
+import support/viewmenu
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
@@ -220,17 +223,7 @@ proc main*() =
       not f.core.fileList.scanning and f.core.fileList.folder.len > 0
     step("the folder is listed", listFolder, folderListed)
 
-    var opened = false
-    proc openReport(f: FrameInfo) =
-      if f.markOf("menu.Trace quality").size.x == 0:
-        f.click(f.markOf("menu.Reports").centre)
     proc noFile(f: FrameInfo): bool =
-      if not opened:
-        let it = f.markOf("menu.Trace quality")
-        if it.size.x > 0:
-          doAssert not f.has("menu.Trace quality.disabled"), "the menu item is inactive"
-          f.click(it.centre)
-          opened = true
       result = f.has("quality.tab File") and f.has("quality.message " & NeedFile)
       if result:
         doAssert f.qualityRows == unopenedRows, "opening Trace quality changed its options"
@@ -241,7 +234,7 @@ proc main*() =
         doAssert f.qualityJobs.len == 0, "opening the window computed something: " &
           $f.qualityJobs
         doAssert f.markNames("quality.station ").len == 0
-    step("Reports > Trace quality opens the window and computes nothing", openReport, noFile)
+    viewStep("Trace quality opens without starting a scan", "Grids", "menu.window.quality", noFile)
 
     proc showFile(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: folder / "one.sgd",
@@ -456,19 +449,9 @@ proc main*() =
           "window was hidden: " & $f.qualityJobs
     step("hidden: no job starts for the file shown", showOther, hiddenIdle)
 
-    var shownAgain = false
-    proc showAgain(f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre)
     proc returned(f: FrameInfo): bool =
-      let item = f.markOf("menu.window.quality")
-      if not shownAgain:
-        if item.size.x > 0:
-          f.click(item.centre)
-          shownAgain = true
-        elif wait mod 12 == 0:
-          f.click(f.markOf("menu.View").centre)
-      result = shownAgain and f.windowPlace("quality").inSight and f.has("quality.tab File")
-    step("the View menu brings it back", showAgain, returned)
+      f.windowPlace("quality").inSight and f.has("quality.tab File")
+    viewStep("the View menu brings it back", "Grids", "menu.window.quality", returned)
 
     proc measuresOnReturn(f: FrameInfo): bool =
       result = f.qualityJobs.len > jobsBefore and f.has("quality.ready")
@@ -699,10 +682,9 @@ proc main*() =
       f.core.folderRun(frQuality).stage == rsDone)
     proc changeHidden(f: FrameInfo) =
       f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
-      shownAgain = false
     step("set a minimum before opening the report", changeHidden,
       proc (f: FrameInfo): bool = f.core.project.doc.qcLimits.minSnrDb == some(6.0))
-    step("reopen after the run", showAgain, returned)
+    viewStep("reopen after the run", "Grids", "menu.window.quality", returned)
     step("a completed run first shown after the change is stale", folderTab,
       proc (f: FrameInfo): bool =
       if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
@@ -715,10 +697,9 @@ proc main*() =
       awQuality in f.hiddenWindows and not f.windowPlace("quality").inSight)
     step("change the minimum and set it back while hidden", proc (f: FrameInfo) =
       f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 100)
-      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
-      shownAgain = false, proc (f: FrameInfo): bool =
+      f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)), proc (f: FrameInfo): bool =
       f.core.project.doc.qcLimits.minSnrDb == some(6.0))
-    step("open the window at the scan's minimum", showAgain, returned)
+    viewStep("open the window at the scan's minimum", "Grids", "menu.window.quality", returned)
     step("both reads serve the report after the hidden changes", folderTab,
       proc (f: FrameInfo): bool =
       if not f.has("quality.folderbutton"):
@@ -759,7 +740,7 @@ proc main*() =
       f.apply Command(kind: ckSettings, settings: settings)
       changeHidden(f), proc (f: FrameInfo): bool =
       f.core.settings.quality.folder == mixed and f.core.project.doc.qcLimits.minSnrDb.isSome)
-    step("open on the new folder", showAgain, returned)
+    viewStep("open on the new folder", "Grids", "menu.window.quality", returned)
     step("check the new folder before clearing the minimum", folderTab,
       proc (f: FrameInfo): bool =
       if not f.has("quality.folderbutton"):
@@ -798,7 +779,6 @@ proc main*() =
         if j.spec.title.startsWith("Trace quality in ") or
             j.spec.title.startsWith("Missing traces in "): inc result
     var scans = 0
-    var asked2 = false
     step("a relation file, for both reports to have a File answer",
       proc (f: FrameInfo) = f.apply(Command(kind: ckLoadSurvey, paths: @[planX])),
       proc (f: FrameInfo): bool =
@@ -807,16 +787,8 @@ proc main*() =
       if result:
         scans = f.previewJobs
         doAssert f.markNames("quality.subtotal").len == 0, "a job subtotal with no shot log")
-    step("Missing traces reads the scan Trace quality made, and starts none",
-      proc (f: FrameInfo) = discard,
-      proc (f: FrameInfo): bool =
-      if f.has("menu.Missing traces..."):
-        if not asked2:
-          asked2 = true
-          f.click(f.markOf("menu.Missing traces...").centre)
-      elif not f.has("missing.tab File") and wait mod 8 == 4:
-        asked2 = false
-        f.click(f.markOf("menu.Reports").centre)
+    viewStep("Missing traces reads the scan Trace quality made, and starts none",
+      "Grids", "menu.window.missing", proc (f: FrameInfo): bool =
       result = f.has("missing.ready")
       if result:
         doAssert f.core.jobCounts.previewConsumers(jcQuality) == {jcMissing, jcQuality},

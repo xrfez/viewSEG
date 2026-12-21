@@ -10,7 +10,7 @@
 ##   its window closed (its close button), it is gone;
 ## - the live Spectrum panel shown (as an agent shows it) comes on screen,
 ##   says so to `core`, and shows the visible traces; hidden from the
-##   Window menu, it leaves the screen and `core` stops asking;
+##   View menu, it leaves the screen and `core` stops asking;
 ## - "Hide killed traces" (the gear popover) leaves a trace killed with `K`
 ##   out of the plot, and back in when unticked;
 ## - the toolbar's FFT button is enabled with no trace selected: a click opens an FFT
@@ -35,6 +35,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
+import support/viewmenu
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/view/[curveplot, spectrumview, theme]
@@ -253,7 +254,8 @@ proc main*() =
       f.apply(Command(kind: ckClearSelection)),
       proc (f: FrameInfo): bool = not f.core.spectra[0].waiting and
         f.core.spectra[0].traces == liveWas)
-    click("menu.View")
+    step("View > Windows", noop, proc (f: FrameInfo): bool =
+      f.viewItem("Windows", "menu.window.spectrum").size.x > 0)
     click("menu.window.spectrum")
     step("the panel hidden", noop, proc (f: FrameInfo): bool =
       result = not f.core.spectra[0].shown

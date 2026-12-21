@@ -27,7 +27,7 @@
 ## Omitting the SPS rows left 63 names uncovered. With the rows present, omitting the
 ## `rfRecord` homonym failed "`rfRecord` is named in src/, but its rows say to plan".
 ## With only toolkit files read for labels, the coverage check could not find "First-break
-## overlay", which the Analysis menu shares with the Seismic controls.
+## overlay", which the View menu shares with the Seismic controls.
 
 import std/[assertions, os, sequtils, sets, strutils, tables]
 import ../tools/coverage

@@ -13,6 +13,7 @@
 ## With the confirmed delete taken as done when its question closed (before the entry was
 ## gone), the next step found `entries.len == 1` false (2) in 2 of 5 runs.
 
+import support/viewmenu
 import std/[algorithm, math, monotimes, options, os, strutils]
 import viewSEG/core/[filesystem, geometry, state]
 import viewSEG/ui/imgui/app
@@ -143,10 +144,7 @@ proc main*() =
           if e.name == "AAA synthetic": found = true
         found)
 
-    step("Analysis > Reference archive...", noop, proc (f: FrameInfo): bool =
-      if f.markOf("menu.Reference archive...").size.x == 0:
-        discard f.clickMark("menu.Analysis")
-      else: discard f.clickMark("menu.Reference archive...")
+    viewStep("Reference archive", "Grids", "menu.Reference archive...", proc (f: FrameInfo): bool =
       result = f.markOf("references").size.x > 0 and f.markOf("references.row.0").size.x > 0 and
         wait > 6
       if result:

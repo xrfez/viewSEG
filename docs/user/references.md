@@ -150,7 +150,7 @@ stored waveform. A rule is not one waveform, so it cannot be compared as A or B.
 
 ## Reference archive
 
-**Analysis > Reference archive...** lists the open project's references. They travel with the project
+**View > Grids > Reference archive** lists the open project's references. They travel with the project
 folder; there is one archive per project. Opening the window reads the archive again.
 
 Files from the former Main archive are still in the `references` folder under your viewSEG

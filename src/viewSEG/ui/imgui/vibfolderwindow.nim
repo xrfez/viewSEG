@@ -83,7 +83,7 @@ type
     exportPath*: string
     askFolder*, askFiles*: bool ## a native dialog is wanted, starting at `askAt`
     askAt*: string
-    closed*: bool               ## the window's close button was used: hide it as the Window menu does
+    closed*: bool               ## the window's close button was used: hide it as the View menu does
 
 proc stopJobs(ui: var VibFolderUi; st: AppState)
 

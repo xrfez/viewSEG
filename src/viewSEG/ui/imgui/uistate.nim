@@ -96,7 +96,7 @@ type
     compare*: CompareUi               ## the compare window: two traces, A and B
     plotWins*: PlotWindowsUi          ## the analysis windows (New plot)
     drops*: DropZone                  ## files dropped on the window, kept by `dropzone`
-    windows*: WindowsUi               ## which windows are shown (the Window menu)
+    windows*: WindowsUi               ## which windows are shown (the View menu)
     notices*: Notices                 ## the notices of ended jobs on screen, kept by `notices`
     pick*: Pick                       ## under the mouse in the plot last frame: the readout
     logView*: LogView                 ## the Messages window's view of the log

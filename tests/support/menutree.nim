@@ -13,13 +13,7 @@ const
     ("Edit", @["Undo", "Redo", "Select all traces",
       "Import trace edits...", "Export trace edits...",
       "Clear all edits for this file", "File memory..."]),
-    ("View", @["Windows", "Seismic", "Files", "Records", "Map", "Headers", "Jobs", "Messages",
-      "Spectrum", "Aux", "Missing traces", "Trace quality", "Vibrator QC", "Output",
-      "Shot log", "Trace rules", "Imported Survey",
-      "Only traces in the template"]),
-    ("Analysis", @["New plot", "Compare two traces", "First-break overlay",
-      "References", "Reference archive..."]),
-    ("Reports", @["Missing traces...", "Trace quality", "Vibrator QC of a folder"]),
+    ("View", @["Windows", "Grids", "Analysis", "Template only", "First-break overlay"]),
     ("Tools", @["Reload vendor maps", "Leap seconds...", "Export messages...",
       "Agent control"]),
     ("Window", @["Reset the windows", "Bring all windows onto this screen",
@@ -34,8 +28,13 @@ const
     ("Project", "Database", @["Backup", "Import", "Project databases..."]),
     ("Project", "Survey", @["Import survey...", "Clear survey"]),
     ("Project", "Shot log", @["Import shot log...", "Clear shot log..."]),
-    ("Analysis", "New plot", @["Spectrogram", "Envelope and instantaneous phase",
-      "Phase spectrum", "Cross-correlation", "Vibrator signature", "f-k", "Node orientation"])]
+    ("View", "Windows", @["Seismic", "Files", "Records", "Map", "Headers", "Jobs", "Messages",
+      "Spectrum", "Aux"]),
+    ("View", "Grids", @["Shot log", "Imported Survey", "Trace rules", "Reference archive",
+      "Missing traces", "Trace quality", "Vibrator QC"]),
+    ("View", "Analysis", @["Spectrogram", "Envelope and instantaneous phase",
+      "Phase spectrum", "Cross-correlation", "Vibrator signature", "f-k", "Node orientation",
+      "Compare two traces"])]
     ## Submenus with fixed entries in the open file.
   VariableSubmenus* = [("Project", "Recent projects"), ("Project", "Vendor map"),
     ("Window", "Theme"), ("Window", "Load")]
