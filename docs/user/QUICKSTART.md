@@ -94,12 +94,17 @@ is opening and is not carried out.
 If the default cannot open either, viewSEG shows the reasons in a message box and quits
 before showing the main window.
 
-The toolbar under the menu bar repeats the menus' most used items, in groups set
-apart by a thin line: Open file, Open folder, Reopen with options and Close file (grey while no file is shown); Undo and Redo
-(grey while there is nothing to undo or redo); a button for each plot of the selected
-traces (enabled whenever a file is shown: with no trace selected, a plot opens
-and says which trace to click), then the Reference archive; Jobs. Each has the menu item's name, and its
-shortcut, in its tooltip.
+The toolbar under the menu bar groups the file buttons (Open file, Open folder,
+Reopen with options and Close file), Undo and Redo, and the plots of the selected
+traces. The plot buttons work whenever a file is open. With no trace selected, the
+plot tells you which trace to click. Rest the pointer on a button for its name
+and shortcut, where available.
+
+Next come the windows from **View > Windows** and **View > Grids**. Seismic is
+always shown, so it has no button. A lit icon matches a tick in View, even when
+another tab covers the window. Click to bring a hidden or covered window forward,
+or to hide a window in sight. **Jobs** counts running and queued jobs. On a narrow
+screen, click **»** for the remaining windows.
 
 The right end of the toolbar shows the open project's icon and name. A long name is
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
@@ -919,8 +924,9 @@ files correlated with the project's reference: see [Correlate](correlate.md).
 
 Anything that takes a while (opening a large file, listing a folder) runs while you go
 on working. The status bar shows the running job, its progress and the time left.
-**Cancel** appears when the job can be stopped. Click the job field (or use the toolbar's Jobs
-button or **View > Windows > Jobs**) to open the **Jobs** window, which lists every job:
+**Cancel** appears when the job can be stopped. Click the job field to bring **Jobs**
+forward. The toolbar's Jobs button and **View > Windows > Jobs** also hide the window
+when it is in sight. The window lists every job.
 
 - **Running:** a progress bar for each, with **Cancel** when available.
   Cancel is unavailable during protected project import steps.

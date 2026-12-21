@@ -93,6 +93,7 @@ type
     agentOn*: bool               ## Tools > Agent control is checked
     agentSocket*: string         ## where agents connect; "" while not known yet
     prepareNext*: bool           ## File > Prepare the next file is checked
+    jobsRunning*: int            ## running and queued jobs on the toolbar
     shown*: set[AppWindow]       ## the windows ticked under View
     seismicName*: string         ## what the Seismic window is called now (`windowTitle`)
     joinShown*: bool             ## the "Import survey" window is open
@@ -229,11 +230,12 @@ const
     maReferenceArchive: IconReference, maCompare: IconPulse, maFirstBreaks: IconTarget,
     maTemplateOnly: IconTable, maMissingTraces: IconTable, maTraceQuality: IconTable,
     maVibFolder: IconTable, maOutput: IconExport]
-  windowIcons: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,
+  windowIcons*: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,
     awRecords: IconRecords, awMap: IconMap, awHeaders: IconTable, awJobs: IconTasks,
-    awMessages: IconLog, awSpectrum: IconPulse, awAux: IconPlot, awMissing: IconTable,
-    awQuality: IconTable, awVibFolder: IconTable, awOutput: IconLog,
-    awShotLog: IconTable, awRules: IconTable]
+    awMessages: IconLog, awSpectrum: IconPulse, awAux: IconLayers, awMissing: IconWarning,
+    awQuality: IconQuality, awVibFolder: IconVibQc, awOutput: IconExport,
+    awShotLog: IconShift, awRules: IconFilter]
+    ## The glyph for each window in View and on the toolbar.
 
 func menuIcon*(a: MenuAction): string =
   ## The glyph `a` is drawn with, in its menu and wherever that action is.

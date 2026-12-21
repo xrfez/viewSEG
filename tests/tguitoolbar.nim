@@ -1,3 +1,5 @@
+## The old toolbar ended with Reference archive and Jobs and failed the order check.
+## Ignoring the Imported Survey button left its window closed.
 ## The toolbar under the menu bar in the running frontend, headless, driven
 ## by real clicks: its buttons are told by their marks ("tool." and the
 ## button's name), in the order they are drawn, so a button moved or left out
@@ -16,7 +18,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -29,7 +31,9 @@ type
 
 const Buttons = ["Open file", "Open folder", "Reopen with options", "Close file", "Undo", "Redo", "FFT",
   "Spectrogram", "Envelope and instantaneous phase", "Phase spectrum", "Cross-correlation",
-  "Vibrator signature", "f-k", "Node orientation", "Reference archive", "Jobs"]
+  "Vibrator signature", "f-k", "Node orientation", "Files", "Records", "Map", "Headers",
+  "Spectrum", "Aux", "Messages", "Jobs", "Shot log", "Imported Survey", "Trace rules",
+  "Reference archive", "Missing traces", "Trace quality", "Vibrator QC"]
 
 func centre(r: Rect): Vec2 = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
 
@@ -66,9 +70,10 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
   step("the buttons", noop, proc (f: FrameInfo): bool =
     got = f.buttons
     result = f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.core.sessions.len == 1 and
-      got.len == Buttons.len
+      got.len > 0
     if result:
       doAssert got == @Buttons, "the toolbar reads " & $got
+      doAssert f.markNames("count.Jobs.").len == 1, "missing Jobs count"
       if shots.len > 0:
         doAssert f.savePng(shots / file), "cannot save " & file
         if file == "toolbar-dark.png": doAssert f.savePng(shots / "toolbar-close.png"))
@@ -94,6 +99,14 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
     proc (f: FrameInfo): bool =
     f.pressKey(skEscape, false)
     f.markOf("reopen").size.x == 0)
+  step("Imported Survey", proc (f: FrameInfo) =
+    f.click(f.markOf("tool.Imported Survey").centre), proc (f: FrameInfo): bool =
+    result = wait > 5
+    if result: doAssert f.markOf("join").size.x > 0, "Imported Survey did not open")
+  step("close Imported Survey", proc (f: FrameInfo) =
+    f.click(f.markOf("tool.Imported Survey").centre), proc (f: FrameInfo): bool =
+    result = wait > 5
+    if result: doAssert f.markOf("join").size.x == 0, "Imported Survey stayed open")
   step("Reference archive", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Reference archive").centre), proc (f: FrameInfo): bool =
     f.markOf("references").size.x > 0)

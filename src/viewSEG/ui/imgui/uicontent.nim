@@ -106,7 +106,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   let shownAt = ui.core.shownFile(ui.core.findPanel(MainPanel))
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
   let gather = shownAt >= 0 and ui.core.sessions[shownAt].gathered # (its steps are its files')
-  var menuInput = MenuInput(
+  let activeJobs = ui.core.jobs.active
+  var menuInput = MenuInput(jobsRunning: activeJobs.len,
     undo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).undo else: e.undoText),
     redo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).redo else: e.redoText),
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
@@ -166,10 +167,6 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     if menu.toggleTrayIcon: s.tray.icon = not s.tray.icon
     if menu.toggleTrayMinimize: s.tray.minimize = not s.tray.minimize
     ui.core.apply Command(kind: ckSettings, settings: s)
-  for w in menu.pickedWindows:
-    ui.windows.picked(w)
-  if menu.toggleJoin:
-    if ui.join.shown: ui.join.close(ui.core) else: ui.join.open()
   if menu.loadLayout.len > 0:
     ui.core.apply Command(kind: ckLoadLayout, docPath: menu.loadLayout)
   result = menu.actions
@@ -188,6 +185,9 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   let bar = drawToolbar(ui.look.theme, ui.marks, menuInput, ProjectBar(
     open: ui.core.inProject, name: p.doc.name, path: p.dir,
     dataFolders: p.doc.data.len, surveyFiles: p.doc.survey.len))
+  for w in menu.pickedWindows + bar.pickedWindows: ui.windows.picked(w)
+  if menu.toggleJoin or bar.toggleJoin:
+    if ui.join.shown: ui.join.close(ui.core) else: ui.join.open()
   result.incl bar.actions
   if bar.openProject.len > 0:
     ui.core.apply Command(kind: ckOpenProject, projectPath: bar.openProject)
@@ -203,7 +203,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
       spectrumShow: ui.core.settings.spectrum.window)
   if bar.plot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: bar.plotView)
-  let job = jobStatus(ui.core.jobs.active, getMonoTime(), fs.now(), ui.statusJob)
+  let job = jobStatus(activeJobs, getMonoTime(), fs.now(), ui.statusJob)
   ui.statusJob = job.job
   # In a receiver gather, the file the trace under the pointer was read from.
   var fromFile = ""

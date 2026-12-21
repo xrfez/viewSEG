@@ -1,3 +1,4 @@
+## Sharing the plot glyph between Seismic and Aux failed the window check.
 ## Each action has its own icon, and an icon is not reused for a different
 ## action. Reading again keeps the refresh glyph; reset, stop, remove and
 ## import survey do not borrow close, refresh or the map.
@@ -8,9 +9,9 @@
 ## redoShortcut returning "nope" instead of the chord name, "redo shows its
 ## real binding".
 
-import std/[sets, strutils]
+import std/[assertions, sets, strutils]
 import imguin/cimgui
-import viewSEG/ui/imgui/[headerstable, icons, menus]
+import viewSEG/ui/imgui/[headerstable, icons, menus, windows]
 
 proc main*() =
 
@@ -23,6 +24,13 @@ proc main*() =
     doAssert IconStop != IconClose, "stop is not close"
     doAssert IconRemove != IconClose, "remove is not close"
     doAssert IconSurvey != IconMap, "import survey is not the map"
+
+  block windowsDistinct:
+    var seen = [IconSurvey, menuIcon(maReferenceArchive)].toHashSet
+    doAssert seen.len == 2
+    for w in AppWindow:
+      doAssert windowIcons[w] notin seen, "duplicate window icon for " & WindowNames[w]
+      seen.incl windowIcons[w]
 
   block readAgain:
     doAssert menuIcon(maReopen) == IconRefresh, "reopen reads the file again"

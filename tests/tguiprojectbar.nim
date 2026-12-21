@@ -1,3 +1,6 @@
+## Without overflow the 1024 px bar had no way to reach the remaining windows.
+## Drawing a badge without a count added empty labels. Skipping the popup choice left
+## Vibrator QC closed, and always drawing » left it on the wide bar.
 ## The main toolbar's right end shows the project, where the light / dark
 ## button was. Headless, driven by real clicks, a project made in a
 ## temporary folder:
@@ -143,12 +146,15 @@ proc main*() =
     io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
     var marks: Marks = @[]
     igNewFrame()
-    discard drawToolbar(EverforestDark, marks, MenuInput(),
+    discard drawToolbar(EverforestDark, marks, MenuInput(jobsRunning: 12),
       ProjectBar(open: true, path: r"C:\Survey\Day1"))
     igRender()
     var label = ""
+    var counts: seq[string] = @[]
     for (name, _) in marks:
+      if name.startsWith("count."): counts.add name
       if name.startsWith(LabelPrefix): label = name.substr(LabelPrefix.len)
+    doAssert counts == @["count.Jobs.12"], "wrong badges " & $counts
     doAssert label == "Day1", "unnamed toolbar did not show Day1: " & label
 
   block duplicateDataFolder:
@@ -263,13 +269,53 @@ proc main*() =
           if shots.len > 0: discard f.savePng(shots / "bar-long.png")
           echo "tguiprojectbar: long name shown as ", label.len, " characters")
 
+    proc measure(width: int) =
+      step("toolbar at " & $width, proc (f: FrameInfo) =
+        f.resizeWindow(width, f.height), proc (f: FrameInfo): bool =
+        result = wait > 4 and f.width == width
+        if result:
+          f.clearOfOthers()
+          let more = f.markOf("tool.More windows")
+          let btn = f.markOf("tool.project")
+          echo "toolbar ", width, " project ", btn, " overflow ", more
+          if width == 1024:
+            doAssert more.size.x > 0, "missing overflow"
+            doAssert more.pos.y == btn.pos.y, "overflow left the row"
+            doAssert f.markOf("tool.Vibrator QC").size.x == 0
+          elif width == 1920:
+            doAssert more.size.x == 0, "unneeded overflow"
+            doAssert f.markOf("tool.Vibrator QC").size.x > 0)
+    measure(1024)
+    step("remaining windows", proc (f: FrameInfo) =
+      f.click(f.markOf("tool.More windows").centre), proc (f: FrameInfo): bool =
+      result = wait > 4
+      if result:
+        doAssert f.markOf("overflow.Vibrator QC").size.x > 0, "missing overflow item"
+        for name in ["Files", "Records", "Map", "Headers", "Spectrum", "Aux", "Messages",
+            "Jobs", "Shot log", "Imported Survey", "Trace rules", "Reference archive",
+            "Missing traces", "Trace quality", "Vibrator QC"]:
+          doAssert (f.markOf("tool." & name).size.x > 0) xor
+            (f.markOf("overflow." & name).size.x > 0), "missing or repeated " & name)
+    step("open Vibrator QC from overflow", proc (f: FrameInfo) =
+      f.click(f.markOf("overflow.Vibrator QC").centre), proc (f: FrameInfo): bool =
+      result = wait > 5
+      if result:
+        doAssert f.markOf("overflow.Vibrator QC").size.x == 0, "overflow stayed open"
+        doAssert f.markOf("vibfolder").size.x > 0, "Vibrator QC did not open")
+
+    measure(1280)
+    measure(1920)
+    step("close Vibrator QC on the wide bar", proc (f: FrameInfo) =
+      f.click(f.markOf("tool.Vibrator QC").centre), proc (f: FrameInfo): bool =
+      result = wait > 5
+      if result: doAssert f.markOf("vibfolder").size.x == 0, "Vibrator QC stayed open")
     step("a narrow window keeps the icon and drops the name", proc (f: FrameInfo) =
-      let jobs = f.markOf("tool.Jobs")
-      f.resizeWindow(int(jobs.pos.x + jobs.size.x + jobs.size.y + 28), f.height),
+      let last = f.markOf("tool.Node orientation")
+      f.resizeWindow(int(last.pos.x + 3 * last.size.x + 50), f.height),
         proc (f: FrameInfo): bool =
         let btn = f.markOf("tool.project")
         result = btn.size.x > 0 and f.markOf("tool.project.name").size.x == 0 and
-          not overlaps(btn, f.markOf("tool.Jobs")) and f.labelOf.len == 0
+          not overlaps(btn, f.markOf("tool.More windows")) and f.labelOf.len == 0
         if result:
           f.clearOfOthers()
           if shots.len > 0: discard f.savePng(shots / "bar-narrow.png"))

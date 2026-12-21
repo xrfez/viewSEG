@@ -19,7 +19,7 @@ from explainmenu import TipWidth
 import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors, spectrumdocs]
 from ../../core/project import lastPart
 import ../../view/[agentwords, jobstatus, theme]
-import fonts, icons, marks, menus, plotviews, style, symbols
+import fonts, icons, marks, menus, plotviews, style, symbols, windows
 from fittext import shortenEnd, textWidth
 
 export marks
@@ -102,13 +102,14 @@ proc toolButton(id: string; size: float32; selected: bool; t: Theme;
 
 proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
     marks: var Marks; selected = false; tipText = ""; enabled = true; markName = "";
-    badge = false): bool =
+    badge = false; count = ""): bool =
   ## A toolbar button showing a Nerd Font `icon`, centred. `tipText` replaces
   ## the tooltip built from `text` and `shortcut`. A button that is not
   ## `enabled` is drawn dim and does not click, and its tooltip still shows.
   ## `markName` replaces the mark "tool." and `text`. `badge` draws a small
   ## warning sign at its corner (a finding the button's popover holds); it is
-  ## marked `markName` and " warning".
+  ## marked `markName` and " warning". A nonempty `count` labels the top right
+  ## corner. Selected buttons use the accent colour.
   if not enabled: igBeginDisabled(true)
   let (clicked, pos) = toolButton("##" & text, size, selected, t)
   if not enabled: igEndDisabled()
@@ -130,6 +131,15 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
     ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, bpx, at,
       u32(t.roles[rlWarning]), IconWarning.cstring, nil, 0, nil)
     marks.markRect(mark & " warning", at, ImVec2_c(x: at.x + bs.x, y: at.y + bs.y))
+  if count.len > 0:
+    let bpx = round(size * 0.43)
+    let bs = ImFont_CalcTextSizeA(font, bpx, high(float32), 0, count.cstring, nil, nil)
+    let at = ImVec2_c(x: pos.x + size - bs.x, y: pos.y)
+    let corner = ImVec2_c(x: pos.x + size, y: pos.y + bs.y)
+    ImDrawList_AddRectFilled(igGetWindowDrawList(), at, corner, u32(t.roles[rlBar]), 2, 0)
+    ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, bpx, at,
+      u32(col), count.cstring, nil, 0, nil)
+    marks.markRect("count." & text & "." & count, at, corner)
   let tip = if tipText.len > 0: tipText else: text
   let tipMark = if markName.len == 0: ""
                 else: markName & " tip" & (if tip.len > 0: " " & tip.replace("\n", " | ") else: "")
@@ -216,14 +226,16 @@ const
 type
   ToolbarResult* = object
     ## What the toolbar asks for.
+    pickedWindows*: set[AppWindow] ## window buttons picked just like their View ticks
+    toggleJoin*: bool              ## Imported Survey was picked
     actions*: set[MenuAction]
-    openProject*: string  ## a recent project chosen from the Project menu's list
-    vendorMap*: string    ## a vendor map rule chosen there; "" for none
-    backupDatabase*: bool ## Project > Database > Backup was clicked there
-    importDatabase*: bool ## Project > Database > Import was clicked there
-    projectPopup*: bool   ## the toolbar's Project menu is open this frame
-    fft*: bool            ## FFT of the Seismic window's selection
-    plot*: bool           ## a New plot view of that selection
+    openProject*: string           ## a recent project chosen from the Project menu's list
+    vendorMap*: string             ## a vendor map rule chosen there; "" for none
+    backupDatabase*: bool          ## Project > Database > Backup was clicked there
+    importDatabase*: bool          ## Project > Database > Import was clicked there
+    projectPopup*: bool            ## the toolbar's Project menu is open this frame
+    fft*: bool                     ## FFT of the Seismic window's selection
+    plot*: bool                    ## a New plot view of that selection
     plotView*: AnalysisView
 
   ProjectBar* = object
@@ -371,14 +383,16 @@ proc drawProjectButton(p: ProjectBar; size: float32; t: Theme; marks: var Marks;
     if asked.importDatabase: res.importDatabase = true
     igEndPopup()
 
+proc dividerSize(t: Theme): tuple[side, width: float32] =
+  let scale = igGetFontSize() / t.metrics.fontSize
+  result = (round(DividerSide * scale), max(1'f32, round(scale)))
+
 proc groupDivider(t: Theme; size: float32) =
   ## The quiet line between two toolbar groups: one logical pixel wide, 60 %
   ## of the buttons' height, centred on them, in the theme's border colour at
   ## reduced strength, with the same room either side. The next button follows
   ## on the same row.
-  let scale = igGetFontSize() / t.metrics.fontSize
-  let width = max(1'f32, round(scale))
-  let side = round(DividerSide * scale)
+  let (side, width) = dividerSize(t)
   igSameLine(0, side)
   let pos = igGetCursorScreenPos()
   igDummy(ImVec2_c(x: width, y: size))
@@ -389,11 +403,81 @@ proc groupDivider(t: Theme; size: float32) =
     ImVec2_c(x: pos.x + width, y: pos.y + size - inset), u32(col), 0, 0)
   igSameLine(0, side)
 
+type
+  ToolKind = enum tkWindow, tkSurvey, tkArchive
+  WindowTool = object
+    name, icon, count: string
+    selected: bool
+    case kind: ToolKind
+    of tkWindow: window: AppWindow
+    of tkSurvey, tkArchive: discard
+
+func windowTool(w: AppWindow; input: MenuInput; count = ""): WindowTool =
+  WindowTool(kind: tkWindow, window: w, name: WindowNames[w], icon: windowIcons[w],
+    selected: w in input.shown, count: count)
+
+proc pick(res: var ToolbarResult; tool: WindowTool) =
+  case tool.kind
+  of tkWindow: res.pickedWindows.incl tool.window
+  of tkSurvey: res.toggleJoin = true
+  of tkArchive: res.actions.incl maReferenceArchive
+
+proc drawWindowTools(t: Theme; size: float32; marks: var Marks; input: MenuInput;
+    res: var ToolbarResult) =
+  const Popup = "##moreWindows"
+  let tools = [
+    windowTool(awFiles, input), windowTool(awRecords, input), windowTool(awMap, input),
+    windowTool(awHeaders, input), windowTool(awSpectrum, input), windowTool(awAux, input),
+    windowTool(awMessages, input), windowTool(awJobs, input, $input.jobsRunning),
+    windowTool(awShotLog, input),
+    WindowTool(kind: tkSurvey, name: "Imported Survey", icon: IconSurvey,
+        selected: input.joinShown),
+    windowTool(awRules, input),
+    WindowTool(kind: tkArchive, name: "Reference archive", icon: menuIcon(maReferenceArchive),
+      selected: input.archiveShown),
+    windowTool(awMissing, input), windowTool(awQuality, input), windowTool(awVibFolder, input)]
+  groupDivider(t, size)
+  # Keep room for a short project name, independent of the current project.
+  let room = igGetContentRegionAvail().x - GroupGap - max(3 * size,
+    igCalcTextSize(NoProject.cstring, nil, false, -1).x + 2 * igGetStyle().FramePadding.x)
+  let (side, width) = dividerSize(t)
+  let step = size + ButtonGap
+  let extra = 2 * side + width - ButtonGap
+  const FirstGrid = 8
+  var visible = tools.len
+  if visible.float32 * step - ButtonGap + extra > room:
+    # The last slot is the popup. Only count the divider if a grid fits.
+    let slots = max(0, int((room - size) / step))
+    visible = max(min(slots, FirstGrid), int((room - size - extra) / step))
+  for i in 0..<visible:
+    case i
+    of 0: discard
+    of FirstGrid: groupDivider(t, size)
+    else: igSameLine(0, ButtonGap)
+    let tool = tools[i]
+    if iconButton(tool.icon, tool.name, "", size, t, marks, selected = tool.selected,
+        count = tool.count):
+      res.pick(tool)
+  if visible < tools.len:
+    if visible > 0: igSameLine(0, ButtonGap)
+    if iconButton("»", "More windows", "", size, t, marks):
+      igOpenPopup_Str(Popup, 0)
+    if igBeginPopup(Popup, 0):
+      for i in visible..<tools.len:
+        let tool = tools[i]
+        let label = tool.icon & "  " & tool.name & "  " & tool.count
+        if igMenuItem_Bool(label.cstring, nil, tool.selected, true):
+          res.pick(tool)
+        marks.mark("overflow." & tool.name)
+      igEndPopup()
+
 proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
     project: ProjectBar): ToolbarResult =
   ## The icon toolbar under the menu bar: opening files and folders, undo and
-  ## redo, a button per plot of the Seismic window's selection, the jobs, and at the right
-  ## end the project that is open (or "No project"). A click on the project
+  ## redo, plots of the Seismic selection, and the View windows except Seismic.
+  ## Lit icons follow the View ticks. Jobs counts running and queued work.
+  ## Extra windows go in the » popup to leave room at the right for
+  ## the project that is open (or "No project"). A click on the project
   ## opens the Project menu's items. Plot buttons are greyed only while
   ## no file is open (`input.canPlot`): with no trace selected they open a window that
   ## says what to click.
@@ -441,13 +525,7 @@ proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
           tipText = e.tip(plotsOn)):
         if e.fft: result.fft = true
         else: (result.plot, result.plotView) = (true, e.view)
-    igSameLine(0, ButtonGap)
-    if iconButton(IconReference, "Reference archive", "", size, t, marks,
-        tipText = menuLabel(maReferenceArchive)):
-      result.actions.incl maReferenceArchive
-    groupDivider(t, size)
-    if iconButton(IconTasks, "Jobs", "", size, t, marks):
-      result.actions.incl maShowJobs
+    drawWindowTools(t, size, marks, input, result)
     drawProjectButton(project, size, t, marks, input, result)
   igEnd()
 

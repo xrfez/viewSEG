@@ -1,3 +1,5 @@
+## Without Files selection the View tick left the toolbar button dark.
+## Ignoring a click on the lit icon left Files ticked.
 ## The View and Window menus in the running frontend, headless, driven by real clicks
 ## on the menu bar (SDL mouse events), with the settings and layouts in a
 ## folder of the test's own:
@@ -51,7 +53,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/windows import AppWindow, askClose, awFiles, awRecords, awMap, awHeaders, awJobs,
@@ -404,6 +406,28 @@ proc main*() =
     viewStep("Files, hidden: shown", "Windows", "menu.window.files", proc (f: FrameInfo): bool =
       result = wait > 4 and f.windowPlace("files").inSight
       if result: doAssert f.windowPlace("files").docked, "files came back undocked")
+    proc filesLit(f: FrameInfo): bool =
+      let r = f.markOf("tool.Files")
+      doAssert r.size.x > 0, "no Files icon"
+      let edge = f.readPixel(int(r.pos.x + 2), int(r.centre.y))
+      result = distance(edge, f.theme.roles[rlSelection]) < 5
+
+    step("the Files tick lights the icon", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+        doAssert f.filesLit, "Files icon is dark"
+        result = true)
+    step("the lit Files icon unticks View", proc (f: FrameInfo) =
+      f.click(f.markOf("tool.Files").centre), proc (f: FrameInfo): bool =
+      result = wait > 4
+      if result:
+        doAssert awFiles in f.hiddenWindows, "Files still ticked"
+        doAssert not f.windowPlace("files").shown
+        f.moveMouse(f.markOf("statusbar").centre))
+    step("hidden Files is dark", noop, proc (f: FrameInfo): bool =
+      doAssert not f.filesLit, "Files still lit"
+      result = true)
+    viewStep("show Files again", "Windows", "menu.window.files", proc (f: FrameInfo): bool =
+      wait > 4 and f.windowPlace("files").inSight)
     step("Jobs is behind Messages", noop, proc (f: FrameInfo): bool =
       f.windowPlace("Messages").inSight and not f.windowPlace("jobs").inSight)
     viewStep("Jobs, behind a tab: brought forward", "Windows", "menu.window.jobs", proc (
