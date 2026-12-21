@@ -252,9 +252,11 @@ Overwrite needs at least one retained station across the import. Each file must
 supply at least one record for each selected kind (R, S, X or O) it contains. An empty
 file, headers alone or a SEG P1 file with no named shot cannot replace the survey.
 A valid X record cannot make up for an unreadable set of receivers.
-Overwrite keeps every relation record Merge keeps. A refusal discards the staged
-files and reports the unread count for the failed read, including any SEG P1 records
-that name no shot. To replace relations alone and keep the stations, leave Overwrite off.
+Overwrite uses the same record selection as Merge. A file with X or O records
+that are all unread for that kind cannot overwrite the survey, even alongside valid
+stations. A refusal discards the staged files and reports the unread count for the
+failed read, including any SEG P1 records that name no shot. To replace relations
+alone and keep the stations, leave Overwrite off.
 
 Before you press Import the window names what the records database holds, counted with
 its list of held files: receiver and source stations (placed or not) and X and O
@@ -681,12 +683,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   Import survey and `join geometry` use the SPS choices held for each original
   when the request supplies no choices. The latest reading supplies each original's saved choices.
   With chosen columns or a forced kind, at least one record in the file must fit the layout.
-  Choosing just a revision or a header-line count leaves this check off. A line that does
-  not fit counts as unread and the held station keeps its position. A point needs a line,
-  point identifier, easting and northing. A relation needs its field record, source line
-  and point, channel range, receiver line and receiver range. If no line fits, Messages names the
-  file once, says which values the line needs and that its columns are set in Import survey,
-  and the entire import leaves the held survey as it was.
+  Choosing just a revision or a header-line count leaves the file-wide fit check off.
+  Each incomplete record still counts as unread. If no line fits chosen columns or a
+  forced kind, Messages names the file once, says which values the line needs and
+  that its columns are set in Import survey. The entire import leaves the held
+  survey as it was.
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
   holds none, no job starts and nothing is said, and the map stays empty. Until it answers,
@@ -843,6 +844,13 @@ holds its path, identity and hash, headers, and the choices for reading and plac
 its records. It saves the format (SPS or SEG P1); the label is derived from the name
 and the records as the survey kind table above says, and reopen uses the actual stored
 records for the map and match.
+
+Every SPS import, direct match and map load skips an X or O record and counts it
+as unread if it lacks a field record number, first or last channel number, source
+line or point, receiver line, or first or last receiver point. Text line and point
+names count for relations only in SPS 1.0. The same rule applies with standard,
+chosen and saved columns.
+
 SPS points and named SEG P1 shots retain their original station fields, coordinates and
 order within the supplying file. SPS points also retain their codes.
 X and O relations and SEG P1 shotpoint details are stored in packed parts, each with

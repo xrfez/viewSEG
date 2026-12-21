@@ -1,17 +1,18 @@
 ## A lone R beside three X records replaced the whole survey. Removing the per-file
 ## check let a good file mask a bad one. Without the point requirement X alone cleared
 ## the stations. Without filtering, incomplete points reached the map and match.
-## A second relation check refused bare X and O records that Merge kept beside valid R.
-## Applying the chosen layout check by default dropped those records from Merge.
+## Skipping the relation field check for default columns kept bare X/O and SPS 2.1
+## text identifiers. Overwrite then accepted files with no usable relations.
 ## Omitting the warning hid the unread count.
-## The format refusal for an empty input gave no count. Judging relations by the SPS 1.0
-## name rule on Overwrite dropped an SPS 2.1 X with a text source line that Merge stages.
+## The format refusal for an empty input gave no count.
 ## Allowing text in chosen SPS 2.1 columns kept an extra X.
 ## Forgetting X before filtering let valid receivers hide the loss of every X.
+## Updating an original without the relation check replaced its held X with a bare X.
 
 import std/[assertions, json, options, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/app/surveyrequest
+from viewSEG/core/flows/survey import lookAtOriginals
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 from viewSEG/core/surveyjobs import SurveyChunk
@@ -77,6 +78,11 @@ proc main*() =
     writeFile(partial, headers & "R\n" & relations)
     let good = readFile(input.r)
     let receiver = readSps(input.r).points[0]
+    let relation = readSps(input.x).relations[0]
+    let numeric = encodeSps(relation, sps21)
+    var line21 = numeric
+    let span = specRelationColumns(sps21)[rfSrcLine]
+    line21[span.first - 1 .. span.last - 1] = align("WEST", span.last - span.first + 1)
     var mixed = good
     for field in [pfEasting, pfNorthing, pfLine, pfPoint]:
       var line = encodeSps(receiver, sps21)
@@ -125,23 +131,25 @@ proc main*() =
       writeFile(partial, headers)
       st.load([partial], overwrite = false)
       doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == Channels
-      for letter in ["O", "X"]:
-        st.load([input.r])
-        doAssert heldRows(st.recordsFile) == HeldRows(files: 1, receivers: Channels)
-        writeFile(partial, good & letter & "\n")
-        st.load([partial], overwrite = false)
-        let merged = heldRows(st.recordsFile)
-        doAssert st.joinReport.outcome == joMapOnly and merged.x == int(letter == "X") and
-          merged.o == int(letter == "O"), "Merge dropped bare " & letter
-        st.load([partial])
-        doAssert st.joinReport.outcome == joMapOnly, st.joinReport.words.join(" ")
-        doAssert heldRows(st.recordsFile) ==
-          HeldRows(files: 1, receivers: Channels, x: merged.x, o: merged.o)
       let companion = fx.dir / "survey.ops"
       copyFile(input.x, companion)
       st.load([input.r, input.x, companion])
-      doAssert heldRows(st.recordsFile) ==
-        HeldRows(files: 3, receivers: Channels, x: Shots, o: Shots)
+      let seed = HeldRows(files: 3, receivers: Channels, x: Shots, o: Shots)
+      doAssert heldRows(st.recordsFile) == seed
+      for letter in ["O", "X"]:
+        writeFile(partial, good & letter & "\n")
+        let start = st.log.nextSerial
+        st.load([partial], overwrite = false)
+        let held = heldRows(st.recordsFile)
+        doAssert st.joinReport.outcome == joMapOnly and held.x == Shots and held.o == Shots,
+          "Merge staged bare " & letter
+        doAssert toSeq(st.log.since(start)).anyIt("1 unread line and" in it.text),
+          "Merge did not count bare " & letter & " as unread"
+        st.load([partial])
+        doAssert st.joinReport.outcome == joFailed and
+          ("no usable " & letter & " records (1 unread line)") in st.joinReport.words.join(" "),
+          "Overwrite accepted bare " & letter & ": " & st.joinReport.words.join(" ")
+        doAssert heldRows(st.recordsFile) == held, "Overwrite changed held rows after refusal"
       writeFile(partial, mixed)
       let start = st.log.nextSerial
       st.load([partial])
@@ -154,7 +162,7 @@ proc main*() =
       var named = initSpsPoint(pkReceiver)
       (named.lineName, named.pointName) = ("WEST", "A")
       (named.easting, named.northing) = (0.0, 0.0)
-      var x = readSps(input.x).relations[0]
+      var x = relation
       x.srcLine = NaN
       x.srcLineName = "WEST"
       writeFile(partial, "H00 SPS format version num.     SPS 1.0;\n" &
@@ -162,18 +170,36 @@ proc main*() =
       st.load([partial])
       doAssert st.joinReport.outcome == joMapOnly and st.project.doc.store.receivers == 1 and
         st.project.doc.store.relations == 1, "unmapped names and zeros must count"
-      let named21 = fx.dir / "named.x"
-      let numeric = encodeSps(readSps(input.x).relations[0], sps21)
-      var line21 = numeric
-      let span = specRelationColumns(sps21)[rfSrcLine]
-      line21[span.first - 1 .. span.last - 1] = align("WEST", span.last - span.first + 1)
-      writeFile(named21, "H00 SPS format version num.     SPS 2.1;\n" & line21 & "\n")
+      writeFile(partial, good & line21 & "\n" & numeric & "\n")
       for overwrite in [false, true]:
-        let paths = if overwrite: @[input.r, named21] else: @[named21]
-        st.load(paths, overwrite = overwrite)
-        doAssert st.joinReport.outcome != joFailed and st.project.doc.store.relations == 1,
-          "a text source line in SPS 2.1 was dropped: " & st.joinReport.words.join(" ")
-      doAssert heldRows(st.recordsFile) == HeldRows(files: 2, receivers: Channels, x: 1)
+        let start = st.log.nextSerial
+        st.load([partial], overwrite = overwrite)
+        doAssert st.joinReport.outcome == joMapOnly and heldRows(st.recordsFile).x == 1,
+          "default SPS 2.1 columns must keep only the numeric X"
+        doAssert toSeq(st.log.since(start)).anyIt("1 unread line and" in it.text),
+          "the SPS 2.1 X with a text source line was not counted as unread"
+      writeFile(partial, good & "X\n")
+      st.lookAtOriginals()
+      doAssert st.settle(st.project.offer and st.jobs.active.len == 0)
+      let serial = st.joinReport.serial
+      let updateLog = st.log.nextSerial
+      st.apply Command(kind: ckUpdateSurvey)
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing and
+        st.jobs.active.len == 0)
+      doAssert st.joinReport.outcome == joMapOnly and heldRows(st.recordsFile).x == 1 and
+        toSeq(st.log.since(updateLog)).anyIt("1 unread line and" in it.text),
+        "Update did not count the bare X while retaining the held relation"
+
+    block restoreRelations:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0)
+      let held = heldRows(st.recordsFile)
+      let g = st.projectSurvey()
+      doAssert held.receivers == Channels and held.x == 1 and g != nil and
+        g[].relationCount(rdSource) == 1, "reopen lost the filtered relation set: " & held.words
       let chosen = initSpsChoices(sps21, relationColumns = some(specRelationColumns(sps21)))
       writeFile(partial, good & line21 & "\n" & numeric & "\n")
       st.load([partial], overwrite = false, choices = some(chosen))

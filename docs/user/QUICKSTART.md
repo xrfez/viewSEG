@@ -119,8 +119,8 @@ command line. viewSEG tells them by their extension (`.sps` and a name that name
 by what they hold; see [Survey file types](../project.md#survey-file-types)) and loads them into
 the survey (on a job, with progress, in the Jobs window) instead of the Seismic window,
 which stays on the file it shows. Messages says what each held ("Loaded land.r (SPS R):
-96 receiver points.") and what was left out: unread lines missing a line, point, easting or
-northing, records at (0, 0), stations given twice (the last one is kept), damaged lines by
+96 receiver points.") and what was left out: unread points and X/O records missing
+required fields, records at (0, 0), stations given twice (the last one is kept), damaged lines by
 number. A file that is not a
 survey file, or a damaged one, is refused or read as far as it goes, and the program goes
 on. Each open seismic file's source and receiver positions are read into the survey too,
@@ -1974,9 +1974,10 @@ changed**. The **Import survey** window goes in the order of the work:
   Check the refreshed lines before clicking **Import**.
   With selected columns or a forced record kind, the file needs at least one line with the
   required values. Every SPS station needs line and point identifiers, easting and northing.
-  A relation needs its record number, source, channel range and receiver range.
-  The import counts the lines that do not fit as
-  unread and does not merge them, so a held station keeps its position. If no line fits,
+  A relation needs its field record, source line and point, first and last channel,
+  receiver line, and first and last receiver. A relation can use text line or point
+  names in SPS 1.0. Every SPS import counts records missing these values as unread and
+  skips them, so a held station keeps its position. If no line fits the selected columns or forced kind,
   Messages names the missing values and says to set the columns in Import survey; the
   project survey stays as it was.
   Name one X relation file per import. When names or reading choices identify two X files,

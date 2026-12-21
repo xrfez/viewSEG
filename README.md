@@ -47,6 +47,7 @@ SEG P1 files only) to match stations to an open seismic file or put the survey o
 See [survey file types and reading choices](docs/project.md#survey-file-types) for Import and Open.
 When the filename gives no kind, the map uses the records loaded from the whole file.
 One file per import can supply X records, and an O file can accompany it.
+Incomplete X and O records count as unread.
 Wait for an import to finish before loading another survey file.
 Project imports merge SPS stations and named SEG P1 shots into the
 [held survey](docs/project.md#the-held-survey) by default.

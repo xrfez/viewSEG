@@ -30,6 +30,10 @@
 ## join parse the preceding S file twice and a project import parse it before refusing.
 ## Ignoring an open failure reported
 ## the wrong reason. Ignoring the chosen SPS kind dropped a readable project original.
+## Skipping the relation field check passed an incomplete X to the geometry builder
+## and hid its unread count in map loads and direct joins.
+## Omitting the relation warning hid the count. Emitting it unconditionally warned
+## about zero unread lines for a complete relation file.
 ## Without `d.close()` at the end of heldPointsAndRollback, the database stayed open until
 ## `main` returned (`fill` captures it, so it lives in main's closure environment), and on
 ## Windows the final removeDir failed with a sharing violation on held-survey.vsdb.
@@ -38,8 +42,8 @@
 
 import std/[assertions, atomics, json, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[filesystem, inbox, jobsurvey, ofile]
-from viewSEG/core/app/surveyrequest import initSpsChoices
+import viewSEG/core/[filekinds, filesystem, inbox, jobs, jobsurvey, ofile]
+from viewSEG/core/app/surveyrequest import initSpsChoices, initSurveyFileSpec, initSurveyRequest
 import viewSEG/core/records/[jobqueries, schema, storeprotocol, surveyparts, surveypoints]
 from viewSEG/core/records/storethread import ask, newStoreThread, openStore, stop
 import viewSEG/core/state {.all.}
@@ -324,6 +328,51 @@ proc main*() =
   writeFile(csv, Csv)
 
   checkSurveyPreflight(root)
+
+  block relationSelection:
+    let mixed = root / "mixed.r"
+    let complete = root / "complete.ops"
+    writeFile(mixed, readFile(Land & ".r") & "\nX\n")
+    copyFile(Land & ".x", complete)
+    let warning = "mixed.r has 1 unread line missing required X/O fields."
+    block mapLoad:
+      var st = start(root / "config-relation-map")
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckLoadSurvey, paths: @[mixed, complete])
+      doAssert st.settle(st.jobs.active.len == 0)
+      let layer = st.survey.findFile(mixed)
+      let companion = st.survey.findFile(complete)
+      doAssert layer >= 0 and not st.survey.layers[layer].suppliesX and companion >= 0 and
+        st.survey.layers[companion].oRecords > 0, "map load staged an incomplete X or lost O"
+      doAssert st.said(warning), "map load omitted the unread relation count"
+      doAssert not st.said("complete.ops has 0 unread lines"), "complete O got an unread warning"
+    block directJoin:
+      var st = start(root / "config-relation-join")
+      defer: discard st.shutdown()
+      st.show()
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
+        {"path": mixed}, {"path": absolutePath(Land & ".s")},
+        {"path": absolutePath(Land & ".x")}, {"path": complete}]}), applied)
+      doAssert applied and not parseJson(reply)["isError"].getBool, reply
+      doAssert st.settle(st.joinReport.serial > 0 and not st.importing and st.jobs.active.len == 0)
+      doAssert st.joinReport.outcome == joJoined, "an incomplete X counted as a second supplier"
+      doAssert st.said(warning), "direct join omitted the unread relation count"
+    block geometryRebuild:
+      let request = initSurveyRequest(@[initSurveyFileSpec(mixed, fkSpsReceiver),
+        initSurveyFileSpec(complete, fkSpsReceiverRelation)])
+      let box = initInbox()
+      let poster = box.poster
+      let jobs = initJobs()
+      let id = jobs.submit(JobSpec(title: "Read the survey originals"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        let g = readGeometry(request, [], ctx, poster)
+        doAssert not toSeq(g.log).anyIt("without a usable record" in it.msg),
+          "geometry rebuild received an incomplete X"
+        doAssert g.table.receivers.len == 96 and g.relationCount(rdReceiver) > 0)
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
 
   block receiverPlanMatchesStoredCount:
     let headers = @[SpsHeader(code: "00", description: "SPS format version num.",

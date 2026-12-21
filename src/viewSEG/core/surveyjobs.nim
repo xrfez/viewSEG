@@ -63,7 +63,7 @@ type Problems = object
   name: string
   told, more: int
   attempted: set[SurveyContent] # Selected SPS record kinds before incomplete rows are skipped.
-  unread: int
+  unreadPoints, unreadRelations: int
 
 proc note(p: var Problems; severity: Severity; text: string; loc = Location()) =
   if p.told < MaxProblems:
@@ -99,9 +99,12 @@ func unreadLines*(n: int): string =
   $n & (if n == 1: " unread line" else: " unread lines")
 
 proc finish(p: var Problems) =
-  if p.unread > 0:
-    p.say(sevWarning, p.name & " has " & unreadLines(p.unread) &
+  if p.unreadPoints > 0:
+    p.say(sevWarning, p.name & " has " & unreadLines(p.unreadPoints) &
       " missing a line, point, easting or northing.")
+  if p.unreadRelations > 0:
+    p.say(sevWarning, p.name & " has " & unreadLines(p.unreadRelations) &
+      " missing required X/O fields.")
   if p.more > 0:
     p.say(sevInfo, $p.more & " more problems in " & p.name & " are not listed.")
 
@@ -265,36 +268,36 @@ func relationKind(r: SpsRelation; domain: RelationDomain): SurveyContent {.inlin
   if r.recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords
 
 proc selectRecords(part: var SpsFile; wanted: set[SurveyContent]; domain: RelationDomain;
-    selected: bool; p: var Problems) =
+    p: var Problems) =
   # Keep file-wide evidence before placement, line mapping or staging can lose a kind.
   if wanted != {}:
     part.points.keepIf(proc (q: SpsPoint): bool = q.pointKind in wanted)
     part.relations.keepIf(proc (r: SpsRelation): bool = r.relationKind(domain) in wanted)
-  let before = part.points.len + part.relations.len
+  let (pointsBefore, relationsBefore) = (part.points.len, part.relations.len)
   var attempted = p.attempted
   part.points.keepIf(proc (q: SpsPoint): bool =
     attempted.incl q.pointKind
     result = not (q.easting.isNaN or q.northing.isNaN) and
       (not q.line.isNaN or q.lineName.len > 0) and (not q.point.isNaN or q.pointName.len > 0))
-  if selected:
-    let revision = part.revision
-    part.relations.keepIf(proc (r: SpsRelation): bool =
-      attempted.incl r.relationKind(domain)
-      result = r.relationFits(revision))
+  let revision = part.revision
+  part.relations.keepIf(proc (r: SpsRelation): bool =
+    attempted.incl r.relationKind(domain)
+    result = r.relationFits(revision))
   p.attempted = attempted
-  p.unread += before - part.points.len - part.relations.len
+  p.unreadPoints += pointsBefore - part.points.len
+  p.unreadRelations += relationsBefore - part.relations.len
 
 proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p: var Problems;
     onPart: proc (part: var SpsFile); prefix = "";
-    onBytes: proc (bytes: openArray[char]) = nil; database = false; selected = false) =
+    onBytes: proc (bytes: openArray[char]) = nil; database = false) =
   ## Reads the SPS file `input.path` (open as `f`, `size` bytes) a chunk at a time
   ## and hands each chunk's records to `onPart`, in the file's order, as
   ## `readSurvey` reads them (the first chunk's revision and layout
   ## kept for the rest; the text of numeric line and point fields left out,
   ## where parseSEG can); its problems go to `p` by line. Of those records it hands on
-  ## only the kinds in `input.contents` (all when none are named) and the points with
-  ## both identifiers and both coordinates. With `selected`, relations must fit the
-  ## chosen layout. Skipped incomplete points and relations count towards `p.unread`.
+  ## only the kinds in `input.contents` (all when none are named). Points need both
+  ## identifiers and both coordinates. X/O records need all required fields, with text
+  ## line and point names usable in SPS 1.0 only. Skipped records count as unread.
   ## Chunks after the first are parsed by `ParseAtOnce` workers while earlier chunks
   ## are handed on: the parse is most of a read.
   var spec = input
@@ -309,7 +312,7 @@ proc eachSpsPart(input: SurveyFileSpec; f: File; size: int64; ctx: JobContext; p
     result = true
     if c.text.len > 0:
       binary += c.blanked
-      c.part.selectRecords(input.contents, domain, selected, p)
+      c.part.selectRecords(input.contents, domain, p)
       onPart(c.part)
       p.take(c.part.log, lineBase)
       lineBase += c.part.order.len
@@ -658,8 +661,8 @@ proc readSurveyFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## Reads survey file `spec.path` on a job. The prefix and name identify the format.
   ## Explicit SPS columns or a record kind let the SPS reader handle an unrecognised prefix.
   ## The layer label uses the name and retained records. As in a join, `lines` maps
-  ## text line names to numbers by name or trailing digits. Incomplete SPS points
-  ## are skipped and counted. Problems go to the log. Raises `IOError` for a
+  ## text line names to numbers by name or trailing digits. Incomplete SPS points and
+  ## X/O records count as unread. Problems go to the log. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
   ## at a cancel. Worker-only.
   ##
@@ -1033,7 +1036,7 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## SPS points need both identifiers and both coordinates. With `overwrite`, each selected
   ## kind present in the file must yield a record under the same rules as Merge. A P1 file
   ## must name a shot. An Overwrite refusal counts P1 records that name no shot as unread.
-  ## Incomplete points and records that fail the layout count as unread. With `spec.contents`,
+  ## Incomplete SPS points and X/O records count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## The caller owns rollback of staged parts.
   assertWorkerThread()
@@ -1104,9 +1107,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
           stage(packRelations(records, section), records)
           start = stop
     let input = spec.forCopy(if kind in SpsKinds: kind else: fkSps)
-    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes,
-      database = true, selected = selected)
-    parsed.unread += problems.unread
+    eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes, database = true)
+    parsed.unread += problems.unreadPoints + problems.unreadRelations
     if selected and contents == {}:
       raise newException(IOError, name & " has no line with " & fitWords(spec.choices) &
         " (" & unreadLines(parsed.unread) & ", nothing imported). You can set its columns " &
@@ -1192,7 +1194,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## description in the same place says (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`) into one geometry with
   ## `opts`' line names, trailing digits and
-  ## components, skipping incomplete SPS points and logging each file's problems. It works out what
+  ## components, skipping incomplete SPS points and X/O records and logging each file's
+  ## problems. It works out what
   ## joining it to open file `session` (`file`) does (`planJoin`), and posts
   ## both (`mkJoining`). It reads the file's keys only: submitted with the
   ## file in `reads`, while readers go on reading it. Progress and a cancel
@@ -1615,7 +1618,7 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
 proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
     ctx: JobContext; to: Poster): SurveyGeometry =
   ## The survey files of `request` read again, as their door describes them, into one
-  ## parseSEG geometry on a job. Incomplete SPS points are skipped.
+  ## parseSEG geometry on a job. Incomplete SPS points and X/O records are skipped.
   ## SPS is read a chunk at a time with `addSps`, each file's X records in the
   ## domain its name gives. SEG P1 is read whole with `addP1`. Each file is placed into the
   ## project's system through `places` (one `FilePlace` a file, as a map load's;
