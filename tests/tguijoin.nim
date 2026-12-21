@@ -1,3 +1,4 @@
+## The added size in raw bytes differed from the file list.
 ## The "Import survey" window in the running frontend, headless, driven by
 ## SDL events as the user's mouse and keyboard send them, on a SEG-D record
 ## whose headers name stations but give (0, 0) coordinates, with the
@@ -101,6 +102,7 @@ import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
 from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
+from viewSEG/view/filetable import sizeText
 import viewSEG/view/theme
 import privatefiles
 import utils/[fixtures, records, waiting]
@@ -698,7 +700,7 @@ proc kindAtImport(name, text, label: string; expected: FileKind; match = false) 
       if result:
         doAssert f.markOf("join.kind " & name & " " & label).size.x > 0, name & " row " & label
         let details = f.markNames("join.details " & name & " ")
-        doAssert details.len == 1 and ($text.len & " bytes") in details[0], "added file size"
+        doAssert details.len == 1 and sizeText(text.len) in details[0], "added file size"
         doAssert ("columns: specification" in details[0]) == (expected != fkP1),
           "only SPS readings have columns"
         doAssert f.markOf("join.preview.kind:" & label).size.x > 0, name & " preview " & label

@@ -4,21 +4,22 @@ from parseSEG/survey/sps import spsAuto
 from ../core/join import SurveyHead
 import ../core/filekinds
 import ../core/app/surveypreview
+from ./filetable import sizeText
 
 func details*(row: SurveyHead; loaded: string; summary: PreviewSummary): string =
-  ## Describe the loaded contents or added size and this row's preview reading.
+  ## Show loaded counts or the file list's formatted size alongside the preview reading.
   ## Compare the record letters with the filename only when it specifies an SPS kind.
   var parts: seq[string] = @[]
   if loaded.len > 0:
     parts.add loaded & " loaded"
   elif row.size >= 0:
-    parts.add $row.size & " bytes"
+    parts.add sizeText(row.size)
   if summary.problem.len > 0:
     parts.add summary.problem
   elif summary.revision != spsAuto:
     let origin =
       if summary.fixed: "saved"
-      elif summary.revisionDeclared: "H00"
+      elif summary.revisionDeclared: "says H00"
       else: "detected"
     parts.add "SPS " & $summary.revision & " (" & origin & ")"
     parts.add "columns: " & (if summary.changed == 0: "specification"
