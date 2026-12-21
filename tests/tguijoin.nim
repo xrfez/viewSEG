@@ -66,6 +66,8 @@
 ## Without disabling Use n, the old proposal stayed active after changing Read as.
 ## Sending an empty edit every frame undid Use 2. Without the reading controls
 ## the selected row could not take the proposal.
+## Rounding each cell up to a pixel put the last band 29 px past the text at 19 px.
+## Leaving the band's origin fractional also missed the first rendered cell.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
 ##   reader's counts and proposed header rows, P1 shown as P1 under .dat and .txt names,
@@ -102,12 +104,13 @@
 
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 from std/times import inMilliseconds
+import imguin/cimgui
 import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
 from viewSEG/core/app/surveypreview import PreviewSummary
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
-import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/[app, fonts, marks, messages, surveypreviewdraw]
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
 from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
@@ -1146,7 +1149,93 @@ proc previewHeldChoices() =
       result = true)
     drive(steps, @[], fx.dir, persist = true)
 
+proc previewCells() =
+  let ctx = igCreateContext(nil)
+  defer: igDestroyContext(ctx)
+  let io = igGetIO_Nil()
+  io.IniFilename = nil
+  io.DisplaySize = ImVec2_c(x: 1600, y: 900)
+  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  var faces: Fonts
+  var log: Messages
+  let assets = currentSourcePath().parentDir.parentDir / "assets" / "fonts"
+  faces.load(EverforestDark, [assets], log)
+  doAssert faces.files[frMono].len > 0
+  withFixtures fx:
+    for rev in [sps21, sps10]:
+      for (name, kind, letter) in [("test.rps", fkSpsReceiver, 'R'), ("test.s", fkSpsSource, 'S'),
+          ("test.sps", fkSpsSource, 'S'), ("test.x", fkSpsRelation, 'X')]:
+        # A wide header leaves room to scroll with all 80 data cells still visible.
+        let path = fx.dir / name
+        writeFile(path, "H00 SPS format version num.     SPS " & $rev & ";" & repeat(' ', 180) &
+          "\n" & letter & repeat('1', 79) & "\n")
+        for edited in [false, true]:
+          var opts = SpsOptions()
+          if edited:
+            var points = specPointColumns(rev)
+            var relations = specRelationColumns(rev)
+            points[pfLine] = Columns(first: 3, last: 9)
+            relations[rfTape] = Columns(first: 3, last: 6)
+            opts.pointColumns = some(points)
+            opts.relationColumns = some(relations)
+          let p = previewSps(readFile(path), opts)
+          doAssert p.revision == rev and p.lines[1].fields.len == 14
+          for size in [DefaultMetrics.fontSize, 19'f32]:
+            igGetStyle().FontSizeBase = size
+            for scroll in [0, 32]:
+              igNewFrame()
+              igSetNextWindowSize(ImVec2_c(x: 1100, y: 700), 0)
+              discard igBegin("Preview", nil, 0)
+              var marks: Marks
+              discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, faces,
+                EverforestDark, marks)
+              let children = igGetCurrentWindow().DC.ChildWindows
+              doAssert children.Size == 1
+              let child = children.Data[]
+              doAssert child.Scroll.x == scroll.float32
+              igSetScrollX_WindowPtr(child, float32(32 - scroll))
+              faces.push(frMono)
+              doAssert igGetFontSize() == size
+              let one = ImFontBaked_FindGlyph(igGetFontBaked(), ImWchar(ord('1')))[]
+              faces.pop()
+              let buf = child.DrawList.VtxBuffer
+              let verts = cast[ptr UncheckedArray[ImDrawVert]](buf.Data)
+              # Recover cell starts from the top left of each rendered 1. The
+              # final 79 are columns 2..80, after the ruler, header and gutter.
+              var cells: seq[float32] = @[]
+              var tensY = 0'f32
+              var units = 0
+              var bands: seq[tuple[left, right: float32]] = @[]
+              for i in 0..<buf.Size:
+                let v = verts[i]
+                if v.uv.x == one.U0 and v.uv.y == one.V0:
+                  if cells.len == 0: tensY = v.pos.y
+                  if units == 0 and v.pos.y > tensY: units = cells.len
+                  cells.add v.pos.x - one.X0
+                # The top edge of each translucent field rectangle.
+                if v.col shr 24 == 80 and i + 3 < buf.Size and
+                    verts[i + 1].pos.x > v.pos.x and verts[i + 1].pos.y == v.pos.y:
+                  bands.add (v.pos.x, verts[i + 1].pos.x)
+              doAssert bands.len == 14, $bands
+              doAssert units > 0 and cells.len >= units + 8 + 79, $cells
+              let start = cells.len - 79
+              const Tolerance = 0.01'f32 # subpixel accumulation over 80 advances
+              doAssert abs(cells[0] - cells[start + 8]) < Tolerance
+              for j in 0..7:
+                doAssert abs(cells[units + j] + one.AdvanceX - cells[start + 10 * j]) < Tolerance
+              for i, field in p.lines[1].fields:
+                let c = field.columns
+                let label = name & " " & $rev & " " & field.name
+                doAssert abs(bands[i].left - cells[start + c.first - 2]) < Tolerance,
+                  label & " left edge missed column " & $c.first
+                let right = cells[start + c.last - 2] + one.AdvanceX
+                doAssert abs(bands[i].right - right) < Tolerance,
+                  label & " right edge missed column " & $c.last
+              igEnd()
+              igRender()
+
 proc main*() =
+  previewCells()
   block addFilesFilter:
     let extensions = ($joinFilters[0].pattern).split(';')
     doAssert "txt" in extensions and "tsv" in extensions,

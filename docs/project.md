@@ -348,7 +348,9 @@ again. A rewrite that keeps the file's size and modification time is not noticed
 reopen the project: Add can miss it too. Changing the file's modification time and adding
 the file again reads its header.
 The lines use a monospaced face under a column ruler and scroll sideways past column 80.
-A tab occupies one marked column.
+Each coloured band spans the columns the SPS reader uses for that field, including
+any spaces in the field. Column 1 starts after the line number. A tab occupies one
+marked column.
 <a id="survey-file-types"></a>
 
 The file row and preview heading show the same kind that Files, Open and Import use.

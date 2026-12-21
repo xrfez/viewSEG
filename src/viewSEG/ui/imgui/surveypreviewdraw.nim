@@ -1,6 +1,7 @@
 ## The preview of a survey file in the "Import survey" window: its first lines in
 ## the monospaced face under a column ruler, scrolling sideways past column 80, drawn
-## as the preview job returned them. The heading shows the kind from the selected
+## with each band spanning its field's first through last columns.
+## The heading shows the kind from the selected
 ## row. A SEG P1's lines are shown as they are. Any other file's lines are the
 ## SPS reader's, each drawn by its verdict: a line the reader passes over (a header, a
 ## comment, a blank) dimmed; a data line with a band behind each field
@@ -45,12 +46,11 @@ func cellsOf(line: SpsPreviewLine): int =
   ## The cells the line takes when drawn (a tab is one).
   line.text.replace("\t", "t").runeLen
 
-proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; cell, height: float32;
+proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; x0, cell, height: float32;
     t: Theme; marks: var Marks) =
   # One row at `pos` (the left edge of the gutter). With `read` the line is the SPS
   # reader's and is drawn by its verdict; without, it is shown as it is.
   let draw = igGetWindowDrawList()
-  let x0 = pos.x + float32(Gutter) * cell
   let (sign, role) = case line.verdict
     of lvNone, lvData: (' ', rlTextDim)
     of lvWarned: ('?', rlWarning)
@@ -187,7 +187,9 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     for line in p.lines: widest = max(widest, line.cellsOf)
     let hasFont = fonts.faces[frMono] != nil
     if hasFont: fonts.push(frMono)
-    let cell = igCalcTextSize("0", nil, false, -1).x
+    # CalcTextSize rounds up to whole pixels. Keep the advance used by RenderText.
+    let cell = ImFont_CalcTextSizeA(igGetFont(), igGetFontSize(), high(float32), 0,
+      "0", nil, nil).x
     let height = igGetTextLineHeightWithSpacing()
     let ruler = rulerMarks(widest, cell)
     var tens, ones: string
@@ -201,7 +203,8 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
         ImGui_ChildFlags_Borders.cint, ImGui_WindowFlags_HorizontalScrollbar.cint):
       let origin = igGetCursorScreenPos()
       let draw = igGetWindowDrawList()
-      let x0 = origin.x + float32(Gutter) * cell
+      # RenderText truncates the starting position once, even when scrolled.
+      let x0 = float32(int(origin.x + float32(Gutter) * cell))
       ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y), u32(t.roles[rlTextDim]),
         tens.cstring, nil)
       ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y + height),
@@ -213,7 +216,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
       let last = min(p.lines.len - 1, first + VisibleLines + 4)
       for i in first..last:
         drawLine(p.lines[i], read, ImVec2_c(x: origin.x, y: origin.y + float32(i + 2) * height),
-          cell, height, t, marks)
+          x0, cell, height, t, marks)
     igEndChild()
     if hasFont: fonts.pop()
     marks.mark("join.preview.box")
