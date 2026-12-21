@@ -42,6 +42,13 @@ func findField*(bands: openArray[ColumnBand]; column: Positive): int =
     if column in band.columns.first..band.columns.last:
       return band.field
 
+func findFieldAt*(bands: openArray[ColumnBand]; x: float32): int =
+  ## Return the field at pixel offset `x` from the text origin, or -1 outside the bands.
+  result = -1
+  for band in bands:
+    if x >= band.x0 and x < band.x1:
+      return band.field
+
 func findRow*(y, top, height: float32; rows: Natural): int =
   ## Return the row at screen coordinate `y`, or -1 outside the visible rows.
   ## `top` is the first row's upper edge and `height` is the positive row height.

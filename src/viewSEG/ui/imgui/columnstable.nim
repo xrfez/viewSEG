@@ -8,10 +8,14 @@ from ../../core/app/surveydraft import backToSpecification
 from ../../core/app/surveypreview import hasSpsReading
 from ../../core/app/surveyrequest import SpsChoices, initSpsChoices, problems, withColumns
 from ../../view/fieldtable import editedColumns, fieldRows
-from ../../view/theme import Theme, rlError
+from ../../view/theme import Theme, rlError, withAlpha
 import marks, style
 
 const ColumnsWidth* = 27'f32 ## Pane width in font-size units.
+
+func fieldColour*(t: Theme; field: Natural): ImU32 {.inline.} =
+  ## The chip and band colour for a zero-based field in specification order.
+  u32(t.series[field mod t.series.len].withAlpha(80))
 
 proc box(name, side: string; at: float32; value: int; failed: bool;
     marks: var Marks): Option[int] =
@@ -35,6 +39,7 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
   ## restores the specification's ranges and clears the fixed header count.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
+  ## Match each field label to its preview band with a colour chip.
   ## Show values and reader diagnostics for the line at `lineIndex`, or no line at -1.
   result = none(SpsChoices)
   let read = kind.hasSpsReading
@@ -77,8 +82,16 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
             break
       let rows = fieldRows(p, kind, opts, lineIndex, relationMap)
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, false)
-      for row in rows:
+      for i, row in rows:
         let name = if row.relation: $row.link else: $row.point
+        let colour = t.fieldColour(i)
+        let pos = igGetCursorScreenPos()
+        let side = igGetFontSize() * 0.7'f32
+        let a = ImVec2_c(x: pos.x, y: pos.y + (igGetFrameHeight() - side) / 2)
+        let b = ImVec2_c(x: a.x + side, y: a.y + side)
+        ImDrawList_AddRectFilled(igGetWindowDrawList(), a, b, colour, 0, 0)
+        marks.markRect("join.column chip " & name & " " & $colour, a, b)
+        igSetCursorPosX(igGetCursorPosX() + igGetFontSize())
         igPushID_Str(name.cstring)
         igAlignTextToFramePadding()
         igTextUnformatted((row.label & (if row.required: " *" else: "")).cstring, nil)

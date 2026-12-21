@@ -391,8 +391,10 @@ records in the first 4 KiB. Mixed SPS records show **SPS**. SEG P1 retains its f
 
 A SEG P1 file shows its lines as they are, with no bands and no marks.
 Any other file shows its lines as the SPS reader takes them, with the choices Import reads
-it with: each field of a point or relation line has a band behind it, one colour per
-field, from the columns the reader uses. A line the reader passes over (an H record, a
+it with. Each field of a point or relation line has a band behind the columns the reader
+uses. Its colour matches the chip beside the field in **Columns**. The eight colours repeat
+from the ninth field. Hover over a band to see the field name and range (for example,
+`Easting, columns 47-55`) and any problem with that field on that line. A line the reader passes over (an H record, a
 comment, a blank line) is dimmed. A data line with a field warning is marked `?`, a line
 that does not read is marked `!`, and the failing fields of both are underlined. Below the
 preview, a sentence tells you how many record lines (the lines marked `!` and the data

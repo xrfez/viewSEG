@@ -132,6 +132,11 @@
 ## rejected range prevented correction. Without committing the edit, the band and file
 ## summary still use the specification. Taking the whole width missed the scrollbar.
 ## Unconditionally returning the pane result discarded edits to Header rows.
+## Without the field chips and band tips, the colour checks and both Easting
+## hovers failed. Appending empty problems added a blank line to the tip.
+## Looking up a field outside the bands indexed the labels at -1.
+## Treating every band as a point lost the relation label. Picking without
+## a click changed the displayed line on hover. Ignoring band edges named Line.
 ## The old first size and partial row height failed the preview layout checks.
 ## Without the minimum row count, a short window tried to draw a negative number of rows.
 ## Drawing a held reading for any NoJob showed held.s's columns and sentence under
@@ -1220,6 +1225,12 @@ proc previewDrawn() =
         doAssert f.has("join.preview.gutter ! 3"), "the relation with a missing name reads"
         f.followsReader("1 of all 2 record lines read with these columns;" &
           " 1 does not (first: line 3, Source line)."))
+    steps.add Step(name: "hover a relation band", act: proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("join.preview.band 2 srcLine").centre),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.preview.tip ") == @["join.preview.tip Source line, columns 14-29"],
+        "the relation band did not name Source line"
+      result = true)
     steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
       removeFile(gone)
       f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
@@ -1461,6 +1472,29 @@ proc previewHeight() =
         if result:
           doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
             "Columns did not start at the first data line"),
+      Step(name: "hover column 50 of line 15", act: proc (f: FrameInfo) =
+        let east = f.markOf("join.preview.band 15 easting")
+        f.moveMouse(vec2(east.pos.x + east.size.x * 3.5 / 9, east.centre.y)),
+        done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
+          "hover picked a line without a click"
+        for field in SpsPointField:
+          let colour = $u32(f.theme.series[ord(field) mod 8].withAlpha(80))
+          let key = $field & " " & colour
+          if f.markOf("join.column chip " & key).size.x <= 0 or
+              f.markOf("join.preview.colour 15 " & key).size.x <= 0:
+            failures.add "chip and band must share the series colour for " & $field
+        if f.markNames("join.preview.tip ") != @["join.preview.tip Easting, columns 47-55"]:
+          failures.add "column 50 did not name Easting and its columns"
+        result = true),
+      Step(name: "hover unread Easting", act: proc (f: FrameInfo) =
+        f.moveMouse(f.markOf("join.preview.band 17 easting").centre),
+        done: proc (f: FrameInfo): bool =
+        let problem = f.core.latestSurveyPreview.get.lines[16][pfEasting].problem
+        if f.markNames("join.preview.tip ") !=
+            @["join.preview.tip Easting, columns 47-55\n" & problem]:
+          failures.add "the band tip lost line 17's Easting problem"
+        result = true),
       Step(name: "click unread line 17", act: proc (f: FrameInfo) =
         let line = f.markOf("join.preview.gutter ! 17")
         doAssert line.size.x > 0, "line 17 is not visible as unread"

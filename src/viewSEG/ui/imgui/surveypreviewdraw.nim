@@ -4,7 +4,7 @@
 ## its field's first through last columns. The heading shows the kind from the selected row. A SEG
 ## P1's lines are shown as they are. The SPS reader gives each line of any other file a verdict. A
 ## line it passes over (a header, a comment or a blank) is dimmed. A data line has a band behind
-## each field (`view/columnbands`), one colour per field. A field warning marks the line `?` and a
+## each field (`view/columnbands`), matching its chip. A field warning marks the line `?` and a
 ## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
 ## lines, edit Header rows and Read as or accept the count the reader proposes. Below the lines,
 ## the count names the first unread line and the field that keeps it from reading, if any.
@@ -24,6 +24,7 @@ import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/filekinds
 import ../../core/app/[surveypreview, surveyrequest]
+from ../../core/app/surveycolumns import PointLabels, RelationLabels
 import ../../view/[columnbands, theme]
 from ../../view/fieldtable import previewCount, shownLine
 import columnstable, fonts, marks, style
@@ -33,7 +34,6 @@ const
   TabMark = "\xE2\x86\x92" ## "→": the one-column mark a tab is shown as
   Gutter = 6               ## cells before the text: the mark and the line number
   RulerRows = 2
-  BandAlpha = 80'u8
 
 type ColumnPick* = object
   ## The preview window's clicked SPS line. Zero follows the first data line.
@@ -66,11 +66,13 @@ proc drawLine(line: SpsPreviewLine; read, picked: bool; pos: ImVec2_c; x0, cell,
   let flagged = line.verdict in {lvWarned, lvUnread}
   if not dimmed:
     for band in line.columnBands(cell):
-      let colour = t.series[band.field mod t.series.len].withAlpha(BandAlpha)
-      ImDrawList_AddRectFilled(draw, ImVec2_c(x: x0 + band.x0, y: pos.y),
-        ImVec2_c(x: x0 + band.x1, y: pos.y + height), u32(colour), 0, 0)
-      marks.markRect("join.preview.band " & $line.number & " " & line.fields[band.field].name,
-        ImVec2_c(x: x0 + band.x0, y: pos.y), ImVec2_c(x: x0 + band.x1, y: pos.y + height))
+      let colour = t.fieldColour(band.field)
+      let a = ImVec2_c(x: x0 + band.x0, y: pos.y)
+      let b = ImVec2_c(x: x0 + band.x1, y: pos.y + height)
+      ImDrawList_AddRectFilled(draw, a, b, colour, 0, 0)
+      let key = $line.number & " " & line.fields[band.field].name
+      marks.markRect("join.preview.band " & key, a, b)
+      marks.markRect("join.preview.colour " & key & " " & $colour, a, b)
   if flagged:
     for band in line.columnBands(cell):
       if line.fields[band.field].problem.len > 0:
@@ -184,11 +186,22 @@ proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, hei
     let clipMin = ImDrawList_GetClipRectMin(draw)
     let clipMax = ImDrawList_GetClipRectMax(draw)
     if read and igIsWindowHovered(ImGui_HoveredFlags_AllowWhenBlockedByActiveItem.cint) and
-        igIsMouseHoveringRect(clipMin, clipMax, true) and
-        igIsMouseClicked_Bool(ImGui_MouseButton_Left.cint, false):
+        igIsMouseHoveringRect(clipMin, clipMax, true):
       let row = findRow(igGetMousePos().y, dataTop, height, visible)
       if row >= 0 and p.lines[first + row].verdict != lvNone:
-        pick.line = p.lines[first + row].number
+        let line {.cursor.} = p.lines[first + row]
+        if igIsMouseClicked_Bool(ImGui_MouseButton_Left.cint, false):
+          pick.line = line.number
+        let field = line.columnBands(cell).findFieldAt(igGetMousePos().x - x0)
+        if field >= 0:
+          let label = if line.recordType in {'X', 'O'}: RelationLabels[SpsRelationField(field)]
+            else: PointLabels[SpsPointField(field)]
+          let value = line.fields[field]
+          var tip = label & ", columns " & $value.columns
+          if value.problem.len > 0:
+            tip.add "\n" & value.problem
+          setWrappedTooltip(tip.cstring)
+          marks.markRect("join.preview.tip " & tip, clipMin, clipMax)
     for row in 0..<visible:
       let line {.cursor.} = p.lines[first + row]
       let y = dataTop + float32(row) * height
@@ -205,6 +218,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   ## with their proposed header count disabled and their record count labelled "Previous reading".
   ## A column problem is shown under the Columns pane while the last lines stay visible.
   ## A file read failure replaces the lines. The pane returns edits through the same reading.
+  ## Hover a band to see its field, column range and any problem on that line.
   ## Keep the clicked record in `pick` while it remains in the SPS preview.
   ## The lines fill the available height in whole rows above `reservedHeight` pixels
   ## for the controls that follow the preview. The ruler stays at the top of the box.
