@@ -4,6 +4,7 @@
 ## Showing an unknown size printed -1. Dropping a column problem hid the missing field.
 ## Ignoring saved or declared revisions called them detected. Counting zero records
 ## as a different letter warned on matching names.
+## The former details string had no independently addressable file cells.
 import std/[assertions, options, strutils]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, join]
@@ -19,7 +20,13 @@ proc main*() =
     let large = SurveyHead(size: 167_772_160)
     doAssert large.details("", PreviewSummary()) == "167.8 MB", "large file size"
   block added:
-    let words = row.details("", summarize(p, SpsOptions()))
+    let summary = summarize(p, SpsOptions())
+    let cells = row.fileCells("", summary)
+    doAssert cells.name == "job.r" and cells.kind == "SPS R", "file identity cells"
+    doAssert cells.count == "81 B" and cells.revision == "SPS 2.1 (detected)"
+    doAssert cells.columns == "specification" and cells.unread == "1"
+    doAssert cells.notice == "The filename and preview records differ (R 2, S 1)."
+    let words = row.details("", summary)
     doAssert "81 B" in words and "SPS 2.1 (detected)" in words, "revision source"
     doAssert "columns: specification" in words and "unread in preview: 1" in words
     doAssert "R 2" in words and "S 1" in words and "differ" in words, "mixed letters"
@@ -31,7 +38,11 @@ proc main*() =
     relations[rfRcvIndex] = Columns()
     let opts = SpsOptions(revision: sps21, pointColumns: some(points),
       relationColumns: some(relations))
-    let words = row.details("12 receiver points", summarize(p, opts))
+    let summary = summarize(p, opts)
+    let cells = row.fileCells("12 receiver points", summary)
+    doAssert cells.count == "12 receiver points loaded", "loaded count cell"
+    doAssert cells.revision == "SPS 2.1 (saved)" and cells.columns == "CHANGED (3)"
+    let words = row.details("12 receiver points", summary)
     doAssert "12 receiver points loaded" in words and "81 B" notin words
     doAssert "SPS 2.1 (saved)" in words and "columns: CHANGED (3)" in words
   block names:
@@ -40,14 +51,25 @@ proc main*() =
       let head = SurveyHead(file: JoinFile(path: name), kind: name.namedKind, done: true)
       let declared = SpsPreview(revision: sps10, revisionDeclared: true,
         lines: @[SpsPreviewLine(recordType: letter)])
-      let words = head.details("", summarize(declared, SpsOptions()))
+      let summary = summarize(declared, SpsOptions())
+      let cells = head.fileCells("", summary)
+      doAssert cells.revision == "SPS 1.0 (says H00)" and cells.notice == "", name
+      let words = head.details("", summary)
       doAssert "SPS 1.0 (says H00)" in words and "differ" notin words, name
     let unknown = SurveyHead(file: JoinFile(path: "job.dat"), kind: fkUnknown, done: true)
     doAssert "differ" notin unknown.details("", summarize(p, SpsOptions())), "unnamed kind"
   block unavailable:
+    let cells = SurveyHead().fileCells("", PreviewSummary())
+    doAssert cells.kind == "reading..." and cells.count == "", "still reading"
+    let problem = row.fileCells("", summarize(p, SpsOptions()), "Easting has no columns")
+    doAssert problem.columns == "Easting has no columns" and problem.revision == "" and
+      problem.unread == "", "held column problem"
     doAssert SurveyHead().details("", PreviewSummary()) == "", "unknown size"
   block rawFile:
     let raw = SurveyHead(kind: fkP1, size: 15, done: true)
+    let cells = raw.fileCells("", PreviewSummary())
+    doAssert cells.kind == "SEG P1" and cells.count == "15 B" and cells.revision == "" and
+      cells.columns == "" and cells.unread == "" and cells.notice == "", "P1 cells"
     doAssert raw.details("", PreviewSummary()) == "15 B", "P1 has no SPS verdicts"
 
 when isMainModule: main()

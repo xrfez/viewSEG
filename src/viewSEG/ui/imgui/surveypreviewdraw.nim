@@ -27,7 +27,9 @@ import ../../core/app/[surveypreview, surveyrequest]
 from ../../core/app/surveycolumns import PointLabels, RelationLabels
 import ../../view/[columnbands, theme]
 from ../../view/fieldtable import editedColumns, FieldRow, previewCount, shownLine
+from ../../view/surveyrows import surveyKindLabel
 import columnstable, fonts, marks, style
+export surveyKindLabel
 from explainmenu import setWrappedTooltip
 
 const
@@ -43,12 +45,6 @@ type ColumnPick* = object
 func shownText(line: SpsPreviewLine): string =
   ## The line as drawn: every tab is one cell, so the columns stay the reader's.
   result = line.text.replace("\t", TabMark)
-
-func surveyKindLabel*(kind: FileKind): string =
-  ## The file kind shown on a survey row and its preview.
-  case kind
-  of fkP1: "SEG P1"
-  else: $kind
 
 func cellsOf(line: SpsPreviewLine): int =
   ## The cells the line takes when drawn (a tab is one).

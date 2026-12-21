@@ -30,9 +30,9 @@
 ## nothing the headers say replaces them, and "As the headers say" in the
 ## dropdown takes one back.
 ##
-## **The preview:** the arrow `>` shows a row's lines. The first ticked file is shown
-## by default. The outlined `v` hides the lines until another selection or program exit.
-## A loaded file's name labels its tick box. An added file's name is plain text.
+## **The preview:** click a file row or its arrow `>` to show its lines. The first ticked
+## file is shown by default. Its `v` hides the lines until another selection or program exit.
+## Loaded files have a separate tick box.
 ## An added row gets its kind from the units lookup. The preview job
 ## reads each ticked file with that kind for its row summary. Only the selected
 ## file keeps its lines, including when selected while unticked.
@@ -314,16 +314,65 @@ func source(row: SurveyHead; st: AppState): PreviewSource =
   PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
     kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
 
-proc drawDetails(ui: JoinUi; st: AppState; row: SurveyHead; loaded: string;
-    choices: SpsChoices; t: Theme; marks: var Marks): PreviewSummary =
-  let path = row.file.path
+func singleLine(text: string): string =
+  text.multiReplace([("\r\n", " "), ("\r", " "), ("\n", " ")])
+
+proc rowSummary(ui: JoinUi; st: AppState; path: string): PreviewSummary =
   let job = if ui.previewed.path == path: ui.previewJob else: ui.summaries.getOrDefault(path).job
   result = st.previewSummary(job)
-  let problem = columnProblem(row.kind, choices.problems, choices.readAs)
-  let words = row.details(loaded, result, problem)
-  igSameLine(0, -1)
-  dim(words, t)
-  marks.mark("join.details " & path.extractFilename & " " & words)
+
+proc drawFileRow(ui: var JoinUi; path: string; cells: SurveyRowCells; expanded: bool;
+    addedIndex: int; on: var bool; drop: var int; marks: var Marks): (ImVec2_c, ImVec2_c) =
+  # Submit the row controls before the spanning selectable so they get the click first.
+  igPushID_Str(path.cstring)
+  igTableNextRow(0, 0)
+  discard igTableSetColumnIndex(0)
+  let arrow = if expanded: "v" else: ">"
+  if igSelectable_Bool((arrow & "###lines").cstring, false, 0, ImVec2_c()):
+    ui.linesHidden = expanded
+    ui.selected = path
+  marks.marked("join.select " & cells.name)
+  marks.mark("join.selector " & cells.name & " " & arrow & " " & $igGetItemID())
+  tip(if expanded: "Hide the first lines" else: "Show this file's first lines below")
+  if addedIndex < 0:
+    discard igTableSetColumnIndex(1)
+    if igCheckbox("##include", addr on):
+      if on: ui.unticked.delete(ui.unticked.find(path))
+      else: ui.unticked.add path
+    marks.marked("join.survey " & cells.name)
+    tip("Include this file in the import")
+  else:
+    discard igTableSetColumnIndex(8)
+    if igSmallButton(IconRemove.cstring): drop = addedIndex
+    marks.marked("join.leave " & cells.name)
+    tip("Leave it out")
+
+  discard igTableSetColumnIndex(2)
+  let pos = igGetCursorScreenPos()
+  let flags = ImGui_SelectableFlags_SpanAllColumns.cint
+  if igSelectable_Bool("##file", expanded, flags, ImVec2_c(x: 0, y: igGetTextLineHeight())):
+    ui.linesHidden = false
+    ui.selected = path
+  result = (igGetItemRectMin(), igGetItemRectMax())
+  marks.marked("join.row " & cells.name)
+  let words = cells.details
+  tip(path & "\n" & words)
+  igSetCursorScreenPos(pos)
+  let name = cells.name.singleLine
+  igTextUnformatted(name.cstring, nil)
+  marks.mark("join.name " & cells.name)
+  marks.mark("join.details " & cells.name & " " & words)
+  if addedIndex >= 0:
+    marks.mark("join.added " & cells.name)
+  let columns = if cells.notice.len > 0: "Records differ   " & cells.columns else: cells.columns
+  discard igTableSetColumnIndex(3)
+  igTextUnformatted(cells.kind.cstring, nil)
+  marks.mark("join.kind " & cells.name & " " & cells.kind)
+  for i, cell in [cells.revision, cells.count, columns, cells.unread]:
+    discard igTableSetColumnIndex(cint(i + 4))
+    let text = cell.singleLine
+    igTextUnformatted(text.cstring, nil)
+  igPopID()
 
 proc updateSummaries(ui: var JoinUi; st: var AppState; heads: seq[SurveyHead]) =
   var current: Table[string, RowJob]
@@ -350,10 +399,9 @@ proc close*(ui: var JoinUi; st: var AppState) =
 proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
-  ## are drawn in the monospaced face of `fonts`. The effective row's selector is
-  ## outlined. Its toggle hides the lines and stops preview requests until the
-  ## next selection. Ticked rows still get summaries. A held reading is drawn only
-  ## when it belongs to the outlined row.
+  ## are drawn in the monospaced face of `fonts`. The table clips cells to one line
+  ## and highlights the shown file. The arrow hides its lines until the next selection.
+  ## Ticked rows still get summaries. A held reading belongs to the shown file.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -415,7 +463,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     var gate = ImportGate()
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
     var rows: seq[SurveyHead] # every file row, ticked or not, in order
-    var selectors: seq[(ImVec2_c, ImVec2_c)]
+    var rowRects: seq[(ImVec2_c, ImVec2_c)] = @[]
     # A file added that is on the map now (Import loaded it) is listed with
     # the loaded ones, ticked: not twice.
     var a = 0
@@ -426,21 +474,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         ui.added.delete(a)
       else: inc a
     let expandedRow = ui.previewRow(st)
-    template selectRow(path: string; name: string) =
-      let expanded = expandedRow == rows.high
-      let label = if expanded: "v" else: ">"
-      if igSelectable_Bool((label & "###lines").cstring, false, 0,
-          ImVec2_c(x: igGetFontSize() * 1.2, y: 0)):
-        ui.linesHidden = expanded
-        ui.selected = path
-        ui.previewed = PreviewSource()
-        ui.columnPick = ColumnPick()
-        ui.previewJob = NoJob
-      selectors.add (igGetItemRectMin(), igGetItemRectMax())
-      marks.marked("join.select " & name)
-      marks.mark("join.selector " & name & " " & label & " " & $igGetItemID())
-      tip(if expanded: "Hide the first lines" else: "Show this file's first lines below")
-      igSameLine(0, -1)
     var ask: seq[JoinFile]
     template headOf(f: JoinFile): SurveyHead =
       block:
@@ -448,18 +481,43 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         if h < 0 or ui.checkHeads: ask.add f
         if h >= 0: st.heads[h] else: SurveyHead(file: f)
     var loaded = 0
-    for li in 0 ..< st.survey.layers.len:
-      template l: untyped = st.survey.layers[li]
-      if l.origin == loSurveyFile and st.isMadePath(l.path):
-        # the O file made from the X file: made again with each X file, never chosen
+    for layer in st.survey.layers:
+      if layer.origin == loSurveyFile and st.isMadePath(layer.path):
+        # The generated O file is rebuilt from X and is never an import choice.
         inc loaded
-        igTextUnformatted((l.name & "  (O, made from the X file)").cstring, nil)
-        marks.marked("join.survey " & l.name)
-        tip(l.path & "\nMade from the X file when none is chosen; it is made again when " &
+        let name = layer.name.singleLine
+        igTextUnformatted((name & "  (O, made from the X file)").cstring, nil)
+        marks.marked("join.survey " & layer.name)
+        tip(layer.path & "\nMade from the X file when none is chosen; it is made again when " &
           "another X file is imported.")
-      elif l.origin == loSurveyFile:
+
+    var drop = -1
+    let table = igBeginTable("##survey files", 9, ImGui_TableFlags_SizingStretchSame.cint,
+      ImVec2_c(), 0)
+    if table:
+      const Fixed = ImGui_TableColumnFlags_WidthFixed.cint
+      const Stretch = ImGui_TableColumnFlags_WidthStretch.cint
+      let font = igGetFontSize()
+      igTableSetupColumn("##lines", Fixed, font, 0)
+      igTableSetupColumn("##include", Fixed, font, 0)
+      igTableSetupColumn("File", Stretch, 2, 0)
+      igTableSetupColumn("Kind", Stretch, 1, 0)
+      igTableSetupColumn("Reads as", Stretch, 2, 0)
+      igTableSetupColumn("Count / size", Stretch, 1.5, 0)
+      igTableSetupColumn("Columns", Stretch, 2, 0)
+      igTableSetupColumn("Unread", Stretch, 1.5, 0)
+      igTableSetupColumn("##remove", Fixed, 1.4 * font, 0)
+      igTableHeadersRow()
+      let style = igGetStyle()
+      igPushStyleVar_Vec2(ImGui_StyleVar_FramePadding.cint,
+        ImVec2_c(x: style.FramePadding.x, y: 0))
+      # Selectable extends by half the item spacing on each side of the text.
+      igPushStyleVar_Vec2(ImGui_StyleVar_ItemSpacing.cint,
+        ImVec2_c(x: 0, y: 2 * style.CellPadding.y))
+      igPushTextWrapPos(-1)
+    for l in st.survey.layers:
+      if l.origin == loSurveyFile and not st.isMadePath(l.path):
         inc loaded
-        igPushID_Str(l.path.cstring)
         let f = JoinFile(path: l.path, kind: l.kind.joinKind)
         let loadedHead = SurveyHead(file: f, kind: l.kind, done: true, size: l.size,
           modified: l.modified, head: headUnitOf(l.gridUnit))
@@ -471,46 +529,38 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
           (cached.size != l.size or cached.modified != l.modified)
         let row = if changed: cached else: loadedHead
         rows.add row
-        selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
-        if igCheckbox((l.name & "  (" & row.kind.surveyKindLabel & ")").cstring, addr on):
-          if on: ui.unticked.delete(ui.unticked.find(l.path))
-          else: ui.unticked.add l.path
-        marks.marked("join.survey " & l.name)
-        marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
-        tip(l.path & "\n" & l.summary)
         let input = st.importRow(row.file)
         let choices = input.choices.get(l.spsChoices)
-        let summary = ui.drawDetails(st, row, l.summary, choices, t, marks)
-        igPopID()
+        let summary = ui.rowSummary(st, l.path)
+        if table:
+          let problem = columnProblem(row.kind, choices.problems, choices.readAs)
+          let cells = row.fileCells(l.summary, summary, problem)
+          rowRects.add ui.drawFileRow(l.path, cells, expandedRow == rows.high, -1, on, drop, marks)
         if on:
           files.add input
           gate.checkRow(row, choices, summary)
           heads.add(if useLayerUnit and not changed: loadedHead else: cached)
-    var drop = -1
-    for a in 0 ..< ui.added.len:
-      igPushID_Str(ui.added[a].path.cstring)
-      if igSmallButton(IconRemove.cstring): drop = a
-      marks.marked("join.leave " & ui.added[a].path.extractFilename)
-      tip("Leave it out")
-      igSameLine(0, -1)
+    for a in 0..<ui.added.len:
       let row = headOf(ui.added[a])
       heads.add row
       rows.add row
       ui.added[a].kind = row.file.kind
-      let label = if row.done: row.kind.surveyKindLabel else: "reading..."
-      selectRow(ui.added[a].path, ui.added[a].path.extractFilename)
-      igTextUnformatted((ui.added[a].path.extractFilename & "  (" & label &
-        ")").cstring, nil)
-      marks.mark("join.added " & ui.added[a].path.extractFilename)
-      marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
-      tip(ui.added[a].path)
       let input = st.importRow(ui.added[a])
       let choices = input.choices.get(SpsChoices())
-      let summary = ui.drawDetails(st, row, "", choices, t, marks)
-      igPopID()
+      let summary = ui.rowSummary(st, row.file.path)
+      if table:
+        var on = true
+        let problem = columnProblem(row.kind, choices.problems, choices.readAs)
+        let cells = row.fileCells("", summary, problem)
+        rowRects.add ui.drawFileRow(row.file.path, cells, expandedRow == rows.high, a,
+          on, drop, marks)
       files.add input
       gate.checkRow(row, choices, summary)
+    if table:
+      igPopTextWrapPos()
+      igPopStyleVar(2)
+      igEndTable()
     let shownRow = ui.previewRow(st)
     if drop >= 0:
       result.commands.add Command(kind: ckSurveyDraft, draftFile: ui.added[drop])
@@ -541,11 +591,9 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     ui.updateSummaries(st, heads)
     if shownRow >= 0:
       let row = rows[shownRow]
-      # Draw the highlight after all selectors have handled clicks and the fallback is known.
-      let (a, b) = selectors[shownRow]
-      ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
-        igGetStyle().FrameRounding, thickness = 1, flags = 0)
-      marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
+      if table:
+        let (a, b) = rowRects[shownRow]
+        marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
       if ui.previewed.path == row.file.path and ui.previewJob == st.latestSurveyPreviewJob:
         # Keep Match to and both option headings below the lines. Their expanded content
         # and the last import report can scroll with the rest of the window.

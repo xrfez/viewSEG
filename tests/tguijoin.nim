@@ -67,9 +67,10 @@
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
 ## Without the closed flag, hiding bad.s left its lines visible.
-## Selecting by added name reopened hidden lines. Using the previous frame's path
-## left the arrow on bad.s when reopening outlined good.s. Detaching the loaded
-## name from its checkbox left the invalid draft checked. Counting the generated O
+## Wrapped details were 45 px high at a 420 px window width. An inert added name
+## left its lines hidden. The old loaded name unticked the file and cleared its warning.
+## Using the previous frame's path left the arrow on bad.s when reopening on good.s.
+## Counting the generated O
 ## layer as a choice put the preview past the last row with every file unticked.
 ## Ignoring the selected file left good.s shown after clicking the arrow for bad.s.
 ## Ignoring the ticks chose held.r again on reopening.
@@ -118,6 +119,8 @@
 ## Clicking as the retry warning appeared missed the button during footer layout.
 ## With the old blank selectors the added rows have no visible selection controls.
 ## With index-based IDs, removing the preceding file changes the surviving selector's ID.
+## Without the row's focus mark, the Tab check stalled on the new control.
+## Without a spanning selectable, a click on Kind left the previous file shown.
 ## Without fitting on open, Import survey reopened outside the smaller main window.
 ## Clicking View without opening Grids failed with "open Import survey from View did not happen".
 ## Fitting every frame or when only bringing the dialog forward moved it back after a drag.
@@ -199,7 +202,8 @@ proc click(f: FrameInfo; at: Vec2) =
 proc focused(f: FrameInfo): string =
   ## The window's control that has the keyboard focus; "" for none.
   for n in ["join.file", "join.file units", "join.select survey.s", "join.select survey.r",
-      "join.select survey.x", "join.survey survey.s", "join.survey survey.r",
+      "join.select survey.x", "join.row survey.s", "join.row survey.r", "join.row survey.x",
+      "join.survey survey.s", "join.survey survey.r",
       "join.survey survey.x", "join.add", "join.survey units", "join.unit options",
       "join.line options",
       "join.trailing digits", "join.line names", "join.components", "join.coordinates",
@@ -295,14 +299,16 @@ proc joinWindow() =
         doAssert f.markOf("join.line options").pos.y > f.markOf("join.unit options").pos.y
         f.shot("join-window.png"))
     var seen: seq[string]
+    step("focus a file row", proc (f: FrameInfo) =
+      f.click(f.markOf("join.name survey.s").centre), proc (f: FrameInfo): bool =
+      doAssert f.focused == "join.row survey.s", "click did not focus the file row"
+      result = true)
     step("Tab moves between the controls", proc (f: FrameInfo) =
-      let w = f.markOf("join")
-      f.click(vec2(w.pos.x + w.size.x - 30, w.pos.y + 60)) # its background: the focus
       f.pressKey(skTab, true)
       f.pressKey(skTab, false), proc (f: FrameInfo): bool =
       let now = f.focused
       if now.len > 0 and now notin seen: seen.add now
-      if now.len > 0 and seen.len < 4:
+      if seen.len < 4:
         f.pressKey(skTab, true)
         f.pressKey(skTab, false)
       seen.len >= 4)
@@ -1057,6 +1063,24 @@ proc previewDrawn() =
       done: summariesReady)
     steps.add Step(name: "an unselected file has no data", act: proc (f: FrameInfo) = discard,
       done: checkUnselected)
+    var wide = 0'f32
+    steps.add Step(name: "the file table stays one line per row at 420 pixels",
+      act: proc (f: FrameInfo) =
+      wide = f.markOf("join").size.x
+      igSetWindowSize_Str("###join", ImVec2_c(x: 420, y: 920), 0),
+      done: proc (f: FrameInfo): bool =
+      result = f.markOf("join").size.x == 420
+      if result:
+        let height = f.markOf(f.markNames("join.details bad.s ")[0]).size.y
+        let line = igGetTextLineHeight()
+        doAssert height == line, "420 px file row text height " & $height & " vs " & $line
+        let delta = f.markOf("join.name bad.s").pos.y - f.markOf("join.name good.s").pos.y
+        let pitch = line + 2 * igGetStyle().CellPadding.y
+        doAssert delta == pitch, "420 px file row height " & $delta & " vs " & $pitch
+        echo "tguijoin: 420 px file row text height ", height, ", row pitch ", delta)
+    steps.add Step(name: "restore width for the preview", act: proc (f: FrameInfo) =
+      igSetWindowSize_Str("###join", ImVec2_c(x: wide, y: 920), 0),
+      done: proc (f: FrameInfo): bool = f.markOf("join").size.x == wide)
     var requestedBad = false
     steps.add Step(name: "a file with a bad line", minFrames: 1, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
@@ -1064,7 +1088,7 @@ proc previewDrawn() =
         doAssert f.has("join.preview.reading") and not f.has("join.preview.line 7"),
           "the request frame shows the previous file's lines"
         doAssert f.has("join.selected bad.s") and not f.has("join.selected good.s") and
-            f.markOf("join.selected bad.s").centre == f.markOf("join.select bad.s").centre,
+            f.markOf("join.selected bad.s").size.x > 0,
           "the row asking for the preview is not highlighted"
         requestedBad = true
       result = requestedBad and f.has("join.preview.line 8")
@@ -1092,11 +1116,13 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "reopening keeps lines hidden", act: proc (f: FrameInfo) = discard,
       done: hidden)
-    steps.add Step(name: "an added name leaves lines hidden", minFrames: 20,
+    steps.add Step(name: "an added file name shows its lines",
       act: proc (f: FrameInfo) =
       let name = f.markOf("join.added good.s")
       doAssert name.size.x > 0, "missing added name"
-      f.click(name.centre), done: hidden)
+      f.click(name.centre), done: proc (f: FrameInfo): bool =
+      doAssert f.has("join.selected good.s"), "added name did not select good.s"
+      result = f.has("join.preview.line 7"))
     steps.add Step(name: "show the bad file with its arrow", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
       f.has("join.preview.under 8 easting"))
@@ -1133,9 +1159,12 @@ proc previewDrawn() =
         doAssert f.markNames("join.column ").len == 0, "P1 showed column boxes"
         doAssert f.markNames("join.columns.back.").len == 0, "SEG P1 showed Back"
         f.shot("preview-p1-dat.png"))
-    steps.add Step(name: "a P1 named .txt has a P1 preview", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.select land.txt").centre), done: proc (f: FrameInfo): bool =
-      result = f.has("join.selected land.txt") and f.has("join.preview.line 3")
+    steps.add Step(name: "click the Kind cell to show a P1 file named .txt",
+      act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.kind land.txt SEG P1").centre),
+      done: proc (f: FrameInfo): bool =
+      doAssert f.has("join.selected land.txt"), "Kind cell did not select land.txt"
+      result = f.has("join.preview.line 3")
       if result:
         doAssert f.has("join.kind land.txt SEG P1"), "Add did not identify the P1 named .txt"
         doAssert f.has("join.preview.kind:SEG P1"), "the .txt P1 did not get a P1 preview")
@@ -1381,8 +1410,8 @@ proc previewHeldChoices() =
         let layer = f.core.survey.findFile(path)
         doAssert layer >= 0 and f.core.survey.layers[layer].spsChoices == draft,
           "hidden file lost its choices")
-    steps.add Step(name: "the loaded arrow shows its lines", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.select held.r").centre), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "the loaded file name opens its valid preview", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.name held.r").centre), done: proc (f: FrameInfo): bool =
       f.markOf("join.preview.line 3").size.x > 0)
     var columns = specPointColumns(sps21)
     columns[pfNorthing] = Columns()
@@ -1392,12 +1421,20 @@ proc previewHeldChoices() =
       done: proc (f: FrameInfo): bool =
       f.checkFooter("held.r: Northing has no columns.")
       result = true)
-    steps.add Step(name: "a click on the name unticks the row", act: proc (f: FrameInfo) =
-      # Well right of the box, on the name: the box and its label are one control.
-      let box = f.markOf("join.survey held.r")
-      f.click(Vec2(x: box.pos.x + 70, y: box.centre.y)), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "hide the loaded file's lines", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select held.r").centre),
+      done: proc (f: FrameInfo): bool = f.markNames("join.selected ").len == 0)
+    steps.add Step(name: "a loaded file name shows its lines and leaves it ticked",
+      act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.name held.r").centre),
+      done: proc (f: FrameInfo): bool =
+      f.checkFooter("held.r: Northing has no columns.")
+      result = f.markOf("join.selected held.r").size.x > 0)
+    steps.add Step(name: "the tick box unticks the loaded row", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.survey held.r").centre),
+      done: proc (f: FrameInfo): bool =
       doAssert f.markNames("join.gate ").len == 0, "unticked draft checked"
-      doAssert f.markOf("join.selected held.r").size.x > 0, "name changed the preview"
+      doAssert f.markOf("join.selected held.r").size.x > 0, "tick box changed the preview"
       result = true)
     steps.add Step(name: "close with held.r unticked", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =

@@ -318,27 +318,28 @@ four warnings for unreadable headers.
 
 <a id="survey-file-rows"></a>
 
-**File rows.** A loaded file shows the points and relations kept from its last read.
-Once available, an added file's size appears as in the file list, for example **167.8 MB**.
+**File rows.** The table keeps each file on one line. Hover over a row to read
+its full path and details when cells are clipped. A loaded file shows the points
+and relations kept from its last read. An added file shows its size once available.
 Each ticked file keeps its row summary even when the preview is hidden. For SPS files, a revision
 the reading specifies shows **(saved)** (a saved choice, or the preview revision a column
 edit kept); otherwise **(says H00)** when the header states the revision, else **(detected)**
-from the records. **columns: specification** means all fields
-use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
+from the records. **specification** in the **Columns** cell means all fields
+use that revision's ranges. **CHANGED (n)** counts the fields whose ranges
 differ, including omitted fields. The unread count covers only the previewed lines.
 SEG P1 has no SPS columns or unread marks. Closing Import survey cancels background
 reads for row summaries and clears those summaries.
 
 If a filename specifies one SPS kind and the preview reads another record letter,
-the row shows the counts by letter and flags the difference. For example, a file
+the row says **Records differ** and its tooltip gives the counts by letter. For example, a file
 named `job.r` with S records keeps its **SPS R** label. The warning leaves
 **Read as** and Import unchanged.
 
 **The preview.** Project > Survey > Import survey initially shows the first lines of the
-first ticked file. Click a file's `>` to show its lines, or the outlined `v` to hide them.
-A click on a loaded file's name ticks or unticks it. The lines stay hidden even if you
-reopen the window, until you show a file's lines or restart viewSEG. Hiding the lines
-keeps your import choices.
+first ticked file. Click a file row, including its name or `>`, to show its lines.
+Click the separate checkbox to include or exclude a loaded file. Click the highlighted
+row's `v` to hide its lines. The lines stay hidden across window opens until you show
+a file's lines or restart viewSEG. Hiding the lines keeps your import choices.
 While the selected file is being read, the window says so. A read failure or cancellation
 appears in the preview and stays there if you clear finished jobs.
 Import survey checks file stamps when it opens, you add files, you start an import, and
@@ -446,7 +447,7 @@ file with no H00 is not read again as another revision. Changing **Read as** aft
 keeps the typed ranges and that revision. **Back to the specification** below
 **Columns** restores that revision's standard ranges and clears the fixed **Header rows**
 count. It keeps **Read as** and overrides any custom ranges and header count saved with
-the file in the project. The file row then shows `columns: specification`. Back is
+the file in the project. The file row then shows **specification** in **Columns**. Back is
 dimmed when the file uses standard ranges and has no fixed header count, even if you
 typed the standard ranges yourself or saved them with the file.
 SEG P1 uses fixed columns.
