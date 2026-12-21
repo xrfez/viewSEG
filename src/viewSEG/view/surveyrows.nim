@@ -8,10 +8,13 @@ from ./filetable import sizeText
 
 type SurveyRowCells* = object
   ## One survey file's display cells. Empty strings leave a cell blank.
-  name*, kind*, revision*: string
-  count*: string  ## Loaded points and relations, or the size of an added file.
-  columns*, unread*: string
-  notice*: string ## Filename and record-letter mismatch, if any.
+  name*: string     ## Filename without its directory.
+  kind*: string     ## Survey file type, or "reading..." while the header is pending.
+  revision*: string ## SPS revision and how it was chosen.
+  count*: string    ## Loaded points and relations, or the size of an added file.
+  columns*: string  ## Specification, count of changed fields, or reading problem.
+  unread*: string   ## Number of unread lines in the SPS preview.
+  notice*: string   ## Filename and record-letter mismatch, if any.
 
 func surveyKindLabel*(kind: FileKind): string =
   ## Return the file kind as shown in Import survey.

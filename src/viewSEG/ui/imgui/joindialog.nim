@@ -525,7 +525,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       # Selectable extends by half the item spacing on each side of the text.
       igPushStyleVar_Vec2(ImGui_StyleVar_ItemSpacing.cint,
         ImVec2_c(x: 0, y: 2 * style.CellPadding.y))
-      igPushTextWrapPos(-1)
     for l in st.survey.layers:
       if l.origin == loSurveyFile and not st.isMadePath(l.path):
         inc loaded
@@ -569,7 +568,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       files.add input
       gate.checkRow(row, choices, summary)
     if table:
-      igPopTextWrapPos()
       igPopStyleVar(2)
       igEndTable()
     let shownRow = ui.previewRow(st)
