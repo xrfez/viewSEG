@@ -48,8 +48,8 @@ check recording kinds and trace orders, and step through the results.
 SEG P1 files only) to match stations to an open seismic file or put the survey on
 [the map](docs/user/QUICKSTART.md#the-map) alone. The [preview](docs/project.md#survey-file-rows)
 matches SPS fields to coloured bands and shows values from the first data line until you
-click another record. As you edit column ranges, it counts how many lines read and keeps
-the last reading visible if a range needs correcting.
+click another record. You can edit ranges, check how many lines read and restore standard
+columns and automatic header detection together.
 Files, Open and Import use the same [survey file kinds](docs/project.md#survey-file-types).
 When the filename gives no kind, the map uses the records loaded from the whole file.
 One file per import can supply X records, and an O file can accompany it.

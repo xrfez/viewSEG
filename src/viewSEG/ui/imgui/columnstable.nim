@@ -4,9 +4,9 @@ import std/options
 import imguin/cimgui
 import parseSEG/survey/sps
 from ../../core/filekinds import FileKind
-from ../../core/app/surveydraft import backToSpecification
 from ../../core/app/surveypreview import hasSpsReading
-from ../../core/app/surveyrequest import SpsChoices, initSpsChoices, problems, withColumns
+from ../../core/app/surveyrequest import SpsChoices, atSpecification, backToSpecification,
+  initSpsChoices, problems, withColumns
 from ../../view/fieldtable import editedColumns, fieldRows
 from ../../view/theme import Theme, rlError, withAlpha
 import marks, style
@@ -37,6 +37,7 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
     problem: string; t: Theme; marks: var Marks): Option[SpsChoices] =
   ## Return the whole reading when a changed box loses focus, Enter accepts it, or Back
   ## restores the specification's ranges and clears the fixed header count.
+  ## Dim Back for standard ranges with no fixed header count, including explicit ranges.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
   ## Match each field label to its preview band with a colour chip.
@@ -139,10 +140,9 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
     igPopTextWrapPos()
     marks.mark("join.columns.problem " & problem)
   if read:
-    let restored = choices.backToSpecification
-    igBeginDisabled(choices == restored)
+    igBeginDisabled(choices.atSpecification)
     if igButton("Back to the specification", ImVec2_c()):
-      result = some(restored)
+      result = some(choices.backToSpecification)
     igEndDisabled()
     let disabled = (igGetItemFlags() and ImGui_ItemFlags_Disabled.cint) != 0
     marks.mark("join.columns.back.disabled " & $disabled)

@@ -2,11 +2,25 @@
 ## Ignoring edits in changed hid a reset of a kept reading. Leaving an empty
 ## row in place of its previous choices must restore the project's reading.
 ## Resetting the entire reading dropped Read as. Back must clear both maps and fixed header rows.
+## Comparing stored options rejected explicit standard maps. Ignoring either
+## map or the header count dimmed Back for a changed reading.
 import std/[assertions, options]
-from parseSEG/survey/sps import sps21, sraSources, specPointColumns, specRelationColumns
+from parseSEG/survey/sps import sps10, sps21, sraSources, specPointColumns,
+  specRelationColumns
 import viewSEG/core/app/[surveydraft, surveyrequest]
 
 proc main*() =
+  block standardRanges:
+    let points = some(specPointColumns(sps10))
+    let links = some(specRelationColumns(sps10))
+    doAssert initSpsChoices(sps10, points, links, readAs = sraSources).atSpecification,
+      "explicit standard maps should dim Back"
+    doAssert not initSpsChoices(sps10, points, links, headerLines = 1).atSpecification,
+      "fixed headers should enable Back"
+    doAssert not initSpsChoices(sps10, some(specPointColumns(sps21)), links).atSpecification,
+      "changed point ranges should enable Back"
+    doAssert not initSpsChoices(sps10, points, some(specRelationColumns(sps21))).atSpecification,
+      "changed relation ranges should enable Back"
   var draft: SurveyDraft
   let kept = initSpsChoices(sps21, some(specPointColumns(sps21)),
     some(specRelationColumns(sps21)), headerLines = 2, readAs = sraSources)

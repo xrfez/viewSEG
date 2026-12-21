@@ -137,6 +137,8 @@
 ## Looking up a field outside the bands indexed the labels at -1.
 ## Treating every band as a point lost the relation label. Picking without
 ## a click changed the displayed line on hover. Ignoring band edges named Line.
+## Comparing the stored choices directly kept Back enabled after retyping
+## the specification's Easting range.
 ## The old first size and partial row height failed the preview layout checks.
 ## Without the minimum row count, a short window tried to draw a negative number of rows.
 ## Drawing a held reading for any NoJob showed held.s's columns and sentence under
@@ -1592,6 +1594,20 @@ proc previewHeight() =
         f.pressKey(skTab, true)
         f.pressKey(skTab, false), done: proc (f: FrameInfo): bool =
         f.core.latestSurveyPreviewReceived and f.markNames("join.column error ").len == 0),
+      Step(name: "retype the standard Easting start", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column easting From").centre),
+        done: proc (f: FrameInfo): bool = f.typing),
+      Step(name: "restore column 47", act: proc (f: FrameInfo) =
+        f.typeText("47"), done: proc (f: FrameInfo): bool = true),
+      Step(name: "commit the standard start", act: proc (f: FrameInfo) =
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false), done: proc (f: FrameInfo): bool =
+        let opts = f.core.latestSurveyPreviewOptions
+        result = f.core.latestSurveyPreviewReceived and
+          opts.pointColumns == some(specPointColumns(sps21))
+        if result:
+          doAssert f.markOf("join.columns.back.disabled true").size.x > 0,
+            "Back stayed enabled for an explicit specification map"),
       Step(name: "point into the lines box", act: proc (f: FrameInfo) =
       f.moveMouse(f.markOf("join.preview.box").centre),
       done: proc (f: FrameInfo): bool = true),

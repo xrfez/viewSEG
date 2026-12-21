@@ -45,11 +45,11 @@ func revision*(c: SpsChoices): SpsRevision {.inline.} =
   c.revision
 
 func pointColumns*(c: SpsChoices): lent Option[SpsPointColumns] {.inline.} =
-  ## The station ranges, absent for the revision's standard columns.
+  ## The station ranges. A missing map uses the revision's standard columns.
   c.pointColumns
 
 func relationColumns*(c: SpsChoices): lent Option[SpsRelationColumns] {.inline.} =
-  ## The relation ranges, absent for the revision's standard columns.
+  ## The relation ranges. A missing map uses the revision's standard columns.
   c.relationColumns
 
 func headerLines*(c: SpsChoices): int {.inline.} =
@@ -87,6 +87,18 @@ func withColumns*(c: SpsChoices; field: SpsRelationField; columns: Columns;
   var links = c.relationColumns.get(specRelationColumns(revision))
   links[field] = columns
   result.relationColumns = some(links)
+
+func backToSpecification*(choices: SpsChoices): SpsChoices {.inline.} =
+  ## Restore the specification's ranges and clear the fixed header count.
+  ## Preserve the revision and Read as. The caller stores the explicit edit.
+  initSpsChoices(revision = choices.revision, readAs = choices.readAs)
+
+func atSpecification*(c: SpsChoices): bool =
+  ## Whether Back would leave the ranges and header count unchanged.
+  let points = specPointColumns(c.revision)
+  let links = specRelationColumns(c.revision)
+  result = c.headerLines == 0 and c.pointColumns.get(points) == points and
+    c.relationColumns.get(links) == links
 
 func problems*(c: SpsChoices): seq[ColumnProblem] =
   ## All issues with the chosen ranges under this record rule. Empty means usable.

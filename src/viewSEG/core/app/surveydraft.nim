@@ -1,7 +1,7 @@
 ## Temporary SPS readings for the rows in Import survey. Absence lets the
 ## project supply its saved reading, even after an explicit reset was forgotten.
 import std/[options, tables]
-from surveyrequest import SpsChoices, initSpsChoices, readAs, revision
+from surveyrequest import SpsChoices
 
 type SurveyDraft* = object ## Edits indexed by the original file's absolute path.
   entries: Table[string, SpsChoices]
@@ -20,11 +20,6 @@ proc edit*(draft: var SurveyDraft; path: string; choices: Option[SpsChoices]) =
     draft.entries[path] = choices.get
   else:
     draft.entries.del(path)
-
-func backToSpecification*(choices: SpsChoices): SpsChoices {.inline.} =
-  ## Restore the specification's ranges and clear the fixed header count.
-  ## Preserve the revision and Read as. Store the result as an explicit edit.
-  initSpsChoices(revision = choices.revision, readAs = choices.readAs)
 
 proc forget*(draft: var SurveyDraft) {.inline.} =
   ## Discard all edits when clearing the survey or changing projects.
