@@ -321,8 +321,9 @@ four warnings for unreadable headers.
 **File rows.** A loaded file shows the points and relations kept from its last read.
 Once available, an added file's size appears as in the file list, for example **167.8 MB**.
 Each ticked file keeps its row summary even when the preview is hidden. For SPS files, a revision
-fixed by a saved choice shows **(saved)**; otherwise **(says H00)** when the header
-states the revision, else **(detected)** from the records. **columns: specification** means all fields
+the reading specifies shows **(saved)** (a saved choice, or the preview revision a column
+edit kept); otherwise **(says H00)** when the header states the revision, else **(detected)**
+from the records. **columns: specification** means all fields
 use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
 differ, including omitted fields. The unread count covers only the previewed lines.
 SEG P1 has no SPS columns or unread marks. Closing Import survey cancels background
@@ -407,7 +408,9 @@ X and O use relation fields. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
 ends. Press Enter or Tab, or click elsewhere, to apply a box and reread the preview.
 Clear either box to omit a field. The first edit starts from the preview revision's
-specification unless the file already has chosen ranges. SEG P1 uses fixed columns.
+specification unless the file already has chosen ranges, and keeps that revision, so a
+file with no H00 is not read again as another revision. Changing **Read as** afterwards
+keeps the typed ranges and that revision. SEG P1 uses fixed columns.
 
 For an SPS file, **Header rows** starts at the project's saved count or zero.
 **Use n** copies the reader's proposal into the box. The proposal counts the lines

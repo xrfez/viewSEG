@@ -63,9 +63,13 @@ func readAs*(c: SpsChoices): SpsReadAs {.inline.} =
 func withColumns*(c: SpsChoices; field: SpsPointField; columns: Columns;
     revision: SpsRevision): SpsChoices =
   ## Replace one point range, starting a missing map at the preview revision's specification.
-  ## The caller supplies the preview's resolved revision. Use `Columns()` to omit the field.
+  ## The first typed range keeps that revision when none is chosen yet, so a later read
+  ## does not detect again. An already chosen revision stays. The caller supplies the
+  ## preview's resolved revision. Use `Columns()` to omit the field.
   ## Call `problems` to check the resulting choices.
   result = c
+  if result.revision == spsAuto:
+    result.revision = revision
   var points = c.pointColumns.get(specPointColumns(revision))
   points[field] = columns
   result.pointColumns = some(points)
@@ -73,9 +77,13 @@ func withColumns*(c: SpsChoices; field: SpsPointField; columns: Columns;
 func withColumns*(c: SpsChoices; field: SpsRelationField; columns: Columns;
     revision: SpsRevision): SpsChoices =
   ## Replace one relation range, starting a missing map at the preview revision's specification.
-  ## The caller supplies the preview's resolved revision. Use `Columns()` to omit the field.
+  ## The first typed range keeps that revision when none is chosen yet, so a later read
+  ## does not detect again. An already chosen revision stays. The caller supplies the
+  ## preview's resolved revision. Use `Columns()` to omit the field.
   ## Call `problems` to check the resulting choices.
   result = c
+  if result.revision == spsAuto:
+    result.revision = revision
   var links = c.relationColumns.get(specRelationColumns(revision))
   links[field] = columns
   result.relationColumns = some(links)

@@ -3,15 +3,100 @@
 ## Without the endpoint checks idle boxes edited, blank retained the opposite
 ## endpoint or an omitted field could not restart. An unread record hid later data.
 ## Starting each edit over lost omitted fields and the other record type's ranges.
+## Leaving the revision at auto re-read a typed 1.0 range as 2.1.
 
-import std/[assertions, options]
+import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
-import viewSEG/core/filekinds
-from viewSEG/core/app/surveyrequest import initSpsChoices, withColumns, revision,
-  headerLines, readAs, pointColumns, relationColumns
-import viewSEG/view/fieldtable
+import viewSEG/core/[filekinds, inbox, jobs, join, survey, surveyjobs, surveyread]
+import viewSEG/core/app/[surveydraft, surveypreview, surveyrequest]
+import viewSEG/view/[fieldtable, surveyrows]
+import utils/[fixtures, waiting]
+
+proc putAt(line: var string; col: int; text: string) =
+  for i, c in text:
+    line[col - 1 + i] = c
+
+proc sourceLine(): string =
+  ## SPS 1.0 S, no H00: line WEST, implied-decimal easting 451234.5.
+  result = repeat(' ', 80)
+  result[0] = 'S'
+  result.putAt(2, "WEST")
+  result.putAt(23, "101")
+  result.putAt(26, "1")
+  result.putAt(27, "G1")
+  result.putAt(47, " 4512345")
+  result.putAt(56, "  10000005")
 
 proc main*() =
+  block typedRangeKeepsPreviewRevision:
+    let text = sourceLine() & "\n"
+    let preview = previewSps(text)
+    doAssert preview.revision == sps10, "preview did not detect 1.0"
+    doAssert not preview.revisionDeclared, "H00 was not in the file"
+    let east = Columns(first: 48, last: 55)
+    let edit = initSpsChoices().withColumns(pfEasting, east, preview.revision)
+    let opts = SpsOptions(revision: edit.revision, pointColumns: edit.pointColumns,
+      relationColumns: edit.relationColumns, headerLines: edit.headerLines,
+      readAs: edit.readAs)
+    let again = previewSps(text, opts)
+    doAssert again.revision == sps10 and again.lines[0][pfEasting].value == 451234.5,
+      "read after the edit was " & $again.revision & " easting " &
+      $again.lines[0][pfEasting].value
+    doAssert again.lines[0][pfLine].problem.len == 0, again.lines[0][pfLine].problem
+    doAssert edit.revision == sps10, "typed range left the revision at auto"
+    let later = edit.withColumns(pfNorthing, Columns(first: 56, last: 64), sps21)
+    doAssert later.revision == sps10, "later edit replaced the preview revision"
+    let summary = summarize(again, opts)
+    doAssert summary.fixed and summary.changed == 1, "changed " & $summary.changed
+    let words = SurveyHead(file: JoinFile(path: "west.s")).details("", summary)
+    doAssert "SPS 1.0 (saved)" in words and "CHANGED (1)" in words, words
+    let linked = initSpsChoices().withColumns(rfRecord, Columns(first: 8, last: 10), sps10)
+    doAssert linked.revision == sps10, "relation range left the revision at auto"
+    let still = linked.withColumns(rfTape, Columns(), sps21)
+    doAssert still.revision == sps10, "relation edit replaced the preview revision"
+    withFixtures fx:
+      let path = fx.dir / "west.s"
+      writeFile(path, text)
+      var draft: SurveyDraft
+      draft.edit(path, some(edit))
+      doAssert draft.choices(path).get.revision == sps10, "draft left the revision at auto"
+      let kept = importChoices(none(SpsChoices), draft.choices(path).get)
+      doAssert kept.revision == sps10 and kept.pointColumns == edit.pointColumns,
+        "kept choices dropped the preview revision"
+      let spec = initSurveyFileSpec(path, fkSps, draft.choices(path).get)
+      let read = spec.readSurvey(text).sps
+      doAssert read.revision == sps10 and read.points[0].easting == 451234.5,
+        "Import parser read " & $read.revision & " easting " & $read.points[0].easting
+      doAssert read.points[0].lineName == "WEST", "line name " & read.points[0].lineName
+      var named = false
+      for d in read.log:
+        if "not a number" in d.msg: named = true
+      doAssert not named, "WEST was not a number"
+      let asSources = initSpsChoices(edit.revision, edit.pointColumns, edit.relationColumns,
+        edit.headerLines, sraSources)
+      doAssert asSources.revision == edit.revision and
+        asSources.pointColumns == edit.pointColumns, "Read as rebuilt the ranges"
+      let forced = initSurveyFileSpec(path, fkSps, asSources).readSurvey(text).sps
+      doAssert forced.revision == sps10 and forced.points[0].easting == 451234.5,
+        "Read as changed the revision or easting"
+      var layer: SurveyLayer
+      let pl = addr layer
+      let box = initInbox()
+      let poster = box.poster
+      let jobs = initJobs()
+      let door = spec
+      let id = jobs.submit(JobSpec(title: "Import the typed range"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}:
+          pl[] = readSurveyFile(door, ctx, poster))
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+      doAssert layer.spsChoices.revision == sps10, "Import stored " &
+        $layer.spsChoices.revision
+      doAssert layer.points[prSource].len == 1, "Import kept no source"
+      doAssert layer.points[prSource].index.x(0) == 451234.5, "Import easting " &
+        $layer.points[prSource].index.x(0)
+
   block committedEndpoints:
     let span = Columns(first: 47, last: 55)
     let unchanged = none(int)
@@ -59,7 +144,7 @@ proc main*() =
     let east = Columns(first: 48, last: 55)
     let edit = start.withColumns(pfTime, Columns(), sps10).withColumns(rfTape, Columns(), sps10).
       withColumns(pfEasting, east, sps10)
-    doAssert edit.revision == spsAuto and edit.headerLines == 3 and edit.readAs == sraSources
+    doAssert edit.revision == sps10 and edit.headerLines == 3 and edit.readAs == sraSources
     var points = specPointColumns(sps10)
     points[pfTime] = Columns()
     points[pfEasting] = east
