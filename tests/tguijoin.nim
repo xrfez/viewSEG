@@ -78,6 +78,7 @@
 ## Rounding each cell up to a pixel put the last band 29 px past the text at 19 px.
 ## Swapping thickness and flags aborted in ImDrawList::AddRect on the first tab.
 ## Counting bytes put the tab box one cell too far right after a degree sign.
+## Forcing c.first to 1 tripped the check before the glyph lookup.
 ## Leaving the band's origin fractional also missed the first rendered cell.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
@@ -1344,6 +1345,7 @@ proc previewCells() =
               for i, field in p.lines[1].fields:
                 let c = field.columns
                 let label = name & " " & $rev & " " & field.name
+                doAssert c.first >= 2, label & " starts before the first rendered 1"
                 doAssert abs(bands[i].left - cells[start + c.first - 2]) < Tolerance,
                   label & " left edge missed column " & $c.first
                 let right = cells[start + c.last - 2] + one.AdvanceX

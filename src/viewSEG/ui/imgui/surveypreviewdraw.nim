@@ -1,15 +1,12 @@
-## The preview of a survey file in the "Import survey" window: its first lines in
-## the monospaced face under a column ruler, scrolling sideways past column 80, drawn
-## with each band spanning its field's first through last columns.
-## The heading shows the kind from the selected
-## row. A SEG P1's lines are shown as they are. Any other file's lines are the
-## SPS reader's, each drawn by its verdict: a line the reader passes over (a header, a
-## comment, a blank) dimmed; a data line with a band behind each field
-## (`view/columnbands`), one colour per field; a data line with a field warning marked
-## `?` and a line that does not read marked `!`, the failing fields of both underlined.
-## Above them, edit Header rows and Read as or accept the count the reader
-## proposes. Counts appear below. A tab is shown as one marked column. A file that cannot be
-## read shows why in the preview's place.
+## In "Import survey", the first lines of a file are drawn as the preview job returned them. They
+## use a monospaced face under a column ruler and scroll sideways past column 80. Each band spans
+## its field's first through last columns. The heading shows the kind from the selected row. A SEG
+## P1's lines are shown as they are. The SPS reader gives each line of any other file a verdict. A
+## line it passes over (a header, a comment or a blank) is dimmed. A data line has a band behind
+## each field (`view/columnbands`), one colour per field. A field warning marks the line `?` and a
+## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
+## lines, edit Header rows and Read as or accept the count the reader proposes. Counts appear below.
+## A tab is shown as one marked column. A file that cannot be read shows why in the preview's place.
 ##
 ## The drawn rows are marked for tests, only for the lines in view:
 ## `join.preview.line N`, `join.preview.dim N` (passed over), `join.preview.gutter <sign> N`,
