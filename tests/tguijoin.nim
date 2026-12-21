@@ -57,8 +57,13 @@
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
 ## Without the closed flag, hiding bad.s left its lines visible.
-## Without the shown path comparison good.s had the wrong selector. Treating every
-## name as clicked restarted the preview of exact.dat every frame.
+## Selecting by added name reopened hidden lines. Using the previous frame's path
+## left the arrow on bad.s when reopening outlined good.s. Detaching the loaded
+## name from its checkbox left the invalid draft checked. Counting the generated O
+## layer as a choice put the preview past the last row with every file unticked.
+## Ignoring the selected file left good.s shown after clicking the arrow for bad.s.
+## Ignoring the ticks chose held.r again on reopening.
+## Replacing the fallback on every ticked row skipped the first added file.
 ## Repeated menu clicks selected the first file when the window reopened.
 ## Omitting row details hid added file sizes and loaded counts. Summarizing every
 ## row duplicated the selection. Ignoring an unchanged reading repeated the job.
@@ -334,7 +339,7 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
     f.core.survey.layers[r].points[prReceiver].len == Channels
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
-proc openImport(): Step =
+proc openImport(firstShown = ""): Step =
   var clicked = false
   result = Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
     f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
@@ -342,7 +347,11 @@ proc openImport(): Step =
     if not clicked and item.size.x > 0:
       clicked = true
       f.click(item.centre)
-    f.markOf("join.add").size.x > 0)
+    result = f.markOf("join.add").size.x > 0
+    if result and firstShown.len > 0:
+      doAssert f.markNames("join.selected ") == @["join.selected " & firstShown] and
+        f.markNames("join.selector " & firstShown & " v ").len == 1,
+        "reopened arrow and outline disagree on " & firstShown)
 
 proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
   ## Project > Import survey..., Add files... (the test's dialog answers),
@@ -461,6 +470,13 @@ proc overwriteSurvey() =
         createDir(shots)
         doAssert f.savePng(shots / "import-survey-merge.png")
       result = true)
+    steps.add Step(name: "leave every file out", act: clickMark("join.survey " &
+      sps.r.extractFilename), done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.selected ").len == 0, "preview without a ticked file"
+      result = true)
+    steps.add Step(name: "include receivers again", act: clickMark("join.survey " &
+      sps.r.extractFilename), done: proc (f: FrameInfo): bool =
+      f.markOf("join.selected " & sps.r.extractFilename).size.x > 0)
     steps.add Step(name: "merge with the box off", act: clickMark("join.run"),
       done: proc (f: FrameInfo): bool =
       result = f.finished()
@@ -855,7 +871,9 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
-      f.has("join.select gone.s"))
+      result = f.has("join.select gone.s")
+      if result:
+        doAssert f.has("join.selected good.s"), "first added file was not selected")
     steps.add Step(name: "the first file is previewed with bands, its header row dimmed",
       act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 7")
@@ -928,7 +946,19 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "reopening keeps lines hidden", act: proc (f: FrameInfo) = discard,
       done: hidden)
+    steps.add Step(name: "an added name leaves lines hidden", minFrames: 20,
+      act: proc (f: FrameInfo) =
+      let name = f.markOf("join.added good.s")
+      doAssert name.size.x > 0, "missing added name"
+      f.click(name.centre), done: hidden)
     steps.add Step(name: "show the bad file with its arrow", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
+      f.has("join.preview.under 8 easting"))
+    steps.add Step(name: "close while showing bad.s", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      not f.joinWindow.shown)
+    steps.add openImport("good.s")
+    steps.add Step(name: "show bad.s again", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
       f.has("join.preview.under 8 easting"))
     steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) =
@@ -1058,11 +1088,14 @@ proc previewDrawn() =
       result = f.has("join.preview.failed")
       if result: doAssert not f.has("join.preview.line 1"))
     var failedJob = NoJob
+    steps.add Step(name: "hide the failed preview", act: proc (f: FrameInfo) =
+      failedJob = f.previewJob("gone.s")
+      f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
+      f.selector("gone.s", ">").len > 0)
     steps.add Step(name: "reselecting a restored file submits a fresh preview",
       act: proc (f: FrameInfo) =
-      failedJob = f.previewJob("gone.s")
       writeFile(gone, readFile(good))
-      f.click(f.markOf("join.name gone.s").centre), done: proc (f: FrameInfo): bool =
+      f.click(f.markOf("join.select gone.s").centre), done: proc (f: FrameInfo): bool =
       doAssert f.previewJob("gone.s") != failedJob, "reselecting did not reread the file"
       if not f.has("join.preview.reading"):
         doAssert not f.has("join.preview.failed"), "the restored file still shows its error"
@@ -1131,6 +1164,7 @@ proc previewDrawn() =
 proc previewHeldChoices() =
   withFixtures fx:
     let path = fx.dir / "held.r"
+    let source = fx.surveySps().s
     var station = initSpsPoint(pkReceiver)
     (station.line, station.point, station.index, station.easting, station.northing) =
       (1.0, 2.0, 1, 300000.0, 5000000.0)
@@ -1145,7 +1179,8 @@ proc previewHeldChoices() =
     steps.add Step(name: "open the default project", act: proc (f: FrameInfo) = discard,
       done: proc (f: FrameInfo): bool = f.core.inProject and f.core.recordsReady)
     steps.add Step(name: "hold the original with saved choices", act: proc (f: FrameInfo) =
-      f.apply(Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, choices: choices)],
+      f.apply(Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, choices: choices),
+        JoinFile(path: source)],
         joinUnits: JoinUnits(survey: suMetres))), done: proc (f: FrameInfo): bool =
       f.core.joinReport.outcome == joMapOnly and f.core.survey.layers.len > 0)
     steps.add openImport()
@@ -1198,7 +1233,23 @@ proc previewHeldChoices() =
       let box = f.markOf("join.survey held.r")
       f.click(Vec2(x: box.pos.x + 70, y: box.centre.y)), done: proc (f: FrameInfo): bool =
       doAssert f.markNames("join.gate ").len == 0, "unticked draft checked"
+      doAssert f.markOf("join.selected held.r").size.x > 0, "name changed the preview"
       result = true)
+    steps.add Step(name: "close with held.r unticked", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      not f.joinWindow.shown)
+    steps.add openImport(source.extractFilename)
+    steps.add Step(name: "replace the survey with the ticked sources", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.overwrite").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.replacement").size.x > 0)
+    steps.add Step(name: "import without held.r", act: proc (f: FrameInfo) =
+      initialSerial = f.core.joinReport.serial
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > initialSerial and not f.core.importing
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly and
+          f.core.project.doc.store.sources == Shots and f.core.project.doc.store.receivers == 0,
+          "Import kept held.r")
     drive(steps, @[], fx.dir, persist = true)
 
 proc previewCells() =
