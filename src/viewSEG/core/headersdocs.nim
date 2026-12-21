@@ -41,7 +41,7 @@ type
     hoSetsPrevious = "sets.previous"          ## Show the previous channel-set page.
     hoSetsNext = "sets.next"                  ## Show the next channel-set page.
     hoFollow = "follow-pointer"               ## Use the pointer trace when no trace is selected.
-    hoTraceTab = "trace-tab"                  ## Choose Header, Data or Edits for the selected traces.
+    hoTraceTab = "trace-tab"                  ## Choose Header, Data or Edits.
     hoEdits = "trace.edits"                   ## List the edits on the trace.
     hoVendor = "trace.vendor"                 ## Expand or fold the trace's decoded vendor blocks.
     hoAsDisplayed = "as-displayed"            ## Show samples with the plot's edits and processing.
@@ -155,7 +155,7 @@ func headersTip*(o: HeadersOption): string =
     $ttHeader & " shows the trace header fields. " & $ttData & " shows the samples. " &
       $ttEdits & " lists the edits."
   of hoEdits:
-    "See each edit on the trace, its source, when it applies and where to remove it."
+    "See each edit on the trace, where it comes from and when it applies."
   of hoVendor: "Expand or fold the trace's decoded vendor headers."
   of hoAsDisplayed:
     "The samples after the edits (kills, polarity reversals), the polarity of the plot " &

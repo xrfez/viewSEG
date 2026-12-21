@@ -2909,17 +2909,14 @@ holds, read-only, in four tabs:
   processing: what the status bar's amplitude reads); the row at the time under the pointer in the plot is marked and
   kept in view. A line says so when the file gives no sample interval (the times then
   count samples, 1 ms each) or a trace has no samples. **Edits** lists what each edit
-  does, where it comes from, when it applies and where to remove or change it. It shows
-  the file's edits, the project rules and receiver move in force, cached pick marks
-  and auxiliary correlation marks. A file's auxiliary mark is cleared with
-  Right-click the trace > Correlate auxiliary trace > In this file. When the
-  first-break overlay is off, a line says to
-  turn it on to list pick marks. Rules, station moves and auxiliary marks are listed
-  once exclusive work on that file finishes, and a line names that work until then.
-  A pick is removed with Edit > File memory... > Remove, which forgets every edit and
-  pick of the file; only an agent can replace an agent's pick mark. Right-click an edit
-  mark and choose **All edits of
-  this trace** to open the tab for that trace. If several traces share the mark, the
+  does, where it comes from and when it applies. It shows the file's edits, the project
+  rules and receiver move in force, cached pick marks (with the plot's note when a mark
+  no longer matches the live pick or its settings) and auxiliary correlation marks. When
+  the first-break overlay is off, a line says to turn it on to list pick marks; when no
+  plot shows the trace's file, a line says to show the record with the overlay on. Rules,
+  station moves and auxiliary marks are listed once exclusive work on that file
+  finishes, and a line names that work until then. Right-click an edit mark and choose
+  **All edits of this trace** to open the tab for that trace. If several traces share the mark, the
   menu offers **All edits of these traces**, and the tab shows the first 32.
 - **Trace table:** a row per trace of the record shown, or of **The whole file**, with
   the header fields you choose as columns (**Columns...**: the keys the plot and the map

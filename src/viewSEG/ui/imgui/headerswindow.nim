@@ -1159,7 +1159,6 @@ proc drawTraceEdits(st: AppState; t: Theme; marks: var Marks) =
           if line.what.len > 0: parts.add line.what
           if line.source.len > 0: parts.add line.source
           if line.since.len > 0: parts.add line.since
-          if line.undo.len > 0: parts.add line.undo
           let text = parts.join(" · ")
           igPushTextWrapPos(0)
           igTextUnformatted(text.cstring, nil)

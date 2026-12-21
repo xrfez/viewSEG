@@ -1,10 +1,12 @@
 ## The Edits tab reads the file and project edits of the chosen trace.
 ## Returning an empty list from editsOn fails "expected four edit rows and the pick note".
 ## Omitting the edits read from the Headers response fails "the agent's edit rows are missing".
-## Naming Edit > Undo for a file auxiliary mark fails
-## "the file auxiliary mark must name In this file".
 ## Leaving out the overlay line fails "expected four edit rows and the pick note".
 ## Leaving out the exclusive-work line fails "exclusive work left no note of the held rows".
+## Guarding station moves by the seismic check fails "the auxiliary trace's station move is
+## missing". Leaving out the line for a file no panel shows fails "a file no panel shows
+## gave no note on its pick marks". Listing rules on auxiliary traces fails "a project rule was
+## listed on an auxiliary trace".
 
 import std/[assertions, json, math, options, os, sequtils, strutils]
 import viewSEG/core/[processing, settingsnif, state, tracerules]
@@ -29,11 +31,12 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0)
     let lines = st.editsOn(trace)
     doAssert lines.len == 5, "expected four edit rows and the pick note, got " & $lines
-    doAssert lines.anyIt(it.what == "Killed" and "Remove kill" in it.undo)
-    doAssert lines.anyIt(it.what == "Shifted +8 ms" and "Remove the time shift" in it.undo)
+    doAssert lines.anyIt(it.what == "Killed" and it.source == "File edit")
+    doAssert lines.anyIt(it.what == "Shifted +8 ms" and it.source == "File edit")
     doAssert lines.anyIt(it.what == "Polarity reversed" and it.source == "Project rule" and
-      it.since == "All records" and "Trace rules" in it.undo)
-    doAssert lines.anyIt(it.what.startsWith("Receiver moved") and "Station moves" in it.undo)
+      it.since == "All records")
+    doAssert lines.anyIt(it.what.startsWith("Receiver moved") and
+      it.source.startsWith("Station move") and it.since == "All records")
     doAssert lines.anyIt(it.what ==
       "Pick marks: turn on the first-break overlay to list them"),
       "pick marks must say to turn the overlay on"
@@ -138,31 +141,55 @@ proc main*() =
       doAssert auxLines.len == 2, "the file and matching project auxiliary marks must both show"
       doAssert auxLines[0].what == "Auxiliary trace 1 is marked not for correlation"
       doAssert auxLines[1].source == "Project mark overridden by this file"
-      doAssert "500 ms" in auxLines[1].what and "In the project" in auxLines[1].undo
+      doAssert "500 ms" in auxLines[1].what and auxLines[1].since == "All files"
       doAssert st.editsOn(aux + 1).allIt(it.source.len == 0),
         "auxiliary marks appeared on a seismic trace"
 
-  block fileAuxDoor:
-    ## In this file is the menu toggle that clears a file auxiliary mark.
+  block auxiliaryStationMove:
+    ## A station move applies to every trace of the station, auxiliary ones too; a rule
+    ## does not.
     withFixtures fx:
       var st = initAppState(indexCache = fx.dir / "cache")
       defer: st.shutdown()
-      let path = fx.stationsSegd()
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.auxStationSegd())
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
-      let aux = st.sessions[0].base
-      st.apply Command(kind: ckFileAuxMark, auxFile: path, auxPosition: 1,
-        auxMarked: amMarked, auxShiftMs: 12)
-      let marked = st.editsOn(aux).filterIt(it.source == "File mark")
-      doAssert marked.len == 1, "the file auxiliary mark is missing"
-      doAssert "In this file" in marked[0].undo,
-        "the file auxiliary mark must name In this file, got " & marked[0].undo
-      const menu = staticRead("../src/viewSEG/ui/imgui/auxmarkmenu.nim")
-      doAssert "igMenuItem_Bool(\"In this file\"" in menu, "In this file is not a menu label"
-      doAssert "plot.menu.aux.file" in menu, "In this file has no button mark"
-      st.apply Command(kind: ckFileAuxMark, auxFile: path, auxPosition: 1, auxMarked: amForget)
-      doAssert st.editsOn(aux).allIt(it.source != "File mark"),
-        "In this file left the file auxiliary mark"
+      let (aux, seismic) = (st.sessions[0].base, st.sessions[0].base + 1)
+      doAssert st.auxPositionOf(aux) == 1 and st.traceIsSeismic(seismic)
+      let keys = st.keysInMemory(aux).get()
+      let seismicKeys = st.keysInMemory(seismic).get()
+      doAssert (keys.rcvLine, keys.rcvPoint, keys.rcvIndex) ==
+        (seismicKeys.rcvLine, seismicKeys.rcvPoint, seismicKeys.rcvIndex),
+        "the auxiliary and seismic traces do not share a receiver"
+      st.apply Command(kind: ckStationMove, moveLine: keys.rcvLine, movePoint: keys.rcvPoint,
+        moveIndex: int(keys.rcvIndex), moveX: 20, moveY: 30)
+      for component in [keys.component, seismicKeys.component]:
+        st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
+          ruleIndex: int(keys.rcvIndex), ruleComponent: int(component), ruleKind: rkKilled,
+          ruleAlways: true, ruleOn: true)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.keysInMemory(aux).get().rcvX == 20, "the move left the auxiliary trace"
+      for trace in [aux, seismic]:
+        doAssert st.editsOn(trace).countIt(it.what == "Receiver moved to 20.0, 30.0") == 1,
+          (if trace == aux: "the auxiliary trace's station move is missing: "
+            else: "the seismic trace's station move is missing: ") & $st.editsOn(trace)
+      doAssert st.editsOn(seismic).anyIt(it.source == "Project rule")
+      doAssert st.editsOn(aux).allIt(it.source != "Project rule"),
+        "a project rule was listed on an auxiliary trace"
+
+  block fileNotShown:
+    withFixtures fx:
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: st.shutdown()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let hidden = st.sessions[0].base + 1
+      st.apply Command(kind: ckOpen, paths: @[fx.twoSetSegd()])
+      doAssert st.settle(st.sessions.len == 2 and st.panel(MainPanel).laidOut and
+        st.shownFile(st.findPanel(MainPanel)) == 1)
+      let lines = st.editsOn(hidden)
+      doAssert lines.len == 1 and lines[0].what ==
+        "Pick marks: show this record with the first-break overlay on to list them",
+        "a file no panel shows gave no note on its pick marks: " & $lines
 
 when isMainModule:
   main()

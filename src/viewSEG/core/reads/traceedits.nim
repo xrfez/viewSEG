@@ -3,35 +3,27 @@
 import std/[options, strutils]
 from parseSEG import stationKey
 import ../[appstate, edits, jobs, session, stationmoves, tracerules]
-from ../app/pickstate import firstMark, markWords, msCurrent
+from ../app/pickstate import basisOf, firstMark, markWords, msCurrent, staleOf
 from ../editmarks import shiftWords
-from ../records/pickstore import psAgent
-from ./panels import breaksOn, jobs, panels, sessions
+from ../firstbreaks import BreakState, bkDone, bkFailed, pickOf
+from ./panels import breaksOn, jobs, panels, sessions, shownBreaks
 import files, helpers, survey
 
 const
   NoStart = "No start time recorded"
-  TraceMenu = "Right-click the trace > "
-  EditMark = "Right-click its edit mark > "
-  Rules = "View > Grids > Trace rules"
-  AuxMenu = TraceMenu & "Correlate auxiliary trace > "
-  FileMemoryDoor = "Edit > File memory... > Remove (forgets every edit and pick of the file)"
-  AgentPickDoor = "Only an agent can replace this mark. " & FileMemoryDoor
   PickOverlayNote = "Pick marks: turn on the first-break overlay to list them"
+  PickShowNote = "Pick marks: show this record with the first-break overlay on to list them"
   HeldBack = "Rules, station moves and auxiliary marks are listed once "
   EditNames: array[TraceEdit, string] = ["Polarity reversed", "Killed",
     "Excluded from the plot's filters"]
-  RemoveNames: array[TraceEdit, string] = ["Remove reversal", "Remove kill",
-    "Remove the exclusion from the plot's filters"]
   RuleNames: array[RuleKind, string] = ["Polarity reversed", "Killed",
     "Excluded from the plot's filters", "Own filter"]
 
 type TraceEditLine* = object
-  ## One edit on a trace and where to remove it.
+  ## One edit on a trace: what it does, where it comes from and since when.
   what*: string   ## What the edit does.
   source*: string ## Where the edit comes from.
   since*: string  ## Its start time or the scope recorded for it.
-  undo*: string   ## The window and control that can remove the edit.
 
 proc pendingTitle(state: AppState; path: string): string =
   ## The title of exclusive work on `path`, or "that work" when none is listed.
@@ -43,9 +35,10 @@ proc pendingTitle(state: AppState; path: string): string =
 proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
   ## Lists the edits on survey-wide `trace` using state already in memory.
   ## Includes cached pick marks when a panel shows the file with the first-break
-  ## overlay on. A line says to turn that overlay on when it is off.
-  ## Index-dependent edits are left out while exclusive work on the file is pending,
-  ## and a line names that work.
+  ## overlay on, each compared with the shown picks as the plot compares it; a line
+  ## says to turn that overlay on when it is off, or to show the record when no panel
+  ## shows the file. Index-dependent edits are left out while exclusive work on the
+  ## file is pending, and a line names that work.
   result = @[]
   let i = state.findTrace(trace)
   if i >= 0:
@@ -53,18 +46,17 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
     let local = trace - s.base
     template own: untyped = state.editsAt(s.path)
     for edit in state.traceFileEdits(trace):
-      result.add TraceEditLine(what: EditNames[edit], source: "File edit", since: NoStart,
-        undo: EditMark & RemoveNames[edit])
+      result.add TraceEditLine(what: EditNames[edit], source: "File edit", since: NoStart)
     if own.allReversed:
       result.add TraceEditLine(what: "Polarity reversed for all traces", source: "File edit",
-        since: NoStart, undo: TraceMenu & "Reverse polarity of all traces")
+        since: NoStart)
     let (filtered, filter) = state.ownAt(s.path, local)
     if filtered:
       result.add TraceEditLine(what: "Own filter (" & filterWords(filter) & ")",
-        source: "File edit", since: NoStart, undo: EditMark & "Remove the trace's filter")
+        source: "File edit", since: NoStart)
     if own.hasShift(local):
       result.add TraceEditLine(what: capitalizeAscii(shiftWords(own.shiftOf(local))),
-        source: "File edit", since: NoStart, undo: EditMark & "Remove the time shift")
+        source: "File edit", since: NoStart)
 
     var fileShown = false
     var overlayOn = false
@@ -75,33 +67,44 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
           overlayOn = true
           let rows {.cursor.} = state.shownPickRows(k)
           var at = rows.firstMark(local)
-          while at < rows.len and rows[at].trace == local:
-            let row {.cursor.} = rows[at]
-            result.add TraceEditLine(what: "Pick (" & markWords(row, msCurrent, s.gathered) & ")",
-              source: "Pick mark", since: utcWords(float64(row.madeAt) / 1e9),
-              undo: (if row.source == psAgent: AgentPickDoor else: FileMemoryDoor))
-            inc at
+          if at < rows.len and rows[at].trace == local:
+            let breaks = state.shownBreaks(k)
+            let basis = basisOf(breaks)
+            while at < rows.len and rows[at].trace == local:
+              let row {.cursor.} = rows[at]
+              let words =
+                if breaks.state == bkDone:
+                  markWords(row, row.staleOf(basis, breaks.pickOf(local)), breaks.receiverGather)
+                else:
+                  markWords(row, msCurrent, s.gathered) & "; not compared with the live pick: " &
+                    (if breaks.state == bkFailed: "the picks could not be made"
+                     else: "the picks are still being made")
+              result.add TraceEditLine(what: "Pick (" & words & ")", source: "Pick mark",
+                since: utcWords(float64(row.madeAt) / 1e9))
+              inc at
           if rows.len > 0: break
-    if fileShown and not overlayOn:
+    if not fileShown:
+      result.add TraceEditLine(what: PickShowNote)
+    elif not overlayOn:
       result.add TraceEditLine(what: PickOverlayNote)
 
     if state.jobs.exclusivePending(s.path):
       result.add TraceEditLine(what: HeldBack & pendingTitle(state, s.path) & " finishes")
     else:
       let keys = state.keysInMemory(trace)
-      if keys.isSome and state.traceIsSeismic(trace):
-        var rule = none(RuleMark)
-        for k in 0..<state.panels.len:
-          let (shown, span) = state.shownTraces(k)
-          if shown == i and local in span:
-            rule = state.cachedEffective(k).markAt(local)
-            if rule.isSome: break
-        let mark = if rule.isSome: rule.get else: state.traceRules.markOf(keys.get)
-        for kind in mark.kinds:
-          let since = if kind in mark.everywhere: "All records"
-                      else: "From " & utcWords(mark.since[kind]) & " on"
-          result.add TraceEditLine(what: RuleNames[kind], source: "Project rule", since: since,
-            undo: Rules & " > Remove")
+      if keys.isSome:
+        if state.traceIsSeismic(trace):
+          var rule = none(RuleMark)
+          for k in 0..<state.panels.len:
+            let (shown, span) = state.shownTraces(k)
+            if shown == i and local in span:
+              rule = state.cachedEffective(k).markAt(local)
+              if rule.isSome: break
+          let mark = if rule.isSome: rule.get else: state.traceRules.markOf(keys.get)
+          for kind in mark.kinds:
+            let since = if kind in mark.everywhere: "All records"
+                        else: "From " & utcWords(mark.since[kind]) & " on"
+            result.add TraceEditLine(what: RuleNames[kind], source: "Project rule", since: since)
 
         let key = stationKey(keys.get.rcvLine, keys.get.rcvPoint, keys.get.rcvIndex)
         let move = state.stationMoveAt(key, keys.get.time)
@@ -111,8 +114,7 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
                       else: "All records"
           let elev = if m.elev.isSome: ", elevation " & $m.elev.get else: ""
           result.add TraceEditLine(what: "Receiver moved to " & $m.x & ", " & $m.y & elev,
-            source: "Station move (" & stationWords(m.station) & ")", since: since,
-            undo: Rules & " > Station moves > Remove")
+            source: "Station move (" & stationWords(m.station) & ")", since: since)
 
       let position = state.auxPositionOf(trace)
       if position > 0:
@@ -121,11 +123,11 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
           let entry = fileMark.entry
           let mode = if entry.marked: amMarked else: amNotMarked
           result.add TraceEditLine(what: auxMarkWords(position, mode, entry.ms),
-            source: "File mark", since: "This file", undo: AuxMenu & "In this file")
+            source: "File mark", since: "This file")
         for entry in state.projectAuxMarks:
           if entry.position == position:
             let mode = if entry.marked: amMarked else: amNotMarked
             let source = if fileMark.has: "Project mark overridden by this file"
               else: "Project mark"
             result.add TraceEditLine(what: auxMarkWords(position, mode, entry.ms), source: source,
-              since: "All files", undo: AuxMenu & "In the project (every file)")
+              since: "All files")

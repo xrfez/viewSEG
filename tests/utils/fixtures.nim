@@ -1089,7 +1089,7 @@ type SetSpec = object
   ## One channel set of a SEG-D fixture record.
   channelType: uint8 ## 0x10 seismic, 0x20 time break, 0x98 pilot
   number: int        ## the channel set's number in the headers; 0: its place, from 1
-  line: float64      ## receiver line (seismic)
+  line: float64      ## receiver line (seismic; an auxiliary trace names one only when set)
   y: float64         ## its northing
   group: uint8       ## component (group index); 0 for none
   scale: float64     ## of the plane wave (seismic)
@@ -1193,7 +1193,7 @@ proc writeSegdRecord(path: string; sets: openArray[SetSpec]; placed = true; stat
         channelSetNumber: (if setNo > 99: BcdAllF else: setNo),
         extChannelSetNumber: (if setNo > 99: uint16(setNo) else: 0), traceNumber: tn,
         traceHeaderExtensions: (if seismic and positioned: 4'u8 else: 1'u8))
-      let named = seismic and stations
+      let named = (seismic or s.line != 0) and stations
       t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(
         receiverLineNumber: (if named: int32(s.line) else: 0),
         receiverPointNumber: (if named: int32(FirstRcvPoint) + int32(tn - 1) else: 0),
@@ -1458,6 +1458,14 @@ proc stationsSegd*(fx: Fixtures): string =
     writeSegdRecord(result, [SetSpec(channelType: 0x20),
       SetSpec(channelType: 0x10, line: RcvLine, y: OriginY, scale: 1),
       SetSpec(channelType: 0x10, line: RcvLine + 1, y: OriginY + 50, scale: 1)], placed = false)
+
+proc auxStationSegd*(fx: Fixtures): string =
+  ## `stationsSegd`'s record of one receiver line whose time break (trace 0) names
+  ## receiver line 100, point 101: the station of seismic trace 1.
+  result = fx.dir / "aux-station.sgd"
+  if not fileExists(result):
+    writeSegdRecord(result, [SetSpec(channelType: 0x20, line: RcvLine),
+      SetSpec(channelType: 0x10, line: RcvLine, y: OriginY, scale: 1)], placed = false)
 
 proc manySetsSegd*(fx: Fixtures; sets: int): string =
   ## `writeSegdRecord`'s record with `sets` channel sets of one time-break
