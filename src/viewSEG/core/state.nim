@@ -3549,14 +3549,20 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
   var plain: seq[PointRef]
   var shotLogId = -1
   var shotRows: seq[int]
+  var skipped = 0
   for p in points:
     let li = state.survey.layers.find(p.layer)
-    if li >= 0 and state.survey.layers.layers[li].origin == loShotLog and
+    if li < 0:
+      inc skipped
+    elif state.survey.layers.layers[li].origin == loShotLog and
         (shotLogId < 0 or shotLogId == state.survey.layers.layers[li].shotLog):
       shotLogId = state.survey.layers.layers[li].shotLog
       for row in state.survey.layers.layers[li].rowsAtPoint(p.point, state.follow.indexOf(shotLogId)):
         if row notin shotRows: shotRows.add row
     else: plain.add p
+  if skipped > 0:
+    state.log.add(sevWarning, "map", "Left out " & plural(skipped, "point") &
+      " with no matching layer.")
   var traces: seq[int]
   if plain.len > 0 or shotLogId < 0:
     traces = state.survey.layers.tracesAt(plain)

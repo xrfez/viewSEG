@@ -33,6 +33,9 @@
 ## look-up in a build without the library. With shutdown after the assertions, that
 ## failure left the project lock open during fixture cleanup on Windows.
 
+## With unknown-layer points added to `plain`, "select points kept a point from an unknown
+## layer" failed. With the report's count check removed, a valid selection reported
+## that it left out zero points.
 ## Reading a binary survey file missed the rows retained after a refused clear.
 
 import std/[assertions, json, options, os, strutils, times]
@@ -92,6 +95,42 @@ proc main*() =
   let keep = %*{"kind": "project folder", "folderAction": "add", "folderPath": scratch / "data"}
   let write = %*{"kind": "export messages"}
   let never = %*{"kind": "settings"}
+
+  block selectsOnlyPointsOfKnownLayers:
+    withFixtures fx:
+      var st = appIn(fx.dir / "config")
+      defer: st.shutdown()
+      st.agentLevel = alChange
+      st.apply Command(kind: ckOpen, paths: @[fx.surveySegy()])
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1),
+        "the survey file did not open"
+      let map = parseJson(textOf(st.stateReport(fe, """{"parts":["map"]}""")))["map"]
+      let layers = map["layers"]
+      doAssert layers.len == 2, $layers
+      let shown = %*{"layer": layers[0]["layer"], "role": layers[0]["mapLayer"]["role"],
+        "point": 0}
+      let hidden = %*{"layer": layers[1]["layer"], "role": layers[1]["mapLayer"]["role"],
+        "point": 0}
+      st.admitted(fe, %*{"kind": "map layer", "mapLayer": layers[1]["mapLayer"], "shown": false})
+      let afterHide = parseJson(textOf(st.stateReport(fe, """{"parts":["map"]}""")))["map"]
+      doAssert not afterHide["layers"][1]["shown"].getBool, "the layer was not hidden"
+      let gone = %*{"layer": 9000, "role": "source", "point": 0}
+      let alsoGone = %*{"layer": 9001, "role": "receiver", "point": 0}
+      let (applied, text) = st.give(fe,
+        %*{"kind": "select points", "points": [gone, shown, hidden, alsoGone]})
+      doAssert applied, text
+      doAssert st.selection.points.len == 2, "select points kept a point from an unknown layer"
+      doAssert st.selection.points[0].layer.int == shown["layer"].getInt and
+        $st.selection.points[0].role == shown["role"].getStr and
+        st.selection.points[1].layer.int == hidden["layer"].getInt and
+        $st.selection.points[1].role == hidden["role"].getStr,
+        "select points dropped a shown or hidden layer's point"
+      doAssert not parseJson(text)["ignored"].getBool, text
+      doAssert "Left out 2 points with no matching layer." in text, text
+      let (validApplied, validText) = st.give(fe,
+        %*{"kind": "select points", "points": [shown, hidden]})
+      doAssert validApplied, validText
+      doAssert "Left out" notin validText, "a valid selection reported skipped points"
 
   block theDoor:
     for level in AgentLevel:

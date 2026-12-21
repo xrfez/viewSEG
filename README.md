@@ -172,7 +172,8 @@ default, uses a local connection, and you set how far it may go: Look, Change, K
 Write, with Keep allowing saved Map and Files window options.
 Clients can inspect controls, tooltips and reasons for disabled actions, including the
 [Leap seconds controls](docs/agent-control.md#leap-seconds-controls), and reconnect after a restart.
-See [agent control](docs/agent-control.md).
+The [agent control guide](docs/agent-control.md) lists the [commands](docs/agent-control.md#commands)
+for selecting map points, changing views and running reports.
 
 ## Where it is strong
 

@@ -203,8 +203,10 @@ type
     ckComponentColours = "component colours"
       ## set and keep the four component colours
     ckMapLayer = "map layer"             ## show or hide a layer of the map
-    ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
-    ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
+    ckSelectPoints = "select points"
+      ## Change the map's point selection and its traces. The reply counts points left out
+      ## because their layer was missing. Hidden layers can still be selected.
+    ckHoverPoints = "hover points" ## the points under the map's pointer, and their traces
     ckShowPoints = "show points' record" ## show the record of the traces recorded at map points
     ckSelectShotRows = "select shot log rows"
       ## choose rows of the shot table: their points on the map are selected, and with
