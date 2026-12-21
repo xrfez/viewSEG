@@ -408,9 +408,9 @@ X and O use relation fields. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
 ends. Press Enter or Tab, or click elsewhere, to apply a changed value. Clear either box
 to omit a field. If the reader rejects a range or needs an omitted field, the last lines and
-bands stay visible, and they stay with that file. Selecting another file, including one whose
-kind is still being read, does not show those lines, boxes or the sentence under the other
-file's name. A file still being identified says it is being read. The window waits for usable
+bands stay visible, under that file's name only. Another selected file, including one whose
+kind is still being read, never shows those lines, boxes or the sentence. A file still being
+identified says it is being read. The window waits for usable
 ranges before reading the preview or summary again. The affected boxes get an error outline.
 The first problem appears below **Columns**, in the file's row and above the dimmed **Import**
 for an included file.
