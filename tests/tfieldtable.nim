@@ -4,12 +4,13 @@
 ## endpoint or an omitted field could not restart. An unread record hid later data.
 ## Starting each edit over lost omitted fields and the other record type's ranges.
 ## Leaving the revision at auto re-read a typed 1.0 range as 2.1.
+## Ignoring the picked line showed the first data line even before a header edit.
 
 import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, inbox, jobs, join, survey, surveyjobs, surveyread]
 import viewSEG/core/app/[surveydraft, surveypreview, surveyrequest]
-import viewSEG/view/[fieldtable, surveyrows]
+import viewSEG/view/[columnbands, fieldtable, surveyrows]
 import utils/[fixtures, waiting]
 
 proc putAt(line: var string; col: int; text: string) =
@@ -112,7 +113,37 @@ proc main*() =
     let mixed = SpsPreview(lines: @[SpsPreviewLine(recordType: 'S', verdict: lvUnread),
       SpsPreviewLine(recordType: 'O', verdict: lvWarned),
       SpsPreviewLine(recordType: 'R', verdict: lvData)])
-    doAssert fieldRows(mixed, fkSpsSource, SpsOptions())[0].relation, "missed first data line"
+    doAssert fieldRows(mixed, fkSpsSource, SpsOptions(), mixed.shownLine(0))[0].relation,
+      "missed first data line"
+
+  block pickedLineBecomesHeader:
+    let text = repeat(sourceLine() & "\n", 3)
+    let before = previewSps(text)
+    doAssert before.shownLine(0) == 0, "the first data line is the default"
+    doAssert before.shownLine(2) == 1, "the picked line must be shown before the header edit"
+    let after = previewSps(text, SpsOptions(headerLines: 2))
+    doAssert after.shownLine(2) == 2, "the picked header did not fall back to the first data line"
+    let missing = SpsPreview(lines: @[before.lines[0]])
+    doAssert missing.shownLine(2) == 0, "a missing pick did not fall back to the first data line"
+
+  block shownFieldValues:
+    let p = previewSps(sourceLine() & "\n")
+    let rows = fieldRows(p, fkSps, SpsOptions(), p.shownLine(0))
+    doAssert rows[ord(pfEasting)].valueText == "4512345", "the shown easting lost its field text"
+    doAssert rows[ord(pfStatic)].valueText == "Blank", "a blank field lost its explanation"
+    var opts = SpsOptions(revision: sps10, pointColumns: some(specPointColumns(sps10)))
+    opts.pointColumns.get[pfStatic] = Columns()
+    let omitted = previewSps(sourceLine() & "\n", opts)
+    let edited = fieldRows(omitted, fkSps, opts, omitted.shownLine(0))
+    doAssert edited[ord(pfStatic)].valueText == "Omitted", "an omitted field looked blank"
+    let relation = fieldRows(p, fkSps, SpsOptions(), 0, some(true))
+    doAssert relation[ord(rfRecord)].valueText.len == 0, "point values appeared on relation fields"
+
+  block visibleRows:
+    doAssert findRow(29.9, 30, 10, 2) == -1, "the ruler selected a record"
+    doAssert findRow(30, 30, 10, 2) == 0
+    doAssert findRow(40, 30, 10, 2) == 1
+    doAssert findRow(50, 30, 10, 2) == -1, "the space below the lines selected a record"
 
   block fieldsByRecordAndRevision:
     for rev in [sps10, sps21]:
@@ -120,7 +151,7 @@ proc main*() =
         for kind in [fkSpsSource, fkSpsReceiver, fkSpsRelation, fkSpsReceiverRelation]:
           let p = SpsPreview(revision: rev, lines: @[SpsPreviewLine(recordType: 'H'),
             SpsPreviewLine(recordType: letter, verdict: (if letter == ' ': lvNone else: lvData))])
-          let rows = fieldRows(p, kind, SpsOptions())
+          let rows = fieldRows(p, kind, SpsOptions(), p.shownLine(0))
           doAssert rows.len == 14
           let relation = letter in {'X', 'O'} or (letter == ' ' and kind in SpsRelationKinds)
           for i, row in rows:
@@ -153,8 +184,8 @@ proc main*() =
     doAssert edit.pointColumns == some(points) and edit.relationColumns == some(links)
     let opts = SpsOptions(pointColumns: edit.pointColumns, relationColumns: edit.relationColumns)
     let p = SpsPreview(revision: sps10)
-    doAssert fieldRows(p, fkSps, opts)[ord(pfEasting)].columns == east
-    doAssert fieldRows(p, fkSpsRelation, opts)[ord(rfTape)].columns == Columns()
+    doAssert fieldRows(p, fkSps, opts, -1)[ord(pfEasting)].columns == east
+    doAssert fieldRows(p, fkSpsRelation, opts, -1)[ord(rfTape)].columns == Columns()
 
 when isMainModule:
   main()

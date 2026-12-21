@@ -402,9 +402,13 @@ lines.
 still unknown after your choices, but a warning above **Import** about no data
 in the first 200 lines lets you proceed because later lines may hold records.
 
-**Columns** sits to the left of the lines. For SPS it lists the fields of the first
-data line, or the file's kind when there is no data line. R and S use point fields,
-X and O use relation fields. An asterisk marks a required field. Type the first
+**Columns** sits to the left of the lines. For SPS the title names the line whose field
+values and reader diagnostics appear in **Value**. It starts at the first data line.
+Click a record line, including one marked `!`, to outline it and see its values.
+The choice stays through edits while that line remains a record in the preview.
+Otherwise, the pane returns to the first data line. When there is no shown line, the
+file's kind supplies the fields. R and S use point fields, and X and O use relation
+fields. An asterisk marks a required field. Type the first
 and last column numbers in **From** and **To**, counting from 1 and including both
 ends. Press Enter or Tab, or click elsewhere, to apply a changed value. Clear either box
 to omit a field. If the reader rejects a range or needs an omitted field, the last lines and

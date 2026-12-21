@@ -41,3 +41,11 @@ func findField*(bands: openArray[ColumnBand]; column: Positive): int =
   for band in bands:
     if column in band.columns.first..band.columns.last:
       return band.field
+
+func findRow*(y, top, height: float32; rows: Natural): int =
+  ## Return the row at screen coordinate `y`, or -1 outside the visible rows.
+  ## `top` is the first row's upper edge and `height` is the positive row height.
+  if y >= top and y < top + float32(rows) * height:
+    result = int((y - top) / height)
+  else:
+    result = -1

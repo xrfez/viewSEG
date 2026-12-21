@@ -41,6 +41,7 @@
 ## Selecting a file whose kind is still being read says so and does not show
 ## another file's columns, lines or sentence.
 ## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
+## A preview click shows that SPS line's field values in Columns.
 ##
 ## Fits inside the main window when opened and can be dragged out afterward.
 ## Tab moves between its controls. Import and Select act only in a window
@@ -98,6 +99,7 @@ type
     selected: string            ## Explicit selection, ahead of the first ticked file.
     linesHidden: bool           ## Kept across window opens until a file is selected.
     previewed: PreviewSource
+    columnPick: ColumnPick
     summaries: Table[string, RowJob]
     checkHeads: bool            # recheck the rows once after opening, adding files or an import
     importSerial: int           # the join report serial the rows were last rechecked for
@@ -119,6 +121,7 @@ proc open*(ui: var JoinUi) =
   ui.addRefusal = ""
   ui.selected = ""
   ui.previewed = PreviewSource()
+  ui.columnPick = ColumnPick()
   ui.previewJob = NoJob
   for reading in ui.summaries.mvalues:
     reading.source = PreviewSource()
@@ -431,6 +434,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         ui.linesHidden = expanded
         ui.selected = path
         ui.previewed = PreviewSource()
+        ui.columnPick = ColumnPick()
         ui.previewJob = NoJob
       selectors.add (igGetItemRectMin(), igGetItemRectMax())
       marks.marked("join.select " & name)
@@ -528,6 +532,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         rows[shownRow].source(st)
       else: PreviewSource()
     if wanted != ui.previewed:
+      if wanted.path != ui.previewed.path:
+        ui.columnPick = ColumnPick()
       ui.previewed = wanted
       ui.previewJob = if wanted.path.len > 0:
           st.requestSurveyPreview(wanted.path, rows[shownRow].kind)
@@ -552,14 +558,15 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         igPushID_Str(row.file.path.cstring)
         let edit = drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
-          st.latestSurveyPreviewOptions, st.latestSurveyPreviewReceived, reserve, fonts, t, marks)
+          st.latestSurveyPreviewOptions, st.latestSurveyPreviewReceived, reserve, fonts, t, marks,
+          ui.columnPick)
         igPopID()
         if edit.isSome:
           result.commands.add Command(kind: ckSurveyDraft,
             draftFile: JoinFile(path: row.file.path, choices: edit))
       else:
         discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown,
-          none(SpsPreview), "", "", SpsOptions(), false, 0, fonts, t, marks)
+          none(SpsPreview), "", "", SpsOptions(), false, 0, fonts, t, marks, ui.columnPick)
     # -- the seismic file
     igSeparatorText("Match to")
     if target < 0:

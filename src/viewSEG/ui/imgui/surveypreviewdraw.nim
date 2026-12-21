@@ -7,7 +7,8 @@
 ## each field (`view/columnbands`), one colour per field. A field warning marks the line `?` and a
 ## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
 ## lines, edit Header rows and Read as or accept the count the reader proposes. Counts appear below.
-## The Columns pane on the left edits SPS field ranges or explains fixed SEG P1 columns.
+## The Columns pane on the left edits SPS field ranges and shows values from one line.
+## A clicked record is outlined. SEG P1 has fixed columns.
 ## A tab is shown as one marked column. A file that cannot be read shows why in the preview's place.
 ##
 ## The drawn rows are marked for tests, only for the lines in view:
@@ -22,6 +23,7 @@ import parseSEG/survey/sps
 import ../../core/filekinds
 import ../../core/app/[surveypreview, surveyrequest]
 import ../../view/[columnbands, theme]
+from ../../view/fieldtable import shownLine
 import columnstable, fonts, marks, style
 from explainmenu import setWrappedTooltip
 
@@ -30,6 +32,10 @@ const
   Gutter = 6               ## cells before the text: the mark and the line number
   RulerRows = 2
   BandAlpha = 80'u8
+
+type ColumnPick* = object
+  ## The preview window's clicked SPS line. Zero follows the first data line.
+  line: Natural
 
 func shownText(line: SpsPreviewLine): string =
   ## The line as drawn: every tab is one cell, so the columns stay the reader's.
@@ -45,7 +51,7 @@ func cellsOf(line: SpsPreviewLine): int =
   ## The cells the line takes when drawn (a tab is one).
   line.text.replace("\t", "t").runeLen
 
-proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; x0, cell, height: float32;
+proc drawLine(line: SpsPreviewLine; read, picked: bool; pos: ImVec2_c; x0, cell, height: float32;
     t: Theme; marks: var Marks) =
   # One row at `pos` (the left edge of the gutter). With `read` the line is the SPS
   # reader's and is drawn by its verdict; without, it is shown as it is.
@@ -88,6 +94,9 @@ proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; x0, cell, height:
   let (a, b) = (ImVec2_c(x: pos.x, y: pos.y),
     ImVec2_c(x: x0 + float32(line.cellsOf) * cell, y: pos.y + height))
   marks.markRect("join.preview.line " & $line.number, a, b)
+  if picked:
+    ImDrawList_AddRect(draw, a, b, u32(t.roles[rlAccent]), 0, 1, 0)
+    marks.markRect("join.preview.picked " & $line.number, a, b)
   if dimmed: marks.markRect("join.preview.dim " & $line.number, a, b)
   marks.markRect("join.preview.gutter " & number[0] & " " & $line.number, a, b)
 
@@ -140,7 +149,7 @@ proc reading(opts: SpsOptions; proposed: Natural; current: bool;
   marks.mark("join.read as " & $opts.readAs)
 
 proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, height: float32;
-    horizontal: bool; t: Theme; marks: var Marks) =
+    horizontal: bool; pick: var ColumnPick; t: Theme; marks: var Marks) =
   let style = igGetStyle()
   let visible = min(p.lines.len, rows)
   let contentHeight = float32(p.lines.len + RulerRows) * height
@@ -169,25 +178,38 @@ proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, hei
       ImVec2_c(x: x0 + float32(widest) * cell, y: top + RulerRows.float32 * height))
     # A scroll position between rows selects the nearest whole row.
     let first = int(scroll / height + 0.5)
-    for i in first..<first + visible:
-      let y = top + float32(i - first + RulerRows) * height
-      drawLine(p.lines[i], read, ImVec2_c(x: origin.x, y: y), x0, cell, height, t, marks)
+    let dataTop = top + RulerRows.float32 * height
+    let clipMin = ImDrawList_GetClipRectMin(draw)
+    let clipMax = ImDrawList_GetClipRectMax(draw)
+    if read and igIsWindowHovered(ImGui_HoveredFlags_AllowWhenBlockedByActiveItem.cint) and
+        igIsMouseHoveringRect(clipMin, clipMax, true) and
+        igIsMouseClicked_Bool(ImGui_MouseButton_Left.cint, false):
+      let row = findRow(igGetMousePos().y, dataTop, height, visible)
+      if row >= 0 and p.lines[first + row].verdict != lvNone:
+        pick.line = p.lines[first + row].number
+    for row in 0..<visible:
+      let line {.cursor.} = p.lines[first + row]
+      let y = dataTop + float32(row) * height
+      drawLine(line, read, line.number == pick.line, ImVec2_c(x: origin.x, y: y),
+        x0, cell, height, t, marks)
   igEndChild()
 
 proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview];
     problem, failure: string; opts: SpsOptions; current: bool; reservedHeight: float32;
-    fonts: Fonts; t: Theme; marks: var Marks): Option[SpsChoices] =
+    fonts: Fonts; t: Theme; marks: var Marks; pick: var ColumnPick): Option[SpsChoices] =
   ## The preview of file `name` with the selected row's `kind`, the lines returned
   ## by the preview job and the current choices. Return the whole reading on an edit.
   ## Until the lines match the new reading (`current`), they stay visible
   ## with their proposed header count disabled.
   ## A column problem is shown under the Columns pane while the last lines stay visible.
   ## A file read failure replaces the lines. The pane returns edits through the same reading.
+  ## Keep the clicked record in `pick` while it remains in the SPS preview.
   ## The lines fill the available height in whole rows above `reservedHeight` pixels
   ## for the controls that follow the preview. The ruler stays at the top of the box.
   let paneWidth = floor(ColumnsWidth * igGetFontSize())
   result = none(SpsChoices)
   if failure.len > 0:
+    pick = ColumnPick()
     igTextUnformatted(("PREVIEW " & name).cstring, nil)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(0)
@@ -203,6 +225,10 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     let empty = SpsPreview(revision: opts.revision)
     let p {.cursor.} = if preview.isSome: preview.get else: empty
     let read = kind.hasSpsReading
+    let lineIndex = if read: p.shownLine(pick.line) else: -1
+    let lineNumber = if lineIndex >= 0: p.lines[lineIndex].number else: 0
+    if preview.isSome and pick.line != lineNumber:
+      pick = ColumnPick()
     var heading = "PREVIEW " & name & " (" & kind.surveyKindLabel & ")"
     if preview.isSome:
       heading.add ", " & (if p.truncated: "first " else: "all ") & $p.lines.len & " lines"
@@ -229,8 +255,8 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     let space = igGetContentRegionAvail()
     let paneHeight = max(3 * igGetFrameHeight(), space.y - reservedHeight - countsHeight -
       style.ItemSpacing.y)
-    let edit = drawColumns(kind, p, opts, ImVec2_c(x: paneWidth, y: paneHeight), problem, t,
-      marks)
+    let edit = drawColumns(kind, p, lineIndex, opts, ImVec2_c(x: paneWidth, y: paneHeight),
+      problem, t, marks)
     if edit.isSome: result = edit
     if preview.isSome:
       igSameLine(0, -1)
@@ -249,7 +275,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
       let horizontal = width + float32(ord(vertical)) * style.ScrollbarSize > lineWidth
       let rows = max(1, int((room - float32(ord(horizontal)) * style.ScrollbarSize) /
         height) - RulerRows)
-      drawLines(p, read, rows, widest, cell, height, horizontal, t, marks)
+      drawLines(p, read, rows, widest, cell, height, horizontal, pick, t, marks)
       if hasFont: fonts.pop()
       marks.mark("join.preview.box")
       if read:

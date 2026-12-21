@@ -2,6 +2,7 @@
 ## Hiding Columns before the first read left nothing to correct. Using the old map
 ## hid the rejected relation fields. Giving the whole pane to the boxes clipped its problem.
 ## Leaving out the border style hid the error outlines even with the boxes marked.
+## Without line picking, clicking an unread line did not show its field values.
 ## Rebuilding options in Read as lost the pinned revision and typed range.
 ## Closing with a background read left it running and kept completed row summaries.
 ## The added size in raw bytes differed from the file list.
@@ -1387,7 +1388,10 @@ proc previewHeight() =
   withFixtures fx:
     let survey = fx.surveySps()
     let source = readFile(survey.s).splitLines()
-    writeFile(survey.s, source[0] & "\n" & repeat(source[1] & "\n", 101))
+    var unread = source[1]
+    unread[46 ..< 55] = "4X1234.5 "
+    writeFile(survey.s, source[0] & "\n" & repeat(source[1] & "\n", 15) &
+      unread & "\n" & repeat(source[1] & "\n", 85))
     let dialogs = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[survey.s, survey.r, survey.x] else: @[]
     var first: Rect
@@ -1442,7 +1446,30 @@ proc previewHeight() =
       Step(name: "show line 15", act: proc (f: FrameInfo) =
         igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: 960), 0),
         done: proc (f: FrameInfo): bool =
-        f.markOf("join.preview.band 15 easting").size.x > 0),
+        result = f.markOf("join.preview.band 15 easting").size.x > 0
+        if result:
+          doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
+            "Columns did not start at the first data line"),
+      Step(name: "click unread line 17", act: proc (f: FrameInfo) =
+        let line = f.markOf("join.preview.gutter ! 17")
+        doAssert line.size.x > 0, "line 17 is not visible as unread"
+        f.click(vec2(line.pos.x + 6, line.centre.y)), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.title Columns (line 17)").size.x > 0,
+          "the Columns title does not name line 17"
+        doAssert f.markOf("join.preview.picked 17").size.x > 0, "line 17 is not marked"
+        doAssert f.markOf("join.column value easting 4X1234.5").size.x > 0,
+          "Easting does not show the unread text from line 17"
+        let east = f.core.latestSurveyPreview.get.lines[16][pfEasting]
+        doAssert east.problem.len > 0 and
+          f.markOf("join.column reason easting " & east.problem).size.x > 0,
+          "Easting does not say why its value is unread"
+        result = true),
+      Step(name: "click a header", act: proc (f: FrameInfo) =
+        let line = f.markOf("join.preview.dim 1")
+        f.click(vec2(line.pos.x + 6, line.centre.y)), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.title Columns (line 17)").size.x > 0,
+          "clicking a header replaced the picked record"
+        result = true),
       Step(name: "edit Easting From", act: proc (f: FrameInfo) =
         let box = f.markOf("join.column easting From")
         doAssert box.size.x > 0, "missing Easting From"
@@ -1457,13 +1484,16 @@ proc previewHeight() =
         f.pressKey(skEnter, true)
         f.pressKey(skEnter, false), done: proc (f: FrameInfo): bool =
         let details = f.markNames("join.details survey.s ")
-        result = details.len == 1 and "columns: CHANGED (1)" in details[0]
+        result = details.len == 1 and "columns: CHANGED (1)" in details[0] and
+          f.core.latestSurveyPreviewReceived
         if result:
           let east = f.markOf("join.preview.band 15 easting")
           let north = f.markOf("join.preview.band 15 northing")
           doAssert east.size.x > 0, "line 15 disappeared after editing"
           doAssert abs(east.pos.x - (north.pos.x -
-            8 * north.size.x / 10)) < 1, "Easting does not start at column 48"),
+            8 * north.size.x / 10)) < 1, "Easting does not start at column 48"
+          doAssert f.markOf("join.columns.title Columns (line 17)").size.x > 0,
+            "editing Easting lost the picked line"),
       Step(name: "open Read as after typing a range", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
         f.markOf("join.read receivers").size.x > 0),
@@ -1527,6 +1557,42 @@ proc previewHeight() =
         done: proc (f: FrameInfo): bool =
         result = f.markOf("join.preview.line 102").size.x > 0
         if result: f.checkRows()),
+      Step(name: "click the last line after scrolling", act: proc (f: FrameInfo) =
+        let line = f.markOf("join.preview.line 102")
+        f.click(vec2(line.pos.x + 6, line.centre.y)), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.title Columns (line 102)").size.x > 0,
+          "clicking a scrolled row chose a different line"
+        result = true),
+      Step(name: "click the pinned ruler", act: proc (f: FrameInfo) =
+        let ruler = f.markOf("join.preview.ruler")
+        f.click(vec2(ruler.pos.x + 6, ruler.centre.y)), done: proc (f: FrameInfo): bool =
+        doAssert f.markOf("join.columns.title Columns (line 102)").size.x > 0,
+          "clicking the ruler changed the picked line"
+        result = true),
+      Step(name: "make the picked line a header", act: proc (f: FrameInfo) =
+        let opts = f.core.latestSurveyPreviewOptions
+        let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
+          headerLines = 102, readAs = opts.readAs)
+        f.apply(Command(kind: ckSurveyDraft,
+          draftFile: JoinFile(path: survey.s, choices: some(choices)))),
+        done: proc (f: FrameInfo): bool =
+        result = f.core.latestSurveyPreviewReceived and
+          f.markOf("join.header 102").size.x > 0
+        if result:
+          doAssert f.markOf("join.columns.title Columns").size.x > 0,
+            "a header stayed picked when no data remained"),
+      Step(name: "restore the header count", act: proc (f: FrameInfo) =
+        let opts = f.core.latestSurveyPreviewOptions
+        let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
+          readAs = opts.readAs)
+        f.apply(Command(kind: ckSurveyDraft,
+          draftFile: JoinFile(path: survey.s, choices: some(choices)))),
+        done: proc (f: FrameInfo): bool =
+        result = f.core.latestSurveyPreviewReceived and
+          f.markOf("join.header 0").size.x > 0
+        if result:
+          doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
+            "the discarded pick reappeared when data returned"),
       Step(name: "make Import survey shorter than its contents", act: proc (f: FrameInfo) =
         igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: 370), 0),
         done: proc (f: FrameInfo): bool =
@@ -1565,8 +1631,9 @@ proc previewCells() =
     let p = previewSps(repeat("H00 SPS format version num.     SPS 2.1;\n", n), SpsOptions())
     doAssert p.lines.len == n
     var marks: Marks
+    var pick: ColumnPick
     discard drawSurveyPreview("survey.r", fkSpsReceiver, some(p), "", "", SpsOptions(),
-      true, 1000, faces, EverforestDark, marks)
+      true, 1000, faces, EverforestDark, marks, pick)
     let child = linesChild(igGetCurrentWindow())
     doAssert child.ScrollbarX == (n == 2),
       "the horizontal scrollbar must account for the width taken by vertical scrolling"
@@ -1582,11 +1649,12 @@ proc previewCells() =
       igSetNextWindowSize(ImVec2_c(x: 1000, y: 760), 0)
       discard igBegin("Held relation ranges", nil, ImGui_WindowFlags_NoScrollbar.cint)
       var marks: Marks
+      var pick: ColumnPick
       const Sentence = "Source line has no columns"
       let lastTextRow = igGetCursorScreenPos().y + igGetContentRegionAvail().y -
         igGetTextLineHeightWithSpacing() - igGetStyle().ItemSpacing.y
       discard drawSurveyPreview("survey.s", fkSpsSource, preview, Sentence, "", opts, false,
-        0, faces, EverforestDark, marks)
+        0, faces, EverforestDark, marks, pick)
       doAssert marks.anyIt(it[0] == "join.columns.problem " & Sentence),
         "a held first request must show the column problem"
       doAssert marks.anyIt(it[0] == "join.column error srcLine From") and
@@ -1640,8 +1708,9 @@ proc previewCells() =
               igSetNextWindowSize(ImVec2_c(x: 1500, y: 700), 0)
               discard igBegin("Preview", nil, 0)
               var marks: Marks
+              var pick: ColumnPick
               discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, 0, faces,
-                EverforestDark, marks)
+                EverforestDark, marks, pick)
               let child = linesChild(igGetCurrentWindow())
               doAssert child.ScrollbarX, "a wide preview has no horizontal scrollbar"
               doAssert child.ScrollMax.y == 0, "the horizontal scrollbar cuts a preview row"

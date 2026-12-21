@@ -1,4 +1,4 @@
-## The Columns pane follows the first SPS data record, falling back to the file kind.
+## Field ranges and values for the Columns pane of an SPS preview.
 
 import std/options
 import parseSEG/survey/sps
@@ -11,19 +11,35 @@ type FieldRow* = object
   required*: bool           ## Whether the reader needs this field.
   columns*: Columns         ## Chosen range. A zero first column means the field is omitted.
   specification*: Columns   ## Range specified for the preview's SPS revision.
+  valueText*: string        ## Text in the shown field, or a label for an empty value.
+  reason*: string           ## The reader's diagnostic for that field, when present.
   case relation*: bool      ## Selects an X/O relation field when true, or an R/S point field.
   of true:
     link*: SpsRelationField ## The X/O field.
   of false:
     point*: SpsPointField   ## The R/S field.
 
-func fieldRows*(p: SpsPreview; kind: FileKind; opts: SpsOptions): seq[FieldRow] =
-  ## Return the point or relation fields in specification order for this reading.
-  var relation = kind in SpsRelationKinds
-  for line in p.lines:
-    if line.verdict in {lvData, lvWarned}:
-      relation = line.recordType in {'X', 'O'}
-      break
+func shownLine*(p: SpsPreview; picked: Natural): int =
+  ## Return the picked record's index, or the first data record's index.
+  ## The pick is a one-based file line number. Return -1 when neither is available.
+  result = -1
+  for i, line in p.lines:
+    if picked > 0 and line.number == picked and line.verdict != lvNone:
+      return i
+    if result < 0 and line.verdict in {lvData, lvWarned}:
+      result = i
+
+func fieldRows*(p: SpsPreview; kind: FileKind; opts: SpsOptions; lineIndex: int;
+    relationMap = none(bool)): seq[FieldRow] =
+  ## Return fields in specification order, with values from the shown line at `lineIndex`.
+  ## Pass -1 when no line is shown. An explicit `relationMap` picks the map to correct.
+  let empty = SpsPreviewLine()
+  let line {.cursor.} = if lineIndex >= 0: p.lines[lineIndex] else: empty
+  let lineMap = case line.recordType
+    of 'R', 'S': some(false)
+    of 'X', 'O': some(true)
+    else: none(bool)
+  let relation = relationMap.get(lineMap.get(kind in SpsRelationKinds))
   result = @[]
   if relation:
     let spec = specRelationColumns(p.revision)
@@ -37,6 +53,13 @@ func fieldRows*(p: SpsPreview; kind: FileKind; opts: SpsOptions): seq[FieldRow] 
     for field in SpsPointField:
       result.add FieldRow(relation: false, point: field, label: PointLabels[field],
         required: field in RequiredPoints, columns: chosen[field], specification: spec[field])
+  if lineMap == some(relation):
+    for i, field in line.fields:
+      result[i].valueText =
+        if field.columns.first == 0: "Omitted"
+        elif field.text.len == 0: "Blank"
+        else: field.text
+      result[i].reason = field.problem
 
 func editedColumns*(current: Columns; first, last: Option[int]): Option[Columns] =
   ## Return the range for a committed endpoint, or `none` when neither box was edited.

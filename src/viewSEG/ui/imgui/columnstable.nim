@@ -3,14 +3,14 @@
 import std/options
 import imguin/cimgui
 import parseSEG/survey/sps
-from ../../core/filekinds import FileKind, fkSps, fkSpsRelation
+from ../../core/filekinds import FileKind
 from ../../core/app/surveypreview import hasSpsReading
 from ../../core/app/surveyrequest import SpsChoices, initSpsChoices, problems, withColumns
 from ../../view/fieldtable import editedColumns, fieldRows
 from ../../view/theme import Theme, rlError
 import marks, style
 
-const ColumnsWidth* = 20'f32 ## Pane width in font-size units.
+const ColumnsWidth* = 27'f32 ## Pane width in font-size units.
 
 proc box(name, side: string; at: float32; value: int; failed: bool;
     marks: var Marks): Option[int] =
@@ -28,11 +28,12 @@ proc box(name, side: string; at: float32; value: int; failed: bool;
   if failed:
     marks.mark("join.column error " & name & " " & side)
 
-proc drawColumns*(kind: FileKind; p: SpsPreview; opts: SpsOptions; size: ImVec2_c;
+proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOptions; size: ImVec2_c;
     problem: string; t: Theme; marks: var Marks): Option[SpsChoices] =
   ## Return the whole reading when a changed box loses focus or Enter accepts it.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
+  ## Show values and reader diagnostics for the line at `lineIndex`, or no line at -1.
   result = none(SpsChoices)
   var tableSize = size
   igBeginGroup()
@@ -40,29 +41,37 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; opts: SpsOptions; size: ImVec2_
     let height = igCalcTextSize(problem.cstring, nil, false, size.x).y
     tableSize.y = max(igGetFrameHeight(), size.y - height - igGetStyle().ItemSpacing.y)
   if igBeginChild_Str("##columns", tableSize, ImGui_ChildFlags_Borders.cint, 0):
-    igTextUnformatted("Columns", nil)
+    let title = if lineIndex >= 0: "Columns (line " & $p.lines[lineIndex].number & ")"
+      else: "Columns"
+    igTextUnformatted(title.cstring, nil)
+    marks.mark("join.columns.title " & title)
     if kind.hasSpsReading:
+      if lineIndex >= 0 and p.lines[lineIndex].problem.len > 0:
+        igPushTextWrapPos(0)
+        igTextUnformatted(p.lines[lineIndex].problem.cstring, nil)
+        igPopTextWrapPos()
       let left = igGetStyle().WindowPadding.x + 11 * igGetFontSize()
       let right = left + 3.5 * igGetFontSize()
-      igSameLine(left, 0)
+      let valueAt = right + 3.5 * igGetFontSize()
+      igSetCursorPosX(left)
       igTextUnformatted("From", nil)
       igSameLine(right, 0)
       igTextUnformatted("To", nil)
+      igSameLine(valueAt, 0)
+      igTextUnformatted("Value", nil)
       let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
         opts.headerLines, opts.readAs)
       let issues = choices.problems
-      let rows =
-        if issues.len == 0:
-          fieldRows(p, kind, opts)
-        else:
-          # Show the map that needs correcting even if the retained lines use the other one.
-          let first = issues[0].field
-          var mapKind = fkSps
-          for field in SpsRelationField:
-            if $field == first:
-              mapKind = fkSpsRelation
-              break
-          fieldRows(SpsPreview(revision: p.revision), mapKind, opts)
+      var relationMap = none(bool)
+      if issues.len > 0:
+        # Show the map that needs correcting even if the retained lines use the other one.
+        let first = issues[0].field
+        relationMap = some(false)
+        for field in SpsRelationField:
+          if $field == first:
+            relationMap = some(true)
+            break
+      let rows = fieldRows(p, kind, opts, lineIndex, relationMap)
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, false)
       for row in rows:
         let name = if row.relation: $row.link else: $row.point
@@ -82,6 +91,16 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; opts: SpsOptions; size: ImVec2_
         if failed:
           igPopStyleColor(1)
           igPopStyleVar(1)
+        igSameLine(valueAt, 0)
+        igAlignTextToFramePadding()
+        igPushTextWrapPos(0)
+        igTextUnformatted(row.valueText.cstring, nil)
+        marks.mark("join.column value " & name & " " & row.valueText)
+        if row.reason.len > 0:
+          igSetCursorPosX(valueAt)
+          igTextUnformatted(row.reason.cstring, nil)
+          marks.mark("join.column reason " & name & " " & row.reason)
+        igPopTextWrapPos()
         let edit = row.columns.editedColumns(first, last)
         if edit.isSome:
           result = some(if row.relation: choices.withColumns(row.link, edit.get, p.revision)
