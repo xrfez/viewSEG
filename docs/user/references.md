@@ -118,10 +118,11 @@ Under the settings the dialog shows the trace of the record on show, the same si
 spectrum plots as the sweep, and says which record it is from. With no file open it says
 to open one. The preview is read in the background.
 
-When this reference is the chosen one, each record uses its own trace by the rule: a
-Correlation window of the next record takes that record's trace, and the window's note
-(under the plot) names the record and the trace ("Reference: <name> (FFID 2, auxiliary
-trace 1)"). The trace is the recorded trace: the file's samples, turned over only when
+When you choose this reference, each record uses its own trace by the rule. The reference
+bar in Cross-correlation and Envelope names the record and trace, for example
+"Project's reference: record sweep (FFID 2, auxiliary trace 1)". When the window follows
+you to the next record, the bar names that record's trace.
+The trace is the recorded trace: the file's samples, turned over only when
 the trace itself is reversed (R); then the window is cut; then the rule's phase (180
 turns the cut over). A reference never carries a filter: not the plot's filters (the Aux
 traces too option included), not the trace's own filter (F), not "Reverse polarity of all

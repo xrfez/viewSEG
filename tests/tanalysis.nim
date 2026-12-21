@@ -43,6 +43,9 @@
 ## copies of the reference"; with a line for a trace of no clear match, "two traces with no
 ## clear match"; with what the filters did not do joined to the note, not the warning,
 ## "this trace uses its own filter instead of the plot's:  / " (an empty warning).
+## With the verdicts left out of Best match, a peak beyond the lags read "-" and
+## a weak match was just a number. With only undrawn copies marked, two copies
+## of the reference had plain trace names.
 
 import std/[assertions, json, math, os, sequtils, strutils]
 import parseSEG
@@ -507,18 +510,39 @@ proc main*() =
         doAssert eight[CorrelationAt].table[row][1] == "1.00" and
           eight[CorrelationAt].table[row][2] == "+" & $(2 * row) & ".0",
           $eight[CorrelationAt].table[row]
-      # several traces have no line each, whatever each one's verdict
+      # With two traces the table carries the verdicts that a single trace's note gives.
       let copies = correlationOf([("a", sweep), ("b", sweep)], sweep, Short, DtMs,
         AnalysisParams())
       doAssert copies.note == lines[0], "two copies of the reference: " & copies.note
+      doAssert copies.table[1][0] == "a (the reference)" and
+        copies.table[2][0] == "b (the reference)", $copies.table
       var tones: array[2, seq[float32]]
       for k, hz in [180.0, 210.0]:
         tones[k] = newSeq[float32](sweep.len)
         for i in 0 ..< sweep.len: tones[k][i] = float32(sin(2 * PI * hz * float64(i) * DtMs / 1000))
+      # A short span gives a weak peak no sidelobes to distinguish it from noise.
+      for i in 0..<sweep.len: tones[0][i] += 0.06'f32 * sweep[i]
+      let narrow = AnalysisParams(maxLagMs: 5)
       let unclear = correlationOf([("a", tones[0]), ("b", tones[1])], sweep, Short, DtMs,
-        AnalysisParams())
+        narrow)
       doAssert unclear.peakLagMs(0).isNaN and unclear.peakLagMs(1).isNaN, "a tone matches"
-      doAssert unclear.note == lines[0], "two traces with no clear match: " & unclear.note
+      doAssert unclear.note == "Time shifts shown: ±6.0 ms; sample interval 2.0 ms.", unclear.note
+      doAssert unclear.table[1][1] == "no clear match (0.06)" and
+        unclear.table[2][1] == "no clear match (0.00)", $unclear.table
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation,
+        plotTraces: @[base + 1, base + 8], plotParams: narrow)
+      doAssert waitUntil((discard st.drainInbox(); not st.plots[0].waiting))
+      let pair = st.plots[0].result
+      doAssert pair.problem == "", pair.problem
+      doAssert pair.note == unclear.note, pair.note
+      doAssert pair.table[1][1] == "1.00" and pair.table[1][2] == "+2.0" and
+        pair.table[1][5] == "0", $pair.table[1]
+      doAssert pair.table[2][1] == "no peak within ±6.0 ms: widen the time shifts" and
+        pair.table[2][2] == "-" and pair.table[2][5] == "-", $pair.table[2]
+      let read = parseJson(parseJson(st.stateReport(Frontend(), """{"parts":["plots"]}"""))[
+        "content"][0]["text"].getStr)["plots"][0]
+      doAssert read["table"] == %pair.table, $read["table"]
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
       # what did not go as asked is a warning, and the note stays as it was: a trace's own
       # filter run instead of the plot's, then filters with no corner below Nyquist
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: band)

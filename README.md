@@ -129,7 +129,7 @@ the trace headers store positions from the project's survey.
 **Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window
 of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, f-k,
 envelope, cross-correlation and others. See the [plot-window guide](docs/plot-window.md#new-plot)
-for measurements, warnings, [Explain](docs/user/plots.md) and reference choices.
+for per-trace match verdicts, warnings, [Explain](docs/user/plots.md) and reference choices.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 

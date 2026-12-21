@@ -946,9 +946,9 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     edits: FileEdits; a: var AnalysisAsk): tuple[problem, name: string] =
   ## Window `plots[w]`'s chosen reference, for a correlation and an envelope
   ## alike: `a` is told which (a trace of the record by the rule, or an archive
-  ## file) and the window's `reference` is its name; else the `problem` that
-  ## it cannot be used (none chosen, gone, another interval, a record with no
-  ## such trace) and the name it has.
+  ## file). For a trace of each record, the window's `reference` includes the record
+  ## and trace. If the reference cannot be used, returns its name and the `problem`
+  ## (none chosen, gone, another interval or a record with no such trace).
   template pw: untyped = state.plots[w]
   if pw.params.fileReference:
     # the record's own reference trace, by the rule: no archive involved
@@ -999,13 +999,13 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotRecord = record
     a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
-    a.archiveName = e.name
+    pw.reference = e.name & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
   else:
     a.archivePath = state.refsHome / e.file
-    a.archiveName = e.name
     a.archiveIntervalUs = e.intervalUs
-  pw.reference = e.name
-  ("", e.name)
+    pw.reference = e.name
+  a.archiveName = e.name
+  result = ("", pw.reference)
 
 proc recordCodes(s: Session; g: int): seq[int16] =
   ## The identification codes of the traces of gather `g`, in order.

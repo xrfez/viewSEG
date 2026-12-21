@@ -1181,6 +1181,9 @@ right of that line's first row. A change works it out again.
   as the FFT window does, not drawn as 0; so are such traces of a spectrogram and an f-k.
 - **Cross-correlation:** the reference is the one chosen in View > Grids > Reference archive,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
+  For a [trace of each record](user/references.md#a-trace-of-the-record), the bar
+  includes the record and trace, for example "Project's reference: record sweep (FFID 2,
+  auxiliary trace 1)".
   The one other choice is the button **Use this record's recorded reference** (**aux
   reference** on a seismic record; **Use this record's reference** once the window's file is
   closed), described under Ref in the vibrator signature: the bar then says "This record's
@@ -1214,19 +1217,22 @@ right of that line's first row. A change works it out again.
   the envelope's RMS beyond ±20 ms of it (a noisy sweep: the shift is good though the
   coefficient is small; checked when at least 40 ms of lags lie there). A clear match under
   0.7 whose ratio is under 20, or one clear by the ratio alone, says its shift to the whole
-  millisecond ("at about +4 ms", "about +4" in the table). Any other peak is "no clear match
-  (0.06)", with no shift, direction or rotation (checked before the next); a clear peak at the
-  first or last lag shown is "no peak within ±250.0 ms: widen the time shifts" ("-" in the
-  table), and its trace has no phase per frequency. A trace arriving by its found shift is
-  not warned that its signal ends early. `state`'s `peakLagMs` is the shift as the window
+  millisecond ("at about +4 ms", "about +4" in the table). A weak peak reads "no clear match
+  (0.06)". A clear peak at the first or last lag shown reads "no peak within ±250.0 ms:
+  widen the time shifts" and has no phase per frequency. Neither gives a shift or rotation.
+  For several traces **Best match** gives these verdicts in each affected row. For one trace
+  the note gives the verdict and the cell holds the weak match value or "-" for no peak.
+  A trace arriving by its found shift gets no warning that its signal ends early.
+  `state`'s `peakLagMs` is the shift as the window
   says it (null for no clear match or no peak, with `verdicts` saying which). Only the lag
   span shown is rounded to whole samples; a shift is found between samples. **Explain** on the phase plot says when the found
   shift was removed so a delay is not read as a phase error. A trace with no clear match
   or no peak is left unshifted. The Compare window gives the direction in words ("best match 1.00 at +4.0 ms (B lags A by 4.0 ms; rotated 90°)"),
   and under it the largest correlation magnitude, which "Shift B by the correlation peak"
   does not use: it moves B by the match's shift. A positive shift moves B earlier; the chip
-  says "(earlier)" or "(later)". Among other traces the reference itself is marked in the
-  table ("(the reference)", 1.00 at 0.0 ms) and is not drawn. The amplitude ratio and the phase
+  says "(earlier)" or "(later)". The **Trace** column marks every copy of the reference
+  with "(the reference)". These copies are drawn only when all traces match the reference
+  sample for sample. The amplitude ratio and the phase
   difference are given where the reference's amplitude is within the same N dB (20) of
   its peak. The time shifts shown: ±250 ms at first.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and

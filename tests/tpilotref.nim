@@ -15,11 +15,14 @@
 ## the closed file's pilot".
 ## With View replies matched only by window ID, "a closed View's reply replaced the new View".
 ## With pending reads refreshed, "an edit restarted a View while its read was pending".
+## With the record and trace only in the title the bar read "Project's reference: record pilot".
 
 import std/[assertions, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[analysis, edits, jobs, processing, references, state]
+import viewSEG/core/[analysis, edits, jobs, plotdocs, processing, references, state]
 import viewSEG/remote/schema
+from viewSEG/remote/tools import stateReport
+from viewSEG/remote/toolargs import Frontend
 import utils/[chosenref, fixtures, waiting]
 
 const
@@ -282,29 +285,38 @@ proc main*() =
       doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting),
         st.plots[w].result.problem
       doAssert st.plots[w].result.problem == "", st.plots[w].result.problem
-      doAssert st.plots[w].reference == "record pilot"
+      const
+        First = "Project's reference: record pilot (FFID 1, auxiliary trace 1)"
+        Second = "Project's reference: record pilot (FFID 2, auxiliary trace 1)"
+      let bar = st.correlationRow(st.plots[w], cwReference).value
+      doAssert bar == First, bar
       doAssert st.plots[w].result.plots.len > 0
-      doAssert "record pilot (" in st.plots[w].result.plots[0].title and
-        "auxiliary trace 1" in st.plots[w].result.plots[0].title,
-        st.plots[w].result.plots[0].title
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
+      let env = st.plots.high
+      doAssert st.settle(st.plots[env].result.gen > 0 and not st.plots[env].waiting)
+      let envelope = st.envelopeRow(st.plots[env], eoReference).value
+      doAssert envelope == First, envelope
+      st.apply Command(kind: ckClosePlot, plot: st.plots[env].id)
       for c in 0 .. 2:
         let lag = st.plots[w].result.peakLagMs(c)
         doAssert abs(lag - Delay * float64(c + 1)) < 1.0, "record 1, trace " & $(c + 2) &
           " peaks at " & $lag & " ms"
       let asks = st.plots[w].asks
-      let titleFirst = st.plots[w].result.plots[0].title
+      let noteFirst = st.plots[w].result.note
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.plots[w].asks > asks and not st.plots[w].waiting and
-        st.plots[w].result.plots.len > 0 and
-        st.plots[w].result.plots[0].title != titleFirst), "the window did not follow the record"
+        st.plots[w].result.plots.len > 0), "the window did not follow the record"
       doAssert st.plots[w].result.problem == "", st.plots[w].result.problem
       doAssert st.plots[w].result.plots.len > 0
       let peaks = st.plots[w].result.peakLagMs(0)
       doAssert abs(peaks - Delay) < 1e-6, "record 2 peaks at " & $peaks & " ms"
-      # the same traces against the first record's pilot would not peak there as
-      # sharply: the plot title names the record whose pilot was used
-      doAssert "FFID 2" in st.plots[w].result.plots[0].title or
-        "record 2" in st.plots[w].result.plots[0].title, st.plots[w].result.plots[0].title
+      let next = st.correlationRow(st.plots[w], cwReference).value
+      doAssert next == Second, next
+      doAssert st.plots[w].result.note == noteFirst, st.plots[w].result.note
+      let read = parseJson(parseJson(st.stateReport(Frontend(),
+        """{"parts":["plots","correlationOptions"]}"""))["content"][0]["text"].getStr)
+      doAssert read["correlationOptions"]["options"][0]["value"].getStr == next
+      doAssert read["plots"][w]["reference"].getStr == "record pilot (FFID 2, auxiliary trace 1)"
       # a frozen window keeps the pilot it showed
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
         plotParams: st.plots[w].params, plotFrozen: true)
@@ -314,6 +326,7 @@ proc main*() =
       doAssert st.settle(st.panel(MainPanel).layers[0].source.gather == 0)
       doAssert st.plots[w].asks == frozenAsks and st.plots[w].result.note == frozenNote,
         "a frozen window followed the record"
+      doAssert st.correlationRow(st.plots[w], cwReference).value == Second
 
     block the_window_follows_the_pilots_edits:
       st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)

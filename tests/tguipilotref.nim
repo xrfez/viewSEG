@@ -4,9 +4,10 @@
 ##
 ## Seen to fail: with the source choice never switching the dialog, "the source
 ## choice offers a trace of the record" did not happen.
+## With only the stored name in the bar, the first record lacked its FFID and auxiliary trace.
 
-import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[analysis, geometry, references, state]
+import std/[assertions, math, monotimes, options, os]
+import viewSEG/core/[analysis, geometry, plotdocs, references, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -37,6 +38,7 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     var window = -1
+    var pilot = ""
     var noteFirst = ""
     var asksFirst = 0
 
@@ -95,12 +97,20 @@ proc main*() =
     proc chooseAndOpen(f: FrameInfo) =
       var id = ""
       for e in f.core.references.entries:
-        if e.isPilot: id = e.id
+        if e.isPilot: (id, pilot) = (e.id, e.name)
       f.apply Command(kind: ckSelectReference, refId: id)
       let s = f.core.sessions[0]
       let g = s.gathers[0].traces
       f.apply Command(kind: ckOpenPlot, plotView: avCorrelation,
         plotTraces: @[s.base + g.b - 1, s.base + g.b])
+
+    proc checkBar(f: FrameInfo; record: int) =
+      let
+        w = f.core.plots[window]
+        ffid = int64(f.core.sessions[0].records[record].record)
+        bar = f.core.correlationRow(w, cwReference).value
+      doAssert bar == "Project's reference: " & pilot & " (FFID " & $ffid &
+        ", auxiliary trace 1)", bar
 
     step("choosing it draws a correlation of the record on show", chooseAndOpen,
       proc (f: FrameInfo): bool =
@@ -108,9 +118,11 @@ proc main*() =
       if window < 0: return false
       let w = f.core.plots[window]
       result = w.result.gen > 0 and not w.waiting and w.result.plots.len > 0 and
-        w.result.problem == "" and "auxiliary trace 1" in w.result.note
+        w.result.problem == ""
       if result:
+        f.checkBar(0)
         noteFirst = w.result.note
+        doAssert noteFirst == "Time shifts shown: ±250.0 ms; sample interval 2.0 ms.", noteFirst
         asksFirst = w.asks)
 
     proc nextRecord(f: FrameInfo) =
@@ -119,7 +131,10 @@ proc main*() =
     step("the next record has its own pilot", nextRecord, proc (f: FrameInfo): bool =
       let w = f.core.plots[window]
       result = w.asks > asksFirst and not w.waiting and w.result.problem == "" and
-        w.result.plots.len > 0 and w.result.note != noteFirst)
+        w.result.plots.len > 0
+      if result:
+        f.checkBar(1)
+        doAssert w.result.note == noteFirst, w.result.note)
 
     proc viewIt(f: FrameInfo) =
       for e in f.core.references.entries:

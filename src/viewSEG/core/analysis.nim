@@ -475,8 +475,10 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
   ## moving the signal, the rest as a linear phase term), so a delay is not read as a
   ## phase error; a signal with no clear match or no peak is not shifted. The note gives
   ## the lag span and the sample interval and, for one signal alone, its match, shift and
-  ## turn in words: of several, `table` alone has each one's. The reference itself is
-  ## marked there and drawn only when no other trace is. `table` has a row per
+  ## turn in words. For several signals the Best match cell gives a weak match's
+  ## value and verdict or the lag span and advice when no peak was found. The table
+  ## marks every copy of the reference. Copies are drawn only if all signals are
+  ## copies. `table` has a row per
   ## signal: the match, the time shift, the amplitude and phase means inside
   ## the reference's band, and the phase turn.
   result = AnalysisResult(view: avCorrelation, dtMs: dtMs, used: signals.len)
@@ -542,10 +544,11 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
     if stop.stopped:
       result.cancelled = true
       return
+    var traceName = name
     if sameSamples(s, reference):
+      traceName.add " (the reference)"
       if others:
-        result.table.add @[name & " (the reference)", "1.00", "0.0", "not drawn", "not drawn",
-          "0"]
+        result.table.add @[traceName, "1.00", "0.0", "not drawn", "not drawn", "0"]
         continue
       if alone: lines.add name & " is the reference."
     cp.crossCorrelateInto(s, reference, c, e, ws)
@@ -599,7 +602,7 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
       brackets: (if p.phaseShow == psAbsolute: shownDiff.signed else: @[]))
     let meanRatio = ratio.meanOf
     let meanPhase = meanOfPhase(phase, p.phaseShow)
-    var row = @[name, "-", "-", "-", "-", "-"]
+    var row = @[traceName, "-", "-", "-", "-", "-"]
     if best >= 0:
       if not noPeak: row[1] = twoDecimals(match)
       if clear:
@@ -612,6 +615,8 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
             " ms " & turn).strip
       elif alone:
         lines.add name & ": " & verdictWords(m, shownMs, "")
+      else:
+        row[1] = verdictWords(m, shownMs, "")
     if not meanRatio.isNaN: row[3] = signedMs(meanRatio)
     if not meanPhase.isNaN:
       row[4] = if p.phaseShow == psAbsolute: formatFloat(meanPhase, ffDecimal, 1)
