@@ -42,6 +42,9 @@
 ## Without Cancel's tooltip, "a file unticked while a command's run judges stays
 ## unticked at its end" cannot advance past the hover.
 ##
+## With EndChild inside the Files child condition, narrowing the main window from
+## 1920 to 742 pixels at height 720 aborts when the file list is clipped.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import support/viewmenu
@@ -456,6 +459,14 @@ proc main*() =
       doAssert f.markOf("vibfolder.run.disabled").size.x == 0, "Run is disabled"
       true
     step("Folder... lists that folder only", chooseFolder, folderChosen)
+
+    proc resizeFiles(width, height: int) =
+      step("Files at " & $width & "x" & $height, proc (f: FrameInfo) =
+        f.resizeWindow(width, height), proc (f: FrameInfo): bool =
+        f.width == width and f.height == height and f.markOf("vibfolder.files").size.x > 0)
+    resizeFiles(1920, 720)
+    resizeFiles(742, 720)
+    resizeFiles(1920, 1080)
 
     proc clickBox(f: FrameInfo; name: string) =
       ## A click on the square of a tick box.

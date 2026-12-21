@@ -611,7 +611,7 @@ proc drawFiles(ui: var VibFolderUi; marks: var Marks) =
         optionTip(vqSelection, marks)
         if on: marks.mark("vibfolder.tick " & name)
         else: marks.mark("vibfolder.untick " & name)
-    igEndChild()
+  igEndChild()
 
 proc drawResults(ui: var VibFolderUi; st: AppState; marks: var Marks;
     commands: var seq[Command]) =
