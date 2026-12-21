@@ -20,8 +20,8 @@ place.
 *Window > Save layout as...* keeps the arrangement on screen under a name of your own, in
 `<config>/layouts/<name>.nif` (`viewSEG --paths` prints `<config>`); a layout of yours with
 the name of a preset hides the preset. *Window > Reset the windows* puts the windows back
-as they are at a first start, and *File > Export > Export layout...* and *File > Import >
-Import layout...* write and read a layout file anywhere, to take it to another computer.
+as they are at a first start, and *Window > Export layout...* and *Window > Import
+layout...* write and read a layout file anywhere, to take it to another computer.
 The arrangement when viewSEG closes is kept in `<config>/layout.nif` and restored at the
 next start.
 

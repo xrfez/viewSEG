@@ -7,4 +7,4 @@ maps fit a file equally well, the one found first.
 
 See `vendormaps/README.md` next to the program for what a vendor header map is.
 `vendormaps/WRITING-A-MAP.md` there is the guide to writing one. A map dropped here while
-viewSEG runs is read when you choose File > Reload vendor maps.
+viewSEG runs is read when you choose Tools > Reload vendor maps.
