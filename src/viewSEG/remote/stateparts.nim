@@ -389,7 +389,7 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int; rules: TraceRu
     filterCount = filters.len
     for f in filters:
       if own.len >= limit: break
-      let shown = rules.effectiveEdits(s.filePtr[], e, f.trace..f.trace).ownFilterAt(f.trace).filter
+      let shown = shownOwnAt(rules, s, e, f.trace).filter
       own.add %*{"trace": f.trace, "place": $shown.place, "words": filterWords(shown),
         "band": $f.filter.spec.band, "dc": $f.filter.spec.dc,
         "f1": f.filter.spec.f1, "f2": f.filter.spec.f2, "f3": f.filter.spec.f3,

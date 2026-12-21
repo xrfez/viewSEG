@@ -725,20 +725,30 @@ func ownAt*(state: AppState; path: string; trace: int): tuple[has: bool; filter:
   if state.keyOf(path) in state.edits:
     result = state.edits[state.keyOf(path)].ownOf(trace)
 
+proc shownOwnAt*(rules: TraceRules; s: Session; e: FileEdits; trace: int):
+    tuple[has: bool; filter: OwnFilter] =
+  ## Gives the own filter of file-index `trace` as the plot places it for session `s`.
+  ## A file or project rule exclusion gives "instead", with an empty filter spec when
+  ## the trace has no filter of its own. A rule can supply a missing filter. A session
+  ## with no open file keeps the stored filter.
+  result = e.ownOf(trace)
+  if trace >= 0 and s.filePtr != nil and
+      (result.has or rules.len > 0 or e.has(teExcluded, trace)):
+    result = rules.effectiveEdits(s.filePtr[], e, trace..trace).ownFilterAt(trace)
+
 proc shownOwnAt*(state: AppState; path: string; trace: int):
     tuple[has: bool; filter: OwnFilter] =
-  ## Returns the own filter for file-index `trace` at `path` with the placement the plot
+  ## Gives the own filter for file-index `trace` at `path`, with the placement the plot
   ## uses. A file or project rule exclusion gives "instead", with an empty filter spec
-  ## when the trace has no filter of its own.
-  ## A rule can supply a missing filter. For a closed file, returns the stored filter.
+  ## when the trace has no filter of its own. A rule can supply a missing filter. A
+  ## closed file, or a path no open session has, keeps the stored filter.
   let e {.cursor.} = state.editsAt(path)
-  result = e.ownOf(trace)
   let rules = state.traceRules
-  if trace >= 0 and (result.has or rules.len > 0 or e.has(teExcluded, trace)):
-    for s in state.sessions:
-      if s.path == path and s.filePtr != nil:
-        result = rules.effectiveEdits(s.filePtr[], e, trace..trace).ownFilterAt(trace)
-        return
+  result = e.ownOf(trace)
+  for s in state.sessions:
+    if s.path == path and s.filePtr != nil:
+      result = shownOwnAt(rules, s, e, trace)
+      break
 
 func shiftLine*(state: AppState; p: Panel): string =
   ## What the plot says of the time shifts of the traces it shows, in the
