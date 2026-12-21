@@ -115,8 +115,8 @@ proc main*() =
         "still being read" notin st.plots[archPlot].result.problem),
         st.plots[archPlot].result.problem
       doAssert st.plots[archPlot].result.problem == "", st.plots[archPlot].result.problem
-      doAssert "Project's reference: the pilot (archive)" in st.plots[archPlot].result.note,
-        st.plots[archPlot].result.note
+      doAssert "the pilot (archive)" in st.plots[archPlot].result.plots[0].title,
+        st.plots[archPlot].result.plots[0].title
       doAssert st.plots[archPlot].reference == "the pilot", st.plots[archPlot].reference
       let got = st.plots[archPlot].result.plots[0].curves[0].ys
       let want = correlationOf([("trace", rawOf(vib, seismic))], raw, "the pilot",

@@ -653,7 +653,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   let r = w.result
   var words = if w.frozen: "Frozen · " & w.label else: w.label
   # against a reference (one actually used) nothing is filtered: the filters' words are not
-  # shown, and a trace's own filter is said not to be applied (the note says so too)
+  # shown, and a trace's own filter is said not to be applied (the warning or the note says so)
   let rawWindow = w.view in {avCorrelation, avVibrator} or
     (w.view == avEnvelope and r.plots.len > 1 and r.plots[1].title == "Phase against the reference")
   let own = w.ownLine

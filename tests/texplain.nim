@@ -25,7 +25,9 @@
 ## "explain", the key "explain" not found in the state. With the page's first
 ## section dropped, "docs/user/plots.md is not the explanations' page"; with a
 ## file that draws a plot and no `explainMenu(`, "... draws a plot and no
-## Explain".
+## Explain". With the start assumption left out of the ratio, phase and envelope-frequency
+## texts, "lacks the start assumption". With the polarity words said for each trace,
+## "the polarity words are not said to be for one trace".
 
 import std/[assertions, json, options, os, sets, strutils]
 import parseSEG
@@ -47,9 +49,14 @@ proc windowOf(view: AnalysisView; r: AnalysisResult): AnalysisWindow =
 proc main*() =
   block plotMethods:
     let f = ExplainFacts(against: true, reference: "pilot", live: true, withinDb: 30)
-    for kind in [pkInstPhase, pkCorrelation]:
+    for kind in [pkInstPhase, pkCorrelation, pkCorrelationRatio, pkCorrelationPhase]:
       doAssert "taken to start with the trace (a recording delay of either is not allowed for)" in
         explain(kind, f), $kind & " lacks the start assumption"
+    doAssert "taken to start with the trace (a recording delay of either is not allowed for)" in
+      explain(pkInstFrequency, ExplainFacts(against: true)),
+      "envelope frequency against a reference lacks the start assumption"
+    doAssert "For one trace the phase turn is in words" in explain(pkCorrelation),
+      "the polarity words are not said to be for one trace"
     doAssert CorrelationHelp in explain(pkCorrelation)
     let x = @[1'f32, 0, -1, 0]
     let env = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0,

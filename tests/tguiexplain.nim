@@ -37,6 +37,10 @@
 ## survey did not happen"; with the tooltip's text another plot's, the hover's
 ## "plot.explain says ..." mismatch; with the icon an InvisibleButton, "reaches
 ## the trace under it did not happen" (the icon took the click).
+## With the start sentence only in the lag and envelope-phase panes, a ratio,
+## correlation-phase or envelope-frequency pane lacks "taken to start with the trace".
+## With the long generated name prefixed onto the correlation note, the summary
+## exceeds 20 words; with the filter sentence left in that note, it is not in the warning.
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ## Removing the Map plot check gives "a closed Map has an explanation".
 ## Editing the Compare Difference row's explanation while drawing its old tooltip fails
@@ -120,7 +124,9 @@ import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, 
 import imguin/cimgui
 from parseSEG import teAscii
 from parseSSVIB import vcReference, vcMassA, vcMassB, vcBaseplateA, vcBaseplateB
-import viewSEG/core/[edits, explain, gendocs, geometry, join, refdocs, state, vibdocs, windowbook]
+import viewSEG/core/[edits, explain, gendocs, geometry, join, processing, refdocs, state,
+  vibdocs, windowbook]
+from viewSEG/core/analysis/plotmodel import RawAgainstReference
 import viewSEG/core/memorydocs
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/outputdocs import BinShownTip, ColDropped, ColFile, ColNotes, ColOutcome,
@@ -787,11 +793,16 @@ proc main*() =
           let r = f.core.plots[0].result
           doAssert r.warning.len == 0, r.warning
           f.checkSummary("new plot 1", $view, r.note)
-          if view in {avEnvelope, avCorrelation}:
-            let pane = if view == avEnvelope: 1 else: 0
-            let text = f.core.explainPane(f.core.plots[0], pane)
-            doAssert "taken to start with the trace" in text and "it is zero-padded" in text,
-              text
+          if view == avCorrelation:
+            for pane in 0 ..< f.core.plots[0].result.plots.len:
+              let text = f.core.explainPane(f.core.plots[0], pane)
+              doAssert "taken to start with the trace" in text and
+                "it is zero-padded" in text, "pane " & $pane & ": " & text
+          elif view == avEnvelope:
+            for pane in [1, 2]:
+              let text = f.core.explainPane(f.core.plots[0], pane)
+              doAssert "taken to start with the trace" in text and
+                "it is zero-padded" in text, "pane " & $pane & ": " & text
           true)
       # (a window's number is the smallest free: 1 each time here)
       hoverAll("new plot 1", proc (f: FrameInfo): int =
@@ -805,6 +816,55 @@ proc main*() =
         proc (f: FrameInfo): bool = f.core.plots.len == 0)
     for view in [avSpectrogram, avEnvelope, avPhase, avCorrelation, avFk]:
       window(view)
+    var longId = ""
+    step("a long generated name", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Linear 8-80 Hz 8 s", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
+        dtMs: f.core.shownIntervalMs, amplitude: 1))),
+      proc (f: FrameInfo): bool =
+        for e in f.core.references.entries:
+          if e.name == "Linear 8-80 Hz 8 s": longId = e.id
+        longId.len > 0)
+    step("the long name chosen", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelectReference, refId: longId)),
+      proc (f: FrameInfo): bool = f.core.chosenReference == longId)
+    step("correlation against the long name", proc (f: FrameInfo) =
+      let b = f.core.sessions[0].base
+      f.apply(Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[b + 4])),
+      proc (f: FrameInfo): bool =
+        f.core.plots.len == 1 and not f.core.plots[0].waiting and
+          f.core.plots[0].result.problem.len == 0 and
+          f.markOf("new plot 1.summary").size.y > 0)
+    step("the long name stays out of the capped note", noop, proc (f: FrameInfo): bool =
+      let r = f.core.plots[0].result
+      doAssert r.warning.len == 0, r.warning
+      doAssert "Linear 8-80 Hz 8 s" notin r.note, r.note
+      doAssert "Linear 8-80 Hz 8 s" in r.plots[0].title, r.plots[0].title
+      f.checkSummary("new plot 1", "long name", r.note)
+      true)
+    step("a band-pass", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckProcessing, panel: MainPanel,
+        processing: Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40))),
+      proc (f: FrameInfo): bool =
+        f.core.plots.len == 1 and not f.core.plots[0].waiting and
+          "20-25" in f.core.plots[0].filters)
+    step("the filter sentence is a warning", noop, proc (f: FrameInfo): bool =
+      let r = f.core.plots[0].result
+      doAssert RawAgainstReference in r.warning, r.warning
+      doAssert RawAgainstReference notin r.note, r.note
+      f.checkSummary("new plot 1", "filtered", r.note)
+      true)
+    step("filters off", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: Processing())),
+      proc (f: FrameInfo): bool =
+        f.core.plots.len == 1 and not f.core.plots[0].waiting and
+          f.core.plots[0].filters.len == 0)
+    step("the long-name window closes", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+      proc (f: FrameInfo): bool = f.core.plots.len == 0)
+    step("the short reference chosen again", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelectReference, refId: refId)),
+      proc (f: FrameInfo): bool = f.core.chosenReference == refId)
     step("the vibrator's file", proc (f: FrameInfo) =
       f.apply(Command(kind: ckShowFile, panel: MainPanel, path: vib)),
       proc (f: FrameInfo): bool =

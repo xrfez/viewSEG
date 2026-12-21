@@ -18,7 +18,8 @@
 ##   inverted, delayed or with float ripple in their tails;
 ## - through the program (an archive reference, the plot's band-pass 20-25-35-40 Hz): exact
 ##   copies of the reference match 1.00 at 0.0 dB, the table is the same as with no filter (raw
-##   trace against raw reference), and the note says the plot's filters are not applied;
+##   trace against raw reference), and the warning says the plot's filters are not applied
+##   (a vibrator's note says it);
 ## - the window and the Compare window say the same of one pair, in the same words (the 90°
 ##   copy: "best match 1.00 at 0.0 ms ... rotated 90°" in both, not "0.874 at -8 ms" in one);
 ##   "Shift B by the correlation peak" moves B by that match's shift, and which way B lies is
@@ -270,11 +271,12 @@ proc main*() =
         processing: Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40))
       doAssert st.settle(st.answered(w) and "20-25" in st.plots[w].filters), "not filtered"
       let r = st.plots[w].result
-      doAssert r.problem == "" and r.warning == "", r.problem & r.warning
+      doAssert r.problem == "", r.problem
       for row in r.table[1 .. ^1]:
         doAssert row[1] == "1.00" and row[3] == "0.0" and row[2] == "0.0", $r.table
       doAssert r.table == off.table, "the numbers changed with the filters"
-      doAssert "\n" & RawAgainstReference in r.note and "through" notin r.note, r.note
+      doAssert RawAgainstReference in r.warning and RawAgainstReference notin r.note and
+        "through" notin r.note, r.note & " / " & r.warning
       # an own filter alone is named too, and changes nothing
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing())
       doAssert st.settle(st.answered(w) and st.plots[w].filters.len == 0), "filters still on"
@@ -284,12 +286,12 @@ proc main*() =
         filterPlace: fpAfter)
       doAssert st.settle(st.plots[w].asks > asks and st.answered(w)), "own filter not asked"
       doAssert st.plots[w].result.table == off.table and
-        RawAgainstReference in st.plots[w].result.note, st.plots[w].result.note
+        RawAgainstReference in st.plots[w].result.warning, st.plots[w].result.warning
       # an envelope against the reference, too
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
       let e = st.plots.high
       doAssert st.settle(st.answered(e)), "no answer"
-      doAssert RawAgainstReference in st.plots[e].result.note, st.plots[e].result.note
+      doAssert RawAgainstReference in st.plots[e].result.warning, st.plots[e].result.warning
       discard st.shutdown()
 
   section "vibratorRawToo":

@@ -369,7 +369,7 @@ const StartsTogether = "taken to start with the trace (a recording delay of " &
 type ReferenceRead = object
   ## What reading a window's reference gave.
   samples: seq[float32]
-  name: string       ## in words, for the window's notes
+  name: string       ## in words, for the plot title and Explain
   problem: string    ## why it cannot be used; "" when it can
   cancelled: bool    ## a newer request came first
   filtered: bool     ## the plot's filters were run on it, as on the traces
@@ -625,14 +625,13 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
                 answer = correlationOf(signals, got.samples, got.name, dtMs, a.params, stop)
                 (answer.leftOut, answer.atOtherInterval) = n
                 let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len, whoRefers(a)) else: ""
-                let named = (if a.params.fileReference: "" else: ProjectReferencePrefix) &
-                  got.name & ". "
-                if rule.len > 0 and answer.problem.len == 0:
-                  answer.referenceMethod = capitalizeAscii(rule) & ". It is " & StartsTogether & "."
-                  answer.note = named & answer.note
-                elif answer.problem.len == 0:
-                  answer.referenceMethod = "It is " & StartsTogether & "."
-                  answer.note = named & answer.note
+                # The bar and the plot title already name the reference. A generated name
+                # is not bounded, so it is not part of the capped note.
+                if answer.problem.len == 0:
+                  if rule.len > 0:
+                    answer.referenceMethod = capitalizeAscii(rule) & ". It is " & StartsTogether & "."
+                  else:
+                    answer.referenceMethod = "It is " & StartsTogether & "."
           of avFk:
             # the trace spacing, from the keys of the traces read
             var offsets, xs, ys: seq[float64] = @[]
@@ -780,9 +779,13 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
           answer.passedBy = passed
           answer.notDrawn = notDrawn
           if through.len > 0 and answer.problem.len == 0:
-            # A correlation keeps its filters on a line below the matches.
-            let joint = if a.view == avCorrelation: "\n" else: "; "
-            answer.note = (if answer.note.len > 0: answer.note & joint else: "") & through
+            # The raw comparison is a warning. A correlation's and an envelope's notes
+            # are capped; a vibrator's note is not, and keeps the sentence.
+            if through == RawAgainstReference and a.view in {avCorrelation, avEnvelope}:
+              answer.warning.add (if answer.warning.len > 0: "\n" else: "") & through
+            else:
+              let joint = if a.view == avCorrelation: "\n" else: "; "
+              answer.note = (if answer.note.len > 0: answer.note & joint else: "") & through
           if a.extraNote.len > 0 and answer.problem.len == 0:
             answer.note = (if answer.note.len > 0: answer.note & "; " else: "") & a.extraNote
       except ValueError as e:

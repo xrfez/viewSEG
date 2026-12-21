@@ -1044,7 +1044,8 @@ An agent's filter edits last for the session at every control level. See [Perfor
 **New plot** opens a window of a plot's traces in one of the signal-analysis views
 processSEG offers. Spectrogram, Envelope, Phase spectrum and Cross-correlation keep
 measurements and warnings beside the plots. Open **Explain** on a plot for the method,
-including the reference timing and any padding. The FFT summary gives the trace count,
+including the reference timing and any padding. Every plot that compares with a project's
+reference states that the reference is taken to start with the trace. The FFT summary gives the trace count,
 time range, sample interval, Nyquist frequency and, in dB, the peak used for 0 dB.
 
 A Vibrator signature, Cross-correlation or Envelope window (against a reference) says
@@ -1124,9 +1125,10 @@ Auxiliary traces go through the filters only when "Filter the Aux traces too" is
 it is not, the window says how many the filters passed by (under the title, "the auxiliary trace is
 not filtered: Filters > Filter the Aux traces too is off"), as the spectrum windows do, and `state`'s `passedBy` counts them. Against a reference (Cross-correlation, an Envelope's phase against the reference, Vibrator
 signature) neither side is filtered: the raw trace is compared with the raw reference, whatever
-the plot's filters and a trace's own filter are, and the window's note says so ("the plot's and
+the plot's filters and a trace's own filter are, and the window says so ("the plot's and
 the traces' own filters are not applied here: raw trace against the raw reference") when the plot
-or a trace has a filter. Its "filters:" chip is not shown there, and a trace's own-filter line
+or a trace has a filter: a correlation and an envelope say it in the warning, a vibrator signature
+in its note. Its "filters:" chip is not shown there, and a trace's own-filter line
 says "(not applied here)"; an Envelope whose reference is named but unusable is filtered, and
 shows its chip. A polarity reversal is still applied (to the
 trace, and to a trace of each record that is reversed). An Envelope with no reference (its own phase)
@@ -1189,7 +1191,8 @@ right of that line's first row. A change works it out again.
   reference's shape whatever its amplitude, -1 for its mirror image). A trace delayed by
   τ from the reference peaks at +τ.
   The note gives the actual lag span and sample interval. For one trace it gives the best
-  match and signed shift. For several, read the results in table order. For example,
+  match, signed shift and phase turn in words. For several, the phase turn is degrees only;
+  read the results in table order. For example,
   `0.99@-0.3ms/87°` means a match of 0.99, a shift of −0.3 ms (the trace arrives early)
   and a rotation of 87°. The table also gives the mean amplitude ratio and phase difference.
   The **match** is the correlation envelope's peak: the shape's match whatever the constant

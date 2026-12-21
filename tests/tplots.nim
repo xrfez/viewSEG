@@ -419,7 +419,8 @@ proc main*() =
         "through" notin spec.note, $spec.passedBy & ": " & spec.note
       let corr = st.plots[0].result # against a reference: raw, whatever the plot's filters
       doAssert corr.passedBy == 0 and "through" notin corr.note and
-        RawAgainstReference in corr.note, $corr.passedBy & ": " & corr.note
+        RawAgainstReference in corr.warning and RawAgainstReference notin corr.note,
+        $corr.passedBy & ": " & corr.note & " / " & corr.warning
       # the same filters with Aux on: nothing passed by
       var on = band
       on.aux = true

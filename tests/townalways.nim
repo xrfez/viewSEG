@@ -167,7 +167,8 @@ proc main*() =
         inc nLow
     doAssert nLow > 4 and low / float64(nLow) > -3, "the correlation was filtered: " &
       $nLow & " points, " & $(low / float64(max(nLow, 1))) & " dB"
-    doAssert RawAgainstReference in st.plots[corr].result.note, st.plots[corr].result.note
+    doAssert RawAgainstReference in st.plots[corr].result.warning,
+      st.plots[corr].result.warning
     doAssert st.settle(st.plots[fk].result.gen == st.plots[fk].asked and not st.plots[fk].waiting)
     let fkCut = st.plots[fk].result.image.imageOutside(20)
     doAssert abs(fkCut - fkPower) / fkPower > 0.05, "the f-k ignored the one trace's own filter: " &

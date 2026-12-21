@@ -359,6 +359,7 @@ func instFrequencyText(f: ExplainFacts): string =
   join4(part("Shows", "Instantaneous frequency in Hz against time in ms" &
       (if f.against: ", the trace's and, dim, the reference's." else: ".")),
     part("Computed from", f.what("The first trace chosen."),
+      (if f.against: f.referenceMethod.orDefault(ReferenceStart) else: ""),
       "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
       EnvelopeFrequencyGate & ".", f.filterClause, f.editsClause),
     part("Reading it", "A linear sweep is a straight line from its start frequency to its " &
@@ -411,11 +412,12 @@ func correlationText(f: ExplainFacts): string =
     part("Reading it", CorrelationHelp,
       "A positive shift means the trace arrives after the reference. A peak near -1 " &
       "means reversed polarity. The note gives each trace's best " &
-      "match (the envelope's peak: the shape's match whatever the phase turn), its shift " &
-      "between samples and its phase turn (\"rotated 90°\", \"reversed polarity\"); under " &
-      "0.3 there is no clear match, and a peak at an end of the lags means the shift is past " &
-      "them. For several traces, read match@shift/rotation in table order. The reference's " &
-      "own trace, among others, is marked and not drawn."),
+      "match (the envelope's peak: the shape's match whatever the phase turn) and its shift " &
+      "between samples. For one trace the phase turn is in words (\"rotated 90°\", " &
+      "\"reversed polarity\"); for several traces it is degrees only (match@shift/rotation, " &
+      "in table order). Under 0.3 there is no clear match, and a peak at an end of the lags " &
+      "means the shift is past them. The reference's own trace, among others, is marked " &
+      "and not drawn."),
     part("Careful", "The envelope peaks at the delay even when the phases of trace and " &
       "reference differ, where the line itself peaks lower. A different reference gives a " &
       "different picture."))
@@ -424,6 +426,7 @@ func ratioText(f: ExplainFacts): string =
   join4(part("Shows", "Amplitude ratio in dB up, against frequency in Hz across: each trace's " &
       "amplitude over the reference's; 0 dB is the same amplitude."),
     part("Computed from", f.what("The traces chosen."), f.referenceWords,
+      f.referenceMethod.orDefault(ReferenceStart),
       "Drawn only where the reference has energy, within " & (if known(f.withinDb):
     num(f.withinDb) else: "the dB set above") & " dB of its peak.", f.rawClause),
     part("Reading it", "A flat line near 0 dB means the trace has the reference's spectrum. " &
@@ -438,6 +441,7 @@ func ratioPhaseText(f: ExplainFacts): string =
         " The plot shows phase after removing each trace's found time shift (a trace with " &
         "no clear match or no peak is not shifted).")),
     part("Computed from", f.what("The traces chosen."), f.referenceWords,
+      f.referenceMethod.orDefault(ReferenceStart),
       "Drawn where the reference has energy, within " & (if known(f.withinDb): num(f.withinDb)
     else: "the dB set above") & " dB of its peak.", f.rawClause),
     part("Reading it", "A flat line at 0° means no phase difference. A straight slope means " &

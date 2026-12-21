@@ -37,12 +37,17 @@
 ## the spectrogram: peak at 7.8125 Hz"; with an empty trace left out of the
 ## average, "the spectrogram used 1 traces, not 2"; with a short trace's
 ## samples not copied, "a short trace was left out of the average".
+## With the generated name prefixed onto the correlation note, one reversed trace and an
+## empty warning, "note has 22 words" (the reader also adds " (archive)"); with the
+## filter sentence left in the note, "RawAgainstReference notin filtered.note" fails.
 
-import std/[assertions, math, strutils]
+import std/[assertions, math, os, sequtils, strutils]
+import parseSEG
 from processSEG/synth import addNoise
-import viewSEG/core/analysis
+import viewSEG/core/[analysis, processing, references, state]
 from viewSEG/core/explain import ExplainFacts, explain, pkInstFrequency, pkInstPhase
 from viewSEG/ui/imgui/plotviews import entry, tip
+import utils/[chosenref, fixtures, waiting]
 
 const DtMs = 2.0
 
@@ -395,6 +400,71 @@ proc main*() =
       if hz[k] >= 150:
         doAssert ratio[k].isNaN and c.plots[2].curves[1].ys[k].isNaN, "a ratio at " & $hz[k] &
           " Hz: " & $ratio[k]
+
+  block cappedNoteLeavesTheNameAndFilterOut:
+    # Seen to fail: the reader prefixed "Project's reference: Linear 8-80 Hz 8 s"
+    # onto one reversed trace with an empty warning, and the note had 21 words;
+    # with the plot's filters on, the filter sentence was in the note.
+    proc firstTrace(path: string): seq[float32] =
+      var f = openSeismic(path, keys = true)
+      let rows = f.readTraces(0 .. 0)
+      result = newSeq[float32](rows.shape[1])
+      for i in 0 ..< result.len: result[i] = rows[0, i]
+      f.close()
+    withFixtures fx:
+      var st = initAppState()
+      st.readyArchive(fx.dir / "refs")
+      doAssert waitUntil((discard st.drainInbox(); st.referencesLoaded)),
+        "the archive was not read"
+      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        law: rlLinear, f1Hz: 8, f2Hz: 80, durationMs: 8000, dtMs: 2, amplitude: 1))
+      doAssert waitUntil((discard st.drainInbox();
+        st.references.entries.anyIt(it.name == "Linear 8-80 Hz 8 s"))),
+        "the generated name was not stored: " & st.log[st.log.len - 1].text
+      var id, file = ""
+      for e in st.references.entries:
+        if e.name == "Linear 8-80 Hz 8 s":
+          id = e.id
+          file = e.file
+      var samples = firstTrace(st.referencesHome / file)
+      for v in samples.mitems: v = -v
+      let path = fx.dir / "reversed.sgy"
+      var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1,
+        text: @["C01 viewSEG test: a reversed sweep"]))
+      var k = initTraceKeys()
+      (k.record, k.channel, k.t0Ms, k.intervalUs) = (1.0, 1.0, 0.0, 2000.0)
+      k.status = tsLive
+      w.writeTrace(k, samples)
+      doAssert w.close().len == 0, "the reversed sweep was not written"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert waitUntil((discard st.drainInbox(); st.sessions.len == 1 and
+        st.panel(MainPanel).laidOut)), "the file was not shown"
+      st.apply Command(kind: ckSelectReference, refId: id)
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation,
+        plotTraces: @[st.sessions[0].base])
+      doAssert waitUntil((discard st.drainInbox(); st.plots.len == 1 and
+        st.plots[0].result.gen > 0 and not st.plots[0].waiting)),
+        "no answer: " & st.plots[0].result.problem
+      let off = st.plots[0].result
+      doAssert off.problem == "", off.problem
+      doAssert off.warning.len == 0, off.warning
+      doAssert "Linear 8-80 Hz 8 s" in off.plots[0].title, off.plots[0].title
+      let count = off.note.splitWhitespace.len
+      doAssert count <= 20, "note has " & $count & " words: " & off.note
+      doAssert "Linear 8-80 Hz 8 s" notin off.note, off.note
+      let gen = off.gen
+      st.apply Command(kind: ckProcessing, panel: MainPanel,
+        processing: Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40))
+      doAssert waitUntil((discard st.drainInbox(); not st.plots[0].waiting and
+        st.plots[0].result.gen > gen and "20-25" in st.plots[0].filters)),
+        "the filters were not applied"
+      let filtered = st.plots[0].result
+      let filteredCount = filtered.note.splitWhitespace.len
+      doAssert filteredCount <= 20, "filtered note has " & $filteredCount &
+        " words: " & filtered.note
+      doAssert RawAgainstReference notin filtered.note, filtered.note
+      doAssert RawAgainstReference in filtered.warning, filtered.warning
+      st.shutdown()
 
   echo "tanalysis: ok"
 

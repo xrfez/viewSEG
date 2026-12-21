@@ -283,25 +283,28 @@ proc main*() =
         st.plots[w].result.problem
       doAssert st.plots[w].result.problem == "", st.plots[w].result.problem
       doAssert st.plots[w].reference == "record pilot"
-      doAssert "record pilot (" in st.plots[w].result.note and
-        "auxiliary trace 1" in st.plots[w].result.note, st.plots[w].result.note
+      doAssert st.plots[w].result.plots.len > 0
+      doAssert "record pilot (" in st.plots[w].result.plots[0].title and
+        "auxiliary trace 1" in st.plots[w].result.plots[0].title,
+        st.plots[w].result.plots[0].title
       for c in 0 .. 2:
         let lag = st.plots[w].result.peakLagMs(c)
         doAssert abs(lag - Delay * float64(c + 1)) < 1.0, "record 1, trace " & $(c + 2) &
           " peaks at " & $lag & " ms"
       let asks = st.plots[w].asks
-      let noteFirst = st.plots[w].result.note
+      let titleFirst = st.plots[w].result.plots[0].title
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.plots[w].asks > asks and not st.plots[w].waiting and
-        st.plots[w].result.note != noteFirst), "the window did not follow the record"
+        st.plots[w].result.plots.len > 0 and
+        st.plots[w].result.plots[0].title != titleFirst), "the window did not follow the record"
       doAssert st.plots[w].result.problem == "", st.plots[w].result.problem
       doAssert st.plots[w].result.plots.len > 0
       let peaks = st.plots[w].result.peakLagMs(0)
       doAssert abs(peaks - Delay) < 1e-6, "record 2 peaks at " & $peaks & " ms"
       # the same traces against the first record's pilot would not peak there as
-      # sharply: the note names the record whose pilot was used
-      doAssert "FFID 2" in st.plots[w].result.note or "record 2" in st.plots[w].result.note,
-        st.plots[w].result.note
+      # sharply: the plot title names the record whose pilot was used
+      doAssert "FFID 2" in st.plots[w].result.plots[0].title or
+        "record 2" in st.plots[w].result.plots[0].title, st.plots[w].result.plots[0].title
       # a frozen window keeps the pilot it showed
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
         plotParams: st.plots[w].params, plotFrozen: true)
