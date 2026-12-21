@@ -1,22 +1,12 @@
-## The structure of the main menu bar in the running frontend, headless, driven
-## by real clicks: the bar reads File, Project, Edit, View, Analysis, Reports,
-## Tools, Window, Help, and each menu, opened, shows its items in one order. A menu's
-## items are told by their marks ("menu." and the item's name; the submenus
-## and the window ticks by their own marks), in the order they are drawn, so
-## an item moved to another menu, or within its menu, fails here. Every
-## item's tooltip and every doc names its place, so a move is a change to
-## make on purpose.
+## The menu bar and the station submenu in the running frontend, headless.
+## Compare the labels passed to the drawing calls with the tree in drawing order.
+## Drawing "Load saved layout" with the same "menu.Load" mark failed at Window.
+## Without submenu label marks, File lacked "Open recent".
+## Removing the header position label mark failed at the station submenu.
 ## A click on View > Draw less often when idle flips the setting, saves it and closes
 ## the menu; with the click's result dropped in `uicontent`, "idle clicked" failed.
 ## Ending View at Light / dark failed when the idle drawing row followed it.
 ##
-## Seen to fail: with Settings... and its three kin back in Tools (not in Project), "Project shows
-## @[..., "Close project"]" and "Tools shows @["Settings...", ...]"; with "Reload vendor maps" drawn in File too, "File shows
-## @[..., "Prepare the next file", "Reload vendor maps", "Quit"]"; with Reports
-## left out of the bar's names, "File shows @[..., "Quit", "Reports"]"; with the
-## Missing traces window left out of View, "View shows @[..., "window.aux",
-## "window.missing", "window.quality", "window.vibfolder", "window.join", ...]". With
-## the trace edit transfer items missing, "Edit shows" listed neither import nor export.
 ## Always appending .csv failed with "an explicit NIF extension gained .csv".
 ## Without a save picker the suggested file name was missing. Without the no-file
 ## check, Export hit an invalid session index. Sending Import to the export
@@ -24,7 +14,8 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
+import support/menutree
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -37,55 +28,24 @@ type
 
 func centre(r: Rect): Vec2 = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
 
-proc click(f: FrameInfo; at: Vec2) =
+proc click(f: FrameInfo; at: Vec2; button = 1) =
   f.moveMouse(at)
-  f.pressMouse(at, true)
-  f.pressMouse(at, false)
+  f.pressMouse(at, true, button)
+  f.pressMouse(at, false, button)
 
-const
-  Bar = ["File", "Project", "Edit", "View", "Analysis", "Reports", "Tools", "Window",
-    "Help"]
-  Items = [
-    ("File", @["Open file...", "Open files...", "Open folder...", "Open recent", "Close",
-      "Reopen with options...", "Follow the latest file", "Prepare the next file", "Output...",
-      "Quit"]),
-    ("Project", @["New project...", "Open project...", "Recent projects", "Project...",
-      "Trace rules...", "Database", "Import survey...", "Import shot log...",
-      "Slice by shot log...",
-      "Clear shot log...",
-      "Clear survey", "Clear job counts...", "Close project", "Settings...",
-      "Import settings...", "Export settings...", "Reset the settings"]),
-    ("Edit", @["Undo", "Redo", "Select all traces",
-      "Import trace edits...", "Export trace edits...",
-      "Clear all edits for this file", "File memory..."]),
-    ("View", @["window.plot", "window.files", "window.records", "window.map", "window.headers",
-      "window.jobs", "window.Messages", "window.spectrum", "window.aux", "window.missing",
-      "window.quality", "window.vibfolder", "window.output", "window.shotlog", "window.rules",
-      "window.join",
-      "Only traces in the template", "Theme",
-      "Light / dark", "Draw less often when idle"]),
-    ("Analysis", @["window.newplot", "Compare two traces", "First-break overlay",
-      "Generate a reference...",
-      "Reference archive..."]),
-    ("Reports", @["Missing traces...", "Trace quality", "Vibrator QC of a folder"]),
-    ("Tools", @["Reload vendor maps", "Leap seconds...", "Export messages...",
-      "Agent control"]),
-    ("Window", @["Reset the windows", "Bring all windows onto this screen", "Load",
-      "Save layout as...", "Import layout...", "Export layout...", "tray.icon",
-      "tray.minimize"])]
-  # The presets ("menu.layout.<name>") come between Bring and Load.
+func label(name, prefix: string): string {.inline.} =
+  # An icon, when present, is separated from the text by two spaces.
+  name.substr(prefix.len).split("  ", 1)[^1]
 
-proc shown(f: FrameInfo): seq[string] =
-  ## The item marks drawn this frame, in order, without the bar's titles and
-  ## the presets.
-  for n in f.markNames("menu."):
-    let name = n["menu.".len .. ^1]
-    if name notin Bar and not name.startsWith("layout."):
-      result.add name
+proc labels(f: FrameInfo; prefix: string): seq[string] =
+  result = @[]
+  for name in f.markNames(prefix):
+    result.add label(name, prefix)
 
 proc main*() =
   withFixtures fx:
     let path = fx.surveySegy()
+    let sps = fx.surveySps()
     let config = fx.dir / "config"
     let imported = fx.dir / "import.csv"
     let exported = fx.dir / "export"
@@ -99,31 +59,61 @@ proc main*() =
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     var steps: seq[Step]
     var wait = 0
-    var got: seq[string]
     var since = getMonoTime()
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
-    proc noop(f: FrameInfo) = discard
 
-    step("the bar", noop, proc (f: FrameInfo): bool =
-      var order: seq[string]
-      for n in f.markNames("menu."):
-        if n["menu.".len .. ^1] in Bar: order.add n["menu.".len .. ^1]
-      result = f.core.panels[f.core.findPanel(MainPanel)].laidOut and order.len == Bar.len
+    var at = 0
+    proc checkLabels(f: FrameInfo; prefix: string; expected: seq[string]): bool =
+      let got = f.labels(prefix)
+      result = got.len > 0
       if result:
-        doAssert order == @Bar, "the bar reads " & $order)
+        doAssert got == expected, steps[at].name & " shows " & $got & ", expected " & $expected
+
+    var bar: seq[string] = @[]
+    for (title, _) in Menus:
+      bar.add title
+    step("the bar", proc (f: FrameInfo) = f.keepInMainWindow(), proc (f: FrameInfo): bool =
+      f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.checkLabels("menu-title.", bar))
+
+    proc closeMenu(name, prefix: string) =
+      # Click the bottom edge, outside the menus, to close all levels at once.
+      step(name & " closed", proc (f: FrameInfo) =
+        f.click(vec2(10, float32(f.windowSize[1] - 5))),
+        proc (f: FrameInfo): bool = f.markNames(prefix).len == 0)
+
     proc menuSteps(menu: string; items: seq[string]) =
-      ## Opens `menu` and expects `items`, then closes it.
       step(menu, proc (f: FrameInfo) =
         f.click(f.markOf("menu." & menu).centre), proc (f: FrameInfo): bool =
-        got = f.shown
-        got == items)
-      step(menu & " closed", proc (f: FrameInfo) = f.pressKey(skEscape, true),
-        proc (f: FrameInfo): bool =
-        f.pressKey(skEscape, false)
-        f.shown.len == 0)
-    for (menu, items) in Items:
+        f.checkLabels("menu-label.", items))
+
+    proc submenuSteps(parent, title: string; items: seq[string]) =
+      step(parent & " > " & title, proc (f: FrameInfo) =
+        for name in f.markNames("menu-label."):
+          if label(name, "menu-label.") == title:
+            f.moveMouse(f.markOf(name).centre),
+        proc (f: FrameInfo): bool = f.checkLabels("menu-child.", items))
+
+    for (menu, items) in Menus:
       menuSteps(menu, items)
+      for (parent, title, children) in Submenus:
+        if parent == menu:
+          submenuSteps(parent, title, children)
+      closeMenu(menu, "menu-label.")
+
+    # SEG-Y supplies the coordinates. The survey supplies the receiver station IDs.
+    step("receiver stations", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckJoin, joinFile: f.core.sessions[0].id, joinFiles: @[
+        JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: sps.x, kind: jkSps)], joinUnits: JoinUnits(survey: suMetres))),
+      proc (f: FrameInfo): bool = f.core.joins.len == 1)
+    step("station row", proc (f: FrameInfo) = f.click(f.markOf("plot.data").centre, 3),
+      proc (f: FrameInfo): bool = f.markOf("plot.menu.stamove").size.x > 0)
+    step("station submenu", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("plot.menu.stamove").centre), proc (f: FrameInfo): bool =
+      f.markOf("plot.menu.stamove.header").size.x > 0 and f.checkLabels("station-label.", StationMenu))
+    closeMenu("plot menu", "station-label.")
+
     proc transfer(title: string; done: proc (f: FrameInfo): bool) =
       let mark = "menu." & title
       step(title & " is ready", proc (f: FrameInfo) =
@@ -141,10 +131,10 @@ proc main*() =
     step("idle item", proc (f: FrameInfo) =
       doAssert f.core.settings.idleDraw, "idle drawing starts off"
       f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
-      f.shown.len > 0 and IdleItem in f.shown)
+      IdleItem in f.labels("menu-label."))
     step("idle clicked", proc (f: FrameInfo) =
       f.click(f.markOf("menu." & IdleItem).centre), proc (f: FrameInfo): bool =
-      result = not f.core.settings.idleDraw and f.shown.len == 0)
+      result = not f.core.settings.idleDraw and f.markNames("menu-label.").len == 0)
     step("the file closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClose, file: f.core.sessions[0].id)), proc (f: FrameInfo): bool =
       f.core.shownFile(f.core.findPanel(MainPanel)) < 0)
@@ -153,7 +143,6 @@ proc main*() =
       for entry in f.core.log:
         if entry.text == "No file is shown in Seismic.": return true)
 
-    var at = 0
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =
@@ -170,7 +159,7 @@ proc main*() =
           inc at
           started = false
         elif overdue(wait, 300, since):
-          failed = steps[at].name & " shows " & $f.shown & ", idleDraw " &
+          failed = steps[at].name & " timed out, idleDraw " &
             $f.core.settings.idleDraw
           f.stop()
     var o = opts

@@ -115,6 +115,7 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
     ui.ask = true
   let row = splitMenu(RowLabel, "", moves.len > 0, true)
   marks.markRow("plot.menu.stamove", row)
+  marks.markRow("station-label." & RowLabel, row)
   if row.clicked: askDialog()
   row.splitTip("Say where " & word & " sits: every trace of it, or from this trace's time " &
     "on. The arrow offers the header's position, a typed one and taking the move away.")
@@ -125,6 +126,7 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
         moveElev: own.get.z, moveHasElev: hasElev, moveHasWas: inForce.x == inForce.x,
         moveWasX: inForce.x, moveWasY: inForce.y, moveNote: HeaderNote)
     marks.mark("plot.menu.stamove.header")
+    marks.mark("station-label." & label)
     marks.mark("plot.menu.stamove.header.item " & label)
     tip(if offered: "Put " & word & " at the position this trace's own header gives, for " &
           "every trace of the station. Kept in the project; no survey or seismic file is " &
@@ -137,10 +139,12 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
           " (the same position).", addr marks, "plot.menu.stamove.header.tip")
     if igMenuItem_Bool(TypedItem, nil, byTyped, true): askDialog()
     marks.mark("plot.menu.stamove.dialog")
+    marks.mark("station-label." & TypedItem)
     tip("Say where " & word & " sits: every trace of it, or from this trace's time on")
     if igMenuItem_Bool(RemoveItem, nil, false, moves.len > 0):
       for m in moves: cmds.add forgetCommand(m)
     marks.mark("plot.menu.stamove.remove")
+    marks.mark("station-label." & RemoveItem)
     tip(if moves.len > 0: "Take the move of " & word & " away: the survey's or the header's " &
           "position holds again"
         else: "No move is kept for " & word)

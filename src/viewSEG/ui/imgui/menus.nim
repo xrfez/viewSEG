@@ -282,8 +282,28 @@ proc label(a: MenuAction): string =
 
 var marked: ptr Marks ## the frame's marks while the menu is drawn (`drawMainMenu`)
 
+# Record the text passed to ImGui, including the icon where there is one.
+# The separate menu.* marks stay stable for clicks even when the wording changes.
+proc markedItem(text: string; shortcut: cstring; selected, enabled: bool;
+    prefix = "menu-label."): bool =
+  result = igMenuItem_Bool(text.cstring, shortcut, selected, enabled)
+  marked[].mark(prefix & text)
+
+proc markedMenu(text: string; enabled: bool): bool =
+  result = igBeginMenu(text.cstring, enabled)
+  marked[].mark("menu-label." & text)
+
+proc markedHeading(title: string) =
+  igSeparatorText(title.cstring)
+  marked[].mark("menu-label." & title)
+
+proc barMenu(title: string): bool =
+  result = igBeginMenu(title.cstring, true)
+  marked[].mark("menu." & title)
+  marked[].mark("menu-title." & title)
+
 proc item(a: MenuAction; res: var MenuResult; enabled = true) =
-  if igMenuItem_Bool(label(a).cstring, shortcutName(a).cstring, false, enabled):
+  if markedItem(label(a), shortcutName(a).cstring, false, enabled):
     res.actions.incl a
   if marked != nil: marked[].mark("menu." & $a)
 
@@ -298,7 +318,7 @@ proc tip(text: string; mark = "") =
 
 proc drawRecent(recent, folders: openArray[string]; res: var MenuResult) =
   ## File > Open recent: the files, then the folders, newest first.
-  let open = igBeginMenu((IconHistory & "  Open recent").cstring, true)
+  let open = markedMenu(IconHistory & "  Open recent", true)
   if marked != nil: marked[].mark("menu.Open recent")
   if open:
     if recent.len == 0 and folders.len == 0:
@@ -306,7 +326,7 @@ proc drawRecent(recent, folders: openArray[string]; res: var MenuResult) =
     if recent.len > 0: igSeparatorText("Files")
     for i, path in recent:
       igPushID_Int(cint(i))
-      if igMenuItem_Bool((IconOpenFile & "  " & path.extractFilename).cstring, nil, false, true):
+      if markedItem(IconOpenFile & "  " & path.extractFilename, nil, false, true, "menu-entry."):
         res.openRecent = path
       tip(path & "\nShown with its folder in the file list")
       igPopID()
@@ -314,13 +334,13 @@ proc drawRecent(recent, folders: openArray[string]; res: var MenuResult) =
     for i, path in folders:
       igPushID_Int(cint(1000 + i))
       let name = if path.extractFilename.len > 0: path.extractFilename else: path
-      if igMenuItem_Bool((IconFolder & "  " & name).cstring, nil, false, true):
+      if markedItem(IconFolder & "  " & name, nil, false, true, "menu-entry."):
         res.browseRecent = path
       tip(path & "\nIts seismic files in the file list")
       igPopID()
     if recent.len > 0 or folders.len > 0:
       igSeparator()
-      if igMenuItem_Bool("Clear the list", nil, false, true):
+      if markedItem("Clear the list", nil, false, true, "menu-child."):
         res.clearRecent = true
     igEndMenu()
 
@@ -335,10 +355,12 @@ proc drawRecentProjects*(projects: openArray[string]; chosen: var string;
   for i, path in projects:
     igPushID_Int(cint(idBase + i))
     let name = path.extractFilename
-    if igMenuItem_Bool((IconProject & "  " & (if name.len > 0: name else: path)).cstring, nil,
-        false, true):
+    let text = IconProject & "  " & (if name.len > 0: name else: path)
+    if igMenuItem_Bool(text.cstring, nil, false, true):
       chosen = path
-    if marks != nil: marks[].mark(prefix & $i)
+    if marks != nil:
+      marks[].mark(prefix & $i)
+      marks[].mark("menu-entry." & text)
     tip(path)
     igPopID()
 
@@ -350,13 +372,13 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     "never again), its filters, presets and windows; copy the folder to hand it over")
   item(maOpenProject, res)
   tip("Open a project's folder (the folder that holds its project.nif)")
-  let open = igBeginMenu((IconHistory & "  Recent projects").cstring, true)
+  let open = markedMenu(IconHistory & "  Recent projects", true)
   if marked != nil: marked[].mark("menu.Recent projects")
   if open:
     drawRecentProjects(input.recentProjects, res.openProject, marked, "menu.project.", 2000)
     igEndMenu()
   igSeparator()
-  if igMenuItem_Bool(label(maProject).cstring, nil, input.projectShown, true):
+  if markedItem(label(maProject), nil, input.projectShown, true):
     res.actions.incl maProject
   if marked != nil: marked[].mark("menu." & $maProject)
   tip(if input.projectName.len > 0: "The project " & input.projectName & ": its data " &
@@ -364,13 +386,13 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   item(maTraceRules, res)
   tip(RuleListTip)
   igBeginDisabled(input.projectName.len == 0)
-  if igBeginMenu("Vendor map", true):
+  if markedMenu("Vendor map", true):
     if marked != nil: marked[].mark("menu.project.vendor")
     var rules = @[("Automatic", "automatic")]
     for name in input.vendorMaps: rules.add (name, name)
     rules.add ("None", "none")
     for (words, name) in rules:
-      if igMenuItem_Bool(words.cstring, nil, input.vendorChoice == name, true):
+      if markedItem(words, nil, input.vendorChoice == name, true, "menu-entry."):
         res.vendorMap = name
       if marked != nil: marked[].mark("menu.project.vendor " & name)
     igEndMenu()
@@ -381,14 +403,14 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
         "None" else: "A vendor map is chosen for a project: outside one, every map loaded is " &
         "offered (Automatic)")
   let noProject = input.projectName.len == 0
-  let databases = igBeginMenu("Database", true)
+  let databases = markedMenu("Database", true)
   if marked != nil: marked[].mark("menu.Database")
   if databases:
     if marked != nil: marked[].mark("menu.project.database")
     let backupOff = noProject or input.backupBusy or
       input.importBusy
     igBeginDisabled(backupOff)
-    if igMenuItem_Bool("Backup", nil, false, true):
+    if markedItem("Backup", nil, false, true, "menu-child."):
       res.backupDatabase = true
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.backup")
@@ -398,7 +420,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
       else: "Copy the open project's records database into the project folder as records.vsdb")
     let importOff = backupOff or input.folderCopyWhy.len > 0
     igBeginDisabled(importOff)
-    if igMenuItem_Bool("Import", nil, false, true):
+    if markedItem("Import", nil, false, true, "menu-child."):
       res.importDatabase = true
     igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.import")
@@ -408,7 +430,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
       elif input.folderCopyWhy.len > 0: input.folderCopyWhy
       else: "Replace this computer's records database with the project folder's copy")
     igSeparator()
-    if igMenuItem_Bool("Project databases...", nil, input.projectDbsShown, true):
+    if markedItem("Project databases...", nil, input.projectDbsShown, true, "menu-child."):
       res.projectDatabases = true
     if marked != nil: marked[].mark("menu.Project databases...")
     tip("This computer's project databases: name, folder, when last opened, size and " &
@@ -470,24 +492,25 @@ proc drawProjectItems*(input: MenuInput; marks: var Marks): MenuResult =
 proc drawLayouts(input: MenuInput; res: var MenuResult) =
   ## Window's layouts: the presets, the user's own under Load, then saving,
   ## exporting and importing one.
-  igSeparatorText("Layouts")
+  markedHeading("Layouts")
   var mine = false
   for i, e in input.layouts:
     if e.preset:
       igPushID_Int(cint(i))
-      if igMenuItem_Bool((IconLayout & "  " & e.name).cstring, nil, false, true):
+      if markedItem(IconLayout & "  " & e.name, nil, false, true):
         res.loadLayout = e.path
       if marked != nil: marked[].mark("menu.layout." & e.name)
       tip("Arrange the windows as this layout, which comes with viewSEG, does")
       igPopID()
     else: mine = true
-  let load = igBeginMenu((IconLayout & "  Load").cstring, mine)
+  let load = markedMenu(IconLayout & "  Load", mine)
   if marked != nil: marked[].mark("menu.Load")
   if load:
     for i, e in input.layouts:
       if not e.preset:
         igPushID_Int(cint(i))
-        if igMenuItem_Bool(e.name.cstring, nil, false, true): res.loadLayout = e.path
+        if markedItem(e.name, nil, false, true, "menu-entry."):
+          res.loadLayout = e.path
         tip("Arrange the windows as this layout does.\n" & e.path)
         igPopID()
     igEndMenu()
@@ -507,7 +530,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   ## Edit: the trace edits of the file the Seismic window shows.
   let on = input.editedName.len > 0
   let undo = if input.undo.len > 0: "Undo " & input.undo else: "Undo"
-  if igMenuItem_Bool((menuIcons[maUndo] & "  " & undo).cstring, shortcutName(maUndo).cstring,
+  if markedItem(menuIcons[maUndo] & "  " & undo, shortcutName(maUndo).cstring,
       false, input.undo.len > 0 and input.editsWait.len == 0):
     res.actions.incl maUndo
   if marked != nil: marked[].mark("menu." & $maUndo)
@@ -517,7 +540,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
       elif on: "Nothing to undo in this session for " & input.editedName
       else: "No file is shown")
   let redo = if input.redo.len > 0: "Redo " & input.redo else: "Redo"
-  if igMenuItem_Bool((menuIcons[maRedo] & "  " & redo).cstring,
+  if markedItem(menuIcons[maRedo] & "  " & redo,
       redoShortcut().cstring, false, input.redo.len > 0 and input.editsWait.len == 0):
     res.actions.incl maRedo
   if marked != nil: marked[].mark("menu." & $maRedo)
@@ -525,7 +548,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
       elif input.redo.len > 0: "Make the change undone last again: " & input.redo
       else: "Nothing undone to make again")
   igSeparator()
-  if igMenuItem_Bool((menuIcons[maSelectAll] & "  " & $maSelectAll).cstring,
+  if markedItem(menuIcons[maSelectAll] & "  " & $maSelectAll,
       shortcutName(maSelectAll).cstring, false, input.canClose):
     res.actions.incl maSelectAll
   if marked != nil: marked[].mark("menu." & $maSelectAll)
@@ -544,7 +567,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
       elif ready: "Write the file's trace edits as a CSV table or a NIF document. " &
         "Edit > Import trace edits opens either format."
       else: input.editsWait, "menu." & $maExportEdits)
-  if igMenuItem_Bool(label(maClearEdits).cstring, nil, false,
+  if markedItem(label(maClearEdits), nil, false,
       input.edited and input.editsWait.len == 0):
     res.actions.incl maClearEdits
   if marked != nil: marked[].mark("menu." & $maClearEdits)
@@ -555,7 +578,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
         "file itself is never changed"
       else: "No edits to clear")
   igSeparator()
-  if igMenuItem_Bool(label(maFileMemory).cstring, nil, input.memoryShown, true):
+  if markedItem(label(maFileMemory), nil, input.memoryShown, true):
     res.actions.incl maFileMemory
   if marked != nil: marked[].mark("menu." & $maFileMemory)
   tip("What viewSEG remembers about the files you opened (their kills and polarity " &
@@ -564,7 +587,7 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
 
 proc drawNewPlot(input: MenuInput; res: var MenuResult) =
   ## Analysis > New plot: a window of the selected traces for each view.
-  let open = igBeginMenu((IconPulse & "  New plot").cstring, input.canPlot)
+  let open = markedMenu(IconPulse & "  New plot", input.canPlot)
   if marked != nil: marked[].mark("menu.window.newplot")
   tip(if input.plotTraces > 0: "A window of the " & $input.plotTraces & " selected traces: " &
         "a spectrogram, their envelope and instantaneous phase, the phase spectrum, a " &
@@ -575,7 +598,7 @@ proc drawNewPlot(input: MenuInput; res: var MenuResult) =
   if open:
     for e in PlotEntries:
       if not e.fft:
-        if igMenuItem_Bool((e.icon & "  " & e.name).cstring, nil, false, true):
+        if markedItem(e.icon & "  " & e.name, nil, false, true, "menu-child."):
           (res.newPlot, res.newPlotView) = (true, e.view)
         tip(e.sentence)
         if marked != nil: marked[].mark("menu.newplot." & $e.view)
@@ -583,18 +606,18 @@ proc drawNewPlot(input: MenuInput; res: var MenuResult) =
 
 proc drawWindowTicks(input: MenuInput; res: var MenuResult) =
   ## View's window ticks: each window, then Imported Survey.
-  igSeparatorText("Windows")
+  markedHeading("Windows")
   for w in AppWindow:
     let name = if w == awSeismic and input.seismicName.len > 0: input.seismicName
                else: WindowNames[w]
-    if igMenuItem_Bool((windowIcons[w] & "  " & name).cstring, nil, w in input.shown, true):
+    if markedItem(windowIcons[w] & "  " & name, nil, w in input.shown, true):
       res.pickedWindows.incl w
     if marked != nil: marked[].mark("menu.window." & $w)
     tip((if w in AlwaysShown: "Always shown: a click brings it forward"
       else: "Ticked while shown. A click shows it in front when it is hidden or behind " &
         "another tab, and hides it when it is in sight") &
         (if w == awShotLog: ". " & WindowTip else: ""))
-  if igMenuItem_Bool((IconSurvey & "  Imported Survey").cstring, nil, input.joinShown, true):
+  if markedItem(IconSurvey & "  Imported Survey", nil, input.joinShown, true):
     res.toggleJoin = true
   if marked != nil: marked[].mark("menu.window.join")
   tip("Ticked while open: a click opens it in front, or closes it")
@@ -611,13 +634,13 @@ proc drawWindowMenu(input: MenuInput; res: var MenuResult) =
     "wholly onto the screen the main window is on")
   drawLayouts(input, res)
   igSeparator()
-  if igMenuItem_Bool((IconTray & "  Icon in the tray").cstring, nil, input.trayIcon, true):
+  if markedItem(IconTray & "  Icon in the tray", nil, input.trayIcon, true):
     res.toggleTrayIcon = true
   if marked != nil: marked[].mark("menu.tray.icon")
   tip(if input.trayProblem.len > 0 and input.trayIcon:
         "The tray icon cannot be shown here: " & input.trayProblem
       else: "viewSEG's icon in the system tray, with a menu: Show viewSEG, Open file..., Quit")
-  if igMenuItem_Bool((IconMinimize & "  Minimize to the tray").cstring, nil,
+  if markedItem(IconMinimize & "  Minimize to the tray", nil,
       input.trayMinimize and input.trayAvailable, input.trayAvailable):
     res.toggleTrayMinimize = true
   if marked != nil: marked[].mark("menu.tray.minimize")
@@ -641,7 +664,7 @@ proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
   item(maExportLog, res)
   tip("Write every message of this session to a text file of your choice")
   igSeparator()
-  if igMenuItem_Bool((IconAgent & "  Agent control").cstring, nil, input.agentOn, true):
+  if markedItem(IconAgent & "  Agent control", nil, input.agentOn, true):
     res.toggleAgent = true
   if marked != nil: marked[].mark("menu.Agent control")
   tip("On: an AI agent (an MCP client) can operate viewSEG while you watch, through " &
@@ -663,21 +686,21 @@ proc drawReportsMenu(input: MenuInput; res: var MenuResult) =
 proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
   ## Analysis: new plots, the comparison, the references.
   drawNewPlot(input, res)
-  if igMenuItem_Bool(label(maCompare).cstring, nil, input.compareShown, true):
+  if markedItem(label(maCompare), nil, input.compareShown, true):
     res.actions.incl maCompare
   marked[].mark("menu." & $maCompare)
   tip("Overlay two traces, from one file or from two, for QC")
-  if igMenuItem_Bool(label(maFirstBreaks).cstring, nil, input.firstBreaksOn, true):
+  if markedItem(label(maFirstBreaks), nil, input.firstBreaksOn, true):
     res.actions.incl maFirstBreaks
   marked[].mark("menu." & $maFirstBreaks)
   tip("Draw, over each trace of the Seismic window, a bar where a refraction model fitted to " &
     "the picks expects the first break and another where it was picked. The model needs " &
     "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
     "window's strip.")
-  igSeparatorText("References")
+  markedHeading("References")
   item(maGenerateReference, res)
   tip("Make a sweep and keep it as a reference")
-  if igMenuItem_Bool(label(maReferenceArchive).cstring, nil, input.archiveShown, true):
+  if markedItem(label(maReferenceArchive), nil, input.archiveShown, true):
     res.actions.incl maReferenceArchive
   marked[].mark("menu." & $maReferenceArchive)
   tip("The stored references, and which one the plots use")
@@ -689,7 +712,9 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   ## "menu.Window" and
   ## "menu.Help", its items "menu." and their
   ## names, the windows' entries "menu.window." and their IDs, the presets
-  ## "menu.layout." and their names.
+  ## "menu.layout." and their names. The text passed to ImGui is marked separately
+  ## with menu-title. for bar titles, menu-label. for rows, menu-child. for fixed
+  ## submenu choices and menu-entry. for names from the current lists.
   result = MenuResult()
   marked = addr marks
   let typing = igGetIO_Nil().WantTextInput # a text field keeps its own Ctrl+Z
@@ -709,8 +734,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   let open = igBeginMainMenuBar()
   igPopStyleVar(1)
   if open:
-    let file = igBeginMenu("File", true)
-    marks.mark("menu.File")
+    let file = barMenu("File")
     if file:
       for a in maOpenFile .. maOpenFolder:
         item(a, result)
@@ -727,18 +751,18 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
       if input.signature.len > 0:
         let action = if input.signature == "dat": maOpenVib else: maOpenDat
         let label = $action & (if input.pairName.len > 0: " (" & input.pairName & ")" else: "")
-        if igMenuItem_Bool((menuIcons[action] & "  " & label).cstring, nil, false, true):
+        if markedItem(menuIcons[action] & "  " & label, nil, false, true):
           result.actions.incl action
         marks.mark("menu." & $action)
         tip("Show the other file of this sweep in the Seismic window: the .dat's .vib, the " &
           ".vib's .dat. It is looked for when the list does not know it.")
       igSeparator()
-      if igMenuItem_Bool((IconFollow & "  " & FollowWords).cstring, nil,
+      if markedItem(IconFollow & "  " & FollowWords, nil,
           input.followLatest, true):
         result.toggleFollow = true
       marks.mark("menu." & FollowWords)
       tip(FollowHelp)
-      if igMenuItem_Bool((IconStep & "  Prepare the next file").cstring, nil,
+      if markedItem(IconStep & "  Prepare the next file", nil,
           input.prepareNext, true):
         result.togglePrepare = true
       marks.mark("menu.Prepare the next file")
@@ -755,24 +779,21 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
       igSeparator()
       item(maQuit, result)
       igEndMenu()
-    let project = igBeginMenu("Project", true)
-    marks.mark("menu.Project")
+    let project = barMenu("Project")
     if project:
       result.projectMenu = true
       drawProjects(input, result)
       igEndMenu()
-    let edit = igBeginMenu("Edit", true)
-    marks.mark("menu.Edit")
+    let edit = barMenu("Edit")
     if edit:
       drawEditMenu(input, result)
       igEndMenu()
-    let view = igBeginMenu("View", true)
-    marks.mark("menu.View")
+    let view = barMenu("View")
     if view:
       drawWindowTicks(input, result)
       igSeparator()
       igBeginDisabled(not input.templateAvailable)
-      if igMenuItem_Bool(label(maTemplateOnly).cstring, nil, input.templateOnlyOn, true):
+      if markedItem(label(maTemplateOnly), nil, input.templateOnlyOn, true):
         result.actions.incl maTemplateOnly
       igEndDisabled()
       marks.mark("menu." & $maTemplateOnly)
@@ -782,39 +803,36 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
           "them close up. Also a button on the window's strip."
       else: NeedsRelationFile)
       igSeparator()
+      let themeLabel = IconTheme & "  Theme"
       result.themeMenu = drawThemeMenu(input.themes, input.theme, input.follows,
-        IconTheme & "  Theme", marks)
+        themeLabel, marks)
+      marks.mark("menu-label." & themeLabel)
       (result.pickedTheme, result.theme) = (result.themeMenu.picked, result.themeMenu.theme)
       item(maToggleTheme, result)
       tip("Switch to the other mode's default theme")
-      if igMenuItem_Bool("Draw less often when idle".cstring, nil, input.idleDraw, true):
+      if markedItem("Draw less often when idle", nil, input.idleDraw, true):
         result.toggleIdleDraw = true
       marks.mark("menu.Draw less often when idle")
       tip("When nothing changes for about half a second, the windows are drawn a few " &
         "times a second instead of every refresh. Off: drawn every refresh, as before")
       igEndMenu()
-    let analysis = igBeginMenu("Analysis", true)
-    marks.mark("menu.Analysis")
+    let analysis = barMenu("Analysis")
     if analysis:
       drawAnalysisMenu(input, result)
       igEndMenu()
-    let reports = igBeginMenu("Reports", true)
-    marks.mark("menu.Reports")
+    let reports = barMenu("Reports")
     if reports:
       drawReportsMenu(input, result)
       igEndMenu()
-    let tools = igBeginMenu("Tools", true)
-    marks.mark("menu.Tools")
+    let tools = barMenu("Tools")
     if tools:
       drawToolsMenu(input, result)
       igEndMenu()
-    let window = igBeginMenu("Window", true)
-    marks.mark("menu.Window")
+    let window = barMenu("Window")
     if window:
       drawWindowMenu(input, result)
       igEndMenu()
-    let help = igBeginMenu("Help", true)
-    marks.mark("menu.Help")
+    let help = barMenu("Help")
     if help:
       item(maShortcuts, result)
       tip("Every key and mouse gesture, and what it does (F1)")
