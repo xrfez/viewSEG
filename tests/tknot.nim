@@ -54,7 +54,7 @@
 ## the unchanged file as stable and reopened it before the test sent its
 ## stable report. The wait for zero open files timed out.
 
-import std/[assertions, atomics, importutils, locks, options, os, sequtils, strutils, times]
+import std/[assertions, importutils, locks, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex {.all.}
 import parseSEG/io/memsource
@@ -108,7 +108,7 @@ proc markReadFailed(s: Session) =
   let f = s.filePtr
   doAssert f != nil and f.map != nil and f.map.src != nil and f.map.src.guard != nil,
     "the source has no read failure slot"
-  f.map.src.guard.failed.store(true, moSequentiallyConsistent)
+  noteReadFailure(f.map.src.guard)
 
 proc letWatchGo(st: var AppState; path: string; c: OpenChoice): int =
   ## Hangs a reopen of `path` and lets the watch show it again. The reopen
