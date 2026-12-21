@@ -7,12 +7,19 @@
 ## named menus that are not drawn.
 ## Dropping Analysis and Reports from the tree hid their old paths. Ignoring
 ## arrows missed Export messages. Searching inside a path reported it twice.
+## Restoring each old path failed its move check. The file walk missed
+## tools/package.nim and the .nif vendor maps.
 
 import std/[assertions, os, strutils]
 from std/sequtils import deduplicate
 import support/menutree
 
+type Tree = object
+  menus: seq[typeof(Menus[0])]
+  submenus: seq[typeof(Submenus[0])]
+
 const
+  Drawn = Tree(menus: @Menus, submenus: @Submenus)
   Root = currentSourcePath().parentDir.parentDir
   Separator = " > "
   Retired = ["Analysis", "Reports"]
@@ -46,14 +53,14 @@ func ends(text: string; pos: int; path: string): bool =
   let stop = pos + path.replace("...", "").len
   result = text.begins(pos, path) and not text.continuesWith(Separator, stop)
 
-func known(text: string; pos: int): bool =
+func known(text: string; pos: int; tree: Tree): bool =
   result = false
   for path in Places:
     if text.ends(pos, path): result = true
   # Check a third part when the submenu has fixed choices. The title alone
   # would otherwise accept every name below it.
   var inSubmenu = false
-  for (menu, title, children) in Submenus:
+  for (menu, title, children) in tree.submenus:
     let prefix = menu & Separator & title & Separator
     if text.continuesWith(prefix, pos):
       inSubmenu = true
@@ -64,17 +71,17 @@ func known(text: string; pos: int): bool =
   if not inSubmenu:
     for path in ShortForms:
       if text.ends(pos, path): result = true
-    for (menu, items) in Menus:
+    for (menu, items) in tree.menus:
       for item in items:
         if text.begins(pos, menu & Separator & item): result = true
     for i in 1..StationMenu.high:
       if text.begins(pos, StationMenu[0] & Separator & StationMenu[i]): result = true
 
-func unknown(text: string): seq[string] =
+func unknown(text: string; tree = Drawn): seq[string] =
   let words = joined(text)
   var titles = @[StationMenu[0], "Settings"]
   titles.add Retired
-  for (title, _) in Menus:
+  for (title, _) in tree.menus:
     titles.add title
   result = @[]
   for title in titles.deduplicate:
@@ -83,23 +90,16 @@ func unknown(text: string): seq[string] =
     while pos >= 0:
       if pos == 0 or words[pos - 1] notin IdentChars:
         let inner = pos >= Separator.len and words.continuesWith(Separator, pos - Separator.len)
-        if not inner and not words.known(pos):
+        if not inner and not words.known(pos, tree):
           result.add words.substr(pos, pos + 99).strip()
       pos = words.find(start, pos + start.len)
 
 iterator files(): string =
-  for dir in ["src", "docs"]:
-    for path in walkDirRec(Root / dir):
-      if not path.endsWith(".png"):
-        yield path
-  for path in walkFiles(Root / "vendormaps" / "*.md"):
-    yield path
-  yield Root / "README.md"
-  # The notes a release copies: config/ and assets/ whole, the licence and grid notes.
-  for dir in ["config", "assets", "licences"]:
+  for dir in ["src", "docs", "vendormaps", "config", "assets", "licences", "tools"]:
     for path in walkDirRec(Root / dir):
       if path.splitFile.ext notin [".ttf", ".otf", ".png", ".tif"]:
         yield path
+  yield Root / "README.md"
   yield Root / "grids" / "README.md"
 
 proc main*() =
@@ -116,6 +116,17 @@ proc main*() =
     doAssert unknown("File > Open > Absent") == @["File > Open > Absent"],
       "accepted File > Open > Absent"
     doAssert unknown("Move this station > Absent") == @["Move this station > Absent"]
+  block moves:
+    const Moved = Tree(menus: @[("View", @["Missing traces", "Grids"]),
+      ("Tools", @["Leap seconds"]), ("File", @["Export messages", "Exit"])],
+      submenus: @[("View", "Grids", @["Trace quality"])])
+    doAssert unknown("View > Missing traces replaces Reports → Missing traces", Moved) ==
+      @["Reports > Missing traces"], "retired title"
+    doAssert unknown("File > Export messages replaces Tools > Export messages", Moved) ==
+      @["Tools > Export messages"], "changed menu"
+    doAssert unknown("View > Grids > Trace quality replaces View > Trace quality", Moved) ==
+      @["View > Trace quality"], "moved under a submenu"
+    doAssert unknown("File > Exit replaces File > Quit", Moved) == @["File > Quit"], "renamed row"
   block repository:
     var failures: seq[string] = @[]
     for path in files():

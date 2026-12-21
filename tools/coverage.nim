@@ -57,7 +57,7 @@
 ##   tell whose src/ calls: rename the viewer's, or list it in `KnownHomonyms`
 ##   with why (common names, `len`, `add`, stay the row's to make true);
 ## - a row that says `built` or `internal` (also in part) names a window
-##   ("the Headers window") or a menu item ("File → Import → Survey") that the
+##   ("the Headers window") or a menu item ("Project → Database → Import") that the
 ##   string literals in toolkit code and shared option tables do not name (each item a label, or the
 ##   submenu's word and the item's together, "Import survey..."), but for a
 ##   window its status names in a later part ("planned (the processing
@@ -380,7 +380,7 @@ func windowsNamed*(feature: string): seq[string] =
         result.add words[i - 2] & " " & w1
 
 func menuPaths*(feature: string): seq[seq[string]] =
-  ## The menu paths a "Viewer feature" cell names: "File → Import → Survey"
+  ## The menu paths a "Viewer feature" cell names: "Project → Database → Import"
   ## as its items, the first the word before the first arrow, the last the
   ## text after the last up to a comma, a semicolon, a colon or a bracket.
   let parts = feature.split("→")
