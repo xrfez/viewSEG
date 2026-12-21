@@ -13,6 +13,10 @@
 ## part fails its availability check and toptiondocs fails its closed-window row check.
 ## Calling a missing leap draft hook crashed the named read without a frontend.
 ## Reusing the date instructions for Apply failed the enabled tooltip check.
+## Without archive registration the two-reference read is refused. Dropping the project
+## or empty check exposes configuration entries or loses the reason. Dropping the named
+## check leaks the archive. Ignoring the loaded flag loses the unread reason.
+## Dropping either origin check mislabels a sweep or record rule.
 ## Without the missing project reason, Slice asks for a template or set in a closed project.
 ## Without a written file check, Open the sliced file is available before a slice.
 ## Without sliceOptions the named read fails. Removing its selection checks leaks rows
@@ -882,6 +886,8 @@ proc referenceOptionsNamed() =
       name: "Sweep", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400, dtMs: 2, amplitude: 1))
     doAssert st.settle(st.references.entries.len == 1)
     check(true, false, false)
+    const Query = """{"parts":["archive"]}"""
+    let closed = st.stateReport(fe, Query)
     doAssert not st.stateReport(fe, "{}").body.hasKey("referenceOptions"), "archive in overview"
     doAssert not st.stateReport(fe, """{"parts":["project"]}""").body.hasKey("referenceOptions"),
       "archive in Project"
@@ -889,6 +895,14 @@ proc referenceOptionsNamed() =
     st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
     doAssert st.settle(st.inProject and st.referencesLoaded and not st.listSync.opening)
     check(false, false, false)
+    let empty = st.stateReport(fe, Query)
+    block unread:
+      privateAccess(AppState)
+      st.refsLoaded = false
+      let loading = st.stateReport(fe, Query)
+      st.refsLoaded = true
+      doAssert loading.body["archive"]["why"] == %"The reference archive has not been read yet.",
+        "unread archive reason"
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.vibFourSegy())
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     let trace = st.sessions[0].base
@@ -904,6 +918,46 @@ proc referenceOptionsNamed() =
     st.apply Command(kind: ckRenameReference, refId: id, refNewName: "New name")
     doAssert st.settle(st.references.entries[0].name == "New name")
     doAssert st.chosenReference == id
+
+    block archive:
+      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+        name: "Second", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400, dtMs: 2, amplitude: 1))
+      doAssert st.settle(st.references.entries.len == 2)
+      let reply = st.stateReport(fe, Query)
+      doAssert not reply.isError, "archive read refused"
+      let part = reply.body["archive"]
+      let rows = part["entries"]
+      doAssert rows.len == 2 and part["why"] == %"" and part["problems"].len == 0
+      doAssert rows[0]["id"] == %id and rows[0]["name"] == %"New name"
+      doAssert rows[0]["kind"] == %"stored" and rows[0]["inUse"] == %true
+      let second = rows[1]["id"].getStr
+      doAssert second == st.references.entries[1].id and rows[1]["name"] == %"Second"
+      doAssert rows[1]["kind"] == %"generated", "sweep kind"
+      doAssert rows[1]["samples"] == %st.references.entries[1].samples
+      doAssert rows[1]["intervalUs"].getFloat == 2000 and rows[1]["inUse"] == %false
+      doAssert closed.body["archive"] == %*{"entries": [], "problems": [],
+        "why": "No project is open."}, "configuration archive exposed"
+      doAssert empty.body["archive"] == %*{"entries": [], "problems": [],
+        "why": "The project has no references."}, "empty archive reason"
+      doAssert not st.stateReport(fe, "{}").body.hasKey("archive"), "archive in overview"
+      doAssert not st.stateReport(fe, """{"parts":["references"]}""").body.hasKey("archive"),
+        "archive in plots"
+      st.agentLevel = alChange
+      var applied = false
+      let answer = st.runCommand(fe, $(%*{"kind": "select reference", "refId": second}), applied)
+      doAssert applied and st.chosenReference == second, answer
+      let changed = st.stateReport(fe, Query).body["archive"]["entries"]
+      doAssert changed[0]["inUse"] == %false and changed[1]["inUse"] == %true
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "Each record",
+        trace: 1, spanMs: 200))
+      doAssert st.settle(st.references.entries.len == 3)
+      moveFile(st.referencesHome / st.references.entries[0].file, st.referencesHome / "extra.sgy")
+      st.apply Command(kind: ckListReferences)
+      doAssert st.settle(st.references.entries[0].missing and st.references.problems.len > 0)
+      let read = st.stateReport(fe, Query).body["archive"]
+      doAssert read["entries"][2]["kind"] == %"from record", "record rule kind"
+      doAssert read["entries"][0]["missing"] == %true and read["entries"][0]["blocked"] == %false
+      doAssert read["problems"] == %st.references.problems
 
 proc crsOptionsNamed() =
   ## The chooser's rows in the named read, with a project and with none.

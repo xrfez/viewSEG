@@ -1,4 +1,4 @@
-## Omitting referenceOptions, generateOptions or sliceOptions fails the overview check.
+## Omitting archive, referenceOptions, generateOptions or sliceOptions fails the overview check.
 ## Omitting memoryOptions from the named-only list fails the overview check with "memoryOptions".
 ## Omitting shortcutsOptions from the named-only list fails the overview check.
 ## Omitting leapOptions from the named-only list fails the overview check with "leapOptions".
@@ -2270,7 +2270,7 @@ proc main*() =
             "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",
             "compareOptions", "settingsOptions", "projectOptions", "crsOptions",
-            "referenceOptions", "generateOptions", "sliceOptions", "leapOptions",
+            "archive", "referenceOptions", "generateOptions", "sliceOptions", "leapOptions",
             "memoryOptions", "shortcutsOptions"]), part
       let p = s["panels"][0]
       doAssert p["id"].getInt == 1 and p["title"].getStr == "Seismic" and

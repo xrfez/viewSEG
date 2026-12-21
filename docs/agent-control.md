@@ -242,6 +242,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `settingsOptions` | no | The Settings window controls and their current values, only when named. |  |
 | `projectOptions` | no | The current Project controls and the New project rows with empty values even when New project is closed. Only when named. |  |
 | `crsOptions` | no | The Choose the coordinate system controls, with empty values even when the window is closed. Only when named. |  |
+| `archive` | no | The project's references, the one in use and any archive problems. Only when named. |  |
 | `referenceOptions` | no | The reference archive and Store as reference controls. Only when named. |  |
 | `generateOptions` | no | The Generate a reference controls without draft edits. Only when named. |  |
 | `sliceOptions` | no | The Slice by shot log controls and accepted choices. Only when named. |  |
@@ -663,6 +664,14 @@ Only the user can open the project grids folder, and only while a project is ope
 Cancel and Close are also the user's.
 
 ### Reference archive controls
+
+Request `{"parts":["archive"]}` to find a reference by name. Each row in `entries` gives
+`id`, `name`, `kind` (`stored`, `generated` or `from record`), `samples`, `intervalUs` (microseconds)
+and `inUse`. A `from record` rule takes a trace from each record, so its sample count and
+interval are zero. Pass the row's `id` as `refId` to `select reference`.
+
+A row flags a `missing` file or a `blocked` file name. The archive's `problems` list gives
+warnings from reading the index and folder. When `entries` is empty, `why` explains why.
 
 Request `{"parts":["referenceOptions"]}` for the archive actions, Use radios, inline name,
 column sorting, delete confirmation, Store as reference fields, index confirmation and fixed

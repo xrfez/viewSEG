@@ -129,6 +129,8 @@ const
     StatePart(name: "crsOptions",
       about: "The Choose the coordinate system controls, with empty values even " &
         "when the window is closed. Only when named."),
+    StatePart(name: "archive",
+      about: "The project's references, the one in use and any archive problems. Only when named."),
     StatePart(name: "referenceOptions",
       about: "The reference archive and Store as reference controls. Only when named."),
     StatePart(name: "generateOptions",
@@ -1126,6 +1128,29 @@ proc generateJson(fe: Frontend): JsonNode =
   for (key, text) in [("signal", preview.signal), ("spectrum", preview.spectrum)]:
     if text.len > 0: result[key] = %*{"explain": text}
 
+proc archiveJson(state: AppState): JsonNode =
+  ## Lists the project's last archive read, including entries with unusable files.
+  let entries = newJArray()
+  var problems = newJArray()
+  var why = ""
+  if not state.inProject:
+    why = "No project is open."
+  elif not state.referencesLoaded:
+    why = "The reference archive has not been read yet."
+  else:
+    problems = %state.references.problems
+    let chosen = state.chosenReference
+    for e in state.references.entries:
+      let kind = if e.origin.generated: "generated"
+        elif e.isPilot: "from record"
+        else: "stored"
+      entries.add %*{"id": e.id, "name": e.name, "kind": kind, "samples": e.samples,
+        "intervalUs": e.intervalUs, "inUse": e.id == chosen, "missing": e.missing,
+        "blocked": e.blocked}
+    if entries.len == 0:
+      why = "The project has no references."
+  result = %*{"entries": entries, "problems": problems, "why": why}
+
 proc referencesJson(state: AppState; fe: Frontend): JsonNode =
   ## The open reference windows and the plots each drew.
   result = newJArray()
@@ -1393,6 +1418,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     let options = newJArray()
     for row in state.crsRows: options.add optionJson(row)
     r["crsOptions"] = %*{"options": options}
+  if parts != nil and "archive" in wanted:
+    r["archive"] = state.archiveJson()
   if parts != nil and "referenceOptions" in wanted:
     r["referenceOptions"] = optionsJson(state.referenceDocs)
   if parts != nil and "generateOptions" in wanted:
@@ -1506,6 +1533,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## with empty values even while New project is closed.
   ## `crsOptions` gives the Choose the coordinate system controls, with empty values even
   ## while that window is closed, only when named.
+  ## `archive` lists project references, selection and read problems only when named.
   ## `referenceOptions` gives archive and store controls without the window's draft edits.
   ## `sliceOptions` gives Slice by shot log controls without dialog drafts.
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.
