@@ -13,6 +13,9 @@
 ## counted unknown record lines as data lines, said "the first" of a whole file and
 ## "All 0 of the first 0" for a preview without a data line. Without the Rev 1.0 name
 ## rule it named a source line held as text; without the empty-preview check it raised.
+## Treating all revisions like 1.0 skipped the unread Rev 2.1 source line. Treating one
+## readable record as a plural produced "All 1". Forcing the plural in the no-data branch
+## gave "1 record lines".
 
 import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
@@ -79,6 +82,26 @@ proc main*() =
     let p = previewSps(sourceLine() & "\n" & link, SpsOptions(revision: sps10))
     doAssert p.previewCount == "1 of all 2 record lines read with these columns; " &
       "1 does not (first: line 2, Source point).", "named a 1.0 line name: " & p.previewCount
+
+  block namedRelationField21:
+    let spec = specRelationColumns(sps21)
+    var link = "X" & repeat(' ', 79)
+    link.putAt(spec[rfRecord].first, "1")
+    link.putAt(spec[rfSrcLine].first, "WEST")
+    let p = previewSps(sourceLine() & "\n" & link, SpsOptions(revision: sps21))
+    let expected = "1 of all 2 record lines read with these columns; " &
+      "1 does not (first: line 2, Source line)."
+    doAssert p.previewCount == expected, "skipped the Rev 2.1 source line: " & p.previewCount
+
+  block onlyRecord:
+    let p = previewSps("H26 comment\n" & sourceLine())
+    doAssert p.previewCount == "The only record line reads with these columns.",
+      "wrong whole-file single record count: " & p.previewCount
+
+  block firstRecord:
+    let p = previewSps(repeat("H26 comment\n", 199) & sourceLine() & "\n" & sourceLine())
+    doAssert p.previewCount == "The first record line reads with these columns.",
+      "wrong truncated single record count: " & p.previewCount
 
   block allRead:
     let whole = previewSps(repeat(sourceLine() & "\n", 200))

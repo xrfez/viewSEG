@@ -1,3 +1,4 @@
+## Without the previous-reading label, the overlap showed the last good count as current.
 ## With no Back button a typed range could not be reset. With no disabled state, Back stayed
 ## active when only Read as and the revision were set. Showing Back for SEG P1 offered a
 ## reset for its fixed columns.
@@ -160,6 +161,7 @@ from viewSEG/ui/imgui/columnstable import ColumnsWidth
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
 from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
+from viewSEG/view/fieldtable import previewCount
 import viewSEG/view/theme
 import privatefiles
 import utils/menunav
@@ -1403,6 +1405,7 @@ proc previewHeight() =
     var first: Rect
     var firstCount = 0
     var firstLine = ""
+    var goodCount = ""
     var failures: seq[string] = @[]
     proc checkRows(f: FrameInfo) =
       let box = f.markOf("join.preview.box")
@@ -1517,7 +1520,10 @@ proc previewHeight() =
             saved.pointColumns.get[pfEasting] == Columns(first: 48, last: 55),
             "Read as lost the saved revision or changed range"
           doAssert f.core.latestSurveyPreviewOptions.pointColumns == saved.pointColumns
-          doAssert "SPS 2.1 (saved)" in f.markNames("join.details survey.s ")[0]),
+          doAssert "SPS 2.1 (saved)" in f.markNames("join.details survey.s ")[0]
+          goodCount = f.core.latestSurveyPreview.get.previewCount
+          doAssert f.markOf("join.preview.count:" & goodCount).size.x > 0,
+            "the current reading was labelled as previous"),
       Step(name: "edit Easting To", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.column easting To").centre),
         done: proc (f: FrameInfo): bool = f.typing),
@@ -1537,6 +1543,8 @@ proc previewHeight() =
           doAssert f.markNames("join.column error ").len == 4, "unaffected boxes coloured"
           doAssert f.markOf("join.preview.band 15 easting").size.x > 0,
             "overlap hid the last reading"
+          doAssert f.markOf("join.preview.count:Previous reading: " & goodCount).size.x > 0,
+            "the held count did not identify the previous reading"
           doAssert f.markOf("join.proposal.disabled true").size.x > 0,
             "overlap enabled the old proposal"
           doAssert Sentence in f.markNames("join.details survey.s ")[0], "row omitted the overlap"

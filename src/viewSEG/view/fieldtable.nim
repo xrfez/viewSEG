@@ -56,7 +56,8 @@ func previewCount*(p: SpsPreview): string =
   ## Warned lines read; dimmed lines are not record lines. When some do not read, name
   ## the first unread file line and the first needed field that keeps it from being
   ## a data line, when it has one. A preview without a data line says so, as the
-  ## Import warning does. "All" replaces "the first" when the preview holds the whole file.
+  ## Import warning does. When the preview has one record line and it reads, the count
+  ## calls it the only or first record line depending on whether the whole file is shown.
   let records = p.dataLines + p.unreadLines
   let verb = if p.unreadLines == 1: " does not" else: " do not"
   if p.dataLines == 0:
@@ -69,7 +70,10 @@ func previewCount*(p: SpsPreview): string =
         p.firstUnread & ")"
     result.add "."
   elif p.unreadLines == 0:
-    if p.truncated:
+    if records == 1:
+      let scope = if p.truncated: "The first" else: "The only"
+      result = scope & " record line reads with these columns."
+    elif p.truncated:
       result = "All " & $records & " of the first " & $records &
         " record lines read with these columns."
     else:

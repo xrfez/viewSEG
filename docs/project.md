@@ -397,7 +397,10 @@ comment, a blank line) is dimmed. A data line with a field warning is marked `?`
 that does not read is marked `!`, and the failing fields of both are underlined. Below the
 preview, a sentence tells you how many record lines (the lines marked `!` and the data
 lines) read with these columns, "of the first" lines previewed or "of all" when the
-preview holds the whole file. Lines marked `?` count as read. Dimmed lines are excluded.
+preview holds the whole file. When the preview holds one record line and it reads, the
+sentence calls it the only record line for a whole file or the first for a partial preview.
+The count is labelled **Previous reading** while the preview holds earlier lines.
+Lines marked `?` count as read. Dimmed lines are excluded.
 If any lines are marked `!`, the sentence gives their count, the number of the first
 unread line and the first field that keeps it from reading, such as a missing easting or
 a blank required relation field; a field that only warns is not named. An unknown record

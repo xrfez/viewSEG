@@ -8,6 +8,7 @@
 ## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
 ## lines, edit Header rows and Read as or accept the count the reader proposes. Below the lines,
 ## the count names the first unread line and the field that keeps it from reading, if any.
+## The count is labelled "Previous reading" while those lines are held.
 ## The Columns pane on the left edits SPS field ranges and shows values from one line.
 ## A clicked record is outlined. SEG P1 has fixed columns.
 ## A tab is shown as one marked column. A file that cannot be read shows why in the preview's place.
@@ -201,7 +202,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   ## The preview of file `name` with the selected row's `kind`, the lines returned
   ## by the preview job and the current choices. Return the whole reading on an edit.
   ## Until the lines match the new reading (`current`), they stay visible
-  ## with their proposed header count disabled.
+  ## with their proposed header count disabled and their record count labelled "Previous reading".
   ## A column problem is shown under the Columns pane while the last lines stay visible.
   ## A file read failure replaces the lines. The pane returns edits through the same reading.
   ## Keep the clicked record in `pick` while it remains in the SPS preview.
@@ -248,6 +249,7 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
         dimText(text, t)
         marks.mark("join.preview.header note:" & text)
       counts = p.previewCount
+      if not current: counts = "Previous reading: " & counts
       countsHeight = igCalcTextSize(counts.cstring, nil, false,
         igGetContentRegionAvail().x).y + style.ItemSpacing.y
     var widest = 80
