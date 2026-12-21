@@ -45,8 +45,9 @@ import std/[algorithm, intsets, math, options, os, strutils, tables, times]
 from std/sequtils import anyIt
 import parseSEG
 import coordreport, crsnames, filekinds, maplod, session, spatial, stationindex
+from app/surveyrequest import SpsChoices
 
-export maplod, spatial
+export SurveyContent, maplod, spatial
 
 type
   IdTable = object
@@ -67,13 +68,6 @@ type
     loTraces = "traces"          ## an open file's traces
     loSurveyFile = "survey file" ## an SPS or P1 file
     loShotLog = "shot log"       ## the shots of a shot log whose column map gives positions
-
-  SurveyContent* = enum
-    ## What a survey file holds, by kind of record: one file of each is loaded.
-    scReceivers = "R"
-    scSources = "S"
-    scXRecords = "X"
-    scORecords = "O"
 
   Station* = object
     ## A station: line, point and point index. Line and point are NaN when
@@ -175,6 +169,8 @@ type
     pointOf, stationOf: array[PointRole, seq[int32]]
       ## traces: per trace, its point and its station (-1 for none)
     stations: array[PointRole, StationSet]
+    spsChoices*: SpsChoices
+      ## The choices used to read this SPS layer, also used by the spreads job.
 
   Survey* = object
     ## Every layer: the survey files loaded and the open files' traces.

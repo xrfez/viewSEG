@@ -6,8 +6,7 @@ from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsRea
   SpsRelationColumns, SpsRevision, check, rdSource, spsAuto, sraLetter,
   sraReceivers, sraRelation, sraSources
 from ../crsdef import SourceCrs
-from ../filekinds import FileKind, fkSps, fkSpsRelation, namedKind, xRecordDomain
-from ../survey import SurveyContent
+from ../filekinds import FileKind, SurveyContent, fkSps, fkSpsRelation, namedKind, xRecordDomain
 
 type
   SpsChoices* = object ## How to read one SPS file. The default follows the specification.

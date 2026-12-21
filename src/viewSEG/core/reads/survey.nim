@@ -495,11 +495,11 @@ func wantedSpreads*(state: AppState): SpreadInputs =
   let compare = mfSpreadDiffers in state.settings.map.filters
   if not (planned or compare): return
   var (sources, receivers, xs, os) = (false, false, false, false)
-  var files: seq[tuple[path: string; size: int64; modified: Time]]
+  var files: typeof(result.files)
   for i in 0 ..< state.survey.layers.layers.len:
     template l: untyped = state.survey.layers.layers[i]
     if l.origin == loSurveyFile:
-      files.add (l.path, l.size, l.modified)
+      files.add (l.path, l.size, l.modified, l.spsChoices)
       sources = sources or l.points[prSource].len > 0
       receivers = receivers or l.points[prReceiver].len > 0
       xs = xs or l.xRuns > 0

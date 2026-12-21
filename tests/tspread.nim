@@ -36,12 +36,17 @@
 ## 101 and 102 too (`placedSourceMarks`). With the first record of a source listed twice
 ## taken alone, `sharedXNumber` planned 2 stations, not 4, and `placedSourceMarks` marked
 ## 111 and 112 only.
+## With the spreads reread's bare format check, `readingChoices` refused forced.stations
+## after the map had loaded it as receivers. Dropping the chosen columns lost the
+## source's spread. Dropping the header count added a source. Ignoring the choices
+## when checking whether to rerun the job left the old spread after reimport.
 
-import std/[algorithm, math, os, strutils, times]
+import std/[algorithm, assertions, math, options, os, strutils, times]
 import parseSEG
 import processSEG/survey/patch
 from processSEG/qc/record import rmFieldRecord, rmSourceStation
 import viewSEG/core/[spread, state]
+from viewSEG/core/app/surveyrequest import initSpsChoices
 import utils/[fixtures, waiting]
 
 func near(a, b: float64): bool = abs(a - b) <= 1e-6 * max(1.0, abs(b))
@@ -101,6 +106,72 @@ proc receiverPoint(st: AppState; line, k: int): PointRef =
   doAssert false, "no receiver " & $line & "/" & $k
 
 proc main*() =
+
+  block readingChoices:
+    type Door {.pure.} = enum
+      MapOnly = "map only"
+      DirectJoin = "direct join"
+      Project = "project"
+    for door in Door:
+      withFixtures fx:
+        let sps = fx.mapSps()
+        let receivers = fx.dir / "forced.stations"
+        var cards = "Survey title\n"
+        for line in lines(sps.r):
+          if line.startsWith('R'):
+            var card = line
+            card[0] = 'A'
+            cards.add card & "\n"
+        writeFile(receivers, cards)
+        var columns = specPointColumns(sps21)
+        columns[pfLine] = specPointColumns(sps21)[pfPoint]
+        columns[pfPoint] = specPointColumns(sps21)[pfLine]
+        let sources = fx.dir / "chosen.s"
+        cards.setLen 0
+        for line in lines(sps.s):
+          if line.startsWith('S'): cards.add line & "\n"
+        writeFile(sources, cards)
+        let s = initSpsChoices(revision = sps21, pointColumns = some(columns), headerLines = 1)
+        let r = initSpsChoices(revision = sps21, headerLines = 1, readAs = sraReceivers)
+        var st = initAppState()
+        defer: st.shutdown()
+        st.rememberFilesIn(fx.dir / "config")
+        var session = NoSession
+        if door == DirectJoin:
+          doAssert st.show(fx.mapShotSegy(0, 2))
+          session = st.sessions[0].id
+        if door == Project:
+          st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Project")
+          doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+        st.apply Command(kind: ckJoin, joinFile: session, joinUnits: JoinUnits(survey: suMetres),
+          joinFiles: @[JoinFile(path: sources, kind: jkSps, choices: some(s)),
+            JoinFile(path: receivers, kind: jkSps, choices: some(r))])
+        doAssert st.settle(st.joinReport.serial > 0 and not st.importing and st.jobs.active.len == 0)
+        let layer = st.survey.findFile(sources)
+        doAssert layer >= 0 and st.survey.findFile(receivers) >= 0, $st.joinReport.words
+        let source = Station(line: 1003, point: MapSrcLines[0], index: 1)
+        let i = st.survey.layers[layer].stationPoint(prSource, source)
+        doAssert i >= 0, "the map did not use the chosen columns"
+        let point = PointRef(layer: st.survey.layers[layer].id, role: prSource, point: i)
+        var settings = st.settings
+        settings.map.templateBox = true
+        settings.map.spreadTemplate = TemplateSpec(shape: tsPatch, lines: 2, channels: 4)
+        st.apply Command(kind: ckSettings, settings: settings)
+        doAssert st.settle(st.spreads.job == NoJob)
+        doAssert not st.spreads.relations.isNil, $door & ": " & st.spreads.words.join(" ")
+        doAssert st.spreadAt(point).stations == 8, $door & ": spread did not use the chosen columns"
+        var records = 0
+        for _ in st.spreads.relations[].records: inc records
+        doAssert records == MapSrcLines.len * MapSrcPoints - 1,
+          $door & ": the fixed header row was read as a source"
+        if door == MapOnly:
+          # Reimport the same source file with standard columns while the box stays on.
+          let shown = st.joinReport.serial
+          st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: sources, kind: jkSps)])
+          doAssert st.settle(st.joinReport.serial > shown and not st.importing and
+            st.jobs.active.len == 0)
+          doAssert st.spreadAt(st.sourcePoint(0, 2)).stations == 8,
+            "changing the choices without changing the file left an old spread"
 
   block sharedXNumber:
     # X7 at source 11 calls 101-102, X7 at source 22 calls 111-112, and X8 lists source

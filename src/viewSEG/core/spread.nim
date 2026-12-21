@@ -55,8 +55,8 @@ type
 
   SpreadInputs* = object
     ## What relation records are made from.
-    files*: seq[tuple[path: string; size: int64; modified: Time]]
-      ## the survey files read, as they were loaded
+    files*: seq[tuple[path: string; size: int64; modified: Time; choices: SpsChoices]]
+      ## The survey files as loaded, including the choices used to read them.
     spec*: TemplateSpec
     needs*: set[SpreadNeed]
 

@@ -31,6 +31,13 @@ type
     fkVib = "vibrator .vib"         ## its .vib signature record (`core/sigvib`)
     fkSpsReceiverRelation = "SPS O" ## SPS receiver-domain relation file
 
+  SurveyContent* = enum
+    ## The station or relation records a survey file supplies.
+    scReceivers = "R"
+    scSources = "S"
+    scXRecords = "X"
+    scORecords = "O"
+
 const
   SignatureFileKinds* = {fkDat, fkVib}
     ## signature files: decoded into SEG-Y in memory when opened (`core/signatures`)

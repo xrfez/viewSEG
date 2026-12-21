@@ -577,6 +577,7 @@ proc readSpsLayer(spec: SurveyFileSpec; ctx: JobContext; p: var Problems;
     close(f)
   p.take(b.relationsLog)
   result = b.finishSps()
+  result.spsChoices = spec.choices
   if placement.started:
     result.placed = placement.placing.finish()
     result.keepHeadCrs(placement.fp)
@@ -1357,6 +1358,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 if wantLayer:
                   p.sayJoin(b.relationsLog, 0)
                   var layer = b.finishSps()
+                  layer.spsChoices = spec.choices
                   if placement.started:
                     layer.placed = report
                     layer.keepHeadCrs(placement.fp)
@@ -1617,8 +1619,9 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
 
 proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
     ctx: JobContext; to: Poster): SurveyGeometry =
-  ## The survey files of `request` read again, as their door describes them, into one
-  ## parseSEG geometry on a job. Incomplete SPS points and X/O records are skipped.
+  ## Rereads the survey files into one parseSEG geometry on a job, using each file's
+  ## SPS choices in `request`. Explicit SPS columns or a record kind let the SPS
+  ## reader handle an unrecognised prefix. Incomplete SPS points and X/O records are skipped.
   ## SPS is read a chunk at a time with `addSps`, each file's X records in the
   ## domain its name gives. SEG P1 is read whole with `addP1`. Each file is placed into the
   ## project's system through `places` (one `FilePlace` a file, as a map load's;
@@ -1639,7 +1642,7 @@ proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];
     # Quiet: told as many problems as are told, so none is posted again.
     var p = Problems(to: to, job: ctx.id, name: path.extractFilename, told: MaxProblems)
     ctx.setPhase "reading " & p.name
-    let kind = sniff(path)
+    let kind = sniff(path).withSpsOverride(input.choices)
     var fp = if i < places.len: places[i] else: FilePlace()
     if fp.name.len == 0: fp.name = p.name
     try:

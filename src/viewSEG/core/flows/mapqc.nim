@@ -742,7 +742,7 @@ proc followSpreads(state: var AppState) =
     for f in want.files:
       paths.add f.path
       places.add state.placeOfSurvey(f.path)
-      specs.add initSurveyFileSpec(f.path, fkUnknown, source = places[^1].source)
+      specs.add initSurveyFileSpec(f.path, fkUnknown, f.choices, source = places[^1].source)
     sp.job = state.jobs.submit(JobSpec(title: "Plan the spreads for the map",
       lane: jlBackground, auto: true, reads: paths), spreadWork(initSurveyRequest(specs), places,
       want.spec, made, state.inbox.poster))

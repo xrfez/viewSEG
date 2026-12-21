@@ -1673,8 +1673,8 @@ planned for the record on show (dark, with its X record and how many receivers i
 and for the source under the pointer (orange): the receivers the relation (X) file plans
 for that shot. For a file of receiver gathers it is the shots the O records plan for the
 receiver. With no relation file loaded, give the template there (lines × stations, or a
-distance box along and across the receiver lines): the spreads are generated from it and
-the box says **Generated**.
+distance box along and across the receiver lines). The spreads are generated using the
+same SPS reading choices as the survey on the map, and the box says **Generated**.
 
 In **Layers**, point at a control for help. The tip wraps and can stay visible while
 you press. If it opens in its own window at the edge of the map, viewSEG ignores

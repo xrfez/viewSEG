@@ -98,6 +98,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     refusePlacement: proc (path: string; error: ref CoordError); detailed = false): ProjectNews =
   ## Makes the held geometry and optional map layers for both import and reopen.
   ## Labels each file from its name, format and retained records and builds the geometry.
+  ## Map layers carry the saved SPS choices for later rereads of their originals.
   ## Places the held rows in the project system. P1 parts never supply map or match points.
   ## `refusePlacement` receives a file that cannot be placed (an SPS R or S file, a P1 file)
   ## before the reader skips it: its points and layer are left out, the other files' kept.
@@ -171,6 +172,7 @@ proc readHeldSurvey*(access: RecordsAccess; dir: string; doc: ProjectDoc; target
     names.add draft.name
     if layers:
       var layer = builder.finish()
+      layer.spsChoices = result.heldFiles[^1].choices
       if placed:
         var report = placing.finish()
         if detailed: report.buildFlaggedStationTable(draft.name)

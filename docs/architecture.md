@@ -1340,6 +1340,7 @@ kind rule. The parser detects the text layout separately. Each
 door builds it once and passes it to the job that reads the file: a map load (File >
 Open, a drop, Browse and the Load button, an agent's load), an import (its files as a
 `SurveyRequest`, in selection order), Update of changed originals and the spreads' reread.
+The spreads request gets each file's choices from its map layer.
 A join can supply choices for each file. Project import keeps the choices and provenance
 with its held records. An import can use those choices for the same original. A job names
 the file format and its read description, which sets whether to keep raw text and numeric
