@@ -325,7 +325,8 @@ means the header states the revision. Otherwise the revision is detected from th
 records or fixed by a saved choice. **columns: specification** means all fields
 use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
 differ, including omitted fields. The unread count covers only the previewed lines.
-SEG P1 has no SPS columns or unread marks.
+SEG P1 has no SPS columns or unread marks. Closing Import survey cancels background
+reads for row summaries and clears those summaries.
 
 If a filename specifies one SPS kind and the preview reads another record letter,
 the row shows the counts by letter and flags the difference. For example, a file

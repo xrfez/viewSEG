@@ -169,7 +169,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   for w in menu.pickedWindows:
     ui.windows.picked(w)
   if menu.toggleJoin:
-    if ui.join.shown: ui.join.shown = false else: ui.join.open()
+    if ui.join.shown: ui.join.close(ui.core) else: ui.join.open()
   if menu.loadLayout.len > 0:
     ui.core.apply Command(kind: ckLoadLayout, docPath: menu.loadLayout)
   result = menu.actions

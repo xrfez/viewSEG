@@ -143,7 +143,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
   ## Submit a peeks job for the row. A summary-only job leaves the selection alone.
   ## A new selection clears the previous read failure and column problem.
   ## Keep the last lines and summary only while editing the same file and format.
-  let title = ["Preview ", "Summarize "][ord(summaryOnly)] & path.extractFilename
+  let title = (if summaryOnly: "Summarize " else: "Preview ") & path.extractFilename
   result = jobs.submit(JobSpec(title: title,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
@@ -163,7 +163,7 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
     state.job = result
 
 proc store*(state: var SurveyPreviewState; m: var Msg) =
-  ## Apply a read only if the window still wants that job.
+  ## Apply the selected job's read and update the summary of any row still tracked.
   state.rows.withValue(int(m.job), row):
     if m.spsPreview.isSome:
       row.summary = summarize(m.spsPreview.get, row.options)

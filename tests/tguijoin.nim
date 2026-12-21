@@ -1,3 +1,4 @@
+## Closing with a background read left it running and kept completed row summaries.
 ## The added size in raw bytes differed from the file list.
 ## The "Import survey" window in the running frontend, headless, driven by
 ## SDL events as the user's mouse and keyboard send them, on a SEG-D record
@@ -97,6 +98,7 @@ import std/[assertions, importutils, math, monotimes, options, os, sequtils, str
 from std/times import inMilliseconds
 import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
+from viewSEG/core/app/surveypreview import PreviewSummary
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/app
@@ -105,7 +107,7 @@ from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
 import viewSEG/view/theme
 import privatefiles
-import utils/[fixtures, records, waiting]
+import utils/[faultyfs, fixtures, records, waiting]
 
 type
   Step = object
@@ -980,9 +982,46 @@ proc previewDrawn() =
       if result:
         doAssert f.has("join.preview.reading") and not f.has("join.preview.line 7"),
           "the selected row shows another request's result")
+    proc hasSummary(f: FrameInfo): bool =
+      f.core.jobs.list.anyIt(it.spec.title.startsWith("Summarize ") and
+        f.core.previewSummary(it.id) != PreviewSummary())
+    proc closed(f: FrameInfo): bool =
+      result = not f.joinWindow.shown
+      if result:
+        doAssert not f.hasSummary(), "closed window kept summaries"
+    var running = NoJob
+    steps.add Step(name: "hold a background read", act: proc (f: FrameInfo) =
+      faultyfs.install()
+      fault(gone, fkHang, {foRead})
+      f.click(f.markOf("join.select good.s").centre), done: proc (f: FrameInfo): bool =
+      for job in f.core.jobs.list:
+        if job.spec.title == "Summarize gone.s" and job.state == jsRunning:
+          running = job.id
+      result = running != NoJob and hung() > 0 and f.hasSummary())
     steps.add Step(name: "close the preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
-      not f.joinWindow.shown)
+      result = not f.joinWindow.shown
+      if result:
+        let cancelled = f.core.jobs.info(running).get.cancelRequested
+        faultyfs.release(gone)
+        setFsHook(nil)
+        setIoHook(nil)
+        doAssert cancelled, "Close left a summary running"
+        doAssert f.closed())
+    steps.add openImport()
+    steps.add Step(name: "wait for background readings", act: proc (f: FrameInfo) = discard,
+      done: hasSummary)
+    steps.add Step(name: "close from the title bar", act: proc (f: FrameInfo) =
+      let win = f.markOf("join")
+      let inset = f.markOf("join.close").size.y / 2
+      f.click(vec2(win.pos.x + win.size.x - inset, win.pos.y + inset)), done: closed)
+    steps.add openImport()
+    steps.add Step(name: "read rows again", act: proc (f: FrameInfo) = discard, done: hasSummary)
+    steps.add Step(name: "open View", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.View").centre), done: proc (f: FrameInfo): bool =
+      f.has("menu.window.join"))
+    steps.add Step(name: "hide Imported Survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.window.join").centre), done: closed)
     steps.add openImport()
     steps.add Step(name: "opening again previews the first file", act: proc (f: FrameInfo) =
       discard, done: proc (f: FrameInfo): bool =

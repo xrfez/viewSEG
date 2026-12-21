@@ -308,6 +308,11 @@ proc updateSummaries(ui: var JoinUi; st: var AppState; heads: seq[SurveyHead]) =
     st.forgetSummary(reading.job)
   ui.summaries = current
 
+proc close*(ui: var JoinUi; st: var AppState) =
+  ## Hide Import survey and retire the background readings for its file rows.
+  ui.shown = false
+  ui.updateSummaries(st, @[])
+
 proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
@@ -699,7 +704,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       help.add ", and replace the project's whole survey"
     tip(help, addr marks, "join.run")
     igSameLine(0, -1)
-    if igButton("Close", ImVec2_c(x: 0, y: 0)): ui.shown = false
+    if igButton("Close", ImVec2_c(x: 0, y: 0)): open = false
     marks.marked("join.close")
     tip("Close this window (the survey already imported stays)")
     igSameLine(0, -1)
@@ -736,4 +741,4 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       result.commands.add Command(kind: ckSettings, settings: s)
     ui.focus.settle()
   igEnd()
-  if not open: ui.shown = false
+  if not open: ui.close(st)
