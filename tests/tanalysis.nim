@@ -40,6 +40,8 @@
 import std/[assertions, math, strutils]
 from processSEG/synth import addNoise
 import viewSEG/core/analysis
+from viewSEG/core/explain import ExplainFacts, explain, pkInstFrequency, pkInstPhase
+from viewSEG/ui/imgui/plotviews import entry, tip
 
 const DtMs = 2.0
 
@@ -170,7 +172,24 @@ proc main*() =
     doAssert freq[n - 1].isNaN
     doAssert not freq[n div 4].isNaN and abs(freq[n div 4] - 30) < 1,
       "frequency " & $freq[n div 4] & " at 1000 ms, want 30"
-    doAssert EnvelopeFrequencyGate in r.note, r.note
+
+  block envelopeFrequencyWords:
+    # Seen to fail with the old menu sentence: "the Envelope tooltip omits frequency".
+    const guide = staticRead("../docs/plot-window.md")
+    let note = envelopeOf([1'f32, 0, -1, 0], "trace", DtMs, 0).note
+    let options = EnvelopeFrequencyOptions
+    let window = "±" & $options.halfWidthSamples & " samples"
+    var floorDb = $(-options.floorDb)
+    floorDb.removeSuffix(".0")
+    let floor = "envelope is within " & floorDb & " dB of its peak"
+    let agreement = "phase-step agreement is at least " & $options.minAgreement
+    for (label, text) in [("Envelope note", note), ("frequency Explain", explain(pkInstFrequency)),
+        ("plot-window guide", guide.splitWhitespace().join(" "))]:
+      for words in [window, floor, agreement]:
+        doAssert words in text, label & " is missing " & words
+    let phaseExplain = explain(pkInstPhase, ExplainFacts(against: true))
+    doAssert floor in phaseExplain and agreement in phaseExplain, phaseExplain
+    doAssert "phase and frequency" in avEnvelope.entry.tip(true), "the Envelope tooltip omits frequency"
 
   block sweepWithANoisyTail:
     # With the old gate: 471 tail frequencies, top 249.8 Hz, largest difference 18.5°.

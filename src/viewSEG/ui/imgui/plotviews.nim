@@ -26,7 +26,7 @@ const
     PlotEntry(view: avSpectrogram, icon: IconSpectrogram,
       sentence: "Amplitude against time and frequency, in dB."),
     PlotEntry(view: avEnvelope, icon: IconEnvelope,
-      sentence: "The trace, its envelope, and its instantaneous phase."),
+      sentence: "The trace, its envelope, and its instantaneous phase and frequency."),
     PlotEntry(view: avPhase, icon: IconPhase,
       sentence: "Amplitude and phase against frequency."),
     PlotEntry(view: avCorrelation, icon: IconCorrelation,
