@@ -2,7 +2,7 @@
 ## Removing the exception for a checked correlation box stops it being cleared.
 ## Changing the phase row to a different command fails the store contract.
 ## With the old Name label, the sort row fails the sortable-header label check.
-## Listing choose crs for Use and OK fails the chooser command check.
+## Omitting the one-file scope of choose crs fails the chooser command check.
 ## With the Automatic radio row of Settings giving the choice's name as its value instead of
 ## on or off, the settings-window assertion on soNoiseAuto fails.
 ## With the Headers combo label left as "Find field", the Find label assertion fails.
@@ -1215,7 +1215,7 @@ proc main*() =
       "no read of the coordinate-system list" in docs[crsQuery].refused
     doAssert docs[crsUse].change == docs[crsOk].change
     doAssert "command \"project crs\"" in docs[crsOk].change and
-      "choose crs" notin docs[crsOk].change and
+      "\"choose crs\" sets the system for one file" in docs[crsOk].change and
       "underlayDo system" in docs[crsOk].change
 
   echo "toptiondocs: ok"

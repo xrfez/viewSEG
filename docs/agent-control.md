@@ -649,8 +649,9 @@ run's system when no project is open. In the Map chooser they set the underlay's
 (`underlay` with `underlayDo` set to `system`). For an underlay added by an agent,
 setting its system requires Keep if the project keeps it, even after reopening the project,
 and Change if the underlay lasts only for the session. Only the user can set the system of
-an underlay they added. In the Files window, OK sets one system for every waiting survey
-file, then loads them together.
+an underlay they added. In the Files window, OK, Use or a double-click on a result sets
+the chosen system for every waiting survey file and loads them together. The `choose crs`
+command sets the system for one file and loads nothing.
 
 Only the user can open the project grids folder, and only while a project is open.
 Cancel and Close are also the user's.
