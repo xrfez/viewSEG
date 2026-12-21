@@ -26,6 +26,13 @@ If the runtime saved an error, the warning shows the line naming it and the path
 [crash file](../windows.md#crash-files) in the logs folder, and to the
 [crash dump](../windows.md#crash-dumps) when a fault left one.
 
+If viewSEG closes unexpectedly on Linux, it keeps no crash file and says nothing at the
+next start. An error it reports itself goes to the terminal it was started from, if any. When
+the system ended it (a fault, such as `Segmentation fault (core dumped)` in the terminal), the
+system's crash record holds what happened, where the system keeps one (systemd-coredump):
+`coredumpctl list viewSEG` lists those closes, the newest last, and `coredumpctl info` shows
+the newest, with the stack of every thread (`coredumpctl info <PID>` for another).
+
 Starting viewSEG while a copy that uses the same data folder is already running says that
 viewSEG is already running, and ends. That folder is where viewSEG keeps your settings and
 what it remembers (`viewSEG --paths` names it as config). A copy with another data folder,
