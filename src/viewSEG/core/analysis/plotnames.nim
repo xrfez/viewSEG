@@ -138,6 +138,40 @@ func label*(w: AnalysisWindow): string =
   if w.record.len > 0: result.add " · " & w.record
   if w.file.len > 0: result.add " · " & w.file
 
+func headLine*(w: AnalysisWindow): string =
+  ## The line `w` draws above its warning and its note: what it is of, then, " · "
+  ## between, what was done to its traces and which were left out. A trace's own filter
+  ## (said not to be applied against a reference), reversals, time shifts, the plot's
+  ## filters with the traces they passed by, the traces not read, left out, taken as
+  ## zeros or at another interval, and that the answer is awaited. The note repeats none
+  ## of these.
+  let r = w.result
+  result = if w.frozen: "Frozen · " & w.label else: w.label
+  # against a reference (one actually used) nothing is filtered: the filters' words are not
+  # shown, and a trace's own filter is said not to be applied (Explain says so too)
+  let rawWindow = w.view in {avCorrelation, avVibrator} or
+    (w.view == avEnvelope and r.plots.len > 1 and r.plots[1].title == "Phase against the reference")
+  let own = w.ownLine
+  if own.len > 0: result.add " · " & own & (if rawWindow: " (not applied here)" else: "")
+  let rev = w.reverseLine
+  if rev.len > 0: result.add " · " & rev
+  let shifted = w.shiftLine
+  if shifted.len > 0: result.add " · " & shifted
+  if w.filters.len > 0 and not rawWindow:
+    result.add " · filters: " & w.filters
+    if r.passedBy > 0: result.add " (" & passedWords(r.passedBy) & ")"
+  if r.notDrawn > 0:
+    result.add " · " & $r.notDrawn & " more traces not read (the window draws " &
+      $MaxAnalysisCurves & ")"
+  if r.leftOut > 0:
+    result.add " · " & $r.leftOut & " left out (killed, dead or unreadable" &
+      (if r.notNumber > 0: "; " & $r.notNumber & " with a sample that is not a number" else: "") &
+      ")"
+  if r.zeroed > 0:
+    result.add " · " & $r.zeroed & " with a sample that is not a number, taken as zeros"
+  if r.atOtherInterval > 0: result.add " · " & $r.atOtherInterval & " at another interval"
+  if w.waiting: result.add " · working it out..."
+
 func title*(w: AnalysisWindow): string =
   ## A window's title: "Spectrogram 2: trace 12 · FFID 151 · shot.sgd".
   w.view.viewName & " " & $w.id & ": " & w.label &

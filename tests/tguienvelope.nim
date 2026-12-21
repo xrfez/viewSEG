@@ -1,4 +1,3 @@
-## Restoring the frequency method took the own-phase summary over twenty words.
 ## The envelope window's phase drop-down, headless, with real clicks, on
 ## `spectrumSegy`: the window opens "Against the reference" (the default; no
 ## reference is chosen, so it draws the trace's own phase and says to choose
@@ -71,7 +70,6 @@ proc main*() =
           doAssert w.result.plots[1].title == "Instantaneous phase of the trace",
             "no reference is chosen: " & w.result.plots[1].title
           doAssert f.markOf("new plot 1.summary").size.y > 0
-          doAssert w.result.note.splitWhitespace.len <= 20, w.result.note
           doAssert "choose a reference to compare" in w.result.note, w.result.note)
     click("new plot 1.against")
     step("the entries", noop, proc (f: FrameInfo): bool =

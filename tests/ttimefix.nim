@@ -1,5 +1,4 @@
-## Removing the several-trace format lost the two compact matches.
-## The old two-trace best matches and method together exceeded twenty words.
+## With a line per trace in the note of two traces, "a line per trace".
 ## The cross-correlation window's numbers on generated signals with known answers
 ## (a 30 Hz Ricker wavelet at 2 ms, 1 001 samples, its peak at 500 ms):
 ##
@@ -18,8 +17,8 @@
 ##   inverted, delayed or with float ripple in their tails;
 ## - through the program (an archive reference, the plot's band-pass 20-25-35-40 Hz): exact
 ##   copies of the reference match 1.00 at 0.0 dB, the table is the same as with no filter (raw
-##   trace against raw reference), and the warning says the plot's filters are not applied
-##   (a vibrator's note says it);
+##   trace against raw reference): Explain says the plot's filters are not applied, the
+##   line above the note says it of a trace's own filter, and a vibrator's note says it;
 ## - the window and the Compare window say the same of one pair, in the same words (the 90°
 ##   copy: "best match 1.00 at 0.0 ms ... rotated 90°" in both, not "0.874 at -8 ms" in one);
 ##   "Shift B by the correlation peak" moves B by that match's shift, and which way B lies is
@@ -42,6 +41,8 @@ import parseSEG
 import processSEG/fft/hilbert
 import processSEG/core/workspace
 import viewSEG/core/[analysis, compare, edits, matchpeak, processing, state]
+from viewSEG/core/explain import explainPane
+from viewSEG/core/units import usMetric
 import utils/[chosenref, fixtures, waiting]
 
 const
@@ -144,8 +145,7 @@ proc main*() =
 
   section "shiftBetweenSamples":
     let r = against([("late", ricker(delayMs = 3)), ("early", ricker(delayMs = -1))])
-    doAssert r.note.splitWhitespace.len <= 20, r.note
-    doAssert "1.00@+3.0ms/0° 1.00@-1.0ms/0°" in r.note, "lost the two compact matches"
+    doAssert r.note.splitLines.len == 1, "a line per trace: " & r.note
     doAssert r.table[1][2] == "+3.0" and r.table[2][2] == "-1.0", $r.table
     doAssert abs(r.peakLagMs(0) - 3) < 0.05 and abs(r.peakLagMs(1) + 1) < 0.05,
       "the agent's peakLagMs: " & $r.peakLagMs(0)
@@ -153,7 +153,7 @@ proc main*() =
   section "peakAtTheEdge":
     let r = against([("far", ricker(delayMs = 10))], maxLagMs = 5)
     doAssert "far: no peak within ±6.0 ms: widen the time shifts" in r.note, r.note
-    doAssert "±6.0 ms, 2.0 ms/sample" in r.note, r.note
+    doAssert "Time shifts shown: ±6.0 ms; sample interval 2.0 ms." in r.note, r.note
     doAssert "arrives" notin r.note and "best match" notin r.note, r.note
     doAssert r.table[1][1] == "-" and r.table[1][2] == "-" and r.table[1][4] == "-" and
       r.table[1][5] == "-", $r.table
@@ -275,8 +275,11 @@ proc main*() =
       for row in r.table[1 .. ^1]:
         doAssert row[1] == "1.00" and row[3] == "0.0" and row[2] == "0.0", $r.table
       doAssert r.table == off.table, "the numbers changed with the filters"
-      doAssert RawAgainstReference in r.warning and RawAgainstReference notin r.note and
-        "through" notin r.note, r.note & " / " & r.warning
+      # raw against the raw reference is the rule, said by Explain: no warning, no note
+      doAssert r.warning == "" and r.note == off.note, r.note & " / " & r.warning
+      for pane in 0 ..< r.plots.len:
+        doAssert "the raw trace against the raw reference" in
+          st.plots[w].explainPane(usMetric, pane), "pane " & $pane
       # an own filter alone is named too, and changes nothing
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing())
       doAssert st.settle(st.answered(w) and st.plots[w].filters.len == 0), "filters still on"
@@ -285,13 +288,14 @@ proc main*() =
         processing: Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40),
         filterPlace: fpAfter)
       doAssert st.settle(st.plots[w].asks > asks and st.answered(w)), "own filter not asked"
-      doAssert st.plots[w].result.table == off.table and
-        RawAgainstReference in st.plots[w].result.warning, st.plots[w].result.warning
+      doAssert st.plots[w].result.table == off.table and st.plots[w].result.warning == "" and
+        "(not applied here)" in st.plots[w].headLine, st.plots[w].headLine
       # an envelope against the reference, too
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
       let e = st.plots.high
       doAssert st.settle(st.answered(e)), "no answer"
-      doAssert RawAgainstReference in st.plots[e].result.warning, st.plots[e].result.warning
+      doAssert RawAgainstReference notin st.plots[e].result.warning and
+        "(not applied here)" in st.plots[e].headLine, st.plots[e].headLine
       discard st.shutdown()
 
   section "vibratorRawToo":

@@ -27,15 +27,18 @@
 ## file that draws a plot and no `explainMenu(`, "... draws a plot and no
 ## Explain". With the start assumption left out of the ratio, phase and envelope-frequency
 ## texts, "lacks the start assumption". With the polarity words said for each trace,
-## "the polarity words are not said to be for one trace".
+## "the note's words are not said to be for one trace". With "Under 0.3 there is no clear
+## match" in the correlation's text, "a match under 0.3 is said never to be clear".
+## With the Envelope's note "choose a reference to compare." alone, "the note's "choose a
+## reference to compare" is in the Explain of pane 1".
 
-import std/[assertions, json, options, os, sets, strutils]
+import std/[assertions, json, math, options, os, sets, strutils]
 import parseSEG
 import viewSEG/core/[analysis, coordreport, crsdef, explain, phasepicture, state, underlayjobs,
   underlayplace, underlays, underlaystate, units, vibanalysis]
 import viewSEG/remote/tools
 import ../tools/plotspage
-import utils/[fixtures, waiting]
+import utils/[fixtures, notewords, waiting]
 
 const
   root = currentSourcePath().parentDir.parentDir
@@ -55,8 +58,11 @@ proc main*() =
     doAssert "taken to start with the trace (a recording delay of either is not allowed for)" in
       explain(pkInstFrequency, ExplainFacts(against: true)),
       "envelope frequency against a reference lacks the start assumption"
-    doAssert "For one trace the phase turn is in words" in explain(pkCorrelation),
-      "the polarity words are not said to be for one trace"
+    doAssert "For one trace the note gives" in explain(pkCorrelation) and
+      "for several traces the table under the note gives each trace's" in
+      explain(pkCorrelation), "the note's words are not said to be for one trace"
+    doAssert "A peak is clear at 0.3, or lower when it stands at least 4.5 times above" in
+      explain(pkCorrelation), "a match under 0.3 is said never to be clear"
     doAssert CorrelationHelp in explain(pkCorrelation)
     let x = @[1'f32, 0, -1, 0]
     let env = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0,
@@ -66,7 +72,8 @@ proc main*() =
     let compared = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0, AnalysisParams(), x, "pilot"))
     doAssert "Phase against pilot is shown " & PhaseShowWords[psAbsolute] &
       " where both traces pass the frequency gate." in compared.explainPane(usMetric, 1)
-    let corr = windowOf(avCorrelation, correlationOf([("trace", x)], x, "pilot", 2, AnalysisParams()))
+    let corr = windowOf(avCorrelation, correlationOf([("trace", x)], x, "pilot", 2,
+      AnalysisParams()))
     doAssert corr.result.phaseMethod.len > 0 and
       corr.result.phaseMethod in corr.explainPane(usMetric, 2)
     doAssert "phase after removing each trace's found time shift (a trace with no clear " &
@@ -83,6 +90,40 @@ proc main*() =
       doAssert words in frames, words
     doAssert "spread evenly over the selection or view" in explain(pkSpectrum)
     doAssert "rounded to whole samples" in explain(pkCorrelation)
+
+  block noNoteSentenceIsInItsExplain:
+    # Seen to fail with the Envelope's note "choose a reference to compare.": the Explain of
+    # its phase pane ends a sentence with those words.
+    const dt = 2.0
+    var sweep = newSeq[float32](1000)
+    for i in 0 ..< sweep.len:
+      let t = float64(i) * dt / 1000
+      sweep[i] = float32(sin(2 * PI * (10 * t + 20 * t * t)))
+    var late = newSeq[float32](sweep.len)
+    for i in 3 ..< late.len: late[i] = sweep[i - 3]
+    let p = AnalysisParams()
+    let noted = [
+      ("spectrogram of one", avSpectrogram, spectrogramOf([sweep], dt, 0, p)),
+      ("spectrogram of three", avSpectrogram, spectrogramOf([sweep, late, sweep], dt, 0, p)),
+      ("envelope against", avEnvelope, envelopeOf(late, "late", dt, 0, p, sweep, "pilot")),
+      ("envelope with no reference", avEnvelope, envelopeOf(late, "late", dt, 0, p)),
+      ("envelope refused", avEnvelope, envelopeOf(late, "late", dt, 0, p, notUsed = "gone",
+        haveReference = true)),
+      ("phase", avPhase, phaseOf(late, "late", dt, AnalysisParams(
+        phasePicture: ppDelayRemoved))),
+      ("correlation of one", avCorrelation, correlationOf([("late", late)], sweep, "pilot",
+        dt, p)),
+      ("correlation of the reference", avCorrelation, correlationOf([("same", sweep)], sweep,
+        "pilot", dt, p)),
+      ("correlation of three", avCorrelation, correlationOf([("same", sweep), ("late", late),
+        ("later", late)], sweep, "pilot", dt, p))]
+    for (label, view, r) in noted:
+      doAssert r.problem == "", label & ": " & r.problem
+      doAssert r.note.len > 0, label & " has no note"
+      let w = windowOf(view, r)
+      var explains: seq[string] = @[]
+      for pane in 0 ..< max(1, r.plots.len): explains.add w.explainPane(usMetric, pane)
+      checkNotInExplain(r.note, explains, label)
 
   block every_kind_has_words_in_four_parts:
     var seen = initHashSet[string]()

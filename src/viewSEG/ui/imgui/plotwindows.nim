@@ -651,39 +651,16 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       tip(LimitsProbable)
   ui.drawSettings(st, w, name, t, marks, res)
   let r = w.result
-  var words = if w.frozen: "Frozen · " & w.label else: w.label
-  # against a reference (one actually used) nothing is filtered: the filters' words are not
-  # shown, and a trace's own filter is said not to be applied (the warning or the note says so)
-  let rawWindow = w.view in {avCorrelation, avVibrator} or
-    (w.view == avEnvelope and r.plots.len > 1 and r.plots[1].title == "Phase against the reference")
-  let own = w.ownLine
-  if own.len > 0: words.add " · " & own & (if rawWindow: " (not applied here)" else: "")
-  let rev = w.reverseLine
-  if rev.len > 0: words.add " · " & rev
-  let shifted = w.shiftLine
-  if shifted.len > 0: words.add " · " & shifted
-  if w.filters.len > 0 and not rawWindow:
-    words.add " · filters: " & w.filters
-    if r.passedBy > 0: words.add " (" & passedWords(r.passedBy) & ")"
-  if r.notDrawn > 0:
-    words.add " · " & $r.notDrawn & " more traces not read (the window draws " &
-      $MaxAnalysisCurves & ")"
-  if r.leftOut > 0:
-    words.add " · " & $r.leftOut & " left out (killed, dead or unreadable" &
-      (if r.notNumber > 0: "; " & $r.notNumber & " with a sample that is not a number" else: "") &
-      ")"
-  if r.zeroed > 0:
-    words.add " · " & $r.zeroed & " with a sample that is not a number, taken as zeros"
-  if r.atOtherInterval > 0: words.add " · " & $r.atOtherInterval & " at another interval"
-  if w.waiting: words.add " · working it out..."
+  # what the window is of, its filters and the traces left out (the note repeats none)
+  let words = w.headLine
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   # The vibrator window omits the plain label.
   let plainWords = if w.frozen: "Frozen · " & w.label else: w.label
   let plainVibrator = w.view == avVibrator and words == plainWords and
       r.problem.len == 0
   if not plainVibrator: igTextWrapped("%s", words.cstring)
-  # The warning and the note may be many lines (eight traces' words): above a third of the
-  # window they scroll in a child of their own, so that the plots keep their room.
+  # The warning may be many lines (a line for each of eight traces): above a third of the
+  # window it and the note scroll in a child of their own, so that the plots keep their room.
   let wrapW = igGetContentRegionAvail().x
   let warnShown = r.warning.len > 0 and r.problem.len == 0 and not w.waiting
   let refProblem = w.showsReferenceProblem
@@ -891,7 +868,7 @@ proc drawPlotWindows*(ui: var PlotWindowsUi; st: AppState; t: Theme; scale: floa
       y: vp.WorkPos.y + vp.WorkSize.y))
   for w in st.plots:
     ids.add w.id
-    # a correlation of several traces has a line or two each above its plots: taller
+    # a correlation of several traces has its table's rows above its plots: taller
     let size = if w.view == avVibrator: VibratorSize
                elif w.view == avCorrelation and w.traces.len > 2:
                  (CorrelationWidth, PlotSize[1] + 5 * float32(min(w.traces.len, 8)) *

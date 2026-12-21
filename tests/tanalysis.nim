@@ -37,21 +37,62 @@
 ## the spectrogram: peak at 7.8125 Hz"; with an empty trace left out of the
 ## average, "the spectrogram used 1 traces, not 2"; with a short trace's
 ## samples not copied, "a short trace was left out of the average".
-## With the generated name prefixed onto the correlation note, one reversed trace and an
-## empty warning, "note has 22 words" (the reader also adds " (archive)"); with the
-## filter sentence left in the note, "RawAgainstReference notin filtered.note" fails.
+## With a line per trace in a correlation's note, "the cross-correlation note ... was ..."
+## for eight traces; with the plot's filters joined to a note, the same for the
+## spectrogram once a band-pass is on. With a line for each copy of the reference, "two
+## copies of the reference"; with a line for a trace of no clear match, "two traces with no
+## clear match"; with what the filters did not do joined to the note, not the warning,
+## "this trace uses its own filter instead of the plot's:  / " (an empty warning).
 
-import std/[assertions, math, os, sequtils, strutils]
+import std/[assertions, json, math, os, sequtils, strutils]
 import parseSEG
 from processSEG/synth import addNoise
-import viewSEG/core/[analysis, processing, references, state]
+import viewSEG/core/[analysis, processing, state]
 from viewSEG/core/explain import ExplainFacts, explain, pkInstFrequency, pkInstPhase
 from viewSEG/ui/imgui/plotviews import entry, tip
+from viewSEG/remote/tools import stateReport
+from viewSEG/remote/toolargs import Frontend
 import utils/[chosenref, fixtures, waiting]
 
 const DtMs = 2.0
 
 func near(a, b, tol: float64): bool = abs(a - b) <= tol
+
+const
+  NotedViews = [avSpectrogram, avEnvelope, avPhase, avCorrelation]
+  CorrelationAt = 3 ## where `NotedViews` has the correlation
+
+proc plotResults(st: var AppState; first, count: int; filtered: bool): seq[AnalysisResult] =
+  ## What a window of each of `NotedViews` answers for `count` traces from `first`, in
+  ## that order; the windows are closed again. With `filtered`, each window names the
+  ## plot's filters, as the line above its note draws them.
+  var traces: seq[int] = @[]
+  for t in first ..< first + count: traces.add t
+  for view in NotedViews:
+    st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: traces)
+  doAssert waitUntil((discard st.drainInbox(); st.plots.len == NotedViews.len and
+    st.plots.allIt(it.result.gen > 0 and not it.waiting))), "a plot did not answer"
+  result = @[]
+  for w in st.plots:
+    doAssert w.result.problem == "", $w.view & ": " & w.result.problem
+    doAssert ("20-25" in w.filters) == filtered, $w.view & " names the filters: " & w.filters
+    # against a reference nothing is filtered, and the line does not say it was
+    let raw = w.view in [avEnvelope, avCorrelation]
+    doAssert ("filters: 20-25" in w.headLine) == (filtered and not raw), $w.view &
+      " draws above its note: " & w.headLine
+    result.add w.result
+  # an agent reads the same note, and each trace's match and shift in the `table` alone
+  let read = parseJson(parseJson(st.stateReport(Frontend(), """{"parts":["plots"]}"""))[
+    "content"][0]["text"].getStr)["plots"]
+  for i, w in st.plots:
+    doAssert read[i]["note"].getStr == w.result.note, $w.view & ": " & $read[i]["note"]
+  let table = read[CorrelationAt]["table"]
+  doAssert table.len == count + 1, $table
+  for row in 1 .. count:
+    doAssert table[row][1].getStr == st.plots[CorrelationAt].result.table[row][1] and
+      table[row][2].getStr == "+" & $(2 * row) & ".0", $table[row]
+  while st.plots.len > 0:
+    st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
 
 proc main*() =
 
@@ -401,69 +442,102 @@ proc main*() =
         doAssert ratio[k].isNaN and c.plots[2].curves[1].ys[k].isNaN, "a ratio at " & $hz[k] &
           " Hz: " & $ratio[k]
 
-  block cappedNoteLeavesTheNameAndFilterOut:
-    # Seen to fail: the reader prefixed "Project's reference: Linear 8-80 Hz 8 s"
-    # onto one reversed trace with an empty warning, and the note had 21 words;
-    # with the plot's filters on, the filter sentence was in the note.
-    proc firstTrace(path: string): seq[float32] =
-      var f = openSeismic(path, keys = true)
-      let rows = f.readTraces(0 .. 0)
-      result = newSeq[float32](rows.shape[1])
-      for i in 0 ..< result.len: result[i] = rows[0, i]
-      f.close()
+  block noteIsTheSameForOneAndEightTraces:
+    # Seen to fail on the notes as they were: eight traces' correlation note went on after
+    # its first line with a packed code per trace ("1.00@+2.0ms/0° ..."), and with a
+    # band-pass on, the spectrogram's note ended in "; through 20-25-35-40 Hz band-pass".
+    const
+      Short = "pilot"
+      Long = "A stored reference whose name runs to sixty letters, 8-80 Hz"
+    doAssert Long.len == 60
     withFixtures fx:
       var st = initAppState()
-      st.readyArchive(fx.dir / "refs")
-      doAssert waitUntil((discard st.drainInbox(); st.referencesLoaded)),
-        "the archive was not read"
-      st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
-        law: rlLinear, f1Hz: 8, f2Hz: 80, durationMs: 8000, dtMs: 2, amplitude: 1))
-      doAssert waitUntil((discard st.drainInbox();
-        st.references.entries.anyIt(it.name == "Linear 8-80 Hz 8 s"))),
-        "the generated name was not stored: " & st.log[st.log.len - 1].text
-      var id, file = ""
-      for e in st.references.entries:
-        if e.name == "Linear 8-80 Hz 8 s":
-          id = e.id
-          file = e.file
-      var samples = firstTrace(st.referencesHome / file)
-      for v in samples.mitems: v = -v
-      let path = fx.dir / "reversed.sgy"
+      # trace 1 is the sweep the references are stored from; each of the eight after it
+      # is that sweep one sample later than the trace before
+      var sweep = newSeq[float32](2000)
+      for i in 0 ..< sweep.len:
+        let t = float64(i) * DtMs / 1000
+        sweep[i] = float32(sin(2 * PI * (8 * t + 9 * t * t)))
+      let path = fx.dir / "nine.sgy"
       var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1,
-        text: @["C01 viewSEG test: a reversed sweep"]))
-      var k = initTraceKeys()
-      (k.record, k.channel, k.t0Ms, k.intervalUs) = (1.0, 1.0, 0.0, 2000.0)
-      k.status = tsLive
-      w.writeTrace(k, samples)
-      doAssert w.close().len == 0, "the reversed sweep was not written"
+        text: @["C01 viewSEG test: a sweep and eight later copies"]))
+      for late in 0 .. 8:
+        var k = initTraceKeys()
+        (k.record, k.channel, k.t0Ms, k.intervalUs) = (1.0, float64(late + 1), 0.0, 2000.0)
+        k.status = tsLive
+        var row = newSeq[float32](sweep.len)
+        for i in late ..< row.len: row[i] = sweep[i - late]
+        w.writeTrace(k, row)
+      doAssert w.close().len == 0, "the sweeps were not written"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert waitUntil((discard st.drainInbox(); st.sessions.len == 1 and
         st.panel(MainPanel).laidOut)), "the file was not shown"
-      st.apply Command(kind: ckSelectReference, refId: id)
-      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation,
-        plotTraces: @[st.sessions[0].base])
-      doAssert waitUntil((discard st.drainInbox(); st.plots.len == 1 and
-        st.plots[0].result.gen > 0 and not st.plots[0].waiting)),
-        "no answer: " & st.plots[0].result.problem
-      let off = st.plots[0].result
-      doAssert off.problem == "", off.problem
-      doAssert off.warning.len == 0, off.warning
-      doAssert "Linear 8-80 Hz 8 s" in off.plots[0].title, off.plots[0].title
-      let count = off.note.splitWhitespace.len
-      doAssert count <= 20, "note has " & $count & " words: " & off.note
-      doAssert "Linear 8-80 Hz 8 s" notin off.note, off.note
-      let gen = off.gen
-      st.apply Command(kind: ckProcessing, panel: MainPanel,
-        processing: Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40))
-      doAssert waitUntil((discard st.drainInbox(); not st.plots[0].waiting and
-        st.plots[0].result.gen > gen and "20-25" in st.plots[0].filters)),
-        "the filters were not applied"
-      let filtered = st.plots[0].result
-      let filteredCount = filtered.note.splitWhitespace.len
-      doAssert filteredCount <= 20, "filtered note has " & $filteredCount &
-        " words: " & filtered.note
-      doAssert RawAgainstReference notin filtered.note, filtered.note
-      doAssert RawAgainstReference in filtered.warning, filtered.warning
+      let base = st.sessions[0].base
+      let band = Processing(band: pbBandPass, f1: 20, f2: 25, f3: 35, f4: 40)
+      var seen: array[2, seq[AnalysisResult]] # of one trace and of eight, as first read
+      for name in [Short, Long]:
+        discard st.chooseStored(fx.dir / "refs", base, name)
+        for filters in [Processing(), band]:
+          st.apply Command(kind: ckProcessing, panel: MainPanel, processing: filters)
+          for n, count in [1, 8]:
+            let label = name & (if filters.hasFilters: ", filtered, " else: ", ") & $count
+            let got = st.plotResults(base + 1, count, filters.hasFilters)
+            doAssert got[CorrelationAt].table.len == count + 1, label & ": " &
+              $got[CorrelationAt].table
+            doAssert name in got[CorrelationAt].plots[0].title, got[CorrelationAt].plots[0].title
+            if seen[n].len == 0: seen[n] = got
+            for i, r in got:
+              doAssert r.note == seen[n][i].note, label & ": the " & $r.view & " note \"" &
+                r.note & "\" was \"" & seen[n][i].note & "\""
+              doAssert r.warning == seen[n][i].warning, label & ": the " & $r.view &
+                " warning \"" & r.warning & "\" was \"" & seen[n][i].warning & "\""
+      # one trace and eight: the same note but for the count of traces, and a
+      # correlation's one trace has its match, shift and turn in a line of its own
+      let (one, eight) = (seen[0], seen[1])
+      doAssert eight[0].note == one[0].note & ", 8 traces", eight[0].note & " / " & one[0].note
+      doAssert one[1].note.len > 0, "an envelope against a reference has no note"
+      for i in [1, 2]:
+        doAssert eight[i].note == one[i].note, $one[i].view & ": " & eight[i].note & " / " &
+          one[i].note
+      let lines = one[CorrelationAt].note.splitLines
+      doAssert lines.len == 2 and "best match 1.00 at +2.0 ms" in lines[1],
+        one[CorrelationAt].note
+      doAssert eight[CorrelationAt].note == lines[0], eight[CorrelationAt].note
+      for row in 1 .. 8:
+        doAssert eight[CorrelationAt].table[row][1] == "1.00" and
+          eight[CorrelationAt].table[row][2] == "+" & $(2 * row) & ".0",
+          $eight[CorrelationAt].table[row]
+      # several traces have no line each, whatever each one's verdict
+      let copies = correlationOf([("a", sweep), ("b", sweep)], sweep, Short, DtMs,
+        AnalysisParams())
+      doAssert copies.note == lines[0], "two copies of the reference: " & copies.note
+      var tones: array[2, seq[float32]]
+      for k, hz in [180.0, 210.0]:
+        tones[k] = newSeq[float32](sweep.len)
+        for i in 0 ..< sweep.len: tones[k][i] = float32(sin(2 * PI * hz * float64(i) * DtMs / 1000))
+      let unclear = correlationOf([("a", tones[0]), ("b", tones[1])], sweep, Short, DtMs,
+        AnalysisParams())
+      doAssert unclear.peakLagMs(0).isNaN and unclear.peakLagMs(1).isNaN, "a tone matches"
+      doAssert unclear.note == lines[0], "two traces with no clear match: " & unclear.note
+      # what did not go as asked is a warning, and the note stays as it was: a trace's own
+      # filter run instead of the plot's, then filters with no corner below Nyquist
+      st.apply Command(kind: ckProcessing, panel: MainPanel, processing: band)
+      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 1], on: true,
+        processing: Processing(band: pbBandPass, f1: 30, f2: 35, f3: 45, f4: 50),
+        filterPlace: fpInstead)
+      for (filters, said) in [(band, insteadWords(1, 1)),
+          (Processing(band: pbBandPass, f1: 300, f2: 310, f3: 320, f4: 330),
+          "the filters (none of them below Nyquist) did not run")]:
+        st.apply Command(kind: ckProcessing, panel: MainPanel, processing: filters)
+        st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[base + 1])
+        doAssert waitUntil((discard st.drainInbox(); st.plots.len == 1 and
+          st.plots[0].result.gen > 0 and not st.plots[0].waiting)), "no answer"
+        let r = st.plots[0].result
+        doAssert r.problem == "" and r.warning == said, said & ": " & r.warning & " / " &
+          r.problem
+        doAssert r.note == one[0].note, said & ": the note is " & r.note
+        st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+        st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 1], on: false)
       st.shutdown()
 
   echo "tanalysis: ok"

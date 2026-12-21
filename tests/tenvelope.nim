@@ -131,7 +131,7 @@ proc main*() =
   block ownPhase:
     let own = envelopeOf(force, "GF", dtMs, 0.0)
     doAssert own.plots[1].title == "Instantaneous phase of the trace"
-    doAssert own.note == ChooseReference & ".", own.note
+    doAssert own.note == "Phase is the trace's own: " & ChooseReference & ".", own.note
     doAssert own.plots[2].curves.len == 1
     let asked = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(phaseAgainst: paSelf),
       pilot, "the pilot")

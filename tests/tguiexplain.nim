@@ -1,4 +1,5 @@
-## With the method sentences restored the marked summaries exceeded twenty words.
+## With a line per trace in the correlation note, five traces' note has more than its one
+## line; with the plot's filters joined to a note, "the note changed with the filters".
 ## A changed Refresh label in the File memory table with the old label drawn fails
 ## "memory.refresh label differs from the named read". A changed Refresh explain
 ## with the old tooltip drawn fails "memory.refresh tooltip matches the table did
@@ -39,8 +40,8 @@
 ## the trace under it did not happen" (the icon took the click).
 ## With the start sentence only in the lag and envelope-phase panes, a ratio,
 ## correlation-phase or envelope-frequency pane lacks "taken to start with the trace".
-## With the long generated name prefixed onto the correlation note, the summary
-## exceeds 20 words; with the filter sentence left in that note, it is not in the warning.
+## With the reference's name prefixed onto the correlation note, "the note changed with
+## the reference's name"; with the filter sentence a warning, "the raw comparison is a warning".
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ## Removing the Map plot check gives "a closed Map has an explanation".
 ## Editing the Compare Difference row's explanation while drawing its old tooltip fails
@@ -154,7 +155,7 @@ from viewSEG/ui/imgui/shell import DialogKind, dkOutputDest, dkOutputSource, dkO
 from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap, awMissing, awOutput
 import viewSEG/view/[maplayers, memorylist]
 from viewSEG/view/outputbinaryedit import BinaryWindowTitle
-import utils/[fixtures, jobseed, sigfiles, waiting]
+import utils/[notewords, fixtures, jobseed, sigfiles, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -686,10 +687,11 @@ proc main*() =
     hover("map.explain", proc (f: FrameInfo): string =
       explain(pkMap, f.core.mapFacts(f.core.unitsOf, f.core.shownLengths.unit.abbreviation)))
 
-    proc checkSummary(f: FrameInfo; mark, label, words: string) =
+    proc checkNote(f: FrameInfo; mark, label, note: string; explains: openArray[string]) =
+      ## The words above the plots of window `mark` are drawn, and no sentence of `note`
+      ## is said again by an Explain of the window.
       doAssert f.markOf(mark & ".summary").size.y > 0, label & " summary missing"
-      let count = words.splitWhitespace.len
-      doAssert count <= 20, label & " summary has " & $count & " words: " & words
+      checkNotInExplain(note, explains, label)
 
     # --- an FFT window, its phase, and the live Spectrum panel
     step("two traces selected", proc (f: FrameInfo) =
@@ -702,7 +704,11 @@ proc main*() =
         f.core.spectra.len == 2 and not f.core.spectra[1].waiting and
           f.markOf("fft 1.explain").size.x > 0)
     hover("fft 1.explain", proc (f: FrameInfo): string =
-      f.checkSummary("fft 1", "FFT", f.core.spectra[1].summaryText)
+      let w = f.core.spectra[1]
+      # the line as the window draws it: the summary, then its filters
+      f.checkNote("fft 1", "FFT", w.summaryText &
+        (if w.filterText.len > 0: " · " & w.filterText else: ""),
+        [f.core.explainSpectrum(w, false)])
       f.core.explainSpectrum(f.core.spectra[1], false), "explain-spectrum.png")
     step("its phase", proc (f: FrameInfo) =
       var d = f.core.spectra[1].display
@@ -779,10 +785,12 @@ proc main*() =
         proc (f: FrameInfo): bool = drawsTooltip(expected, name, cutFrames))
 
     # --- each analysis window, one at a time, every pane
+    var fiveNote = "" # the correlation's note for five traces
     proc window(view: AnalysisView) =
       step("open the " & $view, proc (f: FrameInfo) =
         let b = f.core.sessions[0].base
-        # Only the fifth trace has a clear match against this sweep.
+        # One trace of a correlation: its three panes are within the window (the table of
+        # several traces pushes the third past the window's edge).
         let traces = if view == avCorrelation: @[b + 4] else: @[b, b + 1, b + 2, b + 3, b + 4]
         f.apply(Command(kind: ckOpenPlot, plotView: view, plotTraces: traces)),
         proc (f: FrameInfo): bool =
@@ -791,8 +799,10 @@ proc main*() =
       if view != avFk:
         step("summary of " & $view, noop, proc (f: FrameInfo): bool =
           let r = f.core.plots[0].result
-          doAssert r.warning.len == 0, r.warning
-          f.checkSummary("new plot 1", $view, r.note)
+          var explains: seq[string] = @[]
+          for pane in 0 ..< max(1, r.plots.len):
+            explains.add f.core.explainPane(f.core.plots[0], pane)
+          f.checkNote("new plot 1", $view, r.note, explains)
           if view == avCorrelation:
             for pane in 0 ..< f.core.plots[0].result.plots.len:
               let text = f.core.explainPane(f.core.plots[0], pane)
@@ -816,14 +826,37 @@ proc main*() =
         proc (f: FrameInfo): bool = f.core.plots.len == 0)
     for view in [avSpectrogram, avEnvelope, avPhase, avCorrelation, avFk]:
       window(view)
+    step("five traces correlated", proc (f: FrameInfo) =
+      let b = f.core.sessions[0].base
+      f.apply(Command(kind: ckOpenPlot, plotView: avCorrelation,
+        plotTraces: @[b, b + 1, b + 2, b + 3, b + 4])),
+      proc (f: FrameInfo): bool =
+        f.core.plots.len == 1 and not f.core.plots[0].waiting and
+          f.core.plots[0].result.problem.len == 0 and
+          f.markOf("new plot 1.table").size.y > 0)
+    step("their numbers are in the table alone", noop, proc (f: FrameInfo): bool =
+      let r = f.core.plots[0].result
+      doAssert r.note.splitLines.len == 1, "a line per trace: " & r.note
+      doAssert r.table.len == 6, $r.table
+      var explains: seq[string] = @[]
+      for pane in 0 ..< r.plots.len: explains.add f.core.explainPane(f.core.plots[0], pane)
+      f.checkNote("new plot 1", "five traces", r.note, explains)
+      fiveNote = r.note
+      true)
+    step("the five traces' window closes", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+      proc (f: FrameInfo): bool = f.core.plots.len == 0)
+    const LongName = "One generated sweep with a name of sixty letters, 8 to 40 Hz"
+    doAssert LongName.len == 60
     var longId = ""
+    var oneNote = "" # the correlation's note for one trace, no filter on
     step("a long generated name", proc (f: FrameInfo) =
       f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
-        name: "Linear 8-80 Hz 8 s", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
+        name: LongName, law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 400,
         dtMs: f.core.shownIntervalMs, amplitude: 1))),
       proc (f: FrameInfo): bool =
         for e in f.core.references.entries:
-          if e.name == "Linear 8-80 Hz 8 s": longId = e.id
+          if e.name == LongName: longId = e.id
         longId.len > 0)
     step("the long name chosen", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelectReference, refId: longId)),
@@ -835,12 +868,15 @@ proc main*() =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           f.core.plots[0].result.problem.len == 0 and
           f.markOf("new plot 1.summary").size.y > 0)
-    step("the long name stays out of the capped note", noop, proc (f: FrameInfo): bool =
+    step("the long name stays out of the note", noop, proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
-      doAssert r.warning.len == 0, r.warning
-      doAssert "Linear 8-80 Hz 8 s" notin r.note, r.note
-      doAssert "Linear 8-80 Hz 8 s" in r.plots[0].title, r.plots[0].title
-      f.checkSummary("new plot 1", "long name", r.note)
+      doAssert LongName in r.plots[0].title, r.plots[0].title
+      # one trace: the five traces' line, then its own match, shift and turn
+      let lines = r.note.splitLines
+      doAssert lines.len == 2 and "best match" in lines[1], r.note
+      doAssert lines[0] == fiveNote, "the note changed with the reference's name: " &
+        lines[0] & " / " & fiveNote
+      oneNote = r.note
       true)
     step("a band-pass", proc (f: FrameInfo) =
       f.apply(Command(kind: ckProcessing, panel: MainPanel,
@@ -848,11 +884,17 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           "20-25" in f.core.plots[0].filters)
-    step("the filter sentence is a warning", noop, proc (f: FrameInfo): bool =
+    step("the filters leave the note as it was", noop, proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
-      doAssert RawAgainstReference in r.warning, r.warning
-      doAssert RawAgainstReference notin r.note, r.note
-      f.checkSummary("new plot 1", "filtered", r.note)
+      doAssert r.note == oneNote, "the note changed with the filters: " & r.note & " / " &
+        oneNote
+      doAssert RawAgainstReference notin r.warning, "the raw comparison is a warning: " &
+        r.warning
+      var explains: seq[string] = @[]
+      for pane in 0 ..< r.plots.len: explains.add f.core.explainPane(f.core.plots[0], pane)
+      f.checkNote("new plot 1", "filtered", r.note, explains)
+      doAssert explains.allIt("the raw trace against the raw reference" in it),
+        "an Explain does not say the comparison is raw"
       true)
     step("filters off", proc (f: FrameInfo) =
       f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: Processing())),

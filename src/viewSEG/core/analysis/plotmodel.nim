@@ -269,7 +269,11 @@ type
       ## the auxiliary traces (the reference included) the plot's filters passed
       ## by because Filters > Filter the Aux traces too is off
     dtMs*: float64
-    note*: string ## measurements and warnings for the window
+    note*: string
+      ## the plot's fixed few numbers, in words with units, whatever the count of traces
+      ## or filters (a correlation's lag span and sample interval, and one trace's match,
+      ## shift and turn: of several, `table` has each trace's); an envelope's also says
+      ## that its reference was not used
     referenceMethod*: string ## reference length and start assumptions for Explain
     phaseMethod*: string ## how the phase was compared in this result, for Explain
     notUsed*: string
@@ -278,9 +282,10 @@ type
       ## (the reference was used, or the window has none), though a refused reference whose
       ## name was cleared still keeps its reason
     warning*: string
-      ## a trace that cannot be matched to the whole of its reference, one line each (shown
-      ## first, in the warning colour): shorter than it, or its signal stops early
-      ## (`core/signalend`); "" for none
+      ## what did not go as asked, one line each (shown first, in the warning colour): a
+      ## trace that cannot be matched to the whole of its reference (shorter than it, or
+      ## its signal stops early: `core/signalend`), the plot's filters that did not run,
+      ## traces that ran their own filter instead of the plot's; "" for none
     controllerAvgForcePct*: float64 = NaN
       ## a signature file's: the controller's own average force for this sweep, % of the
       ## hold-down weight; NaN: the file has none

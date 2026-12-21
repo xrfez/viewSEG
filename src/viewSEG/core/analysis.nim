@@ -68,7 +68,8 @@ export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
   plotranges.SweepDelayRange, plotranges.allows, plotranges.settingProblem
 export plotnames.AnalysisWindow, plotnames.MaxAnalysisWindows, plotnames.viewName,
   plotnames.awaitingWords, plotnames.ownLine, plotnames.shiftLine, plotnames.reverseLine,
-  plotnames.label, plotnames.title, plotnames.identityCopy, plotnames.freePlotId
+  plotnames.headLine, plotnames.label, plotnames.title, plotnames.identityCopy,
+  plotnames.freePlotId
 
 # ------------------------------------------------------------ orientation --
 
@@ -251,7 +252,8 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   ## own, with the reference's dim beside it. The shorter of the two is
   ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
   ## `notUsed` says why a reference given to the window was not used: the result keeps it
-  ## as its `notUsed`, and the note says it when Phase is against the reference.
+  ## as its `notUsed`, and the note says it when Phase is against the reference. With no
+  ## reference and no reason, the note says that the phase is the trace's own.
   ## `haveReference` selects the comparison instructions in Explain for the trace's own phase.
   result = AnalysisResult(view: avEnvelope, dtMs: dtMs, used: 1)
   if x.len < 2:
@@ -340,7 +342,8 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   else:
     result.phaseMethod = "This turns once per cycle; " & (if haveReference or reference.len >= 2:
       "choose \"Against the reference\" to compare" else: ChooseReference) & "."
-    if p.phaseAgainst == paReference: result.note = ChooseReference & "."
+    if p.phaseAgainst == paReference:
+      result.note = "Phase is the trace's own: " & ChooseReference & "."
   result.notUsed = notUsed
   if notUsed.len > 0 and p.phaseAgainst == paReference:
     result.note = "The reference was not used: " & notUsed & "."
@@ -471,8 +474,9 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
   ## are taken after the found shift is removed (a whole number of samples by
   ## moving the signal, the rest as a linear phase term), so a delay is not read as a
   ## phase error; a signal with no clear match or no peak is not shifted. The note gives
-  ## the lag span, sample interval and best matches in table order. The reference
-  ## itself is marked and drawn only when no other trace is. `table` has a row per
+  ## the lag span and the sample interval and, for one signal alone, its match, shift and
+  ## turn in words: of several, `table` alone has each one's. The reference itself is
+  ## marked there and drawn only when no other trace is. `table` has a row per
   ## signal: the match, the time shift, the amplitude and phase means inside
   ## the reference's band, and the phase turn.
   result = AnalysisResult(view: avCorrelation, dtMs: dtMs, used: signals.len)
@@ -510,6 +514,8 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
   var c, e = newSeq[float32](cp.lags)
   var cw = newSeq[float32](cpw.lags)
   var ratio, phase, phaseMoved, ratioMoved = newSeq[float64](cp.bins)
+  # one signal's match, shift and turn in words; several have the table's rows alone
+  let alone = signals.len == 1
   var lines: seq[string] = @[]
   # the reference's own trace is drawn only when it is all there is to draw
   var others = false
@@ -538,11 +544,10 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
       return
     if sameSamples(s, reference):
       if others:
-        lines.add "1.00@0ms/0°(reference)"
         result.table.add @[name & " (the reference)", "1.00", "0.0", "not drawn", "not drawn",
           "0"]
         continue
-      lines.add name & " is the reference."
+      if alone: lines.add name & " is the reference."
     cp.crossCorrelateInto(s, reference, c, e, ws)
     var cs, es = newSeq[float64](cp.lags)
     var best = -1 # the envelope's peak: the time shift, as `peakLagMs` says it
@@ -602,13 +607,10 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
         if turn == "reversed polarity": row[1].add " (" & turn & ")"
         row[2] = m.shiftText
         row[5] = rotationCell(rotation)
-        if signals.len > 1:
-          lines.add twoDecimals(match) & "@" & m.shiftText.replace("about ", "≈") & "ms/" &
-            row[5] & "°"
-        else:
+        if alone:
           lines.add (name & ": best match " & twoDecimals(match) & " at " & m.shiftText &
             " ms " & turn).strip
-      else:
+      elif alone:
         lines.add name & ": " & verdictWords(m, shownMs, "")
     if not meanRatio.isNaN: row[3] = signedMs(meanRatio)
     if not meanPhase.isNaN:
@@ -626,8 +628,9 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
     else: ""
   result.phaseMethod = "Phase plot: " & PhaseShowWords[p.phaseShow] &
     (if phaseAfter.len > 0: "; " & phaseAfter else: "") & "."
-  result.note = "±" & formatFloat(shownMs, ffDecimal, 1) & " ms, " &
-    formatFloat(dtMs, ffDecimal, 1) & " ms/sample\n" & lines.join(" ")
+  result.note = "Time shifts shown: ±" & formatFloat(shownMs, ffDecimal, 1) &
+    " ms; sample interval " & formatFloat(dtMs, ffDecimal, 1) & " ms."
+  if lines.len > 0: result.note.add "\n" & lines.join(" ")
 
 func peakLagMs*(r: AnalysisResult; curve = 0): float64 =
   ## A correlation's time shift (ms) of curve `curve`, as the window words it (between samples,

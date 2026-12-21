@@ -122,11 +122,11 @@ func phasePlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
   if said.len > 0: result.aside = said.join("   ")
 
 func timeText(sp: Spectrum): string =
-  if sp.fromMs.isNaN: "" else: valueText(sp.fromMs) & "–" & valueText(sp.toMs) & " ms"
+  if sp.fromMs.isNaN: "" else: valueText(sp.fromMs) & " to " & valueText(sp.toMs) & " ms"
 
 func summaryText*(w: SpectrumWindow): string =
   ## What the spectrum is of, in a line: "12 traces averaged (2 killed
-  ## left out), 0–3998 ms, 2 ms, Nyquist 250 Hz"; while it is computed,
+  ## left out) · 0 to 3998 ms · 2 ms, Nyquist 250 Hz"; while it is computed,
   ## or when there is none, why.
   template sp: untyped = w.spectrum
   if sp.raw.len == 0:
@@ -142,16 +142,16 @@ func summaryText*(w: SpectrumWindow): string =
   if sp.atOtherInterval > 0: left.add $sp.atOtherInterval & " at another interval"
   if left.len > 0: result.add " (" & left.join(", ") & " left out)"
   if w.chosenCount > w.traces.len:
-    result.add " (" & $w.chosenCount & " " &
-      (if w.chosen == soVisible: "visible)" else: "selected)")
-  result.add ", " & timeText(sp)
-  result.add ", " & valueText(sp.dtMs) & " ms, Nyquist " & valueText(500 / sp.dtMs) & " Hz"
+    result.add ", spread evenly over the " & $w.chosenCount & " " &
+      (if w.chosen == soVisible: "in view" else: "selected")
+  result.add " · " & timeText(sp)
+  result.add " · " & valueText(sp.dtMs) & " ms, Nyquist " & valueText(500 / sp.dtMs) & " Hz"
   if w.display.scale == ssDb:
     # Each window has a 0 dB of its own: which amplitude it is, so that two
     # windows (two records, two times) compare.
     let (raw, processed) = (sp.raw.peakOf, sp.processed.peakOf)
     if max(raw, processed) > 0:
-      result.add " · 0 dB = " & valueText(max(raw, processed)) &
+      result.add " · 0 dB = amplitude " & valueText(max(raw, processed)) &
         (if processed > raw: " (processed peak)" else: " (raw peak)")
     else: result.add " · every amplitude is 0"
   if w.waiting: result.add " · updating..."

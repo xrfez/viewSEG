@@ -281,8 +281,9 @@ proc filtered*(rows: var seq[seq[float32]]; f: ptr SeismicFile; list: seq[int];
   ## own filter (`own`), always. An own filter that runs instead leaves the
   ## plot's filters off that trace. An auxiliary trace goes through the
   ## plot's filters only when `pr.aux` (the others, `passed` of them, are
-  ## passed by); its own filter runs either way. What the plot's filters
-  ## are, in words, or why they did not run; "" when they were not applied.
+  ## passed by); its own filter runs either way. What did not go as asked, in
+  ## words: why the filters did not run, or how many traces ran their own filter
+  ## instead of the plot's; "" when the filters ran as set, or none was asked.
   negateListed(rows, list, reversed)
   applyRowShifts(rows, f, list, shifts, dtMs)
   passed = 0
@@ -333,8 +334,7 @@ proc filtered*(rows: var seq[seq[float32]]; f: ptr SeismicFile; list: seq[int];
     if applyPlot and not q.aux and f[].traceKeys(list[i]).status == tsAuxiliary:
       inc passed
   if applyPlot and filters.len > 0:
-    result = "through " & q.describe
-    if instead.len > 0: result.add ". " & insteadWords(instead.len, list.len)
+    if instead.len > 0: result = insteadWords(instead.len, list.len)
   elif applyPlot: result = "the filters (none of them below Nyquist) did not run"
 
 proc orientationAnswer(p: ptr ReaderObj; a: AnalysisAsk): AnalysisResult =
@@ -553,24 +553,23 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
           haveEarly = true
           if early.cancelled: return false
         let raw = a.view in {avCorrelation, avVibrator} or (haveEarly and early.problem.len == 0)
-        var through = ""
+        # The filters that ran, the traces they passed by and those left out are named in
+        # the line the window draws above its note, never in the note. What did not go as
+        # asked is a warning of the answer.
+        var unmet = ""
+        # a vibrator's note alone says that its filters are not applied (Explain says it
+        # for a correlation and an envelope)
+        var rawNote = ""
         if kept.len > 0:
           if raw:
             discard filtered(kept, f, keptList, Processing(), [], a.reversed, a.shifts, dtMs,
               passed)
             passed = 0
-            if a.processing.hasFilters or a.own.len > 0:
-              through = RawAgainstReference
+            if a.view == avVibrator and (a.processing.hasFilters or a.own.len > 0):
+              rawNote = RawAgainstReference
           else:
-            through = filtered(kept, f, keptList, a.processing, a.own, a.reversed, a.shifts,
+            unmet = filtered(kept, f, keptList, a.processing, a.own, a.reversed, a.shifts,
               dtMs, passed, plotOn)
-        if passed > 0 and through.startsWith("through "):
-          # the filters did not touch these: the words must not say they did
-          if passed == kept.len:
-            through = passedWords(passed) & " (the plot's filters: " &
-              through["through ".len .. ^1] & ")"
-          else:
-            through.add " (" & passedWords(passed) & ")"
         let notNumbers = answer.notNumber
         let zeroed = answer.zeroed
         if kept.len == 0:
@@ -625,13 +624,11 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
                 answer = correlationOf(signals, got.samples, got.name, dtMs, a.params, stop)
                 (answer.leftOut, answer.atOtherInterval) = n
                 let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len, whoRefers(a)) else: ""
-                # The bar and the plot title already name the reference. A generated name
-                # is not bounded, so it is not part of the capped note.
+                # The bar and the plot title name the reference: its name, of any length,
+                # is no part of the note.
                 if answer.problem.len == 0:
-                  if rule.len > 0:
-                    answer.referenceMethod = capitalizeAscii(rule) & ". It is " & StartsTogether & "."
-                  else:
-                    answer.referenceMethod = "It is " & StartsTogether & "."
+                  answer.referenceMethod = (if rule.len > 0: capitalizeAscii(rule) & ". "
+                    else: "") & "It is " & StartsTogether & "."
           of avFk:
             # the trace spacing, from the keys of the traces read
             var offsets, xs, ys: seq[float64] = @[]
@@ -770,22 +767,14 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
           if answer.cancelled: return false # its window closed or asked again: nothing to say
           answer.notNumber = notNumbers
           answer.zeroed = zeroed
-          if zeroed > 0 and answer.problem.len == 0:
-            answer.note.add "; " & $zeroed & (if zeroed == 1: " trace has" else: " traces have") &
-              " a sample that is not a number, taken as zeros (its row stays, so the spacing " &
-              "and units are unchanged)"
           answer.gen = a.gen
           answer.id = a.id
           answer.passedBy = passed
           answer.notDrawn = notDrawn
-          if through.len > 0 and answer.problem.len == 0:
-            # The raw comparison is a warning. A correlation's and an envelope's notes
-            # are capped; a vibrator's note is not, and keeps the sentence.
-            if through == RawAgainstReference and a.view in {avCorrelation, avEnvelope}:
-              answer.warning.add (if answer.warning.len > 0: "\n" else: "") & through
-            else:
-              let joint = if a.view == avCorrelation: "\n" else: "; "
-              answer.note = (if answer.note.len > 0: answer.note & joint else: "") & through
+          if unmet.len > 0 and answer.problem.len == 0:
+            answer.warning.add (if answer.warning.len > 0: "\n" else: "") & unmet
+          if rawNote.len > 0 and answer.problem.len == 0:
+            answer.note = (if answer.note.len > 0: answer.note & "; " else: "") & rawNote
           if a.extraNote.len > 0 and answer.problem.len == 0:
             answer.note = (if answer.note.len > 0: answer.note & "; " else: "") & a.extraNote
       except ValueError as e:

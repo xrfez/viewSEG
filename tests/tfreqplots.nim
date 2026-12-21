@@ -302,7 +302,10 @@ proc main*() =
           # the row stays as zeros, so the spacing and units are as for a clean record
           doAssert r.used == 8 and r.leftOut == 0 and r.zeroed == 1, "f-k: used " & $r.used &
             ", left out " & $r.leftOut & ", zeroed " & $r.zeroed
-          doAssert "taken as zeros" in r.note and "not regular" notin r.note, r.note
+          # (the line above the note says it; the note keeps to its numbers)
+          doAssert "1 with a sample that is not a number, taken as zeros" in
+            st.plots[w].headLine, st.plots[w].headLine
+          doAssert "not a number" notin r.note and "not regular" notin r.note, r.note
         else:
           doAssert r.used == 7 and r.leftOut == 1 and r.notNumber == 1,
             $view & ": used " & $r.used & ", left out " & $r.leftOut

@@ -20,6 +20,7 @@
 ## cannot be added without its words.
 
 import std/[math, os, options, strutils]
+from matchpeak import ClearPeakToSidelobe, SidelobeGapMs
 import analysis, compare, coordreport, gainlabel, mapkinds, orientation, panels, phasepicture,
     processing,
   readout, references, settings, spectra, state, underlays, underlaystate, units
@@ -411,13 +412,15 @@ func correlationText(f: ExplainFacts): string =
     "A trace that is the reference delayed by T peaks at +T."),
     part("Reading it", CorrelationHelp,
       "A positive shift means the trace arrives after the reference. A peak near -1 " &
-      "means reversed polarity. The note gives each trace's best " &
-      "match (the envelope's peak: the shape's match whatever the phase turn) and its shift " &
-      "between samples. For one trace the phase turn is in words (\"rotated 90°\", " &
-      "\"reversed polarity\"); for several traces it is degrees only (match@shift/rotation, " &
-      "in table order). Under 0.3 there is no clear match, and a peak at an end of the lags " &
-      "means the shift is past them. The reference's own trace, among others, is marked " &
-      "and not drawn."),
+      "means reversed polarity. For one trace the note gives its best match (the " &
+      "envelope's peak: the shape's match whatever the phase turn), its shift between " &
+      "samples and its phase turn in words (\"rotated 90°\", \"reversed polarity\"); for " &
+      "several traces the table under the note gives each trace's, the turn in degrees. " &
+      "A peak is clear at " & num(NoClearMatch) & ", or lower when it stands at least " &
+      num(ClearPeakToSidelobe) & " times above the envelope's RMS beyond ±" &
+      num(SidelobeGapMs) & " ms of it (a noisy sweep); any other is no clear match, and a " &
+      "peak at an end of the lags means the shift is past them. The reference's own trace, " &
+      "among others, is marked in the table and not drawn."),
     part("Careful", "The envelope peaks at the delay even when the phases of trace and " &
       "reference differ, where the line itself peaks lower. A different reference gives a " &
       "different picture."))
@@ -550,6 +553,8 @@ func fkText(f: ExplainFacts): string =
       " and every trace, each trace's mean removed, tapered 10 % at each end in both " &
       "directions.",
       (if f.fkRaw: "The plot's filters are left out." else: f.filterClause), f.editsClause,
+      "A trace with a sample that is not a number is taken as zeros: its row stays, so " &
+      "the spacing and the units are unchanged.",
       (if f.velocity.len > 0: "The cursor reads the apparent velocity (" & f.velocity &
          ") as frequency over wavenumber." else: "")),
     part("Reading it", "An event of constant speed lies on a straight line through the " &

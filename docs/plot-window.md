@@ -1042,11 +1042,20 @@ An agent's filter edits last for the session at every control level. See [Perfor
 ## New plot
 
 **New plot** opens a window of a plot's traces in one of the signal-analysis views
-processSEG offers. Spectrogram, Envelope, Phase spectrum and Cross-correlation keep
-measurements and warnings beside the plots. Open **Explain** on a plot for the method,
+processSEG offers. Above its plots a window has three texts. The first line says what
+the window is of, the plot's filters with the traces they passed by, a trace's own
+filter, reversals and time shifts, and the traces left out or taken as zeros. A warning
+says what did not go as asked: a trace shorter than its reference or ending early, filters
+that did not run, traces that ran their own filter instead of the plot's. The note is a
+fixed few numbers per plot, the same whatever the count of traces or filters: a
+Spectrogram's frame, hop and count of traces; an Envelope's mean and largest phase against
+its reference (or that the reference was not used, or that none is chosen); a Phase
+spectrum's fitted delay; a Cross-correlation's lag span and sample interval, and for one
+trace its match, shift and turn. Open **Explain** on a plot for the method,
 including the reference timing and any padding. Every plot that compares with a project's
-reference states that the reference is taken to start with the trace. The FFT summary gives the trace count,
-time range, sample interval, Nyquist frequency and, in dB, the peak used for 0 dB.
+reference states that the reference is taken to start with the trace. The FFT line gives
+the trace count, time range, sample interval, Nyquist frequency and, in dB, the peak used
+for 0 dB, then its filters.
 
 A Vibrator signature, Cross-correlation or Envelope window (against a reference) says
 when a trace cannot be matched to the whole of its reference, in a line in the warning
@@ -1122,13 +1131,13 @@ weight and gives no verdict on either set.
 | **Node orientation** | the traces the Seismic plot shows, in its order, whatever is selected (a component filter is respected) | the node's roll, pitch and azimuth (°) from each trace's orientation header (SEG-D Rev 3), one point per trace as shown: a step or drift is the node moving; a trace without the header is a gap, and traces none of which has one say "These traces carry no orientation header." (SEG-Y always); no samples are read | `traceOrientation` (parseSEG) |
 
 Auxiliary traces go through the filters only when "Filter the Aux traces too" is ticked: when
-it is not, the window says how many the filters passed by (under the title, "the auxiliary trace is
+it is not, the window says how many the filters passed by (in its first line, after the filters, "the auxiliary trace is
 not filtered: Filters > Filter the Aux traces too is off"), as the spectrum windows do, and `state`'s `passedBy` counts them. Against a reference (Cross-correlation, an Envelope's phase against the reference, Vibrator
 signature) neither side is filtered: the raw trace is compared with the raw reference, whatever
-the plot's filters and a trace's own filter are, and the window says so ("the plot's and
-the traces' own filters are not applied here: raw trace against the raw reference") when the plot
-or a trace has a filter: a correlation and an envelope say it in the warning, a vibrator signature
-in its note. Its "filters:" chip is not shown there, and a trace's own-filter line
+the plot's filters and a trace's own filter are. **Explain** says so on every such plot
+("Raw: the plot's filters and a trace's own filter are not applied against a reference"), and
+a vibrator signature's note says it when the plot or a trace has a filter ("the plot's and
+the traces' own filters are not applied here: raw trace against the raw reference"). Its "filters:" chip is not shown there, and a trace's own-filter line
 says "(not applied here)"; an Envelope whose reference is named but unusable is filtered, and
 shows its chip. A polarity reversal is still applied (to the
 trace, and to a trace of each record that is reversed). An Envelope with no reference (its own phase)
@@ -1190,11 +1199,12 @@ right of that line's first row. A change works it out again.
   correlation divided by the square root of the product of the two energies: 1 for the
   reference's shape whatever its amplitude, -1 for its mirror image). A trace delayed by
   τ from the reference peaks at +τ.
-  The note gives the actual lag span and sample interval. For one trace it gives the best
-  match, signed shift and phase turn in words. For several, the phase turn is degrees only;
-  read the results in table order. For example,
-  `0.99@-0.3ms/87°` means a match of 0.99, a shift of −0.3 ms (the trace arrives early)
-  and a rotation of 87°. The table also gives the mean amplitude ratio and phase difference.
+  The note gives the lag span and the sample interval ("Time shifts shown: ±250.0 ms; sample
+  interval 2.0 ms."). For one trace a second line gives its best match, signed shift and
+  phase turn in words ("trace 12: best match 0.99 at -0.3 ms rotated 87°": the trace arrives
+  0.3 ms early). For several traces the note has no line per trace: the table under it has a
+  row for each, with its match, shift and rotation in degrees, and the mean amplitude ratio
+  and phase difference.
   The **match** is the correlation envelope's peak: the shape's match whatever the constant
   phase turn of the trace. The **shift** is that peak's place, found between samples (a
   parabola through the peak and its two neighbours), so a delay of 3 ms at 2 ms sampling
@@ -1209,14 +1219,14 @@ right of that line's first row. A change works it out again.
   first or last lag shown is "no peak within ±250.0 ms: widen the time shifts" ("-" in the
   table), and its trace has no phase per frequency. A trace arriving by its found shift is
   not warned that its signal ends early. `state`'s `peakLagMs` is the shift as the window
-  says it (null for no clear match or no peak, with `verdicts` saying which). The time shifts
-  shown are rounded to whole samples. **Explain** on the phase plot says when the found
+  says it (null for no clear match or no peak, with `verdicts` saying which). Only the lag
+  span shown is rounded to whole samples; a shift is found between samples. **Explain** on the phase plot says when the found
   shift was removed so a delay is not read as a phase error. A trace with no clear match
   or no peak is left unshifted. The Compare window gives the direction in words ("best match 1.00 at +4.0 ms (B lags A by 4.0 ms; rotated 90°)"),
   and under it the largest correlation magnitude, which "Shift B by the correlation peak"
   does not use: it moves B by the match's shift. A positive shift moves B earlier; the chip
-  says "(earlier)" or "(later)". The reference itself is marked as such
-  (1.00 at 0 ms) and is not drawn among others. The amplitude ratio and the phase
+  says "(earlier)" or "(later)". Among other traces the reference itself is marked in the
+  table ("(the reference)", 1.00 at 0.0 ms) and is not drawn. The amplitude ratio and the phase
   difference are given where the reference's amplitude is within the same N dB (20) of
   its peak. The time shifts shown: ±250 ms at first.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and
@@ -1225,7 +1235,7 @@ right of that line's first row. A change works it out again.
   A trace's own filter is applied either way). The box is
   tapered (a cosine over 10 % at each end) along time and across the traces, which are
   zero-padded to twice their number; each trace's mean over the box is removed first. A
-  trace with a sample that is not a number is left out, and the note says so: the traces
+  trace with a sample that is not a number is left out, and the window's first line says so: the traces
   that remain are taken as they are, so when that makes their spacing irregular the rule
   for irregular offsets applies (wavenumber per trace). The wavenumber is worked out from the trace spacing
   when it is regular (the signed offsets, else the receivers' distances along the line) and
@@ -2320,7 +2330,8 @@ nothing. A layout saved before the panel came keeps it hidden.
 
 **How many traces.** A spectrum takes at most 4096 traces, and no more than 128 MiB of
 their samples (559 traces of 60 s at 1 ms): more selected or in view are taken evenly
-spread over them. The summary gives both counts ("64 traces averaged (12000 selected)").
+spread over them, and its line of words says so ("64 traces averaged, spread evenly over
+the 12 000 selected").
 
 **What a spectrum is.** processSEG's spectrum (`SpectrumPlan`): each trace's window is
 demeaned, tapered (a sin² ramp over 10 % at each end) and zero-padded to the next power
@@ -2354,7 +2365,7 @@ filter is on in the plot; an own filter alone does not unlock them. The stored
 choice shows again when a plot filter is. In
 dB both are on one scale, 0 dB at the larger peak of the two (a filter's cut shows as
 the gap between them), and the line of words says which amplitude that is ("0 dB =
-0.000142 (raw peak)"): each window has a 0 dB of its own, so two windows
+amplitude 0.000142 (raw peak)"): each window has a 0 dB of its own, so two windows
 compare by it; linear, in the file's sample units. The frequency axis can be
 logarithmic (0 Hz is then left out). A spectrum of one trace has its phase too (Phase:
 degrees, from the window's first sample, drawn under the amplitude). The picture is

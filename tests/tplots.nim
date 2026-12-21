@@ -36,7 +36,7 @@
 ## ms; ..."; with a vibrator signature opened on one trace kept to it, `traces ==
 ## @[...]` "@[0]"; with the settings compared field by field as Nim does (NaN
 ## unequal to itself), "the same settings asked again"; with an f-k's Raw not
-## heeded, `"the plot's filters left out" in r.note and "through" notin r.note`.
+## heeded, `"the plot's filters left out" in r.note`.
 ## With the header fallback in traceDtMs and the header read in editTraces,
 ## the cold file counted a read for each of the interval, plot and shift.
 ## With the map marked cut, the same fallback raised SegTruncatedError.
@@ -345,7 +345,8 @@ proc main*() =
         " asks"
       doAssert st.plots[3].asks == frozenAsks, "a frozen window followed the filters"
       doAssert st.settle(st.answered(1))
-      doAssert "through" in st.plots[1].result.note, st.plots[1].result.note
+      doAssert "filters: " & st.plots[1].filters in st.plots[1].headLine and
+        "filter" notin st.plots[1].result.note, st.plots[1].headLine
       # a kill of one of its traces: asked again, left out
       let corrAsks = st.plots[0].asks
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[s.base + 3],
@@ -415,19 +416,22 @@ proc main*() =
       doAssert st.settle(st.answered(1) and st.plots[1].result.gen == st.plots[1].asked and
         st.answered(0) and st.plots[0].result.gen == st.plots[0].asked)
       let spec = st.plots[1].result # a spectrogram of the pilot alone
-      doAssert spec.passedBy == 1 and "the auxiliary trace is not filtered" in spec.note and
-        "through" notin spec.note, $spec.passedBy & ": " & spec.note
+      doAssert spec.passedBy == 1 and spec.warning == "" and
+        "filters: " & st.plots[1].filters & " (the auxiliary trace is not filtered: " in
+        st.plots[1].headLine, $spec.passedBy & ": " & st.plots[1].headLine
+      doAssert "filter" notin spec.note, spec.note
       let corr = st.plots[0].result # against a reference: raw, whatever the plot's filters
-      doAssert corr.passedBy == 0 and "through" notin corr.note and
-        RawAgainstReference in corr.warning and RawAgainstReference notin corr.note,
+      doAssert corr.passedBy == 0 and "filter" notin corr.note and
+        RawAgainstReference notin corr.warning and "filters: " notin st.plots[0].headLine,
         $corr.passedBy & ": " & corr.note & " / " & corr.warning
       # the same filters with Aux on: nothing passed by
       var on = band
       on.aux = true
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: on)
       doAssert st.settle(st.answered(1) and st.plots[1].result.gen == st.plots[1].asked)
-      doAssert st.plots[1].result.passedBy == 0 and "through" in st.plots[1].result.note,
-        st.plots[1].result.note
+      doAssert st.plots[1].result.passedBy == 0 and
+        st.plots[1].headLine.endsWith("filters: " & st.plots[1].filters) and
+        st.plots[1].result.note == spec.note, st.plots[1].headLine
 
     block closedWhileWorking:
       # the file closed while its f-k is worked out: the request is given up,
@@ -522,13 +526,14 @@ proc main*() =
       var r = st.plots[w].result
       doAssert r.problem == "" and not r.image.isEmpty and r.leftOut == 0,
         r.problem & " " & $r.leftOut
-      doAssert "through" in r.note and "raw" notin r.note, r.note
+      doAssert "filters: " & st.plots[w].filters in st.plots[w].headLine and
+        "filters left out" notin r.note and "raw" notin r.note, r.note
       var p = st.plots[w].params
       p.fkRaw = true
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p)
       doAssert st.settle(st.answered(w) and st.plots[w].result.gen == st.plots[w].asked)
       r = st.plots[w].result
-      doAssert "the plot's filters left out" in r.note and "through" notin r.note, r.note
+      doAssert "the plot's filters left out" in r.note, r.note
     block agentSettings:
       # an agent's settings are judged as the GUI's boxes judge them: null, not
       # finite or out of the range the boxes allow is ignored, said with the
