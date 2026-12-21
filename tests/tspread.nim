@@ -40,8 +40,8 @@
 ## after the map had loaded it as receivers. Dropping the chosen columns lost the
 ## source's spread. Dropping the header count added a source. Ignoring the choices
 ## when checking whether to rerun the job left the old spread after reimport.
-## Dropping the held layer's choices broke project import. Clearing them only on reopen
-## lost the source columns. Skipping the second reading lost the new columns on reimport.
+## Clearing the restored layers' choices only on reopen lost the planned spread.
+## Comparing spread inputs without choices kept the old spread on project reimport.
 
 import std/[algorithm, assertions, math, options, os, strutils, times]
 import parseSEG
@@ -111,9 +111,9 @@ proc main*() =
 
   block readingChoices:
     type Door {.pure.} = enum
+      Project = "project"
       MapOnly = "map only"
       DirectJoin = "direct join"
-      Project = "project"
     for door in Door:
       withFixtures fx:
         let sps = fx.mapSps()
@@ -174,8 +174,7 @@ proc main*() =
           doAssert st.settle(st.inProject and st.project.survey == srLoaded and
             st.jobs.active.len == 0)
           let restored = st.survey.findFile(sources)
-          doAssert restored >= 0 and st.survey.layers[restored].spsChoices == s,
-            "reopen lost the source columns"
+          doAssert restored >= 0, "reopen lost the source file"
           let station = st.survey.layers[restored].stationPoint(prSource, source)
           doAssert station >= 0, "reopen lost the source"
           st.apply Command(kind: ckSettings, settings: settings)
@@ -184,20 +183,25 @@ proc main*() =
             point: station)
           doAssert st.spreadAt(restoredPoint).stations == 8,
             "reopen lost the planned spread: " & st.spreads.words.join(" ")
+          doAssert st.survey.layers[restored].spsChoices == s, "reopen lost the source columns"
         if door in {MapOnly, Project}:
           # The project needs explicit choices to replace the saved columns.
           let standard = initSpsChoices(sps21, pointColumns = some(specPointColumns(sps21)),
             headerLines = 1)
-          let choices = if door == Project: some(standard) else: none(SpsChoices)
           let shown = st.joinReport.serial
-          st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: sources, kind: jkSps,
-            choices: choices)])
+          if door == Project:
+            # Overwrite both files so only the source columns change. Merge would keep
+            # the old stations in another layer and force a rerun even without choices.
+            st.apply Command(kind: ckJoin, overwrite: true,
+              joinFiles: @[JoinFile(path: sources, kind: jkSps, choices: some(standard)),
+                JoinFile(path: receivers, kind: jkSps, choices: some(r))])
+          else:
+            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: sources, kind: jkSps)])
           doAssert st.settle(st.joinReport.serial > shown and not st.importing and
             st.jobs.active.len == 0)
           doAssert st.joinReport.outcome == joMapOnly, $st.joinReport.words
           let pointAfter = st.sourcePoint(0, 2)
           if door == Project:
-            # Merge can keep both readings of the same path under different station keys.
             let changed = st.survey.find(pointAfter.layer)
             doAssert st.survey.layers[changed].spsChoices == standard,
               "project reimport lost the new source columns"
