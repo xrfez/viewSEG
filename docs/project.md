@@ -429,7 +429,12 @@ blocking file in row order gets a refusal above the dimmed **Import** button.
 The first edit starts from the preview revision's
 specification unless the file already has chosen ranges, and keeps that revision, so a
 file with no H00 is not read again as another revision. Changing **Read as** afterwards
-keeps the typed ranges and that revision. SEG P1 uses fixed columns.
+keeps the typed ranges and that revision. **Back to the specification** below
+**Columns** restores that revision's standard ranges and clears the fixed **Header rows**
+count. It keeps **Read as** and overrides any custom ranges and header count saved with
+the file in the project. The file row then shows `columns: specification`. Back is
+dimmed when the file already uses standard ranges and has no fixed header count.
+SEG P1 uses fixed columns.
 
 For an SPS file, **Header rows** starts at the project's saved count or zero.
 **Use n** copies the reader's proposal into the box. The proposal counts the lines

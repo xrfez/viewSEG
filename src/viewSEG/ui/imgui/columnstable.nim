@@ -4,6 +4,7 @@ import std/options
 import imguin/cimgui
 import parseSEG/survey/sps
 from ../../core/filekinds import FileKind
+from ../../core/app/surveydraft import backToSpecification
 from ../../core/app/surveypreview import hasSpsReading
 from ../../core/app/surveyrequest import SpsChoices, initSpsChoices, problems, withColumns
 from ../../view/fieldtable import editedColumns, fieldRows
@@ -30,22 +31,27 @@ proc box(name, side: string; at: float32; value: int; failed: bool;
 
 proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOptions; size: ImVec2_c;
     problem: string; t: Theme; marks: var Marks): Option[SpsChoices] =
-  ## Return the whole reading when a changed box loses focus or Enter accepts it.
+  ## Return the whole reading when a changed box loses focus, Enter accepts it, or Back
+  ## restores the specification's ranges and clears the fixed header count.
   ## Clearing either endpoint omits the field. SEG P1 has fixed columns.
   ## Outline unreadable ranges and give the first problem below the pane.
   ## Show values and reader diagnostics for the line at `lineIndex`, or no line at -1.
   result = none(SpsChoices)
-  var tableSize = size
+  let read = kind.hasSpsReading
+  let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
+    opts.headerLines, opts.readAs)
+  let buttonHeight = float32(ord(read)) * igGetFrameHeightWithSpacing()
+  let problemHeight = if problem.len == 0: 0'f32
+    else: igCalcTextSize(problem.cstring, nil, false, size.x).y + igGetStyle().ItemSpacing.y
+  let tableSize = ImVec2_c(x: size.x, y: max(igGetFrameHeight(), size.y - buttonHeight -
+    problemHeight))
   igBeginGroup()
-  if problem.len > 0:
-    let height = igCalcTextSize(problem.cstring, nil, false, size.x).y
-    tableSize.y = max(igGetFrameHeight(), size.y - height - igGetStyle().ItemSpacing.y)
   if igBeginChild_Str("##columns", tableSize, ImGui_ChildFlags_Borders.cint, 0):
     let title = if lineIndex >= 0: "Columns (line " & $p.lines[lineIndex].number & ")"
       else: "Columns"
     igTextUnformatted(title.cstring, nil)
     marks.mark("join.columns.title " & title)
-    if kind.hasSpsReading:
+    if read:
       if lineIndex >= 0 and p.lines[lineIndex].problem.len > 0:
         igPushTextWrapPos(0)
         igTextUnformatted(p.lines[lineIndex].problem.cstring, nil)
@@ -59,8 +65,6 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
       igTextUnformatted("To", nil)
       igSameLine(valueAt, 0)
       igTextUnformatted("Value", nil)
-      let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
-        opts.headerLines, opts.readAs)
       let issues = choices.problems
       var relationMap = none(bool)
       if issues.len > 0:
@@ -121,4 +125,12 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
     igPopStyleColor(1)
     igPopTextWrapPos()
     marks.mark("join.columns.problem " & problem)
+  if read:
+    let restored = choices.backToSpecification
+    igBeginDisabled(choices == restored)
+    if igButton("Back to the specification", ImVec2_c()):
+      result = some(restored)
+    igEndDisabled()
+    let disabled = (igGetItemFlags() and ImGui_ItemFlags_Disabled.cint) != 0
+    marks.mark("join.columns.back.disabled " & $disabled)
   igEndGroup()

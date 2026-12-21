@@ -1,3 +1,6 @@
+## With no Back button a typed range could not be reset. With no disabled state, Back stayed
+## active when only Read as and the revision were set. Showing Back for SEG P1 offered a
+## reset for its fixed columns.
 ## Queuing invalid ranges blanked the old lines and left the offending boxes unmarked.
 ## Hiding Columns before the first read left nothing to correct. Using the old map
 ## hid the rejected relation fields. Giving the whole pane to the boxes clipped its problem.
@@ -1113,6 +1116,7 @@ proc previewDrawn() =
         doAssert f.has("join.columns:SEG P1 is read in the format's fixed columns; " &
           "they cannot be changed here."), "missing fixed columns note"
         doAssert f.markNames("join.column ").len == 0, "P1 showed column boxes"
+        doAssert f.markNames("join.columns.back.").len == 0, "SEG P1 showed Back"
         f.shot("preview-p1-dat.png"))
     steps.add Step(name: "a P1 named .txt has a P1 preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select land.txt").centre), done: proc (f: FrameInfo): bool =
@@ -1434,6 +1438,8 @@ proc previewHeight() =
         if label.size.x == 0 or label.pos.x + label.size.x > combo.pos.x or
             f.markNames("join.preview.settings:").len > 0:
           failures.add "Read as must precede its box and leave the revision in the file row"
+        doAssert f.markOf("join.columns.back.disabled true").size.x > 0,
+          "Back must be dimmed for specification columns and detected header rows"
         f.checkRows()),
       Step(name: "make Import survey taller", act: proc (f: FrameInfo) =
       igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: first.size.y + 80), 0),
@@ -1489,6 +1495,8 @@ proc previewHeight() =
         result = details.len == 1 and "columns: CHANGED (1)" in details[0] and
           f.core.latestSurveyPreviewReceived
         if result:
+          doAssert f.markOf("join.columns.back.disabled false").size.x > 0,
+            "Back must be enabled after a range edit"
           let east = f.markOf("join.preview.band 15 easting")
           let north = f.markOf("join.preview.band 15 northing")
           doAssert east.size.x > 0, "line 15 disappeared after editing"
@@ -1586,18 +1594,31 @@ proc previewHeight() =
         if result:
           doAssert f.markOf("join.columns.title Columns").size.x > 0,
             "a header stayed picked when no data remained"),
-      Step(name: "restore the header count", act: proc (f: FrameInfo) =
+      Step(name: "go back to the specification", act: proc (f: FrameInfo) =
+        let back = f.markOf("join.columns.back.disabled false")
+        doAssert back.size.x > 0, "Back is missing after changing the reading"
+        f.click(back.centre), done: proc (f: FrameInfo): bool =
         let opts = f.core.latestSurveyPreviewOptions
-        let choices = initSpsChoices(opts.revision, opts.pointColumns, opts.relationColumns,
-          readAs = opts.readAs)
+        result = f.core.latestSurveyPreviewReceived and opts.headerLines == 0 and
+          opts.pointColumns.isNone
+        if result:
+          doAssert "columns: specification" in f.markNames("join.details survey.s ")[0],
+            "the file row still reports changed columns after Back"
+          doAssert f.markOf("join.columns.back.disabled true").size.x > 0,
+            "Back stayed enabled after restoring specification columns and detected headers"
+          doAssert f.markOf("join.read as receivers").size.x > 0, "Back changed Read as"
+          doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
+            "the discarded pick reappeared when data returned"),
+      Step(name: "edit header rows only", act: proc (f: FrameInfo) =
+        let opts = f.core.latestSurveyPreviewOptions
+        let choices = initSpsChoices(opts.revision, headerLines = 1, readAs = opts.readAs)
         f.apply(Command(kind: ckSurveyDraft,
           draftFile: JoinFile(path: survey.s, choices: some(choices)))),
         done: proc (f: FrameInfo): bool =
-        result = f.core.latestSurveyPreviewReceived and
-          f.markOf("join.header 0").size.x > 0
+        result = f.core.latestSurveyPreviewReceived and f.markOf("join.header 1").size.x > 0
         if result:
-          doAssert f.markOf("join.columns.title Columns (line 2)").size.x > 0,
-            "the discarded pick reappeared when data returned"),
+          doAssert f.markOf("join.columns.back.disabled false").size.x > 0,
+            "Back must be enabled after a header-only edit"),
       Step(name: "make Import survey shorter than its contents", act: proc (f: FrameInfo) =
         igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: 370), 0),
         done: proc (f: FrameInfo): bool =

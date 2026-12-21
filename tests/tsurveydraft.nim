@@ -1,18 +1,28 @@
 ## Looking up an absent row without checking membership raised KeyError.
 ## Ignoring edits in changed hid a reset of a kept reading. Leaving an empty
 ## row in place of its previous choices must restore the project's reading.
+## Resetting the entire reading dropped Read as. Back must clear both maps and fixed header rows.
 import std/[assertions, options]
-from parseSEG/survey/sps import sraSources
+from parseSEG/survey/sps import sps21, sraSources, specPointColumns, specRelationColumns
 import viewSEG/core/app/[surveydraft, surveyrequest]
 
 proc main*() =
   var draft: SurveyDraft
-  let kept = initSpsChoices(headerLines = 2, readAs = sraSources)
+  let kept = initSpsChoices(sps21, some(specPointColumns(sps21)),
+    some(specRelationColumns(sps21)), headerLines = 2, readAs = sraSources)
   doAssert draft.choices("a").get(kept) == kept
   doAssert not draft.changed("a", kept)
-  draft.backToSpecification("a")
+  let current = draft.choices("a").get(kept)
+  draft.edit("a", some(current.backToSpecification))
   doAssert draft.changed("a", kept), "reset hidden"
-  doAssert draft.choices("a").get == SpsChoices()
+  let restored = draft.choices("a").get
+  doAssert restored.readAs == sraSources, "Back lost Read as"
+  doAssert restored.headerLines == 0, "Back kept fixed header rows"
+  doAssert restored.pointColumns.isNone, "Back kept point ranges"
+  doAssert restored.relationColumns.isNone, "Back kept relation ranges"
+  doAssert restored.revision == sps21, "Back changed the revision"
+  doAssert importChoices(draft.choices("a"), kept) == restored,
+    "the project's kept reading overrode Back"
   draft.edit("b", some(kept))
   doAssert draft.changed("b", SpsChoices())
   doAssert not draft.changed("b", kept)
