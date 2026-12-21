@@ -320,9 +320,9 @@ four warnings for unreadable headers.
 
 **File rows.** A loaded file shows the points and relations kept from its last read.
 Once available, an added file's size appears as in the file list, for example **167.8 MB**.
-Each ticked file and the selected file get a preview. For SPS files, **(says H00)**
-means the header states the revision. Otherwise the revision is detected from the
-records or fixed by a saved choice. **columns: specification** means all fields
+Each ticked file and the selected file get a preview. For SPS files, a revision
+fixed by a saved choice shows **(saved)**; otherwise **(says H00)** when the header
+states the revision, else **(detected)** from the records. **columns: specification** means all fields
 use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
 differ, including omitted fields. The unread count covers only the previewed lines.
 SEG P1 has no SPS columns or unread marks. Closing Import survey cancels background
