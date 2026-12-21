@@ -40,7 +40,8 @@ filters. A newly created default project starts unfiltered. See
 [plot filters](docs/plot-window.md#filters). You can
 [reopen a file with different options](docs/user/QUICKSTART.md#reopen-with-options)
 and keep the Seismic window on the same record, with the Aux window following it.
-[Headers > Trace > Edits](docs/user/QUICKSTART.md#headers) lists the stored edits on a trace.
+[Headers > Trace > Edits](docs/user/QUICKSTART.md#headers) lists a trace's stored edits
+and shows where its own filter runs in the plot.
 Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name,
 check recording kinds and trace orders, and step through the results.
 

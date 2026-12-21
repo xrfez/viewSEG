@@ -1,5 +1,7 @@
 ## Skipping a bare file exclusion gave a different filter indication from a project rule.
 ## Reading the stored placement left an excluded trace's band-pass at fpAfter.
+## Applying placement to a closed session still showed a bare exclusion.
+## Searching sessions for an unedited trace reached the nil session in the lookup check.
 ## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not only by
 ## the plot: a written file (a killed trace left out, a reversed one negated, the summary counting
 ## those a rule held and saying so), a stored reference (the trace's own or rule's reversal, never
@@ -22,10 +24,10 @@
 ## not run the rule's filter"; with the pilot's kill or flip read from the file's edits, "a
 ## rule-killed trace was taken as the pilot" and "a rule-reversed pilot was not flipped".
 
-import std/[assertions, json, math, os, sequtils, strutils]
+import std/[assertions, importutils, json, math, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/[correlatejobs, edits, headers, jobs, outputjobs, processing, references,
-  spectra, state, tracerules, stationindex]
+  session, spectra, state, tracerules, stationindex]
 from viewSEG/remote/tools import Frontend, stateReport
 import utils/[fixtures, records, waiting]
 
@@ -133,6 +135,34 @@ proc main*() =
       doAssert not exclusionsWritten(true, Processing()), "an exclusion is said with no filter"
       doAssert not exclusionsWritten(false, band), "an exclusion is said with processing off"
     f.close()
+
+  block closedPlacement:
+    privateAccess(AppState)
+    let s = newSession(Land, openSeismic(Land, keys = true))
+    var own = FileEdits()
+    discard own.change(teExcluded, [98], true)
+    let rules = TraceRules()
+    var st = AppState()
+    st.sessions = @[s]
+    st.edits[Land] = own
+    doAssert shownOwnAt(rules, s, own, 98).has, "the open file lost its exclusion"
+    doAssert st.shownOwnAt(Land, 98).has, "the open path lost its exclusion"
+    doAssert s.close()
+    doAssert not shownOwnAt(rules, s, own, 98).has, "the closed file still showed an exclusion"
+    doAssert not st.shownOwnAt(Land, 98).has, "the closed path still showed an exclusion"
+    let stored = OwnFilter(spec: Band, place: fpAfter)
+    discard own.setOwnFilters([98], stored)
+    st.edits[Land] = own
+    doAssert shownOwnAt(rules, s, own, 98) == (true, stored), "the closed file lost its filter"
+    doAssert st.shownOwnAt(Land, 98) == (true, stored), "the closed path lost its filter"
+
+  block skipsUneditedLookup:
+    privateAccess(AppState)
+    var st = AppState()
+    # Any attempt to inspect a session for this unedited trace fails.
+    st.sessions = @[Session(nil)]
+    doAssert not st.shownOwnAt(Land, 98).has
+    doAssert not shownOwnAt(TraceRules(), st.sessions[0], FileEdits(), 98).has
 
   withFixtures fx:
     var st = initAppState()

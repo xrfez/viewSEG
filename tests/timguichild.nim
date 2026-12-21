@@ -6,6 +6,8 @@
 ## with the child of line 784 open"); `if listed > 0: igEndChild()` before the return
 ## at :785 was accepted (":786 returns with the child of line 784 open"); a return
 ## after the final close at :1013 reported an open child at :1049.
+## Accepting a conditional close at the opening's indent hid the following return.
+## Looking for the first "return" substring let the label "##returns" hide an inline return.
 
 import std/[assertions, os]
 from std/parseutils import skip, skipWhitespace
@@ -34,32 +36,24 @@ func returns(line: string; indent: int): bool =
   let n = line.skip("return", indent)
   result = n > 0 and (indent + n == line.len or line[indent + n] == ' ')
 
-func commentAt(line: string): int =
-  ## Index of a comment `#`, or -1. A `#` inside quotes is not a comment.
-  result = -1
+func inlineReturn(line: string): bool =
+  ## Finds the return after a condition's colon, skipping strings and comments.
+  result = false
   var i = 0
   var quoted = false
-  while i < line.len and result < 0:
+  while i < line.len:
     if quoted:
       if line[i] == '"': quoted = false
       elif line[i] == '\\' and i + 1 < line.len: inc i
     elif line[i] == '"':
       quoted = true
     elif line[i] == '#':
-      result = i
+      break
+    elif line[i] == ':':
+      let start = i + 1
+      result = line.returns(start + line.skipWhitespace(start))
+      if result: break
     inc i
-
-func bareReturn(line: string): bool =
-  ## A `return` on `line`, not in a comment and not beside `igEndChild`.
-  let hash = line.commentAt
-  let endAt = if hash >= 0: hash else: line.len
-  let closeAt = line.find("igEndChild(")
-  if closeAt >= 0 and closeAt < endAt:
-    result = false
-  else:
-    let at = line.find("return")
-    result = at > 0 and at + "return".len <= endAt and line[at - 1] in {' ', ':'} and
-      (at + "return".len == endAt or line[at + "return".len] in {' ', '\t'})
 
 func standaloneClose(line: string; indent: int): bool =
   ## `igEndChild(` at `indent`, not behind `if`.
@@ -82,14 +76,16 @@ proc childError(lines: seq[string]; path: string): string =
       let indent = line.skipWhitespace()
       if line.skip("if igBeginChild", indent) > 0:
         stack.add((i + 1, indent, opWhenTrue))
-      elif line.skip("if not igBeginChild", indent) > 0 and line.bareReturn:
+      elif line.skip("if not igBeginChild", indent) > 0 and line.inlineReturn:
         result = path & ":" & $(i + 1) & " returns with the child of line " &
           $(i + 1) & " open"
       elif line.skip("if not igBeginChild", indent) > 0:
         stack.add((i + 1, indent, opWhenFalse))
       elif line.skip("discard igBeginChild", indent) > 0:
         stack.add((i + 1, indent, opAlways))
-      elif stack.len > 0 and line.closes:
+      elif stack.len > 0 and (line.standaloneClose(indent) or
+          (indent < stack[^1].indent and line.closes)):
+        # A conditional close can pair with an opening nested under the condition.
         let next = lines.codeLine(i + 1, 1)
         let early = indent > stack[^1].indent and next >= 0 and lines[next].returns(indent)
         if not early:
@@ -113,6 +109,19 @@ proc main*() =
       """if not igBeginChild_Str("##grid"): return""", "igEndChild()"], "inline")
     doAssert err.find("returns with the child") >= 0, "inline return was accepted: " & err
 
+  block inlineReturnAfterLabel:
+    let err = childError(@[
+      """if not igBeginChild_Str("##returns"): return""", "igEndChild()"], "label")
+    doAssert err.find("returns with the child") >= 0, "the label hid the inline return: " & err
+
+  block quotedReturn:
+    let err = childError(@[
+      """if not igBeginChild_Str("x: return y"): # : return""",
+      "  igEndChild()",
+      "  return",
+      "igEndChild()"], "quoted")
+    doAssert err.len == 0, "quoted or commented return was treated as code: " & err
+
   block conditionalClose:
     let err = childError(@[
       """if not igBeginChild_Str("x"):""",
@@ -120,6 +129,14 @@ proc main*() =
       "  return",
       "igEndChild()"], "conditional")
     doAssert err.find("returns with the child") >= 0, "conditional EndChild was accepted: " & err
+
+  block sameIndentClose:
+    let err = childError(@[
+      """discard igBeginChild_Str("x")""",
+      "if listed > 0: igEndChild()",
+      "return"], "same indent")
+    doAssert err.find("returns with the child") >= 0,
+      "same-indent conditional EndChild was accepted: " & err
 
   block finalClose:
     let err = childError(@[

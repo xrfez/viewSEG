@@ -2915,8 +2915,8 @@ holds, read-only, in four tabs:
   count samples, 1 ms each) or a trace has no samples. **Edits** lists each stored
   edit, its source and when it applies. It shows the file's edits, project rules, receiver
   moves, cached pick marks and auxiliary correlation marks. The trace's own filter shows
-  where it runs relative to the plot's filters once the rules can be read. The plot and
-  the picks table show when a pick mark is stale. If the overlay is off or the file
+  where it runs relative to the plot's filters while the file is open and the rules can be read.
+  The plot and the picks table show when a pick mark is stale. If the overlay is off or the file
   or its database is unavailable, a line explains why pick marks cannot be listed. Rules,
   station moves and auxiliary marks are listed once exclusive work on that file
   finishes, and a line names that work until then. Right-click an edit mark and choose
