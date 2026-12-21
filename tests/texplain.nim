@@ -1,3 +1,5 @@
+## Ignoring the live method lost the own-phase choice.
+## Leaving the method in the notes lost the start assumption and shift rule in Explain.
 ## What each plot tells you (`core/explain`), the words of every plot's Explain (right-click):
 ##
 ## - every kind of plot has words, in the four parts, none alike: a plot
@@ -25,7 +27,7 @@
 ## file that draws a plot and no `explainMenu(`, "... draws a plot and no
 ## Explain".
 
-import std/[json, options, os, sets, strutils]
+import std/[assertions, json, options, os, sets, strutils]
 import parseSEG
 import viewSEG/core/[analysis, coordreport, crsdef, explain, phasepicture, state, underlayjobs,
   underlayplace, underlays, underlaystate, units, vibanalysis]
@@ -43,6 +45,38 @@ proc windowOf(view: AnalysisView; r: AnalysisResult): AnalysisWindow =
   AnalysisWindow(id: 1, view: view, result: r)
 
 proc main*() =
+  block plotMethods:
+    let f = ExplainFacts(against: true, reference: "pilot", live: true, withinDb: 30)
+    for kind in [pkInstPhase, pkCorrelation]:
+      doAssert "taken to start with the trace (a recording delay of either is not allowed for)" in
+        explain(kind, f), $kind & " lacks the start assumption"
+    doAssert CorrelationHelp in explain(pkCorrelation)
+    let x = @[1'f32, 0, -1, 0]
+    let env = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0,
+      AnalysisParams(phaseAgainst: paSelf), x, "pilot"))
+    doAssert "This turns once per cycle; choose \"Against the reference\" to compare." in
+      env.explainPane(usMetric, 1), "missing own-phase choice"
+    let compared = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0, AnalysisParams(), x, "pilot"))
+    doAssert "Phase against pilot is shown " & PhaseShowWords[psAbsolute] &
+      " where both traces pass the frequency gate." in compared.explainPane(usMetric, 1)
+    let corr = windowOf(avCorrelation, correlationOf([("trace", x)], x, "pilot", 2, AnalysisParams()))
+    doAssert corr.result.phaseMethod.len > 0 and
+      corr.result.phaseMethod in corr.explainPane(usMetric, 2)
+    doAssert "phase after removing each trace's found time shift (a trace with no clear " &
+      "match or no peak is not shifted)" in explain(pkCorrelationPhase)
+    doAssert "This turns once per cycle; choose a reference to compare." in explain(pkInstPhase)
+    doAssert "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
+      EnvelopeFrequencyGate & "." in explain(pkInstFrequency)
+    doAssert "both traces pass the frequency gate" in explain(pkInstPhase, f)
+    doAssert "zero-padded to 4 times its length" in explain(pkPhase, f)
+    doAssert PhaseHelp in explain(pkPhase)
+    let frames = explain(pkSpectrogram, ExplainFacts(count: 2))
+    for words in ["Each trace's mean is removed first.", "power average", "largest amplitude",
+        "Hann"]:
+      doAssert words in frames, words
+    doAssert "spread evenly over the selection or view" in explain(pkSpectrum)
+    doAssert "rounded to whole samples" in explain(pkCorrelation)
+
   block every_kind_has_words_in_four_parts:
     var seen = initHashSet[string]()
     for kind in PlotKind:

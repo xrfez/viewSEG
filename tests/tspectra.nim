@@ -1,3 +1,4 @@
+## The old dB and trace selection wording exceeded twenty words.
 ## Spectra in `core` (`core/spectra`, `core/spectrumreader`, `ckSpectrum`,
 ## `ckSpectrumDisplay`, `ckCloseSpectrum`, `ckSpectrumPanel`), without a
 ## window, on `spectrumSegy` (channels 1 to 8 a sine on bin 100 in white
@@ -98,7 +99,7 @@
 ## however long it was served (as before), "the request served 200 ms was
 ## given up for the newer one (1 answer taken)".
 
-import std/[math, os, sequtils, strutils, times]
+import std/[assertions, math, os, sequtils, strutils, times]
 import parseSEG
 import processSEG/core/[rows, types]
 import processSEG/filter/design
@@ -207,15 +208,16 @@ proc main*() =
     doAssert Processing(aux: true, dc: dcMean).reach(0, 1) == frAll and n.reach(0, 0) == frAll
     var many = SpectrumWindow(id: 3, chosen: soSelection, traces: @[0, 5], chosenCount: 10,
       spectrum: Spectrum(raw: @[1.0, 0.5], averaged: 2, binHz: 1, dtMs: 2, fromMs: 0, toMs: 6))
-    doAssert many.summaryText == "2 traces averaged, spread evenly over the 10 selected · " &
-      "0 to 6 ms · 2 ms, Nyquist 250 Hz · 0 dB = amplitude 1 (raw peak)", many.summaryText
+    doAssert many.summaryText.splitWhitespace.len <= 20, many.summaryText
+    doAssert many.summaryText == "2 traces averaged (10 selected), " &
+      "0–6 ms, 2 ms, Nyquist 250 Hz · 0 dB = 1 (raw peak)", many.summaryText
     # In dB each window has its own 0 dB (the larger peak of its curves): it
     # says which amplitude that is, so that two windows compare; in linear
     # the amplitudes speak for themselves. Curves of zeros have no peak.
     many.spectrum.processed = @[0.0, 2.5e-5]
-    doAssert many.summaryText.endsWith(" · 0 dB = amplitude 1 (raw peak)"), many.summaryText
+    doAssert many.summaryText.endsWith(" · 0 dB = 1 (raw peak)"), many.summaryText
     many.spectrum.processed = @[0.0, 25.0]
-    doAssert many.summaryText.endsWith(" · 0 dB = amplitude 25 (processed peak)"),
+    doAssert many.summaryText.endsWith(" · 0 dB = 25 (processed peak)"),
       many.summaryText
     many.display.scale = ssLinear
     doAssert "0 dB" notin many.summaryText, many.summaryText
@@ -363,7 +365,7 @@ proc main*() =
       let plot = sw.spectrumPlot(builtinTheme(tmLight))
       doAssert plot.curves.len == 1 and plot.curves[0].name == "raw" and
         plot.curves[0].ys[SpectrumSineBin] == 0, "0 dB at the peak"
-      doAssert sw.summaryText.startsWith("1 trace · 0 to 4094 ms · 2 ms, Nyquist 250 Hz"),
+      doAssert sw.summaryText.startsWith("1 trace, 0–4094 ms, 2 ms, Nyquist 250 Hz"),
         sw.summaryText
 
     var eight: Spectrum

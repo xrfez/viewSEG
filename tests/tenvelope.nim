@@ -1,3 +1,4 @@
+## Without the phase choice check a deliberate own-phase plot asked for a reference.
 ## The envelope window's phase against the reference (`envelopeOf`), on
 ## samples/vib/vib_uncorrelated.sgd (an 8 s sweep, 8 to 80 Hz, a pilot and a
 ## ground force 6 degrees ahead of it) and on short signals:
@@ -7,7 +8,7 @@
 ## - the sample's ground force against its pilot reads about +6 degrees on
 ##   the mean inside the sweep, in the plot's words under it;
 ## - without a reference, or asked "Of the trace itself", the phase is the
-##   trace's own, as it was drawn, retitled, with the help line; the
+##   trace's own, as it was drawn, retitled, with help in Explain; the
 ##   frequency plot gets the reference's dim curve only against a reference;
 ## - a reference of another length is zero-padded to the longer, the phase
 ##   drawn only where both are above the floor; a reference given and not
@@ -130,7 +131,7 @@ proc main*() =
   block ownPhase:
     let own = envelopeOf(force, "GF", dtMs, 0.0)
     doAssert own.plots[1].title == "Instantaneous phase of the trace"
-    doAssert "turns once per cycle" in own.note and "choose a reference to compare" in own.note
+    doAssert own.note == ChooseReference & ".", own.note
     doAssert own.plots[2].curves.len == 1
     let asked = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(phaseAgainst: paSelf),
       pilot, "the pilot")
@@ -140,7 +141,7 @@ proc main*() =
       let z = asked.plots[1].curves[0].ys[i]
       doAssert (y.isNaN and z.isNaN) or y == z, "the trace's own phase changed at " & $i
     doAssert asked.plots[2].curves.len == 1, "a reference curve against nothing"
-    doAssert "Against the reference" in asked.note, asked.note
+    doAssert asked.note == "", "own phase asked for a reference"
     let said = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(phaseAgainst: paSelf),
       notUsed = "gone", haveReference = true)
     doAssert "was not used" notin said.note and "choose a reference to compare" notin said.note,

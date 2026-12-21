@@ -160,7 +160,6 @@ type
     forceHundredFromProfile*: bool
       ## it came from the project's vibrator QC profile, not from this window's own edit
     rolesOpen*: bool = false ## vibrator signature: the roles' table is unfolded
-    noteOpen*: bool = false ## vibrator signature: the note ("how this was measured") is unfolded
     details*: bool = false
       ## vibrator signature: the other signals, the harmonics and the per-signal table
       ## too (off: the judged signal alone)
@@ -270,7 +269,9 @@ type
       ## the auxiliary traces (the reference included) the plot's filters passed
       ## by because Filters > Filter the Aux traces too is off
     dtMs*: float64
-    note*: string ## what the numbers are, in words (shown under the plot)
+    note*: string ## measurements and warnings for the window
+    referenceMethod*: string ## reference length and start assumptions for Explain
+    phaseMethod*: string ## how the phase was compared in this result, for Explain
     notUsed*: string
       ## an envelope's: why the reference the window has was not used, as a value of its own
       ## (the note says it too when Phase is against the reference); "" when no reason was held

@@ -40,7 +40,6 @@ type
     phaseShow*: PhaseShow = psAbsolute
     projectReference*: bool = true
     rolesOpen*: bool = false
-    noteOpen*: bool = false
     details*: bool = false
     setupOpen*: bool = false
     setupSet*: bool = false
@@ -105,7 +104,7 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
     result.vibrator = VibratorOptions(reactionMassKg: p.reactionMassKg,
       baseplateMassKg: p.baseplateMassKg, harmonics: p.harmonics,
       phaseShow: p.phaseShow, projectReference: p.projectReference,
-      rolesOpen: p.rolesOpen, noteOpen: p.noteOpen, details: p.details,
+      rolesOpen: p.rolesOpen, details: p.details,
       setupOpen: p.setupOpen, setupSet: p.setupSet, tops: p.tops,
       qcWindowMs: p.qcWindowMs, qc: p.qc,
       forceHundredPct: p.forceHundredPct,
@@ -147,7 +146,7 @@ func applied*(o: PlotOptions; view: AnalysisView; p: AnalysisParams): AnalysisPa
       o.vibrator.setupOpen, o.vibrator.setupSet)
     result.targetPct = o.vibrator.targetPct
     result.forceHundredWeighted = o.vibrator.forceHundredWeighted
-    (result.rolesOpen, result.noteOpen) = (o.vibrator.rolesOpen, o.vibrator.noteOpen)
+    result.rolesOpen = o.vibrator.rolesOpen
     (result.tops, result.qcWindowMs, result.qc, result.forceHundredPct) = (
       o.vibrator.tops, o.vibrator.qcWindowMs, o.vibrator.qc,
           o.vibrator.forceHundredPct)

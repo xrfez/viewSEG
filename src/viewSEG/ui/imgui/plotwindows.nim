@@ -677,11 +677,11 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   if r.atOtherInterval > 0: words.add " · " & $r.atOtherInterval & " at another interval"
   if w.waiting: words.add " · working it out..."
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-  # (a vibrator window's plain line goes under its fold, with the note)
+  # The vibrator window omits the plain label.
   let plainWords = if w.frozen: "Frozen · " & w.label else: w.label
-  let foldedWords = w.view == avVibrator and words == plainWords and
+  let plainVibrator = w.view == avVibrator and words == plainWords and
       r.problem.len == 0
-  if not foldedWords: igTextWrapped("%s", words.cstring)
+  if not plainVibrator: igTextWrapped("%s", words.cstring)
   # The warning and the note may be many lines (eight traces' words): above a third of the
   # window they scroll in a child of their own, so that the plots keep their room.
   let wrapW = igGetContentRegionAvail().x
@@ -692,11 +692,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       0 and not refProblem and w.view != avVibrator
   let measured = if noteShown: shownNote(r.note, w.params.reactionMassKg,
                    w.params.baseplateMassKg, st.settings.units) else: ""
-  # a vibrator window's note folds under one line, so that its plots keep their room
-  let folds = false
-  let said = if noteShown and not folds:
-               (if r.against.len > 0: r.against & ". " else: "") & measured
-             else: ""
+  let said = (if r.against.len > 0: r.against & ". " else: "") & measured
   var wordsH = 0.0'f32
   if warnShown: wordsH += igCalcTextSize(r.warning.cstring, nil, false, wrapW).y
   if noteShown: wordsH += igCalcTextSize(said.cstring, nil, false, wrapW).y
@@ -719,25 +715,6 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   if w.goneNote.len > 0 and not refProblem: igTextWrapped("%s", w.goneNote.cstring)
   elif r.problem.len > 0 and not refProblem:
     igTextWrapped("%s", (if r.awaiting: r.problem else: "Nothing to show: " & r.problem).cstring)
-  elif folds:
-    igPushTextWrapPos(igGetCursorPos().x + igGetContentRegionAvail().x)
-    let head = if r.against.len > 0: r.against else: "How this was measured"
-    let shownHead = shortenEnd(head, igGetContentRegionAvail().x - 3 * igGetFontSize())
-    igSetNextItemOpen(w.params.noteOpen, ImGui_Cond_Always.cint)
-    let noteOpen = igTreeNodeEx_Str((shownHead & "##notes" & name).cstring, 0)
-    marks.mark(name & ".against")
-    tip((if shownHead != head: head & "\n" else: "") &
-      "Click for what the numbers are, in words")
-    if noteOpen != w.params.noteOpen:
-      var q = w.params
-      q.noteOpen = noteOpen
-      res.commands.add Command(kind: ckPlotDisplay, plot: w.id, plotParams: q,
-        plotFrozen: w.frozen)
-    if noteOpen:
-      if foldedWords: igTextUnformatted(plainWords.cstring, nil)
-      igTextUnformatted(measured.cstring, nil)
-      igTreePop()
-    igPopTextWrapPos()
   elif noteShown:
     # wrapped at the window's width (the settings rows above are wider than a note)
     igPushTextWrapPos(igGetCursorPos().x + igGetContentRegionAvail().x)

@@ -1,3 +1,4 @@
+## With the method sentences restored the marked summaries exceeded twenty words.
 ## A changed Refresh label in the File memory table with the old label drawn fails
 ## "memory.refresh label differs from the named read". A changed Refresh explain
 ## with the old tooltip drawn fails "memory.refresh tooltip matches the table did
@@ -129,6 +130,7 @@ from viewSEG/core/outputtext import OutputText
 from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
 from viewSEG/view/cutwords import CutWindowTitle
 import viewSEG/view/leapwords
+from viewSEG/view/spectrumview import summaryText
 from tguicutgather import sliceFixture
 from viewSEG/core/outputbinarydocs import BinNothingToDelete
 from viewSEG/core/outputtextdocs import NothingToDelete
@@ -678,6 +680,11 @@ proc main*() =
     hover("map.explain", proc (f: FrameInfo): string =
       explain(pkMap, f.core.mapFacts(f.core.unitsOf, f.core.shownLengths.unit.abbreviation)))
 
+    proc checkSummary(f: FrameInfo; mark, label, words: string) =
+      doAssert f.markOf(mark & ".summary").size.y > 0, label & " summary missing"
+      let count = words.splitWhitespace.len
+      doAssert count <= 20, label & " summary has " & $count & " words: " & words
+
     # --- an FFT window, its phase, and the live Spectrum panel
     step("two traces selected", proc (f: FrameInfo) =
       let b = f.core.sessions[0].base
@@ -689,6 +696,7 @@ proc main*() =
         f.core.spectra.len == 2 and not f.core.spectra[1].waiting and
           f.markOf("fft 1.explain").size.x > 0)
     hover("fft 1.explain", proc (f: FrameInfo): string =
+      f.checkSummary("fft 1", "FFT", f.core.spectra[1].summaryText)
       f.core.explainSpectrum(f.core.spectra[1], false), "explain-spectrum.png")
     step("its phase", proc (f: FrameInfo) =
       var d = f.core.spectra[1].display
@@ -768,11 +776,23 @@ proc main*() =
     proc window(view: AnalysisView) =
       step("open the " & $view, proc (f: FrameInfo) =
         let b = f.core.sessions[0].base
-        f.apply(Command(kind: ckOpenPlot, plotView: view,
-          plotTraces: @[b, b + 1, b + 2, b + 3, b + 4])),
+        # Only the fifth trace has a clear match against this sweep.
+        let traces = if view == avCorrelation: @[b + 4] else: @[b, b + 1, b + 2, b + 3, b + 4]
+        f.apply(Command(kind: ckOpenPlot, plotView: view, plotTraces: traces)),
         proc (f: FrameInfo): bool =
           f.core.plots.len == 1 and not f.core.plots[0].waiting and
             f.core.plots[0].result.problem.len == 0 and f.markOf("new plot 1.explain").size.x > 0)
+      if view != avFk:
+        step("summary of " & $view, noop, proc (f: FrameInfo): bool =
+          let r = f.core.plots[0].result
+          doAssert r.warning.len == 0, r.warning
+          f.checkSummary("new plot 1", $view, r.note)
+          if view in {avEnvelope, avCorrelation}:
+            let pane = if view == avEnvelope: 1 else: 0
+            let text = f.core.explainPane(f.core.plots[0], pane)
+            doAssert "taken to start with the trace" in text and "it is zero-padded" in text,
+              text
+          true)
       # (a window's number is the smallest free: 1 each time here)
       hoverAll("new plot 1", proc (f: FrameInfo): int =
         max(1, f.core.plots[0].result.plots.len), proc (f: FrameInfo; pane: int): string =

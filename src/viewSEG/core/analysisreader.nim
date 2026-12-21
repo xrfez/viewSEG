@@ -599,10 +599,11 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
             (answer.leftOut, answer.atOtherInterval) = n
             let rule = if reference.len > 0: lengthRule(reference.len, kept[0].len, whoRefers(a)) else: ""
             if rule.len > 0 and answer.problem.len == 0:
-              answer.note = capitalizeAscii(rule) & ". " & answer.note
+              answer.referenceMethod = capitalizeAscii(rule) & "."
             if reference.len > 0 and answer.problem.len == 0:
-              answer.note = (if a.params.fileReference: refName else: "The project's reference") &
-                " is " & StartsTogether & ". " & answer.note
+              let subject = if a.params.fileReference: refName else: "The project's reference"
+              answer.referenceMethod = (subject & " is " & StartsTogether & ". " &
+                answer.referenceMethod).strip
           of avPhase:
             let n = (answer.leftOut, answer.atOtherInterval)
             answer = phaseOf(kept[0], keptNames[0], dtMs, a.params)
@@ -627,11 +628,11 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
                 let named = (if a.params.fileReference: "" else: ProjectReferencePrefix) &
                   got.name & ". "
                 if rule.len > 0 and answer.problem.len == 0:
-                  answer.note = named & rule & ". It is " & StartsTogether &
-                    (if answer.note.len > 0: ". " & answer.note else: "")
+                  answer.referenceMethod = capitalizeAscii(rule) & ". It is " & StartsTogether & "."
+                  answer.note = named & answer.note
                 elif answer.problem.len == 0:
-                  answer.note = named & "It is " & StartsTogether &
-                    (if answer.note.len > 0: ". " & answer.note else: "")
+                  answer.referenceMethod = "It is " & StartsTogether & "."
+                  answer.note = named & answer.note
           of avFk:
             # the trace spacing, from the keys of the traces read
             var offsets, xs, ys: seq[float64] = @[]
@@ -779,7 +780,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
           answer.passedBy = passed
           answer.notDrawn = notDrawn
           if through.len > 0 and answer.problem.len == 0:
-            # a correlation's note ends in one line a trace: the filters are a line of their own
+            # A correlation keeps its filters on a line below the matches.
             let joint = if a.view == avCorrelation: "\n" else: "; "
             answer.note = (if answer.note.len > 0: answer.note & joint else: "") & through
           if a.extraNote.len > 0 and answer.problem.len == 0:

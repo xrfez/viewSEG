@@ -108,7 +108,7 @@ proc main*() =
       "the default axis is not -7.2..180 (0 a little above the floor)"
     for y in mag.plots[1].curves[0].ys:
       doAssert y.isNaN or (y >= -1e-6 and y <= 180 + 1e-4), $y
-    doAssert mag.note.find("0 to 180") >= 0, mag.note
+    doAssert mag.note.len == 0, mag.note
 
   block pilotOfTheSample:
     let path = currentSourcePath().parentDir.parentDir / "samples" / "vib" /

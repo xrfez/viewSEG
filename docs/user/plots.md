@@ -18,7 +18,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Frequency (Hz) across, from 0 Hz to Nyquist, and amplitude in dB, 0 dB at the larger peak of the raw and processed curves up. Curves: raw is the traces as recorded, with their own filters; processed is the same through the plot's filters.
 
-**Computed from.** One trace, or the power average of several. Over the whole trace, demeaned, tapered 10 % at each end and zero padded. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** One trace, or the power average of several. When the trace limit is reached, the traces are spread evenly over the selection or view. Over the whole trace, demeaned, tapered 10 % at each end and zero padded. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
 **Reading it.** Energy should sit in the band the source makes. A hole or a sharp drop shows a missing band; a narrow spike (50 or 60 Hz and its multiples) is power-line noise; a processed curve under the raw one shows what your filters remove.
 
@@ -60,7 +60,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Computed from.** The first trace chosen. The angle of the trace's analytic signal; no value where the envelope is zero. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
-**Reading it.** A steady signal makes a sawtooth that wraps at ±180°; its steepness is the frequency. Where the sawtooth steepens or flattens the frequency changes, as through a sweep; irregular jumps mean noise or no signal. It turns once per cycle: choose a reference to compare.
+**Reading it.** A steady signal makes a sawtooth that wraps at ±180°; its steepness is the frequency. Where the sawtooth steepens or flattens the frequency changes, as through a sweep; irregular jumps mean noise or no signal. This turns once per cycle; choose a reference to compare.
 
 **Careful.** The phase wraps, so a jump from +180° to -180° is not an event. A sweep's own phase moves a lot; that is not a fault, nothing is compared.
 
@@ -68,7 +68,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Instantaneous frequency in Hz against time in ms.
 
-**Computed from.** The first trace chosen. Frequency comes from the envelope-weighted mean of phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its peak and phase-step agreement is at least 0.95. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** The first trace chosen. Frequency uses the envelope-weighted mean of phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its peak and phase-step agreement is at least 0.95. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
 **Reading it.** A linear sweep is a straight line from its start frequency to its end frequency. A line that wanders or jumps means the signal is not the sweep, or carries noise.
 
@@ -88,7 +88,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Phase in degrees up, against frequency in Hz across, for one trace. The phase followed along frequency without jumps: a delay is a straight slope, a sweep a curve.
 
-**Computed from.** The first trace chosen. Phase from the trace's first sample, the trace's mean removed and zero padded to four times its length, drawn where the amplitude is within the dB set above dB of its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** The first trace chosen. Phase from the trace's first sample (the trace's mean removed, then zero-padded to 4 times its length), drawn where the amplitude is within the dB set above dB of its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
 **Reading it.** A straight slope means a pure time delay; a flat line none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the recorded reference in the vibrator signature plot.
 
@@ -98,9 +98,9 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** How well each trace matches the reference, up (1 is the reference's own shape whatever its amplitude, -1 its mirror image), against the time shift in ms across, one line per trace and its envelope over it.
 
-**Computed from.** The traces chosen (the first eight at most). Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). Lags within ±the span set above of zero. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A trace that is the reference delayed by T peaks at +T.
+**Computed from.** The traces chosen (the first eight at most). Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Lags within ±the span set above of zero, rounded to whole samples. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A trace that is the reference delayed by T peaks at +T.
 
-**Reading it.** One sharp peak at 0 ms near +1 means the trace has the reference's shape and timing. A lower peak means a different shape; a peak away from 0 is a time shift of that many ms (a positive shift: the trace arrives after the reference). A peak near -1 means reversed polarity. The words under the plot give each trace's best match (the envelope's peak: the shape's match whatever the phase turn), its shift between samples and its phase turn ("rotated 90°", "reversed polarity"); under 0.3 there is no clear match, and a peak at an end of the lags means the shift is past them. The reference's own trace, among others, is said so and not drawn.
+**Reading it.** A peak near 1 at 0 ms means the trace has the reference's shape and timing. A lower peak means a different shape; a peak away from 0 means a time shift. A positive shift means the trace arrives after the reference. A peak near -1 means reversed polarity. The note gives each trace's best match (the envelope's peak: the shape's match whatever the phase turn), its shift between samples and its phase turn ("rotated 90°", "reversed polarity"); under 0.3 there is no clear match, and a peak at an end of the lags means the shift is past them. For several traces, read match@shift/rotation in table order. The reference's own trace, among others, is marked and not drawn.
 
 **Careful.** The envelope peaks at the delay even when the phases of trace and reference differ, where the line itself peaks lower. A different reference gives a different picture.
 
@@ -116,7 +116,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Cross-correlation: phase to the reference
 
-**Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it.
+**Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it. The plot shows phase after removing each trace's found time shift (a trace with no clear match or no peak is not shifted).
 
 **Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). Drawn where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 

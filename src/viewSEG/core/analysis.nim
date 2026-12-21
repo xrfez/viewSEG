@@ -204,9 +204,8 @@ proc spectrogramOf*(rows: openArray[seq[float32]]; dtMs, t0Ms: float64;
   for k in 0 ..< amp.len: img.values[k] = float32(db[k])
   result.image = img
   result.note = $windowLen & "-sample frames (" & $(float64(windowLen) * dtMs) &
-      " ms, Hann) every " &
-    $hop & " samples; each trace's mean removed; dB from the largest amplitude" &
-    (if rows.len > 1: "; the power average of " & $rows.len & " traces" else: "")
+    " ms) every " & $hop & " samples" &
+    (if rows.len > 1: ", " & $rows.len & " traces" else: "")
 
 # --------------------------------------------------------------- envelope --
 
@@ -253,7 +252,7 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
   ## `notUsed` says why a reference given to the window was not used: the result keeps it
   ## as its `notUsed`, and the note says it when Phase is against the reference.
-  ## `haveReference` says that the window has one, which the own-phase help names.
+  ## `haveReference` selects the comparison instructions in Explain for the trace's own phase.
   result = AnalysisResult(view: avEnvelope, dtMs: dtMs, used: 1)
   if x.len < 2:
     result.problem = "the trace has no samples"
@@ -285,8 +284,6 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   var freqPlot = AnalysisPlot(title: "Instantaneous frequency", xLabel: "Time (ms)",
     xUnit: "ms", yLabel: "Frequency (Hz)", yUnit: "Hz", xs: times,
     curves: @[AnalysisCurve(name: "frequency", ys: freq)])
-  result.note = "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
-    EnvelopeFrequencyGate & "."
   if against:
     let ref32 = reference.paddedTo(n)
     var renv, rphase, rfreq = newSeq[float64](n)
@@ -333,20 +330,20 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
     result.warning = shortWords("trace", float64(x.len) * dtMs, float64(reference.len) * dtMs)
     let early = endWords("", x, dtMs, signalEndMs(reference, dtMs))
     if early.len > 0: result.warning.add (if result.warning.len > 0: "\n" else: "") & early
-    result.note = "Phase against " & referenceName & " is shown " & PhaseShowWords[p.phaseShow] &
-      " where both traces pass the frequency gate. " &
-      words & ". " & result.note
+    result.phaseMethod = "Phase against " & referenceName & " is shown " &
+      PhaseShowWords[p.phaseShow] & " where both traces pass the frequency gate."
+    result.note = words & "."
     # the shorter signal's padding is not drawn: the plots end with the trace
     for plot in [addr phasePlot, addr freqPlot]:
       plot[].xs.setLen x.len
       for cv in plot[].curves.mitems: cv.ys.setLen x.len
   else:
-    result.note = "This turns once per cycle; " & (if haveReference or reference.len >= 2:
-      "choose \"Against the reference\" to compare" else: ChooseReference) &
-      ". " & result.note
+    result.phaseMethod = "This turns once per cycle; " & (if haveReference or reference.len >= 2:
+      "choose \"Against the reference\" to compare" else: ChooseReference) & "."
+    if p.phaseAgainst == paReference: result.note = ChooseReference & "."
   result.notUsed = notUsed
   if notUsed.len > 0 and p.phaseAgainst == paReference:
-    result.note = "The reference was not used: " & notUsed & ". " & result.note
+    result.note = "The reference was not used: " & notUsed & "."
   if against:
     times.setLen x.len
     signal.setLen x.len
@@ -379,7 +376,7 @@ proc phaseOf*(x: openArray[float32]; name: string; dtMs: float64;
   ## trace's first sample) of the whole trace against frequency, the trace
   ## zero-padded to `PhasePadding` times its length; the phase where the
   ## amplitude is within `p.phaseWithinDb` of the peak only, drawn as
-  ## `p.phasePicture` asks.
+  ## `p.phasePicture` asks. The note gives the delay when a fitted delay was removed.
   result = AnalysisResult(view: avPhase, dtMs: dtMs, used: 1)
   if x.len < 2:
     result.problem = "the trace has no samples"
@@ -417,31 +414,16 @@ proc phaseOf*(x: openArray[float32]; name: string; dtMs: float64;
       yLabel: "Amplitude (dB)", yUnit: "dB", xs: hz,
       curves: @[AnalysisCurve(name: name, ys: db)]),
     phasePlot]
-  let picture = case p.phasePicture
-    of ppMagnitude: "as its absolute value (0 to 180 degrees), "
-    of ppSigned: "within -180 to 180 degrees, "
-    of ppUnwrapped: "unwrapped along frequency, "
-    of ppDelayRemoved: "unwrapped, with its best straight line (a pure time delay) taken off, "
-  result.note = "Phase from the trace's first sample (the trace's mean removed, then " &
-    "zero-padded to " & $PhasePadding & " times its length), " & picture &
-    "where the amplitude is within " & $within & " dB of its peak. " & PhaseHelp
-  if phasePlot.aside.len > 0: result.note.add " " & phasePlot.aside & "."
+  result.note = phasePlot.aside
 
 # ------------------------------------------------------- cross-correlation --
 
 const CorrelationHelp* =
   "A peak near 1 at 0 ms means the trace has the reference's shape and timing. A lower " &
   "peak means a different shape; a peak away from 0 means a time shift."
-  ## said under the correlation's title: the match is the correlation divided by
+  ## In the correlation plot's Explain text: the match is the correlation divided by
   ## `√(Σtrace²·Σreference²)` (processSEG's `cnCoefficient`), so it is 1 for the
   ## reference's shape whatever the amplitude, and -1 for its mirror image
-
-func shiftWords(m: Match): string =
-  ## What a time shift of the trace against the reference says in words: in step
-  ## when it reads 0.0 ms.
-  if m.inStep: "in step with the reference"
-  else: "arrives " & m.shiftSize & (if m.shiftMs > 0: " after" else: " before") &
-    " the reference"
 
 func movedEarlier(x: openArray[float32]; samples: int): seq[float32] =
   ## `x` moved `samples` earlier (later when negative), zeros where nothing comes.
@@ -488,9 +470,9 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
   ## past them). The phase difference per frequency, and the table's mean of it,
   ## are taken after the found shift is removed (a whole number of samples by
   ## moving the signal, the rest as a linear phase term), so a delay is not read as a
-  ## phase error; a signal with no clear match or no peak is not shifted. The note says,
-  ## per signal, all this in words; a signal that is the reference itself is
-  ## said so and drawn only when no other trace is; `table` has a row per
+  ## phase error; a signal with no clear match or no peak is not shifted. The note gives
+  ## the lag span, sample interval and best matches in table order. The reference
+  ## itself is marked and drawn only when no other trace is. `table` has a row per
   ## signal: the match, the time shift, the amplitude and phase means inside
   ## the reference's band, and the phase turn.
   result = AnalysisResult(view: avCorrelation, dtMs: dtMs, used: signals.len)
@@ -555,12 +537,12 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
       result.cancelled = true
       return
     if sameSamples(s, reference):
-      lines.add name & " is the reference: compared with itself it matches exactly " &
-        "(1.00 at 0 ms)"
       if others:
+        lines.add "1.00@0ms/0°(reference)"
         result.table.add @[name & " (the reference)", "1.00", "0.0", "not drawn", "not drawn",
           "0"]
         continue
+      lines.add name & " is the reference."
     cp.crossCorrelateInto(s, reference, c, e, ws)
     var cs, es = newSeq[float64](cp.lags)
     var best = -1 # the envelope's peak: the time shift, as `peakLagMs` says it
@@ -614,13 +596,20 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
     let meanPhase = meanOfPhase(phase, p.phaseShow)
     var row = @[name, "-", "-", "-", "-", "-"]
     if best >= 0:
-      lines.add name & ": " & verdictWords(m, shownMs, shiftWords(m))
       if not noPeak: row[1] = twoDecimals(match)
       if clear:
         let turn = rotationWords(rotation)
         if turn == "reversed polarity": row[1].add " (" & turn & ")"
         row[2] = m.shiftText
         row[5] = rotationCell(rotation)
+        if signals.len > 1:
+          lines.add twoDecimals(match) & "@" & m.shiftText.replace("about ", "≈") & "ms/" &
+            row[5] & "°"
+        else:
+          lines.add (name & ": best match " & twoDecimals(match) & " at " & m.shiftText &
+            " ms " & turn).strip
+      else:
+        lines.add name & ": " & verdictWords(m, shownMs, "")
     if not meanRatio.isNaN: row[3] = signedMs(meanRatio)
     if not meanPhase.isNaN:
       row[4] = if p.phaseShow == psAbsolute: formatFloat(meanPhase, ffDecimal, 1)
@@ -635,10 +624,10 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
     elif anyShifted: "phase after removing the time shift found for each trace"
     elif anyUnshifted: "phase measured unshifted (no trace has a clear match and a peak)"
     else: ""
-  result.note = CorrelationHelp & "\nTime shifts shown: ±" & formatFloat(shownMs, ffDecimal, 1) &
-    " ms (whole samples of " & formatFloat(dtMs, ffDecimal, 1) & " ms).\nPhase plot: " &
-    PhaseShowWords[p.phaseShow] & (if phaseAfter.len > 0: "; " & phaseAfter else: "") & ".\n" &
-    lines.join("\n")
+  result.phaseMethod = "Phase plot: " & PhaseShowWords[p.phaseShow] &
+    (if phaseAfter.len > 0: "; " & phaseAfter else: "") & "."
+  result.note = "±" & formatFloat(shownMs, ffDecimal, 1) & " ms, " &
+    formatFloat(dtMs, ffDecimal, 1) & " ms/sample\n" & lines.join(" ")
 
 func peakLagMs*(r: AnalysisResult; curve = 0): float64 =
   ## A correlation's time shift (ms) of curve `curve`, as the window words it (between samples,

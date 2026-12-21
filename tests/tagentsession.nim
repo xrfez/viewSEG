@@ -296,7 +296,7 @@ const PlotShown = AnalysisParams(windowMs: 64, overlap: 50, floorDb: -80, colour
   qc: QcLimits(avgPhaseDeg: 4, peakPhaseDeg: 9, avgDistortionPct: 25, peakDistortionPct: 55,
     avgForcePct: 85, peakForcePct: 130, sweepMatchPct: 2, sweepDelaySamples: 2),
   forceHundredPct: 4000, forceHundredWeighted: 9000,
-  rolesOpen: true, noteOpen: true, details: true, setupOpen: true, setupSet: true, targetPct: 50)
+  rolesOpen: true, details: true, setupOpen: true, setupSet: true, targetPct: 50)
   ## the options of every kind of New plot window away from their defaults
 
 const PlotViews = [avSpectrogram, avEnvelope, avPhase, avCorrelation, avVibrator, avFk]

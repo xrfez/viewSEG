@@ -331,7 +331,6 @@ proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
   w.choice("phaseShow", PhaseShowNames[o.vibrator.phaseShow])
   w.value("projectReference", o.vibrator.projectReference)
   w.value("rolesOpen", o.vibrator.rolesOpen)
-  w.value("noteOpen", o.vibrator.noteOpen)
   w.value("details", o.vibrator.details)
   if o.vibrator.setupSet: w.value("setupOpen", o.vibrator.setupOpen)
   w.value("qcWindowMs", o.vibrator.qcWindowMs)
@@ -1087,7 +1086,6 @@ proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
         elif c.isTree("limitsOn") or c.isTree("limits"):
           discard # the point limits are gone: an older file's are read and left out
         elif c.isTree("rolesOpen"): r.flag(c, o.vibrator.rolesOpen)
-        elif c.isTree("noteOpen"): r.flag(c, o.vibrator.noteOpen)
         elif c.isTree("details"): r.flag(c, o.vibrator.details)
         elif c.isTree("setupOpen"):
           r.flag(c, o.vibrator.setupOpen)

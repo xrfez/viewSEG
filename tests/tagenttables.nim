@@ -2917,7 +2917,7 @@ proc main*() =
         doAssert st.settle(st.answered(0)), "the envelope did not answer"
         var row = st.referenceRow("envelope", 0)
         doAssert not row["available"].getBool and row["whyNot"].getStr == ChooseReference, $row
-        doAssert "; " & ChooseReference & ". " in st.plots[0].result.note,
+        doAssert st.plots[0].result.note == ChooseReference & ".",
           "the note and the row share the sentence: " & st.plots[0].result.note
         discard st.chooseGenerated("two ms", 2.0)
         let reason = "the project's reference is 2 ms, this file is " & said
@@ -2925,7 +2925,7 @@ proc main*() =
           "the envelope did not say why: " & st.plots[0].result.note
         doAssert st.plots[0].result.notUsed == reason, st.plots[0].result.notUsed
         doAssert st.plots[0].result.note.startsWith("The reference was not used: " & reason &
-          ". "), st.plots[0].result.note
+          "."), st.plots[0].result.note
         row = st.referenceRow("envelope", 0)
         doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
         # Phase of the trace itself: the note no longer says it, the answer still holds it
@@ -2960,7 +2960,7 @@ proc main*() =
       doAssert held.startsWith("the reference \"same.interval v1.2\" is no longer in the " &
         "archive ("), "the reader did not say the file is gone: " & st.plots[0].result.note
       doAssert st.plots[0].reference.len > 0, "the window was refused before the reader read"
-      doAssert st.plots[0].result.note.startsWith("The reference was not used: " & held & ". "),
+      doAssert st.plots[0].result.note.startsWith("The reference was not used: " & held & "."),
         st.plots[0].result.note
       let row = st.referenceRow("envelope", 0)
       doAssert not row["available"].getBool and row["whyNot"].getStr == held, $row

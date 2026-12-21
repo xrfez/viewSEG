@@ -167,8 +167,8 @@ proc main*() =
           " peaks at " & $lag & " ms"
 
     block says_what_it_shows:
-      # The words: titles that say what is compared, a line per trace (its best
-      # match, its shift in words), the reference's own trace said so and not
+      # The words: titles that say what is compared, a best match, shift and
+      # rotation per trace, the reference's own trace said so and not
       # drawn beside others, a table of several traces.
       let w = st.openCorr(@[base, base + 1, base + 2, base + 3])
       let r = st.plots[w].result
@@ -181,14 +181,8 @@ proc main*() =
       doAssert r.plots[2].title == "Phase compared with the reference, by frequency"
       doAssert r.plots[0].curves.len == 6, "the reference's own trace is drawn beside others: " &
         $r.plots[0].curves.len
-      doAssert "A peak near 1 at 0 ms means the trace has the reference's shape and timing. " &
-        "A lower peak means a different shape; a peak away from 0 means a time shift." in r.note
-      doAssert "trace 1 is the reference: compared with itself it matches exactly " &
-        "(1.00 at 0 ms)" in r.note, r.note
-      doAssert "trace 2: best match 1.00 at +10.0 ms (arrives 10.0 ms after the reference)" in
-        r.note, r.note
-      doAssert "trace 3: best match 1.00 at +20.0 ms (arrives 20.0 ms after the reference)" in
-        r.note, r.note
+      doAssert CorrelationHelp notin r.note
+      doAssert "1.00@0ms/0°(reference) 1.00@+10.0ms/0° 1.00@+20.0ms/0°" in r.note, r.note
       doAssert "peaks at" notin r.note and "autocorrelation" notin r.note
       doAssert r.table.len == 5 and r.table[0] == @["Trace", "Best match", "Shift (ms)",
         "Amplitude (dB)", "Mean |phase| (°)", "Rotation (°)"], $r.table
@@ -214,10 +208,7 @@ proc main*() =
       doAssert abs(r.peakLagMs(0)) < 0.5
       # the match is the envelope's peak (a quarter turn leaves it near 1, with the turn said);
       # the mirror image is 1.00 at 0 ms, reversed
-      doAssert "rot: best match 0.99 at -0.3 ms (arrives 0.3 ms before the reference; rotated 87°)" in
-        r.note, r.note
-      doAssert "rev: best match 1.00 at 0.0 ms (in step with the reference; reversed polarity)" in
-        r.note, r.note
+      doAssert "0.99@-0.3ms/87° 1.00@0.0ms/180°" in r.note, r.note
       doAssert r.table[1][1] == "0.99" and r.table[1][5] == "87", $r.table
       doAssert r.table[2][2] == "0.0" and r.table[2][1] == "1.00 (reversed polarity)" and
         r.table[2][5] == "180", $r.table
@@ -242,10 +233,7 @@ proc main*() =
       let r = correlationOf([("loud", loud), ("early", early)], reference, "ref", DtMs,
         AnalysisParams())
       doAssert r.problem == "", r.problem
-      doAssert "loud: best match 1.00 at 0.0 ms (in step with the reference)" in r.note,
-        r.note
-      doAssert "early: best match 1.00 at -10.0 ms (arrives 10.0 ms before the reference)" in
-        r.note, r.note
+      doAssert "1.00@0.0ms/0° 1.00@-10.0ms/0°" in r.note, r.note
 
     block none_chosen:
       st.apply Command(kind: ckSelectReference, refId: "")

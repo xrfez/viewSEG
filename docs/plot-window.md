@@ -1042,7 +1042,10 @@ An agent's filter edits last for the session at every control level. See [Perfor
 ## New plot
 
 **New plot** opens a window of a plot's traces in one of the signal-analysis views
-processSEG offers. It is in two places:
+processSEG offers. Spectrogram, Envelope, Phase spectrum and Cross-correlation keep
+measurements and warnings beside the plots. Open **Explain** on a plot for the method,
+including the reference timing and any padding. The FFT summary gives the trace count,
+time range, sample interval, Nyquist frequency and, in dB, the peak used for 0 dB.
 
 A Vibrator signature, Cross-correlation or Envelope window (against a reference) says
 when a trace cannot be matched to the whole of its reference, in a line in the warning
@@ -1157,7 +1160,7 @@ right of that line's first row. A change works it out again.
   phase climbs steeply because its delay grows with frequency; for vibrator QC, read
   the phase against the recorded reference in the vibrator signature plot. The phase is from the
   trace's first sample, of the whole trace, **its mean removed first** (as an FFT
-  window does; the note under the title says "mean removed"), untapered,
+  window does, as **Explain** describes), untapered,
   **zero-padded to 4 times its length**: between bins the phase of energy
   arriving at time t steps 360°·t/(4T), at most a quarter turn for any t within the
   trace (length T), so the unwrap cannot alias. Unpadded, a step passes half a turn once
@@ -1176,18 +1179,19 @@ right of that line's first row. A change works it out again.
   or a sample interval that is not the traces', the plot area says which in one sentence
   and does not draw. If the record's first 64 traces include code 21, the record button is
   also offered in the plot area. A shorter reference is zero-padded and a
-  longer one is not cut, as the recorded reference, or the aux reference, is (the sentence names
-  the reference it is about: the project's, or the record's own). Its samples are used as stored: the
+  longer one is kept in full. This applies to both the project's reference and the record's
+  own reference. Its samples are used as stored: the
   plot's filters and a trace's own filter do not apply to them. Changing the choice
   redraws every open correlation that is not frozen; a frozen one keeps what it showed,
   including when the file is opened again.
   The first graph says how well each trace matches the reference, by time shift (the
   correlation divided by the square root of the product of the two energies: 1 for the
   reference's shape whatever its amplitude, -1 for its mirror image). A trace delayed by
-  τ from the reference peaks at +τ. Under the title, one line per trace says its best
-  match, its shift and which way ("arrives 2.0 ms after the reference", "before", "in
-  step"), and a table of the several traces adds the mean amplitude ratio, the mean
-  phase difference and the rotation.
+  τ from the reference peaks at +τ.
+  The note gives the actual lag span and sample interval. For one trace it gives the best
+  match and signed shift. For several, read the results in table order. For example,
+  `0.99@-0.3ms/87°` means a match of 0.99, a shift of −0.3 ms (the trace arrives early)
+  and a rotation of 87°. The table also gives the mean amplitude ratio and phase difference.
   The **match** is the correlation envelope's peak: the shape's match whatever the constant
   phase turn of the trace. The **shift** is that peak's place, found between samples (a
   parabola through the peak and its two neighbours), so a delay of 3 ms at 2 ms sampling
@@ -1202,15 +1206,14 @@ right of that line's first row. A change works it out again.
   first or last lag shown is "no peak within ±250.0 ms: widen the time shifts" ("-" in the
   table), and its trace has no phase per frequency. A trace arriving by its found shift is
   not warned that its signal ends early. `state`'s `peakLagMs` is the shift as the window
-  says it (null for no clear match or no peak, with `verdicts` saying which). The note says the time shifts really shown (the box's value rounded to whole
-  samples). The amplitude ratio and the phase per frequency are measured after the found
-  shift is removed ("phase after removing the time shift"; a trace with no clear match or no
-  peak is not shifted), so a delay is not read as a phase error. The Compare window words the
-  same pair the same way ("best match 1.00 at +4.0 ms (B lags A by 4.0 ms; rotated 90°)"),
+  says it (null for no clear match or no peak, with `verdicts` saying which). The time shifts
+  shown are rounded to whole samples. **Explain** on the phase plot says when the found
+  shift was removed so a delay is not read as a phase error. A trace with no clear match
+  or no peak is left unshifted. The Compare window gives the direction in words ("best match 1.00 at +4.0 ms (B lags A by 4.0 ms; rotated 90°)"),
   and under it the largest correlation magnitude, which "Shift B by the correlation peak"
   does not use: it moves B by the match's shift. A positive shift moves B earlier; the chip
-  says "(earlier)" or "(later)". A trace that is the reference itself is said so ("it matches exactly
-  (1.00 at 0 ms)") and is not drawn among others. The amplitude ratio and the phase
+  says "(earlier)" or "(later)". The reference itself is marked as such
+  (1.00 at 0 ms) and is not drawn among others. The amplitude ratio and the phase
   difference are given where the reference's amplitude is within the same N dB (20) of
   its peak. The time shifts shown: ±250 ms at first.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and
@@ -1418,7 +1421,7 @@ right of that line's first row. A change works it out again.
     whatever the plot's filters are, and the note says so.
   - **Fitting.** At its default size one unit shows its verdict, its limits table and its
     four plots with nothing to scroll; the settings are behind a strip of icon buttons (Roles,
-    Limits..., Details, the settings wheel, Freeze), the note under one line. The plots share
+    Limits..., Details, the settings wheel, Freeze), with the note in the Roles tooltip. The plots share
     one time axis, labelled on the last. Hover over a shortened axis label to read it in full.
     In a short window the plots can scroll together. Stepping to the next record keeps the
     window's size and place and only updates it.
@@ -2314,8 +2317,7 @@ nothing. A layout saved before the panel came keeps it hidden.
 
 **How many traces.** A spectrum takes at most 4096 traces, and no more than 128 MiB of
 their samples (559 traces of 60 s at 1 ms): more selected or in view are taken evenly
-spread over them, and its line of words says so ("64 traces averaged, spread evenly over
-the 12 000 selected").
+spread over them. The summary gives both counts ("64 traces averaged (12000 selected)").
 
 **What a spectrum is.** processSEG's spectrum (`SpectrumPlan`): each trace's window is
 demeaned, tapered (a sin² ramp over 10 % at each end) and zero-padded to the next power
@@ -2349,7 +2351,7 @@ filter is on in the plot; an own filter alone does not unlock them. The stored
 choice shows again when a plot filter is. In
 dB both are on one scale, 0 dB at the larger peak of the two (a filter's cut shows as
 the gap between them), and the line of words says which amplitude that is ("0 dB =
-amplitude 0.000142 (raw peak)"): each window has a 0 dB of its own, so two windows
+0.000142 (raw peak)"): each window has a 0 dB of its own, so two windows
 compare by it; linear, in the file's sample units. The frequency axis can be
 logarithmic (0 Hz is then left out). A spectrum of one trace has its phase too (Phase:
 degrees, from the window's first sample, drawn under the amplitude). The picture is

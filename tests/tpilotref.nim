@@ -674,7 +674,7 @@ proc main*() =
         let lag = g.plots[0].result.peakLagMs(c)
         doAssert abs(lag - Delay * float64(c + 1)) < 1.0, "a cut pilot put at the trace's " &
           "start: trace " & $(c + 2) & " peaks at " & $lag & " ms"
-      doAssert "taken to start with the trace" in g.plots[0].result.note
+      doAssert "taken to start with the trace" in g.plots[0].result.referenceMethod
       discard g.shutdown()
 
   echo "tpilotref: ok"

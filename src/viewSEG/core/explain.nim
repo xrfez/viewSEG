@@ -106,6 +106,7 @@ type
     lagMs*: float64 = NaN
     colour*: string
     reference*: string
+    referenceMethod*, phaseMethod*: string ## how this result used the reference and phase
     against*: bool
       ## an envelope's phase is the difference from the reference's (else the
       ## trace's own, which turns once per cycle)
@@ -253,6 +254,7 @@ func spectrumText(f: ExplainFacts): string =
       " up.", (if drawn.len > 0: "Curves: " & drawn.join("; ") & "." else: ""), axisNote),
     part("Computed from", traces & (if f.live and f.label.len > 0: ", of " & f.label else: "") &
         ".",
+      "When the trace limit is reached, the traces are spread evenly over the selection or view.",
       "Over " & time & ", demeaned, tapered 10 % at each end and zero padded.",
       f.filterClause, f.editsClause),
     part("Reading it", "Energy should sit in the band the source makes. A hole or a sharp " &
@@ -317,13 +319,21 @@ func showWords(f: ExplainFacts): string =
   ## Which way the phase difference is shown, in words (the option "Phase").
   "Shown " & PhaseShowWords[f.phaseShow] & "; the Phase drop-down above the plot changes it."
 
+func orDefault(text, fallback: string): string =
+  if text.len > 0: text else: fallback
+
+const ReferenceStart = "The project's reference is taken to start with the trace " &
+  "(a recording delay of either is not allowed for)."
+
 func instPhaseText(f: ExplainFacts): string =
   if f.against:
     return join4(part("Shows", "The instantaneous phase of the trace minus the reference's, " &
-        "in degrees, against time in ms. " & f.showWords),
+        "in degrees, against time in ms.", f.phaseMethod.orDefault(f.showWords &
+        " The difference is drawn where both traces pass the frequency gate.")),
       part("Computed from", f.what("The first trace chosen."), f.referenceWords,
-        "The angle of the trace's analytic signal times the reference's conjugate. Both " &
-        "traces must pass the frequency gate, where " & EnvelopeFrequencyGate & ". " &
+        f.referenceMethod.orDefault(ReferenceStart),
+        "The angle of the trace's analytic signal times the reference's conjugate. " &
+        "The frequency gate requires that " & EnvelopeFrequencyGate & ". " &
         "The mean and the largest magnitude of the part drawn are under the plot.",
         f.filterClause, f.editsClause),
       part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
@@ -340,8 +350,8 @@ func instPhaseText(f: ExplainFacts): string =
       f.filterClause, f.editsClause),
     part("Reading it", "A steady signal makes a sawtooth that wraps at ±180°; its steepness " &
       "is the frequency. Where the sawtooth steepens or flattens the frequency changes, as " &
-      "through a sweep; irregular jumps mean noise or no signal. It turns once per cycle: " &
-      "choose a reference to compare."),
+      "through a sweep; irregular jumps mean noise or no signal.",
+      f.phaseMethod.orDefault("This turns once per cycle; " & ChooseReference & ".")),
     part("Careful", "The phase wraps, so a jump from +180° to -180° is not an event. A " &
       "sweep's own phase moves a lot; that is not a fault, nothing is compared."))
 
@@ -349,7 +359,7 @@ func instFrequencyText(f: ExplainFacts): string =
   join4(part("Shows", "Instantaneous frequency in Hz against time in ms" &
       (if f.against: ", the trace's and, dim, the reference's." else: ".")),
     part("Computed from", f.what("The first trace chosen."),
-      "Frequency comes from " & EnvelopeFrequencyMethod & ". It is drawn where " &
+      "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
       EnvelopeFrequencyGate & ".", f.filterClause, f.editsClause),
     part("Reading it", "A linear sweep is a straight line from its start frequency to its " &
       "end frequency. A line that wanders or jumps means the signal is not the sweep, or " &
@@ -373,8 +383,8 @@ func phaseText(f: ExplainFacts): string =
   join4(part("Shows", "Phase in degrees up, against frequency in Hz across, for one trace.",
       PhaseMeaning[f.picture]),
     part("Computed from", f.what("The first trace chosen."),
-      "Phase from the trace's first sample, the trace's mean removed and zero padded to " &
-      "four times its length, " &
+      "Phase from the trace's first sample (the trace's mean removed, then zero-padded to " &
+      $PhasePadding & " times its length), " &
       "drawn where the amplitude is within " & (if known(f.withinDb): num(f.withinDb) else:
     "the dB set above") & " dB of its peak.", f.filterClause, f.editsClause),
     part("Reading it", "A straight slope means a pure time delay; a flat line none. " &
@@ -394,17 +404,18 @@ func correlationText(f: ExplainFacts): string =
       "own shape whatever its amplitude, -1 its mirror image), against the time shift in ms " &
       "across, one line per trace and its envelope over it."),
     part("Computed from", f.what("The traces chosen (the first eight at most)."),
-      f.referenceWords, "Lags within ±" & (if known(f.lagMs): num(f.lagMs) & " ms" else:
-    "the span set above") & " of zero.", f.rawClause,
+      f.referenceWords, f.referenceMethod.orDefault(ReferenceStart),
+      "Lags within ±" & (if known(f.lagMs): num(f.lagMs) & " ms" else:
+    "the span set above") & " of zero, rounded to whole samples.", f.rawClause,
     "A trace that is the reference delayed by T peaks at +T."),
-    part("Reading it", "One sharp peak at 0 ms near +1 means the trace has the reference's " &
-      "shape and timing. A lower peak means a different shape; a peak away from 0 is a time " &
-      "shift of that many ms (a positive shift: the trace arrives after the reference). A " &
-      "peak near -1 means reversed polarity. The words under the plot give each trace's best " &
+    part("Reading it", CorrelationHelp,
+      "A positive shift means the trace arrives after the reference. A peak near -1 " &
+      "means reversed polarity. The note gives each trace's best " &
       "match (the envelope's peak: the shape's match whatever the phase turn), its shift " &
       "between samples and its phase turn (\"rotated 90°\", \"reversed polarity\"); under " &
       "0.3 there is no clear match, and a peak at an end of the lags means the shift is past " &
-      "them. The reference's own trace, among others, is said so and not drawn."),
+      "them. For several traces, read match@shift/rotation in table order. The reference's " &
+      "own trace, among others, is marked and not drawn."),
     part("Careful", "The envelope peaks at the delay even when the phases of trace and " &
       "reference differ, where the line itself peaks lower. A different reference gives a " &
       "different picture."))
@@ -423,7 +434,9 @@ func ratioText(f: ExplainFacts): string =
 
 func ratioPhaseText(f: ExplainFacts): string =
   join4(part("Shows", "Phase difference in degrees up, against frequency in Hz across: each " &
-      "trace's phase minus the reference's. " & f.showWords),
+      "trace's phase minus the reference's.", f.phaseMethod.orDefault(f.showWords &
+        " The plot shows phase after removing each trace's found time shift (a trace with " &
+        "no clear match or no peak is not shifted).")),
     part("Computed from", f.what("The traces chosen."), f.referenceWords,
       "Drawn where the reference has energy, within " & (if known(f.withinDb): num(f.withinDb)
     else: "the dB set above") & " dB of its peak.", f.rawClause),
@@ -761,6 +774,7 @@ func factsOf*(w: AnalysisWindow; units: UnitSystem): ExplainFacts =
   let p = w.params
   result = ExplainFacts(live: true, units: units, label: w.label, count: w.traces.len,
     filters: w.filters, own: w.ownLine, reversal: w.reverseLine, shift: w.shiftLine,
+    referenceMethod: w.result.referenceMethod, phaseMethod: w.result.phaseMethod,
     picture: p.phasePicture,
     phaseShow: p.phaseShow,
     windowMs: p.windowMs, overlap: p.overlap, floorDb: p.floorDb, withinDb: p.phaseWithinDb,

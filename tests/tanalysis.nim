@@ -1,3 +1,4 @@
+## With frequency help in the Envelope note, the note still said "Frequency uses".
 ## The signal-analysis views' numbers (`core/analysis`), against what is
 ## known of synthetic traces, worked out apart:
 ##
@@ -177,13 +178,14 @@ proc main*() =
     # Seen to fail with the old menu sentence: "the Envelope tooltip omits frequency".
     const guide = staticRead("../docs/plot-window.md")
     let note = envelopeOf([1'f32, 0, -1, 0], "trace", DtMs, 0).note
+    doAssert "Frequency uses" notin note, note
     let options = EnvelopeFrequencyOptions
     let window = "±" & $options.halfWidthSamples & " samples"
     var floorDb = $(-options.floorDb)
     floorDb.removeSuffix(".0")
     let floor = "envelope is within " & floorDb & " dB of its peak"
     let agreement = "phase-step agreement is at least " & $options.minAgreement
-    for (label, text) in [("Envelope note", note), ("frequency Explain", explain(pkInstFrequency)),
+    for (label, text) in [("frequency Explain", explain(pkInstFrequency)),
         ("plot-window guide", guide.splitWhitespace().join(" "))]:
       for words in [window, floor, agreement]:
         doAssert words in text, label & " is missing " & words

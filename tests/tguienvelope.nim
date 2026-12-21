@@ -1,3 +1,4 @@
+## Restoring the frequency method took the own-phase summary over twenty words.
 ## The envelope window's phase drop-down, headless, with real clicks, on
 ## `spectrumSegy`: the window opens "Against the reference" (the default; no
 ## reference is chosen, so it draws the trace's own phase and says to choose
@@ -18,7 +19,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[analysis, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -69,6 +70,8 @@ proc main*() =
           doAssert w.params.phaseAgainst == paReference
           doAssert w.result.plots[1].title == "Instantaneous phase of the trace",
             "no reference is chosen: " & w.result.plots[1].title
+          doAssert f.markOf("new plot 1.summary").size.y > 0
+          doAssert w.result.note.splitWhitespace.len <= 20, w.result.note
           doAssert "choose a reference to compare" in w.result.note, w.result.note)
     click("new plot 1.against")
     step("the entries", noop, proc (f: FrameInfo): bool =

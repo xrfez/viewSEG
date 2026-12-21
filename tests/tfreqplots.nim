@@ -101,7 +101,7 @@ proc main*() =
     let img = sg.image
     let mid = img.cols div 2
     doAssert img.valueAt(mid, 0) < -40, "0 Hz row of a middle frame: " & $img.valueAt(mid, 0)
-    doAssert "mean removed" in sg.note, sg.note
+    doAssert "mean removed" notin sg.note, sg.note
     # Phase spectrum: DC 5 + a cosine on 97.66 Hz (1000 x 2 ms).
     var y = newSeq[float32](1000)
     for i in 0 ..< y.len: y[i] = float32(5 + cos(2 * PI * 97.65625 * float64(i) * 0.002))
@@ -112,7 +112,7 @@ proc main*() =
       if db[k] > db[top]: top = k
     doAssert abs(ph.plots[0].xs[top] - 97.65625) < 1.5, "the peak is at " & $ph.plots[0].xs[top]
     doAssert db[0] < -30, "the direct current reads " & $db[0] & " dB"
-    doAssert "mean removed" in ph.note, ph.note
+    doAssert "mean removed" notin ph.note, ph.note
     # f-k: DC 4 + a dipping 30 Hz event on 8 traces, 25 m apart.
     var rows: seq[seq[float32]]
     for i in 0 ..< 8:

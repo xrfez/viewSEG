@@ -1,3 +1,4 @@
+## Keeping the old note fold made noteOpen survive a settings round trip.
 ## The settings and `settings.nif`: every field survives a round trip; a
 ## document's missing settings keep the base's (the defaults, or the site's),
 ## unknown ones are skipped and unusable values keep theirs, each with a
@@ -162,6 +163,14 @@ proc appIn(dir: string): AppState =
   result.keepSettingsIn(dir, loadSettings(dir / SettingsFileName))
 
 proc main*() =
+  block oldPlotNote:
+    var problems: seq[string] = @[]
+    let s = readSettings("(settings (version 1) (plotOptions (vibrator (noteOpen true) " &
+      "(rolesOpen true))))", "settings.nif", Settings(), problems)
+    doAssert s.plotOptions.vibrator.rolesOpen
+    doAssert "noteOpen" notin settingsDocument(s), "noteOpen survived the round trip"
+    doAssert problems.len == 1 and "(noteOpen) in (vibrator)" in problems[0], $problems
+
 
   let tmp = getTempDir() / ("viewseg_tsettings_" & $getCurrentProcessId())
   removeDir(tmp)

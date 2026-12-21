@@ -1,3 +1,5 @@
+## Removing the several-trace format lost the two compact matches.
+## The old two-trace best matches and method together exceeded twenty words.
 ## The cross-correlation window's numbers on generated signals with known answers
 ## (a 30 Hz Ricker wavelet at 2 ms, 1 001 samples, its peak at 500 ms):
 ##
@@ -11,7 +13,7 @@
 ##   "-" in the table, no phase); a trace at -20 dB signal to noise is "no clear match", with
 ##   no shift or direction;
 ## - the phase per frequency is measured after the found shift is removed: a copy delayed by
-##   10 ms has a mean phase near 0, not 117°, and the note says so;
+##   10 ms has a mean phase near 0, not 117°, and Explain says so;
 ## - a transient reference gives no "signal ends early" warning for its own copies, rotated,
 ##   inverted, delayed or with float ripple in their tails;
 ## - through the program (an archive reference, the plot's band-pass 20-25-35-40 Hz): exact
@@ -34,7 +36,7 @@
 ## last lag read "no peak"; with the shift left out of the signal-end check, the sweep 300 ms
 ## early warned; with `peakLagMs` the raw sample, it read 2.0 for 3 ms.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import parseSEG
 import processSEG/fft/hilbert
 import processSEG/core/workspace
@@ -131,20 +133,18 @@ proc main*() =
         (180.0, "reversed polarity")]:
       let r = against([("t", ricker().rotated(deg))])
       doAssert r.problem == "", r.problem
-      let want = "t: best match 1.00 at 0.0 ms (in step with the reference; " & words & ")"
+      let want = "t: best match 1.00 at 0.0 ms " & words
       doAssert want in r.note, "want: " & want & "\n" & r.note
       doAssert r.table[1][5] == $int(deg), $r.table
       doAssert r.table[1][1].startsWith("1.00"), $r.table
     # a copy in phase says nothing about a rotation
     let same = against([("t", ricker(scale = 0.5))])
-    doAssert "t: best match 1.00 at 0.0 ms (in step with the reference)" in same.note, same.note
+    doAssert "t: best match 1.00 at 0.0 ms" in same.note, same.note
 
   section "shiftBetweenSamples":
     let r = against([("late", ricker(delayMs = 3)), ("early", ricker(delayMs = -1))])
-    doAssert "late: best match 1.00 at +3.0 ms (arrives 3.0 ms after the reference)" in r.note,
-      r.note
-    doAssert "early: best match 1.00 at -1.0 ms (arrives 1.0 ms before the reference)" in r.note,
-      r.note
+    doAssert r.note.splitWhitespace.len <= 20, r.note
+    doAssert "1.00@+3.0ms/0° 1.00@-1.0ms/0°" in r.note, "lost the two compact matches"
     doAssert r.table[1][2] == "+3.0" and r.table[2][2] == "-1.0", $r.table
     doAssert abs(r.peakLagMs(0) - 3) < 0.05 and abs(r.peakLagMs(1) + 1) < 0.05,
       "the agent's peakLagMs: " & $r.peakLagMs(0)
@@ -152,7 +152,7 @@ proc main*() =
   section "peakAtTheEdge":
     let r = against([("far", ricker(delayMs = 10))], maxLagMs = 5)
     doAssert "far: no peak within ±6.0 ms: widen the time shifts" in r.note, r.note
-    doAssert "Time shifts shown: ±6.0 ms" in r.note, r.note
+    doAssert "±6.0 ms, 2.0 ms/sample" in r.note, r.note
     doAssert "arrives" notin r.note and "best match" notin r.note, r.note
     doAssert r.table[1][1] == "-" and r.table[1][2] == "-" and r.table[1][4] == "-" and
       r.table[1][5] == "-", $r.table
@@ -169,8 +169,7 @@ proc main*() =
       let r = correlationOf([("n", trace)], reference, "the sweep", dt,
         AnalysisParams(maxLagMs: 250))
       doAssert r.matches[0].verdict == mvClear, $dt & " ms: " & r.note
-      doAssert "n: best match 0." in r.note and "at about +" in r.note and
-        " ms (arrives about " in r.note, r.note
+      doAssert "n: best match 0." in r.note and "at about +" in r.note, r.note
       doAssert r.table[1][2].startsWith("about +"), $r.table
       # the shift is good to a few ms at this noise; 4 ms is the truth
       doAssert abs(r.peakLagMs(0) - 4) < 3 and r.verdictOf(0) == "match", $r.peakLagMs(0)
@@ -206,7 +205,7 @@ proc main*() =
     doAssert "arrives" notin r.note and " at " notin r.note.split("\n")[^1], r.note
     doAssert r.table[1][2] == "-" and r.table[1][5] == "-" and r.table[1][1].startsWith("0."),
       $r.table
-    doAssert "phase measured unshifted" in r.note, r.note
+    doAssert "phase measured unshifted" in r.phaseMethod, r.phaseMethod
 
   section "phaseAfterTheShift":
     let late = ricker(delayMs = 10)
@@ -215,7 +214,7 @@ proc main*() =
       let mean = parseFloat(r.table[1][4])
       doAssert abs(mean) < 3.0, "mean phase of a 10 ms copy: " & r.table[1][4]
     let r = against([("late", late)])
-    doAssert "phase after removing the time shift" in r.note, r.note
+    doAssert "phase after removing the time shift" in r.phaseMethod, r.phaseMethod
 
   section "noEarlyEndForACopyOfAWavelet":
     var ripple = ricker(delayMs = 4)
@@ -236,8 +235,7 @@ proc main*() =
     let p = pictureOf(a, slot(turned, "b.sgy"), CompareOptions())
     let r = against([("t", turned)])
     let words = r.note.split("\n")[^1]
-    doAssert words == "t: " & p.table.matchWords.replace("B is in step with A",
-      "in step with the reference"), words & " | " & p.table.matchWords
+    doAssert words == "t: best match 1.00 at 0.0 ms rotated 90°", words
     doAssert "best match 1.00 at 0.0 ms" in p.table.matchWords and
       "rotated 90°" in p.table.matchWords, p.table.matchWords
     let late = pictureOf(a, slot(ricker(delayMs = 4), "late.sgy"), CompareOptions())
