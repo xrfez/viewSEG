@@ -80,11 +80,11 @@ proc drawLine(line: SpsPreviewLine; read: bool; pos: ImVec2_c; x0, cell, height:
   ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: pos.y), u32(colour), shown.cstring, nil)
   if '\t' in line.text:
     var at = 0
-    for c in line.text:
-      if c == '\t':
+    for r in line.text.runes:
+      if r == Rune('\t'):
         ImDrawList_AddRect(draw, ImVec2_c(x: x0 + float32(at) * cell, y: pos.y),
           ImVec2_c(x: x0 + float32(at + 1) * cell, y: pos.y + height),
-          u32(t.roles[rlWarning]), 0, 0, 1)
+          u32(t.roles[rlWarning]), 0, 1, 0)
       inc at
   let (a, b) = (ImVec2_c(x: pos.x, y: pos.y),
     ImVec2_c(x: x0 + float32(line.cellsOf) * cell, y: pos.y + height))

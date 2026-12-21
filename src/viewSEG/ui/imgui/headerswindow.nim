@@ -578,7 +578,9 @@ proc drawHex(ui: var HeadersUi; id: string; blocks: openArray[RawBlock]; fonts: 
   if igBeginChild_Str("##hexdump", ImVec2_c(x: -readingsWidth, y: 0), ImGui_ChildFlags_Borders.cint,
       ImGui_WindowFlags_HorizontalScrollbar.cint):
     fonts.withFont(frMono, 0):
-      let charW = igCalcTextSize("0", nil, false, -1).x
+      # RenderText truncates the origin once and keeps the fractional advance.
+      let charW = ImFont_CalcTextSizeA(igGetFont(), igGetFontSize(), high(float32), 0,
+        "0", nil, nil).x
       let lineH = igGetTextLineHeight()
       let mark = u32(withAlpha(t.roles[rlHighlight], 110))
       let dl = igGetWindowDrawList()
@@ -588,8 +590,9 @@ proc drawHex(ui: var HeadersUi; id: string; blocks: openArray[RawBlock]; fonts: 
       while ImGuiListClipper_Step(clipper):
         for line in clipper.DisplayStart ..< clipper.DisplayEnd:
           let pos = igGetCursorScreenPos()
+          let x0 = float32(int(pos.x))
           for k in max(first, line * 16) ..< min(first + h.size, line * 16 + 16):
-            let x = pos.x + charW * float32(dumpColumn(k - line * 16))
+            let x = x0 + charW * float32(dumpColumn(k - line * 16))
             if h.nibbles == 0:
               ImDrawList_AddRectFilled(dl, ImVec2_c(x: x - 1, y: pos.y),
                 ImVec2_c(x: x + 2 * charW + 1, y: pos.y + lineH), mark, 0, 0)

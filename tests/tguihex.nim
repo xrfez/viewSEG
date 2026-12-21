@@ -10,6 +10,7 @@
 ## extended textual headers' stanzas; a click on
 ## another shows it. The file is never changed.
 ##
+## Rounding each cell up at 15 px moved the last byte highlight past its digits.
 ## The bytes lit in the dump are the field's: the binary header's sample
 ## interval (file bytes 3216 and 3217) in a big-endian and in a little-endian
 ## SEG-Y file, and a SEG-D BCD field that starts at a low nibble and takes three
@@ -31,9 +32,12 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves hex-*.png there.
 
-import std/[math, monotimes, options, os, times]
+import std/[assertions, importutils, math, monotimes, options, os, times]
 import viewSEG/core/[geometry, state]
-import viewSEG/ui/imgui/app
+import imguin/cimgui
+import viewSEG/ui/imgui/[app, fonts, marks, messages]
+from viewSEG/ui/imgui/headerswindow {.all.} import HeadersUi, HexPick, drawHex
+import viewSEG/view/theme
 import parseSEG
 import viewSEG/view/byteview
 import utils/[fixtures, waiting]
@@ -46,7 +50,59 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
+proc dumpCells() =
+  privateAccess(HeadersUi)
+  privateAccess(HexPick)
+  let ctx = igCreateContext(nil)
+  defer: igDestroyContext(ctx)
+  let io = igGetIO_Nil()
+  io.IniFilename = nil
+  io.DisplaySize = ImVec2_c(x: 1600, y: 900)
+  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  var faces: Fonts
+  var log: Messages
+  let assets = currentSourcePath().parentDir.parentDir / "assets" / "fonts"
+  faces.load(EverforestDark, [assets], log)
+  doAssert faces.files[frMono].len > 0
+  igGetStyle().FontSizeBase = 15
+  for halves in [0, 1]:
+    igNewFrame()
+    igSetNextWindowSize(ImVec2_c(x: 1100, y: 700), 0)
+    discard igBegin("Headers", nil, 0)
+    var ui: HeadersUi
+    var marks: Marks
+    var bytes = newSeq[byte](16)
+    bytes[15] = 0x11
+    ui.hex = HexPick(id: "field", at: 15, size: 1, bytes: bytes, found: true,
+      nibbleStart: halves, nibbles: halves)
+    ui.drawHex("field", [], faces, EverforestDark, marks)
+    faces.push(frMono)
+    doAssert igGetFontSize() == 15
+    let one = ImFontBaked_FindGlyph(igGetFontBaked(), ImWchar(ord('1')))[]
+    faces.pop()
+    # Only the last byte draws 1s. Compare the highlight, including its
+    # outer pixel of padding, to the glyphs in the dump child.
+    let children = igGetCurrentWindow().DC.ChildWindows
+    doAssert children.Size >= 1
+    let buf = children.Data[].DrawList.VtxBuffer
+    let verts = cast[ptr UncheckedArray[ImDrawVert]](buf.Data)
+    var digits: seq[float32] = @[]
+    var edges: seq[float32] = @[]
+    for i in 0..<buf.Size:
+      let v = verts[i]
+      if v.uv.x == one.U0 and v.uv.y == one.V0:
+        digits.add v.pos.x - one.X0
+      if v.col shr 24 == 110:
+        edges.add v.pos.x
+    doAssert digits.len == 2 and edges.len == 4, $digits & " " & $edges
+    doAssert abs(edges[0] - digits[halves] + float32(1 - halves)) < 0.01 and
+      abs(edges[1] - digits[1] - one.AdvanceX - 1) < 0.01,
+      "last byte highlight missed its digits"
+    igEnd()
+    igRender()
+
 proc main*() =
+  dumpCells()
 
   block readings:
     # a field of three nibbles from the low nibble of its first byte

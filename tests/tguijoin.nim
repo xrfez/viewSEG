@@ -76,6 +76,8 @@
 ## Sending an empty edit every frame undid Use 2. Without the reading controls
 ## the selected row could not take the proposal.
 ## Rounding each cell up to a pixel put the last band 29 px past the text at 19 px.
+## Swapping thickness and flags aborted in ImDrawList::AddRect on the first tab.
+## Counting bytes put the tab box one cell too far right after a degree sign.
 ## Leaving the band's origin fractional also missed the first rendered cell.
 ## - the selected file's preview (`previewDrawn`): each line marked as the reader's verdict
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
@@ -120,6 +122,7 @@ from viewSEG/core/app/surveypreview import PreviewSummary
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, fonts, marks, messages, surveypreviewdraw]
+from viewSEG/ui/imgui/style import u32
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
 from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
@@ -1270,7 +1273,8 @@ proc previewCells() =
           ("test.sps", fkSpsSource, 'S'), ("test.x", fkSpsRelation, 'X')]:
         # A wide header leaves room to scroll with all 80 data cells still visible.
         let path = fx.dir / name
-        writeFile(path, "H00 SPS format version num.     SPS " & $rev & ";" & repeat(' ', 180) &
+        let header = "H00 SPS format version num.     SPS " & $rev & ";"
+        writeFile(path, header & "°\t" & repeat(' ', 180) &
           "\n" & letter & repeat('1', 79) & "\n")
         for edited in [false, true]:
           var opts = SpsOptions()
@@ -1308,6 +1312,8 @@ proc previewCells() =
               var cells: seq[float32] = @[]
               var tensY = 0'f32
               var units = 0
+              var tabLeft = high(float32)
+              var tabRight = low(float32)
               var bands: seq[tuple[left, right: float32]] = @[]
               for i in 0..<buf.Size:
                 let v = verts[i]
@@ -1315,6 +1321,9 @@ proc previewCells() =
                   if cells.len == 0: tensY = v.pos.y
                   if units == 0 and v.pos.y > tensY: units = cells.len
                   cells.add v.pos.x - one.X0
+                if v.col == u32(EverforestDark.roles[rlWarning]):
+                  tabLeft = min(tabLeft, v.pos.x)
+                  tabRight = max(tabRight, v.pos.x)
                 # The top edge of each translucent field rectangle.
                 if v.col shr 24 == 80 and i + 3 < buf.Size and
                     verts[i + 1].pos.x > v.pos.x and verts[i + 1].pos.y == v.pos.y:
@@ -1326,6 +1335,12 @@ proc previewCells() =
               doAssert abs(cells[0] - cells[start + 8]) < Tolerance
               for j in 0..7:
                 doAssert abs(cells[units + j] + one.AdvanceX - cells[start + 10 * j]) < Tolerance
+              # The degree sign takes one cell after the ASCII header. The box
+              # straddles the same column as the 1 on the data row below it.
+              let tab = cells[start + header.len]
+              doAssert tabLeft < tabRight and
+                abs((tabLeft + tabRight - one.AdvanceX) / 2 - tab) < 0.1,
+                "tab box missed its cell after °"
               for i, field in p.lines[1].fields:
                 let c = field.columns
                 let label = name & " " & $rev & " " & field.name
