@@ -4,6 +4,7 @@
 ## Skipping the relation field check for default columns kept bare X/O and SPS 2.1
 ## text identifiers. Overwrite then accepted files with no usable relations.
 ## Without the incomplete relation diagnostic, default imports reported no survey records.
+## Unconditional text-name advice blamed missing channels in both SPS revisions.
 ## Omitting the warning hid the unread count.
 ## The format refusal for an empty input gave no count.
 ## Allowing text in chosen SPS 2.1 columns kept an extra X.
@@ -116,6 +117,25 @@ proc main*() =
               doAssert ("Text line and point names count only in SPS 1.0." in words) ==
                 choices.isNone, words
               st.checkSeed()
+      block missingChannel:
+        var failures: seq[string] = @[]
+        for revision in [sps10, sps21]:
+          let first = if revision == sps10: "H00 SPS format version num.     SPS 1.0;\n" else: header
+          var row = relation
+          row.fromChannel = MissingInt
+          for name in ["channel.x", "channel.ops"]:
+            let path = fx.dir / name
+            row.recordType = if name.endsWith(".ops"): 'O' else: 'X'
+            writeFile(path, first & encodeSps(row, revision) & "\n")
+            for overwrite in [false, true]:
+              st.load([input.r, path], overwrite = overwrite)
+              let words = st.joinReport.words.join(" ")
+              doAssert st.joinReport.outcome == joFailed and
+                "channel range and receiver range (1 unread line, nothing imported)." in words, words
+              if "Text line and point names count only in SPS 1.0." in words:
+                failures.add $revision & " " & name & " overwrite=" & $overwrite
+              st.checkSeed()
+        doAssert failures.len == 0, "text advice for missing channel: " & failures.join(", ")
       st.refused([partial], "1 unread line")
       st.refused([partial], "1 unread line", viaCommand = true)
       st.refused([input.s, partial], "1 unread line")

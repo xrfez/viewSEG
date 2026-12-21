@@ -1987,8 +1987,9 @@ changed**. The **Import survey** window goes in the order of the work:
   skips them, so a held station keeps its position. If no line fits the selected columns or forced kind,
   Messages names the missing values and says to set the columns in Import survey; the
   project survey stays as it was. With default columns, Merge and Overwrite also stop
-  if an X or O file has only incomplete records. Messages lists the required fields
-  and reminds you that only SPS 1.0 accepts text names for relations.
+  if an X or O file has only incomplete records. Messages lists the required fields.
+  If a text name alone rules out a record, it explains that only SPS 1.0 accepts
+  text names for relations.
   Name one X relation file per import. When names or reading choices identify two X files,
   the import stops before reading the survey data and leaves the map and project as they were.
   X records (field records,

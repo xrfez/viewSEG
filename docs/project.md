@@ -706,7 +706,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   that its columns are set in Import survey. The entire import leaves the held
   survey as it was. With default columns, if every record in an X or O file is
   incomplete, Merge and Overwrite also refuse the import. Messages lists the
-  required fields and explains that text names count only in SPS 1.0.
+  required fields. If a record would qualify except for a text line or point
+  name, Messages explains that only SPS 1.0 accepts those names.
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
   holds none, no job starts and nothing is said, and the map stays empty. Until it answers,

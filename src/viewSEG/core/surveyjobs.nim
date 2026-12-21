@@ -64,6 +64,7 @@ type Problems = object
   told, more: int
   attempted: set[SurveyContent] # Selected SPS record kinds before incomplete rows are skipped.
   unreadPoints, unreadRelations: int
+  refusedTextName: bool
 
 proc note(p: var Problems; severity: Severity; text: string; loc = Location()) =
   if p.told < MaxProblems:
@@ -280,9 +281,13 @@ proc selectRecords(part: var SpsFile; wanted: set[SurveyContent]; domain: Relati
     result = not (q.easting.isNaN or q.northing.isNaN) and
       (not q.line.isNaN or q.lineName.len > 0) and (not q.point.isNaN or q.pointName.len > 0))
   let revision = part.revision
+  var refusedTextName = p.refusedTextName
   part.relations.keepIf(proc (r: SpsRelation): bool =
     attempted.incl r.relationKind(domain)
-    result = r.relationFits(revision))
+    result = r.relationFits(revision)
+    # Only the name rule changes in 1.0. A missing channel still fails it.
+    refusedTextName = refusedTextName or (not result and r.relationFits(sps10)))
+  p.refusedTextName = refusedTextName
   p.attempted = attempted
   p.unreadPoints += pointsBefore - part.points.len
   p.unreadRelations += relationsBefore - part.relations.len
@@ -1047,7 +1052,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## Incomplete SPS points and X/O records count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
   ## A default X/O file with only incomplete relations raises an error naming the required
-  ## fields and the SPS revision that accepts text names. The caller owns rollback of staged parts.
+  ## fields. It mentions SPS 1.0 only if a text name alone disqualified a record.
+  ## The caller owns rollback of staged parts.
   assertWorkerThread()
   let path = spec.path
   let name = path.extractFilename
@@ -1120,17 +1126,21 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     parsed.unread += problems.unreadPoints + problems.unreadRelations
     if selected and contents == {}:
       raise newException(IOError, noLineFits(name, fitWords(spec.choices), parsed.unread))
-    if contents == {} and parsed.draft.headers.len > 0:
-      let named = namedKind(name)
-      if named == fkSpsReceiver: parsed.draft.contents = "R"
-      elif named == fkSpsSource: parsed.draft.contents = "S"
-    for content in contents: parsed.draft.contents.add $content
-    if parsed.draft.contents.len == 0:
-      if problems.unreadRelations > 0:
-        raise newException(IOError, noLineFits(name, RelationFields, parsed.unread) &
-          " Text line and point names count only in SPS 1.0.")
-      raise newException(IOError, name & " has no survey records (" &
-        unreadLines(parsed.unread) & ")")
+    else:
+      if contents == {} and parsed.draft.headers.len > 0:
+        let named = namedKind(name)
+        if named == fkSpsReceiver: parsed.draft.contents = "R"
+        elif named == fkSpsSource: parsed.draft.contents = "S"
+      for content in contents: parsed.draft.contents.add $content
+      if parsed.draft.contents.len == 0:
+        if problems.unreadRelations > 0:
+          var message = noLineFits(name, RelationFields, parsed.unread)
+          if problems.refusedTextName:
+            message.add " Text line and point names count only in SPS 1.0."
+          raise newException(IOError, message)
+        else:
+          raise newException(IOError, name & " has no survey records (" &
+            unreadLines(parsed.unread) & ")")
   else:
     refuseNonSurvey(name, info.size == 0)
   let after = fs.getFileInfo(path)
