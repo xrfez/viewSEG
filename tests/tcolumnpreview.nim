@@ -1,3 +1,5 @@
+## Excluding the left edge or including the right chose the wrong band at a boundary.
+## Keeping the first series colour lost the field palette and its repeat.
 ## Removing the summary hold failed with "rejected ranges queued a summary".
 ## Removing the preview hold failed with "rejected ranges queued a preview job".
 ## Letting a rejected summary update the selection cleared another file's reading.
@@ -31,6 +33,7 @@ import viewSEG/core/[filekinds, jobs, join, project, state]
 import viewSEG/core/app/[surveypreview, surveyrequest]
 from viewSEG/core/inbox import Msg, mkSurveyPreview
 import viewSEG/view/columnbands
+from viewSEG/view/theme import EverforestDark, withAlpha
 import utils/[faultyfs, waiting]
 
 when defined(posix):
@@ -86,6 +89,13 @@ proc main*() =
     doAssert findField(bands, 55) == 0, "the final easting column selects easting"
     doAssert findField(bands, 56) == 2, "column 56 selects northing"
     doAssert findField(bands, 46) == -1, "a gap has no field"
+    doAssert bands.findFieldAt(368) == 0, "left band edge must be included"
+    doAssert bands.findFieldAt(440) == 2, "right band edge must be excluded"
+    doAssert bands.findFieldAt(367) == -1, "a gap has no band"
+    doAssert bands.findFieldAt(-1) == -1, "no band before column one"
+    for i in 0..13:
+      doAssert EverforestDark.fieldColour(i) == EverforestDark.series[i mod 8].withAlpha(80),
+        "wrong colour for field " & $i
     doAssert columnBands(SpsPreviewLine(kind: slHeader), 8).len == 0
 
   block ruler:

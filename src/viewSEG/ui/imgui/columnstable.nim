@@ -8,14 +8,11 @@ from ../../core/app/surveypreview import hasSpsReading
 from ../../core/app/surveyrequest import SpsChoices, atSpecification, backToSpecification,
   initSpsChoices, problems, withColumns
 from ../../view/fieldtable import editedColumns, FieldRow, fieldRows
-from ../../view/theme import Theme, rlError, withAlpha
+from ../../view/columnbands import fieldColour
+from ../../view/theme import Theme, rlError
 import marks, style
 
 const ColumnsWidth* = 27'f32 ## Pane width in font-size units.
-
-func fieldColour*(t: Theme; field: Natural): ImU32 {.inline.} =
-  ## The chip and band colour for a zero-based field in specification order.
-  u32(t.series[field mod t.series.len].withAlpha(80))
 
 proc box(name, side: string; at: float32; value: int; failed: bool;
     marks: var Marks): Option[int] =
@@ -91,7 +88,7 @@ proc drawColumns*(kind: FileKind; p: SpsPreview; lineIndex: int; opts: SpsOption
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, false)
       for i, row in rows:
         let name = if row.relation: $row.link else: $row.point
-        let colour = t.fieldColour(i)
+        let colour = u32(t.fieldColour(i))
         let pos = igGetCursorScreenPos()
         let side = igGetFontSize() * 0.7'f32
         let a = ImVec2_c(x: pos.x, y: pos.y + (igGetFrameHeight() - side) / 2)

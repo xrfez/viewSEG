@@ -67,7 +67,7 @@ proc drawLine(line: SpsPreviewLine; read, picked: bool; pos: ImVec2_c; x0, cell,
   let flagged = line.verdict in {lvWarned, lvUnread}
   if not dimmed:
     for band in line.columnBands(cell):
-      let colour = t.fieldColour(band.field)
+      let colour = u32(t.fieldColour(band.field))
       let a = ImVec2_c(x: x0 + band.x0, y: pos.y)
       let b = ImVec2_c(x: x0 + band.x1, y: pos.y + height)
       ImDrawList_AddRectFilled(draw, a, b, colour, 0, 0)
@@ -199,7 +199,7 @@ proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, hei
             result = some(int(x / cell) + 1)
         let field = line.columnBands(cell).findFieldAt(x)
         if field >= 0:
-          let label = if line.recordType in {'X', 'O'}: RelationLabels[SpsRelationField(field)]
+          let label = if line.kind == slRelation: RelationLabels[SpsRelationField(field)]
             else: PointLabels[SpsPointField(field)]
           let value = line.fields[field]
           var tip = label & ", columns " & $value.columns

@@ -150,6 +150,8 @@
 ## or a second name click left it selected. Gutter and past-end clicks changed its range
 ## without the bounds. Ignoring the field kind accessed a point on a relation. Without
 ## either option check an empty selection or absent click was unpacked.
+## Suppressing held tips lost the last readable Easting range. Ignoring horizontal scroll
+## or choosing labels by record letter lost the wide relation's Source line tip.
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
 ## With the example files present it also saves the land record joined with its S, R and X files
@@ -1599,6 +1601,12 @@ proc previewHeight() =
             "overlap enabled the old proposal"
           doAssert Sentence in f.markNames("join.details survey.s ")[0], "row omitted the overlap"
           f.checkFooter("survey.s: " & Sentence & ".")),
+      Step(name: "hover the last readable range", act: proc (f: FrameInfo) =
+        f.moveMouse(f.markOf("join.preview.band 15 easting").centre),
+        done: proc (f: FrameInfo): bool =
+        doAssert f.markNames("join.preview.tip ") == @["join.preview.tip Easting, columns 48-55"],
+          "held tip lost the last readable Easting range"
+        result = true),
       Step(name: "correct Easting To", act: proc (f: FrameInfo) =
         f.click(f.markOf("join.column easting To").centre),
         done: proc (f: FrameInfo): bool = f.typing),
@@ -1807,6 +1815,35 @@ proc previewCells() =
       "the horizontal scrollbar must account for the width taken by vertical scrolling"
     igEnd()
     igRender()
+  block wideRelation:
+    # The reader limits ranges to 80. Supply wider geometry directly and leave the
+    # record letter unset so the hover must use the reader's line kind.
+    var line = SpsPreviewLine(number: 1, kind: slRelation, verdict: lvData,
+      text: repeat('1', 160), fields: newSeq[SpsPreviewField](ord(high(SpsRelationField)) + 1))
+    line.fields[ord(rfSrcLine)] = SpsPreviewField(name: "srcLine",
+      columns: Columns(first: 101, last: 108))
+    let p = SpsPreview(revision: sps21, lines: @[line])
+    var pick: ColumnPick
+    for frame in 0..2:
+      igNewFrame()
+      igSetNextWindowSize(ImVec2_c(x: 1000, y: 760), 0)
+      discard igBegin("Wide relation", nil, ImGui_WindowFlags_NoScrollbar.cint)
+      var marks: Marks
+      discard drawSurveyPreview("survey.x", fkSpsRelation, some(p), "", "", SpsOptions(),
+        true, 0, faces, EverforestDark, marks, pick)
+      let child = linesChild(igGetCurrentWindow())
+      let band = marks.filterIt(it[0] == "join.preview.band 1 srcLine")[0][1]
+      case frame
+      of 0:
+        igSetScrollX_WindowPtr(child, 90 * band.size.x / 8)
+      of 1:
+        doAssert child.Scroll.x > 80 * band.size.x / 8, "preview did not scroll past 80"
+        ImGuiIO_AddMousePosEvent(io, band.centre.x, band.centre.y)
+      else:
+        doAssert marks.anyIt(it[0] == "join.preview.tip Source line, columns 101-108"),
+          "scrolled relation tip missed Source line"
+      igEnd()
+      igRender()
   block heldRelation:
     var columns = specRelationColumns(sps21)
     columns[rfSrcLine] = Columns()

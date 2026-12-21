@@ -2,6 +2,8 @@
 ## horizontal positions start at the left edge of the text.
 
 from parseSEG/survey/sps import Columns, SpsPreviewLine
+from ../core/geometry import Rgba
+from ./theme import Theme, withAlpha
 
 type
   ColumnBand* = object
@@ -14,6 +16,10 @@ type
     ## The two rows of a column's ruler, positioned at the left of its cell.
     x*: float32        ## Left edge in pixels.
     tens*, ones*: char ## The tens row is blank between multiples of ten.
+
+func fieldColour*(t: Theme; field: Natural): Rgba {.inline.} =
+  ## Return the chip and band colour, cycling through the palette in field order.
+  t.series[field mod t.series.len].withAlpha(80)
 
 func columnBands*(line: SpsPreviewLine; cellWidth: float32): seq[ColumnBand] =
   ## The bands of the line's assigned fields, in field order. `cellWidth` is the
