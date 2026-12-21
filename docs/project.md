@@ -390,6 +390,11 @@ comment, a blank line) is dimmed. A data line with a field warning is marked `?`
 that does not read is marked `!`, and the failing fields of both are underlined. Under the
 lines the preview gives the reader's counts: data lines, those with warnings, and unread
 lines.
+
+**Import** is dimmed if a ticked file has invalid column ranges or its kind is
+still unknown after your choices, but a warning above **Import** about no data
+in the first 200 lines lets you proceed because later lines may hold records.
+
 For an SPS file, **Header rows** starts at the project's saved count or zero.
 **Use n** copies the reader's proposal into the box. The proposal counts the lines
 above the first station with coordinates or the first relation with its required values.

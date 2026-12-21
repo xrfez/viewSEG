@@ -64,6 +64,8 @@
 ## during a rematch and replace the R and X layers despite its S label.
 ## Requiring a recognised prefix in the direct join refused the chosen SPS kind.
 ## The same prefix check in the map-only reader left the receivers off the map.
+## Changing the reader's no-line sentence broke the saved-choice refusal for
+## a remote join, Update and Import again.
 ## Dropping the format check let the same file through without a choice.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
@@ -277,6 +279,32 @@ proc main*() =
         doAssert saved.settle(saved.joinReport.serial > before and not saved.importing)
         doAssert saved.joinReport.outcome == joJoined,
           "the agent's join refused the saved SPS kind: " & saved.words
+
+        privateAccess(AppState)
+        privateAccess(ProjectState)
+        saved.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+        writeFile(path, "Survey title\nA broken\n")
+        const reason = "forced.stations has no line with a line, a point, an easting and northing"
+        var refusals: seq[string] = @[]
+        for action in [ckJoin, ckUpdateSurvey, ckImportAgain]:
+          let serial = saved.joinReport.serial
+          case action
+          of ckJoin:
+            let reply = saved.runCommand(Frontend(), $(%*{"kind": "join geometry",
+              "joinFiles": [{"path": path, "kind": "SPS"}]}), applied)
+            doAssert applied and not parseJson(reply)["isError"].getBool, reply
+          of ckUpdateSurvey:
+            saved.project.originals = @[OriginalLook(path: path, state: osChanged)]
+            saved.apply Command(kind: ckUpdateSurvey)
+          else:
+            saved.project.doc.unheld = saved.project.doc.survey
+            saved.project.doc.survey = @[]
+            saved.apply Command(kind: ckImportAgain)
+          doAssert saved.settle(saved.joinReport.serial > serial and not saved.importing),
+            $action & " did not finish"
+          doAssert saved.joinReport.outcome == joFailed, $action & " accepted an unread file"
+          refusals.add saved.words
+        doAssert refusals.allIt(reason in it), "reader refusal missing: " & $refusals
 
   block twoRelationFiles:
     withFixtures fx:

@@ -109,6 +109,8 @@
 ## Without the single-module check, `export command, appstate except Pending` reported
 ## two problems. Without the list of known names, `importsPointDown` rejected `crsstate.placeOf`.
 ## Omitting the FlowLong entry for the moved editTraces failed because it is 112 lines.
+## Omitting either surveygate entry made importsPointDown reject the corresponding
+## import of the reading choices or preview summary.
 ## Without the transfer flow's AllowedImports entries, importsPointDown reported its
 ## imports of core/flows/base and core/flows/files.
 ## Omitting stepTrace from FlowLong failed the check on its 61 lines in the plots flow.
@@ -165,6 +167,9 @@ const
     ("core/app/shottable", "core/app/shotcalls"),
     # The window edits the same SpsChoices value that Import reads.
     ("core/app/surveydraft", "core/app/surveyrequest"),
+    # Import checks the row's reading choices and uses its existing summary.
+    ("core/app/surveygate", "core/app/surveypreview"),
+    ("core/app/surveygate", "core/app/surveyrequest"),
     ("core/app/surveystate", "core/app/joinreports"),
     ("core/app/surveystate", "core/app/shottable"),
     ("core/app/surveystate", "core/app/surveycount"),

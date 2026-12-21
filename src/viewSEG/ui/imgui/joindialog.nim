@@ -6,7 +6,9 @@
 ## After the survey files and preview, Match to names the open file whose
 ## traces to match. Coordinates and units and Line names and channels start
 ## collapsed. Import uses their settings whether open or closed. Warnings about
-## units, headers and line mappings stay in the footer above Import. Last import
+## units, headers, line mappings and file readings stay above Import. Invalid
+## columns and unknown file kinds disable Import. A preview without data only
+## warns because later lines may hold records. Last import
 ## shows the report and offers "Select unmatched traces" for a partial match.
 ## The window opens in merge mode. While a project is open it offers overwrite
 ## and previews what that overwrite would replace.
@@ -45,6 +47,8 @@ from explainmenu import TipWidth
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, state]
 from ../../core/app/surveyrequest import SpsChoices
+import ../../core/app/surveygate
+from ../../core/app/surveypreview import PreviewSummary
 import ../../view/[surveyrows, theme]
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
@@ -283,10 +287,11 @@ func source(row: SurveyHead; st: AppState): PreviewSource =
     kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
 
 proc drawDetails(ui: JoinUi; st: AppState; row: SurveyHead; loaded: string; t: Theme;
-    marks: var Marks) =
+    marks: var Marks): PreviewSummary =
   let path = row.file.path
   let job = if ui.previewed.path == path: ui.previewJob else: ui.summaries.getOrDefault(path).job
-  let words = row.details(loaded, st.previewSummary(job))
+  result = st.previewSummary(job)
+  let words = row.details(loaded, result)
   igSameLine(0, -1)
   dim(words, t)
   marks.mark("join.details " & path.extractFilename & " " & words)
@@ -366,6 +371,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ImGui_ChildFlags_NavFlattened.cint, 0)
     # -- the survey files
     igSeparatorText("Survey files")
+    var gate = ImportGate()
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
     var rows: seq[SurveyHead] # every file row, ticked or not, in order
     var selectors: seq[(ImVec2_c, ImVec2_c)]
@@ -418,10 +424,11 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         marks.marked("join.survey " & l.name)
         marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
-        ui.drawDetails(st, row, l.summary, t, marks)
+        let summary = ui.drawDetails(st, row, l.summary, t, marks)
         igPopID()
         if on:
           files.add st.importRow(row.file)
+          gate.checkRow(row, files[^1].choices.get(l.spsChoices), summary)
           heads.add(if useLayerUnit and not changed: loadedHead else: cached)
     # A file added that is on the map now (Import loaded it) is listed with
     # the loaded ones, ticked: not twice.
@@ -450,9 +457,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.mark("join.added " & ui.added[a].path.extractFilename)
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
-      ui.drawDetails(st, row, "", t, marks)
+      let summary = ui.drawDetails(st, row, "", t, marks)
       igPopID()
       files.add st.importRow(ui.added[a])
+      gate.checkRow(row, files[^1].choices.get(SpsChoices()), summary)
     if drop >= 0:
       result.commands.add Command(kind: ckSurveyDraft, draftFile: ui.added[drop])
       ui.added.delete(drop)
@@ -684,7 +692,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     for p in ui.lineProblems:
       wrapped(p & ". Check Line names and channels.", warning)
       marks.mark("join.line problem")
-    let can = not busy and files.len > 0
+    for sentence in gate.sentences:
+      wrapped(sentence, warning)
+      marks.mark("join.gate " & sentence)
+    let can = not busy and files.len > 0 and gate.allowed
     let sendOverwrite = sendsOverwrite(ui.overwrite, st.inProject)
     igBeginDisabled(not can)
     if igButton((IconSurvey & "  Import").cstring, ImVec2_c(x: 0, y: 0)) and ui.focus.acts and

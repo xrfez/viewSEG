@@ -41,7 +41,7 @@
 ## drawn whatever the header, "line options start open".
 ## Without the relation-file check, Import starts when two X files are selected.
 ## Without .x01 among the relation endings, Import accepted line.x01 beside a.x
-## when the contents of line.x01 were unknown. With only headers in the first
+## when only its name identified it as a relation file. With only headers in the first
 ## 4 KiB, Add also missed the SPS X kind of line.x01.
 ## The old survey and SPS filters hide .o, .o01, .x01 and .r01 in Add files.
 ## Without the overwrite checkbox, the project import offers no overwrite.
@@ -85,6 +85,12 @@
 ## `followsReader` holds every line in view to the reader's verdict and the sentences to
 ## the reader's counts: the window has no rule of its own to drift from them.
 ## The old read-as and revision labels claim detection for a held file with saved choices.
+## Omitting the footer check hid the unknown kind, invalid draft and empty preview.
+## Ignoring the refusal let a click send an unknown file. Skipping a loaded row
+## let its invalid draft through. Unticking it must clear the refusal.
+## Stopping at an unknown file hid the next file's empty preview.
+## The late station still has to reach the map after the preview warns.
+## Clicking as the retry warning appeared missed the button during footer layout.
 ## With the old blank selectors the added rows have no visible selection controls.
 ## With index-based IDs, removing the preceding file changes the surviving selector's ID.
 ##
@@ -388,7 +394,7 @@ proc refuseTwoRelations(second: string) =
     let sps = fx.surveySps()
     let (a, b) = (fx.dir / "a.x", fx.dir / second)
     copyFile(sps.x, a)
-    if second == "line.x01": writeFile(b, "unrecognised contents\n")
+    if second == "line.x01": writeFile(b, "H00 SPS format version num.     SPS 2.1;\n")
     else: copyFile(sps.x, b)
     let refusal = "Name one relation file: a.x and " & second & " both hold relations"
     var steps: seq[Step] = @[]
@@ -402,6 +408,15 @@ proc refuseTwoRelations(second: string) =
         if e.text == refusal: return true
       result = false)
     drive(steps, @[], fx.dir, dialogs = answer)
+
+proc checkFooter(f: FrameInfo; sentence: string) =
+  let warning = f.markOf("join.gate " & sentence)
+  let window = f.markOf("join")
+  let button = f.markOf("join.run")
+  doAssert warning.size.y > 0 and warning.pos.y >= window.pos.y and
+    warning.pos.y + warning.size.y <= button.pos.y and
+    button.pos.y + button.size.y <= window.pos.y + window.size.y,
+    "missing footer warning for " & sentence & " Got " & $f.markNames("join.gate ")
 
 proc overwriteSurvey() =
   withFixtures fx:
@@ -464,7 +479,12 @@ proc overwriteSurvey() =
           f.core.project.doc.store.relations > 0, "refusing the overwrite changed the survey"
         doAssert f.core.log.allIt("Replaces the whole survey" notin it.text and
           "replaced" notin it.text), "a refused overwrite said the survey was replaced")
+    const noData = "survey.r has no data line in its first 200 lines."
+    steps.add Step(name: "preview the refused file with its saved reading",
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      f.markNames("join.gate " & noData).len == 1)
     steps.add Step(name: "overwrite with the box on", act: proc (f: FrameInfo) =
+      f.checkFooter(noData)
       writeFile(sps.r, validReceivers)
       f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
       result = f.finished()
@@ -475,6 +495,9 @@ proc overwriteSurvey() =
           f.core.project.doc.store.relations == 0,
           "overwrite kept the unselected survey records"
         doAssert f.core.log.anyIt("the project now holds no relations" in it.text))
+    steps.add Step(name: "the restored file clears the preview warning",
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      f.markNames("join.gate ").len == 0 and f.core.latestSurveyPreviewReceived)
     steps.add Step(name: "close Import survey", act: clickMark("join.close"),
       done: proc (f: FrameInfo): bool = f.markOf("join.run").size.x == 0)
     steps.add openImport()
@@ -706,18 +729,26 @@ proc kindAtImport(name, text, label: string; expected: FileKind; match = false) 
         doAssert ("columns: specification" in details[0]) == (expected != fkP1),
           "only SPS readings have columns"
         doAssert f.markOf("join.preview.kind:" & label).size.x > 0, name & " preview " & label
+        if expected != fkUnknown and name != "late.s":
+          doAssert f.markNames("join.gate ").len == 0, "unexpected warning for " & name
         if expected == fkP1:
           doAssert f.core.latestSurveyPreview.get.lines[0].kind == slOther,
             "P1 preview read as SPS")
+    if name == "late.s":
+      steps.add Step(name: "check the measured footer", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        f.checkFooter("late.s has no data line in its first 200 lines.")
+        result = true)
     steps.add Step(name: "import " & name, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
-      result = f.core.joinReport.serial > 0 and not f.core.importing
-      if result:
-        let layer = f.core.survey.findFile(path)
-        if expected == fkUnknown:
-          doAssert layer < 0 and f.core.log.anyIt("not an SPS or SEG P1 file" in it.text),
-            name & " should be refused: " & f.core.joinReport.words.join(" ")
-        else:
+      if expected == fkUnknown:
+        f.checkFooter(name & " is not an SPS or SEG P1 file.")
+        doAssert f.core.joinReport.serial == 0 and not f.core.importing, "unknown file sent"
+        result = true
+      else:
+        result = f.core.joinReport.serial > 0 and not f.core.importing
+        if result:
+          let layer = f.core.survey.findFile(path)
           doAssert layer >= 0 and f.core.survey.layers[layer].kind == expected,
             name & " imported as a different kind: " & f.core.joinReport.words.join(" "))
     let paths = if match: @[fx.stationsSegd()] else: @[]
@@ -734,6 +765,8 @@ proc importKinds() =
   kindAtImport("long.p190", long, "SEG P1", fkP1, match = true)
   kindAtImport("long.ukooa", long, "unknown", fkUnknown)
   kindAtImport("land.dat", p1, "SEG P1", fkP1, match = true)
+  kindAtImport("late.s", repeat("H title\n", 200) & readFile(samples / "land.s"),
+    "SPS S", fkSpsSource)
   kindAtImport("land.s", readFile(samples / "land.s"), "SPS S", fkSpsSource)
   kindAtImport("land.r", readFile(samples / "land.r"), "SPS R", fkSpsReceiver)
   let relations = readFile(samples / "land.x")
@@ -841,6 +874,15 @@ proc previewDrawn() =
       let jobs = f.core.jobs.list
       doAssert jobs.allIt(it.spec.title != "Summarize good.s"), "duplicate selection"
       doAssert jobs.countIt(it.spec.title == "Summarize bad.s") <= 1, "repeated summary")
+    proc summariesReady(f: FrameInfo): bool =
+      f.core.jobs.active.len == 0
+    proc checkUnselected(f: FrameInfo): bool =
+      f.checkFooter("gone.s has no data line in its first 200 lines.")
+      result = true
+    steps.add Step(name: "finish the summaries", act: proc (f: FrameInfo) = discard,
+      done: summariesReady)
+    steps.add Step(name: "an unselected file has no data", act: proc (f: FrameInfo) = discard,
+      done: checkUnselected)
     var requestedBad = false
     steps.add Step(name: "a file with a bad line", minFrames: 1, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
@@ -932,6 +974,7 @@ proc previewDrawn() =
         result = f.core.latestSurveyPreview.get.lines[2].recordType == 'R'
         if result:
           doAssert sawOldLines, "missed the reread"
+          doAssert f.markNames("join.gate titled.s").len == 0, "forced SPS kind refused"
           doAssert f.has("join.proposal.disabled false"), "new proposal stayed disabled"
         else:
           sawOldLines = true
@@ -952,6 +995,25 @@ proc previewDrawn() =
       result = not f.has("join.select titled.s")
       if result:
         doAssert f.core.importRow(JoinFile(path: titled)).choices.isNone, "removed row kept draft")
+    var columns = specPointColumns(sps21)
+    columns[pfEasting] = Columns()
+    let invalid = initSpsChoices(pointColumns = some(columns))
+    steps.add Step(name: "an unselected draft lacks easting", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: gone, choices: some(
+          invalid)))),
+      done: proc (f: FrameInfo): bool =
+      f.checkFooter("gone.s: " & $columns.check()[0] & ".")
+      doAssert f.markNames("join.gate ").len == 1, "duplicate warning"
+      result = true)
+    steps.add Step(name: "Import stays off", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      doAssert not f.core.importing and f.core.joinReport.serial == 0, "blocked import started"
+      result = true)
+    steps.add Step(name: "restore the draft", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: gone))),
+      done: summariesReady)
+    steps.add Step(name: "the preview warning returns", act: proc (f: FrameInfo) = discard,
+      done: checkUnselected)
     steps.add Step(name: "SPS 1.0 relation fields", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select named.x").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.preview.line 3") and not f.has("join.preview.line 4")
@@ -1070,6 +1132,18 @@ proc previewHeldChoices() =
           f.markOf("join.read as receivers").size.x > 0 and
           f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0,
           "the saved settings look detected")
+    var columns = specPointColumns(sps21)
+    columns[pfNorthing] = Columns()
+    let bad = some(initSpsChoices(pointColumns = some(columns)))
+    steps.add Step(name: "invalid columns on the loaded row", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: bad))),
+      done: proc (f: FrameInfo): bool =
+      f.checkFooter("held.r: " & $columns.check()[0] & ".")
+      result = true)
+    steps.add Step(name: "untick the selected row", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.survey held.r").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.gate ").len == 0, "unticked draft checked"
+      result = true)
     drive(steps, @[], fx.dir, persist = true)
 
 proc main*() =
