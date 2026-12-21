@@ -38,7 +38,7 @@
 ## file keeps its lines, including when selected while unticked.
 ## Its preview fills the spare height in whole rows under a pinned ruler, with field bands
 ## and dimmed headers.
-## Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
+## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
 ## Fits inside the main window when opened and can be dragged out afterward.
 ## Tab moves between its controls. Import and Select act only in a window

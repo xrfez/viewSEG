@@ -115,6 +115,11 @@
 ## saved size as the kept size lost the initial size.
 ## With the fixed-height box, making the window taller showed no more lines.
 ## Leaving the ruler in the scrolling content moved it outside the box.
+## Without the Columns pane Easting has no From box and P1 lacks its fixed-column note.
+## Enabling live changes published a number before Enter. Hiding the boxes after a
+## rejected range prevented correction. Without committing the edit, the band and file
+## summary still use the specification. Taking the whole width missed the scrollbar.
+## Unconditionally returning the pane result discarded edits to Header rows.
 ## The old first size and partial row height failed the preview layout checks.
 ## Without the minimum row count, a short window tried to draw a negative number of rows.
 ## A window just wide enough without its vertical scrollbar lost the last column when
@@ -138,6 +143,7 @@ from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, fonts, marks, messages, surveypreviewdraw]
 from viewSEG/ui/imgui/style import u32
+from viewSEG/ui/imgui/columnstable import ColumnsWidth
 from viewSEG/ui/imgui/joindialog import sendsOverwrite
 from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
@@ -1094,6 +1100,9 @@ proc previewDrawn() =
           "the P1 under a .dat name drew an SPS reading"
         doAssert f.markNames("join.preview.gutter ! ").len == 0 and
             f.markNames("join.preview.dim ").len == 0, "a P1 line carries an SPS verdict"
+        doAssert f.has("join.columns:SEG P1 is read in the format's fixed columns; " &
+          "they cannot be changed here."), "missing fixed columns note"
+        doAssert f.markNames("join.column ").len == 0, "P1 showed column boxes"
         f.shot("preview-p1-dat.png"))
     steps.add Step(name: "a P1 named .txt has a P1 preview", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select land.txt").centre), done: proc (f: FrameInfo): bool =
@@ -1360,6 +1369,11 @@ proc previewHeldChoices() =
           "Import kept held.r")
     drive(steps, @[], fx.dir, persist = true)
 
+proc linesChild(win: ptr ImGuiWindow): ptr ImGuiWindow =
+  let children = win.DC.ChildWindows
+  doAssert children.Size == 2, "expected Columns and lines"
+  result = cast[ptr UncheckedArray[ptr ImGuiWindow]](children.Data)[1]
+
 proc previewHeight() =
   withFixtures fx:
     let survey = fx.surveySps()
@@ -1374,7 +1388,7 @@ proc previewHeight() =
     proc checkRows(f: FrameInfo) =
       let box = f.markOf("join.preview.box")
       let win = igFindWindowByName("###join")
-      let child = win.DC.ChildWindows.Data[].DC.ChildWindows.Data[]
+      let child = linesChild(win.DC.ChildWindows.Data[])
       let clipBottom = (child.InnerClipRect.Max.y - igGetMainViewport().Pos.y) *
         igGetIO_Nil().DisplayFramebufferScale.y
       for name in f.markNames("join.preview.line "):
@@ -1416,6 +1430,50 @@ proc previewHeight() =
           failures.add "a taller Import survey window does not draw more lines"
         firstLine = lines[0]
         f.checkRows()),
+      Step(name: "show line 15", act: proc (f: FrameInfo) =
+        igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: 960), 0),
+        done: proc (f: FrameInfo): bool =
+        f.markOf("join.preview.band 15 easting").size.x > 0),
+      Step(name: "edit Easting From", act: proc (f: FrameInfo) =
+        let box = f.markOf("join.column easting From")
+        doAssert box.size.x > 0, "missing Easting From"
+        doAssert box.pos.x < f.markOf("join.preview.box").pos.x
+        f.click(box.centre), done: proc (f: FrameInfo): bool = f.typing),
+      Step(name: "type 48", minFrames: 4, act: proc (f: FrameInfo) =
+        f.typeText("48"), done: proc (f: FrameInfo): bool =
+        doAssert f.core.latestSurveyPreviewOptions.pointColumns.isNone,
+          "typing changed columns before leaving"
+        result = true),
+      Step(name: "accept Easting From", act: proc (f: FrameInfo) =
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false), done: proc (f: FrameInfo): bool =
+        let details = f.markNames("join.details survey.s ")
+        result = details.len == 1 and "columns: CHANGED (1)" in details[0]
+        if result:
+          let east = f.markOf("join.preview.band 15 easting")
+          let north = f.markOf("join.preview.band 15 northing")
+          doAssert east.size.x > 0, "line 15 disappeared after editing"
+          doAssert abs(east.pos.x - (north.pos.x -
+            8 * north.size.x / 10)) < 1, "Easting does not start at column 48"),
+      Step(name: "edit Easting To", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column easting To").centre),
+        done: proc (f: FrameInfo): bool = f.typing),
+      Step(name: "invert Easting", act: proc (f: FrameInfo) =
+        f.typeText("46"), done: proc (f: FrameInfo): bool = true),
+      Step(name: "click away from To", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.preview.box").centre), done: proc (f: FrameInfo): bool =
+        result = f.markOf("join.preview.failed").size.x > 0
+        if result:
+          doAssert f.markOf("join.column easting To").size.x > 0, "cannot correct rejected range"),
+      Step(name: "correct Easting To", act: proc (f: FrameInfo) =
+        f.click(f.markOf("join.column easting To").centre),
+        done: proc (f: FrameInfo): bool = f.typing),
+      Step(name: "restore To", act: proc (f: FrameInfo) =
+        f.typeText("55"), done: proc (f: FrameInfo): bool = true),
+      Step(name: "tab out of To", act: proc (f: FrameInfo) =
+        f.pressKey(skTab, true)
+        f.pressKey(skTab, false), done: proc (f: FrameInfo): bool =
+        f.markOf("join.preview.band 15 easting").size.x > 0),
       Step(name: "point into the lines box", act: proc (f: FrameInfo) =
       f.moveMouse(f.markOf("join.preview.box").centre),
       done: proc (f: FrameInfo): bool = true),
@@ -1467,7 +1525,8 @@ proc previewCells() =
     let style = igGetStyle()
     # Eighty columns plus six gutter cells, with padding in both windows and
     # room for half a scrollbar. It fits one row until there is more to scroll.
-    let width = ceil(86 * cell + 4 * style.WindowPadding.x + style.ScrollbarSize / 2)
+    let width = floor(ColumnsWidth * igGetFontSize()) + style.ItemSpacing.x +
+      ceil(86 * cell + 4 * style.WindowPadding.x + style.ScrollbarSize / 2)
     igSetNextWindowSize(ImVec2_c(x: width, y: 500), 0)
     discard igBegin("Preview scrollbars", nil, ImGui_WindowFlags_NoScrollbar.cint)
     let p = previewSps(repeat("H00 SPS format version num.     SPS 2.1;\n", n), SpsOptions())
@@ -1475,7 +1534,7 @@ proc previewCells() =
     var marks: Marks
     discard drawSurveyPreview("survey.r", fkSpsReceiver, some(p), "", "", SpsOptions(),
       true, 1000, faces, EverforestDark, marks)
-    let child = igGetCurrentWindow().DC.ChildWindows.Data[]
+    let child = linesChild(igGetCurrentWindow())
     doAssert child.ScrollbarX == (n == 2),
       "the horizontal scrollbar must account for the width taken by vertical scrolling"
     igEnd()
@@ -1504,14 +1563,12 @@ proc previewCells() =
             igGetStyle().FontSizeBase = size
             for scroll in [0, 32]:
               igNewFrame()
-              igSetNextWindowSize(ImVec2_c(x: 1100, y: 700), 0)
+              igSetNextWindowSize(ImVec2_c(x: 1500, y: 700), 0)
               discard igBegin("Preview", nil, 0)
               var marks: Marks
               discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, 0, faces,
                 EverforestDark, marks)
-              let children = igGetCurrentWindow().DC.ChildWindows
-              doAssert children.Size == 1
-              let child = children.Data[]
+              let child = linesChild(igGetCurrentWindow())
               doAssert child.ScrollbarX, "a wide preview has no horizontal scrollbar"
               doAssert child.ScrollMax.y == 0, "the horizontal scrollbar cuts a preview row"
               doAssert child.Scroll.x == scroll.float32

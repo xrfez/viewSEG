@@ -401,6 +401,14 @@ lines.
 still unknown after your choices, but a warning above **Import** about no data
 in the first 200 lines lets you proceed because later lines may hold records.
 
+**Columns** sits to the left of the lines. For SPS it lists the fields of the first
+data line, or the file's kind when there is no data line. R and S use point fields,
+X and O use relation fields. An asterisk marks a required field. Type the first
+and last column numbers in **From** and **To**, counting from 1 and including both
+ends. Press Enter or Tab, or click elsewhere, to apply a box and reread the preview.
+Clear either box to omit a field. The first edit starts from the preview revision's
+specification unless the file already has chosen ranges. SEG P1 uses fixed columns.
+
 For an SPS file, **Header rows** starts at the project's saved count or zero.
 **Use n** copies the reader's proposal into the box. The proposal counts the lines
 above the first station with coordinates or the first relation with its required values.

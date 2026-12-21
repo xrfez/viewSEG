@@ -7,6 +7,7 @@
 ## each field (`view/columnbands`), one colour per field. A field warning marks the line `?` and a
 ## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
 ## lines, edit Header rows and Read as or accept the count the reader proposes. Counts appear below.
+## The Columns pane on the left edits SPS field ranges or explains fixed SEG P1 columns.
 ## A tab is shown as one marked column. A file that cannot be read shows why in the preview's place.
 ##
 ## The drawn rows are marked for tests, only for the lines in view:
@@ -21,7 +22,7 @@ import parseSEG/survey/sps
 import ../../core/filekinds
 import ../../core/app/[surveypreview, surveyrequest]
 import ../../view/[columnbands, theme]
-import fonts, marks, style
+import columnstable, fonts, marks, style
 from explainmenu import setWrappedTooltip
 
 const
@@ -183,11 +184,21 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   ## `failure` (the file could not be read) or `problem` (its columns do not
   ## hold) take the place of the lines; with neither and no preview the read is under
   ## way. Lines, verdicts, counts and the proposed header rows are drawn as returned.
+  ## The Columns pane beside the lines returns edits through the same reading.
   ## The lines fill the available height in whole rows above `reservedHeight` pixels
   ## for the controls that follow the preview. The ruler stays at the top of the box.
+  let paneWidth = floor(ColumnsWidth * igGetFontSize())
   result = none(SpsChoices)
   if failure.len > 0 or problem.len > 0:
     igTextUnformatted(("PREVIEW " & name).cstring, nil)
+    if problem.len > 0:
+      # The reader returned no lines. The rejected map still holds every box.
+      let size = ImVec2_c(x: paneWidth, y: max(3 * igGetFrameHeight(),
+        igGetContentRegionAvail().y - reservedHeight - igGetStyle().ItemSpacing.y))
+      let rejected = if opts.relationColumns.get(specRelationColumns(opts.revision)).
+        check(opts.readAs).len > 0: fkSpsRelation else: fkSps
+      result = drawColumns(rejected, SpsPreview(revision: opts.revision), opts, size, marks)
+      igSameLine(0, -1)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(0)
     igTextUnformatted((if failure.len > 0: name & " cannot be read: " & failure
@@ -223,19 +234,25 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
         igGetContentRegionAvail().x).y + style.ItemSpacing.y
     var widest = 80
     for line in p.lines: widest = max(widest, line.cellsOf)
+    let space = igGetContentRegionAvail()
+    let paneHeight = max(3 * igGetFrameHeight(), space.y - reservedHeight - countsHeight -
+      style.ItemSpacing.y)
+    let edit = drawColumns(kind, p, opts, ImVec2_c(x: paneWidth, y: paneHeight), marks)
+    if edit.isSome: result = edit
+    igSameLine(0, -1)
     let hasFont = fonts.faces[frMono] != nil
     if hasFont: fonts.push(frMono)
     # CalcTextSize rounds up to whole pixels. Keep the advance used by RenderText.
     let cell = ImFont_CalcTextSizeA(igGetFont(), igGetFontSize(), high(float32), 0,
       "0", nil, nil).x
     let height = ceil(igGetTextLineHeightWithSpacing())
-    let space = igGetContentRegionAvail()
     let room = space.y - reservedHeight - countsHeight - 2 * style.WindowPadding.y -
       style.ItemSpacing.y
     let rowsWithoutBar = max(1, int(room / height) - RulerRows)
     let vertical = p.lines.len > rowsWithoutBar
     let width = float32(Gutter + widest) * cell + 2 * style.WindowPadding.x
-    let horizontal = width + float32(ord(vertical)) * style.ScrollbarSize > space.x
+    let lineWidth = igGetContentRegionAvail().x
+    let horizontal = width + float32(ord(vertical)) * style.ScrollbarSize > lineWidth
     let rows = max(1, int((room - float32(ord(horizontal)) * style.ScrollbarSize) /
       height) - RulerRows)
     drawLines(p, read, rows, widest, cell, height, horizontal, t, marks)

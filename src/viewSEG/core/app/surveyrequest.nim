@@ -2,7 +2,8 @@
 ## files are read together. Placement uses the chosen source system after parsing.
 
 import std/[options, os]
-from parseSEG import ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
+from parseSEG import Columns, SpsPointField, SpsRelationField, `[]=`, specPointColumns,
+  specRelationColumns, ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
   SpsRelationColumns, SpsRevision, check, rdSource, spsAuto, sraLetter,
   sraReceivers, sraRelation, sraSources
 from ../crsdef import SourceCrs
@@ -58,6 +59,22 @@ func headerLines*(c: SpsChoices): int {.inline.} =
 func readAs*(c: SpsChoices): SpsReadAs {.inline.} =
   ## Use record letters or force one kind for every row after the fixed header.
   c.readAs
+
+func withColumns*(c: SpsChoices; field: SpsPointField; columns: Columns;
+    revision: SpsRevision): SpsChoices =
+  ## Replace one point range, starting a missing map at the preview revision's specification.
+  result = c
+  var points = c.pointColumns.get(specPointColumns(revision))
+  points[field] = columns
+  result.pointColumns = some(points)
+
+func withColumns*(c: SpsChoices; field: SpsRelationField; columns: Columns;
+    revision: SpsRevision): SpsChoices =
+  ## Replace one relation range, starting a missing map at the preview revision's specification.
+  result = c
+  var links = c.relationColumns.get(specRelationColumns(revision))
+  links[field] = columns
+  result.relationColumns = some(links)
 
 func problems*(c: SpsChoices): seq[ColumnProblem] =
   ## All issues with the chosen ranges under this record rule. Empty means usable.
