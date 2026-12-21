@@ -83,8 +83,8 @@
 ## overflow (`SetThreadStackGuarantee`), the main thread kept none once armed
 ## ("reserve child failed 12"), and without the thread callback a worker kept
 ## none ("reserve child failed 13"). Linked with MinGW ld's default stack reserve
-## (`-Wl,--stack,2097152` in place of config.nims' 16 MiB) a worker's stack was
-## no more than Nim's commit, with no guard page left ("reserve child failed 14").
+## (`-Wl,--stack,2097152` in place of config.nims' 16 MiB) a worker's reserve was
+## a page past Nim's commit, with no guard page left ("reserve child failed 14").
 ## A worker's overflow must say Windows' stack overflow code: with
 ## "workeroverflow" made to raise a write in its stack reserve instead, its runs
 ## failed ("the file lacks the expected line", under wine).

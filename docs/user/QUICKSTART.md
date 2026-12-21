@@ -30,8 +30,8 @@ If viewSEG closes unexpectedly on Linux, it keeps no crash file and says nothing
 next start. An error it reports itself goes to the terminal it was started from, if any. When
 the system ended it (a fault, such as `Segmentation fault (core dumped)` in the terminal), the
 system's crash record holds what happened, where the system keeps one (systemd-coredump):
-`coredumpctl list viewSEG` lists those closes, the newest last, and `coredumpctl info` shows
-the newest, with the stack of every thread (`coredumpctl info <PID>` for another).
+`coredumpctl list viewSEG` lists those closes, the newest last, and `coredumpctl info viewSEG`
+shows the newest, with the stack of every thread (`coredumpctl info <PID>` for another).
 
 Starting viewSEG while a copy that uses the same data folder is already running says that
 viewSEG is already running, and ends. That folder is where viewSEG keeps your settings and

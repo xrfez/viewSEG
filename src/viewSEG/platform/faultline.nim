@@ -31,7 +31,7 @@
 ## overflow (exception 0xC00000FD)": the Windows builds link a 16 MiB stack
 ## reserve (config.nims) and a worker commits only the 2 MiB Nim asks for, so
 ## its stack keeps a guard page below what is committed. A stack committed
-## whole (a reserve no larger than that commit) keeps none, and Windows reports
+## whole (a reserve at most a page past that commit) keeps none, and Windows reports
 ## its overflow as an access violation. An access that faults inside the
 ## faulting thread's own stack reserve can only be that end: its line says
 ## "stack overflow, access violation ... in the thread's stack reserve", with

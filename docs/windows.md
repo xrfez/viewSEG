@@ -176,7 +176,8 @@ CI) link a 16 MiB stack reserve (`-Wl,--stack,16777216`, config.nims). A
 worker thread reserves the same and commits only the 2 MiB Nim asks for, so
 its stack keeps a guard page below what is committed, as the main thread's
 does, and its overflow is raised there. A stack committed whole (a build linked
-with a reserve no larger than Nim's commit, such as MinGW's 2 MiB default)
+with a reserve at most a page past Nim's commit of 2 MiB less a page, such
+as MinGW's 2 MiB default)
 keeps no guard page: Windows then reports its overflow as an access violation.
 An access that faults inside the faulting thread's own stack reserve can only
 be that end, so the line still names it, with the code Windows gave:
@@ -336,7 +337,7 @@ that were on them; it holds no file contents beyond that. Measured under Wine
 8.0 with the test program (a few threads): about 1.3 MB, of which about 1 MB is
 the stack of the thread that writes the dump, which Windows' `dbghelp` is told to
 leave out; 0.3 MB for an `abort`. A stack overflow's dump holds the overflowed
-stack, up to the 16 MB the program reserves for its main thread. The program
+stack, up to the 16 MB the program reserves for each thread. The program
 itself, with its job and reader threads, was not measured; each thread adds its
 used stack, usually a few kilobytes.
 
