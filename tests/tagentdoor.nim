@@ -33,12 +33,13 @@
 ## look-up in a build without the library. With shutdown after the assertions, that
 ## failure left the project lock open during fixture cleanup on Windows.
 
-## With unknown-layer points added to `plain`, "select points kept a point from an unknown
-## layer" failed. With the report's count check removed, a valid selection reported
-## that it left out zero points.
+## Applying an all-missing replace cleared the selection. Reporting it as a partial
+## selection lost the ignored reply. Treating an empty replace as all skipped kept the
+## selection. Passing through an out-of-range index kept an invalid point. Removing
+## the warning's count check reported skipped points for a valid selection.
 ## Reading a binary survey file missed the rows retained after a refused clear.
 
-import std/[assertions, json, options, os, strutils, times]
+import std/[assertions, intsets, json, options, os, strutils, times]
 import viewSEG/core/[agentlevels, coords, nif, project, projectnif, references]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[schema, tools]
@@ -96,7 +97,7 @@ proc main*() =
   let write = %*{"kind": "export messages"}
   let never = %*{"kind": "settings"}
 
-  block selectsOnlyPointsOfKnownLayers:
+  block selectsOnlyValidMapPoints:
     withFixtures fx:
       var st = appIn(fx.dir / "config")
       defer: st.shutdown()
@@ -116,21 +117,39 @@ proc main*() =
       doAssert not afterHide["layers"][1]["shown"].getBool, "the layer was not hidden"
       let gone = %*{"layer": 9000, "role": "source", "point": 0}
       let alsoGone = %*{"layer": 9001, "role": "receiver", "point": 0}
+      st.admitted(fe, %*{"kind": "select points", "points": [shown, hidden]})
+      st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base], mode: smAdd)
+      let points = st.selection.points
+      let traces = st.selection.selected
+      doAssert points.len == 2 and traces.len > 0, "the fixture needs points and traces selected"
+      let (_, ignoredText) = st.give(fe, %*{"kind": "select points", "points": [gone, alsoGone]})
+      doAssert st.selection.points == points and st.selection.selected == traces,
+        "all-missing replace cleared the selection"
+      doAssert parseJson(ignoredText)["ignored"].getBool,
+        "an all-missing replace was not reported as ignored"
+      doAssert "no matching layer and point index for 2 points" in ignoredText, ignoredText
+
+      let outOfRange = %*{"layer": shown["layer"], "role": shown["role"], "point": 999999}
       let (applied, text) = st.give(fe,
-        %*{"kind": "select points", "points": [gone, shown, hidden, alsoGone]})
+        %*{"kind": "select points", "points": [gone, shown, hidden, alsoGone, outOfRange]})
       doAssert applied, text
-      doAssert st.selection.points.len == 2, "select points kept a point from an unknown layer"
+      doAssert st.selection.points == points,
+        "select points kept a point from an unknown layer or with an out-of-range index"
       doAssert st.selection.points[0].layer.int == shown["layer"].getInt and
         $st.selection.points[0].role == shown["role"].getStr and
         st.selection.points[1].layer.int == hidden["layer"].getInt and
         $st.selection.points[1].role == hidden["role"].getStr,
         "select points dropped a shown or hidden layer's point"
       doAssert not parseJson(text)["ignored"].getBool, text
-      doAssert "Left out 2 points with no matching layer." in text, text
+      doAssert "Left out 3 points with missing layers or out-of-range indexes." in text, text
       let (validApplied, validText) = st.give(fe,
         %*{"kind": "select points", "points": [shown, hidden]})
       doAssert validApplied, validText
       doAssert "Left out" notin validText, "a valid selection reported skipped points"
+      let (emptyApplied, emptyText) = st.give(fe, %*{"kind": "select points", "points": []})
+      doAssert emptyApplied and not parseJson(emptyText)["ignored"].getBool, emptyText
+      doAssert st.selection.points.len == 0 and st.selection.selectedCount == 0,
+        "an empty replace did not clear the selection"
 
   block theDoor:
     for level in AgentLevel:

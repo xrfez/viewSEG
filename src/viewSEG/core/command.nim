@@ -204,8 +204,9 @@ type
       ## set and keep the four component colours
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"
-      ## Change the map's point selection and its traces. The reply counts points left out
-      ## because their layer was missing. Hidden layers can still be selected.
+      ## Change the map's point selection and its traces, including points on hidden layers.
+      ## Points with missing layers or out-of-range indexes are skipped and counted in the
+      ## agent reply. If every point is skipped, the selection stays as it was.
     ckHoverPoints = "hover points" ## the points under the map's pointer, and their traces
     ckShowPoints = "show points' record" ## show the record of the traces recorded at map points
     ckSelectShotRows = "select shot log rows"

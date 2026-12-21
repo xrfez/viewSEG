@@ -51,11 +51,13 @@
 ## select item says as many traces as it selects. With each point's traces
 ## added up (as the menu did), "the menu said "Select it and its 6
 ## traces", and 3 were selected".
+## With the origin check removed, Select after unloading a held point's layer
+## failed with "map menu Select warned about a stale point".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves held-*.png there.
 
-import std/[math, monotimes, options, os]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, join, pick, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, plotink]
@@ -361,7 +363,7 @@ proc runMain(size: (int, int); mapOnly: bool) =
     echo "tguiheld: ", steps.len, " steps: the map's and the plot's menus hold what was " &
       "under the pointer"
 
-proc joined() =
+proc joined(stale = false) =
   ## The survey's files joined to its seismic file: a receiver's point and
   ## the file's own position on its spot, each with the same traces. The
   ## menu's select item counts the traces it selects, each once.
@@ -400,6 +402,15 @@ proc joined() =
           said = f.mapWindow.mapMenuSelect
           doAssert f.mapWindow.hoveredPoints.len >= 2, "one point on the spot: " &
             $f.mapWindow.hoveredPoints
+          if stale:
+            var removed = false
+            for pt in f.mapWindow.hoveredPoints:
+              let i = f.core.survey.find(pt.layer)
+              if not removed and i >= 0 and f.core.survey.layers[i].origin == loSurveyFile:
+                f.apply Command(kind: ckUnloadSurvey, layer: pt.layer)
+                doAssert f.core.survey.find(pt.layer) < 0, "the held layer was not unloaded"
+                removed = true
+            doAssert removed, "the menu did not hold a survey file's point"
           next 3
       of 3:
         let m = f.markOf("map menu.select")
@@ -412,6 +423,9 @@ proc joined() =
             " traces"
           if n == 0 or said != words:
             problem = "the menu said \"" & said & "\", and " & $n & " were selected"
+          if stale:
+            for msg in f.core.log:
+              doAssert "Left out" notin msg.text, "map menu Select warned about a stale point"
           next 4
           f.stop()
       else: f.stop()
@@ -430,6 +444,7 @@ proc main*() =
   runMain((1600, 1000), false)
   runMain((1024, 768), true)
   joined()
+  joined(stale = true)
 
 when isMainModule:
   main()

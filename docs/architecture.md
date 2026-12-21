@@ -1434,9 +1434,11 @@ file, the open files' traces at it and their records, a source's field records f
 relation files, `recordsAt`), and the words of coordinates and lengths. The map and its
 state report both get these units from `core/mapunits`. **Selecting points** (`ckSelectPoints`) keeps them in `Selection.points` beside the traces and selects
 the traces recorded there (`Survey.tracesAt`), or, as a range, the stations along a line
-from the point clicked last (`lineRange`, `Selection.pointAnchor`). It skips points whose
-layer is missing and reports the count. A trace selection made anew takes the points away,
-and `ckClearSelection` takes both.
+from the point clicked last (`lineRange`, `Selection.pointAnchor`). It skips points with
+missing layers or out-of-range indexes. When all requested points are skipped, the selection
+stays as it was. The agent reply gives the reason for an ignored command or counts the
+points skipped in a partial selection. Map interactions skip these points silently.
+A trace selection made anew takes the points away, and `ckClearSelection` takes both.
 
 **Job fold reduction** (`core/records/jobcountfold`). The reducer takes the source and receiver
 positions selected by the survey join, together with the call match, shot validity, component

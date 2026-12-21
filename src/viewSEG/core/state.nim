@@ -3552,7 +3552,7 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
   var skipped = 0
   for p in points:
     let li = state.survey.layers.find(p.layer)
-    if li < 0:
+    if li < 0 or p.point notin 0..<state.survey.layers.layers[li].points[p.role].len:
       inc skipped
     elif state.survey.layers.layers[li].origin == loShotLog and
         (shotLogId < 0 or shotLogId == state.survey.layers.layers[li].shotLog):
@@ -3560,39 +3560,42 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
       for row in state.survey.layers.layers[li].rowsAtPoint(p.point, state.follow.indexOf(shotLogId)):
         if row notin shotRows: shotRows.add row
     else: plain.add p
-  if skipped > 0:
-    state.log.add(sevWarning, "map", "Left out " & plural(skipped, "point") &
-      " with no matching layer.")
-  var traces: seq[int]
-  if plain.len > 0 or shotLogId < 0:
-    traces = state.survey.layers.tracesAt(plain)
-    case cmd.pointMode
-    of smReplace, smRange: # the points' own traces replace those selected
-      # (the traces first: a replace of them takes the points out too; the
-      # points once, not kept and selected again: half a million of them
-      # took a frame each time)
-      state.selection.select(traces, smReplace)
-      state.selection.selectPoints(plain, smReplace)
-    of smAdd, smRemove:
-      state.selection.selectPoints(plain, cmd.pointMode)
-      state.selection.select(traces, cmd.pointMode)
-    of smToggle:
-      state.selection.selectPoints(plain, cmd.pointMode)
-      let added = plain.len > 0 and plain[0].key in state.selection.pointKeys
-      state.selection.select(traces, if added: smAdd else: smRemove)
-  if shotLogId >= 0:
-    state.selectShotRows(shotRows, traces = true, mode = cmd.pointMode,
-      others = plain.len > 0)
-  # a range starts where the one before did
-  if cmd.pointMode == smRange and state.survey.layers.find(anchor.layer) >= 0:
-    state.selection.pointAnchor = anchor
-  if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
-  if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
-    state.followMap()
-    let v = stationView(state.survey.layers, cmd.points, state.map.view, state.map.limits)
-    if v != state.map.view:
-      state.map.setView(v, true)
-      inc state.map.jumps
+  let allSkipped = points.len > 0 and skipped == points.len
+  if skipped > 0 and cmd.origin == coAgent:
+    let count = plural(skipped, "point")
+    if allSkipped:
+      state.ignore(cmd, "no matching layer and point index for " & count)
+    else:
+      state.log.add(sevWarning, "map", "Left out " & count &
+        " with missing layers or out-of-range indexes.")
+  if not allSkipped:
+    var traces: seq[int] = @[]
+    if plain.len > 0 or shotLogId < 0:
+      traces = state.survey.layers.tracesAt(plain)
+      case cmd.pointMode
+      of smReplace, smRange: # the points' own traces replace those selected
+        # Replace traces first because that clears the old points.
+        state.selection.select(traces, smReplace)
+        state.selection.selectPoints(plain, smReplace)
+      of smAdd, smRemove:
+        state.selection.selectPoints(plain, cmd.pointMode)
+        state.selection.select(traces, cmd.pointMode)
+      of smToggle:
+        state.selection.selectPoints(plain, cmd.pointMode)
+        let added = plain.len > 0 and plain[0].key in state.selection.pointKeys
+        state.selection.select(traces, if added: smAdd else: smRemove)
+    if shotLogId >= 0:
+      state.selectShotRows(shotRows, traces = true, mode = cmd.pointMode,
+        others = plain.len > 0)
+    if cmd.pointMode == smRange and state.survey.layers.find(anchor.layer) >= 0:
+      state.selection.pointAnchor = anchor # Keep the range anchored to the last click.
+    if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
+    if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
+      state.followMap()
+      let v = stationView(state.survey.layers, cmd.points, state.map.view, state.map.limits)
+      if v != state.map.view:
+        state.map.setView(v, true)
+        inc state.map.jumps
 
 proc applyCmdHoverPoints(state: var AppState; cmd: Command) =
   # Every move over the map: the plot draws their traces as it draws its
