@@ -32,7 +32,7 @@ type
     fkSpsReceiverRelation = "SPS O" ## SPS receiver-domain relation file
 
   SurveyContent* = enum
-    ## The station or relation records a survey file supplies.
+    ## The station or relation records a survey file supplies: one file of each is loaded.
     scReceivers = "R"
     scSources = "S"
     scXRecords = "X"
