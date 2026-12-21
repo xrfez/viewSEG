@@ -349,7 +349,9 @@ Headers that could not be read are retried after a change or when you open Impor
 again. A rewrite that keeps the file's size and modification time is not noticed until you
 reopen the project: Add can miss it too. Changing the file's modification time and adding
 the file again reads its header.
-The lines use a monospaced face under a column ruler and scroll sideways past column 80.
+The preview uses the spare window height for whole lines. The column ruler stays at the
+top as you scroll down and moves with the monospaced lines when you scroll sideways past
+column 80.
 Each coloured band spans the columns the SPS reader uses for that field, including
 any spaces in the field. Column 1 starts after the line number. A tab occupies one
 marked column.

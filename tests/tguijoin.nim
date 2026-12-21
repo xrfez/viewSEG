@@ -84,8 +84,7 @@
 ##   says (passed over: dimmed; warned: `?`; unread: `!`, the failing fields underlined), the
 ##   reader's counts and proposed header rows, P1 shown as P1 under .dat and .txt names,
 ##   and why a missing file has no preview.
-## Blanking either gutter sign broke the check for that sign. Without scrolling,
-## the bad easting on line 8 fell below the visible part of the preview.
+## Blanking either gutter sign broke the check for that sign.
 ## Preview guards, each removed alone: with no line dimmed, "the header row is not
 ## dimmed"; with a P1's lines dimmed as passed over, "a P1 line carries an SPS verdict";
 ## with the settings or the counts drawn for a P1, "the P1 under a .dat name drew an SPS
@@ -113,6 +112,12 @@
 ## Reading a missing live window or saved placement crashed on first use.
 ## Ignoring the saved viewport origin lost the desktop position. Treating a missing
 ## saved size as the kept size lost the initial size.
+## With the fixed-height box, making the window taller showed no more lines.
+## Leaving the ruler in the scrolling content moved it outside the box.
+## The old first size and partial row height failed the preview layout checks.
+## Without the minimum row count, a short window tried to draw a negative number of rows.
+## A window just wide enough without its vertical scrollbar lost the last column when
+## the scrollbar's width was omitted. A single row never needs that scrollbar.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -965,6 +970,13 @@ proc previewDrawn() =
       doAssert f.has("join.preview.proposed:Use " & $p.headerLines),
         "the proposed header rows are not said as the reader gives them"
     steps.add openImport()
+    steps.add Step(name: "leave room for seven files and their lines", act: proc (f: FrameInfo) =
+      let width = f.markOf("join").size.x
+      let vp = igGetMainViewport()
+      let pos = ImVec2_c(x: vp.WorkPos.x + 20, y: vp.WorkPos.y + 20)
+      igSetWindowPos_Str("###join", pos, 0)
+      igSetWindowSize_Str("###join", ImVec2_c(x: width, y: 920), 0),
+      done: proc (f: FrameInfo): bool = f.markOf("join").size.y == 920)
     steps.add Step(name: "Add files...", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
       result = f.has("join.select gone.s")
@@ -979,8 +991,7 @@ proc previewDrawn() =
         doAssert f.has("join.preview.dim 1"), "the header row is not dimmed"
         doAssert not f.has("join.preview.dim 7"), "a point line is dimmed"
         doAssert not f.has("join.preview.gutter ! 7") and not f.has("join.preview.gutter ! 8")
-        doAssert f.has("join.preview.ruler") and f.has("join.preview.kind:SPS S") and
-          f.markNames("join.preview.settings:").len == 1
+        doAssert f.has("join.preview.ruler") and f.has("join.preview.kind:SPS S")
         f.followsReader()
         for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s"]:
           let label = if name == "good.s": "v" else: ">"
@@ -1057,12 +1068,11 @@ proc previewDrawn() =
     steps.add Step(name: "show bad.s again", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
       f.has("join.preview.under 8 easting"))
-    steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) =
-      let at = f.markOf("join.preview.line 4").centre
-      f.moveMouse(at)
-      f.scrollWheel(at, -1), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool =
       let underline = f.markOf("join.preview.under 8 easting")
-      doAssert underline.pos.y + underline.size.y < f.markOf("join.run").pos.y,
+      let box = f.markOf("join.preview.box")
+      doAssert underline.pos.y + underline.size.y < box.pos.y + box.size.y,
         "the bad easting is below the preview"
       f.shot("preview-bad-line.png")
       result = true)
@@ -1074,7 +1084,7 @@ proc previewDrawn() =
         doAssert f.core.latestSurveyPreview.get.lines[2].text == p1Text.splitLines[2],
           "the P1 line is not shown as it is in the file"
         doAssert f.markNames("join.preview.band ").len == 0 and
-            f.markNames("join.preview.settings:").len == 0 and
+            not f.has("join.read as") and
             f.markNames("join.preview.count:").len == 0,
           "the P1 under a .dat name drew an SPS reading"
         doAssert f.markNames("join.preview.gutter ! ").len == 0 and
@@ -1099,7 +1109,7 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.gutter ! 3"), "a warned station is marked unread"
         doAssert f.has("join.preview.gutter ! 4"), "a point without coordinates reads"
         doAssert f.has("join.header 0") and f.has("join.read as letter") and
-          f.has("join.preview.settings:SPS 2.1 (says H00)."),
+          "SPS 2.1 (says H00)" in f.markNames("join.details titled.s ")[0],
           "the settings are not the ones the lines were read with"
         doAssert f.has("join.preview.proposed:Use 2"),
           "the proposed header rows are not said"
@@ -1291,9 +1301,7 @@ proc previewHeldChoices() =
         doAssert f.markOf("join.preview.band 3 easting").size.x > 0, "forced receiver lost its band"
         doAssert f.markOf("join.preview.dim 3").size.x == 0, "forced receiver dimmed as a header"
         doAssert f.markOf("join.header 2").size.x > 0 and
-          f.markOf("join.read as receivers").size.x > 0 and
-          f.markOf("join.preview.settings:SPS 2.1 (saved).").size.x > 0,
-          "the saved settings look detected")
+          f.markOf("join.read as receivers").size.x > 0, "the saved settings look detected")
     let draft = initSpsChoices(headerLines = 2, readAs = sraReceivers)
     steps.add Step(name: "change the saved reading", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckSurveyDraft, draftFile: JoinFile(path: path, choices: some(draft)))),
@@ -1348,6 +1356,91 @@ proc previewHeldChoices() =
           "Import kept held.r")
     drive(steps, @[], fx.dir, persist = true)
 
+proc previewHeight() =
+  withFixtures fx:
+    let survey = fx.surveySps()
+    let source = readFile(survey.s).splitLines()
+    writeFile(survey.s, source[0] & "\n" & repeat(source[1] & "\n", 101))
+    let dialogs = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles: @[survey.s, survey.r, survey.x] else: @[]
+    var first: Rect
+    var firstCount = 0
+    var firstLine = ""
+    var failures: seq[string] = @[]
+    proc checkRows(f: FrameInfo) =
+      let box = f.markOf("join.preview.box")
+      let win = igFindWindowByName("###join")
+      let child = win.DC.ChildWindows.Data[].DC.ChildWindows.Data[]
+      let clipBottom = (child.InnerClipRect.Max.y - igGetMainViewport().Pos.y) *
+        igGetIO_Nil().DisplayFramebufferScale.y
+      for name in f.markNames("join.preview.line "):
+        let row = f.markOf(name)
+        if row.pos.y < clipBottom and row.pos.y + row.size.y > clipBottom:
+          failures.add "a preview line is cut at the bottom of the box"
+          break
+      doAssert box.size.y > 0
+    let steps = @[openImport(),
+      Step(name: "add three survey files", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.markNames("join.added ").len == 3),
+      Step(name: "preview at the first size", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.preview.line 1").size.x > 0
+      if result:
+        first = f.markOf("join")
+        firstCount = f.markNames("join.preview.line ").len
+        let font = igGetStyle().FontSizeBase
+        let options = f.markOf("join.line options")
+        let run = f.markOf("join.run")
+        if first.size != vec2(floor(72 * font), floor(50 * font)):
+          failures.add "Import survey does not start at 72x50 font-size units"
+        if options.size.y <= 0 or options.pos.y + options.size.y > run.pos.y:
+          failures.add "Line names and channels is clipped above Import at the first size"
+        let label = f.markOf("join.read as label")
+        let combo = f.markOf("join.read as")
+        if label.size.x == 0 or label.pos.x + label.size.x > combo.pos.x or
+            f.markNames("join.preview.settings:").len > 0:
+          failures.add "Read as must precede its box and leave the revision in the file row"
+        f.checkRows()),
+      Step(name: "make Import survey taller", act: proc (f: FrameInfo) =
+      igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: first.size.y + 80), 0),
+      done: proc (f: FrameInfo): bool =
+      result = f.markOf("join").size.y > first.size.y
+      if result:
+        let lines = f.markNames("join.preview.line ")
+        if lines.len <= firstCount:
+          failures.add "a taller Import survey window does not draw more lines"
+        firstLine = lines[0]
+        f.checkRows()),
+      Step(name: "point into the lines box", act: proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("join.preview.box").centre),
+      done: proc (f: FrameInfo): bool = true),
+      Step(name: "wheel down in the lines box", act: proc (f: FrameInfo) =
+      f.scrollWheel(f.markOf("join.preview.box").centre, -6),
+      done: proc (f: FrameInfo): bool =
+      let lines = f.markNames("join.preview.line ")
+      result = lines.len > 0 and lines[0] != firstLine
+      if result:
+        let box = f.markOf("join.preview.box")
+        let ruler = f.markOf("join.preview.ruler")
+        if ruler.size.y <= 0 or ruler.pos.y < box.pos.y or
+            ruler.pos.y + ruler.size.y > box.pos.y + box.size.y:
+          failures.add "the ruler left the preview box after wheel scrolling"
+        f.checkRows()),
+      Step(name: "wheel to the last line", act: proc (f: FrameInfo) =
+        f.scrollWheel(f.markOf("join.preview.box").centre, -100),
+        done: proc (f: FrameInfo): bool =
+        result = f.markOf("join.preview.line 102").size.x > 0
+        if result: f.checkRows()),
+      Step(name: "make Import survey shorter than its contents", act: proc (f: FrameInfo) =
+        igSetWindowSize_Str("###join", ImVec2_c(x: first.size.x, y: 370), 0),
+        done: proc (f: FrameInfo): bool =
+        result = f.markOf("join").size.y == 370
+        if result and f.markNames("join.preview.line ").len != 1:
+          failures.add "a short window does not leave one whole preview row")]
+    drive(steps, @[fx.stationsSegd()], fx.dir, size = (1600, 1000), dialogs = dialogs)
+    doAssert failures.len == 0, failures.join("\n")
+
 proc previewCells() =
   let ctx = igCreateContext(nil)
   defer: igDestroyContext(ctx)
@@ -1360,6 +1453,29 @@ proc previewCells() =
   let assets = currentSourcePath().parentDir.parentDir / "assets" / "fonts"
   faces.load(EverforestDark, [assets], log)
   doAssert faces.files[frMono].len > 0
+  igGetStyle().FontSizeBase = DefaultMetrics.fontSize
+  for n in [1, 2]:
+    igNewFrame()
+    faces.push(frMono)
+    let cell = ImFont_CalcTextSizeA(igGetFont(), igGetFontSize(), high(float32), 0,
+      "0", nil, nil).x
+    faces.pop()
+    let style = igGetStyle()
+    # Eighty columns plus six gutter cells, with padding in both windows and
+    # room for half a scrollbar. It fits one row until there is more to scroll.
+    let width = ceil(86 * cell + 4 * style.WindowPadding.x + style.ScrollbarSize / 2)
+    igSetNextWindowSize(ImVec2_c(x: width, y: 500), 0)
+    discard igBegin("Preview scrollbars", nil, ImGui_WindowFlags_NoScrollbar.cint)
+    let p = previewSps(repeat("H00 SPS format version num.     SPS 2.1;\n", n), SpsOptions())
+    doAssert p.lines.len == n
+    var marks: Marks
+    discard drawSurveyPreview("survey.r", fkSpsReceiver, some(p), "", "", SpsOptions(),
+      true, 1000, faces, EverforestDark, marks)
+    let child = igGetCurrentWindow().DC.ChildWindows.Data[]
+    doAssert child.ScrollbarX == (n == 2),
+      "the horizontal scrollbar must account for the width taken by vertical scrolling"
+    igEnd()
+    igRender()
   withFixtures fx:
     for rev in [sps21, sps10]:
       for (name, kind, letter) in [("test.rps", fkSpsReceiver, 'R'), ("test.s", fkSpsSource, 'S'),
@@ -1387,11 +1503,13 @@ proc previewCells() =
               igSetNextWindowSize(ImVec2_c(x: 1100, y: 700), 0)
               discard igBegin("Preview", nil, 0)
               var marks: Marks
-              discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, faces,
+              discard drawSurveyPreview(name, kind, some(p), "", "", opts, true, 0, faces,
                 EverforestDark, marks)
               let children = igGetCurrentWindow().DC.ChildWindows
               doAssert children.Size == 1
               let child = children.Data[]
+              doAssert child.ScrollbarX, "a wide preview has no horizontal scrollbar"
+              doAssert child.ScrollMax.y == 0, "the horizontal scrollbar cuts a preview row"
               doAssert child.Scroll.x == scroll.float32
               igSetScrollX_WindowPtr(child, float32(32 - scroll))
               faces.push(frMono)
@@ -1447,6 +1565,7 @@ proc previewCells() =
               igRender()
 
 proc main*() =
+  previewHeight()
   fitImportWindow()
   previewCells()
   block addFilesFilter:

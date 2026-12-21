@@ -1,5 +1,6 @@
 ## In "Import survey", the first lines of a file are drawn as the preview job returned them. They
-## use a monospaced face under a column ruler and scroll sideways past column 80. Each band spans
+## fill the spare height in whole rows. The ruler stays at the top and moves sideways with the
+## monospaced lines past column 80. Each band spans
 ## its field's first through last columns. The heading shows the kind from the selected row. A SEG
 ## P1's lines are shown as they are. The SPS reader gives each line of any other file a verdict. A
 ## line it passes over (a header, a comment or a blank) is dimmed. A data line has a band behind
@@ -11,10 +12,10 @@
 ## The drawn rows are marked for tests, only for the lines in view:
 ## `join.preview.line N`, `join.preview.dim N` (passed over), `join.preview.gutter <sign> N`,
 ## `join.preview.band N <field>` and `join.preview.under N <field>`.
-## The sentences are marked with their text: `join.preview.kind:`, `join.preview.settings:`,
+## The sentences are marked with their text: `join.preview.kind:`,
 ## `join.preview.proposed:`, `join.preview.header note:` and `join.preview.count:`.
 
-import std/[options, strutils, unicode]
+import std/[math, options, strutils, unicode]
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/filekinds
@@ -26,7 +27,7 @@ from explainmenu import setWrappedTooltip
 const
   TabMark = "\xE2\x86\x92" ## "→": the one-column mark a tab is shown as
   Gutter = 6               ## cells before the text: the mark and the line number
-  VisibleLines = 8         ## rows the preview shows before it scrolls
+  RulerRows = 2
   BandAlpha = 80'u8
 
 func shownText(line: SpsPreviewLine): string =
@@ -123,8 +124,12 @@ proc reading(opts: SpsOptions; proposed: Natural; current: bool;
   marks.mark("join.preview.proposed:Use " & $proposed)
   let disabled = (igGetItemFlags() and ImGui_ItemFlags_Disabled.cint) != 0
   marks.mark("join.proposal.disabled " & $disabled)
+  igAlignTextToFramePadding()
+  igTextUnformatted("Read as", nil)
+  marks.mark("join.read as label")
+  igSameLine(0, -1)
   igSetNextItemWidth(igGetFontSize() * 13)
-  if igBeginCombo("Read as", Labels[opts.readAs].cstring, 0):
+  if igBeginCombo("###Read as", Labels[opts.readAs].cstring, 0):
     for choice in SpsReadAs:
       if igSelectable_Bool(Labels[choice].cstring, choice == opts.readAs, 0, ImVec2_c()):
         result = edited(opts.headerLines, choice)
@@ -133,9 +138,44 @@ proc reading(opts: SpsOptions; proposed: Natural; current: bool;
   marks.mark("join.read as")
   marks.mark("join.read as " & $opts.readAs)
 
+proc drawLines(p: SpsPreview; read: bool; rows: Positive; widest: int; cell, height: float32;
+    horizontal: bool; t: Theme; marks: var Marks) =
+  let style = igGetStyle()
+  let visible = min(p.lines.len, rows)
+  let contentHeight = float32(p.lines.len + RulerRows) * height
+  let contentWidth = float32(Gutter + widest) * cell
+  let bar = if horizontal: style.ScrollbarSize else: 0'f32
+  let flags = if horizontal: ImGui_WindowFlags_AlwaysHorizontalScrollbar.cint else: 0.cint
+  let boxHeight = ceil(float32(visible + RulerRows) * height + 2 * style.WindowPadding.y + bar)
+  igSetNextWindowContentSize(ImVec2_c(x: contentWidth, y: contentHeight))
+  if igBeginChild_Str("##surveypreview", ImVec2_c(x: 0, y: boxHeight),
+      ImGui_ChildFlags_Borders.cint, flags):
+    let origin = igGetCursorScreenPos()
+    let scroll = igGetScrollY()
+    let top = origin.y + scroll
+    let draw = igGetWindowDrawList()
+    # RenderText truncates the starting position once, even when scrolled.
+    let x0 = float32(int(origin.x + float32(Gutter) * cell))
+    var tens, ones: string
+    for m in rulerMarks(widest, cell):
+      tens.add m.tens
+      ones.add m.ones
+    ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: top), u32(t.roles[rlTextDim]),
+      tens.cstring, nil)
+    ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: top + height),
+      u32(t.roles[rlTextDim]), ones.cstring, nil)
+    marks.markRect("join.preview.ruler", ImVec2_c(x: x0, y: top),
+      ImVec2_c(x: x0 + float32(widest) * cell, y: top + RulerRows.float32 * height))
+    # A scroll position between rows selects the nearest whole row.
+    let first = int(scroll / height + 0.5)
+    for i in first..<first + visible:
+      let y = top + float32(i - first + RulerRows) * height
+      drawLine(p.lines[i], read, ImVec2_c(x: origin.x, y: y), x0, cell, height, t, marks)
+  igEndChild()
+
 proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview];
-    problem, failure: string; opts: SpsOptions; current: bool; fonts: Fonts; t: Theme;
-    marks: var Marks): Option[SpsChoices] =
+    problem, failure: string; opts: SpsOptions; current: bool; reservedHeight: float32;
+    fonts: Fonts; t: Theme; marks: var Marks): Option[SpsChoices] =
   ## The preview of file `name` with the selected row's `kind`, the lines returned
   ## by the preview job and the current choices. Return the whole reading on an edit.
   ## Until the lines match the new reading (`current`), they stay visible
@@ -143,6 +183,8 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
   ## `failure` (the file could not be read) or `problem` (its columns do not
   ## hold) take the place of the lines; with neither and no preview the read is under
   ## way. Lines, verdicts, counts and the proposed header rows are drawn as returned.
+  ## The lines fill the available height in whole rows above `reservedHeight` pixels
+  ## for the controls that follow the preview. The ruler stays at the top of the box.
   result = none(SpsChoices)
   if failure.len > 0 or problem.len > 0:
     igTextUnformatted(("PREVIEW " & name).cstring, nil)
@@ -164,22 +206,21 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
       (if p.truncated: "first " else: "all ") & $p.lines.len & " lines").cstring, nil)
     marks.mark("join.preview.head")
     marks.mark("join.preview.kind:" & kind.surveyKindLabel)
+    let style = igGetStyle()
+    var counts = ""
+    var countsHeight = 0'f32
     if read:
       result = reading(opts, p.headerLines, current, marks)
-      igSameLine(0, -1)
-      let revisionOrigin =
-        if opts.revision != spsAuto: "saved"
-        elif p.revisionDeclared: "says H00"
-        else: "detected"
-      let settings = "SPS " & $p.revision & " (" & revisionOrigin & ")."
-      dimText(settings, t)
-      marks.mark("join.preview.settings:" & settings)
       if p.headerOthers > 0:
         let text =
           if p.headerOthers == 1: "1 line above the data is not a header record."
           else: $p.headerOthers & " lines above the data are not header records."
         dimText(text, t)
         marks.mark("join.preview.header note:" & text)
+      counts = "Data lines: " & $p.dataLines & ", with warnings (?): " & $p.warnedLines &
+        ".   Unread lines (!): " & $p.unreadLines & "."
+      countsHeight = igCalcTextSize(counts.cstring, nil, false,
+        igGetContentRegionAvail().x).y + style.ItemSpacing.y
     var widest = 80
     for line in p.lines: widest = max(widest, line.cellsOf)
     let hasFont = fonts.faces[frMono] != nil
@@ -187,38 +228,19 @@ proc drawSurveyPreview*(name: string; kind: FileKind; preview: Option[SpsPreview
     # CalcTextSize rounds up to whole pixels. Keep the advance used by RenderText.
     let cell = ImFont_CalcTextSizeA(igGetFont(), igGetFontSize(), high(float32), 0,
       "0", nil, nil).x
-    let height = igGetTextLineHeightWithSpacing()
-    let ruler = rulerMarks(widest, cell)
-    var tens, ones: string
-    for m in ruler:
-      tens.add m.tens
-      ones.add m.ones
-    let rows = float32(min(p.lines.len, VisibleLines) + 2)
-    igSetNextWindowContentSize(ImVec2_c(x: float32(Gutter + widest) * cell,
-      y: float32(p.lines.len + 2) * height))
-    if igBeginChild_Str("##surveypreview", ImVec2_c(x: 0, y: rows * height + height),
-        ImGui_ChildFlags_Borders.cint, ImGui_WindowFlags_HorizontalScrollbar.cint):
-      let origin = igGetCursorScreenPos()
-      let draw = igGetWindowDrawList()
-      # RenderText truncates the starting position once, even when scrolled.
-      let x0 = float32(int(origin.x + float32(Gutter) * cell))
-      ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y), u32(t.roles[rlTextDim]),
-        tens.cstring, nil)
-      ImDrawList_AddText_Vec2(draw, ImVec2_c(x: x0, y: origin.y + height),
-        u32(t.roles[rlTextDim]), ones.cstring, nil)
-      marks.markRect("join.preview.ruler", ImVec2_c(x: x0, y: origin.y),
-        ImVec2_c(x: x0 + float32(widest) * cell, y: origin.y + 2 * height))
-      # only the rows in view are drawn and marked
-      let first = max(0, int(igGetScrollY() / height) - 2)
-      let last = min(p.lines.len - 1, first + VisibleLines + 4)
-      for i in first..last:
-        drawLine(p.lines[i], read, ImVec2_c(x: origin.x, y: origin.y + float32(i + 2) * height),
-          x0, cell, height, t, marks)
-    igEndChild()
+    let height = ceil(igGetTextLineHeightWithSpacing())
+    let space = igGetContentRegionAvail()
+    let room = space.y - reservedHeight - countsHeight - 2 * style.WindowPadding.y -
+      style.ItemSpacing.y
+    let rowsWithoutBar = max(1, int(room / height) - RulerRows)
+    let vertical = p.lines.len > rowsWithoutBar
+    let width = float32(Gutter + widest) * cell + 2 * style.WindowPadding.x
+    let horizontal = width + float32(ord(vertical)) * style.ScrollbarSize > space.x
+    let rows = max(1, int((room - float32(ord(horizontal)) * style.ScrollbarSize) /
+      height) - RulerRows)
+    drawLines(p, read, rows, widest, cell, height, horizontal, t, marks)
     if hasFont: fonts.pop()
     marks.mark("join.preview.box")
     if read:
-      let counts = "Data lines: " & $p.dataLines & ", with warnings (?): " & $p.warnedLines &
-        ".   Unread lines (!): " & $p.unreadLines & "."
       dimText(counts, t)
       marks.mark("join.preview.count:" & counts)

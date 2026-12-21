@@ -36,7 +36,8 @@
 ## An added row gets its kind from the units lookup. The preview job
 ## reads each ticked file with that kind for its row summary. Only the selected
 ## file keeps its lines, including when selected while unticked.
-## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
+## Its preview fills the spare height in whole rows under a pinned ruler, with field bands
+## and dimmed headers.
 ## Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
 ## Fits inside the main window when opened and can be dragged out afterward.
@@ -351,11 +352,11 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     ui.bringUp = false
   let vp = igGetMainViewport()
   # First over the left of the main window (the file list): the plot and the
-  # map, which show what the import does, stay in sight.
+  # map, which show what the import does, stay in sight. Start at 72 by 50 font-size units.
   let font = igGetFontSize()
   let first = Rect(pos: vec2(vp.WorkPos.x + font, vp.WorkPos.y + font * 5),
-    size: vec2(min(font * 58, vp.WorkSize.x - font * 2),
-      min(font * 40, vp.WorkSize.y - font * 6)))
+    size: vec2(min(font * 72, vp.WorkSize.x - font * 2),
+      min(font * 50, vp.WorkSize.y - font * 6)))
   let cond = if ui.placeAgain: ImGui_Cond_Always.cint else: ImGui_Cond_FirstUseEver.cint
   igSetNextWindowPos(ImVec2_c(x: first.pos.x, y: first.pos.y), cond, ImVec2_c())
   igSetNextWindowSize(ImVec2_c(x: first.size.x, y: first.size.y), cond)
@@ -379,6 +380,12 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     var target = st.findSession(ui.session)
     if target < 0: target = shown
     if target < 0 and st.sessions.len > 0: target = 0
+    let (id, joinedAt) =
+      if target >= 0:
+        let session = st.sessions[target].id
+        (session, st.joinedOf(session))
+      else:
+        (NoSession, -1)
     if st.inProject:
       discard igCheckbox("Overwrite the whole survey", addr ui.overwrite)
       marks.marked("join.overwrite")
@@ -525,17 +532,25 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
       marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
       if ui.previewJob == st.latestSurveyPreviewJob:
+        # Keep Match to and both option headings below the lines. Their expanded content
+        # and the last import report can scroll with the rest of the window.
+        let style = igGetStyle()
+        let lineHeight = igGetTextLineHeightWithSpacing()
+        let frameHeight = igGetFrameHeightWithSpacing()
+        let separatorHeight = lineHeight + 2 * style.SeparatorTextPadding.y
+        let reserve = 2 * separatorHeight + float32(1 + ord(joinedAt >= 0)) * lineHeight +
+          float32(2 + ord(target >= 0)) * frameHeight
         igPushID_Str(row.file.path.cstring)
         let edit = drawSurveyPreview(row.file.path.extractFilename, row.kind,
           st.latestSurveyPreview, st.latestSurveyPreviewProblem, st.latestSurveyPreviewFailure,
-          st.latestSurveyPreviewOptions, st.latestSurveyPreviewReceived, fonts, t, marks)
+          st.latestSurveyPreviewOptions, st.latestSurveyPreviewReceived, reserve, fonts, t, marks)
         igPopID()
         if edit.isSome:
           result.commands.add Command(kind: ckSurveyDraft,
             draftFile: JoinFile(path: row.file.path, choices: edit))
       else:
         discard drawSurveyPreview(row.file.path.extractFilename, fkUnknown,
-          none(SpsPreview), "", "", SpsOptions(), false, fonts, t, marks)
+          none(SpsPreview), "", "", SpsOptions(), false, 0, fonts, t, marks)
     # -- the seismic file
     igSeparatorText("Match to")
     if target < 0:
@@ -557,7 +572,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         igEndCombo()
       marks.marked("join.file")
       tip(s.path)
-      let joinedAt = st.joinedOf(s.id)
       if joinedAt >= 0:
         dim("A survey was imported for it already (" & $st.joins[joinedAt].files.len &
           " files): importing again starts from its keys as they are now.", t)
@@ -662,7 +676,6 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       # Import's own read
       ui.importSerial = r.serial
       ui.checkHeads = true
-    let id = if target >= 0: st.sessions[target].id else: NoSession
     if r.serial > 0 and r.session == id:
       igSeparatorText("Last import")
       marks.mark("join.last")
