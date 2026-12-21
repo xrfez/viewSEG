@@ -112,7 +112,6 @@ proc open*(ui: var JoinUi) =
   ui.overwrite = false
   ui.addRefusal = ""
   ui.selected = ""
-  ui.shownPath = ""
   ui.previewed = PreviewSource()
   ui.previewJob = NoJob
   for reading in ui.summaries.mvalues:
@@ -433,12 +432,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         rows.add row
         selectRow(l.path, l.name)
         var on = l.path notin ui.unticked
-        if igCheckbox("##include", addr on):
+        if igCheckbox((l.name & "  (" & row.kind.surveyKindLabel & ")").cstring, addr on):
           if on: ui.unticked.delete(ui.unticked.find(l.path))
           else: ui.unticked.add l.path
         marks.marked("join.survey " & l.name)
-        igSameLine(0, igGetStyle().ItemInnerSpacing.x)
-        fileName(l.path, l.name, row.kind.surveyKindLabel)
         marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
         let summary = ui.drawDetails(st, row, l.summary, t, marks)

@@ -334,10 +334,10 @@ named `job.r` with S records keeps its **SPS R** label. The warning leaves
 **Read as** and Import unchanged.
 
 **The preview.** Project > Import survey initially shows the first lines of the first
-ticked file. Click a file's name or `>` to show its lines. Click the outlined `v` to
-hide them. They stay hidden even if you reopen the window, until you select a file
-or restart viewSEG. Hiding the lines keeps your import choices. Click the file's name
-again to reread it.
+ticked file. Click a file's `>` to show its lines, or the outlined `v` to hide them.
+A click on a loaded file's name ticks or unticks it. The lines stay hidden even if you
+reopen the window, until you show a file's lines or restart viewSEG. Hiding the lines
+keeps your import choices.
 While the selected file is being read, the window says so. A read failure or cancellation
 appears in the preview and stays there if you clear finished jobs.
 Import survey checks file stamps when it opens, you add files, you start an import, and

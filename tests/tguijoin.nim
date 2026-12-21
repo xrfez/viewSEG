@@ -928,8 +928,8 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "reopening keeps lines hidden", act: proc (f: FrameInfo) = discard,
       done: hidden)
-    steps.add Step(name: "show the bad file by name", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.name bad.s").centre), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "show the bad file with its arrow", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
       f.has("join.preview.under 8 easting"))
     steps.add Step(name: "show the bad line", act: proc (f: FrameInfo) =
       let at = f.markOf("join.preview.line 4").centre
@@ -1182,8 +1182,8 @@ proc previewHeldChoices() =
         let layer = f.core.survey.findFile(path)
         doAssert layer >= 0 and f.core.survey.layers[layer].spsChoices == draft,
           "hidden file lost its choices")
-    steps.add Step(name: "the loaded name shows its lines", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.name held.r").centre), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "the loaded arrow shows its lines", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select held.r").centre), done: proc (f: FrameInfo): bool =
       f.markOf("join.preview.line 3").size.x > 0)
     var columns = specPointColumns(sps21)
     columns[pfNorthing] = Columns()
@@ -1193,8 +1193,10 @@ proc previewHeldChoices() =
       done: proc (f: FrameInfo): bool =
       f.checkFooter("held.r: " & $columns.check()[0] & ".")
       result = true)
-    steps.add Step(name: "untick the selected row", act: proc (f: FrameInfo) =
-      f.click(f.markOf("join.survey held.r").centre), done: proc (f: FrameInfo): bool =
+    steps.add Step(name: "a click on the name unticks the row", act: proc (f: FrameInfo) =
+      # Well right of the box, on the name: the box and its label are one control.
+      let box = f.markOf("join.survey held.r")
+      f.click(Vec2(x: box.pos.x + 70, y: box.centre.y)), done: proc (f: FrameInfo): bool =
       doAssert f.markNames("join.gate ").len == 0, "unticked draft checked"
       result = true)
     drive(steps, @[], fx.dir, persist = true)
