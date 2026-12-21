@@ -962,15 +962,22 @@ func heldPoint(q: SpsPoint; ordinal: int): SurveyPoint {.inline.} =
     easting: readNumber(q.easting), northing: readNumber(q.northing),
     elevation: readNumber(q.elevation))
 
+const RelationFields = "a field record, source, channel range and receiver range"
+
+func noLineFits(name, fields: string; unread: int): string =
+  name & " has no line with " & fields & " (" & unreadLines(unread) &
+    ", nothing imported). You can set its columns in Import survey."
+
 func fitWords(c: SpsChoices): string =
   # The values a line needs to fit the chosen layout.
-  const relationFields = "a field record, source, channel range and receiver range"
-  if c.readAs == sraRelation: return relationFields
-  var needs: seq[string] = @[]
-  if c.pointColumns.isSome or c.readAs != sraLetter:
-    needs.add "a line, a point, an easting and northing"
-  if c.relationColumns.isSome: needs.add relationFields
-  result = needs.join(" or ")
+  if c.readAs == sraRelation:
+    result = RelationFields
+  else:
+    var needs: seq[string] = @[]
+    if c.pointColumns.isSome or c.readAs != sraLetter:
+      needs.add "a line, a point, an easting and northing"
+    if c.relationColumns.isSome: needs.add RelationFields
+    result = needs.join(" or ")
 
 proc stageP1(parsed: var ParsedSurveyFile; file: P1File;
     stage: proc (part: sink SurveyPart; relations: openArray[SpsRelation])): int =
@@ -1039,7 +1046,8 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
   ## must name a shot. An Overwrite refusal counts P1 records that name no shot as unread.
   ## Incomplete SPS points and X/O records count as unread. With `spec.contents`,
   ## only those kinds of an SPS file are read: the others are passed over, not unread.
-  ## The caller owns rollback of staged parts.
+  ## A default X/O file with only incomplete relations raises an error naming the required
+  ## fields and the SPS revision that accepts text names. The caller owns rollback of staged parts.
   assertWorkerThread()
   let path = spec.path
   let name = path.extractFilename
@@ -1111,15 +1119,16 @@ proc readImportFile*(spec: SurveyFileSpec; ctx: JobContext; to: Poster;
     eachSpsPart(input, f, info.size, ctx, problems, takePart, prefix, hashBytes, database = true)
     parsed.unread += problems.unreadPoints + problems.unreadRelations
     if selected and contents == {}:
-      raise newException(IOError, name & " has no line with " & fitWords(spec.choices) &
-        " (" & unreadLines(parsed.unread) & ", nothing imported). You can set its columns " &
-        "in Import survey.")
+      raise newException(IOError, noLineFits(name, fitWords(spec.choices), parsed.unread))
     if contents == {} and parsed.draft.headers.len > 0:
       let named = namedKind(name)
       if named == fkSpsReceiver: parsed.draft.contents = "R"
       elif named == fkSpsSource: parsed.draft.contents = "S"
     for content in contents: parsed.draft.contents.add $content
     if parsed.draft.contents.len == 0:
+      if problems.unreadRelations > 0:
+        raise newException(IOError, noLineFits(name, RelationFields, parsed.unread) &
+          " Text line and point names count only in SPS 1.0.")
       raise newException(IOError, name & " has no survey records (" &
         unreadLines(parsed.unread) & ")")
   else:

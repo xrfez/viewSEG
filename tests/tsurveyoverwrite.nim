@@ -3,6 +3,7 @@
 ## the stations. Without filtering, incomplete points reached the map and match.
 ## Skipping the relation field check for default columns kept bare X/O and SPS 2.1
 ## text identifiers. Overwrite then accepted files with no usable relations.
+## Without the incomplete relation diagnostic, default imports reported no survey records.
 ## Omitting the warning hid the unread count.
 ## The format refusal for an empty input gave no count.
 ## Allowing text in chosen SPS 2.1 columns kept an extra X.
@@ -99,6 +100,22 @@ proc main*() =
       doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
       st.load([input.r, input.s], overwrite = false)
       st.checkSeed()
+      block incompleteRelations:
+        let chosen = initSpsChoices(sps21, relationColumns = some(specRelationColumns(sps21)))
+        for name in ["named.x", "named.ops"]:
+          let path = fx.dir / name
+          writeFile(path, header & (line21 & "\n").repeat(3))
+          for overwrite in [false, true]:
+            for choices in [none(SpsChoices), some(chosen)]:
+              st.load([input.r, path], overwrite = overwrite, choices = choices)
+              let words = st.joinReport.words.join(" ")
+              doAssert st.joinReport.outcome == joFailed and
+                (name & " has no line with a field record, source, channel range and " &
+                "receiver range (3 unread lines, nothing imported).") in words, words
+              doAssert "You can set its columns in Import survey." in words, words
+              doAssert ("Text line and point names count only in SPS 1.0." in words) ==
+                choices.isNone, words
+              st.checkSeed()
       st.refused([partial], "1 unread line")
       st.refused([partial], "1 unread line", viaCommand = true)
       st.refused([input.s, partial], "1 unread line")

@@ -700,7 +700,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   Each incomplete record still counts as unread. If no line fits chosen columns or a
   forced kind, Messages names the file once, says which values the line needs and
   that its columns are set in Import survey. The entire import leaves the held
-  survey as it was.
+  survey as it was. With default columns, if every record in an X or O file is
+  incomplete, Merge and Overwrite also refuse the import. Messages lists the
+  required fields and explains that text names count only in SPS 1.0.
   Opening the project restores the survey from its records database on a job ("Load the
   project's survey"). It first asks the database whether it holds a survey file: when it
   holds none, no job starts and nothing is said, and the map stays empty. Until it answers,
