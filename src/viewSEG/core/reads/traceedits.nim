@@ -6,7 +6,7 @@ import ../[appstate, edits, jobs, session, stationmoves, tracerules]
 from ../app/pickstate import firstMark, markWords, msCurrent
 from ../editmarks import shiftWords
 from ../records/pickstore import psAgent
-from ./panels import jobs, panels, sessions
+from ./panels import breaksOn, jobs, panels, sessions
 import files, helpers, survey
 
 const
@@ -15,6 +15,10 @@ const
   EditMark = "Right-click its edit mark > "
   Rules = "View > Grids > Trace rules"
   AuxMenu = TraceMenu & "Correlate auxiliary trace > "
+  FileMemoryDoor = "Edit > File memory... > Remove (forgets every edit and pick of the file)"
+  AgentPickDoor = "Only an agent can replace this mark. " & FileMemoryDoor
+  PickOverlayNote = "Pick marks: turn on the first-break overlay to list them"
+  HeldBack = "Rules, station moves and auxiliary marks are listed once "
   EditNames: array[TraceEdit, string] = ["Polarity reversed", "Killed",
     "Excluded from the plot's filters"]
   RemoveNames: array[TraceEdit, string] = ["Remove reversal", "Remove kill",
@@ -29,10 +33,19 @@ type TraceEditLine* = object
   since*: string  ## Its start time or the scope recorded for it.
   undo*: string   ## The window and control that can remove the edit.
 
+proc pendingTitle(state: AppState; path: string): string =
+  ## The title of exclusive work on `path`, or "that work" when none is listed.
+  result = "that work"
+  for info in state.jobs.active:
+    if result == "that work" and path in info.spec.exclusive and info.spec.title.len > 0:
+      result = info.spec.title
+
 proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
   ## Lists the edits on survey-wide `trace` using state already in memory.
-  ## Includes cached pick marks of a panel showing the file, when available.
-  ## Index-dependent edits wait for exclusive jobs to finish.
+  ## Includes cached pick marks when a panel shows the file with the first-break
+  ## overlay on. A line says to turn that overlay on when it is off.
+  ## Index-dependent edits are left out while exclusive work on the file is pending,
+  ## and a line names that work.
   result = @[]
   let i = state.findTrace(trace)
   if i >= 0:
@@ -53,20 +66,28 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
       result.add TraceEditLine(what: capitalizeAscii(shiftWords(own.shiftOf(local))),
         source: "File edit", since: NoStart, undo: EditMark & "Remove the time shift")
 
+    var fileShown = false
+    var overlayOn = false
     for k in 0..<state.panels.len:
       if state.shownFile(k) == i:
-        let rows {.cursor.} = state.shownPickRows(k)
-        var at = rows.firstMark(local)
-        while at < rows.len and rows[at].trace == local:
-          let row {.cursor.} = rows[at]
-          result.add TraceEditLine(what: "Pick (" & markWords(row, msCurrent, s.gathered) & ")",
-            source: "Pick mark", since: utcWords(float64(row.madeAt) / 1e9),
-            undo: (if row.source == psAgent: "Replace with pick verdict"
-            else: "Edit > File memory... > Remove (all edits and picks for the original file)"))
-          inc at
-        if rows.len > 0: break
+        fileShown = true
+        if state.breaksOn(state.panels[k].id):
+          overlayOn = true
+          let rows {.cursor.} = state.shownPickRows(k)
+          var at = rows.firstMark(local)
+          while at < rows.len and rows[at].trace == local:
+            let row {.cursor.} = rows[at]
+            result.add TraceEditLine(what: "Pick (" & markWords(row, msCurrent, s.gathered) & ")",
+              source: "Pick mark", since: utcWords(float64(row.madeAt) / 1e9),
+              undo: (if row.source == psAgent: AgentPickDoor else: FileMemoryDoor))
+            inc at
+          if rows.len > 0: break
+    if fileShown and not overlayOn:
+      result.add TraceEditLine(what: PickOverlayNote)
 
-    if not state.jobs.exclusivePending(s.path):
+    if state.jobs.exclusivePending(s.path):
+      result.add TraceEditLine(what: HeldBack & pendingTitle(state, s.path) & " finishes")
+    else:
       let keys = state.keysInMemory(trace)
       if keys.isSome and state.traceIsSeismic(trace):
         var rule = none(RuleMark)
@@ -100,11 +121,11 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
           let entry = fileMark.entry
           let mode = if entry.marked: amMarked else: amNotMarked
           result.add TraceEditLine(what: auxMarkWords(position, mode, entry.ms),
-              source: "File mark",
-            since: "This file", undo: "Edit > Undo (auxiliary mark)")
+            source: "File mark", since: "This file", undo: AuxMenu & "In this file")
         for entry in state.projectAuxMarks:
           if entry.position == position:
             let mode = if entry.marked: amMarked else: amNotMarked
-            let source = if fileMark.has: "Project mark overridden by this file" else: "Project mark"
+            let source = if fileMark.has: "Project mark overridden by this file"
+              else: "Project mark"
             result.add TraceEditLine(what: auxMarkWords(position, mode, entry.ms), source: source,
               since: "All files", undo: AuxMenu & "In the project (every file)")

@@ -1,7 +1,7 @@
 ## An agent's pick verdicts (`core/app/pickstate`): each refusal, the program's own numbers in a
 ## kept mark, a failed write's Messages line, and an answer of a records database no longer
 ## open; then the `pick verdict` command through the agent's `command` tool on a shown record
-## of a project.
+## of a project. Naming "Replace with pick verdict" fails "the agent's pick must name File memory".
 ##
 ## Seen to fail, each guard of `core/app/pickstate` taken out alone (its condition made false, or
 ## its words ""): every refusal's check (the origin, no project, each records database state,
@@ -783,7 +783,14 @@ proc throughTheTool(malformed = false) =
         doAssert edits.len == 2, "the cached user and agent pick marks must both show"
         doAssert "user" in edits[0].what and "25.0 ms file time" in edits[0].what
         doAssert "File memory... > Remove" in edits[0].undo
-        doAssert "agent" in edits[1].what and edits[1].undo == "Replace with pick verdict"
+        doAssert "forgets every edit and pick of the file" in edits[0].undo,
+          "the user pick must say Remove forgets the file, got " & edits[0].undo
+        doAssert "agent" in edits[1].what and
+          "File memory... > Remove" in edits[1].undo and
+          "forgets every edit and pick of the file" in edits[1].undo and
+          "Only an agent can replace this mark" in edits[1].undo and
+          "pick verdict" notin edits[1].undo,
+          "the agent's pick must name File memory, got " & edits[1].undo
         let updated = st.picks("marked")
         let both = updated["rows"][0][^1]
         doAssert updated["total"].getInt == 1 and both[0]["source"].getStr == "user" and
@@ -1537,6 +1544,50 @@ proc manyShownContents() =
   doAssert cache.marksFor(store, ContentId(Count)).standing == pmWhyNot,
     "a still-shown content was evicted"
 
+proc pickDoorRemoves() =
+  ## File memory's Remove forgets an agent's pick. The confirmation sends ckForgetFiles.
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.rememberFilesIn(config)
+    let fe = Frontend()
+    st.useLiveAgentLevel(alKeep)
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.recordsReady)
+    let path = fx.unevenShot()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and st.decided(path))
+    let base = st.sessions[0].base
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 3], on: true)
+    doAssert st.settle(st.allWritten and st.recordState(path) == rsConfirmed)
+    var display = st.panel(MainPanel).layers[0].display
+    display.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+    doAssert st.settle(busy(st, fe).len == 0)
+    var applied = false
+    let answer = parseJson(st.runCommand(fe, $(%*{"kind": "pick verdict", "panel": 1,
+      "trace": base + 5, "verdict": "good", "reason": "a clear break"}), applied))
+    doAssert not answer["isError"].getBool, $answer
+    doAssert st.settle(st.pickWritesOut.len == 0 and st.picks("marked")["total"].getInt >= 1)
+    let edits = st.editsOn(base + 5)
+    doAssert edits.anyIt("agent" in it.what and "File memory... > Remove" in it.undo and
+      "forgets every edit and pick of the file" in it.undo and "pick verdict" notin it.undo),
+      "the agent's pick must name File memory, got " & $edits
+    const memory = staticRead("../src/viewSEG/core/memorydocs.nim")
+    const menus = staticRead("../src/viewSEG/ui/imgui/menus.nim")
+    const window = staticRead("../src/viewSEG/ui/imgui/memorywindow.nim")
+    doAssert "moRemove = \"memory.remove\"" in memory, "Remove has no button mark"
+    doAssert "of moRemove:" in memory and "\"Remove\"" in memory, "Remove is not a button label"
+    doAssert "maFileMemory = \"File memory...\"" in menus, "File memory... is not a menu label"
+    doAssert "ckForgetFiles" in window, "Remove does not forget the file"
+    privateAccess(AppState)
+    st.apply Command(kind: ckForgetFiles, forget: @[recordKey(ContentId(st.remembering(
+        path).content))])
+    doAssert st.settle(st.editsOn(base + 5).allIt("agent" notin it.what)),
+      "Remove left the agent's pick"
+
 proc main*() =
   ## Checks refusals, the basis and stored marks, then drives the command on a
   ## project record through the tool, including database changes and an unreadable id.
@@ -1559,6 +1610,7 @@ proc main*() =
     kept(fx.dir, shot)
   throughTheTool()
   throughTheTool(malformed = true)
+  pickDoorRemoves()
 
 when isMainModule:
   main()

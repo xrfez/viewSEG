@@ -114,7 +114,9 @@ the live, kept and default settings, along with the sensors, output catalogs and
 QC profile and weights in effect.
 `core/reads/traceedits.nim` assembles the edit rows used by Headers > Trace > Edits and
 by the agent's named Headers read. It reads file edits, rule marks and station moves,
-and uses the panel's cached pick marks and the current auxiliary marks.
+and uses the panel's cached pick marks and the current auxiliary marks. A line says
+when pick marks are not listed because the first-break overlay is off, and when
+index-dependent rows are left out while exclusive work on the file is pending.
 `core/reads/files.nim` reads file memory as the windows show it: the records database (its
 status, path and access, whether an import or a backup runs, what is not written yet), the
 list sync, the reference archive, correlation and the reference index ask, the open refusals,
