@@ -1,4 +1,4 @@
-## Field ranges and values for the Columns pane of an SPS preview.
+## Line counts, field ranges and values for the Columns pane of an SPS preview.
 
 import std/options
 import parseSEG/survey/sps
@@ -18,6 +18,35 @@ type FieldRow* = object
     link*: SpsRelationField ## The X/O field.
   of false:
     point*: SpsPointField   ## The R/S field.
+
+func firstUnread(p: SpsPreview): string =
+  result = ""
+  for line in p.lines:
+    if line.verdict == lvUnread:
+      result = "line " & $line.number
+      for i, field in line.fields:
+        # A blank relation name can fail the read without a field diagnostic.
+        let missing = line.kind == slRelation and field.text.len == 0 and
+          SpsRelationField(i) in RequiredRelations
+        if field.problem.len > 0 or missing:
+          let label =
+            if line.kind == slRelation: RelationLabels[SpsRelationField(i)]
+            else: PointLabels[SpsPointField(i)]
+          result.add ", " & label
+          break
+      break
+
+func previewCount*(p: SpsPreview): string =
+  ## Count warned lines as read and skip dimmed lines. Name the first unread
+  ## file line and its first problem field in specification order, when present.
+  let total = p.dataLines + p.unreadLines
+  let scope = " of the first " & $total & " data lines read with these columns"
+  if p.unreadLines == 0:
+    result = "All " & $total & scope & "."
+  else:
+    let verb = if p.unreadLines == 1: " does not" else: " do not"
+    result = $p.dataLines & scope & "; " & $p.unreadLines & verb &
+      " (first: " & p.firstUnread & ")."
 
 func shownLine*(p: SpsPreview; picked: Natural): int =
   ## Return the picked record's index, or the first data record's index.

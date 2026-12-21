@@ -394,9 +394,12 @@ Any other file shows its lines as the SPS reader takes them, with the choices Im
 it with: each field of a point or relation line has a band behind it, one colour per
 field, from the columns the reader uses. A line the reader passes over (an H record, a
 comment, a blank line) is dimmed. A data line with a field warning is marked `?`, a line
-that does not read is marked `!`, and the failing fields of both are underlined. Under the
-lines the preview gives the reader's counts: data lines, those with warnings, and unread
-lines.
+that does not read is marked `!`, and the failing fields of both are underlined. Below the
+preview, a sentence tells you how many data lines read with these columns. Lines marked
+`?` count as read. Dimmed lines are excluded. If any lines are marked `!`, the sentence
+gives their count, the number of the first unread line and its first problem field, if
+there is one. This includes a blank required relation field. An unknown record type has
+no field to name.
 
 **Import** is dimmed if a ticked file has invalid column ranges or its kind is
 still unknown after your choices, but a warning above **Import** about no data

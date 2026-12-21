@@ -5,6 +5,10 @@
 ## Starting each edit over lost omitted fields and the other record type's ranges.
 ## Leaving the revision at auto re-read a typed 1.0 range as 2.1.
 ## Ignoring the picked line showed the first data line even before a header edit.
+## The old counts missed the all-read sentence and the first unknown record number.
+## Ignoring verdicts or scanning past the first line or field changed the diagnosis.
+## Checking diagnostics alone missed a required blank source name.
+## Using point labels or plural wording on a single unread relation changed its count.
 
 import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
@@ -29,6 +33,36 @@ proc sourceLine(): string =
   result.putAt(56, "  10000005")
 
 proc main*() =
+  block unknownRecord:
+    let p = previewSps(sourceLine() & "\nZ unknown\nZ another\n")
+    doAssert p.previewCount == "1 of the first 3 data lines read with these columns; " &
+      "2 do not (first: line 2).", "wrong first unread record"
+
+  block firstField:
+    let good = sourceLine() & "\n"
+    var bad = good
+    bad.putAt(47, "X4512345")
+    let p = previewSps(repeat(good, 16) & bad & repeat(good, 181) & "Z\nZ\n")
+    doAssert p.previewCount == "197 of the first 200 data lines read with these columns; " &
+      "3 do not (first: line 17, Easting).", "wrong first unread field"
+
+  block relationField:
+    let p = previewSps("H00 SPS format version num.     SPS 1.0;\nX\n" & sourceLine())
+    doAssert p.previewCount == "1 of the first 2 data lines read with these columns; " &
+      "1 does not (first: line 2, Field record).", "wrong relation count"
+
+  block blankSourceName:
+    var link = "X" & repeat(' ', 79)
+    link.putAt(specRelationColumns(sps10)[rfRecord].first, "1")
+    let p = previewSps(sourceLine() & "\n" & link, SpsOptions(revision: sps10))
+    doAssert p.previewCount == "1 of the first 2 data lines read with these columns; " &
+      "1 does not (first: line 2, Source line).", "missing blank source line"
+
+  block allRead:
+    let p = previewSps(repeat(sourceLine() & "\n", 200))
+    doAssert p.previewCount == "All 200 of the first 200 data lines read with these columns.",
+      "missing all-read count"
+
   block typedRangeKeepsPreviewRevision:
     let text = sourceLine() & "\n"
     let preview = previewSps(text)
