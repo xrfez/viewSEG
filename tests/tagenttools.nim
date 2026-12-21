@@ -1,3 +1,4 @@
+## Reading stored filter placement in panels left an excluded band-pass at after.
 ## Omitting archive, referenceOptions, generateOptions or sliceOptions fails the overview check.
 ## Omitting memoryOptions from the named-only list fails the overview check with "memoryOptions".
 ## Omitting shortcutsOptions from the named-only list fails the overview check.
@@ -2726,7 +2727,7 @@ proc main*() =
         let reply = st.runCommand(fe, $(%*{"kind": "edit traces", "edit": edit,
           "edited": [t], "on": true}), applied)
         doAssert applied and not reply.isError, reply
-    for t in 20 .. 23:
+    for t in 14..17:
       let reply = st.runCommand(fe, $(%*{"kind": "own filter", "edited": [t], "on": true,
         "processing": {"band": "band-pass", "f1": 10, "f2": 12, "f3": 55, "f4": 60}}), applied)
       doAssert applied and not reply.isError, reply
@@ -2737,6 +2738,10 @@ proc main*() =
     discard st.drainInbox()
     let whole = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
     let few = st.stateReport(fe, """{"parts":["panels"],"limit":2}""").body["panels"][0]
+    doAssert few["ownFilters"][0]["place"].getStr == "instead", "panel still says after"
+    doAssert few["ownFilters"][0]["words"].getStr ==
+      "Band-pass 12-55 Hz, instead of the plot's filters"
+    doAssert few["ownFilters"][1]["place"].getStr == "after"
     for (list, count) in [("killed", "killedCount"), ("reversedTraces", "reversedTraceCount"),
         ("excludedTraces", "excludedTraceCount"), ("ruleEdits", "ruleEditCount"),
         ("ownFilters", "ownFilterCount")]:

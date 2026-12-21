@@ -727,21 +727,18 @@ func ownAt*(state: AppState; path: string; trace: int): tuple[has: bool; filter:
 
 proc shownOwnAt*(state: AppState; path: string; trace: int):
     tuple[has: bool; filter: OwnFilter] =
-  ## The own filter of file-index `trace` at `path` as the plot runs it: `ownAt`'s, with a
-  ## project rule's filter on a trace the file gives none and a rule's exclusion (which runs
-  ## the trace's own filter instead of the plot's). The file's own when no rule edits the
-  ## trace or the file is not open.
+  ## Returns the own filter for file-index `trace` at `path` with the placement the plot
+  ## uses. A file or project rule exclusion makes it run instead of the plot's filters.
+  ## A rule can supply a missing filter. For a closed file, returns the stored filter.
   result = state.ownAt(path, trace)
-  if state.traceRules.len == 0 or trace < 0: return
-  for s in state.sessions:
-    if s.path == path and s.filePtr != nil:
-      let eff = state.traceRules.effectiveEdits(s.filePtr[], state.editsAt(path),
-        trace .. trace)
-      if eff.ruled.len > 0:
-        result = (false, OwnFilter())
-        for f in eff.own:
-          if f.trace == trace: result = (true, f.filter)
-      return
+  let rules = state.traceRules
+  if trace >= 0 and (result.has or rules.len > 0):
+    for s in state.sessions:
+      if s.path == path and s.filePtr != nil:
+        let eff = rules.effectiveEdits(s.filePtr[], state.editsAt(path), trace..trace)
+        if result.has or eff.ruled.len > 0:
+          result = eff.ownFilterAt(trace)
+        return
 
 func shiftLine*(state: AppState; p: Panel): string =
   ## What the plot says of the time shifts of the traces it shows, in the

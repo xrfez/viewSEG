@@ -1164,7 +1164,10 @@ selection when that trace is selected. Then:
   pointer is in a selection): the same frequency filters as the strip's Filters drop-down,
   in the same order and words, for those traces only. **Apply** sets them as one step.
   They run **after the plot's filters** (the usual choice) or **instead of the plot's
-  filters**. **Apply** with nothing set and "After" takes the trace's filter away (no
+  filters**. If the file or a project rule excludes the trace from the plot's filters,
+  its own filter runs instead. The status bar and the Headers table tooltip say
+  "instead of the plot's filters" even when you chose "After".
+  **Apply** with nothing set and "After" takes the trace's filter away (no
   mark; if there was none, nothing is stored). "Instead" with nothing set is kept: the
   trace is shown without the plot's filters, and the mark says "No filter: the plot's
   filters are not applied". **Clear** empties the controls and puts the choice back to

@@ -1,3 +1,4 @@
+## Stored placement left the status bar and Headers tooltip saying after on an exclusion.
 ## A trace's own filter from the plot's menu, headless, on samples/land/shots.sgy:
 ## the context menu entry, the popover, Apply, the mark in the header strip,
 ## Remove, and undo.
@@ -15,7 +16,7 @@
 ##
 ## Needs a display: run under xvfb-run.
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/[app, tracepanel]
 import viewSEG/view/theme
@@ -365,6 +366,14 @@ proc main*() =
     f.apply(Command(kind: ckOwnFilter, panel: MainPanel, edited: @[b + 1], on: true,
       processing: Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80),
       filterPlace: fpAfter)), proc (f: FrameInfo): bool = f.hasFilter(1) and wait > 2)
+  var statusFilter = ""
+  const Instead = "Band-pass 8-60 Hz, instead of the plot's filters"
+  step("exclude the filtered trace", proc (f: FrameInfo) =
+    f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, on: true,
+      edited: @[f.core.sessions[0].base + 1]))
+    f.moveMouse(f.pointAt(1)), proc (f: FrameInfo): bool =
+      result = f.pick.found and f.pick.trace == 1 and wait > 3
+      if result: statusFilter = f.pick.filterNote)
   step("point at the table tab", proc (f: FrameInfo) =
     f.moveMouse(f.markOf("headers.tab table").centre), proc (f: FrameInfo): bool = wait > 1)
   step("headers table", proc (f: FrameInfo) =
@@ -382,7 +391,10 @@ proc main*() =
     f.moveMouse(vec2(r.pos.x + 12, r.pos.y + r.size.y / 2)), proc (f: FrameInfo): bool =
       var tip = ""
       for n in f.markNames("table.filter tip "): tip = n
-      result = strutils.contains(tip, "Band-pass") and wait > 2
+      result = tip.len > 0 and wait > 2
+      if result:
+        doAssert Instead in tip, tip
+        doAssert statusFilter == Instead, statusFilter
       if not result and wait > 80: failed = "the Headers table tooltip did not show over " &
           $f.markOf(tableMark))
 

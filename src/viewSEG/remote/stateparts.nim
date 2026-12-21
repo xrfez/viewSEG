@@ -388,7 +388,8 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     filterCount = filters.len
     for f in filters:
       if own.len >= limit: break
-      own.add %*{"trace": f.trace, "place": $f.filter.place, "words": filterWords(f.filter),
+      let shown = state.shownOwnAt(state.sessions[i].path, f.trace).filter
+      own.add %*{"trace": f.trace, "place": $shown.place, "words": filterWords(shown),
         "band": $f.filter.spec.band, "dc": $f.filter.spec.dc,
         "f1": f.filter.spec.f1, "f2": f.filter.spec.f2, "f3": f.filter.spec.f3,
         "f4": f.filter.spec.f4}

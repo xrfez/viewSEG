@@ -1,3 +1,5 @@
+## Taking every effective entry as a filter gave a bare file exclusion a filter icon.
+## Reading the stored placement left an excluded trace's band-pass at fpAfter.
 ## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not only by
 ## the plot: a written file (a killed trace left out, a reversed one negated, the summary counting
 ## those a rule held and saying so), a stored reference (the trace's own or rule's reversal, never
@@ -20,7 +22,7 @@
 ## not run the rule's filter"; with the pilot's kill or flip read from the file's edits, "a
 ## rule-killed trace was taken as the pilot" and "a rule-reversed pilot was not flipped".
 
-import std/[math, os, sequtils, strutils]
+import std/[assertions, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[correlatejobs, edits, headers, jobs, outputjobs, processing, references,
   spectra, state, tracerules, stationindex]
@@ -142,6 +144,28 @@ proc main*() =
     d.gain = dgNone
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
     let base = st.sessions[0].base
+    block placement:
+      let bandPass = Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80)
+      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 98], on: true,
+        processing: bandPass, filterPlace: fpAfter)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 98],
+        on: true)
+      let shown = st.shownOwnAt(Land, 98)
+      doAssert shown.has and shown.filter.spec == bandPass
+      doAssert shown.filter.place == fpInstead, "file exclusion still says after"
+      doAssert st.ownAt(Land, 98).filter.place == fpAfter
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 98],
+        on: false)
+      doAssert st.shownOwnAt(Land, 98).filter.place == fpAfter
+      st.apply ruleCmd(Filtered, rkExcluded)
+      doAssert st.shownOwnAt(Land, 98).filter.place == fpInstead, "rule exclusion still says after"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 99],
+        on: true)
+      doAssert not st.shownOwnAt(Land, 99).has, "file exclusion invented an own filter"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 99],
+        on: false)
+      st.apply ruleCmd(Filtered, rkExcluded, forget = true)
+      st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 98], on: false)
     var raw = openSeismic(Land, keys = true)
     # the header strip says a rule's edit on the first frame of the record that has it
     st.apply ruleCmd(Killed, rkKilled)

@@ -1,3 +1,4 @@
+## Stored placement left the Aux status bar saying after for an excluded trace.
 ## The Aux window, headless, with real clicks, on a SEG-Y of two records (the first with
 ## three seismic and two auxiliary traces, the second with no auxiliary one):
 ##
@@ -37,7 +38,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state, viewport]
 import viewSEG/ui/imgui/app
@@ -367,7 +368,22 @@ proc main*() =
     step("click it", proc (f: FrameInfo) = f.click(pointAt), proc (f: FrameInfo): bool =
       result = f.core.selection.selectedCount == 1 and (base + 3) in f.core.selection.selected
       if result: doAssert f.core.selection.activeGather.gather == 0)
-    step("the status bar follows", noop, proc (f: FrameInfo): bool = wait > 3 and f.pick.found)
+    step("the status bar follows", proc (f: FrameInfo) =
+      f.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 3], on: true,
+        processing: Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80),
+        filterPlace: fpAfter)
+      f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, on: true,
+        edited: @[base + 3])), after(6))
+    step("point at the filtered trace", proc (f: FrameInfo) =
+      pointAt = f.atPosition(0)
+      f.moveMouse(pointAt), proc (f: FrameInfo): bool =
+      result = wait > 3 and f.pick.found and f.pick.trace == 3
+      if result:
+        doAssert f.pick.filterNote == "Band-pass 8-60 Hz, instead of the plot's filters",
+          f.pick.filterNote)
+    step("restore the trace", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, alsoFilter: true,
+        edited: @[base + 3])), after(4))
     # ------------------------------------------------------------------- menu --
     step("right click", proc (f: FrameInfo) = f.click(pointAt, button = 3),
       proc (f: FrameInfo): bool =
