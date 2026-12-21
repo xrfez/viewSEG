@@ -1,6 +1,6 @@
 ## How long the frame loop waits when nothing is changing.
 ##
-## The frame loop calls `holdPace` once per frame; View > Draw less often when
+## The frame loop calls `holdPace` once per frame; Window > Draw less often when
 ## idle (the saved setting) turns the waiting off. The independent test delay
 ## lives in `siminput`. The two tests specific to this module are `tframepace`
 ## and `tguiidledraw`.

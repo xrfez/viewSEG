@@ -101,11 +101,11 @@ proc click(f: FrameInfo; mark: string) =
   f.pressMouse(c, false)
 
 proc openWindow(): Step =
-  step("Project > Trace rules... opens the window", noop, proc (f: FrameInfo): bool =
+  step("View > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
     if f.hasMark("rules"): return true
-    if f.hasMark("menu.Trace rules..."):
-      if waited mod 8 == 3: f.click("menu.Trace rules...")
-    elif waited mod 8 == 3: f.click("menu.Project")
+    if f.hasMark("menu.window.rules"):
+      if waited mod 8 == 3: f.click("menu.window.rules")
+    elif waited mod 8 == 3: f.click("menu.View")
     false)
 
 proc fileShown(): Step =

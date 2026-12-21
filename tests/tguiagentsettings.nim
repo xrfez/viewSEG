@@ -1,4 +1,4 @@
-## Project > Settings, the Agent section, in the running frontend: four radios
+## Project > Program settings, the Agent section, in the running frontend: four radios
 ## with the saved level selected, a click on "Change" sets the live level and
 ## the kept one, and the status line's chip follows (it shows only while agent
 ## control is on). A click on the chip scrolls Settings to the section. With
@@ -55,7 +55,7 @@ proc main*() =
     step("agent control on", proc (f: FrameInfo) = f.setAgentControl(true),
       proc (f: FrameInfo): bool = f.markOf("status.agent level").size.x > 0)
     click("menu.Project")
-    click("menu.Settings...")
+    click("menu.Program settings...")
     click("status.agent level") # scrolls the open window to the Agent section
     var keepWidth = 0.0'f32
     step("the chip for keep", proc (f: FrameInfo) = keepWidth = f.markOf(

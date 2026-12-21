@@ -134,9 +134,10 @@ proc main*() =
         f.pressKey(skEnter, false)
         true)
     proc openProjectWindow() =
-      step("Project > Project...", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+      step("Project > Project settings...", proc (f: FrameInfo) = f.click(f.markOf(
+          "menu.Project").centre),
         proc (f: FrameInfo): bool =
-        let it = f.markOf("menu.Project...")
+        let it = f.markOf("menu.Project settings...")
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
         f.projectWindows.shown and f.markOf("project.sensors").size.x > 0)
 
@@ -262,8 +263,9 @@ proc main*() =
 
     # Settings: the line is there once the project stores its own noise area.
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Settings...").size.x > 0)
-    step("Settings...", proc (f: FrameInfo) = f.click(f.markOf("menu.Settings...").centre),
+      proc (f: FrameInfo): bool = f.markOf("menu.Program settings...").size.x > 0)
+    step("Program settings...", proc (f: FrameInfo) = f.click(f.markOf(
+        "menu.Program settings...").centre),
       proc (f: FrameInfo): bool = f.markOf("settings.noise").size.x > 0)
     step("no line before the project stores noise", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("settings.noise project").size.x == 0

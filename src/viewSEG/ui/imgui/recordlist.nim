@@ -88,8 +88,8 @@ func missingText(r: RecordRow; against: string): string =
   of msFile: $r.missing & " of the " & $r.declared & " seismic traces the file declares " &
     "for it are not in it (it holds " & $r.seismic & ")."
   of msNone: "Nothing says how many traces it should hold: load the survey's relation " &
-    "file (SPS X), or import the survey (Project > Import survey), to check it against the " &
-    "plan."
+    "file (SPS X), or import the survey (Project > Survey > Import survey), " &
+    "to check it against the plan."
 
 func recordsColumn(c: RecordSort): RecordsColumn =
   ## The book's name of a table column (the two enums run in the same order).

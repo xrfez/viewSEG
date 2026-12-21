@@ -343,7 +343,8 @@ const
     "record. Not counted as bad. Empty when no trace was tested for weak. " & ScanJudgesTip
     ## Tooltip of a station table column header.
   QualitySnrTestedTip* = "Traces with a measured signal-to-noise ratio tested against " &
-    "Minimum SNR (dB) in Project > QC limits. Each trace of a node counts. The noise " &
+    "Minimum SNR (dB) in Project > Project settings... > QC limits. " &
+    "Each trace of a node counts. The noise " &
     "exclusion area does not apply. Empty when no trace was tested."
     ## Tooltip for the number of traces tested for low SNR.
   QualityLowSnrTip* = "Tested traces below the minimum SNR used for this scan. " &

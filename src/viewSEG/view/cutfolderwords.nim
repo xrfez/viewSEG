@@ -1,4 +1,4 @@
-## Words for the whole-folder part of Project > Slice by shot log: what a check of the
+## Words for the whole-folder part of File > Slice by shot log: what a check of the
 ## folder found, and what a run did.
 
 import std/[os, strutils]

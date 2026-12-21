@@ -6,13 +6,13 @@ viewSEG tables. Any Omarchy theme's `colors.toml` works as it is, in either of i
 `color15`).
 
 - **Shipped:** the themes of Omarchy whose licences allow a public release, and
-  Everforest Light (below; two are left out, see "Not shipped"). *View > Theme* lists
+  Everforest Light (below; two are left out, see "Not shipped"). *Window > Theme* lists
   them, dark ones first, each with a swatch of its background, text and accent colours;
   resting the pointer on one shows the program in it until the menu closes, and a click
   keeps it. *Follow system* uses `everforest-dark.toml` and `everforest-light.toml` for a
   dark or a light desktop, and is the default.
 - **Your own:** copy one to `<config>/themes/<name>.toml` (`viewSEG --paths` prints
-  `<config>`), edit it, and choose it under *View > Theme*. A file there with the name of
+  `<config>`), edit it, and choose it under *Window > Theme*. A file there with the name of
   a shipped one replaces it. `VIEWSEG_THEME=<name>` (or a path) picks one at start;
   `VIEWSEG_THEME=dark` or `light` forces the mode.
 - **Only colours are needed.** Every colour on screen (panels, bars, text, borders,
@@ -112,7 +112,7 @@ not shipped. Left out:
 
 Both still work for you: put the theme's `colors.toml` (from your Omarchy install, for
 example) in your own themes folder (`<config>/themes/`, which `viewSEG --paths` names) as
-`retro-82.toml` or `ristretto.toml`, and it is listed under *View > Theme* as before.
+`retro-82.toml` or `ristretto.toml`, and it is listed under *Window > Theme* as before.
 Settings that name a theme that is not there start in *Follow system* instead, with one
 message saying so.
 

@@ -15,9 +15,9 @@ of the survey files on the map say, with a **Use** button where that gives a sys
 With none set, survey coordinates are drawn as the files give them, latitude and longitude as
 degrees, and nothing is asked.
 
-The system is locked once a survey is imported into the project (**Project > Import survey**).
+The system is locked once a survey is imported into the project (**Project > Survey > Import survey**).
 **Change...** and **Clear** are then dim: "The project's coordinate system cannot be changed
-while the project has a survey: remove the survey files to change it." **Project > Clear survey**
+while the project has a survey: remove the survey files to change it." **Project > Survey > Clear survey**
 does that.
 
 Choose the system before you load survey files. Changing it does not move survey points already
@@ -54,7 +54,7 @@ viewSEG recognises is not placed on a guess. A file not yet on the map is refuse
 Files window." A file whose layer is already on the map (loaded before the project system was
 set, then opened or imported again) does not wait: "... gives latitude and longitude, and its
 headers name no datum: it is already on the map, so its system is not chosen until the survey
-is cleared (Project > Clear survey)." Clear the survey and load it again.
+is cleared (Project > Survey > Clear survey)." Clear the survey and load it again.
 
 The chooser does not open by itself. The Files window shows a line naming the waiting
 files (at most 3, then a count), and its **Choose system...** button opens the chooser
@@ -68,7 +68,7 @@ again to match the loaded survey to traces.
 **Cancel** closes the chooser and the files stay waiting on the Files window line. Nothing
 is written to **Messages**.
 
-To undo a wrong choice: **Project > Clear survey**, then load the survey files again: they are
+To undo a wrong choice: **Project > Survey > Clear survey**, then load the survey files again: they are
 refused again, and the Files window's line with **Choose system...** appears again. Clear survey removes the whole imported survey and every file's chosen
 system. It has no undo, and the files on disk are not touched.
 

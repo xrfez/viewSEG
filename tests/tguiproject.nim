@@ -245,10 +245,10 @@ proc listMarks(fx: Fixtures) =
       doAssert not f.has(m), "the Project window draws " & m
     true
   proc openWindow() =
-    step("Project > Project... shows the window", noop, proc (f: FrameInfo): bool =
+    step("Project > Project settings... shows the window", noop, proc (f: FrameInfo): bool =
       if f.projectWindows.shown and f.has("project"): return true
-      if f.has("menu.Project..."):
-        if wait mod 8 == 3: f.click(f.markOf("menu.Project...").centre)
+      if f.has("menu.Project settings..."):
+        if wait mod 8 == 3: f.click(f.markOf("menu.Project settings...").centre)
       elif wait mod 8 == 3: f.click(f.markOf("menu.Project").centre)
       false)
 
@@ -287,7 +287,7 @@ proc sensorPreview(fx: Fixtures) =
   steps.add Step(name: "open the Project window", act: noop, done: proc (f: FrameInfo): bool =
     if f.markOf("project.sensors").size.x > 0: return true
     if wait mod 8 == 3:
-      let item = f.markOf("menu.Project...")
+      let item = f.markOf("menu.Project settings...")
       f.click(if item.size.x > 0: item.centre else: f.markOf("menu.Project").centre)
     result = false)
   steps.add Step(name: "show sensor units", act: noop, done: proc (f: FrameInfo): bool =

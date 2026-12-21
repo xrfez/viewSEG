@@ -12,7 +12,7 @@
 ##   line stays, nothing loads;
 ## - opened again, a search for 4267 finds NAD27 without changing the filters; OK places both
 ##   files from that one system, and the line goes;
-## - with Project > Project... open, the button opens this chooser, not the project's, and
+## - with Project > Project settings... open, the button opens this chooser, not the project's, and
 ##   the project's system stays; while the project's chooser is open, a refused load draws
 ##   nothing into it and opens nothing: the file is named in the line once it closes.
 ##
@@ -213,10 +213,10 @@ when HaveCoords:
         f.core.placedFrom(a, "EPSG:4267") and f.core.placedFrom(b, "EPSG:4267") and
           f.core.waitingForCrs.len == 0 and f.markOf("files.crs.choose").size.x == 0)
 
-      # Another window open when the user clicks: Project > Project...
+      # Another window open when the user clicks: Project > Project settings...
       proc menuOpen(f: FrameInfo) = f.click(f.markOf("menu.Project").centre)
-      step("Project > Project...", menuOpen, proc (f: FrameInfo): bool =
-        let it = f.markOf("menu.Project...")
+      step("Project > Project settings...", menuOpen, proc (f: FrameInfo): bool =
+        let it = f.markOf("menu.Project settings...")
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
         f.projectWindows.shown and f.markOf("project.crs").size.x > 0)
       step("the Coordinate system header is opened", noop, proc (f: FrameInfo): bool =

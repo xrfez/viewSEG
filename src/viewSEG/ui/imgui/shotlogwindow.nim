@@ -1,5 +1,5 @@
 ## The Shot log window: a table of shots and its problems.
-## Import is Project > Import shot log...; this window opens, docked as a tab,
+## Import is Project > Shot log > Import shot log...; this window opens, docked as a tab,
 ## once a file is chosen, and View shows or hides it. When the project's shot table
 ## has rows, the grid, Follow the plot and the map read that table (one list), its own
 ## columns, edited by the shot's time. Problems lists what the last import's reader found,

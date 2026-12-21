@@ -1,4 +1,5 @@
-## Clear shot log in `core`, without a window (`ckClearShotLog`, Project > Clear shot log...):
+## Clear shot log in `core` without a window. Project > Shot log > Clear shot log... sends
+## `ckClearShotLog`:
 ##
 ## - no log loaded: the command is ignored, and the log says so;
 ## - outside a project: the table held for this run is gone (its rows, the map's shot layer),

@@ -5,7 +5,7 @@
 ## whose headers name stations but give (0, 0) coordinates, with the
 ## survey's S, R and X files loaded:
 ##
-## - Project > Import survey... opens the window, titled "Import survey"
+## - Project > Survey > Import survey... opens the window, titled "Import survey"
 ##   (and so named under Window); the loaded survey files are listed,
 ##   ticked; Tab moves between its controls;
 ## - Import matches them to the file's traces: the window says what it did
@@ -141,6 +141,7 @@ from viewSEG/ui/imgui/shell {.all.} import joinFilters, seismicFilters
 from viewSEG/view/filetable import sizeText
 import viewSEG/view/theme
 import privatefiles
+import utils/menunav
 import utils/[faultyfs, fixtures, records, waiting]
 
 type
@@ -237,13 +238,10 @@ proc joinWindow() =
     step("loaded", noop, proc (f: FrameInfo): bool =
       f.core.survey.layers.len == 4 and f.panel.laidOut and
         f.core.tiles(f.core.findPanel(MainPanel)).len > 0)
-    var itemClicked = false # once: a second click lands in the window just opened
-    step("Project > Import survey...", proc (f: FrameInfo) =
+    var importFrames = 0
+    step("Project > Survey > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0 and not itemClicked:
-        itemClicked = true
-        f.click(item.centre)
+      discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
       f.joinWindow.shown and f.markOf("join").size.x > 0)
     step("the window says import", noop, proc (f: FrameInfo): bool =
       doAssert f.windowName("join").endsWith("  Import survey###join"),
@@ -356,16 +354,22 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
 proc openImport(firstShown = ""; fromView = false): Step =
+  var importFrames = 0
   var clicked = false
   let menu = if fromView: "View" else: "Project"
-  let itemMark = if fromView: "menu.window.join" else: "menu.Import survey..."
-  result = Step(name: "open Import survey from " & menu, act: proc (f: FrameInfo) =
+  let name = if fromView: "open Import survey from View" else: "Project > Survey > Import survey..."
+  result = Step(name: name, act: proc (f: FrameInfo) =
     f.click(f.markOf("menu." & menu).centre), done: proc (f: FrameInfo): bool =
-    let item = f.markOf(itemMark)
-    if not clicked and item.size.x > 0:
-      clicked = true
-      f.click(item.centre)
-    result = clicked and item.size.x == 0 and f.markOf("join.add").size.x > 0
+    if fromView:
+      let item = f.markOf("menu.window.join")
+      if not clicked and item.size.x > 0:
+        clicked = true
+        f.click(item.centre)
+      result = clicked and item.size.x == 0 and f.markOf("join.add").size.x > 0
+    else:
+      if not clicked:
+        clicked = f.chooseProjectItem("Survey", "Import survey...", importFrames)
+      result = f.markOf("join.add").size.x > 0
     if result and firstShown.len > 0:
       doAssert f.markNames("join.selected ") == @["join.selected " & firstShown] and
         f.markNames("join.selector " & firstShown & " v ").len == 1,
@@ -455,7 +459,7 @@ proc fitImportWindow() =
       true)], @[], fx.dir)
 
 proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
-  ## Project > Import survey..., Add files... (the test's dialog answers),
+  ## Project > Survey > Import survey..., Add files... (the test's dialog answers),
   ## then Import, until `done`.
   var frames = 0
   steps.add openImport()
@@ -731,7 +735,8 @@ proc landSurvey(dir: string) =
         f.moveMouse(m.centre)
         f.pressMouse(m.centre, true)
         f.pressMouse(m.centre, false)
-      if wait == 14:
+      if wait == 8: discard f.hoverMenu("Survey")
+      if wait == 20:
         let item = f.markOf("menu.Import survey...")
         if item.size.x > 0:
           f.moveMouse(item.centre)

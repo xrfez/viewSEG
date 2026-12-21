@@ -46,7 +46,7 @@
 ## session choice, a choice made below keep replaced the saved one. With a load of
 ## the copy using only the session choice, the copy was refused (headers name no datum).
 ## With the refusal naming a remove that does not exist, the way out did not find
-## "clear the survey (Project > Clear survey)". With the refusal taken from the last log
+## "clear the survey (Project > Survey > Clear survey)". With the refusal taken from the last log
 ## line, a later note can replace it. Without carrying the placement refusal to the
 ## job ending, the restore job ended done with an empty error.
 
@@ -636,7 +636,7 @@ proc main*() =
         # choice, bit for bit with a fresh project that chose it first.
         const
           Steps = "The coordinate system of wayout.p1 cannot be changed while the " &
-            "survey is loaded: clear the survey (Project > Clear survey), choose the " &
+            "survey is loaded: clear the survey (Project > Survey > Clear survey), choose the " &
             "system, then load the survey files again."
           NeedsKeep = "The coordinate system of wayout.p1 cannot be changed while the " &
             "survey is loaded. \"clear survey\" needs keep; this run is at change. " &

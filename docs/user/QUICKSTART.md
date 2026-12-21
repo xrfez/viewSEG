@@ -66,7 +66,7 @@ read it and what can mislead. The words for each plot are in
 
 **Project**, between File and Edit, holds this job's folder. **New project...** makes an
 empty project, **Open project...** and **Recent projects** open an existing one, and
-**Project...** opens its window (ticked while it is open). **Close project** returns to the
+**Project settings...** opens its window (ticked while it is open). **Close project** returns to the
 default project and leaves it open if it is already active.
 Open and Recent projects check the destination before restarting. If the check fails,
 the reason appears in the status line and the current project stays open.
@@ -105,8 +105,9 @@ The right end of the toolbar shows the open project's icon and name. A long name
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
 Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The
-theme is changed from **View > Theme** and **View > Light / dark**, not from the
-toolbar. **Analysis > References** keeps the project's references for the plots that need
+theme is changed from **Window > Theme** and **Window > Light / dark**, not from the
+toolbar. **Project > Generate a reference...** makes and stores a sweep.
+**Analysis > Reference archive...** keeps the project's references for the plots that need
 one ([References](references.md)).
 
 Files and folders can also be dragged from a file manager and dropped on the window.
@@ -408,8 +409,8 @@ receiver, a CDP), and its key information: its seismic **Traces**, its auxiliary
 (**Aux**, when the file has any), the traces the file marks **Dead**, and the traces
 **Missing** from its patch. Missing counts against what the file itself declares for the
 record (a SEG-D record's seismic channel sets, a SEG-Y file's traces per ensemble) and,
-once the survey's relation file (SPS X) is loaded, or imported for the file (Project >
-Import survey, below), against the stations its relation record plans: a shot's X record,
+once the survey's relation file (SPS X) is loaded, or imported for the file
+(Project > Survey > Import survey, below), against the stations its relation record plans: a shot's X record,
 found by its source station, and a receiver gather's O records (made from the X records
 when none are loaded), found by its receiver station, all of a receiver's together; a
 time-sliced receiver gather of one shot is a receiver's too. A record number (the FFID, or
@@ -649,7 +650,7 @@ components that file has at other stations and it has none of. The first column 
 components lacked in any file, the second counts the files in which the station lacked one
 (it adds up across the files of a folder). A file of one component flags nobody. A component counts for a file only when at least two of its stations, and at least half of them, have it: one hydrophone on one node does not make every other station lack it. The counts **Noisy** and
 **Weak**, are the traces the map's noisy and weak filters show for each field record,
-found the same way (the exclusion area you chose in Project > Settings applies, and a
+found the same way (the exclusion area you chose in Project > Program settings applies, and a
 record's first breaks are found for it, so a scan takes longer). They are not counted as
 bad. Each comes after the traces tested for it, **Tested (noisy)** and **Tested (weak)**: a
 trace inside the exclusion area is tested for weak but not for noisy, as on the map.
@@ -660,19 +661,19 @@ without the per-trace filters, reversals or shifts the map applies to the record
 
 **Tested (SNR)** counts traces tested at each station. **Low SNR** counts the ones below
 the minimum. Click either heading to sort. In ascending order blank cells come first. Set
-**Minimum SNR (dB)** in **Project > Project... > QC limits** to test each measured
+**Minimum SNR (dB)** in **Project > Project settings... > QC limits** to test each measured
 trace. A value strictly below the minimum counts as low. Each trace of a node shares
 the node's measurement and counts separately. The noise exclusion area has no effect
 on this test. Low SNR adds nothing to **Bad**. Both counts are blank without a minimum
 or when no SNR was measured. A zero in **Low SNR** means every tested trace passed.
 The figures above the table give both counts across all stations and the minimum used.
-With no minimum, the report says "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."
+With no minimum, the report says "Low SNR not checked. Set Minimum SNR (dB) in Project > Project settings... > QC limits."
 With a minimum and no measurements it says "SNR not measured". Changing the minimum
 refreshes **File**. In **Folder**, "Minimum SNR changed. Run again." appears while the current
 minimum differs from the scan's. Setting it back shows the same report again when the folder
 and the other scan inputs still match.
 
-With a relation file loaded and **Only inside the template** ticked in Project > Settings
+With a relation file loaded and **Only inside the template** ticked in Project > Program settings
 (the default), a record is measured only at the stations its template lists (a shot's X
 record, a receiver gather's O records, found by the station, as the map's template check
 finds them). For a shot with several candidate X records, the check chooses the template with
@@ -1464,7 +1465,7 @@ from a time on.
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
     time, shown in UTC), and a note.
-- **See them.** **Project > Trace rules...** lists every move in its own table, **Station
+- **See them.** **View > Trace rules** lists every move in its own table, **Station
   moves**, under the trace rules: the receiver station, from when, the position and the
   note. A line above it counts them; with none it says so.
 - **Trace rules in bulk.** In the same window, tick rules and press **Remove selected**,
@@ -1501,7 +1502,7 @@ Many recorders write counts, not ground motion. With a **sensor table** the stat
 raw amplitude (the sample as the file has it) can be read in volts, or in the unit of the
 sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 
-- **Type the sensors.** **Project > Project...**, under **Sensors** (a section that opens and closes; click its header): one row for each
+- **Type the sensors.** **Project > Project settings...**, under **Sensors** (a section that opens and closes; click its header): one row for each
   component in the open files (H, Z, X, Y, or the component's number). Type the sensitivity
   from the data sheet and choose its unit: V/(m/s) or V/(in/s) for a geophone, V/(m/s²) or V/g
   for an accelerometer, V/bar, V/Pa or µV/Pa for a hydrophone. The figure is kept exactly as
@@ -1542,7 +1543,7 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 
 The plot, the spectra and the exports are not converted: they keep the recorded values.
 
-**QC limits.** With a project open, **Project > Project...** has a collapsed **QC limits**
+**QC limits.** With a project open, **Project > Project settings...** has a collapsed **QC limits**
 section with the amplitude, noisy-trace and position limits in effect and **Minimum SNR (dB)**.
 The section names the noise fields the project overrides. Other noise fields follow the
 program's settings. Type a number and press Enter to keep it in the project. The minimum
@@ -1825,7 +1826,7 @@ whose station the survey does not have is not judged. The list says how many ("1
 stations are not in the survey: not judged") and leaves them unmarked.
 
 **Low SNR** marks and counts traces in the record shown whose measured signal-to-noise
-ratio is below **Minimum SNR (dB)** under **Project > Project... > QC limits**. The filter
+ratio is below **Minimum SNR (dB)** under **Project > Project settings... > QC limits**. The filter
 is available once you set a minimum. A trace without an SNR measurement keeps its reason
 in the first-break readout and stays unmarked by this filter. If no trace was measured,
 the filter says **not checked**. If you clear the minimum while the filter is ticked,
@@ -1849,7 +1850,7 @@ plot; point at a ringed receiver and its description says which filters mark it.
 judged only inside the record's template, the stations the relation records plan for it:
 the traces outside it are counted as "N outside the template" among those not judged, are
 never flagged, and do not count in what the others are judged against. Without a relation
-file for the record every trace is judged. A tick in Project > Settings, "Only inside the
+file for the record every trace is judged. A tick in Project > Program settings, "Only inside the
 template, when a relation file gives one" (on by default), turns this off. The traces
 nearest the source are loud, and are not
 noisy, so the test leaves an **exclusion area** out of its judgement and judges the rest.
@@ -1863,7 +1864,7 @@ component missing. **Louder than its neighbours** is its own finding, a station 
 those either side of it on its line; **noisy** and **weak** are judged against the traces
 outside the area. In a **receiver gather** the area holds the shots too close to the
 receiver. The Seismic window draws a quiet grey band behind the traces not judged while
-one of these filters is ticked. **Project > Settings...** chooses how the area is set:
+one of these filters is ticked. **Project > Program settings...** chooses how the area is set:
 **Automatic** (the first-break model, else a radius from the offsets or the headers'
 coordinates, else a number of stations, else every trace judged), **A fixed time** (on the
 first-break model: the window says when the record has none), **A radius** (in the
@@ -1908,7 +1909,7 @@ The list also shows, under **From the files' headers**, the system each survey f
 name, with a **Use** button.
 
 The system is locked while a survey is imported. **Change...** and **Clear** say "remove the
-survey files to change it" (Project > Clear survey does that). When the survey's transformation
+survey files to change it" (Project > Survey > Clear survey does that). When the survey's transformation
 reports missing datum grids, use **Datum grids...** to see their names and download addresses.
 After installing a grid, re-import the survey with the seismic file open to refresh the list.
 The grid view stays open until you click **Close**, even if the survey is cleared.
@@ -1954,7 +1955,7 @@ as large as each other.
 ### Import a survey
 
 Field records often carry stations, or only record and channel numbers, and no
-coordinates. **Project > Import survey** imports the survey: its files are put on the
+coordinates. **Project > Survey > Import survey** imports the survey: its files are put on the
 map (as File > Open puts survey files there) and its stations are matched to an open
 seismic file's traces, so that each trace has its source's and receiver's coordinates
 (and its stations, offset and midpoint): **in memory only, the file itself is never
@@ -2125,7 +2126,7 @@ If survey work is running, the choice is recorded and the load is refused. Open
 **Choose system...** and press **OK** again when the work ends. viewSEG does not check that
 the files are in the chosen system. **Cancel** changes nothing: they
 stay refused and the line stays. Files whose headers name their system load as before. A wrong
-choice is undone by **Project > Clear survey**, which also forgets the choice: load the files
+choice is undone by **Project > Survey > Clear survey**, which also forgets the choice: load the files
 again and the line returns. The button's chooser lists geographic systems only. A projected
 system chosen for such a file another way (an agent's `choose crs`) is not kept: the load is
 refused, and loading the file again shows the line. A file
@@ -2134,11 +2135,11 @@ refused, and that refusal does not offer a choice. With a seismic file open, Imp
 refuses every such file in one sentence and names them on the line. The refusal and the
 button's tooltip say to import the survey again to match the loaded survey to
 the open file's traces. A file already on the map (loaded while the project had no system) is
-refused until the survey is cleared (**Project > Clear survey**), by a load as by Import
+refused until the survey is cleared (**Project > Survey > Clear survey**), by a load as by Import
 survey, and is not named on the line.
 
 **Clear survey** takes the imported survey away again, when you want none (**Project >
-Clear survey**, the **Clear survey** button of the Import survey window, and in the Project
+Survey > Clear survey**, the **Clear survey** button of the Import survey window, and in the Project
 window beside the project's survey). The traces show their own file's coordinates again (the
 open files joined with the survey are read again: their selection and windows stay), the map
 loses the survey's points, and the project clears the survey from its records database and
@@ -2152,7 +2153,7 @@ The item is disabled, with the tooltip "No survey is imported", when there is no
 bin/viewSEG samples/land/shots.sgy samples/land/land.?
 ```
 
-then Project > Import survey, Import (or open only the record, and choose the three
+then Project > Survey > Import survey, Import (or open only the record, and choose the three
 files with Add files...): 6 source points and 96 receiver points are on the map, and all
 576 seismic traces match by the stations in their headers. The coordinates the headers
 give are kept: they are the survey's. Messages quotes the SPS headers: NAD83, Texas
@@ -2160,7 +2161,7 @@ South Central, US survey feet, factor 0.3048006096. The file itself is never cha
 
 ### Import a shot log
 
-**Project > Import shot log...** reads a table of shots (CSV, or a text file with commas, tabs,
+**Project > Shot log > Import shot log...** reads a table of shots (CSV, or a text file with commas, tabs,
 semicolons or spaces). The Shot log window opens once a file is chosen, docked as a tab
 beside Jobs and Messages under the plot (drag it elsewhere, or close it with its close
 button; View brings it back). It works with no project open: the window then says the log
@@ -2435,7 +2436,7 @@ a value that does not fit its columns, such as a missing easting, is not rounded
 The window stays open if the log is read again, if a project is opened or closed, or if
 the log is cleared. `samples/land/shotlog.csv` is a small table of this kind.
 
-**Project > Clear shot log...** empties the project's shot table. With a session-only
+**Project > Shot log > Clear shot log...** empties the project's shot table. With a session-only
 table (a project whose database cannot be opened) it clears this run's table
 and the project's stored shot log is not changed. The Shot log window empties and the map loses
 the shots; an emptied project table brings none back when the project is opened.
@@ -2446,7 +2447,7 @@ kept, and there is no undo.
 
 ### Slice by shot log
 
-A node records for days without stopping. **Project > Slice by shot log...** slices the recording
+A node records for days without stopping. **File > Slice by shot log...** slices the recording
 the Seismic window shows at the times of the shot table: one record per shot, holding the
 recording's components, written to a new file. The item is dim, with a tooltip saying what is
 missing, until the shot table has shots; no file need be shown, since the window has a **Choose file...**
@@ -2860,7 +2861,7 @@ holds, read-only, in four tabs:
 - **Summary:** what the file is, in plain words: its standard and revision, byte order,
   textual header's character set, sample format, how many traces and records, the field
   record numbers, samples per trace, sample interval and record length, the coordinate
-  units and reference (as Project > Import survey shows them; after an import, the units
+  units and reference (as Project > Survey > Import survey shows them; after an import, the units
   you confirmed there, and the import: its files, how many traces matched, what it did);
   **How it was opened**: the standard read as (detected, or as you chose, with what
   detection says), whether its index came from the cache, from a sample of 64 headers (a
@@ -2871,7 +2872,7 @@ holds, read-only, in four tabs:
   viewSEG shows, then the record shown (what tells it apart: FFID,
   source, receiver) with its counts (traces, seismic, auxiliary, dead, missing: the
   Records window's), and for SEG-D that record's channel sets. A unit you chose by hand
-  in Project > Import survey is said as such.
+  in Project > Survey > Import survey is said as such.
 - **File headers:** a tab per header block, as the format has them. SEG-Y: **Text** (the
   textual header's 40 lines of 80 characters), **Binary** (the binary header's fields) and
   **Extended** (the extended textual headers, when the file has them), and a tape label or
@@ -2889,7 +2890,7 @@ holds, read-only, in four tabs:
   are. **Header** lists every header field of each trace (extensions included): its
   description, a value column per trace (at most 32 side by side) and its bytes, and the
   fields whose values differ between them in the warning colour. After a survey import
-  (Project > Import survey), the table starts with **From the survey**: the stations,
+  (Project > Survey > Import survey), the table starts with **From the survey**: the stations,
   coordinates, offset and midpoint the survey gave, in the accent colour for each trace it
   gave them to ("from the survey, not the trace header" when pointed at); the
   header's own fields follow, as the file holds them. When the survey changed nothing in a
@@ -3000,15 +3001,15 @@ stepped away from it.
 
 ## Themes
 
-View > Theme lists every theme that comes with viewSEG (Omarchy's, but two whose
+Window > Theme lists every theme that comes with viewSEG (Omarchy's, but two whose
 licences do not allow it to be shipped, and Everforest Light), dark ones first, each with a swatch of its background, text and accent colours.
 Rest the pointer on one and the whole program is drawn in it; move to another to compare;
 close the menu (Esc, or a click elsewhere) to go back, or click one to keep it. **Follow
 system** (the default) uses Everforest Dark or Everforest Light as your desktop is dark or
-light; View > Light / dark switches between those two. Your own themes go in the `themes`
+light; Window > Light / dark switches between those two. Your own themes go in the `themes`
 folder of the settings folder: `assets/themes/README.md` says how, and how viewSEG keeps
 every theme readable. The seismic colour maps do not change with the theme.
-**View > Draw less often when idle** is on by default. When nothing changes for about half
+**Window > Draw less often when idle** is on by default. When nothing changes for about half
 a second, the windows are drawn a few times a second instead of every refresh. A key, the
 pointer, a wheel, a window being moved or uncovered, a change of system theme, a job,
 a message, a remote command or an open menu brings the full rate back at once.
@@ -3033,12 +3034,12 @@ and your own sort keys, the Messages window's toggles, and the Headers window's 
 toggles and columns, and the options of each kind of graph window (above). It is saved a
 second after a change and when you quit.
 
-**Project > Settings...** also sets **Threads for folder reports**: how many files Missing
+**Project > Program settings...** also sets **Threads for folder reports**: how many files Missing
 traces, Trace quality and the Vibrator QC of a folder read at once ("Automatic" follows the
 cores; 1 reads one file at a time). More is faster and uses more memory; the result is the
 same whatever the number, and a report already running keeps the number it started with.
 
-**Project > Settings...** chooses **Units**: **Metric** (the default: kilograms, newtons) or
+**Project > Program settings...** chooses **Units**: **Metric** (the default: kilograms, newtons) or
 **Imperial** (pounds, pounds-force). It changes masses and forces in the Vibrator window and
 nothing about distances, offsets or velocities, which always follow the file's or the
 survey's own units (so it does not change the first-break overlay's velocity). A plot's mass
@@ -3128,7 +3129,7 @@ days to begin with; 0 for none) is set at the window's foot: when the database o
 files older than it are found, File memory opens on the plan, and nothing goes until you
 confirm.
 
-**Project > Settings...**, **Import settings...**, **Export settings...** and **Reset the
+**Project > Program settings...**, **Import settings...**, **Export settings...** and **Reset the
 settings** (a group of their own at the foot of the Project menu) work on the program's
 settings, the ones in `settings.nif`, not on the project: the project's QC limits and the
 other choices it keeps stay with the project. Export writes the program's settings to a file
@@ -3190,7 +3191,7 @@ is refused ("the job counts were cleared since the file was read",
 ## Agent control
 
 An AI assistant can operate the running program while you watch: **Tools > Agent control**
-turns it on (it is off at a start unless you start with `--mcp`). **Project > Settings...** has an **Agent** section where
+turns it on (it is off at a start unless you start with `--mcp`). **Project > Program settings...** has an **Agent** section where
 you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
 session), **Keep** (the default: also change what the project and the settings keep, and
 keep trace edits and Treat as with the file) or **Write** (also request supported file writes outside the project). Approve these writes in

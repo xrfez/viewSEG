@@ -250,7 +250,7 @@ proc main*() =
       result = f.has("quality.ready") and f.has("quality.header Line") and f.has("quality.addjob")
       if result:
         doAssert f.has("quality.stat Low SNR not checked. Set Minimum SNR (dB) " &
-          "in Project > QC limits."),
+          "in Project > Project settings... > QC limits."),
           "unchecked File"
         for line in ["Receiver stations in the file: 3", "Traces: 5, 0 killed, 5 measured",
             "Bad traces: 1 (20% of the measured)",
@@ -354,7 +354,8 @@ proc main*() =
       let totals = readFile(stats).splitLines
       for csv in [rows, totals]:
         doAssert csv[1] == "# Minimum SNR (dB)," and
-          csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.",
+          csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) " &
+          "in Project > Project settings... > QC limits.",
           "SNR export comments"
       doAssert totals[4].endsWith(",,,") and rows[4].endsWith(",,")
       doAssert rows[3].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),

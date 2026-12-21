@@ -1,4 +1,4 @@
-## The confirmation of Clear shot log (Project > Clear shot log...): one dialog, one command
+## The confirmation of Project > Shot log > Clear shot log... sends one command
 ## (`ckClearShotLog`). It opens in the middle of the main window.
 ##
 ## A writable project's table is emptied in its database at once and cannot be brought back

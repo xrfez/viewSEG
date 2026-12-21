@@ -414,7 +414,8 @@ proc main*() =
         "seen" in columns, $columns
       let summary = first["summary"]
       doAssert summary{"snrNote"}.getStr ==
-        "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.", "unchecked SNR"
+        "Low SNR not checked. Set Minimum SNR (dB) " &
+        "in Project > Project settings... > QC limits.", "unchecked SNR"
       for key in ["snrTested", "lowSnr"]:
         doAssert summary[key].kind == JNull and first["rows"][0][columns.find(key)].kind == JNull,
           "null SNR"

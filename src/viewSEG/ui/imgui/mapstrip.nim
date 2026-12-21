@@ -331,7 +331,7 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
         st.project.doc.qcLimits.noiseSet
       else: {}
     let hint = noiseAreaTip(fields) &
-      (if fields != {}: " Change these in Project > Project..., QC limits." else: "")
+      (if fields != {}: " Change these in Project > Project settings..., QC limits." else: "")
     marks.mark("map.noise tip " & hint)
     tip(hint)
   let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)

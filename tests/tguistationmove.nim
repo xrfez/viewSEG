@@ -198,9 +198,9 @@ proc main*() =
         return true
       f.pressItem("plot.menu.station")
       false)
-    step("Project > Trace rules...", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Trace rules...")
+    step("View > Trace rules", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
+      let it = f.markOf("menu.window.rules")
       if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
       f.hasMark("rules") and f.hasMark("rules.moves.remove 0"))
     step("the Trace rules window lists the move", noop, proc (f: FrameInfo): bool =

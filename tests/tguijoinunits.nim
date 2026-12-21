@@ -5,7 +5,7 @@
 ##
 ## - Two files open: a SEG-D record whose headers say nothing of their
 ##   units, and a SEG-Y file whose binary header says feet, shown in the
-##   plot. Project > Import survey...: the SEG-Y file's row reads feet. Add
+##   plot. Project > Survey > Import survey...: the SEG-Y file's row reads feet. Add
 ##   files... (the test's dialog answers) with the survey's S, R and X
 ##   files, whose headers say "feet" and 0.3048006096 m a unit (H20, H201:
 ##   US survey feet, as the private land survey does): with nothing
@@ -59,6 +59,7 @@ import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/[app, joindialog]
 import viewSEG/view/maplayers
 import privatefiles
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -100,7 +101,9 @@ proc drive(steps: seq[Step]; paths: seq[string]; dir: string; dialogs: DialogHoo
   var failed = ""
   var opened = false
   proc onFrame(f: FrameInfo) =
-    if f.index == 0: f.moveMouse(vec2(4, 4))
+    if f.index == 0:
+      f.keepInMainWindow()
+      f.moveMouse(vec2(4, 4))
     let button = f.markOf("join.run")
     if not opened and button.size.y > 0:
       doAssert f.markOf("join").contains(button.bottomRight), "Import is outside the first frame"
@@ -146,10 +149,10 @@ proc unitsOnce() =
     step("the SEG-Y file open too", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpen, paths: @[segy])), proc (f: FrameInfo): bool =
       f.core.sessions.len == 2)
-    step("Project > Import survey...", proc (f: FrameInfo) =
+    var importFrames = 0
+    step("Project > Survey > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0: f.click(item.centre)
+      discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
       f.markOf("join.add").size.x > 0)
     step("coordinates and units start collapsed", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("join.survey units").size.x == 0, "survey units start open"
@@ -287,10 +290,10 @@ proc warningsClosed() =
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
-    step("Project > Import survey...", proc (f: FrameInfo) =
+    var importFrames = 0
+    step("Project > Survey > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0: f.click(item.centre)
+      discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
       f.markOf("join.add").size.x > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
     step("Add files...", proc (f: FrameInfo) = f.click(f.markOf("join.add").centre),
       proc (f: FrameInfo): bool =
@@ -347,10 +350,10 @@ proc headerWarnings() =
     step("make a project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: project)), proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == project)
+    var importFrames = 0
     step("open Import survey in the project", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
-      let item = f.markOf("menu.Import survey...")
-      if item.size.y > 0: f.click(item.centre)
+      discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
       f.markOf("join.overwrite").size.y > 0 and f.markOf("join.none").size.y > 0)
     step("add files with conflicting or unreadable headers", proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), proc (f: FrameInfo): bool =
@@ -390,10 +393,10 @@ proc rewrittenKinds() =
     steps.add Step(name: "list X", act: proc (f: FrameInfo) =
       f.apply(Command(kind: ckBrowse, paths: @[dir])), done: proc (f: FrameInfo): bool =
       f.core.fileList.find(path) >= 0)
+    var importFrames = 0
     steps.add Step(name: "open Import survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
-      let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0: f.click(item.centre)
+      discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
       f.markOf("join.add").size.x > 0)
     steps.add Step(name: "add X", act: proc (f: FrameInfo) =
       f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
@@ -440,10 +443,10 @@ proc rewrittenUnits() =
     var steps: seq[Step]
     var frames = 0
     proc openImport(): Step =
+      var importFrames = 0
       Step(name: "open Import survey", act: proc (f: FrameInfo) =
         f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
-        let item = f.markOf("menu.Import survey...")
-        if item.size.x > 0: f.click(item.centre)
+        discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
         f.markOf("join.add").size.x > 0)
     proc shows(f: FrameInfo; unit: SurveyUnit; factor: string): bool =
       if f.joinWindow.units.survey == unit and f.markOf("join.preview.box").size.x > 0:
@@ -586,10 +589,10 @@ proc landSurvey(dir: string) =
   steps.add Step(name: "the record", act: proc (f: FrameInfo) = discard,
     done: proc (f: FrameInfo): bool =
     f.core.sessions.len == 1 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
-  steps.add Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
+  var importFrames = 0
+  steps.add Step(name: "Project > Survey > Import survey...", act: proc (f: FrameInfo) =
     f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
-    let item = f.markOf("menu.Import survey...")
-    if item.size.x > 0: f.click(item.centre)
+    discard f.chooseProjectItem("Survey", "Import survey...", importFrames)
     f.markOf("join.add").size.x > 0)
   steps.add Step(name: "open coordinates and units", act: proc (f: FrameInfo) =
     f.click(f.markOf("join.unit options").centre), done: proc (f: FrameInfo): bool =

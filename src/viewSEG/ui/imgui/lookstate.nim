@@ -1,6 +1,6 @@
-## The program's look between frames: the theme in use (View > Theme, the
+## The program's look between frames: the theme in use (Window > Theme, the
 ## system's light or dark mode, a theme given at start), its preview while the
-## pointer rests on an entry of View > Theme, the fonts it names and the display
+## pointer rests on an entry of Window > Theme, the fonts it names and the display
 ## scale. `Look` keeps its fields to itself; `ui/imgui/app` holds one and calls
 ## these routines with the application state, which keeps the settings' theme
 ## and the log. Fonts and styles change only between frames.
@@ -24,7 +24,7 @@ type
     messages: Messages           ## the frontend's messages, on their way to the log
     pendingTheme: Option[string] ## picked in the menu, applied after the frame
     previewWanted: Option[string]
-      ## the theme the pointer rests on in View > Theme ("" for Follow system),
+      ## the theme the pointer rests on in Window > Theme ("" for Follow system),
       ## drawn after the frame until the submenu closes (`followPreview`)
     previewing: bool ## `theme` is a preview of `previewName`
     previewName: string
@@ -166,7 +166,7 @@ proc systemChanged*(k: var Look; core: var AppState; system: SystemTheme) =
     dressWindows(lookOf(k.theme)) # SDL has just set the title bars to the system's mode
 
 proc followPreview*(k: var Look; core: var AppState) =
-  ## Draws the theme View > Theme's pointer rests on, from the file as read
+  ## Draws the theme Window > Theme's pointer rests on, from the file as read
   ## at start (no message: its problems are said when it is picked), or
   ## goes back to the theme before once the submenu closes without a pick
   ## of another. Between frames: fonts and styles change.
@@ -205,7 +205,7 @@ proc toggleTheme*(k: Look; core: var AppState) =
   core.chooseTheme(DefaultThemeNames[other])
 
 proc followMenu*(k: var Look; core: var AppState; menu: MenuResult) =
-  ## Takes what View > Theme did this frame: a pick becomes the settings' theme
+  ## Takes what Window > Theme did this frame: a pick becomes the settings' theme
   ## and is applied after the frame (`applyPicked`); an entry the pointer rests
   ## on is previewed after the frame (`followPreview`).
   if menu.pickedTheme and menu.theme != k.selected:

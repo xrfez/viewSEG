@@ -938,7 +938,7 @@ proc main*() =
       proc (f: FrameInfo): bool = f.core.refViews.len == 0)
 
     # --- the Generate dialog (a sweep), and the Headers window's graph
-    click("menu.Analysis")
+    click("menu.Project")
     click("menu.Generate a reference...")
     step("the dialog", noop, proc (f: FrameInfo): bool =
       f.markOf("generate.explain 2").size.x > 0 and f.markOf("generate.explain").size.x > 0)
@@ -1523,7 +1523,7 @@ proc main*() =
       reportTip("Output", "output", id, "output." & id)
 
     click("menu.Project")
-    click("menu.Settings...")
+    click("menu.Program settings...")
     step("all Settings sections fit", proc (f: FrameInfo) =
       igSetWindowSize_Str("###settings", ImVec2_c(x: 660, y: 850), ImGui_Cond_Always.cint),
       proc (f: FrameInfo): bool =
@@ -1552,7 +1552,7 @@ proc main*() =
     click("settings.threads 2")
 
     click("menu.Project")
-    click("menu.Project...")
+    click("menu.Project settings...")
     step("the Project window is drawn", proc (f: FrameInfo) =
       igSetWindowSize_Str("###project", ImVec2_c(x: 760, y: 900), ImGui_Cond_Always.cint),
       proc (f: FrameInfo): bool = f.markOf("project.sensors").size.x > 0)
@@ -1839,7 +1839,7 @@ proc main*() =
         doAssert drawsLabel(draw, rect, label, inset), "Slice " & mark & " label differs"
         true)
       reportTip("Slice", "slice", id, "cut." & mark, field)
-    click("menu.Project")
+    click("menu.File")
     click("menu.Slice by shot log...")
     sliceTip("file", "chooseFile")
     step("a continuous file is shown", proc (f: FrameInfo) =

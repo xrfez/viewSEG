@@ -28,10 +28,10 @@ const
   NoiseOptions: array[NoiseChoice, SettingsOption] =
     [soNoiseAuto, soNoiseTime, soNoiseRadius, soNoiseSteps]
   LevelOptions: array[AgentLevel, SettingsOption] = [soLook, soChange, soKeep, soWrite]
-  UnitsRefusal = "Choose the units in Project > Settings."
-  ThreadsRefusal = "Choose the thread count in Project > Settings."
-  NoiseRefusal = "Change this value in Project > Settings."
-  LevelRefusal = "Only the user can change the agent level, in Project > Settings."
+  UnitsRefusal = "Choose the units in Project > Program settings."
+  ThreadsRefusal = "Choose the thread count in Project > Program settings."
+  NoiseRefusal = "Change this value in Project > Program settings."
+  LevelRefusal = "Only the user can change the agent level, in Project > Program settings."
   ThreadHelp = "How many files the folder reports (Missing traces, Trace quality and Vibrator " &
     "QC of a folder) read at once. More is faster and uses more memory; 1 reads one file at " &
     "a time. The result is the same whatever the number. A report already running keeps the " &

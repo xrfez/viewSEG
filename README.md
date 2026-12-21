@@ -160,7 +160,8 @@ question about reusing its database.
 
 **Personal settings.** [Files and Map choices](docs/user/QUICKSTART.md#what-viewseg-remembers)
 and saved [Seismic display choices](docs/plot-window.md) override site defaults even when
-you turn an option off or clear a value.
+you turn an option off or clear a value. Open **Project > Program settings...** for
+program-wide choices.
 
 **Work across screens.** Panels dragged out of the main window get system
 frames on Windows and X11. When a monitor disconnects, viewSEG brings stranded panels

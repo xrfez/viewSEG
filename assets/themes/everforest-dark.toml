@@ -3,7 +3,7 @@
 # A theme is an Omarchy colors.toml: any Omarchy theme's colors.toml dropped
 # into a themes folder works as it is. To make your own, copy this file to
 # <config>/themes/<name>.toml (`viewSEG --paths` shows <config>), change the
-# colours, and pick it under View > Theme.
+# colours, and pick it under Window > Theme.
 #
 # Only the colours are needed. Everything else on screen (window, bar, popup,
 # text, border, selection, plot, trace colours, the series palette) is derived

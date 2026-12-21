@@ -52,7 +52,7 @@ proc main*() =
     doAssert menuLabel(maOpenFile) == "Open file...", "open file words"
     doAssert menuLabel(maOpenFolder) == "Open folder..."
     doAssert menuLabel(maToggleTheme) == "Light / dark", "theme words"
-    doAssert menuLabel(maImportSurvey) == "Import survey", "survey words"
+    doAssert menuLabel(maImportSurvey) == "Import survey...", "survey words"
     doAssert menuLabel(maExportLog) == "Export messages...", "export messages words"
     doAssert menuLabel(maImportSettings) == "Import settings..."
     doAssert menuLabel(maExportSettings) == "Export settings..."

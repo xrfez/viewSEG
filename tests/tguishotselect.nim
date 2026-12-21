@@ -1,6 +1,6 @@
 ## Choosing a shot on the map, in the running frontend, headless, with real clicks. A
 ## time-sliced receiver gather of five traces is open and a shot log of 120 rows is
-## imported through Project > Import shot log...; its rows 40 and 100 are one shot taken
+## imported through Project > Shot log > Import shot log...; its rows 40 and 100 are one shot taken
 ## twice (the same line, point and position), and the file's traces are the shots of rows
 ## 2, 40, 70, 100 and 110.
 ##
@@ -39,6 +39,7 @@ import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, shotlog, state, survey]
 import viewSEG/ui/imgui/app
+import utils/menunav
 import utils/[fixtures, waiting]
 
 const
@@ -140,7 +141,9 @@ proc runMain() =
     # the start's project (the default) is being opened: import before that skips the map
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     proc columns(): ShotLogMap =
       result = initShotLogMap()
       result.hasHeader = true

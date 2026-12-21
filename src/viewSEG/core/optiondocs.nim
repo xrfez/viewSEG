@@ -98,7 +98,7 @@ const
   FilterChange = "command \"" & $ckMapFilters & "\": mapFilters (the whole enabled list, by" &
     " filter name, or [] to clear it). Requires keep."
   NoiseChange = "command \"" & $ckNoiseOptions & "\": noiseOptions (choice, edgeMs, radius)" &
-    " sets the global values from Project > Settings. Project overrides take precedence." &
+    " sets the global values from Project > Program settings. Project overrides take precedence." &
     " Requires keep."
   ShotLogChange = "command \"" & $ckShotLogOptions & "\": shotLogOptions (followPlot)." &
     " Requires keep."

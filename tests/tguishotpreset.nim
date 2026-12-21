@@ -21,6 +21,7 @@ import std/[json, math, monotimes, options, os, strutils, times]
 from viewSEG/remote/tools import stateReport
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -71,7 +72,9 @@ proc main*() =
     # the start's project (the default) is being opened: import before that skips the map
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("the column map", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =

@@ -702,7 +702,7 @@ proc main*() =
         "byHand": true}})
       let lockedWant = "The coordinate system of " & sps.s.extractFilename &
         " cannot be changed while the survey is loaded: clear the survey " &
-        "(Project > Clear survey), choose the system, then load the survey files again."
+        "(Project > Survey > Clear survey), choose the system, then load the survey files again."
       var locked = ""
       for e in st.log.since(lockedAt):
         if e.source == "project" and sps.s.extractFilename in e.text: locked = e.text

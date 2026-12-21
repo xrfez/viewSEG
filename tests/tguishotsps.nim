@@ -38,6 +38,7 @@ import parseSEG
 import viewSEG/core/[geometry, shotlog, shotlogsps, state]
 import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
+import utils/menunav
 import utils/[faultyfs, fixtures, waiting]
 
 func centre(r: Rect): Vec2 =
@@ -125,7 +126,9 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("import the log", importNext,
       proc (f: FrameInfo): bool =
       f.answerImport(wait)
@@ -221,12 +224,14 @@ proc main*() =
         doAssert readFile(late) == "keep me\n", "a file made after the check was replaced"
         doAssert f.core.spsOutcome.endsWith("late.sps already exists."), f.core.spsOutcome
         true, 2000)
+    var importFrames = 0
+    var clicked = false
     step("another log, with a shot point", proc (f: FrameInfo) =
       nextLog = second
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotTableListed:
-          f.click(f.markOf("menu.Import shot log...").centre)
+        if not clicked:
+          clicked = f.chooseProjectItem("Shot log", "Import shot log...", importFrames)
         f.answerImport(wait)
         # the table holds both logs' shots; the file chosen stays chosen
         f.core.shotTableListed and f.core.shotTableView != nil and
@@ -236,11 +241,11 @@ proc main*() =
     var chosen = false # the menu item is clicked once: the table already has shots
     step("another log, no shot point", proc (f: FrameInfo) =
       nextLog = blank
+      importFrames = 0
       f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
-        if f.markOf("menu.Import shot log...").size.x > 0 and not chosen:
-          chosen = true
-          f.click(f.markOf("menu.Import shot log...").centre)
+        if not chosen:
+          chosen = f.chooseProjectItem("Shot log", "Import shot log...", importFrames)
         if f.hasMark("shotlog.import"):
           if f.hasMark("shotlog.apply") and wait mod 8 == 0:
             f.click(f.markOf("shotlog.apply").centre)

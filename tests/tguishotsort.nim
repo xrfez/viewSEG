@@ -28,6 +28,7 @@
 import std/[math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, shotlayout, state]
 import viewSEG/ui/imgui/app
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -114,7 +115,9 @@ proc main*() =
       f.apply(Command(kind: ckNewProject, projectPath: project)),
       proc (f: FrameInfo): bool = f.core.project.dir == project)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("import the log", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
@@ -202,7 +205,9 @@ proc main*() =
           f.markNames("shotlog.summary Shot table").len > 0 and
           "8 rows" in f.markNames("shotlog.summary ").join("|"), 3000)
     step("Project once more", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("import it again", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =

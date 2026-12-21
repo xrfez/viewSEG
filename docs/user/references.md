@@ -4,11 +4,9 @@ The project's reference is one trace of samples: a sweep, or a trace taken from 
 with a name. A cross-correlation always uses the one chosen here. A vibrator signature uses
 it instead of the recorded reference, or the aux reference, when one is chosen.
 
-**Analysis > References** holds two items.
-
 ## Generate a reference
 
-**Generate a reference...** makes a sweep and stores it. The dialog is resizable; the
+**Project > Generate a reference...** makes a sweep and stores it. The dialog is resizable; the
 two plots take the extra room, and it does not shrink so far that the settings, the
 plots or the buttons leave the window; a long dialog scrolls. The settings are in four groups.
 
@@ -152,7 +150,7 @@ stored waveform. A rule is not one waveform, so it cannot be compared as A or B.
 
 ## Reference archive
 
-**Reference archive...** lists the open project's references. They travel with the project
+**Analysis > Reference archive...** lists the open project's references. They travel with the project
 folder; there is one archive per project. Opening the window reads the archive again.
 
 Files from the former Main archive are still in the `references` folder under your viewSEG

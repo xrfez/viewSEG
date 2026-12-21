@@ -2,8 +2,8 @@
 ## headless, with real clicks and typing.
 ##
 ## On samples/obn/obn.sgd (hydrophone, vertical, inline and crossline geophones a station):
-## Project > Project... lists the four components under Sensors; 80 typed beside the vertical
-## one (V/(m/s), the unit offered first with Units metric) is kept (no project is open: for
+## Project > Project settings... lists the four components under Sensors. The value 80 beside
+## the vertical one (V/(m/s), the unit offered first with Units metric) is kept (no project is open: for
 ## this run, and the window says so); Physical units is chosen, which adds the raw amplitude to
 ## the status bar; hovering a vertical trace reads a value in m/s (or a prefix of it); with
 ## Units imperial the same sample reads in in/s; hovering the hydrophone says there is no
@@ -189,17 +189,17 @@ proc main*() =
         inc tries
         if not f.projectWindows.shown and tries mod 6 == 1:
           f.click(f.markOf("menu.Project").centre)
-        let it = f.markOf("menu.Project...")
+        let it = f.markOf("menu.Project settings...")
         if it.size.x > 0 and not f.projectWindows.shown: f.click(it.centre)
         f.projectWindows.shown and f.markOf("project.sensors").size.x > 0
       step("open the Project window again", noop, done)
     step("the file is shown", noop, answered)
     proc openMenu(f: FrameInfo) = f.click(f.markOf("menu.Project").centre)
     proc windowOpen(f: FrameInfo): bool =
-      let it = f.markOf("menu.Project...")
+      let it = f.markOf("menu.Project settings...")
       if it.size.x > 0 and not f.projectWindows.shown: f.click(it.centre)
       f.projectWindows.shown and f.markOf("project.sensors").size.x > 0
-    step("Project > Project...", openMenu, windowOpen)
+    step("Project > Project settings...", openMenu, windowOpen)
     var opened = 0
     proc sensorsOpen(f: FrameInfo): bool =
       # the section folds like QC limits: its rows are not drawn until the header is opened
@@ -290,7 +290,7 @@ proc main*() =
         not f.rawText.endsWith("in/s")
     step("Units metric again", setUnits(usMetric), inMetres)
     proc noHydrophone(f: FrameInfo): bool =
-      f.rawText == "no sensor for component H: Project > Project... > Sensors"
+      f.rawText == "no sensor for component H: Project > Project settings... > Sensors"
     hover(1, noHydrophone)
     reopenWindow()
     proc removed(f: FrameInfo): bool =
@@ -301,7 +301,7 @@ proc main*() =
     step("Remove the vertical sensor", noop, removed)
     closeWindow()
     proc noVertical(f: FrameInfo): bool =
-      f.rawText == "no sensor for component Z: Project > Project... > Sensors"
+      f.rawText == "no sensor for component Z: Project > Project settings... > Sensors"
     hover(2, noVertical)
     runSteps(obn, steps, fx.dir)
   echo "tguisensors: done"

@@ -1,6 +1,6 @@
 ## The project's windows (docs/project.md): "New project" (Project > New
 ## project...: a name, a place, the data folders, and what the session takes
-## along) and "Project" (Project > Project...: the project open, its data
+## along) and "Project" (Project > Project settings...: the project open, its data
 ## folders, each with Remove, then List when found or Locate... when missing,
 ## before its path, its survey and whether each file
 ## is as it was imported, with Update from the original when one changed,
@@ -634,7 +634,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       if surveyOpen:
         if not p.surveyHeld:
           if notice.len == 0:
-            igTextDisabled("None imported: Project > Import survey imports it into the " &
+            igTextDisabled("None imported: Project > Survey > Import survey imports it into the " &
               "project, once.")
         else:
           let state = case p.survey

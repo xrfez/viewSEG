@@ -4,23 +4,18 @@
 ##
 ## The bar, left to right: File, Project, Edit, View, Analysis, Reports, Tools,
 ## Window, Help (Process, after Reports, is not here yet).
-## File opens, opens again with other options, follows and closes files;
-## Project holds the job's folder (New project, Open project, Recent projects,
-## the Project window, the vendor map, Database > Backup, Import and Project databases,
-## Import survey, Import shot log and Clear survey, the settings (with their import,
-## export and reset), Close project); Edit undoes, redoes and clears the trace edits of the file the
-## Seismic window shows. The undo and redo keys go to a focused text field, Trace rules
-## or editable Shot log when one takes them. Edit also imports and exports the file's trace
-## edits (open a source file when showing a receiver gather) and opens File memory.
-## View shows, hides and brings forward each
-## window and holds the theme; Analysis makes new plots, compares two traces and
-## holds the references; Tools holds the vendor maps, the messages' export and
-## Agent control; Window puts
-## the windows right (Reset the windows, Bring all windows onto this screen),
-## loads, saves, imports and exports layouts, and says whether the program's
-## icon is in the tray and whether minimizing hides it there; Help lists the
-## keyboard shortcuts (F1) and says what viewSEG is (About: its version and its
-## libraries').
+## File opens, follows and closes files, and opens Output and Slice by shot log.
+## Project holds the job's folder, Project settings, its vendor map and database,
+## survey and shot-log controls, reference generation and Program settings.
+## Edit undoes, redoes and clears the trace edits of the file shown in Seismic.
+## The undo and redo keys go to a focused text field, Trace rules or editable Shot log
+## when one takes them. Edit also imports and exports the file's trace edits (open a
+## source file when showing a receiver gather) and opens File memory.
+## View shows, hides and brings forward each window. Analysis makes new plots, compares
+## two traces and opens the Reference archive. Tools holds the vendor maps, the messages'
+## export and Agent control. Window puts the windows right, manages layouts, changes the
+## theme and idle drawing, and controls the tray. Help lists the keyboard shortcuts (F1)
+## and says what viewSEG is (About: its version and its libraries').
 
 import std/os
 import imguin/cimgui
@@ -35,15 +30,13 @@ from ../../core/seismicdocs import NeedsRelationFile, SeismicOption, seismicWord
 from ../../core/filesdocs import FollowHelp, FollowWords
 from ../../core/headersdocs import ReopenTip
 from ../../view/cutwords import CutMenuTip
-from ../../view/ruleslist import RuleListTip
 export FollowHelp, FollowWords, ReopenTip
 import clearjobcounts, clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
   MenuAction* = enum
-    ## What a menu item, a shortcut or a button asks for; its name is how it
-    ## is marked ("menu." and the name), and what it is called outside a
-    ## submenu (`shownAs` in one).
+    ## What a menu item, shortcut or button asks for. Its string value supplies the label
+    ## and the "menu." interaction mark.
     maOpenFile = "Open file...", maOpenFiles = "Open files...",
     maOpenFolder = shortcutTable.OpenFolderWords, maClose = "Close",
     maReopen = "Reopen with options...",
@@ -60,8 +53,8 @@ type
     maImportEdits = "Import trace edits...", maExportEdits = "Export trace edits...",
     maFileMemory = "File memory...",
     maNewProject = "New project...", maOpenProject = "Open project...",
-    maProject = "Project...", maCloseProject = "Close project",
-    maSettings = "Settings...",
+    maProject = "Project settings...", maCloseProject = "Close project",
+    maSettings = "Program settings...",
     maResetSettings = "Reset the settings",
     maQuit = "Quit",
     maUndo = "Undo", maRedo = "Redo", maSelectAll = "Select all traces",
@@ -81,12 +74,11 @@ type
     maMissingTraces = "Missing traces...",
     maTraceQuality = "Trace quality",
     maVibFolder = "Vibrator QC of a folder",
-    maOutput = "Output...",
-    maTraceRules = "Trace rules..."
+    maOutput = "Output..."
 
   MenuInput* = object
     ## What the menus show besides their fixed items.
-    themes*: seq[ThemeFile]      ## listed under View > Theme
+    themes*: seq[ThemeFile]      ## listed under Window > Theme
     theme*: string               ## the one checked; "" for following the system
     follows*: string             ## the theme file "Follow system" uses now
     recent*: seq[string]         ## File > Open recent, newest first
@@ -104,7 +96,7 @@ type
     shown*: set[AppWindow]       ## the windows ticked under View
     seismicName*: string         ## what the Seismic window is called now (`windowTitle`)
     joinShown*: bool             ## the "Import survey" window is open
-    surveyImported*: bool        ## a survey is in effect (Project > Clear survey)
+    surveyImported*: bool        ## a survey is in effect (Project > Survey > Clear survey)
     clearJobsWhy*: string        ## why Project > Clear job counts is off; "": it is on
     undo*, redo*: string
       ## Edit > Undo and Redo: the step each makes, in words ("trace 21
@@ -137,12 +129,12 @@ type
     compareShown*: bool ## the compare window is open
     firstBreaksOn*: bool ## the Seismic window's first-break overlay is on
     templateOnlyOn*: bool ## the Seismic window shows only the traces its record's template lists
-    idleDraw*: bool ## View > Draw less often when idle is checked
+    idleDraw*: bool ## Window > Draw less often when idle is checked
     templateAvailable*: bool ## a relation file is there for that (the item is enabled)
     outputReady*: bool ## File > Output... can run
     outputWhy*: string ## why it cannot; "" when it can
     cutWhy*: string
-      ## why Project > Slice by shot log cannot open (no log is loaded, or a slice is under
+      ## why File > Slice by shot log cannot open (no log is loaded, or a slice is under
       ## way); "" when it can: the file is chosen in the window
     shotLogsLoaded*: bool ## the shot table has shots for Clear shot log to take away
     shotTableSession*: bool
@@ -158,7 +150,7 @@ type
 
   MenuResult* = object
     actions*: set[MenuAction]
-    pickedTheme*: bool        ## a theme was chosen under View > Theme
+    pickedTheme*: bool        ## a theme was chosen under Window > Theme
     theme*: string            ## its file name, or "" for "Follow system"
     themeMenu*: ThemeMenu     ## the submenu this frame: open, the entry the pointer rests on
     openRecent*: string       ## a recent file to open; "" for none
@@ -173,7 +165,7 @@ type
     toggleJoin*: bool         ## the "Import survey" window's entry under View was clicked
     toggleTrayIcon*: bool     ## Window > Icon in the tray was clicked
     toggleTrayMinimize*: bool ## Window > Minimize to the tray was clicked
-    toggleIdleDraw*: bool     ## View > Draw less often when idle was clicked
+    toggleIdleDraw*: bool     ## Window > Draw less often when idle was clicked
     newPlot*: bool            ## Analysis > New plot > a view was clicked: `newPlotView`
     newPlotView*: AnalysisView
     openProject*: string      ## a recent project to open; "" for none
@@ -210,8 +202,7 @@ const
     maShowMessages: 0,
     maShortcuts: ImGui_Key_F1.cint, maAbout: 0, maGenerateReference: 0,
     maReferenceArchive: 0, maCompare: 0, maFirstBreaks: 0, maTemplateOnly: 0,
-    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0,
-    maTraceRules: 0]
+    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0]
     ## ImGui shows Ctrl as Cmd on macOS and matches it there; 0 = none.
   menuIcons: array[MenuAction, string] = [maOpenFile: IconOpenFile,
     maOpenFiles: IconOpenFiles, maOpenFolder: IconOpenFolder, maClose: IconClose,
@@ -237,8 +228,7 @@ const
     maShortcuts: IconList, maAbout: IconInfo, maGenerateReference: IconVibrator,
     maReferenceArchive: IconReference, maCompare: IconPulse, maFirstBreaks: IconTarget,
     maTemplateOnly: IconTable, maMissingTraces: IconTable, maTraceQuality: IconTable,
-    maVibFolder: IconTable, maOutput: IconExport,
-    maTraceRules: IconTable]
+    maVibFolder: IconTable, maOutput: IconExport]
   windowIcons: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,
     awRecords: IconRecords, awMap: IconMap, awHeaders: IconTable, awJobs: IconTasks,
     awMessages: IconLog, awSpectrum: IconPulse, awAux: IconPlot, awMissing: IconTable,
@@ -271,19 +261,15 @@ proc namedRows*(): seq[shortcutTable.ShortcutRow] =
 
 func menuLabel*(a: MenuAction): string =
   ## What `a` is called, the same words in its menu, its button and its tooltip.
-  ## Import survey opens a window, so it has no ellipsis; the others that open
-  ## a dialog keep the one their name has.
-  if a == maImportSurvey: "Import survey" else: $a
-
-func shownAs(a: MenuAction): string = menuLabel(a)
+  $a
 
 proc label(a: MenuAction): string =
-  menuIcons[a] & "  " & shownAs(a)
+  menuIcons[a] & "  " & menuLabel(a)
 
 var marked: ptr Marks ## the frame's marks while the menu is drawn (`drawMainMenu`)
 
 # Record the text passed to ImGui, including the icon where there is one.
-# The separate menu.* marks stay stable for clicks even when the wording changes.
+# The separate menu.* marks identify controls for clicks.
 proc markedItem(text: string; shortcut: cstring; selected, enabled: bool;
     prefix = "menu-label."): bool =
   result = igMenuItem_Bool(text.cstring, shortcut, selected, enabled)
@@ -303,8 +289,8 @@ proc barMenu(title: string): bool =
   marked[].mark("menu." & title)
   marked[].mark("menu-title." & title)
 
-proc item(a: MenuAction; res: var MenuResult; enabled = true) =
-  if markedItem(label(a), shortcutName(a).cstring, false, enabled):
+proc item(a: MenuAction; res: var MenuResult; enabled = true; prefix = "menu-label.") =
+  if markedItem(label(a), shortcutName(a).cstring, false, enabled, prefix):
     res.actions.incl a
   if marked != nil: marked[].mark("menu." & $a)
 
@@ -366,8 +352,7 @@ proc drawRecentProjects*(projects: openArray[string]; chosen: var string;
     igPopID()
 
 proc drawProjects(input: MenuInput; res: var MenuResult) =
-  ## Project's entries: New, Open, the recent ones; the Project window and the
-  ## vendor map; the survey (which works without a project); Close.
+  ## Draws the shared Project menu, with survey controls available in the default project.
   item(maNewProject, res)
   tip("A folder of its own for this job: its files' edits, its survey (imported once, " &
     "never again), its filters, presets and windows; copy the folder to hand it over")
@@ -382,10 +367,12 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   if markedItem(label(maProject), nil, input.projectShown, true):
     res.actions.incl maProject
   if marked != nil: marked[].mark("menu." & $maProject)
-  tip(if input.projectName.len > 0: "The project " & input.projectName & ": its data " &
-        "folders and its survey" else: "No project is open")
-  item(maTraceRules, res)
-  tip(RuleListTip)
+  let projectTip = if input.projectName.len > 0:
+    "The project " & input.projectName & ": its data folders and its survey."
+  else:
+    "No project is open."
+  tip(projectTip & " For choices that apply across projects, open Program settings.",
+    "menu." & $maProject)
   igBeginDisabled(input.projectName.len == 0)
   if markedMenu("Vendor map", true):
     if marked != nil: marked[].mark("menu.project.vendor")
@@ -439,24 +426,31 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     igEndMenu()
   tip("Back up or import the records database, or list this computer's project databases")
   igSeparator()
-  item(maImportSurvey, res)
-  tip("A survey's files (SPS or SEG P1) matched to an open file's " &
-    "traces, so they have their sources' and receivers' coordinates; in memory only, the " &
-    "file is not changed")
-  item(maImportShotLog, res)
-  tip(ImportTip)
-  igBeginDisabled(input.cutWhy.len > 0)
-  item(maCutGather, res)
-  igEndDisabled()
-  tip(if input.cutWhy.len > 0: input.cutWhy else: CutMenuTip)
-  igBeginDisabled(not input.shotLogsLoaded)
-  item(maClearShotLog, res)
-  igEndDisabled()
-  tip(if input.shotLogsLoaded: clearShotLogHelp(input.shotTableSession) else: NoShotLogHelp)
-  igBeginDisabled(not input.surveyImported)
-  item(maClearSurvey, res)
-  igEndDisabled()
-  tip(if input.surveyImported: ClearSurveyHelp else: NoSurveyHelp)
+  let survey = markedMenu("Survey", true)
+  marked[].mark("menu.Survey")
+  if survey:
+    item(maImportSurvey, res, prefix = "menu-child.")
+    tip("A survey's files (SPS or SEG P1) matched to an open file's " &
+      "traces, so they have their sources' and receivers' coordinates; in memory only, the " &
+      "file is not changed")
+    igBeginDisabled(not input.surveyImported)
+    item(maClearSurvey, res, prefix = "menu-child.")
+    igEndDisabled()
+    tip(if input.surveyImported: ClearSurveyHelp else: NoSurveyHelp)
+    igEndMenu()
+  let shotLog = markedMenu("Shot log", true)
+  marked[].mark("menu.Shot log")
+  if shotLog:
+    item(maImportShotLog, res, prefix = "menu-child.")
+    tip(ImportTip)
+    igBeginDisabled(not input.shotLogsLoaded)
+    item(maClearShotLog, res, prefix = "menu-child.")
+    igEndDisabled()
+    tip(if input.shotLogsLoaded: clearShotLogHelp(input.shotTableSession) else: NoShotLogHelp)
+    igEndMenu()
+  igSeparator()
+  item(maGenerateReference, res)
+  tip("Make a sweep and keep it as a reference")
   igBeginDisabled(input.clearJobsWhy.len > 0)
   item(maClearJobCounts, res)
   igEndDisabled()
@@ -469,7 +463,8 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   igSeparator()
   item(maSettings, res)
   tip("The program's settings: Units (metric or imperial, for a plot's masses, forces and " &
-    "velocities) and the rest. A project keeps its own choices, such as its QC limits")
+    "velocities) and the rest. For choices saved with the job, such as QC limits, open " &
+    "Project settings.", "menu." & $maSettings)
   item(maImportSettings, res)
   tip("Take in the program's settings from a file exported before (here or on another " &
     "computer); those it does not hold stay as they are. The project's own choices are " &
@@ -623,8 +618,8 @@ proc drawWindowTicks(input: MenuInput; res: var MenuResult) =
   if marked != nil: marked[].mark("menu.window.join")
   tip("Ticked while open: a click opens it in front, or closes it")
 
-proc drawWindowMenu(input: MenuInput; res: var MenuResult) =
-  ## Window: putting the windows right, the layouts, then the tray.
+proc drawWindowMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
+  ## Draws window placement, layouts, appearance and tray controls.
   item(maResetWindows, res)
   tip("The windows as at a first start, docked in the main window (windows closed until " &
     "asked stay closed). The main window is brought onto a screen when it is off every " &
@@ -634,6 +629,19 @@ proc drawWindowMenu(input: MenuInput; res: var MenuResult) =
     "on one that is gone, or past a screen's edge), and the main window itself, brought " &
     "wholly onto the screen the main window is on")
   drawLayouts(input, res)
+  igSeparator()
+  let themeLabel = IconTheme & "  Theme"
+  res.themeMenu = drawThemeMenu(input.themes, input.theme, input.follows,
+    themeLabel, marks)
+  marks.mark("menu-label." & themeLabel)
+  (res.pickedTheme, res.theme) = (res.themeMenu.picked, res.themeMenu.theme)
+  item(maToggleTheme, res)
+  tip("Switch to the other mode's default theme")
+  if markedItem("Draw less often when idle", nil, input.idleDraw, true):
+    res.toggleIdleDraw = true
+  marks.mark("menu.Draw less often when idle")
+  tip("When nothing changes for about half a second, the windows are drawn a few " &
+    "times a second instead of every refresh. Off: drawn every refresh, as before")
   igSeparator()
   if markedItem(IconTray & "  Icon in the tray", nil, input.trayIcon, true):
     res.toggleTrayIcon = true
@@ -685,7 +693,7 @@ proc drawReportsMenu(input: MenuInput; res: var MenuResult) =
   tip(FolderTip)
 
 proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
-  ## Analysis: new plots, the comparison, the references.
+  ## Draws new plots, the comparison and the Reference archive.
   drawNewPlot(input, res)
   if markedItem(label(maCompare), nil, input.compareShown, true):
     res.actions.incl maCompare
@@ -699,12 +707,59 @@ proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
     "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
     "window's strip.")
   markedHeading("References")
-  item(maGenerateReference, res)
-  tip("Make a sweep and keep it as a reference")
   if markedItem(label(maReferenceArchive), nil, input.archiveShown, true):
     res.actions.incl maReferenceArchive
   marked[].mark("menu." & $maReferenceArchive)
   tip("The stored references, and which one the plots use")
+
+proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
+  ## Draws the open, navigation and output controls before Quit.
+  for a in maOpenFile .. maOpenFolder:
+    item(a, res)
+  drawRecent(input.recent, input.recentFolders, res)
+  igSeparator()
+  igBeginDisabled(not input.canClose)
+  item(maClose, res)
+  igEndDisabled()
+  tip("Close the file the plot window shows. It is free to replace once Messages says Closed.")
+  igBeginDisabled(not (input.canClose and input.canReopen))
+  item(maReopen, res)
+  igEndDisabled()
+  tip(ReopenTip)
+  if input.signature.len > 0:
+    let action = if input.signature == "dat": maOpenVib else: maOpenDat
+    let label = $action & (if input.pairName.len > 0: " (" & input.pairName & ")" else: "")
+    if markedItem(menuIcons[action] & "  " & label, nil, false, true):
+      res.actions.incl action
+    marks.mark("menu." & $action)
+    tip("Show the other file of this sweep in the Seismic window: the .dat's .vib, the " &
+      ".vib's .dat. It is looked for when the list does not know it.")
+  igSeparator()
+  if markedItem(IconFollow & "  " & FollowWords, nil,
+      input.followLatest, true):
+    res.toggleFollow = true
+  marks.mark("menu." & FollowWords)
+  tip(FollowHelp)
+  if markedItem(IconStep & "  Prepare the next file", nil,
+      input.prepareNext, true):
+    res.togglePrepare = true
+  marks.mark("menu.Prepare the next file")
+  tip("While a file is shown, open the next file of the list in the background " &
+    "(its index and its first view), so that the next step does not wait for a slow " &
+    "or network drive")
+  igBeginDisabled(not input.outputReady)
+  item(maOutput, res)
+  igEndDisabled()
+  tip(if input.outputReady: OutputTip else: input.outputWhy)
+  if not input.outputReady and marked != nil:
+    marked[].mark("menu.Output.disabled")
+  igBeginDisabled(input.cutWhy.len > 0)
+  item(maCutGather, res)
+  igEndDisabled()
+  tip(if input.cutWhy.len > 0: input.cutWhy else: CutMenuTip)
+  # A Tape submenu goes here, before Quit.
+  igSeparator()
+  item(maQuit, res)
 
 proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   ## The menu bar over the main window, plus the shortcuts, which work whether
@@ -737,48 +792,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   if open:
     let file = barMenu("File")
     if file:
-      for a in maOpenFile .. maOpenFolder:
-        item(a, result)
-      drawRecent(input.recent, input.recentFolders, result)
-      igSeparator()
-      igBeginDisabled(not input.canClose)
-      item(maClose, result)
-      igEndDisabled()
-      tip("Close the file the plot window shows. It is free to replace once Messages says Closed.")
-      igBeginDisabled(not (input.canClose and input.canReopen))
-      item(maReopen, result)
-      igEndDisabled()
-      tip(ReopenTip)
-      if input.signature.len > 0:
-        let action = if input.signature == "dat": maOpenVib else: maOpenDat
-        let label = $action & (if input.pairName.len > 0: " (" & input.pairName & ")" else: "")
-        if markedItem(menuIcons[action] & "  " & label, nil, false, true):
-          result.actions.incl action
-        marks.mark("menu." & $action)
-        tip("Show the other file of this sweep in the Seismic window: the .dat's .vib, the " &
-          ".vib's .dat. It is looked for when the list does not know it.")
-      igSeparator()
-      if markedItem(IconFollow & "  " & FollowWords, nil,
-          input.followLatest, true):
-        result.toggleFollow = true
-      marks.mark("menu." & FollowWords)
-      tip(FollowHelp)
-      if markedItem(IconStep & "  Prepare the next file", nil,
-          input.prepareNext, true):
-        result.togglePrepare = true
-      marks.mark("menu.Prepare the next file")
-      tip("While a file is shown, open the next file of the list in the background " &
-        "(its index and its first view), so that the next step does not wait for a slow " &
-        "or network drive")
-      igBeginDisabled(not input.outputReady)
-      item(maOutput, result)
-      igEndDisabled()
-      tip(if input.outputReady: OutputTip else: input.outputWhy)
-      if not input.outputReady and marked != nil:
-        marked[].mark("menu.Output.disabled")
-      # A Tape submenu goes here, before Quit.
-      igSeparator()
-      item(maQuit, result)
+      drawFileMenu(input, result, marks)
       igEndMenu()
     let project = barMenu("Project")
     if project:
@@ -803,19 +817,6 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
           "(the relation file): the others are left out of the plot, the traces beside " &
           "them close up. Also a button on the window's strip."
       else: NeedsRelationFile)
-      igSeparator()
-      let themeLabel = IconTheme & "  Theme"
-      result.themeMenu = drawThemeMenu(input.themes, input.theme, input.follows,
-        themeLabel, marks)
-      marks.mark("menu-label." & themeLabel)
-      (result.pickedTheme, result.theme) = (result.themeMenu.picked, result.themeMenu.theme)
-      item(maToggleTheme, result)
-      tip("Switch to the other mode's default theme")
-      if markedItem("Draw less often when idle", nil, input.idleDraw, true):
-        result.toggleIdleDraw = true
-      marks.mark("menu.Draw less often when idle")
-      tip("When nothing changes for about half a second, the windows are drawn a few " &
-        "times a second instead of every refresh. Off: drawn every refresh, as before")
       igEndMenu()
     let analysis = barMenu("Analysis")
     if analysis:
@@ -831,7 +832,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
       igEndMenu()
     let window = barMenu("Window")
     if window:
-      drawWindowMenu(input, result)
+      drawWindowMenu(input, result, marks)
       igEndMenu()
     let help = barMenu("Help")
     if help:

@@ -1,7 +1,7 @@
 ## Clear survey in the running frontend, headless, driven by SDL events as the
 ## user's mouse sends them, on a synthetic SEG-D record and SPS survey:
 ##
-## - Project > Clear survey is there under Import survey..., and with no
+## - Project > Survey > Clear survey is there under Import survey..., and with no
 ##   survey imported a click on it does nothing (no confirmation opens);
 ## - after the survey is imported, the item works: the confirmation opens in
 ##   the middle of the window; Cancel changes nothing (the file is still
@@ -24,6 +24,7 @@ import parseSEG
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -53,7 +54,9 @@ proc drive(steps: seq[Step]; paths: seq[string]; dir: string) =
   var since = getMonoTime()
   var failed = ""
   proc onFrame(f: FrameInfo) =
-    if f.index == 0: f.moveMouse(vec2(4, 4))
+    if f.index == 0:
+      f.keepInMainWindow()
+      f.moveMouse(vec2(4, 4))
     if at >= steps.len or failed.len > 0:
       f.stop()
       return
@@ -91,9 +94,10 @@ proc main*() =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
     proc openImport(f: FrameInfo): bool =
-      ## Opens the Project menu by a click; true once the Clear survey item is drawn.
+      ## Opens Project > Survey; true once Clear survey is drawn.
       if f.markOf("menu.Clear survey").size.x > 0: return true
-      if f.index mod 10 == 0: f.click(f.markOf("menu.Project").centre)
+      if not f.hoverMenu("Survey") and f.index mod 10 == 0:
+        f.click(f.markOf("menu.Project").centre)
     step("the record is shown", noop, proc (f: FrameInfo): bool =
       result = f.core.panels[f.core.findPanel(MainPanel)].laidOut and
         f.core.survey.findTraces(f.core.sessions[0].id) >= 0
@@ -138,7 +142,10 @@ proc main*() =
     step("the window's button asks the same", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0: f.click(item.centre)
+      if item.size.x > 0:
+        if f.index mod 8 == 0: f.click(item.centre)
+      elif not f.hoverMenu("Survey") and f.index mod 8 == 0:
+        f.click(f.markOf("menu.Project").centre)
       f.markOf("join.clear").size.x > 0)
     step("Clear survey in the window", proc (f: FrameInfo) =
       f.click(f.markOf("join.clear").centre), proc (f: FrameInfo): bool =

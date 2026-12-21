@@ -95,7 +95,7 @@ proc checkCloseTooltips(config, project: string) =
       if f.sawTip("menu.Close project"): inc stage
       elif item.size.x > 0: f.moveMouse(item.centre)
     of 2:
-      let item = f.markOf("menu.Project...")
+      let item = f.markOf("menu.Project settings...")
       if item.size.x > 0:
         f.click(item)
         inc stage

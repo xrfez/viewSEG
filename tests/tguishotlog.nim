@@ -1,5 +1,6 @@
-## The Shot log window in the running frontend, headless: Project > Import shot
-## log... reads the sample; the top line, row 0's time, a cell and a role line
+## Runs alone: the 100,000-row scroll check measures a frame-time limit.
+## The Shot log window in the running frontend, headless. Project > Shot log >
+## Import shot log... reads the sample. The top line, row 0's time, a cell and a role line
 ## match; Allow editing starts off, so a double-click opens no box and Ctrl+Z
 ## does not undo a planted cell edit; ticked, a cell can be edited, escaped, and
 ## undone and redone; the shot table, once it has rows, is the grid, the follow
@@ -59,6 +60,7 @@ import utils/records
 import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
 from viewSEG/view/shotlogwords import NoLog
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -244,7 +246,9 @@ proc main*() =
         proc (f: FrameInfo): bool =
           f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
       step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-        proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+        proc (f: FrameInfo): bool =
+        result = f.markOf("menu.Import shot log...").size.x > 0
+        if not result: discard f.hoverMenu("Shot log"))
       # the summary ends with where the log is kept: the open project, the default one
       step("import the sample", proc (f: FrameInfo) =
         f.click(f.markOf("menu.Import shot log...").centre),
@@ -552,7 +556,9 @@ proc main*() =
       step("Project again", proc (f: FrameInfo) =
         nextPath = bad
         f.click(f.markOf("menu.Project").centre),
-        proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+        proc (f: FrameInfo): bool =
+          result = f.markOf("menu.Import shot log...").size.x > 0
+          if not result: discard f.hoverMenu("Shot log"))
       step("import a bad row", proc (f: FrameInfo) =
         f.click(f.markOf("menu.Import shot log...").centre),
         proc (f: FrameInfo): bool =
@@ -662,6 +668,7 @@ proc main*() =
 
     block hundredThousand:
       var stage = 0
+      var importFrames = 0
       var wait = 0
       var since = getMonoTime()
       var last = getMonoTime()
@@ -683,8 +690,7 @@ proc main*() =
             next 1
           doAssert not overdue(wait, 400, since), "the bar was not shown"
         of 1:
-          if f.markOf("menu.Import shot log...").size.x > 0:
-            f.click(f.markOf("menu.Import shot log...").centre)
+          if f.chooseProjectItem("Shot log", "Import shot log...", importFrames):
             next 2
           doAssert not overdue(wait, 400, since), "Import shot log was not shown"
         of 2:
@@ -725,6 +731,7 @@ proc main*() =
       var twoRow = -1
       var want = ""
       var stage = 0
+      var importFrames = 0
       var wait = 0
       var since = getMonoTime()
       var oneId, twoId, noneId = -1
@@ -760,8 +767,7 @@ proc main*() =
             next 3
           doAssert not overdue(wait, 400, since), "Project was not shown"
         of 3:
-          if f.markOf("menu.Import shot log...").size.x > 0:
-            f.click(f.markOf("menu.Import shot log...").centre)
+          if f.chooseProjectItem("Shot log", "Import shot log...", importFrames):
             next 4
           doAssert not overdue(wait, 400, since), "Import shot log was not shown"
         of 4:
@@ -864,6 +870,7 @@ proc main*() =
       createDir(data)
       let userDb = recordsFileIn(fx.dir / "config")
       var stage = 0
+      var importFrames = 0
       var wait = 0
       var since = getMonoTime()
       var why = ""
@@ -893,8 +900,7 @@ proc main*() =
             next 3
           doAssert not overdue(wait, 400, since), "Project was not shown"
         of 3:
-          if f.markOf("menu.Import shot log...").size.x > 0:
-            f.click(f.markOf("menu.Import shot log...").centre)
+          if f.chooseProjectItem("Shot log", "Import shot log...", importFrames):
             next 4
           doAssert not overdue(wait, 400, since), "Import shot log was not shown"
         of 4:

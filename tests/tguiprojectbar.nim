@@ -9,8 +9,8 @@
 ## - a very long name is shortened in the middle with an ellipsis, and the
 ##   button does not overlap or move the other toolbar buttons; at a narrow
 ##   window the name gives way and the icon remains;
-## - the light / dark button is gone from the bar; View > Light / dark still
-##   changes the theme, and View > Theme still lists the themes;
+## - the light / dark button is gone from the bar; Window > Light / dark still
+##   changes the theme, and Window > Theme still lists the themes;
 ## - the toolbar has exactly one project button, this one: the older Open
 ##   project button at the left is gone.
 ##
@@ -34,6 +34,7 @@ from viewSEG/ui/imgui/chrome import Marks, ProjectBar, drawToolbar
 from viewSEG/ui/imgui/menus import MenuInput
 from viewSEG/ui/imgui/projectwindow import ProjectUi, addData
 import viewSEG/view/theme
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -194,27 +195,39 @@ proc main*() =
       let item = f.markOf("menu.New project...")
       if item.size.x == 0 and wait mod 6 == 3: f.click(f.markOf("tool.project").centre)
       result = item.size.x > 0 and f.markOf("menu.Open project...").size.x > 0 and
-        f.markOf("menu.Recent projects").size.x > 0 and f.markOf("menu.Project...").size.x > 0
+        f.markOf("menu.Recent projects").size.x > 0 and f.markOf(
+            "menu.Project settings...").size.x > 0
       if result and shots.len > 0: discard f.savePng(shots / "bar-menu.png"))
+
+    proc checkSubmenu(name, item: string) =
+      step(name & " in the project button's menu", proc (f: FrameInfo) =
+        discard f.hoverMenu(name), proc (f: FrameInfo): bool =
+        f.markOf("menu." & item).size.x > 0)
+    checkSubmenu("Survey", "Import survey...")
+    checkSubmenu("Shot log", "Import shot log...")
+
+    step("hovering a parent item closes the submenu", proc (f: FrameInfo) =
+      discard f.hoverMenu("New project..."), proc (f: FrameInfo): bool =
+      f.markOf("menu.Import shot log...").size.x == 0)
 
     step("Escape closes that menu", proc (f: FrameInfo) =
       f.pressKey(skEscape, true)
       f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
       f.markOf("menu.New project...").size.x == 0)
 
-    step("View > Theme still lists the themes", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
+    step("Window > Theme still lists the themes", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
       let theme = f.markOf("menu.Theme")
       if theme.size.x > 0: f.moveMouse(theme.centre)
-      elif wait mod 6 == 3: f.click(f.markOf("menu.View").centre)
+      elif wait mod 6 == 3: f.click(f.markOf("menu.Window").centre)
       f.markOf("menu.theme.follow").size.x > 0 and
         f.markOf("menu.theme.everforest-light").size.x > 0)
 
-    step("View > Light / dark still changes the theme", proc (f: FrameInfo) =
-      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
+    step("Window > Light / dark still changes the theme", proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("menu.Light / dark")
       if item.size.x > 0 and wait mod 5 == 0: f.click(item.centre)
-      elif item.size.x == 0 and wait mod 6 == 3: f.click(f.markOf("menu.View").centre)
+      elif item.size.x == 0 and wait mod 6 == 3: f.click(f.markOf("menu.Window").centre)
       f.theme.mode == tmLight)
 
     step("a project in a temporary folder shows its name", proc (f: FrameInfo) =

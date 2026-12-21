@@ -45,7 +45,7 @@ type
     jpJoining = "matching"                 ## the readers stopped, the keys changed
 
   Joining* = object
-    ## The import (Project > Import survey) or `auto`/`carried` match under way: one at a time.
+    ## The import (Project > Survey > Import survey) or automatic or carried match under way.
     job*: JobId = NoJob           ## the job of its step; `NoJob`: no match runs (`importing`)
     step*: JoinStep               ## `jpReading`, then `jpJoining` when keys change
     session*: SessionId

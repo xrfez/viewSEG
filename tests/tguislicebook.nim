@@ -85,9 +85,9 @@ proc main*() =
     step("the choices are in layout.nif", keep, kept)
 
     proc openMenu(f: FrameInfo): bool =
-      f.click(f.markOf("menu.Project").centre)
+      f.click(f.markOf("menu.File").centre)
       true
-    step("Project", openMenu, proc (f: FrameInfo): bool = f.has(ItemName))
+    step("File", openMenu, proc (f: FrameInfo): bool = f.has(ItemName))
     var clicked = false
     proc openItem(f: FrameInfo): bool =
       if not clicked and f.has(ItemName) and not f.has("cut"):

@@ -154,7 +154,7 @@ proc historyKeys() =
       step(item & " is clicked", proc (f: FrameInfo) = f.click(item),
         proc (f: FrameInfo): bool = not f.marked(item))
     proc openRules() =
-      menuClick("menu.Project", "menu.Trace rules...")
+      menuClick("menu.View", "menu.window.rules")
       step("Trace rules has focus", noop,
         proc (f: FrameInfo): bool = f.marked("rules.focused"))
 
@@ -182,6 +182,7 @@ proc historyKeys() =
     openRules()
     ruleKey("Ctrl+Z without a file", skZ, {smCtrl}, 1, 0)
     ruleKey("Ctrl+Shift+Z without a file", skZ, {smCtrl, smShift}, 1, 1)
+    menuClick("menu.View", "menu.window.rules")
     proc showWaiting(f: FrameInfo) =
       holdStep(Phase)
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -253,7 +254,6 @@ proc historyKeys() =
     fileUndo("Ctrl+Z with Trace rules visible and unfocused", "", key = true)
     step("redo that file edit outside Trace rules", proc (f: FrameInfo) = f.chord(skY, {smCtrl}),
       proc (f: FrameInfo): bool = f.fileHistory.undoText.len > 0)
-    openRules()
     menuClick("menu.View", "menu.window.rules")
     step("Ctrl+Y with Trace rules hidden redoes the file edit", proc (f: FrameInfo) =
       doAssert awRules in f.hiddenWindows

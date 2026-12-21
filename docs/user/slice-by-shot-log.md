@@ -1,6 +1,6 @@
 # Slice by shot log
 
-A node records without stopping, for days, in segments. **Project > Slice by shot log...** slices
+A node records without stopping, for days, in segments. **File > Slice by shot log...** slices
 that recording at the times of a shot log: one record per shot, written to a new file, as
 SEG-D or SEG-Y. The recording is never changed.
 
@@ -9,7 +9,7 @@ SEG-D or SEG-Y. The recording is never changed.
 - A recording shown in the **Seismic** window: a seismic file of nodes, with a trace for each
   segment of each component. Not a correlated view (show the file itself) and not a vibrator
   signature file.
-- Shots in the shot table: **Project > Import shot log...** fills it (see the shot log section
+- Shots in the shot table: **Project > Shot log > Import shot log...** fills it (see the shot log section
   of the [quick start](QUICKSTART.md)). The table holds only rows with a time.
 
 Until the shot table has shots the menu item is dim, and its tooltip says so. The window opens with no

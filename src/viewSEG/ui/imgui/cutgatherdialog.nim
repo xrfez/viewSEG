@@ -1,4 +1,4 @@
-## Project > Slice by shot log: the recording the Seismic window shows, sliced at
+## File > Slice by shot log: the recording the Seismic window shows, sliced at
 ## the times of a loaded shot log into one record per shot and written to a new
 ## file. A floating window. It posts the command that starts the cut; it reads
 ## no file. A job counts the shots whose record starts inside the recording, once,

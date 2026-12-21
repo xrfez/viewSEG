@@ -7,7 +7,7 @@
 ## the sort presets, the user's own sort keys, the Messages window's
 ## toggles, the plot's cursor time line, whether the Files window follows
 ## the latest file, where the map shows the point under the pointer, the
-## survey import's options (Project > Import survey), the Headers window's
+## survey import's options (Project > Survey > Import survey), the Headers window's
 ## tabs, toggles and columns, the Shot log window's follow tick, the Slice by shot log window's record length, whether
 ## killed traces are hidden, how the spectrum windows show their spectra, the
 ## colours of a multi-component record, the level agent control runs at, and

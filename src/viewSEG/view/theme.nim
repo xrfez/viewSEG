@@ -135,7 +135,7 @@ type
       ## for the menu's swatch, its preview, and when it is chosen
     problems*: seq[string] ## what `loadTheme` said of it, said when it is chosen
     title*: string
-      ## what View > Theme calls it: its theme's name, followed by its file
+      ## what Window > Theme calls it: its theme's name, followed by its file
       ## name when another theme found has the same name
     stamp*: tuple[size: int64; modified: Time]
       ## the file's size and time when read (`themeChanged`)

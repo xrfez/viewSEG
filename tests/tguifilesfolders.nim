@@ -168,8 +168,8 @@ proc main*() =
       if f.projectWindows.shown and f.has("project.folder.0"):
         doAssert not f.has("project.folder.1"), "the removed folder is still listed"
         return true
-      if f.has("menu.Project..."):
-        if wait mod 8 == 3: f.click(f.at("menu.Project..."))
+      if f.has("menu.Project settings..."):
+        if wait mod 8 == 3: f.click(f.at("menu.Project settings..."))
       elif wait mod 8 == 3: f.click(f.at("menu.Project"))
       false)
 

@@ -2212,7 +2212,7 @@ proc main*() =
       doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
 
     block theJoin:
-      # Project > Import survey through the command tool: the plot's file and the
+      # Project > Survey > Import survey through the command tool: the plot's file and the
       # window's options when not given; in memory, no file written.
       let sps = fx.surveySps()
       let joined = st.run(%*{"kind": "join geometry", "joinFiles": [

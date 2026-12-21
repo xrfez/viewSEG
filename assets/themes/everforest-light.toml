@@ -3,7 +3,7 @@
 # A theme is an Omarchy colors.toml: any Omarchy theme's colors.toml dropped
 # into a themes folder works as it is. To make your own, copy this file to
 # <config>/themes/<name>.toml (`viewSEG --paths` shows <config>), change the
-# colours, and pick it under View > Theme. See everforest-dark.toml for what
+# colours, and pick it under Window > Theme. See everforest-dark.toml for what
 # each key is used for.
 #
 # Upstream names: background bg0, dark_background bg1, lighter_background bg2,

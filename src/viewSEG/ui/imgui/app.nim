@@ -258,7 +258,7 @@ proc idConflict*(frame: FrameInfo): bool =
   w != nil and w.Active
 
 proc chooseTheme*(frame: FrameInfo; name: string) =
-  ## Picks theme file `name` ("" follows the system) as View > Theme does;
+  ## Picks theme file `name` ("" follows the system) as Window > Theme does;
   ## it applies after this frame.
   var s = frame.ui.core.settings
   s.theme = name

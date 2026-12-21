@@ -41,7 +41,7 @@ const
     ## what the `command` tool carries out: every kind the two refused sets do not name.
     ## A kind added to `Command` does not compile until it is named in
     ## `NeedOf`; one a never is refused here. The survey
-    ## import is a user's in a window (Project > Import survey) and writes nothing:
+    ## import is a user's in a window (Project > Survey > Import survey) and writes nothing:
     ## it changes the keys the program holds of an open file, in memory, as
     ## loading a survey file or killing a trace changes what it holds. What
     ## the Headers window has on screen (`ckInspect`) only says what its

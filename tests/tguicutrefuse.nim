@@ -1,4 +1,4 @@
-## Project > Slice by shot log on a file that is not a continuous recording,
+## File > Slice by shot log on a file that is not a continuous recording,
 ## headless, driven by real clicks: a shot gather (four receivers, one trace
 ## each) is read by a job, the dialog says why it is refused above the buttons
 ## and Cut stays dim, whatever is clicked.
@@ -113,7 +113,7 @@ proc main*() =
       f.core.shotTableListed and f.core.jobs.active.len == 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) >= 0
     step("a file and a log", showBoth, bothReady)
-    step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+    step("File", proc (f: FrameInfo) = f.click(f.markOf("menu.File").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
     var at = 0
     var itemClickedAt = -1

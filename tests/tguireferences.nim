@@ -1,10 +1,10 @@
 ## Removing the phase choice marks fails the reversed phase step.
-## Analysis > References, the Store dialog and the archive table, driven
+## Project > Generate a reference, the Store dialog and the archive table, driven
 ## headless. Screenshots of the three dialogs are written under .scratch
 ## (the sample file only).
 ##
 ## Seen to fail: with the View answer dropped when no file is open, "View with no file open
-## shows the reference did not happen"; with no Analysis menu, "Analysis > Generate a
+## shows the reference did not happen"; with no Project menu, "Project > Generate a
 ## reference... did not happen"; with the store item missing from the plot's menu, "the
 ## store dialog did not happen". With the question of a broken index not drawn,
 ## "an unreadable index asks did not happen"; with its Cancel sending the command to
@@ -101,10 +101,10 @@ proc main*() =
       result = p.laidOut and f.markOf("plot.data").size.x > 0 and f.core.referencesLoaded
       if result: plot = f.markOf("plot.data"))
 
-    step("Analysis > Generate a reference...", proc (f: FrameInfo) =
-      f.moveMouse(f.markOf("menu.Analysis").centre), proc (f: FrameInfo): bool =
+    step("Project > Generate a reference...", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       if f.markOf("menu.Generate a reference...").size.x == 0:
-        discard f.clickMark("menu.Analysis")
+        discard f.clickMark("menu.Project")
       else: discard f.clickMark("menu.Generate a reference...")
       result = f.markOf("generate").size.x > 0
       if result and not shotGen: shotGen = f.savePng(shots / "generate-reference.png"))
@@ -282,7 +282,7 @@ proc main*() =
         started = false
         wait = 0
       elif overdue(wait, 400, since):
-        failed = steps[at].name & " did not happen; Analysis " & $f.markOf("menu.Analysis") &
+        failed = steps[at].name & " did not happen; Project " & $f.markOf("menu.Project") &
           " item " & $f.markOf("menu.Generate a reference...")
         for e in f.core.log: echo "  log: ", e.text
         discard f.savePng(shots / "references-failed.png")

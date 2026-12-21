@@ -347,8 +347,8 @@ func fileCrsLockedWords*(state: AppState; name: string; origin: CommandOrigin): 
   let why = state.clearSurveyRefusal(origin)
   if why.len == 0:
     "The coordinate system of " & name & " cannot be changed while the survey is loaded: " &
-      "clear the survey (Project > Clear survey), choose the system, then load the survey " &
-      "files again."
+      "clear the survey (Project > Survey > Clear survey), choose the system, " &
+      "then load the survey files again."
   else:
     "The coordinate system of " & name & " cannot be changed while the survey is loaded. " & why
 

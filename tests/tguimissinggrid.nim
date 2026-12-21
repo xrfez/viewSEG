@@ -145,7 +145,7 @@ proc checkImport(withSeismic: bool) =
           doAssert f.markOf("project.crs.grids").size.x == 0,
             "the grids button should be hidden before import"
           inc step
-        elif f.markOf("menu.Project...").size.x > 0: f.click("menu.Project...")
+        elif f.markOf("menu.Project settings...").size.x > 0: f.click("menu.Project settings...")
         else: f.click("menu.Project")
       of 4:
         if f.markOf("crs.query").size.x > 0:
@@ -219,7 +219,7 @@ proc checkImport(withSeismic: bool) =
         if f.core.project.survey == srLoaded:
           doAssert f.core.surveyMissingGrids.len == 2, "reopening should restore both missing grids"
           if f.projectWindows.shown: inc step
-          elif f.markOf("menu.Project...").size.x > 0: f.click("menu.Project...")
+          elif f.markOf("menu.Project settings...").size.x > 0: f.click("menu.Project settings...")
           else: f.click("menu.Project")
       of 13:
         if f.markOf("crs.chooser").size.x > 0:

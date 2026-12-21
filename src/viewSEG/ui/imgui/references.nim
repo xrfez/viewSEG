@@ -1,4 +1,4 @@
-## Analysis > References: the archive window, Generate a reference, and
+## The Reference archive, Project > Generate a reference, and
 ## Store as reference (the plot's menu). The windows issue commands; they
 ## do not read a file.
 

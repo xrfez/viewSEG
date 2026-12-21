@@ -515,7 +515,8 @@ func minimumText*(minSnrDb: Option[float64]): string =
 func snrNote*(t: Totals; minSnrDb: Option[float64]): string =
   ## The whole side's Low SNR result, or why it has no counts.
   if minSnrDb.isNone:
-    result = "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."
+    result = "Low SNR not checked. Set Minimum SNR (dB) " &
+      "in Project > Project settings... > QC limits."
   elif t.snrTested == 0:
     result = "SNR not measured"
   else:

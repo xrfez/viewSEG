@@ -1,4 +1,4 @@
-## Project > Slice by shot log, headless, driven by real clicks: the menu item does
+## File > Slice by shot log, headless, driven by real clicks: the menu item does
 ## nothing while no log is loaded and opens the dialog once one is, with no file shown too (the
 ## dialog asks for one and its Choose file opens it); the dialog sums up the shots, the components and the size; a
 ## record length that is not a whole number of samples shows the sentence of
@@ -25,8 +25,8 @@
 ## finish: Slice the folder"). Reproduced from a 209-character TMPDIR: wrapped folder paths
 ## pushed the button below the dialog, so the click missed it.
 ##
-## The menu item is clicked once: the dialog opens over the item's place (the Project menu has
-## grown by a row), and a second click there lands on the dialog's shot log list, whose open
+## The menu item is clicked once: the dialog can open over the item's place, and a
+## second click there can land on the dialog's shot log list, whose open
 ## list then eats the next click. Seen to fail with the click repeated until the dialog shows.
 ##
 ## With the project's pilot rule omitted, "the cut did not finish: the sweep and the pilot
@@ -264,7 +264,7 @@ proc main*() =
       proc openCut(f: FrameInfo): bool =
         if f.hasMark("cut"): return true
         if f.hasMark(ItemName): f.click(f.markOf(ItemName).centre)
-        elif f.hasMark("menu.Project"): f.click(f.markOf("menu.Project").centre)
+        elif f.hasMark("menu.File"): f.click(f.markOf("menu.File").centre)
         false
       proc play(name: string; steps: seq[Step]; config: string) =
         # A previous run left this thread marked as the UI thread. The next
@@ -407,8 +407,8 @@ proc main*() =
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc menuItem(f: FrameInfo) =
-      ## The Project menu open, the item under the pointer (a click comes next).
-      if not f.hasMark(ItemName): f.click(f.markOf("menu.Project").centre)
+      ## The File menu open, the item under the pointer (a click comes next).
+      if not f.hasMark(ItemName): f.click(f.markOf("menu.File").centre)
     proc summary(f: FrameInfo): string =
       let names = f.markNames("cut.summary ")
       if names.len > 0: names[0]["cut.summary ".len .. ^1] else: ""
@@ -417,7 +417,7 @@ proc main*() =
       if names.len > 0: names[0]["cut.why ".len .. ^1] else: ""
     step("in the main window", proc (f: FrameInfo) = f.keepInMainWindow(),
       proc (f: FrameInfo): bool = true)
-    step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+    step("File", proc (f: FrameInfo) = f.click(f.markOf("menu.File").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
     proc noDialog(f: FrameInfo): bool =
       inc clicks

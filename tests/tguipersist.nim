@@ -1,7 +1,7 @@
 ## What the user sets in the running program survives a restart, headless:
 ## a first run (with its settings in a folder of its own) opens a file,
 ## switches the plot to density with a real click, picks the light theme as
-## View > Theme does, makes the window larger, and drags the splitter
+## Window > Theme does, makes the window larger, and drags the splitter
 ## between the plot and the Headers window with the mouse, then quits. The
 ## second run starts in the light theme at that size, with the windows
 ## where they were, lists the file on its start screen, and a real click

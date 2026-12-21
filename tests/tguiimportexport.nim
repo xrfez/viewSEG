@@ -11,7 +11,7 @@
 ## - Window > Import layout...: a layout file arranges the windows and is kept
 ##   among the user's layouts (Window > Load);
 ## - Tools > Export messages...: the messages are written to the file chosen;
-## - Project > Import survey...: the survey's window opens;
+## - Project > Survey > Import survey...: the survey's window opens;
 ## - Project > Reset the settings: back to the defaults (the cursor line off);
 ## - the old places are gone: File has no Import or Export submenu and none of
 ##   their items.
@@ -26,6 +26,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, settings, settingsnif, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
+import utils/menunav
 import utils/[fixtures, waiting]
 
 type
@@ -115,9 +116,10 @@ proc main*() =
       proc (f: FrameInfo): bool =
       fileExists(outDir / "messages.log") and "Session log:" in readFile(outDir / "messages.log"))
     # ---------------------------------------------------------- survey --
-    step("Project > Import survey...", proc (f: FrameInfo) =
+    step("Project > Survey > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       let it = f.markOf("menu.Import survey...")
+      if it.size.x == 0: discard f.hoverMenu("Survey")
       if it.size.x > 0 and wait mod 5 == 0: f.click(it.centre)
       f.joinWindow.shown)
     # ------------------------------------------------- reset, old places --
@@ -130,8 +132,9 @@ proc main*() =
       f.click(f.markOf("menu.File").centre), proc (f: FrameInfo): bool =
       result = f.markOf("menu.Quit").size.x > 0
       if result:
-        for old in ["menu.Import", "menu.Export", "menu.Settings...", "menu.Import settings...",
-            "menu.Export settings...", "menu.Reset the settings", "menu.Export messages...",
+        for old in ["menu.Import", "menu.Export", "menu.Program settings...",
+            "menu.Import settings...", "menu.Export settings...", "menu.Reset the settings",
+            "menu.Export messages...",
             "menu.Import survey..."]:
           doAssert f.markOf(old).size.x == 0, "File still has " & old)
 

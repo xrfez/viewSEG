@@ -1,4 +1,4 @@
-## Words for Project > Slice by shot log (internal names keep "cut"). The sentences a finished slice logs
+## Words for File > Slice by shot log (internal names keep "cut"). The finished slice logs
 ## live in `core/cutgatherjobs`; the refusals in `core/state`. The sentences
 ## that refuse a file that is not a continuous recording are `cutRefusal` in
 ## `core/cutgather` (the slice job says them too), exported here.

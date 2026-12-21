@@ -93,7 +93,7 @@ const
     ## windows. The Aux window shows a second plot, which most work does not want;
     ## Missing traces, Trace quality and Vibrator QC are reports, opened from the
     ## Reports menu; Output is opened from the File menu; the Shot log opens when a shot
-    ## log is imported; Trace rules is opened from the Project menu.
+    ## log is imported. Trace rules opens from View > Trace rules.
   SectionHeader = "[viewSEG][Windows]"
   neighbours: array[AppWindow, seq[AppWindow]] = [awSeismic: @[], awFiles: @[awRecords],
     awRecords: @[awFiles], awMap: @[awHeaders], awHeaders: @[awMap], awJobs: @[awMessages],

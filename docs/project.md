@@ -333,8 +333,8 @@ the row shows the counts by letter and flags the difference. For example, a file
 named `job.r` with S records keeps its **SPS R** label. The warning leaves
 **Read as** and Import unchanged.
 
-**The preview.** Project > Import survey initially shows the first lines of the first
-ticked file. Click a file's `>` to show its lines, or the outlined `v` to hide them.
+**The preview.** Project > Survey > Import survey initially shows the first lines of the
+first ticked file. Click a file's `>` to show its lines, or the outlined `v` to hide them.
 A click on a loaded file's name ticks or unticks it. The lines stay hidden even if you
 reopen the window, until you show a file's lines or restart viewSEG. Hiding the lines
 keeps your import choices.
@@ -466,7 +466,7 @@ shot at a removed shot's time starts with no counts. Clear shot log keeps the re
 plans and clears the counts, fold and file history. After reimporting the log, you can
 append a single receiver file, remove it and add it again with the same figures as the
 first add, even if you had appended several files before clearing.
-Project > Import shot log stages the file and shows its column map before any plan or write
+Project > Shot log > Import shot log stages the file and shows its column map before any plan or write
 (`core/app/shotimport.nim`). Apply accepts the map and the plan is asked; Cancel discards
 the staged file and writes nothing. A remembered map that matches the file and already has
 GPSTB or Time (UTC) skips the dialog. The agent's `import shot log` normally proceeds with the
@@ -994,7 +994,7 @@ window and without reading a survey file (`projectjobs.planWork`, then the impor
 join step). The log says "Matched ... to the project's survey". A file opened before the
 survey is ready is matched once it is.
 
-**Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
+**Clear survey** (Project > Survey > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey entries from the document and clears the held records from the database
 on a background job. Survey originals and any legacy `survey/` folder stay on disk.
 A project must be writable to keep a survey. Clear is available once the current survey
@@ -1318,7 +1318,7 @@ The default project never joins Recent projects and reopening the last project s
 of the toolbar (the project's icon and its name, or "No project"; a long name is shortened
 in the middle; a click opens the Project menu's items; the tooltip is the folder and, in one
 line, how many survey files and data folders the project holds) and the **Project window**
-(Project > Project...): its name and
+(Project > Project settings...): its name and
 place, its data folders (a row each: its buttons first, Remove, then List for a folder found
 or Locate... for a missing one, then its path and whether it was found, so that a long path
 runs on to the right and never pushes a button out of the window; Remove takes the folder

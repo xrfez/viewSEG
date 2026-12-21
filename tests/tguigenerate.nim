@@ -61,13 +61,13 @@ proc main*() =
 
     proc openGenerate(f: FrameInfo): bool =
       let it = f.markOf("menu.Generate a reference...")
-      let bar = f.markOf("menu.Analysis")
+      let bar = f.markOf("menu.Project")
       if it.size.x == 0:
         if wait mod 8 == 0: f.click(bar.centre)
       elif wait mod 6 == 3: f.click(it.centre)
       result = f.markOf("generate").size.x > 0
 
-    step("Analysis > Generate a reference...", noop, openGenerate)
+    step("Project > Generate a reference...", noop, openGenerate)
     step("both plots appear", noop, proc (f: FrameInfo): bool =
       result = f.markOf("generate.preview.data").size.x > 0 and
         f.markOf("generate.spectrum.data").size.x > 0 and

@@ -43,6 +43,7 @@
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, shotlog, state]
 import viewSEG/ui/imgui/app
+import utils/menunav
 import utils/[fixtures, records, waiting]
 
 type
@@ -109,7 +110,9 @@ proc main*() =
       f.keepInMainWindow(),
       proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("import", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
@@ -244,7 +247,9 @@ proc main*() =
     step("its Project menu", proc (f: FrameInfo) =
       nextPath = shown
       f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+        result = f.markOf("menu.Import shot log...").size.x > 0
+        if not result: discard f.hoverMenu("Shot log"))
     step("the log on show", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =
@@ -342,7 +347,9 @@ proc main*() =
         f.core.project.dir == job and f.core.projectOpening.len == 0 and
           f.core.recordsReady)
     step("Project again", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      proc (f: FrameInfo): bool =
+      result = f.markOf("menu.Import shot log...").size.x > 0
+      if not result: discard f.hoverMenu("Shot log"))
     step("import the table", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Import shot log...").centre),
       proc (f: FrameInfo): bool =

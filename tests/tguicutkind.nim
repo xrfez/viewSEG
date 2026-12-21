@@ -1,4 +1,4 @@
-## Project > Slice by shot log on a file whose detected kind is not the kind the user chose,
+## File > Slice by shot log on a file whose detected kind is not the kind the user chose,
 ## headless, driven by real clicks: a wide-gap receiver file reads as time sliced and the dialog
 ## says why it is refused; once the user chooses "continuous" for it the dialog offers the slice
 ## and Cut writes the file by the chosen kind.
@@ -103,7 +103,7 @@ proc main*() =
       f.core.shotTableListed and f.core.jobs.active.len == 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) >= 0
     step("a file and a log", showBoth, bothReady)
-    step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+    step("File", proc (f: FrameInfo) = f.click(f.markOf("menu.File").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
     var at = 0
     var itemClickedAt = -1

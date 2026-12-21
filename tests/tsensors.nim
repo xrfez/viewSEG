@@ -124,7 +124,7 @@ proc main*() =
       $noVolts
     let noSensor = t.read(4, fileScale(1e-6), 1000)
     doAssert noSensor.kind == skNoSensor and noSensor.problemText ==
-      "no sensor for component Y: Project > Project... > Sensors", noSensor.problemText
+      "no sensor for component Y: Project > Project settings... > Sensors", noSensor.problemText
     doAssert SensorTable().read(2, fileScale(1e-6), 1000).kind == skNoSensor
     doAssert SensorTable().read(2, initFileScale(), 1000).kind == skNoVolts
 
@@ -347,7 +347,8 @@ proc main*() =
     p.convertRaw(SensorTable(), aiPhysical, false)
     doAssert p.text(rfRawAmplitude) == "20 µm/s (flat band, file)", p.text(rfRawAmplitude)
     doAssert "in the file's headers (50 V per m/s)" in p.rawTip and
-      "none is typed for Z (vertical) in Project > Sensors" in p.rawTip, p.rawTip
+      "none is typed for Z (vertical) in Project > Project settings... > Sensors" in p.rawTip,
+      p.rawTip
     # a typed row differing from the file's figure: both are said, the typed one used
     var t = SensorTable()
     doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
@@ -376,7 +377,8 @@ proc main*() =
     p.convertRaw(t, aiPhysical, false)
     doAssert "none is typed" notin p.rawTip, p.rawTip
     p.convertRaw(SensorTable(), aiPhysical, false)
-    doAssert "none is typed for Z (vertical) in Project > Sensors" in p.rawTip, p.rawTip
+    doAssert "none is typed for Z (vertical) in Project > Project settings... > Sensors" in
+        p.rawTip, p.rawTip
     # a dead or auxiliary trace without a descale: as recorded, with words
     for st in [tsDead, tsAuxiliary]:
       p.keys.status = st

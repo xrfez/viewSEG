@@ -844,7 +844,7 @@ proc main*() =
           byHand: true))
         # The look-up is in flight. The file is loaded before its answer is taken.
         st.project.doc.survey = @[SurveyEntry(kind: jkP1, original: ProjectPath(absolute: file))]
-        doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
+        doAssert st.settle(st.said("clear the survey (Project > Survey > Clear survey)")),
           "the late answer was not refused"
         doAssert st.settle(st.idle)
         var picked = CrsDef()
@@ -881,7 +881,7 @@ proc main*() =
           code: "EPSG:4326", byHand: true))
         st.agentLevel = alKeep
         st.project.doc.survey = @[SurveyEntry(kind: jkP1, original: ProjectPath(absolute: file))]
-        doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
+        doAssert st.settle(st.said("clear the survey (Project > Survey > Clear survey)")),
           "a raised level was still told it needs keep"
         doAssert not st.said("needs keep"), "a raised level was told it needs keep"
         discard st.shutdown()
@@ -898,7 +898,8 @@ proc main*() =
         proc stepsFor(name: string): string =
           "The coordinate system of " & name &
             " cannot be changed while the survey is loaded: clear the survey " &
-            "(Project > Clear survey), choose the system, then load the survey files again."
+            "(Project > Survey > Clear survey), choose the system, " &
+            "then load the survey files again."
         proc one(kept: bool; origin: CommandOrigin; level: AgentLevel; tag: string): string =
           let job = fx.dir / ("sf" & tag)
           var st = start(config)

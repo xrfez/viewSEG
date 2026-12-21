@@ -101,8 +101,8 @@ proc main*() =
     step("the writable project is made", makeJob, proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == job)
     proc menuOpen(f: FrameInfo) = f.click(f.markOf("menu.Project").centre)
-    step("Project > Project...", menuOpen, proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Project...")
+    step("Project > Project settings...", menuOpen, proc (f: FrameInfo): bool =
+      let it = f.markOf("menu.Project settings...")
       if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
       f.projectWindows.shown)
     proc addTwo(f: FrameInfo) =

@@ -89,9 +89,9 @@ type
     reopen*: ReopenUi                 ## the "Reopen with options" dialog
     about*: AboutUi                   ## Help > About viewSEG
     shortcuts*: ShortcutsUi           ## Help > Keyboard shortcuts
-    settingsWin*: SettingsUi          ## Project > Settings
+    settingsWin*: SettingsUi          ## Project > Program settings
     leap*: LeapUi                     ## Tools > Leap seconds
-    cut*: CutUi                       ## Project > Slice by shot log
+    cut*: CutUi                       ## File > Slice by shot log
     spectra*: SpectraUi               ## the spectrum windows: the live panel, the FFT windows
     compare*: CompareUi               ## the compare window: two traces, A and B
     plotWins*: PlotWindowsUi          ## the analysis windows (New plot)
@@ -108,7 +108,7 @@ type
     marks*: Marks                     ## the named places this frame drew, for tests and agents
     look*: Look
       ## the theme drawn with, its fonts and the display scale, kept by
-      ## `lookstate` (View > Theme, a preview, the system's mode)
+      ## `lookstate` (Window > Theme, a preview, the system's mode)
     layout*: LayoutFlow
       ## the docking layout, Save layout and whether the main window moved,
       ## kept by `layoutflow`

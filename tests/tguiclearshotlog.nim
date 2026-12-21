@@ -1,5 +1,5 @@
-## Project > Clear shot log..., headless, driven by real clicks: the item is dim while no log is
-## loaded (a click opens nothing); with one loaded it opens the confirmation, Cancel keeps the
+## Project > Shot log > Clear shot log..., headless, driven by real clicks. The item is dim
+## while no log is loaded. With a log loaded it opens the confirmation, Cancel keeps the
 ## log, and Clear shot log removes it, leaving the log file as it was.
 ##
 ## Seen to fail: with the item always enabled, "the confirmation opened with no log"; with the
@@ -12,6 +12,7 @@
 import std/[monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
+import utils/menunav
 import utils/[faultyfs, fixtures, waiting]
 
 const
@@ -54,15 +55,19 @@ proc main*() =
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc menuItem(f: FrameInfo) =
-      if not f.hasMark(ItemName): f.click(f.markOf("menu.Project").centre)
+      if not f.hasMark(ItemName) and not f.hoverMenu("Shot log") and wait mod 8 == 0:
+        f.click(f.markOf("menu.Project").centre)
     proc openItem(f: FrameInfo): bool =
-      if f.hasMark(ItemName) and not f.hasMark("shotlog.clear"):
-        f.click(f.markOf(ItemName).centre)
-      f.hasMark("shotlog.clear")
+      result = f.hasMark("shotlog.clear")
+      if not result:
+        if not f.hasMark(ItemName): f.menuItem()
+        elif wait mod 8 == 0: f.click(f.markOf(ItemName).centre)
     step("in the main window", proc (f: FrameInfo) = f.keepInMainWindow(),
       proc (f: FrameInfo): bool = true)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
-      proc (f: FrameInfo): bool = f.hasMark(ItemName))
+      proc (f: FrameInfo): bool =
+      result = f.hasMark(ItemName)
+      if not result: discard f.hoverMenu("Shot log"))
     step("the item with no log", proc (f: FrameInfo) =
       clicks = 0
       f.click(f.markOf(ItemName).centre),
@@ -76,8 +81,10 @@ proc main*() =
       proc (f: FrameInfo): bool = f.core.shotTableListed and f.core.jobs.active.len == 0)
     var menuShot = false
     step("the menu picture", proc (f: FrameInfo) =
-      if not f.hasMark(ItemName): f.click(f.markOf("menu.Project").centre),
+      if not f.hasMark(ItemName) and not f.hoverMenu("Shot log"):
+        f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool =
+        if not f.hasMark(ItemName): discard f.hoverMenu("Shot log")
         if f.hasMark(ItemName) and not menuShot:
           menuShot = true
           let dir = getEnv("VIEWSEG_SCREENSHOTS")

@@ -28,7 +28,7 @@ viewSEG themes native frames through DWM window attributes on each window's `HWN
   does no harm. Windows 10 1803 and older get nothing; nothing here can fail
   on any Windows 10.
 - The frame follows the **theme**, not Windows' own light/dark setting: a light
-  theme on a dark Windows has a light title bar. With View > Theme > Follow
+  theme on a dark Windows has a light title bar. With Window > Theme > Follow
   system the two agree.
 - **The first frame** shows the chosen theme. The main window starts hidden
   while viewSEG applies the theme and opens the startup project.
@@ -38,7 +38,7 @@ viewSEG themes native frames through DWM window attributes on each window's `HWN
   window manager, even a non-focusable tip can receive keyboard focus. viewSEG
   ignores that focus change so releasing the mouse still activates the control
   you pressed. Detached panels still follow the desktop's focus.
-- **Again when the theme changes** (also while View > Theme previews one).
+- **Again when the theme changes** (also while Window > Theme previews one).
   A shown window is told to redraw its frame at once (`SWP_FRAMECHANGED`):
   Windows 10 repaints a changed title bar only then.
 - **Kept through Windows' own changes.** On `WM_SETTINGCHANGE`
@@ -431,7 +431,7 @@ executable) or `viewSEG.exe --reset-windows`.
    Messages says "Window frames: Windows 11 (build ...)" or "Windows 10".
    Click another program: viewSEG's title dims and its border fades; click
    back: both return. The tray icon is sharp (not a blurred 32-pixel image).
-2. **View > Theme**: a light theme, then a dark one: the title bar changes at
+2. **Window > Theme**: a light theme, then a dark one: the title bar changes at
    once, without clicking elsewhere or resizing (Windows 10 especially).
 3. **Windows' light/dark switch** (Settings > Personalization > Colors), with
    the theme on Follow system: viewSEG and its title bar follow; with a fixed

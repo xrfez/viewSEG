@@ -286,7 +286,8 @@ proc main*() =
       "unmeasured minimum"
     doAssert Totals().snrNote(some(0.0)) == "SNR not measured", "unmeasured words"
     doAssert Totals().snrNote(none(float64)) ==
-      "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits.", "unchecked words"
+      "Low SNR not checked. Set Minimum SNR (dB) " &
+      "in Project > Project settings... > QC limits.", "unchecked words"
 
   block noisy_and_weak_counts_and_empty_cells:
     var b = initQualityBuild()
@@ -345,7 +346,7 @@ proc main*() =
       "Bad traces: 2 (50% of the measured)",
       "Receiver stations with a bad trace: 2 of 4 (50%)",
       "Dead: 1, all zero: 1, constant: 1, clipped: 0, spiky: 0, DC offset: 0, not finite: 0",
-      "Low SNR not checked. Set Minimum SNR (dB) in Project > QC limits."],
+      "Low SNR not checked. Set Minimum SNR (dB) in Project > Project settings... > QC limits."],
       $statisticLines(t, ssReceivers, true)
     doAssert statisticLines(t, ssSources, false)[0] == "Source stations in the file: 4"
     doAssert countsLine(t, true) == "2 files, 5 traces" and countsLine(t, false) == "5 traces"

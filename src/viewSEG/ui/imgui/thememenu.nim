@@ -1,4 +1,4 @@
-## View > Theme: "Follow system", then the dark themes, then the light ones,
+## Window > Theme: "Follow system", then the dark themes, then the light ones,
 ## each by its own name in alphabetical order, with a swatch of its window,
 ## text and accent colours beside the name, the theme in use ticked.
 ##

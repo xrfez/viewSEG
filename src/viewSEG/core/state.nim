@@ -602,8 +602,7 @@ proc keepLayoutsIn*(state: var AppState; dir: string; presetDirs: openArray[stri
   state.diskIo.listLayouts(dir, @presetDirs) # off this thread: the folders may be slow
 
 proc offerThemes*(state: var AppState; names: seq[string]) =
-  ## The themes the frontend can draw in (its theme files' names, as View >
-  ## Theme lists them): `ckTheme` takes one of them, and agents are told.
+  ## Lists the names from Window > Theme for agents and for `ckTheme`.
   state.themeNames = names
 
 proc agreePatchedMap(state: var AppState; patch: MapPatch) =
@@ -1030,8 +1029,8 @@ func reportRunsOf*(state: var AppState): var ReportRuns {.inline.} =
 
 const
   CutNeedFile* = "Show a seismic file first: it is the recording that is sliced."
-  CutNeedLog* = "Load a shot log first (Project > Import shot log): its times are where " &
-    "the recording is sliced."
+  CutNeedLog* = "Load a shot log first (Project > Shot log > Import shot log): " &
+    "its times are where the recording is sliced."
   CutNeedBoth* = "Show a seismic file and load a shot log first."
   CutRunning* = "A slice is already running."
   CutDerived* = "The window shows a correlated view: show the file itself to slice it."
@@ -1086,14 +1085,14 @@ proc takeNotKept*(state: var AppState): bool =
   state.notKept = false
 
 func cutMenuProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot be opened, in a sentence; "" when it can. The
+  ## Why File > Slice by shot log cannot be opened, in a sentence; "" when it can. The
   ## window needs a shot log, not a file: the file is chosen in the window.
   if not state.shotTableListed: CutNeedLog
   elif state.cutJob != NoJob: CutRunning
   else: ""
 
 func cutProblem*(state: AppState): string =
-  ## Why Project > Slice by shot log cannot start, in a sentence; "" when it can.
+  ## Why File > Slice by shot log cannot start, in a sentence; "" when it can.
   let shown = state.shownFile(state.findPanel(MainPanel))
   let haveFile = shown >= 0
   let haveLog = state.shotTableListed

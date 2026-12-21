@@ -4,9 +4,12 @@
 ## Without submenu label marks, File lacked "Open recent".
 ## Removing Open recent from the fixed submenus left a drawn submenu undeclared.
 ## Removing the header position label mark failed at the station submenu.
-## A click on View > Draw less often when idle flips the setting, saves it and closes
+## A click on Window > Draw less often when idle flips the setting, saves it and closes
 ## the menu; with the click's result dropped in `uicontent`, "idle clicked" failed.
-## Ending View at Light / dark failed when the idle drawing row followed it.
+## The new File tree with the old menu failed because Output was followed by Quit.
+## With either Survey or Shot log drawn while its submenu was closed, ImGui
+## stopped with "Calling EndMenu() in wrong window!".
+## Omitting either settings cross-reference failed at the corresponding tooltip.
 ##
 ## Always appending .csv failed with "an explicit NIF extension gained .csv".
 ## Without a save picker the suggested file name was missing. Without the no-file
@@ -112,7 +115,22 @@ proc main*() =
       for (parent, title, children) in Submenus:
         if parent == menu:
           submenuSteps(parent, title, children)
+          closeMenu(menu, "menu-label.")
+          menuSteps(menu, items)
       closeMenu(menu, "menu-label.")
+
+    menuSteps("Project", Menus[1][1])
+    proc settingsTip(item, other: string) =
+      let mark = "menu." & item
+      step(item & " tip", proc (f: FrameInfo) = f.moveMouse(f.markOf(mark).centre),
+        proc (f: FrameInfo): bool =
+        let tips = f.markNames(mark & ".tip:")
+        result = tips.len > 0
+        if result:
+          doAssert other in tips[0], item & " tip does not name " & other)
+    settingsTip("Project settings...", "Program settings")
+    settingsTip("Program settings...", "Project settings")
+    closeMenu("Project", "menu-label.")
 
     # SEG-Y supplies the coordinates. The survey supplies the receiver station IDs.
     step("receiver stations", proc (f: FrameInfo) =
@@ -143,7 +161,7 @@ proc main*() =
     const IdleItem = "Draw less often when idle"
     step("idle item", proc (f: FrameInfo) =
       doAssert f.core.settings.idleDraw, "idle drawing starts off"
-      f.click(f.markOf("menu.View").centre), proc (f: FrameInfo): bool =
+      f.click(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
       IdleItem in f.labels("menu-label."))
     step("idle clicked", proc (f: FrameInfo) =
       f.click(f.markOf("menu." & IdleItem).centre), proc (f: FrameInfo): bool =

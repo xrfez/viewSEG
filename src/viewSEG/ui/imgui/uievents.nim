@@ -31,7 +31,7 @@ proc toggleAgent*(ui: var Ui) =
     if ui.agent.running: ui.agentSocket = ui.agent.path
 
 proc toggleIdleDraw*(ui: var Ui) =
-  ## View > Draw less often when idle was clicked: flips the saved setting, which
+  ## Window > Draw less often when idle was clicked: flips the saved setting, which
   ## applies at once.
   var s = ui.core.settings
   s.idleDraw = not s.idleDraw
@@ -294,8 +294,6 @@ proc onActions*(ui: var Ui; actions: set[MenuAction]) =
       ui.windows.bringForward(awQuality)
     of maVibFolder:
       ui.windows.bringForward(awVibFolder)
-    of maTraceRules:
-      ui.windows.bringForward(awRules)
     of maOutput:
       ui.output.open($(ui.core.fileList.folder))
       ui.windows.bringForward(awOutput)

@@ -178,9 +178,10 @@ proc main*() =
     step("a project is made", makeJob, proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == job and
         f.core.recordsStatus.path.len > 0 and fileExists(f.core.recordsFile))
-    step("Project > Project...", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
+    step("Project > Project settings...", proc (f: FrameInfo) = f.click(f.markOf(
+        "menu.Project").centre),
       proc (f: FrameInfo): bool =
-      let it = f.markOf("menu.Project...")
+      let it = f.markOf("menu.Project settings...")
       if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
       f.projectWindows.shown and f.shown("project.job"))
     clickUntil("project.job", proc (f: FrameInfo): bool = f.shown("project.job.empty"))
@@ -366,10 +367,10 @@ proc main*() =
       if result:
         doAssert "Mean SNR: -40" in totals, "Trace quality shot summary expected -40 dB: " & totals)
     step("the Project window is back", noop, proc (f: FrameInfo): bool =
-      if not f.projectWindows.shown and f.markOf("menu.Project...").size.x == 0 and
+      if not f.projectWindows.shown and f.markOf("menu.Project settings...").size.x == 0 and
           wait mod 6 == 1:
         f.click(f.markOf("menu.Project").centre)
-      let it = f.markOf("menu.Project...")
+      let it = f.markOf("menu.Project settings...")
       if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
       f.projectWindows.shown and f.shown("project.job"))
 

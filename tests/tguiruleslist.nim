@@ -1,4 +1,4 @@
-## The Trace rules window, headless, driven by real clicks: Project > Trace rules... opens it,
+## The Trace rules window, headless, driven by real clicks: View > Trace rules opens it,
 ## it lists the project's two rules (a reversal for all records, a kill from a record on)
 ## with the count above, a click on Remove takes the row's rule away (the same command the
 ## trace menu's "Remove this rule" sends), the list follows a rule made elsewhere (a
@@ -117,11 +117,11 @@ proc main*() =
     step("two rules are made", makeTwo,
       proc (f: FrameInfo): bool = f.core.project.doc.traceRules.len == 2)
     proc openWindow() =
-      step("Project > Trace rules... opens the window", noop, proc (f: FrameInfo): bool =
+      step("View > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
         if f.hasMark("rules"): return true
-        if f.hasMark("menu.Trace rules..."):
-          if wait mod 8 == 3: f.click(f.markOf("menu.Trace rules...").centre)
-        elif wait mod 8 == 3: f.click(f.markOf("menu.Project").centre)
+        if f.hasMark("menu.window.rules"):
+          if wait mod 8 == 3: f.click(f.markOf("menu.window.rules").centre)
+        elif wait mod 8 == 3: f.click(f.markOf("menu.View").centre)
         false)
     openWindow()
     step("it lists both rules", noop, proc (f: FrameInfo): bool =

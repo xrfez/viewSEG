@@ -66,7 +66,7 @@ type
 
   SensorSource* = enum
     ## Whose sensitivity a converted sample used.
-    ssTyped ## the row typed in Project > Sensors (or none was needed: volts)
+    ssTyped ## the row typed in Project > Project settings... > Sensors (or none was needed: volts)
     ssFile  ## the file's own headers: nothing is typed for the component
 
   Scaled* = object
@@ -279,7 +279,7 @@ func descaleStatedText*(descale: float64): string =
 func noSensorText*(component: uint8): string =
   ## What the readout says for a component with no sensor row.
   "no sensor for component " & (if kindOf(component) == ckOther: $component
-    else: letterOf(component)) & ": Project > Project... > Sensors"
+    else: letterOf(component)) & ": Project > Project settings... > Sensors"
 
 func problemText*(s: Scaled): string =
   ## The words that stand for a number that cannot be given; "" for a number.

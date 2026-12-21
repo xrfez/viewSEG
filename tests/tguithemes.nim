@@ -1,4 +1,4 @@
-## View > Theme in the running frontend, headless, driven by real clicks
+## Window > Theme in the running frontend, headless, driven by real clicks
 ## and pointer moves (SDL events), with every shipped theme:
 ##
 ## - the submenu lists "Follow system" first, then every dark theme, then
@@ -118,8 +118,8 @@ proc main*() =
     proc noop(f: FrameInfo) = discard
 
     proc openThemes(name: string) =
-      ## Steps: View clicked, then the pointer on Theme, until its entries show.
-      step(name & ": View", proc (f: FrameInfo) = f.click(f.markOf("menu.View").centre),
+      ## Steps: Window clicked, then the pointer on Theme, until its entries show.
+      step(name & ": Window", proc (f: FrameInfo) = f.click(f.markOf("menu.Window").centre),
         proc (f: FrameInfo): bool = f.markOf("menu.Theme").size.x > 0)
       step(name & ": Theme", proc (f: FrameInfo) = f.moveMouse(f.markOf("menu.Theme").centre),
         proc (f: FrameInfo): bool = f.markOf("menu.theme.white").size.x > 0)
@@ -133,7 +133,7 @@ proc main*() =
         proc (f: FrameInfo): bool = f.theme.name == name)
 
     step("the program starts", noop, proc (f: FrameInfo): bool =
-      f.theme.name == "Everforest Dark" and f.markOf("menu.View").size.x > 0)
+      f.theme.name == "Everforest Dark" and f.markOf("menu.Window").size.x > 0)
     openThemes("the menu")
     step("the entries' order", noop, proc (f: FrameInfo): bool =
       result = true
@@ -168,7 +168,7 @@ proc main*() =
     rest("tokyo-night", "Tokyo Night")
     step("Tokyo Night drawn", noop, proc (f: FrameInfo): bool =
       result = true
-      let bar = f.markOf("menu.View")
+      let bar = f.markOf("menu.Window")
       doAssert distance(f.readPixel(int(bar.pos.x) - 4, int(bar.pos.y) + 2),
         themeOf("tokyo-night").roles[rlBar]) <= 2, "the menu bar is not Tokyo Night's"
       doAssert f.core.settings.theme == "", "a preview changed the settings"
@@ -176,7 +176,7 @@ proc main*() =
     rest("white", "White")
     step("White drawn", noop, proc (f: FrameInfo): bool =
       result = true
-      let bar = f.markOf("menu.View")
+      let bar = f.markOf("menu.Window")
       doAssert distance(f.readPixel(int(bar.pos.x) - 4, int(bar.pos.y) + 2),
         themeOf("white").roles[rlBar]) <= 2, "the menu bar is not White's"
       f.shot("themes-preview-light.png"))
@@ -219,7 +219,7 @@ proc main*() =
     var named = opts
     named.themeName = "nord"
     step("started in Nord", noop, proc (f: FrameInfo): bool =
-      f.theme.name == "Nord" and f.markOf("menu.View").size.x > 0 and
+      f.theme.name == "Nord" and f.markOf("menu.Window").size.x > 0 and
         f.core.settings.theme == "")
     openThemes("named")
     rest("tokyo-night", "Tokyo Night")
@@ -246,7 +246,7 @@ proc main*() =
     (gone.theme, gone.persist, gone.configDir) = (followSystem, true, some(config))
     gone.logDir = some(fx.dir / "logs")
     step("started without Retro 82", noop, proc (f: FrameInfo): bool =
-      result = f.markOf("menu.View").size.x > 0 and wait > 5
+      result = f.markOf("menu.Window").size.x > 0 and wait > 5
       if result:
         doAssert f.theme.name in ["Everforest Dark", "Everforest Light"], f.theme.name
         var said: seq[string] = @[]
@@ -256,7 +256,7 @@ proc main*() =
         for m in f.messages:
           doAssert m.level == mlInfo or "theme" notin m.text.toLowerAscii, m.text
         doAssert f.core.settings.theme == "", "the settings say " & f.core.settings.theme
-        doAssert f.markOf("menu.View").size.x > 0)
+        doAssert f.markOf("menu.Window").size.x > 0)
     drive(steps, gone)
     echo "tguithemes: a theme no longer shipped falls back to Follow system"
 

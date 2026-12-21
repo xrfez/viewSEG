@@ -1,4 +1,4 @@
-## Project > Settings draws its controls and hover help from the Settings option rows.
+## Project > Program settings draws its controls and hover help from the Settings option rows.
 
 import std/math
 import imguin/cimgui
@@ -122,7 +122,8 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings;
   tip(rows[soTemplate].explain)
   if st.inProject and st.project.doc.qcLimits.hasNoise:
     let line = noiseOverrideWords(st.project.doc.qcLimits.noiseSet) &
-      " Change these in Project > Project..., QC limits. This window sets the program's values."
+      " Change these in Project > Project settings..., under QC limits. " &
+      "This window sets the program's values."
     igTextWrapped(line.cstring)
     marks.mark("settings.noise project")
     marks.mark("settings.noise source " & line)
