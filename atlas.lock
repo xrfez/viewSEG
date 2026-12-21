@@ -9,7 +9,7 @@
     "processSEG": {
       "dir": "$deps/processSEG",
       "url": "https://github.com/xrfez/processSEG",
-      "commit": "7a301957b5c9e6a8f2fa876b01ae4b8a3f932363",
+      "commit": "612b2272a00469987a736c83156f2d319cfc4865",
       "version": ""
     },
     "Arraymancer": {

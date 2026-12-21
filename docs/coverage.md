@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.25.1: capabilities | names | processSEG 0.17.0: capabilities | names |
+| Status | parseSEG 0.25.1: capabilities | names | processSEG 0.18.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 73 (31 in part) | 260 | 63 (34 in part) | 352 |
 | `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 207 | 32 | 305 |
+| `planned` | 31 | 207 | 32 | 306 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 23 | 339 | 7 | 77 |
-| all | 154 | 891 | 113 | 833 |
+| all | 154 | 891 | 113 | 834 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -424,7 +424,7 @@ name, so these are building blocks for code that works on raw headers.
 | Agreement of recorded and formed ground force | `ForceAgreement`, `forceAgreement`, `mismatch` | Vibrator signature: compare force levels and phase across windows | built (the comparison); not applicable (the ForceAgreement type, used through forceAgreement's result and never named) |
 | Sweep shape from a reference | `measureShape`, `shapeWorkspace`, `SweepShape`, `ShapeReason` (`srNone`, `srNoSweep`, `srFewPoints`, `srNoHalfPeak`, `srNoPhase`), `SweepEndDb` | Vibrator signature: read each sweep's ends, frequencies and length for the comparison | built (measurements and unread reasons); not applicable (SweepEndDb is used inside the library) |
 | Sweep shape comparison | `compareShapes`, `ShapeDiff`, `SweepTimeSteps`, `SweepLengthShare`, `SweepLengthFloorMs`, `SweepHzSteps`, `SweepHzFloor`, `SweepBandShare` | Vibrator signature: describe differences in measured sweep lengths and end frequencies | built (compare the measured sweeps); not applicable (frequency tolerances are used inside the library) |
-| Correlation with its envelope, spectrum and phase; comparisons | `CrossCorrelationPlan`, `initCrossCorrelationPlan`, `crossCorrelateInto`, `compareInto`, `lagSpectrumInto`, `CorrelationNorm`, `lagMs`, `lags`, `maxLag`, `binHz`, `bins`, `nfft`, `samples`, `dtMs`, `workspaceSize`, `HilbertPlan`, `initHilbertPlan`, `analyticInto`, `hilbertInto`, `envelopeInto`, `circularMeanDeg` | New plot > Cross-correlation: each trace against the reference chosen in References, against lag, with its envelope, and its amplitude ratio and phase difference per frequency (`crossCorrelateInto`, `compareInto`); New plot > Envelope: the analytic signal's envelope, phase and frequency (`analyticInto`); vibrator signature analysis: the correlation's spectrum and phase | built (New plot: cross-correlation, envelope; `circularMeanDeg`: the envelope's mean phase; `lagSpectrumInto`: the reference's spectrum in the cross-correlation); planned (`hilbertInto`, `envelopeInto`, `CorrelationNorm` choices: 2.11) |
+| Correlation with its envelope, spectrum and phase; comparisons | `CrossCorrelationPlan`, `initCrossCorrelationPlan`, `crossCorrelateInto`, `compareInto`, `lagSpectrumInto`, `CorrelationNorm`, `lagMs`, `lags`, `maxLag`, `binHz`, `bins`, `nfft`, `samples`, `dtMs`, `workspaceSize`, `HilbertPlan`, `initHilbertPlan`, `analyticInto`, `FrequencyOptions`, `hilbertInto`, `envelopeInto`, `circularMeanDeg` | New plot > Cross-correlation: each trace against the reference chosen in References, against lag, with its envelope, and its amplitude ratio and phase difference per frequency (`crossCorrelateInto`, `compareInto`); New plot > Envelope: the analytic signal's envelope, phase and frequency (`analyticInto`); vibrator signature analysis: the correlation's spectrum and phase | built (New plot: cross-correlation, envelope; `circularMeanDeg`: the envelope's mean phase; `lagSpectrumInto`: the reference's spectrum in the cross-correlation); planned (`hilbertInto`, `envelopeInto`, `CorrelationNorm` choices: 2.11) |
 | The correlation envelope's peak | `NoClearMatch`, `ClearPeakToSidelobe`, `SidelobeGapMs`, `MinSidelobeSpanMs`, `PreciseShiftPeakToSidelobe`, `PreciseShiftMatch`, `MatchVerdict` (`mvNothing`, `mvNoPeak`, `mvWeak`, `mvClear`), `Match`, `peakAt`, `matchOf`, `rotationOf` | New plot > Cross-correlation and Compare two traces: how well two traces match, the time shift of the peak, and the phase turn there | built |
 | Time-variant spectrum | `SpectrogramPlan`, `initSpectrogramPlan`, `spectrogramInto`, `frames`, `frameCol`, `hop`, `windowLen`, `binHz`, `bins`, `nfft`, `samples`, `dtMs`, `workspaceSize`, `averageSpectrogramInto`, `averageWorkspace` | New plot > Spectrogram: a trace's (or the power average of several) amplitude against time and frequency, in dB, in a density colour map; vibrator signature analysis: the time-variant spectral analysis | built (New plot > Spectrogram); planned (`frameCol`: the frames' samples, 2.11); not applicable (`averageSpectrogramInto`, `averageWorkspace`: the viewer sums the traces' power itself in core/analysis so a cancel stops between traces; the library call is not used) |
 
