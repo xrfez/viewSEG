@@ -2,6 +2,10 @@
 ## EndChild indented into the if at surveypreviewdraw.nim:175 (closed inside its
 ## condition), the EndChild before the return at shotlogwindow.nim:785 deleted (returns
 ## with the child open), and the EndChild at crschooser.nim:208 deleted (never closed).
+## A return on the BeginChild line at shotlogwindow.nim:784 was accepted (":784 returns
+## with the child of line 784 open"); `if listed > 0: igEndChild()` before the return
+## at :785 was accepted (":786 returns with the child of line 784 open"); a return
+## after the final close at :1013 reported an open child at :1049.
 
 import std/[assertions, os]
 from std/parseutils import skip, skipWhitespace
@@ -11,24 +15,56 @@ const UiDir = currentSourcePath().parentDir.parentDir / "src" / "viewSEG" / "ui"
 
 type
   Opening = enum
-    whenTrue  ## `if igBeginChild`: the EndChild follows the if
-    whenFalse ## `if not igBeginChild`: EndChild then return on the false branch
-    always    ## `discard igBeginChild`
+    opWhenTrue  ## `if igBeginChild`: the EndChild follows the if
+    opWhenFalse ## `if not igBeginChild`: EndChild then return on the false branch
+    opAlways    ## `discard igBeginChild`
 
   Child = tuple[number, indent: int, opening: Opening]
 
 func isCode(line: string): bool =
   let indent = line.skipWhitespace()
-  indent < line.len and line[indent] != '#'
+  result = indent < line.len and line[indent] != '#'
 
 func closes(line: string): bool =
   ## The line calls igEndChild, alone or after a one-line `if x:`.
   let at = line.find("igEndChild(")
-  at >= 0 and line.find('#') notin 0..<at
+  result = at >= 0 and line.find('#') notin 0..<at
 
 func returns(line: string; indent: int): bool =
   let n = line.skip("return", indent)
-  n > 0 and (indent + n == line.len or line[indent + n] == ' ')
+  result = n > 0 and (indent + n == line.len or line[indent + n] == ' ')
+
+func commentAt(line: string): int =
+  ## Index of a comment `#`, or -1. A `#` inside quotes is not a comment.
+  result = -1
+  var i = 0
+  var quoted = false
+  while i < line.len and result < 0:
+    if quoted:
+      if line[i] == '"': quoted = false
+      elif line[i] == '\\' and i + 1 < line.len: inc i
+    elif line[i] == '"':
+      quoted = true
+    elif line[i] == '#':
+      result = i
+    inc i
+
+func bareReturn(line: string): bool =
+  ## A `return` on `line`, not in a comment and not beside `igEndChild`.
+  let hash = line.commentAt
+  let endAt = if hash >= 0: hash else: line.len
+  let closeAt = line.find("igEndChild(")
+  if closeAt >= 0 and closeAt < endAt:
+    result = false
+  else:
+    let at = line.find("return")
+    result = at > 0 and at + "return".len <= endAt and line[at - 1] in {' ', ':'} and
+      (at + "return".len == endAt or line[at + "return".len] in {' ', '\t'})
+
+func standaloneClose(line: string; indent: int): bool =
+  ## `igEndChild(` at `indent`, not behind `if`.
+  let n = line.skipWhitespace()
+  result = n == indent and line.skip("igEndChild(", n) > 0
 
 func codeLine(lines: seq[string]; i, step: int): int =
   ## The nearest code line from `i` on in direction `step`, or -1.
@@ -37,33 +73,67 @@ func codeLine(lines: seq[string]; i, step: int): int =
     result += step
   if result notin 0..lines.high: result = -1
 
+proc childError(lines: seq[string]; path: string): string =
+  ## "" when every BeginChild is closed; otherwise the failure text.
+  result = ""
+  var stack: seq[Child] = @[]
+  for i, line in lines:
+    if result.len == 0:
+      let indent = line.skipWhitespace()
+      if line.skip("if igBeginChild", indent) > 0:
+        stack.add((i + 1, indent, opWhenTrue))
+      elif line.skip("if not igBeginChild", indent) > 0 and line.bareReturn:
+        result = path & ":" & $(i + 1) & " returns with the child of line " &
+          $(i + 1) & " open"
+      elif line.skip("if not igBeginChild", indent) > 0:
+        stack.add((i + 1, indent, opWhenFalse))
+      elif line.skip("discard igBeginChild", indent) > 0:
+        stack.add((i + 1, indent, opAlways))
+      elif stack.len > 0 and line.closes:
+        let next = lines.codeLine(i + 1, 1)
+        let early = indent > stack[^1].indent and next >= 0 and lines[next].returns(indent)
+        if not early:
+          let child = stack.pop()
+          if child.opening != opAlways and indent > child.indent:
+            result = path & ":" & $child.number &
+              " closes the child inside its BeginChild condition"
+      elif stack.len > 0 and line.returns(indent):
+        let previous = lines.codeLine(i - 1, -1)
+        let closed = previous >= 0 and lines[previous].standaloneClose(indent)
+        if not closed:
+          result = path & ":" & $(i + 1) & " returns with the child of line " &
+            $stack[^1].number & " open"
+  if result.len == 0 and stack.len > 0:
+    result = path & ":" & $stack[^1].number & " opens a child that no EndChild closes"
+
 proc main*() =
   ## Pair each BeginChild with the EndChild that closes it, file by file.
+  block inlineReturn:
+    let err = childError(@[
+      """if not igBeginChild_Str("##grid"): return""", "igEndChild()"], "inline")
+    doAssert err.find("returns with the child") >= 0, "inline return was accepted: " & err
+
+  block conditionalClose:
+    let err = childError(@[
+      """if not igBeginChild_Str("x"):""",
+      "  if listed > 0: igEndChild()",
+      "  return",
+      "igEndChild()"], "conditional")
+    doAssert err.find("returns with the child") >= 0, "conditional EndChild was accepted: " & err
+
+  block finalClose:
+    let err = childError(@[
+      """if not igBeginChild_Str("x"):""",
+      "  igEndChild()",
+      "  return",
+      "igEndChild()",
+      "return"], "final")
+    doAssert err.len == 0, err
+
   block childWindows:
     for path in walkDirRec(UiDir):
       if path.endsWith(".nim"):
-        let lines = readFile(path).splitLines()
-        var stack: seq[Child] = @[]
-        for i, line in lines:
-          let indent = line.skipWhitespace()
-          if line.skip("if igBeginChild", indent) > 0:
-            stack.add((i + 1, indent, whenTrue))
-          elif line.skip("if not igBeginChild", indent) > 0:
-            stack.add((i + 1, indent, whenFalse))
-          elif line.skip("discard igBeginChild", indent) > 0:
-            stack.add((i + 1, indent, always))
-          elif stack.len > 0 and line.closes:
-            let next = lines.codeLine(i + 1, 1)
-            if next < 0 or not lines[next].returns(indent):
-              let child = stack.pop()
-              doAssert child.opening == always or indent <= child.indent, path & ":" &
-                $child.number & " closes the child inside its BeginChild condition"
-          elif stack.len > 0 and line.returns(indent):
-            let previous = lines.codeLine(i - 1, -1)
-            doAssert previous >= 0 and lines[previous].closes,
-              path & ":" & $(i + 1) & " returns with the child of line " &
-              $stack[^1].number & " open"
-        doAssert stack.len == 0,
-          path & ":" & $stack[^1].number & " opens a child that no EndChild closes"
+        let err = childError(readFile(path).splitLines(), path)
+        doAssert err.len == 0, err
 
 when isMainModule: main()
