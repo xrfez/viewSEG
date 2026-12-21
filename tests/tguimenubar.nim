@@ -180,9 +180,7 @@ proc main*() =
         if entry.text == "No file is shown in Seismic.": return true)
 
     let plot = "menu.newplot." & $avSpectrogram
-    step("Spectrogram without a file", proc (f: FrameInfo) = discard,
-      proc (f: FrameInfo): bool =
-      f.viewItem("Analysis", plot).size.x > 0)
+    step("Spectrogram without a file", proc (f: FrameInfo) = discard, viewReady("Analysis", plot))
     step("plots are disabled", proc (f: FrameInfo) =
       f.click(f.markOf(plot).centre), proc (f: FrameInfo): bool =
       doAssert f.markOf(plot).size.x > 0, "a disabled plot closed the menu"

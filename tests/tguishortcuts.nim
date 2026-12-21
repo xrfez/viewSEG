@@ -150,8 +150,7 @@ proc historyKeys() =
       let e = f.core.editsOf(f.core.findPanel(MainPanel))
       result = FileHistory(undoText: e.undoText, redoText: e.redoText, revision: e.revision)
     proc menuClick(submenu, item: string) =
-      step(submenu & " opens", noop, proc (f: FrameInfo): bool =
-        f.viewItem(submenu, item).size.x > 0)
+      step(submenu & " opens", noop, viewReady(submenu, item))
       step(item & " is clicked", proc (f: FrameInfo) = f.click(item),
         proc (f: FrameInfo): bool = not f.marked(item))
     proc openRules() =

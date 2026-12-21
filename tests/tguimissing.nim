@@ -541,8 +541,7 @@ proc main*() =
 
     var hiddenBefore = 0
     var frames = 0
-    step("View > Windows", noop, proc (f: FrameInfo): bool =
-      f.viewItem("Windows", "menu.window.plot").size.x > 0)
+    step("View > Windows", noop, viewReady("Windows", "menu.window.plot"))
     proc hide(f: FrameInfo) =
       frames = 0
       hiddenBefore = f.fileScans("one.sgd")
@@ -563,8 +562,7 @@ proc main*() =
     step("a hidden window starts no job", hide, hidden)
 
     var back = 0
-    step("View > Grids", noop, proc (f: FrameInfo): bool =
-      f.viewItem("Grids", "menu.window.missing").size.x > 0)
+    step("View > Grids", noop, viewReady("Grids", "menu.window.missing"))
     proc comeBack(f: FrameInfo) =
       back = 0
     proc computes(f: FrameInfo): bool =

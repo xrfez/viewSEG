@@ -17,11 +17,13 @@
 ## chosen before any click"; with the tick cleared by a sort, "a sort cleared the tick";
 ## with an unfocused header press left to change the sort, "an unfocused click on Applies
 ## changed the rows".
+## Without the View click check, two polls each sent a press and release. With one flag
+## shared across openings, the second run could not open Trace rules.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import imguin/cimgui
 import parseSEG
 import viewSEG/core/[geometry, project, state, tracerules]
@@ -102,12 +104,24 @@ proc click(f: FrameInfo; mark: string) =
   f.pressMouse(c, false)
 
 proc openWindow(): Step =
-  step("View > Grids > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
-    if f.hasMark("rules"): return true
-    if f.hasMark("menu.window.rules"):
-      if waited mod 8 == 3: f.click("menu.window.rules")
-    elif waited mod 8 == 3: discard f.viewItem("Grids", "menu.window.rules")
-    false)
+  var opening = ViewOpening()
+  result = step("View > Grids > Trace rules opens the window", noop,
+    proc (f: FrameInfo): bool =
+    result = f.hasMark("rules")
+    if not result and waited mod 8 == 3:
+      let item = f.viewItem(opening, "Grids", "menu.window.rules")
+      if item.size.x > 0: f.click("menu.window.rules"))
+
+type ViewFrame = ref object
+  presses: seq[bool]
+
+func markOf(f: ViewFrame; name: string): Rect =
+  result = if name == "menu.View": Rect(size: vec2(40, 20)) else: Rect()
+
+proc moveMouse(f: ViewFrame; at: Vec2) = discard
+
+proc pressMouse(f: ViewFrame; at: Vec2; down: bool) =
+  f.presses.add down
 
 proc fileShown(): Step =
   ## The file is shown, and the project the run is in has read its rules (an edit waits).
@@ -150,6 +164,15 @@ proc play(dir: string; steps: seq[Step]): string =
   failed
 
 proc main*() =
+  block viewClicks:
+    let f = ViewFrame()
+    for n in 1..2:
+      var opening = ViewOpening()
+      discard f.viewItem(opening, "Grids", "menu.window.rules")
+      discard f.viewItem(opening, "Grids", "menu.window.rules")
+      doAssert f.presses.len == 2 * n, "expected one View press/release pair per opening"
+      doAssert f.presses[^2] and not f.presses[^1], "View did not press then release"
+
   withFixtures fx:
     block click:
       # a real header click reaches the book; a second turns it down

@@ -131,8 +131,7 @@ proc main*() =
     step("two selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[0, 1], mode: smReplace)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 2)
-    step("View > Analysis", noop, proc (f: FrameInfo): bool =
-      f.viewItem("Analysis", "menu.newplot." & $avSpectrogram).size.x > 0)
+    step("View > Analysis", noop, viewReady("Analysis", "menu.newplot." & $avSpectrogram))
     click("menu.newplot." & $avSpectrogram)
     step("its window", noop, proc (f: FrameInfo): bool =
       doAssert f.core.plots.len == 1, "View > Analysis did not open a window"
@@ -229,8 +228,7 @@ proc main*() =
     step("four selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[0, 1, 2, 3], mode: smReplace)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 4)
-    step("View > Analysis", noop, proc (f: FrameInfo): bool =
-      f.viewItem("Analysis", "menu.newplot." & $avVibrator).size.x > 0)
+    step("View > Analysis", noop, viewReady("Analysis", "menu.newplot." & $avVibrator))
     click("menu.newplot." & $avVibrator)
     step("a vibrator signature", noop, proc (f: FrameInfo): bool =
       result = f.core.plots.len == 2 and not f.core.plots[1].waiting and

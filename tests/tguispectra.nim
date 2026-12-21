@@ -254,8 +254,7 @@ proc main*() =
       f.apply(Command(kind: ckClearSelection)),
       proc (f: FrameInfo): bool = not f.core.spectra[0].waiting and
         f.core.spectra[0].traces == liveWas)
-    step("View > Windows", noop, proc (f: FrameInfo): bool =
-      f.viewItem("Windows", "menu.window.spectrum").size.x > 0)
+    step("View > Windows", noop, viewReady("Windows", "menu.window.spectrum"))
     click("menu.window.spectrum")
     step("the panel hidden", noop, proc (f: FrameInfo): bool =
       result = not f.core.spectra[0].shown

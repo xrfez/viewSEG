@@ -88,8 +88,7 @@ proc main*() =
       f.apply(Command(kind: ckClearSelection)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 0)
     proc openView(n: int; v: AnalysisView) =
-      step("View > Analysis", noop, proc (f: FrameInfo): bool =
-        f.viewItem("Analysis", "menu.newplot." & $v).size.x > 0)
+      step("View > Analysis", noop, viewReady("Analysis", "menu.newplot." & $v))
       if n == 0: shot("menu-enabled-no-trace", park = false)
       click("menu.newplot." & $v)
       step("View > Analysis > " & $v & " opened its window", noop,

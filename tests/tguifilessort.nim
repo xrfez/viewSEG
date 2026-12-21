@@ -404,6 +404,7 @@ proc main*() =
       var at: Vec2
       var clicks = 0
       var noneLayout = ""
+      var opening = ViewOpening()
       proc clickAt(f: FrameInfo; p: Vec2) =
         f.moveMouse(p)
         f.pressMouse(p, true)
@@ -414,6 +415,7 @@ proc main*() =
         template next(n: int) =
           stage = n
           wait = 0
+          opening = ViewOpening()
         if overdue(f.index, 4000, since):
           failed = "stopped at stage " & $stage &
             (if failed.len > 0: " after " & failed else: "")
@@ -440,7 +442,7 @@ proc main*() =
           if wait > 10 and awFiles in f.hiddenWindows: next(stage + 1)
         of 2, 7:
           igGetIO_Nil().ConfigMemoryCompactTimer = 0
-          if wait > 3 and f.viewItem("Windows", "menu.window.files").size.x > 0:
+          if wait > 3 and f.viewItem(opening, "Windows", "menu.window.files").size.x > 0:
             next(stage + 1)
         of 3, 8: # show the window again
           if wait == 1:

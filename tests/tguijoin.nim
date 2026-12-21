@@ -433,7 +433,7 @@ proc fitImportWindow() =
       Step(name: "open View", act: proc (f: FrameInfo) = f.click(f.markOf("menu.View").centre),
         done: proc (f: FrameInfo): bool = f.markOf("menu-submenu.Grids").size.x > 0),
       Step(name: "View > Grids", act: proc (f: FrameInfo) = discard,
-        done: proc (f: FrameInfo): bool = f.viewItem("Grids", "menu.window.join").size.x > 0),
+        done: viewReady("Grids", "menu.window.join")),
       Step(name: "open Imported Survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("menu.window.join").centre),
         done: proc (f: FrameInfo): bool = f.markOf("menu.window.join").size.x == 0 and
@@ -1342,7 +1342,7 @@ proc previewDrawn() =
     steps.add openImport()
     steps.add Step(name: "read rows again", act: proc (f: FrameInfo) = discard, done: hasSummary)
     steps.add Step(name: "View > Grids", act: proc (f: FrameInfo) = discard,
-      done: proc (f: FrameInfo): bool = f.viewItem("Grids", "menu.window.join").size.x > 0)
+      done: viewReady("Grids", "menu.window.join"))
     steps.add Step(name: "hide Imported Survey", act: proc (f: FrameInfo) =
       f.click(f.markOf("menu.window.join").centre), done: closed)
     steps.add openImport()

@@ -370,10 +370,11 @@ proc main*() =
         why = $f.core.shotTableListed & " " & $f.core.project.dir
         f.core.project.dir == job and f.core.shotTableListed and v != nil and
           v.view.rows.len == 2)
+    var opening = ViewOpening()
     step("Shot log", noop, proc (f: FrameInfo): bool =
       result = f.markOf("shotlog").size.x > 0
       if not result:
-        let item = f.viewItem("Grids", "menu.window.shotlog")
+        let item = f.viewItem(opening, "Grids", "menu.window.shotlog")
         if item.size.x > 0: f.click(item.centre))
     step("room for the table", proc (f: FrameInfo) =
       f.arrangeWindows(f.layoutText & "[Window][###shotlog]\nPos=20,80\nSize=1500,850\n" &

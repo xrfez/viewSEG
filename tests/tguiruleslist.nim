@@ -118,12 +118,12 @@ proc main*() =
     step("two rules are made", makeTwo,
       proc (f: FrameInfo): bool = f.core.project.doc.traceRules.len == 2)
     proc openWindow() =
+      var opening = ViewOpening()
       step("View > Grids > Trace rules opens the window", noop, proc (f: FrameInfo): bool =
-        if f.hasMark("rules"): return true
-        if f.hasMark("menu.window.rules"):
-          if wait mod 8 == 3: f.click(f.markOf("menu.window.rules").centre)
-        elif wait mod 8 == 3: discard f.viewItem("Grids", "menu.window.rules")
-        false)
+        result = f.hasMark("rules")
+        if not result and wait mod 8 == 3:
+          let item = f.viewItem(opening, "Grids", "menu.window.rules")
+          if item.size.x > 0: f.click(item.centre))
     openWindow()
     step("it lists both rules", noop, proc (f: FrameInfo): bool =
       if not f.hasMark("rules.count 2") or wait < 8: return false
