@@ -802,7 +802,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     var each = (room - footer - gap * float32(max(plots.len - 1, 0))) /
       float32(max(plots.len, 1))
     let minHeight = ceil(if vibrator: topLegendMinHeight() else: igGetFontSize() * 9)
-    let scrolls = each < minHeight
+    # (each frame spends one row on its tick labels: the data area keeps minHeight either side)
+    let scrolls = each - footer < minHeight
     # Words and a table that leave no room for a plot (eight traces' lines): the plots
     # follow below them at their least height and the window scrolls, none is left out.
     let inWindow = scrolls and room < round(igGetFontSize() * 12)

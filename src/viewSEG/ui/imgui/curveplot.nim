@@ -174,7 +174,9 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   let footer = xLabelHeight() * (if hideXTitle: 1'f32 else: 2'f32)
   let rowHeight = igGetTextLineHeight()
   let plotHeight = floor(size.y) - 2 * pad.y - gap.y - rowHeight - footer
-  let labelRoom = if p.legendAbove: plotHeight else: size.y - igGetFontSize() * 4.5
+  # The tick row of a plot without a title stays inside the room its y title always had.
+  let tickRow = if hideXTitle: xLabelHeight() else: 0'f32
+  let labelRoom = if p.legendAbove: plotHeight + tickRow else: size.y - igGetFontSize() * 4.5
   # (on a short plot the unit's bracket goes before the word is cut: "Phase", not "Phase (...")
   var upFit = upLabel
   if size.y > 0 and textWidth(upLabel) > labelRoom and " (" in upLabel:
