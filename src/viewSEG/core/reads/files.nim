@@ -728,16 +728,16 @@ func ownAt*(state: AppState; path: string; trace: int): tuple[has: bool; filter:
 proc shownOwnAt*(state: AppState; path: string; trace: int):
     tuple[has: bool; filter: OwnFilter] =
   ## Returns the own filter for file-index `trace` at `path` with the placement the plot
-  ## uses. A file or project rule exclusion makes it run instead of the plot's filters.
+  ## uses. A file or project rule exclusion gives "instead", with an empty filter spec
+  ## when the trace has no filter of its own.
   ## A rule can supply a missing filter. For a closed file, returns the stored filter.
-  result = state.ownAt(path, trace)
+  let e {.cursor.} = state.editsAt(path)
+  result = e.ownOf(trace)
   let rules = state.traceRules
-  if trace >= 0 and (result.has or rules.len > 0):
+  if trace >= 0 and (result.has or rules.len > 0 or e.has(teExcluded, trace)):
     for s in state.sessions:
       if s.path == path and s.filePtr != nil:
-        let eff = rules.effectiveEdits(s.filePtr[], state.editsAt(path), trace..trace)
-        if result.has or eff.ruled.len > 0:
-          result = eff.ownFilterAt(trace)
+        result = rules.effectiveEdits(s.filePtr[], e, trace..trace).ownFilterAt(trace)
         return
 
 func shiftLine*(state: AppState; p: Panel): string =
@@ -786,8 +786,7 @@ func firstAux*(state: AppState; file: int): int =
   -1
 
 proc ownChangesSamples*(state: AppState; w: SpectrumWindow): bool =
-  ## Whether a trace `w` shows has an own filter that changes its samples
-  ## (a frequency filter, or one that runs instead of the plot's).
+  ## Whether a trace `w` shows has its own frequency filter or bypasses the plot's filters.
   for t in w.traces:
     let i = state.findTrace(t)
     if i >= 0:

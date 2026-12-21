@@ -307,7 +307,7 @@ proc noteSession*(node: JsonNode; s: Session) =
 proc plotWasDrawn(fe: Frontend; mark: string): bool =
   fe.plotDrawn != nil and fe.plotDrawn(mark)
 
-proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
+proc panelJson(state: AppState; k: int; fe: Frontend; limit: int; rules: TraceRules): JsonNode =
   template p: untyped = state.panels[k]
   result = %*{"id": int(p.id), "title": state.windowTitle(p.id), "role": $p.role,
     "shows": $p.shows,
@@ -359,8 +359,9 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
   # how many each edit list below has before `limit` cuts it; 0 with no file shown
   var killedCount, reversedCount, excludedCount, ruleCount, filterCount = 0
   if i >= 0:
-    let e = state.editsOf(k)
-    let all = 0 ..< state.sessions[i].len
+    let s = state.sessions[i]
+    let e {.cursor.} = state.editsAt(s.path)
+    let all = 0 ..< s.len
     # the effective lists: the file's own, with the traces of the gather shown that a project
     # rule edits (`ruleEdits` says which, and since when)
     let eff = state.cachedEffective(k)
@@ -388,7 +389,7 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     filterCount = filters.len
     for f in filters:
       if own.len >= limit: break
-      let shown = state.shownOwnAt(state.sessions[i].path, f.trace).filter
+      let shown = rules.effectiveEdits(s.filePtr[], e, f.trace..f.trace).ownFilterAt(f.trace).filter
       own.add %*{"trace": f.trace, "place": $shown.place, "words": filterWords(shown),
         "band": $f.filter.spec.band, "dc": $f.filter.spec.dc,
         "f1": f.filter.spec.f1, "f2": f.filter.spec.f2, "f3": f.filter.spec.f3,
@@ -399,12 +400,12 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     result["canRedoEdit"] = %e.canRedo
     result["undo"] = %e.undoText
     result["redo"] = %e.redoText
-    let r = state.remembering(state.sessions[i].path)
+    let r = state.remembering(s.path)
     result["remembered"] = %*{"state": recordWord(r.state),
       "identityKnown": r.state notin {rsReading, rsSession},
       "confirmed": r.state == rsConfirmed, "content": r.content,
-      "checking": state.editsChecking(state.sessions[i].path),
-      "checkingWords": state.checkingWords(state.sessions[i].path)}
+      "checking": state.editsChecking(s.path),
+      "checkingWords": state.checkingWords(s.path)}
   result["killedCount"] = %killedCount
   result["reversedTraceCount"] = %reversedCount
   result["excludedTraceCount"] = %excludedCount
@@ -1307,10 +1308,11 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["files"] = files
   if "panels" in wanted:
     var panels = newJArray()
+    let rules = state.traceRules
     for k in 0 ..< state.panels.len:
       # the Aux window's panel is listed while the window is open
       if state.panels[k].role != prAux or state.auxOpen:
-        panels.add state.panelJson(k, fe, limit)
+        panels.add state.panelJson(k, fe, limit, rules)
     r["panels"] = panels
   if "selection" in wanted:
     var selected: seq[int]

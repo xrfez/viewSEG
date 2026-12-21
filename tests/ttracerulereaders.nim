@@ -1,4 +1,4 @@
-## Taking every effective entry as a filter gave a bare file exclusion a filter icon.
+## Skipping a bare file exclusion gave a different filter indication from a project rule.
 ## Reading the stored placement left an excluded trace's band-pass at fpAfter.
 ## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not only by
 ## the plot: a written file (a killed trace left out, a reversed one negated, the summary counting
@@ -22,10 +22,11 @@
 ## not run the rule's filter"; with the pilot's kill or flip read from the file's edits, "a
 ## rule-killed trace was taken as the pilot" and "a rule-reversed pilot was not flipped".
 
-import std/[assertions, math, os, sequtils, strutils]
+import std/[assertions, json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[correlatejobs, edits, headers, jobs, outputjobs, processing, references,
   spectra, state, tracerules, stationindex]
+from viewSEG/remote/tools import Frontend, stateReport
 import utils/[fixtures, records, waiting]
 
 const
@@ -158,14 +159,27 @@ proc main*() =
         on: false)
       doAssert st.shownOwnAt(Land, 98).filter.place == fpAfter
       st.apply ruleCmd(Filtered, rkExcluded)
-      doAssert st.shownOwnAt(Land, 98).filter.place == fpInstead, "rule exclusion still says after"
-      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 99],
-        on: true)
-      doAssert not st.shownOwnAt(Land, 99).has, "file exclusion invented an own filter"
-      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 99],
-        on: false)
-      st.apply ruleCmd(Filtered, rkExcluded, forget = true)
+      let rulePlaced = st.shownOwnAt(Land, 98).filter
+      doAssert rulePlaced.place == fpInstead, "rule exclusion still says after"
+      let response = parseJson(st.stateReport(Frontend(), """{"parts":["panels"]}"""))
+      let panels = parseJson(response["content"][0]["text"].getStr)["panels"]
+      let filters = panels[0]["ownFilters"]
+      doAssert filters.len == 1 and filters[0]["trace"].getInt == 98
+      doAssert filters[0]["place"].getStr == "instead" and
+        filters[0]["words"].getStr == filterWords(rulePlaced),
+        "the panel's filter row differs from the rule's effective placement"
       st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 98], on: false)
+      let ruleOnly = st.shownOwnAt(Land, 98)
+      doAssert ruleOnly.has and ruleOnly.filter.place == fpInstead
+      st.apply ruleCmd(Filtered, rkExcluded, forget = true)
+      doAssert not st.shownOwnAt(Land, 98).has, "an unedited trace showed a filter"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 98],
+        on: true)
+      let fileOnly = st.shownOwnAt(Land, 98)
+      doAssert fileOnly == ruleOnly, "bare file and rule exclusions show different filters"
+      doAssert filterWords(fileOnly.filter) == "No filter: the plot's filters are not applied"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 98],
+        on: false)
     var raw = openSeismic(Land, keys = true)
     # the header strip says a rule's edit on the first frame of the record that has it
     st.apply ruleCmd(Killed, rkKilled)
