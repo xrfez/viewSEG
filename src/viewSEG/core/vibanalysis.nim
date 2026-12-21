@@ -32,6 +32,7 @@ import processSEG/fft/hilbert
 import processSEG/vibroseis/[sweepshape, sweeptrack, vibqc]
 from processSEG/vibroseis/sweepedge import lineTopHz, markedTopHz, plausible, roundedTop
 import analysis, signalend, sweepedge, vibalign, vibjudge
+from ./units import UnitSystem, forceName
 import vibanalysis/[planmatch, sweepfacts]
 
 export VibRole, VibSignal
@@ -39,6 +40,7 @@ export PilotPlan, PilotPlanResult, noClearMatchWords, pilotMatchesPlan
 export roundedTop, sweepDifference
 
 const
+  HundredAxis = "; the axis is now in "
   OrderMarginDeg* = 20.0
     ## the made ground force's mean phase to the reference must be lower by more than this with
     ## the two weights the other way round for the window to say so (a converter file's right
@@ -123,6 +125,10 @@ func gfUnit(u: AmplitudeUnit; sig: SignatureAsk; scaled: bool): string =
   if scaled: "N"
   elif sig.given: (if sig.isDat: "counts" else: "pound-counts")
   else: forceUnit(u)
+
+func shownHundredProblem*(problem: string; u: UnitSystem): string =
+  ## Formats the destination axis in a 100 % force warning using the current display units.
+  problem.replace(HundredAxis & "N:", HundredAxis & forceName(u) & ":")
 
 func weightedUnit(u: AmplitudeUnit): string =
   ## The unit of the weighted sum of the masses: the masses are in kg, the
@@ -240,7 +246,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## any role, with no plots or verdict.
   ## `sig` says what a signature file adds (its force scale, a 100 % force from the file, the
   ## controller's QC): the ground force's polarity is then reported, never changed, and the
-  ## Automatic polarity is not honoured.
+  ## Automatic polarity is not honoured. A 100 % force warning names the stored axis unit.
   ## `plan` says whether the reference is the project's stored one: the recorded pilot is
   ## then judged against it too (`judgePlan`, its samples compared, `pilotMatchesPlan`), else the
   ## verdict says it is judged against the file's own pilot (`withBasis`). The verdict says
@@ -511,8 +517,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       else:
         hundredFor = NaN
         result.hundredProblem = (if typedIn.len == 0: "typed with no unit" else: "typed in " &
-          typedIn) & "; the axis is now in " & (if now == "N": "newtons" else: now) &
-          ": type it again"
+          typedIn) & HundredAxis & now & ": type it again"
   let typedHundred = hundredFor > 0 and hundredFor < Inf
   let fileHundred = sig.hundredN > 0 and sig.hundredN < Inf
   # (a typed force not applied is said, and the file's own does not take its place unseen.

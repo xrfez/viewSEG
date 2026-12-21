@@ -4,6 +4,7 @@
 import std/[math, strutils, tables]
 import imguin/cimgui
 from ../../core/plotdocs import PhaseLabel, ResetLabel, ResetTip
+from ../../core/vibanalysis import shownHundredProblem
 import ../../core/vibdocs
 import ../../core/[plotoptions, state, units, vibjudge, vibprofile]
 import ../../view/analysisview
@@ -425,7 +426,8 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     igTextDisabled(("(" & w.result.hundredWords & ")").cstring)
     marks.mark(name & ".hundred words")
   # (a problem is a finding, told under the verdict too; the hint is only help)
-  let hint = if w.result.hundredProblem.len > 0: w.result.hundredProblem
+  let hint = if w.result.hundredProblem.len > 0:
+               shownHundredProblem(w.result.hundredProblem, units)
              else: w.result.hundredHint
   if hint.len > 0:
     wrapped(hint, t, colour = rlWarning)

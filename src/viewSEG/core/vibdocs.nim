@@ -10,6 +10,7 @@
 import std/[math, strutils]
 import agentlevel, analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs,
   state, units
+from vibanalysis import shownHundredProblem
 
 const
   SignatureChannels* = "from the controller's channels (trace codes)"
@@ -431,7 +432,8 @@ proc vibFindingLines*(st: AppState; w: AnalysisWindow; planeAt: int;
   if kind == sgVib:
     let line = weightsFindingLine(weights)
     if line.len > 0: result.add line
-  if w.result.hundredProblem.len > 0: result.add w.result.hundredProblem
+  if w.result.hundredProblem.len > 0:
+    result.add shownHundredProblem(w.result.hundredProblem, st.settings.units)
   if w.result.band.warning.len > 0: result.add w.result.band.warning
   if kind == sgVib and w.params.accelSet == asB and "follows set A" in w.result.controllerNote:
     result.add ControllerSetFinding

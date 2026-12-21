@@ -33,6 +33,8 @@
 ## accelerometer paragraph should explain project storage and reuse on the next .vib".
 ## Restoring "Empty keeps the default, 1 %" failed with "Same sweep should explain that empty
 ## keeps its value".
+## The old fixed "newtons" warning failed the Imperial 100 % force finding.
+## Replacing every "N" in the warning changed the stored unit in "typed in N".
 ##
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
@@ -43,8 +45,11 @@ import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, v
   vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/core/vibanalysis
 import viewSEG/core/signatures except QcLimit
-from viewSEG/core/state import AppState
-from viewSEG/core/vibdocs import vibSettingTip, vsSameSweep
+from viewSEG/core/command import Command, ckSettings
+from viewSEG/core/reads/settings import settings
+from viewSEG/core/sigjudge import FleetWeights, SignatureAsk
+from viewSEG/core/state import AppState, apply, initAppState, shutdown
+from viewSEG/core/vibdocs import vibFindingLines, vibSettingTip, vsSameSweep
 import processSEG/core/shift
 import processSEG/vibroseis/[sweepshape, vibqc]
 from processSEG/vibroseis/sweepedge import lineTopHz
@@ -484,6 +489,37 @@ proc fullScalePerSignal() =
     p.roles.judge = joRecorded
     let recorded = vibratorOf(rows, @["R", "GF", "M", "B"], at, 1.0, p, -1, 100.0)
     doAssert near(recorded.row(qlAvgForce).measured, 200, 3), $recorded.row(qlAvgForce).measured
+
+proc hundredForceUnits() =
+  let spec = good()
+  let rows = @[spec.referenceOf.sweepRow, spec.sweepRow]
+  let at = [vsReference: 0, vsGroundForce: 1, vsMass: -1, vsBaseplate: -1]
+  var st = initAppState()
+  defer: st.shutdown()
+  var cfg = st.settings
+  block the_force_finding_names_the_display_unit:
+    let p = AnalysisParams(forceHundredPct: Hundred, forceHundredUnit: "counts")
+    # A force typed on an unscaled .dat follows the window to a scaled .vib.
+    let sig = SignatureAsk(given: true, gfToN: 0.5)
+    let r = vibratorOf(rows, ["R", "GF"], at, spec.dtMs, p, topHz = 100.0,
+      forceNote = "computed ground force", sig = sig)
+    let w = AnalysisWindow(result: r)
+    for (units, name) in [(usImperial, "lbf"), (usMetric, "N")]:
+      cfg.units = units
+      st.apply(Command(kind: ckSettings, settings: cfg))
+      let findings = st.vibFindingLines(w, -1, FleetWeights())
+      doAssert findings == @["typed in counts; the axis is now in " & name & ": type it again"],
+        $findings
+  block a_raw_axis_keeps_its_own_unit:
+    let p = AnalysisParams(forceHundredPct: Hundred, forceHundredUnit: "N")
+    cfg.units = usImperial
+    st.apply(Command(kind: ckSettings, settings: cfg))
+    for (isDat, name) in [(true, "counts"), (false, "pound-counts")]:
+      let r = vibratorOf(rows, ["R", "GF"], at, spec.dtMs, p, topHz = 100.0,
+        forceNote = "recorded ground force", sig = SignatureAsk(given: true, isDat: isDat))
+      let findings = st.vibFindingLines(AnalysisWindow(result: r), -1, FleetWeights())
+      doAssert findings == @["typed in N; the axis is now in " & name & ": type it again"],
+        $findings
 
 proc targetForce() =
   block the_target_force_is_the_drive_level:
@@ -1921,6 +1957,7 @@ proc noPilotWord() =
       "the recorded reference" notin other.qc.line), other.qc.line
 
 proc main*() =
+  hundredForceUnits()
   lineTopLimits()
   forceAgreementLimits()
   noPilotWord()

@@ -323,7 +323,7 @@ proc main*() =
     doAssert row.outcome == foJudged, row.problem
     var said = false
     for w in row.warnings:
-      if w == "typed with no unit; the axis is now in newtons: type it again": said = true
+      if w == "typed with no unit; the axis is now in N: type it again": said = true
     doAssert said, $row.warnings
     for m in row.measures:
       if m.limit in {qlAvgForce, qlPeakForce}:

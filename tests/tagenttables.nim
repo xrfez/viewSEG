@@ -3659,11 +3659,12 @@ proc main*() =
           "Judge set should explain project storage in field terms: " & judge["explain"].getStr
         let findings = st.vibFindingLines(st.plots[0], st.findPlot(st.plots[0].id),
           st.vibWeightFindings())
-        doAssert findings.len > 0 and findings[0] == st.plots[0].result.hundredProblem
+        let finding = "typed in counts; the axis is now in lbf: type it again"
+        doAssert findings.len > 0 and findings[0] == finding, $findings
         let settingsRow = st.row("settings")
         let tip = settingsWheelTip(st.vibTip(st.plots[0], voSettings), findings)
         doAssert settingsRow["explain"].getStr == tip and
-          st.plots[0].result.hundredProblem in settingsRow["explain"].getStr,
+          finding in settingsRow["explain"].getStr,
           "the settings row omitted the finding"
         doAssert st.row("units")["value"].getStr == "lb", st.row("units")["value"].getStr
         let scale = st.row("forcescale")

@@ -449,8 +449,9 @@ share one value (same unit, same curve).
   pound-counts for a `.vib`) to newtons when a scale is given. A value in pound-counts belongs to
   the accelerometer set it was typed on. Any other case is not applied, and the window says so
   ("type it again"): another unit, the other set, or a window that followed from a `.vib` to a
-  `.dat` or back. The file's own 100 % does not take its place until you clear the box. Reset
-  options clears it, with its unit.
+  `.dat` or back. The warning names the current axis unit, including N in Metric and lbf in
+  Imperial. The file's own 100 % does not take its place until you clear the box. Reset options
+  clears it, with its unit.
 
 ## Writing a folder
 
