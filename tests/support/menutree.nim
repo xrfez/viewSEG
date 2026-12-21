@@ -38,6 +38,9 @@ const
     ("Analysis", "New plot", @["Spectrogram", "Envelope and instantaneous phase",
       "Phase spectrum", "Cross-correlation", "Vibrator signature", "f-k", "Node orientation"])]
     ## Submenus with fixed entries in the open file.
+  VariableSubmenus* = [("Project", "Recent projects"), ("Project", "Vendor map"),
+    ("View", "Theme"), ("Window", "Load")]
+    ## Submenus whose choices depend on the current lists.
   StationMenu* = @["Move this station", "To the position in this trace's headers",
     "To a position you type...", "Remove the move of this station"]
     ## The Seismic context menu row followed by its choices, before any move.

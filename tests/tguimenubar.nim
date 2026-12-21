@@ -2,6 +2,7 @@
 ## Compare the labels passed to the drawing calls with the tree in drawing order.
 ## Drawing "Load saved layout" with the same "menu.Load" mark failed at Window.
 ## Without submenu label marks, File lacked "Open recent".
+## Removing Open recent from the fixed submenus left a drawn submenu undeclared.
 ## Removing the header position label mark failed at the station submenu.
 ## A click on View > Draw less often when idle flips the setting, saves it and closes
 ## the menu; with the click's result dropped in `uicontent`, "idle clicked" failed.
@@ -15,6 +16,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[assertions, monotimes, options, os, strutils]
+from std/algorithm import sorted
 import support/menutree
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/ui/imgui/app
@@ -83,9 +85,20 @@ proc main*() =
         proc (f: FrameInfo): bool = f.markNames(prefix).len == 0)
 
     proc menuSteps(menu: string; items: seq[string]) =
+      var declared: seq[string] = @[]
+      for (parent, title, _) in Submenus:
+        if parent == menu: declared.add title
+      for (parent, title) in VariableSubmenus:
+        if parent == menu: declared.add title
       step(menu, proc (f: FrameInfo) =
         f.click(f.markOf("menu." & menu).centre), proc (f: FrameInfo): bool =
-        f.checkLabels("menu-label.", items))
+        result = f.checkLabels("menu-label.", items)
+        var drawn = f.labels("menu-submenu.")
+        # Theme draws its own submenu outside markedMenu.
+        for name in f.markNames("menu.Theme"):
+          drawn.add label(name, "menu.")
+        doAssert drawn.sorted == declared.sorted,
+          menu & " submenus " & $drawn & ", declared " & $declared)
 
     proc submenuSteps(parent, title: string; items: seq[string]) =
       step(parent & " > " & title, proc (f: FrameInfo) =

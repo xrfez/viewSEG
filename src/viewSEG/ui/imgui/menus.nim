@@ -292,6 +292,7 @@ proc markedItem(text: string; shortcut: cstring; selected, enabled: bool;
 proc markedMenu(text: string; enabled: bool): bool =
   result = igBeginMenu(text.cstring, enabled)
   marked[].mark("menu-label." & text)
+  marked[].mark("menu-submenu." & text)
 
 proc markedHeading(title: string) =
   igSeparatorText(title.cstring)

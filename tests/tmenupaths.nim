@@ -5,16 +5,21 @@
 ## alone hid a missing Database choice. A listed short form or place hid a
 ## longer path after it, and config/ and assets/ were never read: two shipped notes
 ## named menus that are not drawn.
+## Dropping Analysis and Reports from the tree hid their old paths. Ignoring
+## arrows missed Export messages. Searching inside a path reported it twice.
 
 import std/[assertions, os, strutils]
+from std/sequtils import deduplicate
 import support/menutree
 
 const
   Root = currentSourcePath().parentDir.parentDir
   Separator = " > "
+  Retired = ["Analysis", "Reports"]
   ShortForms = [
     "File > Open", "Project > Open, New and Close", "Project > Open, New or Close",
-    "Edit > Select all", "Edit > Clear all edits", "Help > About", "Window > a preset"]
+    "Edit > Select all", "Edit > Clear all edits", "Help > About", "Window > a preset",
+    "File > Load velocities…"] # Listed as planned in the coverage table.
   ShortChoices = ["Analysis > New plot > Vibrator", "Analysis > New plot > a view"]
   # Window sections, the project reference and the Windows settings page.
   Places = ["Project > Sensors", "Project > QC limits", "Project > References",
@@ -27,7 +32,8 @@ func joined(text: string): string =
   for line in text.splitLines:
     result.add line.strip(chars = Whitespace + {'#'})
     result.add ' '
-  result = result.multiReplace([("\" & \"", ""), ("\\n", " "), ("**", ""), ("`", ""), ("...", "")])
+  result = result.multiReplace([("\" & \"", ""), ("\\n", " "), ("**", ""), ("`", ""), ("...", ""),
+    (" → ", Separator), (" →", Separator), ("→ ", Separator), ("→", Separator)])
 
 func begins(text: string; pos: int; path: string): bool =
   let label = path.replace("...", "")
@@ -67,15 +73,17 @@ func known(text: string; pos: int): bool =
 func unknown(text: string): seq[string] =
   let words = joined(text)
   var titles = @[StationMenu[0], "Settings"]
+  titles.add Retired
   for (title, _) in Menus:
     titles.add title
   result = @[]
-  for title in titles:
+  for title in titles.deduplicate:
     let start = title & Separator
     var pos = words.find(start)
     while pos >= 0:
       if pos == 0 or words[pos - 1] notin IdentChars:
-        if not words.known(pos):
+        let inner = pos >= Separator.len and words.continuesWith(Separator, pos - Separator.len)
+        if not inner and not words.known(pos):
           result.add words.substr(pos, pos + 99).strip()
       pos = words.find(start, pos + start.len)
 
@@ -96,6 +104,8 @@ iterator files(): string =
 
 proc main*() =
   block wrapped:
+    doAssert unknown("Reports→Absent") == @["Reports > Absent"]
+    doAssert unknown("View → Analysis > Absent") == @["View > Analysis > Absent"]
     doAssert unknown("File >\n## Absent") == @["File > Absent"], "missed wrapped File > Absent"
     doAssert unknown("**Window\r\n> Absent**") == @["Window > Absent"]
     doAssert unknown("Project > Database > \" &\n \"Absent") ==
