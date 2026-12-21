@@ -9,6 +9,8 @@ what is proposed, and what to check on a Windows machine. The build:
 
 ## What is done
 
+Import survey fits inside the main window each time it opens and can be dragged outside afterward.
+
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 
 viewSEG themes native frames through DWM window attributes on each window's `HWND`.

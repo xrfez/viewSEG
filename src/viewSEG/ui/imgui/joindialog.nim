@@ -39,9 +39,9 @@
 ## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
 ## Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
-## A floating window like any other: Tab moves between its controls, and
-## the click that brings it forward does only that (Import and Select act only
-## in a window that had the focus).
+## Fits inside the main window when opened and can be dragged out afterward.
+## Tab moves between its controls. Import and Select act only in a window
+## that already had focus when clicked.
 
 import std/[options, os, strutils, tables, times]
 import imguin/cimgui
@@ -53,6 +53,7 @@ import ../../core/app/surveygate
 from ../../core/app/surveypreview import PreviewSummary
 import ../../view/[surveyrows, theme]
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
+from windows import fitNextWindowIntoMain
 
 type
   PreviewSource = object
@@ -71,6 +72,7 @@ type
     ## The window's own state between frames.
     shown*: bool                ## the window is open
     bringUp: bool               ## bring it forward next frame
+    fitOnOpen: bool             ## fit the kept placement on the first frame after opening
     placeAgain: bool            ## put it back at its first place and size next frame
     focus: FocusClicks
     overwrite: bool             ## "Overwrite the whole survey": off at each opening
@@ -108,7 +110,7 @@ func sendsOverwrite*(ticked, inProject: bool): bool =
   ticked and inProject
 
 proc open*(ui: var JoinUi) =
-  ## Shows the window in front with merge selected.
+  ## Shows the window in front with merge selected. Fits it on opening from closed.
   ui.overwrite = false
   ui.addRefusal = ""
   ui.selected = ""
@@ -117,6 +119,7 @@ proc open*(ui: var JoinUi) =
   for reading in ui.summaries.mvalues:
     reading.source = PreviewSource()
   ui.checkHeads = true
+  ui.fitOnOpen = ui.fitOnOpen or not ui.shown
   ui.shown = true
   ui.bringUp = true
 
@@ -349,13 +352,17 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
   let vp = igGetMainViewport()
   # First over the left of the main window (the file list): the plot and the
   # map, which show what the import does, stay in sight.
+  let font = igGetFontSize()
+  let first = Rect(pos: vec2(vp.WorkPos.x + font, vp.WorkPos.y + font * 5),
+    size: vec2(min(font * 58, vp.WorkSize.x - font * 2),
+      min(font * 40, vp.WorkSize.y - font * 6)))
   let cond = if ui.placeAgain: ImGui_Cond_Always.cint else: ImGui_Cond_FirstUseEver.cint
+  igSetNextWindowPos(ImVec2_c(x: first.pos.x, y: first.pos.y), cond, ImVec2_c())
+  igSetNextWindowSize(ImVec2_c(x: first.size.x, y: first.size.y), cond)
+  if ui.fitOnOpen and not ui.placeAgain:
+    fitNextWindowIntoMain(title, first)
+  ui.fitOnOpen = false
   ui.placeAgain = false
-  igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + igGetFontSize(), y: vp.WorkPos.y +
-    igGetFontSize() * 5), cond, ImVec2_c(x: 0, y: 0))
-  igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 58,
-    vp.WorkSize.x - igGetFontSize() * 2), y: min(igGetFontSize() * 40,
-    vp.WorkSize.y - igGetFontSize() * 6)), cond)
   var open = true
   if igBegin(title.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
     ui.focus.watch()

@@ -107,6 +107,12 @@
 ## Clicking as the retry warning appeared missed the button during footer layout.
 ## With the old blank selectors the added rows have no visible selection controls.
 ## With index-based IDs, removing the preceding file changes the surviving selector's ID.
+## Without fitting on open, Import survey reopened outside the smaller main window.
+## Fitting every frame or when only bringing the dialog forward moved it back after a drag.
+## Letting the fit take priority over Reset kept the saved position.
+## Reading a missing live window or saved placement crashed on first use.
+## Ignoring the saved viewport origin lost the desktop position. Treating a missing
+## saved size as the kept size lost the initial size.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves join-*.png and the import mode screenshots there.
@@ -119,6 +125,7 @@ from std/times import inMilliseconds
 import imguin/cimgui
 import parseSEG
 import viewSEG/core/[filekinds, geometry, state]
+from viewSEG/core/screens import inside
 from viewSEG/core/app/surveypreview import PreviewSummary
 from viewSEG/core/app/surveyrequest import initSpsChoices
 import viewSEG/core/store/db
@@ -343,19 +350,104 @@ proc onTheMap(f: FrameInfo; sps: SpsPaths) =
     f.core.survey.layers[r].points[prReceiver].len == Channels
   doAssert f.core.map.view.showsAll(f.core.map.limits), "the map does not show the survey"
 
-proc openImport(firstShown = ""): Step =
+proc openImport(firstShown = ""; fromView = false): Step =
   var clicked = false
-  result = Step(name: "Project > Import survey...", act: proc (f: FrameInfo) =
-    f.click(f.markOf("menu.Project").centre), done: proc (f: FrameInfo): bool =
-    let item = f.markOf("menu.Import survey...")
+  let menu = if fromView: "View" else: "Project"
+  let itemMark = if fromView: "menu.window.join" else: "menu.Import survey..."
+  result = Step(name: "open Import survey from " & menu, act: proc (f: FrameInfo) =
+    f.click(f.markOf("menu." & menu).centre), done: proc (f: FrameInfo): bool =
+    let item = f.markOf(itemMark)
     if not clicked and item.size.x > 0:
       clicked = true
       f.click(item.centre)
-    result = f.markOf("join.add").size.x > 0
+    result = clicked and item.size.x == 0 and f.markOf("join.add").size.x > 0
     if result and firstShown.len > 0:
       doAssert f.markNames("join.selected ") == @["join.selected " & firstShown] and
         f.markNames("join.selector " & firstShown & " v ").len == 1,
         "reopened arrow and outline disagree on " & firstShown)
+
+proc fitImportWindow() =
+  withFixtures fx:
+    var grip: Vec2
+    var firstSize: Vec2
+    proc fitted(f: FrameInfo; message: string): bool =
+      let place = f.windowPlace("join")
+      doAssert not place.apart, message
+      doAssert place.rect.inside(f.mainWindowRect), "Import survey extends past the main window"
+      result = place.shown
+
+    let steps = @[openImport(),
+      Step(name: "first open fits", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+      result = f.fitted("first open is outside the main window")
+      firstSize = f.windowPlace("join").rect.size),
+      Step(name: "Close Import survey", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre),
+      done: proc (f: FrameInfo): bool = not f.windowPlace("join").shown),
+      Step(name: "shrink the main window", act: proc (f: FrameInfo) = f.resizeWindow(900, 600),
+        done: proc (f: FrameInfo): bool = f.mainWindowRect.size == vec2(900, 600)),
+      openImport(fromView = true),
+      Step(name: "reopen fits", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool = f.fitted("reopen is outside the main window")),
+      Step(name: "grab the Import survey title bar", act: proc (f: FrameInfo) =
+      let win = f.markOf("join")
+      grip = vec2(win.pos.x + 200, win.pos.y + f.markOf("join.close").size.y / 2)
+      f.moveMouse(grip)
+      f.pressMouse(grip, true), done: proc (f: FrameInfo): bool = true),
+      Step(name: "drag Import survey out", act: proc (f: FrameInfo) =
+      grip.x += 300
+      f.moveMouse(grip), done: proc (f: FrameInfo): bool = true),
+      Step(name: "a dragged window stays out", minFrames: 12, act: proc (f: FrameInfo) =
+      f.pressMouse(grip, false), done: proc (f: FrameInfo): bool =
+      doAssert f.windowPlace("join").apart, "dragged Import survey returned to the main window"
+      true), openImport(),
+      Step(name: "bringing forward keeps the dragged placement",
+        act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+        doAssert f.windowPlace("join").apart, "bringing forward moved Import survey back inside"
+        true)]
+    drive(steps, @[], fx.dir)
+
+    let layoutSteps = @[Step(name: "load an oversized saved placement",
+      act: proc (f: FrameInfo) =
+      f.arrangeWindows("[Window][join]\nViewportPos=1500,100\nViewportId=0x12345678\n" &
+        "Size=420,650\nCollapsed=0\n"),
+      done: proc (f: FrameInfo): bool = true), openImport(),
+      Step(name: "saved placement fits", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+      result = f.fitted("saved placement is outside the main window")
+      let place = f.windowPlace("join").rect
+      let main = f.mainWindowRect
+      doAssert place.size.x == 420 and place.pos.x + place.size.x == main.pos.x + main.size.x,
+        "fitting the loaded layout lost its width or desktop position")]
+    drive(layoutSteps, @[], fx.dir, size = (900, 600))
+
+    let layoutWithoutSize = Step(name: "load a position without a saved size",
+      act: proc (f: FrameInfo) =
+      f.arrangeWindows("[Window][join]\nPos=200,100\nCollapsed=0\n"),
+      done: proc (f: FrameInfo): bool = true)
+    drive(@[layoutWithoutSize, openImport(),
+      Step(name: "use the initial size at the saved position",
+        act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      let place = f.windowPlace("join").rect
+      let main = f.mainWindowRect
+      doAssert place.size == firstSize, "the layout without a size lost the initial size"
+      doAssert place.pos == vec2(main.pos.x + 200, main.pos.y + 100),
+        "the layout lost its position relative to the main window"
+      true)], @[], fx.dir)
+
+    drive(@[layoutWithoutSize,
+      Step(name: "open the Window menu", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Window").centre),
+      done: proc (f: FrameInfo): bool = f.markOf("menu.Reset the windows").size.x > 0),
+      Step(name: "reset the windows", act: proc (f: FrameInfo) =
+      f.click(f.markOf("menu.Reset the windows").centre),
+      done: proc (f: FrameInfo): bool = f.markOf("menu.Reset the windows").size.x == 0),
+      openImport(),
+      Step(name: "reset uses the initial placement", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+      let x = f.windowPlace("join").rect.pos.x - f.mainWindowRect.pos.x
+      doAssert x > 0 and x < 40, "reset kept the saved Import survey position"
+      true)], @[], fx.dir)
 
 proc importSteps(steps: var seq[Step]; name: string; done: proc (f: FrameInfo): bool) =
   ## Project > Import survey..., Add files... (the test's dialog answers),
@@ -1355,6 +1447,7 @@ proc previewCells() =
               igRender()
 
 proc main*() =
+  fitImportWindow()
   previewCells()
   block addFilesFilter:
     let extensions = ($joinFilters[0].pattern).split(';')

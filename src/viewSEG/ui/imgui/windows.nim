@@ -444,6 +444,32 @@ proc screensNow*(): (seq[Rect], int) =
 proc rectOf(win: ptr ImGuiWindow): Rect =
   Rect(pos: vec2(win.Pos.x, win.Pos.y), size: vec2(win.Size.x, win.Size.y))
 
+proc fitNextWindowIntoMain*(title: string; first: Rect) =
+  ## Before Begin, fit the window's kept rectangle into the main viewport's
+  ## work area. Use `first` in desktop coordinates when there is no kept placement.
+  let main = igGetMainViewport()
+  let win = igFindWindowByName(title.cstring)
+  var kept = first
+  if win != nil:
+    kept = Rect(pos: vec2(win.Pos.x, win.Pos.y), size: vec2(win.SizeFull.x, win.SizeFull.y))
+  else:
+    # A layout can supply a rectangle before the first Begin for this title.
+    let saved = igFindWindowSettingsByID(igImHashStr(title.cstring, 0, 0))
+    if saved != nil:
+      let origin = if saved.ViewportId == 0: vec2(main.Pos.x, main.Pos.y)
+                   else: vec2(saved.ViewportPos.x.float32, saved.ViewportPos.y.float32)
+      let size = if saved.Size.x > 0 and saved.Size.y > 0:
+                   vec2(saved.Size.x.float32, saved.Size.y.float32)
+                 else: first.size
+      kept = Rect(pos: vec2(origin.x + saved.Pos.x.float32, origin.y + saved.Pos.y.float32),
+        size: size)
+  let work = Rect(pos: vec2(main.WorkPos.x, main.WorkPos.y),
+    size: vec2(main.WorkSize.x, main.WorkSize.y))
+  let fitted = kept.fitOnto(work)
+  igSetNextWindowViewport(main.ID)
+  igSetNextWindowPos(ImVec2_c(x: fitted.pos.x, y: fitted.pos.y), ImGui_Cond_Always.cint, ImVec2_c())
+  igSetNextWindowSize(ImVec2_c(x: fitted.size.x, y: fitted.size.y), ImGui_Cond_Always.cint)
+
 func titleText(name: string): string =
   ## A window's title as the user reads it: before its `###` ID, without
   ## the icon in front.
