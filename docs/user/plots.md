@@ -68,11 +68,11 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Instantaneous frequency in Hz against time in ms.
 
-**Computed from.** The first trace chosen. The step of the instantaneous phase per sample; left out where the envelope is more than 60 dB below its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** The first trace chosen. Frequency comes from the envelope-weighted mean of phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its peak and phase-step agreement is at least 0.95. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
 **Reading it.** A linear sweep is a straight line from its start frequency to its end frequency. A line that wanders or jumps means the signal is not the sweep, or carries noise.
 
-**Careful.** Frequency is not defined where the signal is weak, so the line has gaps there; at the two ends of the trace there is no value. The step is taken over two samples, so a frequency above a quarter of the sampling rate wraps and reads negative.
+**Careful.** The window is shorter at the ends of the trace. An abrupt sweep end can show its final frequency briefly into the tail. A strong harmonic can pull the estimate away from the sweep frequency.
 
 ## Phase spectrum: amplitude
 

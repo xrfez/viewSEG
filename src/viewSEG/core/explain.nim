@@ -322,15 +322,17 @@ func instPhaseText(f: ExplainFacts): string =
     return join4(part("Shows", "The instantaneous phase of the trace minus the reference's, " &
         "in degrees, against time in ms. " & f.showWords),
       part("Computed from", f.what("The first trace chosen."), f.referenceWords,
-        "The angle of the trace's analytic signal times the reference's conjugate, where " &
-        "both envelopes are within 60 dB of their peaks; the mean and the largest value of " &
-        "the part drawn are under the plot.", f.filterClause, f.editsClause),
+        "The angle of the trace's analytic signal times the reference's conjugate. Both " &
+        "traces must pass the frequency gate, where " & EnvelopeFrequencyGate & ". " &
+        "The mean and the largest magnitude of the part drawn are under the plot.",
+        f.filterClause, f.editsClause),
       part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
         "is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or " &
         "falls is a time shift or a different frequency; scatter means noise."),
       part("Careful", "A difference is only known to a turn: Absolute shows its size, so it " &
-        "never jumps between -180° and 180°; Signed keeps it around its own mean. Where either signal is weak the difference is not defined and is not " &
-        "drawn. A reference shorter or longer than the trace is zero-padded."))
+        "never jumps between -180° and 180°. Signed keeps it around its own mean. The " &
+        "difference has gaps wherever either trace lacks a frequency reading or lies " &
+        "outside the overlap. The shorter trace is zero-padded for the transform."))
   join4(part("Shows", "The trace's own instantaneous phase in degrees (-180 to 180) against " &
       "time in ms."),
     part("Computed from", f.what("The first trace chosen."),
@@ -347,15 +349,14 @@ func instFrequencyText(f: ExplainFacts): string =
   join4(part("Shows", "Instantaneous frequency in Hz against time in ms" &
       (if f.against: ", the trace's and, dim, the reference's." else: ".")),
     part("Computed from", f.what("The first trace chosen."),
-      "The step of the instantaneous phase per sample; left out where the envelope is more " &
-      "than 60 dB below its peak.", f.filterClause, f.editsClause),
+      "Frequency comes from " & EnvelopeFrequencyMethod & ". It is drawn where " &
+      EnvelopeFrequencyGate & ".", f.filterClause, f.editsClause),
     part("Reading it", "A linear sweep is a straight line from its start frequency to its " &
       "end frequency. A line that wanders or jumps means the signal is not the sweep, or " &
       "carries noise."),
-    part("Careful", "Frequency is not defined where the signal is weak, so the line has gaps " &
-      "there; at the two ends of the trace there is no value. The step is taken over two " &
-      "samples, so a frequency above a quarter of the sampling rate wraps and reads " &
-      "negative."))
+    part("Careful", "The window is shorter at the ends of the trace. An abrupt sweep end " &
+      "can show its final frequency briefly into the tail. A strong harmonic can pull the " &
+      "estimate away from the sweep frequency."))
 
 func phaseAmplitudeText(f: ExplainFacts): string =
   join4(part("Shows", "Amplitude in dB below its peak (0 dB at the top) against frequency in Hz."),

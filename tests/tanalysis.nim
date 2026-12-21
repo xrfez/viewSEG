@@ -16,9 +16,11 @@
 ##   none is given where the reference has no energy (past 150 Hz).
 ##
 ## - envelope, faded: a 20 to 60 Hz sweep whose amplitude falls 100 dB over
-##   its length has no instantaneous frequency where the envelope is 60 dB
-##   below its peak (said in the note), and the frequencies it has stay in
-##   the sweep's band;
+##   its length has no instantaneous frequency below the envelope floor,
+##   and the frequencies it has stay in the sweep's band;
+## - envelope, noisy tail: an 8 to 110 Hz sweep leaves gaps after the sweep
+##   in the frequency and reference phase plots, and the largest phase
+##   difference comes from the part drawn.
 ##
 ## Seen to fail: with the frames' times taken at their start rather than
 ## their centre, "frame 4: peak 31.25 Hz, the chirp at 17.6"; with the
@@ -35,7 +37,8 @@
 ## average, "the spectrogram used 1 traces, not 2"; with a short trace's
 ## samples not copied, "a short trace was left out of the average".
 
-import std/[math, strutils]
+import std/[assertions, math, strutils]
+from processSEG/synth import addNoise
 import viewSEG/core/analysis
 
 const DtMs = 2.0
@@ -143,10 +146,8 @@ proc main*() =
     doAssert r.plots.len == 0
 
   block frequencyWhereTheSignalFades:
-    # envelope below 0.001 of its peak (60 dB): no frequency; the phase of a
-    # signal that is nearly nothing is noise. Seen to fail: with the blanking
-    # only where the signal is exactly zero, "frequency 43.55 at 2306.0 ms,
-    # where the envelope is 0.00092 of the peak", and no note on the rule.
+    # The phase of a signal below the floor is noise. With the floor disabled,
+    # "frequency 35.43 at 1538.0 ms, where the envelope is 0.00979 of the peak".
     let n = 2001
     var x = newSeq[float32](n)
     for i in 0 ..< n:
@@ -158,8 +159,9 @@ proc main*() =
     let freq = r.plots[2].curves[0].ys
     var peak = 0.0
     for e in env: peak = max(peak, e)
+    let floor = pow(10.0, EnvelopeFloorDb / 20)
     for i in 0 ..< n:
-      if env[i] < peak * 0.001:
+      if env[i] < peak * floor:
         doAssert freq[i].isNaN, "frequency " & $freq[i] & " at " & $(float64(i) * DtMs) &
           " ms, where the envelope is " & $(env[i] / peak) & " of the peak"
       elif not freq[i].isNaN:
@@ -168,7 +170,93 @@ proc main*() =
     doAssert freq[n - 1].isNaN
     doAssert not freq[n div 4].isNaN and abs(freq[n div 4] - 30) < 1,
       "frequency " & $freq[n div 4] & " at 1000 ms, want 30"
-    doAssert "60 dB" in r.note, r.note
+    doAssert EnvelopeFrequencyGate in r.note, r.note
+
+  block sweepWithANoisyTail:
+    # With the old gate: 471 tail frequencies, top 249.8 Hz, largest difference 18.5°.
+    # With agreement disabled: three tail frequencies, top 138.5 Hz.
+    const
+      sweepLen = 1500
+      traceLen = 2048
+    var clean, shifted = newSeq[float32](traceLen)
+    for i in 0..<sweepLen:
+      let t = float64(i) * DtMs / 1000
+      let edge = min(float64(i) / 24, float64(sweepLen - 1 - i) / 48)
+      let taper = 0.5 - 0.5 * cos(PI * min(edge, 1.0))
+      let angle = 2 * PI * (8 * t + 17 * t * t) - PI / 4
+      let offset = PI * (0.95 + 0.1 * float64(i) / float64(sweepLen))
+      clean[i] = float32(taper * sin(angle))
+      shifted[i] = float32(taper * sin(angle + offset))
+    var noisy = clean
+    noisy.toOpenArray(sweepLen, traceLen - 1).addNoise(pow(10.0, -50.0 / 20), seed = 11)
+    let own = envelopeOf(noisy, "sweep", DtMs, 0)
+    let compared = envelopeOf(noisy, "sweep", DtMs, 0, AnalysisParams(), clean, "clean sweep")
+    doAssert own.problem == "" and compared.problem == "", own.problem & compared.problem
+    var freqInside, freqTail, phaseInside, phaseTail, cleanInside = 0
+    var top = -Inf
+    var largest = 0.0
+    let phasePlot = compared.plots[1]
+    for i, hz in own.plots[2].curves[0].ys:
+      if not hz.isNaN:
+        if i < sweepLen: inc freqInside
+        else: inc freqTail
+        top = max(top, hz)
+      let phase = phasePlot.curves[0].ys[i]
+      if not phase.isNaN:
+        if i < sweepLen: inc phaseInside
+        else: inc phaseTail
+        largest = max(largest, abs(phase))
+      if i < sweepLen and not compared.plots[2].curves[1].ys[i].isNaN:
+        inc cleanInside
+    let counts = $freqInside & " frequency and " & $phaseInside & " phase samples inside, " &
+      $freqTail & " frequency and " & $phaseTail & " phase samples in the tail, " &
+      $cleanInside & " clean frequency samples inside, top " & $top & " Hz. " & phasePlot.aside
+    echo counts
+    doAssert freqTail == 0 and phaseTail == 0 and top < 120.0 and largest < 5.0, counts
+    doAssert min(freqInside, min(phaseInside, cleanInside)) > 1450, counts
+    let largestText = "largest " & formatFloat(largest, ffDecimal, 1) & "°"
+    doAssert largestText in phasePlot.aside and largestText in compared.note, compared.note
+
+    # Louder noise exceeds the envelope floor but fails agreement. Both traces must pass.
+    # Seen to fail with either frequency check removed: phase drawn at that trace's gap.
+    # With the centered window disabled: only 79 frequency gaps in the noisy tail.
+    noisy = clean
+    noisy.toOpenArray(sweepLen, traceLen - 1).addNoise(pow(10.0, -30.0 / 20), seed = 11)
+    var tone = newSeq[float32](traceLen)
+    for i in 0..<traceLen:
+      tone[i] = float32(sin(2 * PI * 40 * float64(i) * DtMs / 1000))
+    for noisyOnReference in [false, true]:
+      let trace = if noisyOnReference: tone else: noisy
+      let reference = if noisyOnReference: noisy else: tone
+      let pair = envelopeOf(trace, "trace", DtMs, 0, AnalysisParams(), reference, "reference")
+      let noisyIndex = ord(noisyOnReference)
+      let freq = pair.plots[2].curves
+      let phase = pair.plots[1].curves[0].ys
+      let env = pair.plots[0].curves[1].ys
+      let floor = max(env) * pow(10.0, EnvelopeFloorDb / 20)
+      var gaps, aboveFloor = 0
+      for i in sweepLen + EnvelopeFrequencyOptions.halfWidthSamples..<traceLen:
+        if freq[noisyIndex].ys[i].isNaN and not freq[1 - noisyIndex].ys[i].isNaN:
+          let side = if noisyOnReference: "reference" else: "trace"
+          doAssert phase[i].isNaN, "phase drawn at a " & side & " frequency gap"
+          inc gaps
+          if not noisyOnReference and env[i] >= floor:
+            inc aboveFloor
+      doAssert gaps > 100, $gaps & " frequency gaps in the noisy tail"
+      if not noisyOnReference:
+        doAssert aboveFloor > 100, $aboveFloor & " frequency gaps above the floor"
+
+    # Signed phase can cross 180° around its mean. The note follows the plotted values.
+    # Seen to fail when the largest uses the wrapped phase: it misses values beyond 180°.
+    let signed = envelopeOf(shifted, "shifted sweep", DtMs, 0,
+      AnalysisParams(phaseShow: psSigned), clean, "clean sweep")
+    var signedLargest = 0.0
+    for phase in signed.plots[1].curves[0].ys:
+      if not phase.isNaN:
+        signedLargest = max(signedLargest, abs(phase))
+    doAssert signedLargest > 185, "largest drawn signed phase " & $signedLargest
+    let signedText = "largest " & formatFloat(signedLargest, ffDecimal, 1) & "°"
+    doAssert signedText in signed.plots[1].aside and signedText in signed.note, signed.note
 
   block phaseOfAnImpulse:
     let n = 512

@@ -210,9 +210,23 @@ proc spectrogramOf*(rows: openArray[seq[float32]]; dtMs, t0Ms: float64;
 
 # --------------------------------------------------------------- envelope --
 
-const EnvelopeFloorDb* = -60.0
-  ## the envelope plot draws a phase, a difference of phases and a frequency only
-  ## where the envelope is within this of its peak
+const
+  EnvelopeFloorDb* = -40.0
+    ## Envelope floor in dB relative to each trace's peak for frequency and phase comparison.
+  EnvelopeFrequencyOptions* = FrequencyOptions(halfWidthSamples: 16, floorDb: EnvelopeFloorDb,
+    minAgreement: 0.95)
+    ## Centered frequency window and gate used for both traces in an Envelope plot.
+  EnvelopeFrequencyMethod* = "the envelope-weighted mean of phase steps over ±" &
+    $EnvelopeFrequencyOptions.halfWidthSamples & " samples"
+    ## How the Envelope plot estimates instantaneous frequency.
+  EnvelopeFloorText = block:
+    var text = $(-EnvelopeFloorDb)
+    text.removeSuffix(".0")
+    text
+  EnvelopeFrequencyGate* = "the envelope is within " & EnvelopeFloorText &
+    " dB of its peak and phase-step agreement is at least " &
+    $EnvelopeFrequencyOptions.minAgreement
+    ## The thresholds a trace meets wherever its Envelope frequency is drawn.
 
 proc paddedTo(x: openArray[float32]; n: int): seq[float32] =
   ## `x` as `n` samples: the shorter side zero-padded, as a correlation does.
@@ -226,13 +240,14 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
     p = AnalysisParams(); reference: openArray[float32] = []; referenceName = "";
     notUsed = ""; haveReference = false): AnalysisResult =
   ## The trace `x`, its envelope, its instantaneous phase (degrees) and its
-  ## instantaneous frequency (Hz), against time: three plots.
+  ## instantaneous frequency (Hz), against time. Frequency uses
+  ## `EnvelopeFrequencyOptions` to average phase steps and leave gaps.
   ##
   ## With a `reference` (and `p.phaseAgainst` `paReference`) the phase plot is
   ## the instantaneous phase difference, trace minus reference, in degrees
   ## wrapped to -180 to 180 (`wrapDeg`: the argument of the trace's analytic
-  ## signal times the reference's conjugate), where both envelopes are within
-  ## `EnvelopeFloorDb` of their peaks; its mean and its largest magnitude are
+  ## signal times the reference's conjugate), where both traces overlap and
+  ## pass the frequency gate. The mean phase and largest drawn magnitude are
   ## in the plot's `aside` and the note. The frequency plot keeps the trace's
   ## own, with the reference's dim beside it. The shorter of the two is
   ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
@@ -258,7 +273,7 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   ws.reserve(hp.workspaceSize)
   let trace = if n == x.len: @x else: x.paddedTo(n)
   var env, phase, freq = newSeq[float64](n)
-  hp.analyticInto(trace, dtMs, env, phase, freq, ws, EnvelopeFloorDb)
+  hp.analyticInto(trace, dtMs, env, phase, freq, ws, EnvelopeFrequencyOptions)
   var times = newSeq[float64](n)
   var signal = newSeq[float64](n)
   for i in 0 ..< n:
@@ -270,44 +285,33 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   var freqPlot = AnalysisPlot(title: "Instantaneous frequency", xLabel: "Time (ms)",
     xUnit: "ms", yLabel: "Frequency (Hz)", yUnit: "Hz", xs: times,
     curves: @[AnalysisCurve(name: "frequency", ys: freq)])
-  result.note = "The analytic signal's modulus (envelope) and argument (phase), the " &
-    "phase's step per sample (frequency); no frequency where the envelope is 60 dB " &
-    "below its peak"
+  result.note = "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
+    EnvelopeFrequencyGate & "."
   if against:
     let ref32 = reference.paddedTo(n)
     var renv, rphase, rfreq = newSeq[float64](n)
-    hp.analyticInto(ref32, dtMs, renv, rphase, rfreq, ws, EnvelopeFloorDb)
-    var peak, refPeak = 0.0
-    for i in 0 ..< n:
-      peak = max(peak, env[i])
-      refPeak = max(refPeak, renv[i])
-    let floor = pow(10.0, EnvelopeFloorDb / 20.0)
+    hp.analyticInto(ref32, dtMs, renv, rphase, rfreq, ws, EnvelopeFrequencyOptions)
     var diff = newSeq[float64](n)
-    var worst = 0.0
     var drawn = 0
     # past the end of the shorter one is padding, not signal
     let both = min(x.len, reference.len)
     for i in 0 ..< n:
       diff[i] = NaN
-      let loud = env[i] > 0 and renv[i] > 0 and env[i] >= peak * floor and
-        renv[i] >= refPeak * floor
-      if i < both and loud and not phase[i].isNaN and not rphase[i].isNaN:
+      if i < both and not freq[i].isNaN and not rfreq[i].isNaN:
         diff[i] = wrapDeg(phase[i] - rphase[i])
-        worst = max(worst, abs(diff[i]))
         inc drawn
     # Absolute: the sizes, the signed value in brackets; Signed: around the circular mean,
     # so a reversed trace is flat at 180
     let shown = shownPhase(diff, p.phaseShow)
     let centre = shown.centre
-    worst = 0.0
-    for d in shown.signed:
-      if not d.isNaN: worst = max(worst, abs(d))
     # the axis fits what is drawn, at least ±10° (of the centre), 0 in view for the sizes
     var lo, hi = centre
+    var worst = 0.0
     for d in shown.ys:
       if not d.isNaN:
         lo = min(lo, d)
         hi = max(hi, d)
+        worst = max(worst, abs(d))
     let pad = max(2.0, (hi - lo) / 20)
     let (floorAt, ceilAt) = if p.phaseShow == psSigned: (centre - 180, centre + 180)
                             else: (-0.04 * 185.0, 185.0)
@@ -320,19 +324,18 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
       brackets: (if p.phaseShow == psAbsolute: shown.signed else: @[]))])
     freqPlot.curves.add AnalysisCurve(name: "reference frequency", ys: rfreq,
       style: csReference)
-    var words = "no time where both envelopes are within 60 dB of their peaks"
+    var words = "There is no time where both traces pass the frequency gate"
     if drawn > 0:
       words = meanText(diff, p.phaseShow) & ", largest " &
         formatFloat(worst, ffDecimal, 1) & "°"
       phasePlot.aside = "Phase against the reference over the part drawn: " & words
+      words = "Over the part drawn, " & words
     result.warning = shortWords("trace", float64(x.len) * dtMs, float64(reference.len) * dtMs)
     let early = endWords("", x, dtMs, signalEndMs(reference, dtMs))
     if early.len > 0: result.warning.add (if result.warning.len > 0: "\n" else: "") & early
-    result.note = "Phase against " & referenceName & ": the trace's instantaneous phase " &
-      "minus the reference's (the argument of the trace's analytic signal times the " &
-      "reference's conjugate), wrapped to a turn, drawn where both envelopes are within " &
-      "60 dB of their peaks, shown " & PhaseShowWords[p.phaseShow] & ": " & words & ". " &
-      result.note
+    result.note = "Phase against " & referenceName & " is shown " & PhaseShowWords[p.phaseShow] &
+      " where both traces pass the frequency gate. " &
+      words & ". " & result.note
     # the shorter signal's padding is not drawn: the plots end with the trace
     for plot in [addr phasePlot, addr freqPlot]:
       plot[].xs.setLen x.len

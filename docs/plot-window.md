@@ -1444,10 +1444,12 @@ right of that line's first row. A change works it out again.
   - The upper plots label sweep time in milliseconds when the window has room. The bottom
     plot carries the axis title, **Sweep time (ms)**. The held cursor reads the same time
     in all plots.
-- The **envelope** is the analytic signal's modulus; the instantaneous phase its
-  argument; the instantaneous frequency the phase's step between the samples either
-  side, in Hz. Where the envelope is 60 dB or more below its peak the phase is noise,
-  so no frequency is drawn there (and the window's words say so).
+- The **envelope** is the modulus of the analytic signal, and instantaneous phase is its
+  argument. Instantaneous frequency in Hz comes from the envelope-weighted mean of
+  phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its
+  peak and phase-step agreement is at least 0.95. Against a reference, phase difference
+  is drawn where the traces overlap and both pass that gate. The note's largest phase
+  difference is the largest magnitude among the values drawn.
 
 **Drawing an image.** An image view (a spectrogram, an f-k) draws what is in view cut down
 to about the plot's pixels (at most 300 000 cells): each drawn cell is the largest value of
