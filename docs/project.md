@@ -394,7 +394,7 @@ The window reports how many of those lines are not H records.
 **Read as** normally follows the letter in column 1. For a file without record letters,
 choose **Receivers**, **Sources** or **Relation**. Exactly the first **Header rows**
 lines are then skipped. A station starting with H below them is data too.
-While the preview rereads the file, the previous lines stay visible and **Use n**
+While the preview rereads an edit, the previous lines and row summary stay visible. **Use n**
 is dimmed because the count belongs to the previous reading. Import uses the
 settings on each included row, even if another row is selected. The project keeps
 them with the imported file. Removing a row, clearing the survey or changing projects

@@ -943,7 +943,7 @@ func importRow*(state: AppState; file: JoinFile): JoinFile {.inline.} =
   JoinFile(path: file.path, kind: file.kind, choices: state.surveyDraft.choices(file.path))
 
 func previewSummary*(state: AppState; job: JobId): PreviewSummary {.inline.} =
-  ## The row's summary, empty until the job replies or after the row is dropped.
+  ## The latest summary, retained during edits and empty for a new or dropped row.
   state.surveyPreview.summary(job)
 
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =

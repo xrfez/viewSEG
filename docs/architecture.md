@@ -532,7 +532,8 @@ more remains, so the caller can request a longer preview. The request uses expli
 SPS choices when supplied, then the path's edit in `core/app/surveydraft`, the
 project's kept choices or the specification. The window sends a whole reading with
 `ckSurveyDraft` and attaches each edited row's choices to Import. During a reread
-after an edit the previous lines stay visible. `view/columnbands.nim` turns the preview's columns into fixed-width
+after an edit the previous lines and row summary stay visible.
+`view/columnbands.nim` turns the preview's columns into fixed-width
 ruler marks and field bands.
 
 ## Checking code moves

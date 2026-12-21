@@ -129,7 +129,7 @@ func summarize*(p: SpsPreview; opts: SpsOptions): PreviewSummary =
     else: discard
 
 func summary*(state: SurveyPreviewState; job: JobId): PreviewSummary {.inline.} =
-  ## The row's reading, empty before a reply or after removal.
+  ## The latest reading, retained during edits and cleared on removal.
   let reading = state.rows.getOrDefault(int(job))
   result = reading.summary
 
@@ -142,16 +142,18 @@ proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: str
     kind: FileKind; opts: SpsOptions; maxLines, maxBytes: Positive; summaryOnly = false): JobId =
   ## Submit a peeks job for the row. A summary-only job leaves the selection alone.
   ## A new selection clears the previous read failure and column problem.
-  ## Keep the last lines only while editing the same file and format.
+  ## Keep the last lines and summary only while editing the same file and format.
   let title = ["Preview ", "Summarize "][ord(summaryOnly)] & path.extractFilename
   result = jobs.submit(JobSpec(title: title,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
   state.rows[int(result)] = RowRead(options: opts)
   if not summaryOnly:
-    state.forget(jobs, state.job)
     if state.path != path or state.kind != kind or state.options == opts:
       state.preview = none(SpsPreview)
+    else:
+      state.rows[int(result)].summary = state.summary(state.job)
+    state.forget(jobs, state.job)
     state.path = path
     state.kind = kind
     state.problem = ""

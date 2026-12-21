@@ -1,3 +1,4 @@
+## Forgetting the selected summary before copying it blanked the row during edits.
 ## Taking lines on a column error unwrapped an empty preview.
 ## Dropping a background reply lost the untold row. Treating it as selected replaced the lines.
 ## Without clearing on a file change, the next file showed the last file's lines.
@@ -202,6 +203,17 @@ proc main*() =
     state.surveyPreview.store(late)
     doAssert state.latestSurveyPreview.get.lines.len == 5, "stale preview replaced edit"
     doAssert state.latestSurveyPreview.get.lines[2].recordType == 'S'
+    let previous = state.previewSummary(current)
+    let header = state.requestSurveyPreview(original, fkSpsReceiver,
+      some(initSpsChoices(headerLines = 1, readAs = sraSources)))
+    doAssert state.previewSummary(header) == previous, "Header rows blanked the summary"
+    doAssert state.waitFor(header).state == jsDone
+    let revised = state.previewSummary(header)
+    let letters = state.requestSurveyPreview(original, fkSpsReceiver,
+      some(initSpsChoices(headerLines = 1)))
+    doAssert state.previewSummary(letters) == revised, "Read as blanked the summary"
+    doAssert state.waitFor(letters).state == jsDone
+    doAssert state.previewSummary(letters) != revised, "Read as kept the old summary"
     let override = state.requestSurveyPreview(original, fkSpsReceiver, some(SpsChoices()))
     doAssert state.latestSurveyPreview.isSome, "edit blanked lines"
     doAssert state.waitFor(override).state == jsDone
