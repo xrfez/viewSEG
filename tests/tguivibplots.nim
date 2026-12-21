@@ -2,10 +2,10 @@
 ## sample's first trace stored as the reference and chosen, in the running
 ## frontend, read from the window's own picture:
 ##
-## - each of the five plots draws its curves (pixels in the plot's area in the
-##   curves' colours) and its y axis's tick labels (text pixels left of the
-##   area), also after the masses are typed one digit at a time, the unit is
-##   switched and the window scrolled;
+## - all four default plots and all five Details plots draw sweep-time tick labels;
+## - each plot draws its curves (pixels in the curves' colours) and its y axis's
+##   tick labels (text pixels left of the area), also after the masses are typed one
+##   digit at a time, the unit is switched and the window scrolled;
 ## - the masses row reads `reaction [..] baseplate [..] [kg|lb]` in that order,
 ##   the active unit drawn selected (its button's colour differs from the other's and
 ##   follows a click), no stray unit word after the first box;
@@ -14,13 +14,15 @@
 ##
 ## `VIBFIX_SHOT=<file.png>` saves the frame once the plots are drawn.
 ##
-## Seen to fail: with the plots' y limits set to the first point's value only (a
+## Seen to fail: with the upper plots' NoTickLabels flag restored, their sweep-time
+## tick labels are missing.
+## With the plots' y limits set to the first point's value only (a
 ## test of the pixel check), "... 0 curve pixels"; with the unit switch drawn as before,
 ## after the baseplate box, "the unit switch is not after the baseplate".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[analysis, geometry, state, references, units]
 import viewSEG/view/[analysisview, curveplot, theme]
 import viewSEG/ui/imgui/app
@@ -47,15 +49,15 @@ proc main*() =
     var refId = ""
     var frames = 0
     var drawn: set[0 .. 4] = {}
+    var xTickInk: array[5, int]
     proc after(n: int): proc (f: FrameInfo): bool =
       var seen = 0
       result = proc (f: FrameInfo): bool =
         inc seen
         seen >= n
     proc checkPlots(f: FrameInfo) =
-      ## The plots whole in view: curve pixels and y tick labels in the picture.
+      ## The plots whole in view: curve pixels and tick labels in the picture.
       let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
-      doAssert plots.len == 5, $plots.len
       let win = f.markOf("new plot 1")
       let top = f.markOf("new plot 1.summary")
       for i, p in plots:
@@ -63,7 +65,8 @@ proc main*() =
         if r.size.x == 0: continue
         let child = f.markOf("new plot 1.plots scroll") # the plots' own region, when they scroll
         if r.pos.y < top.pos.y + top.size.y or r.pos.y + r.size.y > win.pos.y + win.size.y - 30 or
-            (child.size.y > 0 and r.pos.y + r.size.y > child.pos.y + child.size.y):
+            (child.size.y > 0 and
+              (r.pos.y < child.pos.y or r.pos.y + r.size.y > child.pos.y + child.size.y)):
           continue # partly scrolled out of view
         let what = p.yLabel & " (plot " & $(i + 1) & ")"
         var ink = 0
@@ -74,7 +77,23 @@ proc main*() =
         # (the legend is outside the area: its swatches no longer count as curve pixels)
         doAssert missing.len == 0, what & ": curves not drawn: " & $missing
         doAssert ink > 12, what & ": " & $ink & " pixels of y tick labels"
+        # Read the tick row, away from the centred title and the next plot's legend.
+        let bottom = int(r.pos.y + r.size.y)
+        var ticks = 0
+        for y in bottom + 4 ..< bottom + 14:
+          for x in int(r.pos.x + r.size.x * 0.04) ..< int(r.pos.x + r.size.x * 0.24):
+            if distance(f.readPixel(x, y), f.theme.roles[rlText]) <= 90:
+              inc ticks
+        xTickInk[i] = ticks
         drawn.incl i
+    proc checkXTicks(f: FrameInfo) =
+      let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
+      var missing: seq[string] = @[]
+      for i, p in plots:
+        if xTickInk[i] <= 12:
+          missing.add p.yLabel & " (" & $xTickInk[i] & " pixels)"
+      block sweepTimeTicks:
+        doAssert missing.len == 0, "missing sweep-time tick labels: " & missing.join(", ")
     proc scrollTo(notches: float32) =
       for k in 0 ..< 4:
         step("scroll " & $notches, proc (f: FrameInfo) =
@@ -96,12 +115,28 @@ proc main*() =
     step("a vibrator signature", proc (f: FrameInfo) =
       let b = f.core.sessions[0].base
       f.apply(Command(kind: ckOpenPlot, plotView: avVibrator,
-        plotTraces: @[b, b + 1, b + 2, b + 3], plotParams: AnalysisParams(harmonics: 5,
-            details: true))),
+        plotTraces: @[b, b + 1, b + 2, b + 3], plotParams: AnalysisParams(harmonics: 5))),
       proc (f: FrameInfo): bool =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           f.core.plots[0].result.problem.len == 0 and f.core.plots[0].result.plots.len == 4 and
           f.markOf("new plot 1.plot 2.data").size.x > 0)
+    step("settle the four plots", noop, after(20))
+    step("the default plots drawn", noop, proc (f: FrameInfo): bool =
+      checkPlots(f)
+      true)
+    scrollTo(-3)
+    step("all four default plots seen", noop, proc (f: FrameInfo): bool =
+      checkPlots(f)
+      doAssert drawn == {0 .. 3}, "default plots checked: " & $drawn
+      checkXTicks(f)
+      drawn = {}
+      true)
+    scrollTo(3)
+    step("details shown", proc (f: FrameInfo) =
+      var params = f.core.plots[0].params
+      params.details = true
+      f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: params)),
+      proc (f: FrameInfo): bool = f.core.plots[0].params.details)
     # the masses typed a digit at a time, results arriving behind the keystrokes
     var digits = 0
     step("the masses typed", noop, proc (f: FrameInfo): bool =
@@ -123,12 +158,13 @@ proc main*() =
       true)
     scrollTo(-3)
     step("the bottom plots drawn", noop, proc (f: FrameInfo): bool =
-      checkPlots(f)
       let dir = getEnv("VIBFIX_SHOT")
       if dir.len > 0: discard f.savePng(dir)
+      checkPlots(f)
       true)
     step("all five seen", noop, proc (f: FrameInfo): bool =
       doAssert drawn == {0 .. 4}, "plots checked: " & $drawn
+      checkXTicks(f)
       true)
     scrollTo(3)
     # the roles' table is a popover until the Roles button is clicked

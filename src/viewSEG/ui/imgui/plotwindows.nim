@@ -796,7 +796,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     let gap = igGetStyle().ItemSpacing.y
     let vibrator = w.view == avVibrator
     wraps = vibrator
-    let footer = if vibrator: xLabelsHeight() else: 0'f32
+    let footer = if vibrator: xLabelHeight() else: 0'f32
     let room = avail.y - lineH * (if wraps: 2'f32 else: 1'f32)
     # Stacked plots share the available height. The last vibrator plot also names sweep time.
     var each = (room - footer - gap * float32(max(plots.len - 1, 0))) /
@@ -808,7 +808,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     let inWindow = scrolls and room < round(igGetFontSize() * 12)
     var wide = avail.x
     if scrolls:
-      each = minHeight
+      # Once the plots scroll, give the ticks their own row at the minimum data height.
+      each = minHeight + footer
       if not inWindow:
         discard igBeginChild_Str(("##plots" & name).cstring, ImVec2_c(x: 0, y: max(room, 60)),
           0, 0)

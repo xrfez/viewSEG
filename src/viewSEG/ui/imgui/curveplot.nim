@@ -127,9 +127,9 @@ proc topLegendPadding(): (ImVec2_c, ImVec2_c) =
   (ImVec2_c(x: style.LegendInnerPadding.x, y: 0),
     ImVec2_c(x: style.LegendPadding.x, y: style.LegendPadding.y * 0.15))
 
-proc xLabelsHeight*(): float32 =
-  ## One line for ticks and one for the label below a stacked plot.
-  2 * (igGetTextLineHeight() + ImPlot_GetStyle().LabelPadding.y)
+proc xLabelHeight*(): float32 =
+  ## Height in pixels of one row of tick labels or an axis title, including padding.
+  igGetTextLineHeight() + ImPlot_GetStyle().LabelPadding.y
 
 proc topLegendMinHeight*(): float32 =
   ## Minimum frame height without bottom labels. Allow for the legend, its gap, one
@@ -170,8 +170,8 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   # The label that runs up the left (rotated) is cut to the pane's height, so that stacked
   # panes' labels do not run into each other; the whole label is the axis's tooltip.
   let upLabel = if turned: p.xLabel else: p.yLabel
-  let bare = p.bareX and not turned
-  let footer = if bare: 0'f32 else: xLabelsHeight()
+  let hideXTitle = p.hideXTitle and not turned
+  let footer = xLabelHeight() * (if hideXTitle: 1'f32 else: 2'f32)
   let rowHeight = igGetTextLineHeight()
   let plotHeight = floor(size.y) - 2 * pad.y - gap.y - rowHeight - footer
   let labelRoom = if p.legendAbove: plotHeight else: size.y - igGetFontSize() * 4.5
@@ -181,8 +181,7 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     upFit = upLabel[0 ..< upLabel.find(" (")]
   let upShown = if size.y > 0: shortenEnd(upFit, labelRoom) else: upLabel
   ImPlot_SetupAxis(ImAxis_X1.cint, (if turned: p.yLabel else: p.xLabel).cstring,
-    axisFlags or (if bare: ImPlot_AxisFlags_NoLabel.cint or ImPlot_AxisFlags_NoTickLabels.cint
-    else: 0))
+    axisFlags or (if hideXTitle: ImPlot_AxisFlags_NoLabel.cint else: 0))
   marks.add (id & ".ylabel", Rect(pos: vec2(0, 0), size: vec2(0, textWidth(upShown))))
   ImPlot_SetupAxis(ImAxis_Y1.cint, upShown.cstring,
     axisFlags or (if turned: ImPlot_AxisFlags_Invert.cint else: 0))

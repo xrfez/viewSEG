@@ -72,7 +72,7 @@ counts or mean SNR in dB.
 sweep the project planned. A wrong band, a late start or reversed polarity fails,
 and the verdict says which. A signal that stops while the sweep still runs is a warning.
 The file passes on the part recorded, or is not judged when under half.
-See the [Vibrator window controls and tooltips](docs/plot-window.md#new-plot),
+See the [Vibrator window controls and sweep-time plots](docs/plot-window.md#new-plot),
 [Vibrator QC of a folder](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder), the
 [sweep comparison](docs/user/signature-files.md#the-vibrator-window-on-a-signature-file) and the
 [vibrator signature files guide](docs/user/signature-files.md) for how header weights affect

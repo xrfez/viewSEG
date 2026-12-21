@@ -59,9 +59,9 @@ func curvePlots*(r: AnalysisResult; t: Theme; units = usMetric): seq[CurvePlot] 
         c.curves.add Curve(name: curve.name, colour: t.roles[rlTextDim], ys: ys,
           xs: curve.xs, width: 1)
     result.add c
-  # A vibrator's plots share sweep time, so only the last one labels that axis.
+  # The last plot names the sweep-time axis for the whole stack.
   if r.view == avVibrator:
-    for i in 0 ..< result.high: result[i].bareX = true
+    for i in 0 ..< result.high: result[i].hideXTitle = true
     for c in result.mitems: c.legendAbove = true
 
 func cellAt*(img: AnalysisImage; x, y: float64): PlotCursor =

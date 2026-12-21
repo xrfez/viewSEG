@@ -86,7 +86,7 @@ type
       ## one horizontal legend above the plotting area, with extra room above the curves
     note*: string ## shown over an empty plot: why it is empty
     aside*: string ## appended to the readout (a delay taken off, in ms)
-    bareX*: bool ## the x axis has no label and no tick labels (a plot above one that shares it)
+    hideXTitle*: bool ## Omit the title of the horizontal x axis, keeping its tick labels.
     dimmed*: seq[Slice[float64]]
       ## stretches of x drawn dimmed, over the curves (a sweep's tapers, left out of its judgement)
 
