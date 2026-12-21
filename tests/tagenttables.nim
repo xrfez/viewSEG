@@ -27,7 +27,8 @@
 ## Rename on an empty archive each fail the reference checks. Giving enabled controls
 ## a refusal also fails the check on Use.
 ## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
-## Without the Files window advice, "crs.use omits the waiting files" fails with two waiting.
+## Without the Files window advice in change, "crs.use omits the waiting files in change" fails;
+## with that advice back in the explain row, "crs.use changed the tooltip" fails.
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
 ## reason for each new, identifying, unconfirmed and never-seen source.
@@ -302,7 +303,6 @@ from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/itempool import MaxItemThreads
 import viewSEG/core/app/joinreports
-from viewSEG/core/app/crsstate import wantCrs
 from viewSEG/core/coordreport import FlaggedStationRange
 from viewSEG/core/leapfile import installLeap, leapGenNow, pathLine, publishLeapGen
 from viewSEG/core/reads/files import recordsOn
@@ -982,20 +982,19 @@ proc crsOptionsNamed() =
       doAssert st.log.len > start and "It needs keep" in st.log[st.log.len - 1].text,
         "a kept agent underlay was not refused at change"
       doAssert st.underlays[0].entry.crs.isNone
-    block waitingFiles:
-      privateAccess(AppState)
-      let paths = @[fx.dir / "a.sps", fx.dir / "b.sps"]
-      st.crs.wantCrs(paths)
-      doAssert st.waitingForCrs == paths
     for row in readRows():
       let id = row["id"].getStr
       if id in ["crs.use", "crs.ok"]:
-        for field in ["explain", "change"]:
-          let words = row[field].getStr
-          doAssert "sets the chosen system for every waiting file and loads them" in words,
-            id & " omits the waiting files in " & field
-          doAssert "\"choose crs\" sets the system for one file and loads nothing" in words,
-            id & " omits the single-file limit in " & field
+        # The explain text is the tooltip every chooser draws: the agent-only words stay in change.
+        doAssert row["explain"].getStr == (if id == "crs.use":
+          "Use this system, the one the files' headers name"
+        else: "Use the system that is picked"), id & " changed the tooltip"
+        let words = row["change"].getStr
+        doAssert "sets the chosen system for every waiting file and loads them" in words,
+          id & " omits the waiting files in change"
+        doAssert "double-click on a result" in words, id & " omits the double-click"
+        doAssert "\"choose crs\" sets the system for one file and loads nothing" in words,
+          id & " omits the single-file limit in change"
         let underlay = row["change"].getStr.split("command \"")[2]
         doAssert "Requires keep for a project-kept underlay" in underlay,
           id & ": a kept agent underlay requires keep"

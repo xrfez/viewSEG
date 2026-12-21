@@ -30,8 +30,9 @@ const
   DismissRefusal = "Only the user can dismiss the chooser. A command makes nothing until " &
     "it is sent."
   GridsRefusal = "No command opens the project grids folder. The user opens it here."
-  FilesChoice = "In the Files window, OK or Use sets the chosen system for every waiting " &
-    "file and loads them together. The agent's \"" & $ckChooseCrs &
+  FilesChoice = "When files are waiting in the Files window, OK, Use or a double-click on a " &
+    "result sets the chosen system for every waiting file and loads them together. " &
+    "The agent's \"" & $ckChooseCrs &
     "\" sets the system for one file and loads nothing."
   SetChange = "The window returns the code to the caller. " & FilesChoice &
     " command \"" & $ckProjectCrs &
@@ -57,14 +58,14 @@ proc crsDocs*(st: AppState): array[CrsOption, OptionDoc] =
   result[crsResult] = view("Code",
     "Click a result to select it. Double-click to apply it.")
   result[crsUse] = OptionDoc(label: "Use",
-    explain: "Use the system proposed from the files' headers. " & FilesChoice,
+    explain: "Use this system, the one the files' headers name",
     available: true, change: SetChange)
   let open = st.inProject
   result[crsGrids] = OptionDoc(label: "Open project grids folder",
     explain: "Make the project's grids folder if it is missing, open it, and refresh " &
       "the counts",
     available: open, whyNot: (if open: "" else: NoProjectGrids), refused: GridsRefusal)
-  result[crsOk] = OptionDoc(label: "OK", explain: "Use the selected system. " & FilesChoice,
+  result[crsOk] = OptionDoc(label: "OK", explain: "Use the system that is picked",
     available: true, change: SetChange)
   result[crsCancel] = OptionDoc(label: "Cancel",
     explain: "Close the chooser without a choice", available: true, refused: DismissRefusal)
