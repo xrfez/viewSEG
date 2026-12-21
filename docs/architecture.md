@@ -521,7 +521,9 @@ Vibrator analysis lives in these modules.
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
 up to 256 KiB and previews the first 200 lines by default, then posts a preview or a
-column problem, with the file's kind as that head tells it (`surveyKind`). A SEG P1's
+column problem using the kind supplied by the file row. The selected row keeps its
+lines. Other ticked rows use the same job and keep only summaries keyed by job ID.
+`view/surveyrows.nim` formats the file details and any filename disagreement. A SEG P1's
 lines are posted as they are; any other file's are the SPS reader's, each with its
 verdict, which `ui/imgui/surveypreviewdraw.nim` draws as returned. An edit submits the preview job again: choosing a file row, changing
 the columns, or changing Read as reads the head again. Invalid columns are that
@@ -1692,8 +1694,8 @@ not answer holds no open and no import, only the other peeks for up to `StallAft
 alone) and SEG P1's H2000. `CrsState` keeps the result and its size and modification time
 by path. A lookup checks the stamp on the peek lane and reads the prefix only when it changed
 or the last read failed. The folder watch and the project's original-file check request a
-refresh when they observe a different stamp. The selected preview uses the same stamp to
-notice when its lines need to be read again.
+refresh when they observe a different stamp. The selected preview and ticked rows use the same stamp to
+notice when their lines need to be read again.
 `surveyUnitsSaid` takes the first file's unit, words for each kind of file, and names
 the files that disagree. A seismic file's own unit is `headerUnitOf(Session.crs)`:
 `summary.coordinateUnits` made exact by the unit of length its CRS names

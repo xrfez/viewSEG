@@ -30,7 +30,8 @@
 ##
 ## **The preview:** a file row's `>` button selects it (the first ticked file when the window
 ## opens). An added row gets its kind from the units lookup. The preview job
-## reads the selected file's first lines again with that kind.
+## reads each ticked file with that kind for its row summary. Only the selected
+## file keeps its lines, including when selected while unticked.
 ## Its preview is drawn under the rows with a ruler, field bands and dimmed headers.
 ## Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
@@ -38,13 +39,13 @@
 ## the click that brings it forward does only that (Import and Select act only
 ## in a window that had the focus).
 
-import std/[options, os, strutils, times]
+import std/[options, os, strutils, tables, times]
 import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
 import ../../core/[coordreport, filekinds, geometry, state]
 from ../../core/app/surveyrequest import SpsChoices
-import ../../view/theme
+import ../../view/[surveyrows, theme]
 import chrome, clearsurvey, focus, fonts, icons, style, surveypreviewdraw
 
 type
@@ -55,6 +56,10 @@ type
     kind: FileKind
     readable: bool
     choices: Option[SpsChoices]
+
+  RowJob = object
+    source: PreviewSource
+    job: JobId = NoJob
 
   JoinUi* = object
     ## The window's own state between frames.
@@ -80,6 +85,7 @@ type
     reported: int               ## the join report shown last (its serial)
     selected: string            ## the file row selected: the preview is of it
     previewed: PreviewSource
+    summaries: Table[string, RowJob]
     checkHeads: bool            # recheck the rows once after opening, adding files or an import
     importSerial: int           # the join report serial the rows were last rechecked for
     previewJob: JobId = NoJob   # the request whose result belongs to the selected row
@@ -101,6 +107,8 @@ proc open*(ui: var JoinUi) =
   ui.selected = ""
   ui.previewed = PreviewSource()
   ui.previewJob = NoJob
+  for reading in ui.summaries.mvalues:
+    reading.source = PreviewSource()
   ui.checkHeads = true
   ui.shown = true
   ui.bringUp = true
@@ -270,6 +278,36 @@ proc drawLineOptions(ui: var JoinUi; opts: var JoinOptions; marks: var Marks): b
     "against the O records at its receiver station; never by a record number. Auto finds " &
     "a record's traces by their receiver stations, else their channel numbers")
 
+func source(row: SurveyHead; st: AppState): PreviewSource =
+  PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
+    kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
+
+proc drawDetails(ui: JoinUi; st: AppState; row: SurveyHead; loaded: string; t: Theme;
+    marks: var Marks) =
+  let path = row.file.path
+  let job = if ui.previewed.path == path: ui.previewJob else: ui.summaries.getOrDefault(path).job
+  let words = row.details(loaded, st.previewSummary(job))
+  igSameLine(0, -1)
+  dim(words, t)
+  marks.mark("join.details " & path.extractFilename & " " & words)
+
+proc updateSummaries(ui: var JoinUi; st: var AppState; heads: seq[SurveyHead]) =
+  var current: Table[string, RowJob]
+  for row in heads:
+    let path = row.file.path
+    if row.done and path != ui.previewed.path:
+      let wanted = row.source(st)
+      var reading = ui.summaries.getOrDefault(path)
+      if reading.source == wanted:
+        ui.summaries.del(path)
+      else:
+        reading = RowJob(source: wanted, job: st.requestSurveyPreview(path, row.kind,
+          summaryOnly = true))
+      current[path] = reading
+  for reading in ui.summaries.values:
+    st.forgetSummary(reading.job)
+  ui.summaries = current
+
 proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     marks: var Marks; fonts = Fonts()): JoinOutput =
   ## The window, titled `title`, while it is open. The selected file row's first lines
@@ -286,7 +324,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
   ui.placeAgain = false
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + igGetFontSize(), y: vp.WorkPos.y +
     igGetFontSize() * 5), cond, ImVec2_c(x: 0, y: 0))
-  igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 34, y: min(igGetFontSize() * 40,
+  igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 58,
+    vp.WorkSize.x - igGetFontSize() * 2), y: min(igGetFontSize() * 40,
     vp.WorkSize.y - igGetFontSize() * 6)), cond)
   var open = true
   if igBegin(title.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
@@ -374,6 +413,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         marks.marked("join.survey " & l.name)
         marks.mark("join.kind " & l.name & " " & row.kind.surveyKindLabel)
         tip(l.path & "\n" & l.summary)
+        ui.drawDetails(st, row, l.summary, t, marks)
         igPopID()
         if on:
           files.add st.importRow(row.file)
@@ -405,6 +445,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       marks.mark("join.added " & ui.added[a].path.extractFilename)
       marks.mark("join.kind " & ui.added[a].path.extractFilename & " " & label)
       tip(ui.added[a].path)
+      ui.drawDetails(st, row, "", t, marks)
       igPopID()
       files.add st.importRow(ui.added[a])
     if drop >= 0:
@@ -430,15 +471,14 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       for r in 0 ..< rows.len:
         if shownRow < 0 and rows[r].file.path == files[0].path: shownRow = r
     let wanted = if shownRow >= 0 and rows[shownRow].done:
-        let row = rows[shownRow]
-        PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
-          kind: row.kind, readable: row.problem.len == 0, choices: st.importRow(row.file).choices)
+        rows[shownRow].source(st)
       else: PreviewSource()
     if wanted != ui.previewed:
       ui.previewed = wanted
       ui.previewJob = if wanted.path.len > 0:
           st.requestSurveyPreview(wanted.path, rows[shownRow].kind)
         else: NoJob
+    ui.updateSummaries(st, heads)
     if shownRow >= 0:
       let row = rows[shownRow]
       # Draw the highlight after all selectors have handled clicks and the fallback is known.

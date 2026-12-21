@@ -54,6 +54,8 @@
 ## Without the Add refusal, "Add accepted a CSV survey".
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
 ##
+## Omitting row details hid added file sizes and loaded counts. Summarizing every
+## row duplicated the selection. Ignoring an unchanged reading repeated the job.
 ## Without extension precedence, long.p190 appeared unknown in the row and preview.
 ## Without the shared survey filters, the Open or Add dialog hid .s01, .sp1 or .p190.
 ## With .sps in the extension table, west.sps (X records), job_R.sps (R) and mixed.sps rows
@@ -214,6 +216,8 @@ proc joinWindow() =
       if result:
         for n in ["survey.s", "survey.r", "survey.x"]:
           doAssert f.markOf("join.survey " & n).size.x > 0, "no " & n
+          let details = f.markNames("join.details " & n & " ")
+          doAssert details.len == 1 and "loaded" in details[0], "loaded count"
         doAssert f.markOf("join.components").size.x == 0, "line options start open"
         doAssert f.markOf("join.unit options").pos.y > f.markOf("join.file").pos.y
         doAssert f.markOf("join.line options").pos.y > f.markOf("join.unit options").pos.y
@@ -693,6 +697,10 @@ proc kindAtImport(name, text, label: string; expected: FileKind; match = false) 
       result = f.markOf("join.preview.head").size.x > 0
       if result:
         doAssert f.markOf("join.kind " & name & " " & label).size.x > 0, name & " row " & label
+        let details = f.markNames("join.details " & name & " ")
+        doAssert details.len == 1 and ($text.len & " bytes") in details[0], "added file size"
+        doAssert ("columns: specification" in details[0]) == (expected != fkP1),
+          "only SPS readings have columns"
         doAssert f.markOf("join.preview.kind:" & label).size.x > 0, name & " preview " & label
         if expected == fkP1:
           doAssert f.core.latestSurveyPreview.get.lines[0].kind == slOther,
@@ -820,6 +828,15 @@ proc previewDrawn() =
         let r = f.markOf("join.preview.band 7 easting")
         doAssert r.size.x > 0 and f.markOf("join.preview.band 7 line").pos.x < r.pos.x
         f.shot("preview-sps21.png"))
+    steps.add Step(name: "unselected row reports its unread line", act: proc (
+        f: FrameInfo) = discard,
+      done: proc (f: FrameInfo): bool =
+      let details = f.markNames("join.details bad.s ")
+      result = details.len == 1 and "unread in preview: 1" in details[0]
+      doAssert f.has("join.selected good.s"), "background preview took selection"
+      let jobs = f.core.jobs.list
+      doAssert jobs.allIt(it.spec.title != "Summarize good.s"), "duplicate selection"
+      doAssert jobs.countIt(it.spec.title == "Summarize bad.s") <= 1, "repeated summary")
     var requestedBad = false
     steps.add Step(name: "a file with a bad line", minFrames: 1, act: proc (f: FrameInfo) =
       f.click(f.markOf("join.select bad.s").centre), done: proc (f: FrameInfo): bool =
@@ -1002,6 +1019,7 @@ proc previewHeldChoices() =
       done: proc (f: FrameInfo): bool =
       result = f.markOf("join.preview.line 3").size.x > 0
       if result:
+        doAssert "SPS 2.1 (saved)" in f.markNames("join.details held.r ")[0]
         doAssert f.markOf("join.selected held.r").size.x > 0,
           "the held file's selector is not highlighted"
         doAssert f.markOf("join.preview.dim 2").size.x > 0, "the saved header count was ignored"

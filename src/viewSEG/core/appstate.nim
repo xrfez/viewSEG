@@ -942,6 +942,10 @@ func importRow*(state: AppState; file: JoinFile): JoinFile {.inline.} =
   ## Attach the row's temporary reading. An untouched file keeps Import's defaults.
   JoinFile(path: file.path, kind: file.kind, choices: state.surveyDraft.choices(file.path))
 
+func previewSummary*(state: AppState; job: JobId): PreviewSummary {.inline.} =
+  ## The row's summary, empty until the job replies or after the row is dropped.
+  state.surveyPreview.summary(job)
+
 func latestSurveyPreview*(state: AppState): lent Option[SpsPreview] {.inline.} =
   ## The latest lines, retained while rereading an edit. A SEG P1's as they are in the
   ## file, any other file's as the SPS reader takes them. See `latestSurveyPreviewFailure`

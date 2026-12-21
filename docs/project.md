@@ -316,6 +316,19 @@ four warnings for unreadable headers.
 **Last import** shows the report for the selected file or map-only import and offers
 **Select unmatched traces** when a match leaves traces without stations.
 
+**File rows.** A loaded file shows the points and relations kept from its last read.
+An added file shows its size in bytes once available. Each ticked file and the selected
+file get a preview. An SPS reading shows the revision from the H00 header, detected
+from the records or fixed by a saved choice. **columns: specification** means all fields
+use that revision's ranges. **columns: CHANGED (n)** counts the fields whose ranges
+differ, including omitted fields. The unread count covers only the previewed lines.
+SEG P1 has no SPS columns or unread marks.
+
+If a filename specifies one SPS kind and the preview reads another record letter,
+the row shows the counts by letter and flags the difference. For example, a file
+named `job.r` with S records keeps its **SPS R** label. The warning leaves
+**Read as** and Import unchanged.
+
 **The preview.** In Project > Import survey, the window shows the first lines of the file
 you select with its `>` button, or the first ticked file when the window opens. Each file
 has a selector and the active selector is outlined. Selecting a row again rereads its file.
@@ -325,7 +338,7 @@ Import survey checks file stamps when it opens, you add files, you start an impo
 again when the import's report arrives. With seismic open the import's layers come first, so
 a row may show its old units until the match publishes its report. The check reuses a
 successful read while the file's size and modification time match. When the file watch
-reports a change, the window refreshes that file's header units and its preview if selected.
+reports a change, the window refreshes its header units and its preview if ticked or selected.
 Headers that could not be read are retried after a change or when you open Import survey
 again. A rewrite that keeps the file's size and modification time is not noticed until you
 reopen the project: Add can miss it too. Changing the file's modification time and adding

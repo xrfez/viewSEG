@@ -1,19 +1,34 @@
-## The latest survey file preview. Every request submits a peeks job, which reads the
-## head again using the kind supplied by the row. It gives a SEG P1's lines as
+## The selected survey preview and summaries of ticked rows. Each peeks job
+## reads the head again using the kind supplied by the row. It gives a SEG P1's lines as
 ## they are, any other file's as the SPS reader takes them. Its outcome stays available
 ## during a reread with edited choices for the same file.
 
-import std/[options, os, streams, strutils]
+import std/[options, os, streams, strutils, tables]
 from parseSEG/survey/cards import skipBom
 from parseSEG/survey/sps import SpsOptions, SpsPreview, SpsPreviewLine, slOther, previewSps,
-  openLayout, textRecords, TextLayout, CardWidth, tlLines, tlFixed80, tlEbcdic80
+  openLayout, textRecords, TextLayout, CardWidth, tlLines, tlFixed80, tlEbcdic80,
+  SpsRevision, spsAuto, SpsPointField, SpsRelationField, specPointColumns, specRelationColumns, `[]`
 
 import ../[filekinds, filesystem, inbox, jobs]
 
 const PreviewHeadBytes* = 256 * 1024 ## Default byte limit for a survey preview.
 
 type
-  SurveyPreviewState* = object ## The selected request's job and preview, owned by the main thread.
+  PreviewSummary* = object
+    ## A row's SPS reading without its lines. Revision is auto until read or for SEG P1.
+    revision: SpsRevision
+    revisionDeclared, fixed: bool
+    data, unread, changed: int
+    records: array[FileKind, int]
+    problem: string
+
+  RowRead = object
+    options: SpsOptions
+    summary: PreviewSummary
+
+  SurveyPreviewState* = object
+    ## The selected preview and the window's row readings, owned by the main thread.
+    rows: Table[int, RowRead]
     path: string
     kind: FileKind
     job: JobId = NoJob
@@ -93,27 +108,64 @@ proc previewWork(path: string; kind: FileKind; opts: SpsOptions; maxLines, maxBy
     to.post Msg(kind: mkSurveyPreview, job: ctx.id,
       spsPreview: read.preview, spsProblem: read.problem)
 
+func summarize*(p: SpsPreview; opts: SpsOptions): PreviewSummary =
+  ## Count record types as read, and fields differing from the preview revision's ranges.
+  result = PreviewSummary(revision: p.revision, revisionDeclared: p.revisionDeclared,
+    fixed: opts.revision != spsAuto, data: p.dataLines, unread: p.unreadLines)
+  let points = specPointColumns(p.revision)
+  let relations = specRelationColumns(p.revision)
+  let chosenPoints = opts.pointColumns.get(points)
+  let chosenRelations = opts.relationColumns.get(relations)
+  for field in SpsPointField:
+    inc result.changed, ord(chosenPoints[field] != points[field])
+  for field in SpsRelationField:
+    inc result.changed, ord(chosenRelations[field] != relations[field])
+  for line in p.lines:
+    case line.recordType
+    of 'R': inc result.records[fkSpsReceiver]
+    of 'S': inc result.records[fkSpsSource]
+    of 'X': inc result.records[fkSpsRelation]
+    of 'O': inc result.records[fkSpsReceiverRelation]
+    else: discard
+
+func summary*(state: SurveyPreviewState; job: JobId): PreviewSummary {.inline.} =
+  ## The row's reading, empty before a reply or after removal.
+  let reading = state.rows.getOrDefault(int(job))
+  result = reading.summary
+
+proc forget*(state: var SurveyPreviewState; jobs: Jobs; job: JobId) =
+  ## Retire a row's reading and ignore any late answer.
+  state.rows.del(int(job))
+  discard jobs.cancel(job)
+
 proc request*(state: var SurveyPreviewState; jobs: Jobs; inbox: Inbox; path: string;
-    kind: FileKind; opts: SpsOptions; maxLines, maxBytes: Positive): JobId =
-  ## Replace the current request with a peeks job that reads the head again.
-  ## Use the supplied file kind and clear the previous read failure and column problem.
+    kind: FileKind; opts: SpsOptions; maxLines, maxBytes: Positive; summaryOnly = false): JobId =
+  ## Submit a peeks job for the row. A summary-only job leaves the selection alone.
+  ## A new selection clears the previous read failure and column problem.
   ## Keep the last lines only while editing the same file and format.
-  discard jobs.cancel(state.job)
-  if state.path != path or state.kind != kind or state.options == opts:
-    state.preview = none(SpsPreview)
-  state.path = path
-  state.kind = kind
-  state.problem = ""
-  state.failure = ""
-  state.options = opts
-  state.received = false
-  state.job = jobs.submit(JobSpec(title: "Preview " & path.extractFilename,
+  let title = ["Preview ", "Summarize "][ord(summaryOnly)] & path.extractFilename
+  result = jobs.submit(JobSpec(title: title,
     lane: jlPeeks, reads: @[path], cancellable: true),
     previewWork(path, kind, opts, maxLines, maxBytes, inbox.poster))
-  result = state.job
+  state.rows[int(result)] = RowRead(options: opts)
+  if not summaryOnly:
+    state.forget(jobs, state.job)
+    if state.path != path or state.kind != kind or state.options == opts:
+      state.preview = none(SpsPreview)
+    state.path = path
+    state.kind = kind
+    state.problem = ""
+    state.failure = ""
+    state.options = opts
+    state.received = false
+    state.job = result
 
 proc store*(state: var SurveyPreviewState; m: var Msg) =
   ## Apply a read only if the window still wants that job.
+  state.rows.withValue(int(m.job), row):
+    if m.spsPreview.isSome:
+      row.summary = summarize(m.spsPreview.get, row.options)
+    row.summary.problem = m.spsProblem
   if m.job == state.job:
     state.received = true
     state.preview = move m.spsPreview
@@ -121,6 +173,11 @@ proc store*(state: var SurveyPreviewState; m: var Msg) =
 
 proc finish*(state: var SurveyPreviewState; job: JobInfo) =
   ## Remember the current read's ending independently of the Jobs window.
+  state.rows.withValue(int(job.id), row):
+    case job.state
+    of jsFailed: row.summary.problem = job.error
+    of jsCancelled: row.summary.problem = "Reading the first lines was cancelled."
+    else: discard
   if job.id == state.job:
     case job.state
     of jsFailed:
@@ -156,3 +213,35 @@ func optionsUsed*(state: SurveyPreviewState): lent SpsOptions {.inline.} =
 func job*(state: SurveyPreviewState): JobId {.inline.} =
   ## The job of the current request, `NoJob` before the first.
   result = state.job
+
+func revision*(s: PreviewSummary): SpsRevision {.inline.} =
+  ## The revision used, or `spsAuto` without an SPS reading.
+  s.revision
+
+func revisionDeclared*(s: PreviewSummary): bool {.inline.} =
+  ## Whether H00 supplied the revision.
+  s.revisionDeclared
+
+func fixed*(s: PreviewSummary): bool {.inline.} =
+  ## Whether the reading specified a revision.
+  s.fixed
+
+func data*(s: PreviewSummary): int {.inline.} =
+  ## Preview lines read as data, including those with warnings.
+  s.data
+
+func unread*(s: PreviewSummary): int {.inline.} =
+  ## Preview lines the reader marked unread.
+  s.unread
+
+func changed*(s: PreviewSummary): int {.inline.} =
+  ## Fields whose ranges differ from this revision's specification.
+  s.changed
+
+func records*(s: PreviewSummary; kind: FileKind): int {.inline.} =
+  ## Preview records read as this SPS kind, including unread records of that kind.
+  s.records[kind]
+
+func problem*(s: PreviewSummary): lent string {.inline.} =
+  ## Column or file error, cancellation message, or empty.
+  s.problem

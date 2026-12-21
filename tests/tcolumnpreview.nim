@@ -1,3 +1,5 @@
+## Taking lines on a column error unwrapped an empty preview.
+## Dropping a background reply lost the untold row. Treating it as selected replaced the lines.
 ## Without clearing on a file change, the next file showed the last file's lines.
 ## Skipping the draft ignored the header. Clearing on every edit blanked the lines.
 ## Accepting a superseded job replaced the edited reading with its late answer.
@@ -21,7 +23,7 @@ import parseSEG/survey/sps
 import viewSEG/core/[filekinds, jobs, join, project, state]
 import viewSEG/core/app/[surveypreview, surveyrequest]
 from viewSEG/core/inbox import Msg, mkSurveyPreview
-import viewSEG/view/columnbands
+import viewSEG/view/[columnbands, surveyrows]
 import utils/[faultyfs, waiting]
 
 when defined(posix):
@@ -110,6 +112,18 @@ proc main*() =
     doAssert state.waitFor(job).state == jsDone
     doAssert state.latestSurveyPreview.get.lines[0].kind == slHeader, "preview retold unknown as P1"
 
+    let other = state.requestSurveyPreview(original, fkSpsReceiver, summaryOnly = true)
+    doAssert state.waitFor(other).state == jsDone
+    doAssert state.previewSummary(other).data == 3
+    doAssert state.previewSummary(other).unread == 1, "background unread count"
+    doAssert state.latestSurveyPreviewJob == job and state.latestSurveyPreview.get.lines.len > 60,
+      "summary replaced the selected preview"
+    let untold = state.requestSurveyPreview(path, fkUnknown, summaryOnly = true)
+    doAssert state.waitFor(untold).state == jsDone
+    doAssert state.previewSummary(untold).revision != spsAuto, "untold row lost its reading"
+    state.forgetSummary(other)
+    doAssert state.previewSummary(other).revision == spsAuto, "unticked summary retained"
+
   block fullPrefix:
     let path = dir / "exact.dat"
     let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.p1"
@@ -155,6 +169,7 @@ proc main*() =
     writeFile(p1, p1Text)
     let p1Job = state.requestSurveyPreview(p1, fkP1)
     doAssert state.waitFor(p1Job).state == jsDone
+    doAssert state.previewSummary(p1Job).revision == spsAuto, "P1 acquired a revision"
     let raw = state.latestSurveyPreview.get
     let rows = p1Text.splitLines
     doAssert raw.lines.len > 2 and not raw.truncated
@@ -214,6 +229,9 @@ proc main*() =
     let keptJob = state.requestSurveyPreview(original, fkSpsReceiver)
     doAssert state.waitFor(keptJob).state == jsDone
     doAssert settle(state, state.latestSurveyPreview.isSome)
+    let loaded = state.requestSurveyPreview(original, fkSpsReceiver, summaryOnly = true)
+    doAssert state.waitFor(loaded).state == jsDone
+    doAssert state.previewSummary(loaded).changed == 2, "kept columns lost"
     doAssert state.latestSurveyPreview.get.lines[1][pfEasting].problem == east.problem,
       "the preview starts with the project's kept choices"
     state.apply Command(kind: ckSurveyDraft,
@@ -288,6 +306,7 @@ proc main*() =
       "invalid columns are a preview problem, not a failed job: " & clearedInfo.error
     doAssert "easting" in state.latestSurveyPreviewProblem and state.latestSurveyPreview.isNone,
       "invalid columns report the missing easting"
+    doAssert "easting" in SurveyHead().details("", state.previewSummary(cleared)), "column problem"
     let corrected = state.requestSurveyPreview(path, fkSps)
     doAssert corrected != cleared, "correcting the columns submits a preview job"
     doAssert state.waitFor(corrected).state == jsDone
