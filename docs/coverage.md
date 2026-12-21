@@ -41,11 +41,11 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.26.0: capabilities | names | processSEG 0.18.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (30 in part) | 260 | 63 (34 in part) | 353 |
+| `built` | 73 (30 in part) | 261 | 63 (34 in part) | 353 |
 | `internal` | 25 | 77 | 10 | 94 |
 | `planned` | 31 | 206 | 32 | 305 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 23 | 340 | 7 | 77 |
+| `not applicable` | 23 | 339 | 7 | 77 |
 | all | 154 | 891 | 113 | 834 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
@@ -166,7 +166,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Domain of X-letter records | `relationDomainOf` | The viewer's survey extension table supplies the domain. | not applicable |
 | Describe an SPS read | `Columns`, `SpsRecordColumns`, `mpairs`, `SpsPointColumns`, `SpsRelationColumns`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`), `SpsOptions.readAs`, `SpsOptions.headerLines`, `check`, `ColumnProblem` | The survey request carries the record rule and header count, and uses the rule to identify known X inputs. The project reader checks each supplied column map. | internal |
 | Choose SPS point and relation columns | `Columns`, `SpsRecordColumns`, `SpsPointColumns`, `SpsRelationColumns`, `specPointColumns`, `specRelationColumns`, `mitems`, `mpairs`, `SpsOptions.pointColumns`, `SpsOptions.relationColumns`; `SpsPointField` (`pfLine`, `pfPoint`, `pfIndex`, `pfCode`, `pfStatic`, `pfDepth`, `pfDatum`, `pfUphole`, `pfWater`, `pfEasting`, `pfNorthing`, `pfElevation`, `pfDay`, `pfTime`); `SpsRelationField` (`rfTape`, `rfRecord`, `rfRecordIncrement`, `rfInstrument`, `rfSrcLine`, `rfSrcPoint`, `rfSrcIndex`, `rfFromChannel`, `rfToChannel`, `rfChannelIncrement`, `rfRcvLine`, `rfFromReceiver`, `rfToReceiver`, `rfRcvIndex`) | The preview job accepts a point or relation map, using kept choices for a project file or the specification for a new file | built in part (preview job); planned (column picker) |
-| Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The preview job reports invalid maps with the library's field and column errors. Import survey shows the problem above Import and dims the button for invalid ranges in a ticked file. | built (preview and window range feedback); not applicable (branching on individual problem kinds, since the library supplies the explanation) |
+| Check SPS column ranges | `check`, `ColumnProblem`, `ColumnProblemKind` (`cpOverlap`, `cpMissing`, `cpInverted`, `cpOutside`, `cpWidth`) | The preview job reports invalid maps with the library's field and column errors. Import survey shows the problem above Import and dims the button for invalid ranges in a ticked file. | built (preview and window range feedback; each problem kind is worded in the Columns table's names) |
 | Choose the SPS record kind in Import survey | `SpsOptions.readAs`, `SpsOptions.headerLines`, `SpsReadAs` (`sraLetter`, `sraReceivers`, `sraSources`, `sraRelation`) | Import requests carry the chosen record kind. The preview job accepts a forced record kind and a fixed header count | built in part (preview job); planned (window controls) |
 | Preview SPS lines and fields | `previewSps`, `SpsPreview`, `SpsPreviewLine`, `SpsPreviewField`, `SpsLineKind` (`slHeaderLine`, `slHeader`, `slPoint`, `slRelation`, `slComment`, `slOther`), `SpsLineVerdict` (`lvNone`, `lvData`, `lvWarned`, `lvUnread`), `reads` | A peeks job supplies SPS lines, counts and per-field problems, and each line's verdict, which the Import survey window's drawn preview shows. The view calculates fixed-width field bands and ruler positions. | built in part (job and geometry); planned (window) |
 | Read SEG P1 | `parseP1` (whole, up to 64 MiB), `addP1`, `P1Options` (`angleUnit`) | Loaded into the survey as SPS files are (sources; a reshoot is a station of its own); Project → Survey → Import survey merges P1 grid positions into the held source rows and keeps shotpoint details with the file. An implied-decimal option is planned | built (loading, join); to plan (priority 2: the implied decimals as an option) |
