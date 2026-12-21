@@ -37,7 +37,9 @@
 ## reads each ticked file with that kind for its row summary. Only the selected
 ## file keeps its lines, including when selected while unticked.
 ## Its preview fills the spare height in whole rows under a pinned ruler, with field bands
-## and dimmed headers.
+## and dimmed headers. A held reading is drawn only for the file it was made for.
+## Selecting a file whose kind is still being read says so and does not show
+## another file's columns, lines or sentence.
 ## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ##
 ## Fits inside the main window when opened and can be dragged out afterward.
@@ -347,7 +349,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
   ## The window, titled `title`, while it is open. The selected file row's first lines
   ## are drawn in the monospaced face of `fonts`. The effective row's selector is
   ## outlined. Its toggle hides the lines and stops preview requests until the
-  ## next selection. Ticked rows still get summaries.
+  ## next selection. Ticked rows still get summaries. A held reading is drawn only
+  ## when it belongs to the outlined row.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -537,7 +540,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       ImDrawList_AddRect(igGetWindowDrawList(), a, b, u32(t.roles[rlAccent]),
         igGetStyle().FrameRounding, thickness = 1, flags = 0)
       marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
-      if ui.previewJob == st.latestSurveyPreviewJob:
+      if ui.previewed.path == row.file.path and ui.previewJob == st.latestSurveyPreviewJob:
         # Keep Match to and both option headings below the lines. Their expanded content
         # and the last import report can scroll with the rest of the window.
         let style = igGetStyle()

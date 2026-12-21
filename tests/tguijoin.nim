@@ -127,6 +127,8 @@
 ## Unconditionally returning the pane result discarded edits to Header rows.
 ## The old first size and partial row height failed the preview layout checks.
 ## Without the minimum row count, a short window tried to draw a negative number of rows.
+## Drawing a held reading for any NoJob showed held.s's columns and sentence under
+## late.s, and accepting a box stored that reading on late.s.
 ## A window just wide enough without its vertical scrollbar lost the last column when
 ## the scrollbar's width was omitted. A single row never needs that scrollbar.
 ##
@@ -1697,6 +1699,110 @@ proc previewCells() =
               igEnd()
               igRender()
 
+proc heldForItsFile() =
+  ## A held reading is drawn only for the file it was made for. Selecting late.s
+  ## before its head returned must not show held.s's columns or sentence, and a
+  ## box edit must not be stored on late.s.
+  withFixtures fx:
+    let source = fx.surveySps().s
+    let first = fx.dir / "first.s"
+    let held = fx.dir / "held.s"
+    let late = fx.dir / "late.s"
+    copyFile(source, first)
+    copyFile(source, held)
+    copyFile(source, late)
+    var which = 0
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      if kind == dkJoinFiles:
+        inc which
+        if which == 1: @[first, held] else: @[late]
+      else: @[]
+    var columns = specPointColumns(sps21)
+    columns[pfNorthing] = Columns()
+    let bad = some(initSpsChoices(pointColumns = some(columns)))
+    const Sentence = "Northing has no columns"
+    var wrongBoxes = false
+    var released = false
+    var acceptFrames = 0
+    proc shown(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
+    proc unhang() =
+      if not released:
+        release(late)
+        setFsHook(nil)
+        setIoHook(nil)
+        released = true
+    proc unreadPane(f: FrameInfo) =
+      doAssert shown(f, "join.preview.reading"), "unread file did not say it is being read"
+      doAssert not shown(f, "join.columns.problem " & Sentence),
+        "held sentence shown titled as late.s"
+      doAssert f.markNames("join.column ").len == 0, "held boxes shown titled as late.s"
+      doAssert not shown(f, "join.read as"), "held options shown titled as late.s"
+      doAssert f.core.importRow(JoinFile(path: late)).choices.isNone,
+        "box edit stored on late.s"
+      doAssert f.core.latestSurveyPreviewProblem == Sentence, "held reading was dropped"
+      doAssert f.core.latestSurveyPreviewJob == NoJob, "held job was replaced"
+    faultyfs.install()
+    defer: unhang()
+    var steps: seq[Step]
+    steps.add openImport()
+    steps.add Step(name: "add first.s and held.s", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.markNames("join.added ").len == 2)
+    steps.add Step(name: "preview first.s", act: proc (f: FrameInfo) =
+      igSetWindowSize_Str("###join", ImVec2_c(x: 1100, y: 900), 0),
+      done: proc (f: FrameInfo): bool =
+      shown(f, "join.kind first.s SPS S") and shown(f, "join.kind held.s SPS S") and
+        shown(f, "join.preview.line 1") and shown(f, "join.selected first.s"))
+    steps.add Step(name: "reject Northing on held.s", act: proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSurveyDraft,
+        draftFile: JoinFile(path: held, choices: bad))),
+      done: proc (f: FrameInfo): bool =
+      f.core.importRow(JoinFile(path: held)).choices == bad)
+    steps.add Step(name: "select held.s", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select held.s").centre), done: proc (f: FrameInfo): bool =
+      result = shown(f, "join.columns.problem " & Sentence) and shown(f, "join.selected held.s")
+      if result:
+        doAssert f.core.latestSurveyPreviewJob == NoJob, "held reading started a job"
+        doAssert f.core.latestSurveyPreviewProblem == Sentence, "held sentence missing")
+    steps.add Step(name: "add late.s before its head returns", act: proc (f: FrameInfo) =
+      fault(late, fkHang, {foRead})
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      shown(f, "join.kind late.s reading...") and hung() > 0)
+    steps.add Step(name: "select late.s while it is still being read",
+      act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.select late.s").centre), done: proc (f: FrameInfo): bool =
+      result = shown(f, "join.selected late.s") and shown(f, "join.kind late.s reading...") and
+        hung() > 0
+      if result: wrongBoxes = shown(f, "join.column easting From"))
+    steps.add Step(name: "a box on the unread file is the other file's reading",
+      act: proc (f: FrameInfo) =
+      if wrongBoxes: f.click(f.markOf("join.column easting From").centre),
+      done: proc (f: FrameInfo): bool =
+      if not wrongBoxes:
+        unreadPane(f)
+        unhang()
+        result = true
+      else:
+        result = f.typing)
+    steps.add Step(name: "type a column on the unread file", act: proc (f: FrameInfo) =
+      if wrongBoxes: f.typeText("48"), done: proc (f: FrameInfo): bool = true)
+    steps.add Step(name: "accept the box on the unread file", act: proc (f: FrameInfo) =
+      if wrongBoxes:
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false), done: proc (f: FrameInfo): bool =
+      if not wrongBoxes:
+        result = true
+      else:
+        inc acceptFrames
+        let stored = f.core.importRow(JoinFile(path: late)).choices
+        if stored.isSome or acceptFrames >= 8:
+          unhang()
+          doAssert stored.isNone, "box edit stored on late.s"
+          doAssert false, "held boxes shown titled as late.s"
+        result = false)
+    drive(steps, @[], fx.dir, size = (1600, 1000), dialogs = answer)
+    echo "tguijoin: held reading stays with its file, ", steps.len, " steps"
+
 proc main*() =
   previewHeight()
   fitImportWindow()
@@ -1721,6 +1827,7 @@ proc main*() =
   overwriteWhereItActs()
   previewDrawn()
   previewHeldChoices()
+  heldForItsFile()
   overwriteIsSentOnlyInAProject()
   overwriteSurvey()
   joinWindow()
