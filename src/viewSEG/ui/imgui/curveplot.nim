@@ -138,7 +138,8 @@ proc topLegendMinHeight*(): float32 =
   4 * igGetTextLineHeight() + gap.y
 
 proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; size: ImVec2_c;
-    fitKey: string; marks: var Marks; held = PlotCursor(); follow = true): CurveOutput =
+    fitKey: string; marks: var Marks; held = PlotCursor(); follow = true;
+    tickRow = xLabelHeight()): CurveOutput =
   ## Draws `p` in a plot of `size` (ImPlot's: 0 or less takes the room
   ## left); `id` names it (`marks`: `id & ".data"`, the plotting area).
   ## The axes are fitted by `view/axisfit`'s rule: both whenever `fitKey`
@@ -147,6 +148,8 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   ## zoomed it. `follow` false: only `fitKey` fits, as for a panel whose
   ## view stays where the user left it.
   ## A top legend leaves one row of clearance above the data in the fitted range.
+  ## For stacked plots, `tickRow` is the height in pixels reserved on every plot for
+  ## horizontal tick labels. At zero only the plot with the x title shows them.
   result.reading = Reading(index: -1, x: NaN)
   let flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
     ImPlot_Flags_NoMouseText.cint or (if p.legend: 0 else: ImPlot_Flags_NoLegend.cint)
@@ -171,11 +174,10 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   # panes' labels do not run into each other; the whole label is the axis's tooltip.
   let upLabel = if turned: p.xLabel else: p.yLabel
   let hideXTitle = p.hideXTitle and not turned
-  let footer = xLabelHeight() * (if hideXTitle: 1'f32 else: 2'f32)
+  let footer = if hideXTitle: tickRow else: 2 * xLabelHeight()
   let rowHeight = igGetTextLineHeight()
   let plotHeight = floor(size.y) - 2 * pad.y - gap.y - rowHeight - footer
-  # The tick row of a plot without a title stays inside the room its y title always had.
-  let tickRow = if hideXTitle: xLabelHeight() else: 0'f32
+  # When all plots label time, their y titles can extend beside the tick row.
   let labelRoom = if p.legendAbove: plotHeight + tickRow else: size.y - igGetFontSize() * 4.5
   # (on a short plot the unit's bracket goes before the word is cut: "Phase", not "Phase (...")
   var upFit = upLabel
@@ -183,7 +185,8 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     upFit = upLabel[0 ..< upLabel.find(" (")]
   let upShown = if size.y > 0: shortenEnd(upFit, labelRoom) else: upLabel
   ImPlot_SetupAxis(ImAxis_X1.cint, (if turned: p.yLabel else: p.xLabel).cstring,
-    axisFlags or (if hideXTitle: ImPlot_AxisFlags_NoLabel.cint else: 0))
+    axisFlags or (if hideXTitle: ImPlot_AxisFlags_NoLabel.cint else: 0) or
+    (if hideXTitle and tickRow == 0: ImPlot_AxisFlags_NoTickLabels.cint else: 0))
   marks.add (id & ".ylabel", Rect(pos: vec2(0, 0), size: vec2(0, textWidth(upShown))))
   ImPlot_SetupAxis(ImAxis_Y1.cint, upShown.cstring,
     axisFlags or (if turned: ImPlot_AxisFlags_Invert.cint else: 0))

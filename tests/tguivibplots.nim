@@ -2,9 +2,9 @@
 ## sample's first trace stored as the reference and chosen, in the running
 ## frontend, read from the window's own picture:
 ##
-## - all four default plots and all five Details plots draw sweep-time tick labels;
-## - the upper plots' x tick labels match the bottom plot's, their y titles keep the unit,
-##   and no plot's data height dips under its scrolled height as the window shrinks;
+## - the upper sweep-time ticks match the bottom plot's while there is room for them;
+## - with the signal table open, all three unit-bearing titles fit in a tall window.
+##   At shorter sizes each data area keeps its height down to the scrolling minimum;
 ## - each plot draws its curves (pixels in the curves' colours) and its y axis's
 ##   tick labels (text pixels left of the area), also after the masses are typed one
 ##   digit at a time, the unit is switched and the window scrolled;
@@ -15,13 +15,12 @@
 ##   project reference first.
 ##
 ## `VIBFIX_SHOT=<file.png>` saves the frame once the plots are drawn.
+## `VIEWSEG_SCREENSHOTS` names a directory for pictures at each window height.
 ##
-## Seen to fail: with the upper plots' NoTickLabels flag restored, their sweep-time
-## tick labels are missing.
-## With the stack's scroll test comparing the whole frame again (plotwindows.nim), the data
-## height dips to 39.5 px before it scrolls and jumps to 45.5: "data height ... is under the
-## scrolled". With the y title's room cut by the tick row again (curveplot.nim), "the y
-## title lost its unit: Frequency (Hz)".
+## Seen to fail: always showing the upper ticks shrank the plots and scrolled too
+## soon. Counting only the data area for the bottom title lost the unit of Distortion.
+## Without the scroll threshold the plots did not scroll at 816. Without the flag
+## hiding upper tick labels the plots lost 20 pixels at 956.
 ## With the plots' y limits set to the first point's value only (a
 ## test of the pixel check), "... 0 curve pixels"; with the unit switch drawn as before,
 ## after the baseplate box, "the unit switch is not after the baseplate".
@@ -58,7 +57,12 @@ proc main*() =
     var drawn: set[0 .. 4] = {}
     var xTickInk: array[5, int]
     var xTickCols: array[5, seq[bool]]
+    var heights: array[5, float32]
     var titleFull: array[5, bool]
+    let shots = getEnv("VIEWSEG_SCREENSHOTS")
+    if shots.len > 0: createDir(shots)
+    proc shoot(f: FrameInfo; name: string) =
+      if shots.len > 0: doAssert f.savePng(shots / ("vibplots-" & name & ".png"))
     proc after(n: int): proc (f: FrameInfo): bool =
       var seen = 0
       result = proc (f: FrameInfo): bool =
@@ -86,7 +90,9 @@ proc main*() =
         # (the legend is outside the area: its swatches no longer count as curve pixels)
         doAssert missing.len == 0, what & ": curves not drawn: " & $missing
         doAssert ink > 12, what & ": " & $ink & " pixels of y tick labels"
-        # Read the tick row, away from the centred title and the next plot's legend.
+        heights[i] = r.size.y
+        # Compare columns with the bottom row. Without tick labels the next
+        # legend can put text in the same strip.
         let bottom = int(r.pos.y + r.size.y)
         var ticks = 0
         var cols: seq[bool] = @[]
@@ -103,26 +109,18 @@ proc main*() =
         titleFull[i] = f.markOf("new plot 1.plot " & $i & ".ylabel").size.y >=
           textWidth(p.yLabel) - 1
         drawn.incl i
-    proc checkXTicks(f: FrameInfo) =
-      let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
-      var missing: seq[string] = @[]
-      for i, p in plots:
-        if xTickInk[i] <= 12:
-          missing.add p.yLabel & " (" & $xTickInk[i] & " pixels)"
-      block sweepTimeTicks:
-        doAssert missing.len == 0, "missing sweep-time tick labels: " & missing.join(", ")
-      block sameTickValues:
-        # every plot shares the sweep-time axis: its tick labels are the bottom plot's
-        let last = plots.high
-        for i in 0 ..< last:
-          doAssert xTickCols[i] == xTickCols[last],
-            "plot " & $(i + 1) & "'s x tick labels differ from the bottom plot's"
+    proc checkXTicks(last: int; upper: bool) =
+      doAssert xTickInk[last] > 12, "missing bottom sweep-time tick labels"
+      for i in 0..<last:
+        doAssert (xTickCols[i] == xTickCols[last]) == upper,
+          "plot " & $(i + 1) & ": expected matching sweep-time tick labels = " & $upper
     proc scrollTo(notches: float32) =
-      for k in 0 ..< 4:
-        step("scroll " & $notches, proc (f: FrameInfo) =
-          let c = f.markOf("new plot 1.plot 2.data").centre
-          f.moveMouse(c)
-          f.scrollWheel(c, notches), after(4))
+      step("scroll " & $notches, proc (f: FrameInfo) =
+        # The wheel over a plot zooms its axes. Scroll in the margin instead.
+        let child = f.markOf("new plot 1.plots scroll")
+        let at = vec2(child.pos.x + 2, child.pos.y + child.size.y / 2)
+        f.moveMouse(at)
+        f.scrollWheel(at, notches), after(8))
     step("the file shown", noop, proc (f: FrameInfo): bool =
       f.core.sessions.len > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
     step("a reference stored", proc (f: FrameInfo) =
@@ -143,29 +141,67 @@ proc main*() =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           f.core.plots[0].result.problem.len == 0 and f.core.plots[0].result.plots.len == 4 and
           f.markOf("new plot 1.plot 2.data").size.x > 0)
-    step("settle the four plots", noop, after(20))
-    step("the default plots drawn", noop, proc (f: FrameInfo): bool =
-      checkPlots(f)
-      let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
-      for i, p in plots:
-        # (the bottom plot is as it was; its title room is not this check's)
-        if i < plots.high and (p.yLabel.endsWith("°)") or p.yLabel.endsWith("Hz)") or
-            p.yLabel.endsWith("%)")):
-          doAssert titleFull[i], "plot " & $(i + 1) & ": the y title lost its unit: " & p.yLabel
-      true)
-    scrollTo(-3)
+    step("settle the four plots", proc (f: FrameInfo) =
+      f.moveMouse(vec2(1500, 80)), after(20))
     step("all four default plots seen", noop, proc (f: FrameInfo): bool =
+      shoot(f, "default")
       checkPlots(f)
-      doAssert drawn == {0 .. 3}, "default plots checked: " & $drawn
-      checkXTicks(f)
-      drawn = {}
+      doAssert drawn == {0..3}, "default plots checked: " & $drawn
+      checkXTicks(3, true)
       true)
-    scrollTo(3)
+    step("room for the tall stack", proc (f: FrameInfo) =
+      f.keepInMainWindow()
+      f.resizeWindow(1600, 1160), after(10))
     step("details shown", proc (f: FrameInfo) =
       var params = f.core.plots[0].params
       params.details = true
       f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: params)),
-      proc (f: FrameInfo): bool = f.core.plots[0].params.details)
+      proc (f: FrameInfo): bool =
+        f.core.plots[0].params.details and not f.core.plots[0].waiting)
+    proc measureAt(h: int; expected: float32; upper, scrolls: bool) =
+      step("window height " & $h, proc (f: FrameInfo) =
+        forcedVibratorSize = (1400'f32, float32(h))
+        drawn = {}, after(25))
+      step("stack at " & $h, noop, proc (f: FrameInfo): bool =
+        shoot(f, $h)
+        doAssert f.markOf("new plot 1.table").size.x > 0, "signal table missing"
+        doAssert (f.markOf("new plot 1.plots scroll").size.y > 0) == scrolls,
+          "unexpected scrolling at " & $h
+        checkPlots(f)
+        true)
+      if scrolls: scrollTo(-3)
+      step("all four plots at " & $h, noop, proc (f: FrameInfo): bool =
+        if scrolls:
+          shoot(f, "bottom-" & $h)
+          checkPlots(f)
+        doAssert drawn == {0..3}, "plots checked at " & $h & ": " & $drawn
+        for i in 0..3:
+          doAssert abs(heights[i] - expected) < 0.1,
+            "plot " & $(i + 1) & " at " & $h & ": data height " & $heights[i] &
+            ", expected " & $expected
+        checkXTicks(3, upper)
+        if h == 1050:
+          let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
+          for i, p in plots:
+            if p.yLabel.endsWith("°)") or p.yLabel.endsWith("Hz)") or p.yLabel.endsWith("%)"):
+              doAssert titleFull[i], "plot " & $(i + 1) & ": the y title lost its unit: " & p.yLabel
+        true)
+      if scrolls: scrollTo(3)
+    # At 100 % scale the upper tick rows fit down to 957. Below that, compare
+    # every plot with its measured height when only the bottom axis was labelled.
+    measureAt(1050, 88.75, true, false)
+    measureAt(957, 65.5, true, false)
+    measureAt(956, 80.25, false, false)
+    measureAt(920, 71.25, false, false)
+    measureAt(840, 51.25, false, false)
+    measureAt(820, 46.25, false, false)
+    measureAt(817, 45.5, false, false)
+    measureAt(816, 45.5, false, true)
+    measureAt(800, 45.5, false, true)
+    measureAt(740, 45.5, false, true)
+    step("back to the default size", proc (f: FrameInfo) =
+      forcedVibratorSize = (780'f32, 878'f32)
+      drawn = {}, after(20))
     # the masses typed a digit at a time, results arriving behind the keystrokes
     var digits = 0
     step("the masses typed", noop, proc (f: FrameInfo): bool =
@@ -187,13 +223,14 @@ proc main*() =
       true)
     scrollTo(-3)
     step("the bottom plots drawn", noop, proc (f: FrameInfo): bool =
+      shoot(f, "five")
       let dir = getEnv("VIBFIX_SHOT")
       if dir.len > 0: discard f.savePng(dir)
       checkPlots(f)
       true)
     step("all five seen", noop, proc (f: FrameInfo): bool =
       doAssert drawn == {0 .. 4}, "plots checked: " & $drawn
-      checkXTicks(f)
+      checkXTicks(4, false)
       true)
     scrollTo(3)
     # the roles' table is a popover until the Roles button is clicked
@@ -266,23 +303,8 @@ proc main*() =
       checkPlots(f)
       doAssert drawn.card >= 2, "plots checked in lb: " & $drawn
       true)
-    # the stack's data height has no dip before it scrolls
-    var dataHeights: seq[float32] = @[]
-    proc measureAt(h: int) =
-      step("window height " & $h, proc (f: FrameInfo) =
-        forcedVibratorSize = (1400'f32, float32(h)), after(25))
-      step("data height at " & $h, noop, proc (f: FrameInfo): bool =
-        dataHeights.add f.markOf("new plot 1.plot 1.data").size.y
-        true)
-    for height in [900, 840, 800, 780, 760, 740, 720, 700, 660, 600]: measureAt(height)
-    step("no plot gets less data height before it scrolls", noop, proc (f: FrameInfo): bool =
-      let scrolled = dataHeights[^1]
-      for k, h in dataHeights:
-        doAssert h >= scrolled - 1, "data height " & $h & " at step " & $k &
-          " is under the scrolled " & $scrolled & ": " & $dataHeights
-      true)
     step("window back", proc (f: FrameInfo) =
-      forcedVibratorSize = (0'f32, 0'f32), after(25))
+      forcedVibratorSize = (0'f32, 0'f32), after(2))
     var at = 0
     var started = false
     var wait = 0

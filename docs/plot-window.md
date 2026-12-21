@@ -1441,8 +1441,9 @@ right of that line's first row. A change works it out again.
     it names the recorded reference or the aux reference.
   - The values are as recorded (no calibration yet): the force in the recorded units,
     or a weighted sum of M and B's recorded values.
-  - Every plot labels its sweep-time ticks in milliseconds. The bottom plot carries the
-    axis title, **Sweep time (ms)**. The held cursor reads the same time in all plots.
+  - The upper plots label sweep time in milliseconds when the window has room. The bottom
+    plot carries the axis title, **Sweep time (ms)**. The held cursor reads the same time
+    in all plots.
 - The **envelope** is the analytic signal's modulus; the instantaneous phase its
   argument; the instantaneous frequency the phase's step between the samples either
   side, in Hz. Where the envelope is 60 dB or more below its peak the phase is noise,

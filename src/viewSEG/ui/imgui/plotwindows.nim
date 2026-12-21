@@ -796,21 +796,23 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     let gap = igGetStyle().ItemSpacing.y
     let vibrator = w.view == avVibrator
     wraps = vibrator
-    let footer = if vibrator: xLabelHeight() else: 0'f32
+    let row = if vibrator: xLabelHeight() else: 0'f32
     let room = avail.y - lineH * (if wraps: 2'f32 else: 1'f32)
-    # Stacked plots share the available height. The last vibrator plot also names sweep time.
-    var each = (room - footer - gap * float32(max(plots.len - 1, 0))) /
-      float32(max(plots.len, 1))
+    let frames = room - gap * float32(max(plots.len - 1, 0))
+    let count = float32(max(plots.len, 1))
     let minHeight = ceil(if vibrator: topLegendMinHeight() else: igGetFontSize() * 9)
-    # (each frame spends one row on its tick labels: the data area keeps minHeight either side)
-    let scrolls = each - footer < minHeight
+    # Reserve the bottom title. Show ticks on every plot only if each has room for
+    # the tick row and one more row above its minimum. Otherwise both rows go below.
+    let tickRow = if (frames - row) / count >= minHeight + 2 * row: row else: 0'f32
+    let footer = 2 * row - tickRow
+    var each = (frames - footer) / count
+    let scrolls = each < minHeight
     # Words and a table that leave no room for a plot (eight traces' lines): the plots
     # follow below them at their least height and the window scrolls, none is left out.
     let inWindow = scrolls and room < round(igGetFontSize() * 12)
     var wide = avail.x
     if scrolls:
-      # Once the plots scroll, give the ticks their own row at the minimum data height.
-      each = minHeight + footer
+      each = minHeight
       if not inWindow:
         discard igBeginChild_Str(("##plots" & name).cstring, ImVec2_c(x: 0, y: max(room, 60)),
           0, 0)
@@ -839,7 +841,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       let o = uis[i].drawCurvePlot(name & ".plot " & $i, p, t,
         ImVec2_c(x: max(80'f32, wide - uis[i].shift + uis[i].widen), y: each + (if i ==
             plots.high: footer else: 0)), key,
-        marks, held)
+        marks, held, tickRow = tickRow)
       if uis[i].shift > 0: igUnindent(uis[i].shift)
       areas.add (o.plotPos.x, o.plotPos.x + o.plotSize.x)
       explainMenu(name & ".explain" & (if i == 0: "" else: " " & $(i + 1)), o.plotPos, t, marks,

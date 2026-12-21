@@ -14,6 +14,9 @@
 ##
 ## Seen to fail: with the guard not called, "NaN limits: the guard did not fit again".
 ##
+## Checking just the outer window included a clipped fifth plot and reported
+## "after the masses: curves not drawn" for GF as recorded H3.
+##
 ## Needs a display: run under the tester. A window taller than the main window becomes a
 ## window of its own, and its picture is not the main window's, so the plots checked are
 ## those wholly in view in the window's default size.
@@ -76,8 +79,29 @@ proc main*() =
       let r = f.markOf(idOf(i) & ".data")
       let win = f.markOf("new plot 1")
       let top = f.markOf("new plot 1.summary")
-      r.size.x > 0 and r.pos.y >= top.pos.y + top.size.y and
-        r.pos.y + r.size.y <= win.pos.y + win.size.y - 30
+      let child = f.markOf("new plot 1.plots scroll")
+      let bottom = r.pos.y + r.size.y
+      result = r.size.x > 0 and r.pos.y >= top.pos.y + top.size.y and
+        bottom <= win.pos.y + win.size.y - 30 and
+        (child.size.y == 0 or (r.pos.y >= child.pos.y and bottom <= child.pos.y + child.size.y))
+    proc scroll(notches: float32) =
+      step("scroll " & $notches, proc (f: FrameInfo) =
+        let child = f.markOf("new plot 1.plots scroll")
+        if child.size.y > 0:
+          let at = vec2(child.pos.x + 2, child.pos.y + child.size.y / 2)
+          f.moveMouse(at)
+          f.scrollWheel(at, notches), after(6))
+    proc checkAxes(what: string) =
+      step(what, noop, proc (f: FrameInfo): bool =
+        for i in 0..3:
+          if f.wholeInView(i): f.holdsOwnData(i, what)
+        true)
+      scroll(-5)
+      step("the fifth plot " & what, noop, proc (f: FrameInfo): bool =
+        doAssert f.wholeInView(4), what & ": the fifth plot is clipped"
+        f.holdsOwnData(4, what)
+        true)
+      scroll(5)
     var digits = 0
     step("the file shown", noop, proc (f: FrameInfo): bool =
       f.core.sessions.len > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut)
@@ -102,10 +126,7 @@ proc main*() =
       f.core.plots[0].params.baseplateMassKg == 1800 and not f.core.plots[0].waiting and
         f.core.plots[0].result.plots.len == 5)
     step("settle", noop, after(15))
-    step("every plot has its own axes", noop, proc (f: FrameInfo): bool =
-      for i in 0 .. 4:
-        if f.wholeInView(i): f.holdsOwnData(i, "after the masses")
-      true)
+    checkAxes("after the masses")
     step("lb", proc (f: FrameInfo) =
       var s = f.core.settings
       s.units = usImperial
@@ -114,10 +135,7 @@ proc main*() =
       var s = f.core.settings
       s.units = usMetric
       f.apply(Command(kind: ckSettings, settings: s)), after(15))
-    step("every plot has its own axes again", noop, proc (f: FrameInfo): bool =
-      for i in 0 .. 4:
-        if f.wholeInView(i): f.holdsOwnData(i, "after lb and back")
-      true)
+    checkAxes("after lb and back")
     step("agent state gives the axes", noop, proc (f: FrameInfo): bool =
       let report = f.core.stateReport(f.frontend, """{"parts":["plots"]}""")
       let body = parseJson(parseJson(report)["content"][0]["text"].getStr)
