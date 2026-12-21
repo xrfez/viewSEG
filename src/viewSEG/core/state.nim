@@ -3574,7 +3574,7 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
       traces = state.survey.layers.tracesAt(plain)
       case cmd.pointMode
       of smReplace, smRange: # the points' own traces replace those selected
-        # Replace traces first because that clears the old points.
+        # traces first (they take the points out); points once: 500k reselected cost a frame each
         state.selection.select(traces, smReplace)
         state.selection.selectPoints(plain, smReplace)
       of smAdd, smRemove:
