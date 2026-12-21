@@ -3,7 +3,7 @@
 import std/options
 import parseSEG/survey/sps
 from ../core/filekinds import FileKind, SpsRelationKinds
-import ../core/app/surveycolumns
+from ../core/app/surveycolumns import PointLabels, RelationLabels, RequiredPoints, RequiredRelations
 
 type FieldRow* = object
   ## One field with its chosen and standard one-based inclusive ranges.
@@ -36,8 +36,9 @@ func fieldRows*(p: SpsPreview; kind: FileKind; opts: SpsOptions): seq[FieldRow] 
         required: field in RequiredPoints, columns: chosen[field], specification: spec[field])
 
 func editedColumns*(current: Columns; first, last: Option[int]): Option[Columns] =
-  ## Apply a committed endpoint. Blank (zero) omits the field. Re-entering either
-  ## endpoint of an omitted field starts a one-column range.
+  ## Return the range for a committed endpoint, or `none` when neither box was edited.
+  ## Blank (zero) omits the field. Re-entering either endpoint of an omitted field
+  ## starts a one-column range.
   let value = first.get(last.get(0))
   if first.isNone and last.isNone:
     result = none(Columns)

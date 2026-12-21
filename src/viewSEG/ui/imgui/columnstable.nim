@@ -5,8 +5,8 @@ import imguin/cimgui
 import parseSEG/survey/sps
 from ../../core/filekinds import FileKind
 from ../../core/app/surveypreview import hasSpsReading
-import ../../core/app/surveyrequest
-import ../../view/fieldtable
+from ../../core/app/surveyrequest import SpsChoices, initSpsChoices, withColumns
+from ../../view/fieldtable import editedColumns, fieldRows
 import marks
 
 const ColumnsWidth* = 20'f32 ## Pane width in font-size units.

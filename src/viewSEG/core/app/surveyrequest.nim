@@ -2,9 +2,9 @@
 ## files are read together. Placement uses the chosen source system after parsing.
 
 import std/[options, os]
-from parseSEG import Columns, SpsPointField, SpsRelationField, `[]=`, specPointColumns,
-  specRelationColumns, ColumnProblem, SpsFile, SpsOptions, SpsPointColumns, SpsReadAs,
-  SpsRelationColumns, SpsRevision, check, rdSource, spsAuto, sraLetter,
+from parseSEG import ColumnProblem, Columns, SpsFile, SpsOptions, SpsPointColumns,
+  SpsPointField, SpsReadAs, SpsRelationColumns, SpsRelationField, SpsRevision, `[]=`,
+  check, rdSource, specPointColumns, specRelationColumns, spsAuto, sraLetter,
   sraReceivers, sraRelation, sraSources
 from ../crsdef import SourceCrs
 from ../filekinds import FileKind, SurveyContent, fkSps, fkSpsRelation, namedKind, xRecordDomain
@@ -63,6 +63,8 @@ func readAs*(c: SpsChoices): SpsReadAs {.inline.} =
 func withColumns*(c: SpsChoices; field: SpsPointField; columns: Columns;
     revision: SpsRevision): SpsChoices =
   ## Replace one point range, starting a missing map at the preview revision's specification.
+  ## The caller supplies the preview's resolved revision. Use `Columns()` to omit the field.
+  ## Call `problems` to check the resulting choices.
   result = c
   var points = c.pointColumns.get(specPointColumns(revision))
   points[field] = columns
@@ -71,6 +73,8 @@ func withColumns*(c: SpsChoices; field: SpsPointField; columns: Columns;
 func withColumns*(c: SpsChoices; field: SpsRelationField; columns: Columns;
     revision: SpsRevision): SpsChoices =
   ## Replace one relation range, starting a missing map at the preview revision's specification.
+  ## The caller supplies the preview's resolved revision. Use `Columns()` to omit the field.
+  ## Call `problems` to check the resulting choices.
   result = c
   var links = c.relationColumns.get(specRelationColumns(revision))
   links[field] = columns
