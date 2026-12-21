@@ -41,9 +41,9 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.26.0: capabilities | names | processSEG 0.18.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (30 in part) | 261 | 63 (34 in part) | 353 |
+| `built` | 73 (30 in part) | 262 | 63 (34 in part) | 353 |
 | `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 206 | 32 | 305 |
+| `planned` | 31 | 205 | 32 | 305 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 23 | 339 | 7 | 77 |
 | all | 154 | 891 | 113 | 834 |

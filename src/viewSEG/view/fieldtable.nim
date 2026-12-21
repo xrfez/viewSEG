@@ -1,6 +1,6 @@
 ## Line counts, field ranges and values for the Columns pane of an SPS preview.
 
-import std/options
+import std/[math, options]
 import parseSEG/survey/sps
 from ../core/filekinds import FileKind, SpsRelationKinds
 from ../core/app/surveycolumns import PointLabels, RelationLabels, RequiredPoints, RequiredRelations
@@ -19,34 +19,65 @@ type FieldRow* = object
   of false:
     point*: SpsPointField   ## The R/S field.
 
+const
+  UnreadPoints = {pfEasting, pfNorthing}
+    ## Point fields without which the reader takes no data line (`SpsPreview.dataLines`).
+  NamedRelations = {rfSrcLine, rfSrcPoint, rfRcvLine, rfFromReceiver, rfToReceiver}
+    ## Relation fields that may hold any text in Rev 1.0.
+
+func lacksValue(field: SpsPreviewField; name: bool; rev: SpsRevision): bool =
+  ## Whether a needed field keeps its line from being a data line, as the reader decides.
+  field.value.isNaN and not (rev == sps10 and name and field.text.len > 0)
+
+func unreadField(line: SpsPreviewLine; rev: SpsRevision): string =
+  ## Return the first needed field in specification order that keeps `line` from being
+  ## a data line. A warning on another field does not count. Return "" when the line has
+  ## no such field, as for an unknown record type or binary data.
+  result = ""
+  for i, field in line.fields:
+    if line.kind == slRelation:
+      let f = SpsRelationField(i)
+      if f in RequiredRelations and field.lacksValue(f in NamedRelations, rev):
+        return RelationLabels[f]
+    elif SpsPointField(i) in UnreadPoints and field.lacksValue(false, rev):
+      return PointLabels[SpsPointField(i)]
+
 func firstUnread(p: SpsPreview): string =
   result = ""
   for line in p.lines:
     if line.verdict == lvUnread:
       result = "line " & $line.number
-      for i, field in line.fields:
-        # A blank relation name can fail the read without a field diagnostic.
-        let missing = line.kind == slRelation and field.text.len == 0 and
-          SpsRelationField(i) in RequiredRelations
-        if field.problem.len > 0 or missing:
-          let label =
-            if line.kind == slRelation: RelationLabels[SpsRelationField(i)]
-            else: PointLabels[SpsPointField(i)]
-          result.add ", " & label
-          break
-      break
+      let field = line.unreadField(p.revision)
+      if field.len > 0: result.add ", " & field
+      return
 
 func previewCount*(p: SpsPreview): string =
-  ## Count warned lines as read and skip dimmed lines. Name the first unread
-  ## file line and its first problem field in specification order, when present.
-  let total = p.dataLines + p.unreadLines
-  let scope = " of the first " & $total & " data lines read with these columns"
-  if p.unreadLines == 0:
-    result = "All " & $total & scope & "."
+  ## Say how many record lines (data lines and unread lines) read with these columns.
+  ## Warned lines read; dimmed lines are not record lines. When some do not read, name
+  ## the first unread file line and the first needed field that keeps it from being
+  ## a data line, when it has one. A preview without a data line says so, as the
+  ## Import warning does. "All" replaces "the first" when the preview holds the whole file.
+  let records = p.dataLines + p.unreadLines
+  let verb = if p.unreadLines == 1: " does not" else: " do not"
+  if p.dataLines == 0:
+    result = "The file has no data line"
+    if p.truncated and p.lines.len > 0:
+      result.add " in its first " & $p.lines[^1].number & " lines"
+    if p.unreadLines > 0:
+      let noun = if p.unreadLines == 1: " record line" else: " record lines"
+      result.add "; " & $p.unreadLines & noun & verb & " read with these columns (first: " &
+        p.firstUnread & ")"
+    result.add "."
+  elif p.unreadLines == 0:
+    if p.truncated:
+      result = "All " & $records & " of the first " & $records &
+        " record lines read with these columns."
+    else:
+      result = "All " & $records & " record lines read with these columns."
   else:
-    let verb = if p.unreadLines == 1: " does not" else: " do not"
-    result = $p.dataLines & scope & "; " & $p.unreadLines & verb &
-      " (first: " & p.firstUnread & ")."
+    let scope = if p.truncated: " of the first " else: " of all "
+    result = $p.dataLines & scope & $records & " record lines read with these columns; " &
+      $p.unreadLines & verb & " (first: " & p.firstUnread & ")."
 
 func shownLine*(p: SpsPreview; picked: Natural): int =
   ## Return the picked record's index, or the first data record's index.

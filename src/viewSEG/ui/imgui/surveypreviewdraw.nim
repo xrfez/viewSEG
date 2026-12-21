@@ -7,7 +7,7 @@
 ## each field (`view/columnbands`), one colour per field. A field warning marks the line `?` and a
 ## line that does not read is marked `!`. In both cases the failing fields are underlined. Above the
 ## lines, edit Header rows and Read as or accept the count the reader proposes. Below the lines,
-## the count names the first unread line and its first problem field, if any.
+## the count names the first unread line and the field that keeps it from reading, if any.
 ## The Columns pane on the left edits SPS field ranges and shows values from one line.
 ## A clicked record is outlined. SEG P1 has fixed columns.
 ## A tab is shown as one marked column. A file that cannot be read shows why in the preview's place.

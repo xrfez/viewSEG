@@ -9,6 +9,10 @@
 ## Ignoring verdicts or scanning past the first line or field changed the diagnosis.
 ## Checking diagnostics alone missed a required blank source name.
 ## Using point labels or plural wording on a single unread relation changed its count.
+## The old count named a warned index before the easting that kept the line unread,
+## counted unknown record lines as data lines, said "the first" of a whole file and
+## "All 0 of the first 0" for a preview without a data line. Without the Rev 1.0 name
+## rule it named a source line held as text; without the empty-preview check it raised.
 
 import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
@@ -35,33 +39,72 @@ proc sourceLine(): string =
 proc main*() =
   block unknownRecord:
     let p = previewSps(sourceLine() & "\nZ unknown\nZ another\n")
-    doAssert p.previewCount == "1 of the first 3 data lines read with these columns; " &
-      "2 do not (first: line 2).", "wrong first unread record"
+    doAssert p.previewCount == "1 of all 3 record lines read with these columns; " &
+      "2 do not (first: line 2).", "wrong first unread record: " & p.previewCount
 
   block firstField:
     let good = sourceLine() & "\n"
     var bad = good
     bad.putAt(47, "X4512345")
-    let p = previewSps(repeat(good, 16) & bad & repeat(good, 181) & "Z\nZ\n")
-    doAssert p.previewCount == "197 of the first 200 data lines read with these columns; " &
-      "3 do not (first: line 17, Easting).", "wrong first unread field"
+    let p = previewSps(repeat(good, 16) & bad & repeat(good, 181) & "Z\nZ\n" & good)
+    doAssert p.previewCount == "197 of the first 200 record lines read with these columns; " &
+      "3 do not (first: line 17, Easting).", "wrong first unread field: " & p.previewCount
+
+  block warnedFieldBeforeUnread:
+    var bad = sourceLine()
+    bad.putAt(26, "X")
+    bad.putAt(47, "X4512345")
+    let p = previewSps(sourceLine() & "\n" & bad & "\n")
+    doAssert p.lines[1][pfIndex].problem.len > 0, "the index does not warn"
+    doAssert p.previewCount == "1 of all 2 record lines read with these columns; " &
+      "1 does not (first: line 2, Easting).", "named a warned field: " & p.previewCount
 
   block relationField:
     let p = previewSps("H00 SPS format version num.     SPS 1.0;\nX\n" & sourceLine())
-    doAssert p.previewCount == "1 of the first 2 data lines read with these columns; " &
-      "1 does not (first: line 2, Field record).", "wrong relation count"
+    doAssert p.previewCount == "1 of all 2 record lines read with these columns; " &
+      "1 does not (first: line 2, Field record).", "wrong relation count: " & p.previewCount
 
   block blankSourceName:
     var link = "X" & repeat(' ', 79)
     link.putAt(specRelationColumns(sps10)[rfRecord].first, "1")
     let p = previewSps(sourceLine() & "\n" & link, SpsOptions(revision: sps10))
-    doAssert p.previewCount == "1 of the first 2 data lines read with these columns; " &
-      "1 does not (first: line 2, Source line).", "missing blank source line"
+    doAssert p.previewCount == "1 of all 2 record lines read with these columns; " &
+      "1 does not (first: line 2, Source line).", "missing blank source line: " & p.previewCount
+
+  block namedRelationField:
+    let spec = specRelationColumns(sps10)
+    var link = "X" & repeat(' ', 79)
+    link.putAt(spec[rfRecord].first, "1")
+    link.putAt(spec[rfSrcLine].first, "WEST")
+    let p = previewSps(sourceLine() & "\n" & link, SpsOptions(revision: sps10))
+    doAssert p.previewCount == "1 of all 2 record lines read with these columns; " &
+      "1 does not (first: line 2, Source point).", "named a 1.0 line name: " & p.previewCount
 
   block allRead:
-    let p = previewSps(repeat(sourceLine() & "\n", 200))
-    doAssert p.previewCount == "All 200 of the first 200 data lines read with these columns.",
-      "missing all-read count"
+    let whole = previewSps(repeat(sourceLine() & "\n", 200))
+    doAssert whole.previewCount == "All 200 record lines read with these columns.",
+      "missing whole-file all-read count: " & whole.previewCount
+    let head = previewSps(repeat(sourceLine() & "\n", 201))
+    doAssert head.previewCount ==
+      "All 200 of the first 200 record lines read with these columns.",
+      "missing all-read count: " & head.previewCount
+
+  block noDataLine:
+    let headers = previewSps(repeat("H26 comment\n", 250))
+    doAssert headers.previewCount == "The file has no data line in its first 200 lines.",
+      "wrong count without record lines: " & headers.previewCount
+    doAssert previewSps("").previewCount == "The file has no data line.",
+      "wrong count for an empty file: " & previewSps("").previewCount
+    doAssert SpsPreview(truncated: true).previewCount == "The file has no data line.",
+      "wrong count without lines"
+    let unread = previewSps("Z\nZ\n")
+    doAssert unread.previewCount == "The file has no data line; " &
+      "2 record lines do not read with these columns (first: line 1).",
+      "wrong count without data lines: " & unread.previewCount
+    let one = previewSps(repeat("H26 comment\n", 199) & "Z\nZ\n")
+    doAssert one.previewCount == "The file has no data line in its first 200 lines; " &
+      "1 record line does not read with these columns (first: line 200).",
+      "wrong single unread count: " & one.previewCount
 
   block typedRangeKeepsPreviewRevision:
     let text = sourceLine() & "\n"

@@ -102,6 +102,7 @@
 ## why". Drawing the previous preview on a request frame shows the previous file's lines.
 ## Omitting refresh of the selected row leaves its previous failure after restoring the file.
 ## The old count omitted how many lines read and the first unread line and field.
+## The title unread for its coordinates was named by its warned line name.
 ## `followsReader` holds every line in view to the reader's verdict and the sentences to
 ## the reader's counts: the window has no rule of its own to drift from them.
 ## The old read-as and revision labels claim detection for a held file with saved choices.
@@ -1011,7 +1012,7 @@ proc previewDrawn() =
         doAssert not f.has("join.preview.dim 7"), "a point line is dimmed"
         doAssert not f.has("join.preview.gutter ! 7") and not f.has("join.preview.gutter ! 8")
         doAssert f.has("join.preview.ruler") and f.has("join.preview.kind:SPS S")
-        f.followsReader("All 6 of the first 6 data lines read with these columns.")
+        f.followsReader("All 6 record lines read with these columns.")
         for name in ["good.s", "bad.s", "land.dat", "land.txt", "titled.s", "named.x", "gone.s"]:
           let label = if name == "good.s": "v" else: ">"
           doAssert f.selector(name, label).len > 0, "wrong selector for " & name
@@ -1054,7 +1055,7 @@ proc previewDrawn() =
         doAssert f.has("join.preview.under 8 easting"), "the failing field is not underlined"
         doAssert not f.has("join.preview.under 8 line"), "a field that reads is underlined"
         doAssert not f.has("join.preview.gutter ! 7"), "a line that reads is marked"
-        f.followsReader("5 of the first 6 data lines read with these columns;" &
+        f.followsReader("5 of all 6 record lines read with these columns;" &
           " 1 does not (first: line 8, Easting)."))
     var beforeHide = NoJob
     proc hidden(f: FrameInfo): bool =
@@ -1138,8 +1139,8 @@ proc previewDrawn() =
           "the proposed header rows are not said"
         doAssert f.has("join.preview.header note:1 line above the data is not a header record."),
           "the non-header line above the data was not counted"
-        f.followsReader("1 of the first 3 data lines read with these columns;" &
-          " 2 do not (first: line 1, Line).")
+        f.followsReader("1 of all 3 record lines read with these columns;" &
+          " 2 do not (first: line 1, Easting).")
         doAssert f.has("join.header") and f.has("join.read as"), "missing reading controls"
         f.shot("preview-title.png"))
     var clicked = getMonoTime()
@@ -1211,7 +1212,7 @@ proc previewDrawn() =
       if result:
         doAssert not f.has("join.preview.gutter ! 2"), "the relation with names is marked unread"
         doAssert f.has("join.preview.gutter ! 3"), "the relation with a missing name reads"
-        f.followsReader("1 of the first 2 data lines read with these columns;" &
+        f.followsReader("1 of all 2 record lines read with these columns;" &
           " 1 does not (first: line 3, Source line)."))
     steps.add Step(name: "a file that is gone says why", act: proc (f: FrameInfo) =
       removeFile(gone)

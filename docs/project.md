@@ -395,11 +395,14 @@ it with: each field of a point or relation line has a band behind it, one colour
 field, from the columns the reader uses. A line the reader passes over (an H record, a
 comment, a blank line) is dimmed. A data line with a field warning is marked `?`, a line
 that does not read is marked `!`, and the failing fields of both are underlined. Below the
-preview, a sentence tells you how many data lines read with these columns. Lines marked
-`?` count as read. Dimmed lines are excluded. If any lines are marked `!`, the sentence
-gives their count, the number of the first unread line and its first problem field, if
-there is one. This includes a blank required relation field. An unknown record type has
-no field to name.
+preview, a sentence tells you how many record lines (the lines marked `!` and the data
+lines) read with these columns, "of the first" lines previewed or "of all" when the
+preview holds the whole file. Lines marked `?` count as read. Dimmed lines are excluded.
+If any lines are marked `!`, the sentence gives their count, the number of the first
+unread line and the first field that keeps it from reading, such as a missing easting or
+a blank required relation field; a field that only warns is not named. An unknown record
+type or binary line has no field to name. A preview without a data line says, as the
+warning above **Import** does, that the file has no data line.
 
 **Import** is dimmed if a ticked file has invalid column ranges or its kind is
 still unknown after your choices, but a warning above **Import** about no data
