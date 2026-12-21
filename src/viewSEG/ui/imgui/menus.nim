@@ -235,7 +235,7 @@ const
     awMessages: IconLog, awSpectrum: IconPulse, awAux: IconLayers, awMissing: IconWarning,
     awQuality: IconQuality, awVibFolder: IconVibQc, awOutput: IconExport,
     awShotLog: IconShift, awRules: IconFilter]
-    ## The glyph for each window in View and on the toolbar.
+    ## The glyph of every AppWindow.
 
 func menuIcon*(a: MenuAction): string =
   ## The glyph `a` is drawn with, in its menu and wherever that action is.

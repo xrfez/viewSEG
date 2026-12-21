@@ -109,7 +109,8 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
   ## `markName` replaces the mark "tool." and `text`. `badge` draws a small
   ## warning sign at its corner (a finding the button's popover holds); it is
   ## marked `markName` and " warning". A nonempty `count` labels the top right
-  ## corner. Selected buttons use the accent colour.
+  ## corner. The glyph and the count use the accent colour; a selected button's
+  ## fill uses the selection colour.
   if not enabled: igBeginDisabled(true)
   let (clicked, pos) = toolButton("##" & text, size, selected, t)
   if not enabled: igEndDisabled()

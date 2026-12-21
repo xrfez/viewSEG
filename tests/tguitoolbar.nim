@@ -14,13 +14,16 @@
 ## @[..., "Redo", "Undo", ...]"; with Undo sending nothing, "Undo did not
 ## take the edit back"; with Close file sending nothing, "Close file did not happen";
 ## with the kill sent while the file is still being checked, the edit is ignored
-## once ("its edits wait") and "a trace killed did not happen".
+## once ("its edits wait") and "a trace killed did not happen"; with `selected`
+## dropped on Imported Survey, "Imported Survey is dark"; with `selected` dropped
+## on Reference archive, "Reference archive is dark".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[assertions, monotimes, options, os, strutils]
 import viewSEG/core/[edits, geometry, state]
 import viewSEG/ui/imgui/app
+import viewSEG/view/theme
 import utils/[fixtures, waiting]
 
 type
@@ -36,6 +39,13 @@ const Buttons = ["Open file", "Open folder", "Reopen with options", "Close file"
   "Reference archive", "Missing traces", "Trace quality", "Vibrator QC"]
 
 func centre(r: Rect): Vec2 = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
+
+proc toolLit(f: FrameInfo; mark: string): bool =
+  ## Whether `mark`'s button is filled with the selection colour.
+  let r = f.markOf(mark)
+  doAssert r.size.x > 0, "no " & mark
+  let edge = f.readPixel(int(r.pos.x + 2), int(r.centre.y))
+  result = distance(edge, f.theme.roles[rlSelection]) < 5
 
 proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
@@ -99,17 +109,33 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
     proc (f: FrameInfo): bool =
     f.pressKey(skEscape, false)
     f.markOf("reopen").size.x == 0)
+  step("Imported Survey is dark", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert not toolLit(f, "tool.Imported Survey"), "Imported Survey stayed lit"
+    result = true)
   step("Imported Survey", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Imported Survey").centre), proc (f: FrameInfo): bool =
     result = wait > 5
     if result: doAssert f.markOf("join").size.x > 0, "Imported Survey did not open")
+  step("Imported Survey is selected", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert toolLit(f, "tool.Imported Survey"), "Imported Survey is dark"
+    result = true)
   step("close Imported Survey", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Imported Survey").centre), proc (f: FrameInfo): bool =
     result = wait > 5
     if result: doAssert f.markOf("join").size.x == 0, "Imported Survey stayed open")
+  step("Imported Survey is dark again", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert not toolLit(f, "tool.Imported Survey"), "Imported Survey stayed lit"
+    result = true)
   step("Reference archive", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Reference archive").centre), proc (f: FrameInfo): bool =
     f.markOf("references").size.x > 0)
+  step("Reference archive is selected", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert toolLit(f, "tool.Reference archive"), "Reference archive is dark"
+    result = true)
   step("Close file", proc (f: FrameInfo) =
     doAssert f.core.sessions.len == 1
     f.click(f.markOf("tool.Close file").centre), proc (f: FrameInfo): bool =
