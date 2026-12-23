@@ -147,7 +147,7 @@ func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): Opti
   ## The reference row reads the shown answer, whether or not a newer one is awaited. Its
   ## `whyNot` is `notUsed` when that answer did not use the reference, else the answer's
   ## problem when it drew nothing, else `ChooseReference` when an answer is in and names no
-  ## reference. It is empty only while the first answer is still awaited.
+  ## reference. It is empty when available, or while the first answer is awaited.
   let prefix = "envelope." & $w.id
   let againstReference = w.params.phaseAgainst == paReference
   case option

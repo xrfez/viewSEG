@@ -904,15 +904,13 @@ proc pilotFollowKey(state: AppState; w: int): string =
   if rt < 0: return "none|" & problem
   $rt & "|" & pilotKeyOf(e, rt)
 
-proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string) =
-  ## The correlation window names `name`, says `problem` and draws nothing. A later answer
-  ## cannot put the old curves back.
+proc showReferenceProblem(state: var AppState; w: int; problem, name: string) =
   template pw: untyped = state.plots[w]
   if not state.analysisReader.isNil: state.analysisReader.cancel(pw.id)
   inc state.plotGen
   pw.asked = state.plotGen
   pw.waiting = false
-  pw.result = AnalysisResult(view: avCorrelation, gen: state.plotGen, id: pw.id,
+  pw.result = AnalysisResult(view: pw.view, gen: state.plotGen, id: pw.id,
     problem: problem, reference: name, fileReference: pw.params.fileReference)
   pw.archiveSeen = state.chosenReference
   pw.archiveRev = state.refsRev
@@ -921,6 +919,11 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
   if "no longer in the archive" in problem: pw.goneNote = problem
   else: pw.goneNote = ""
   inc pw.revision
+
+proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string) {.inline.} =
+  ## The correlation window names `name`, says `problem` and draws nothing. A later answer
+  ## cannot put the old curves back.
+  state.showReferenceProblem(w, problem, name)
 
 proc correlationBlock(state: AppState; dtMs: float64): tuple[problem, name: string] =
   ## Why a correlation cannot use the chosen reference, and that reference's
@@ -2530,6 +2533,7 @@ proc followPlots*(state: var AppState) =
   ## the file it had. Filters and kills of the traces it shows are followed
   ## too, unless a repick already asked. A file followed away from is closed
   ## by the caller (`releaseFollowed`), once both have followed.
+  ## A new reference cannot be used after the file closes. The window names no reference.
   ## A carried window that still needs a request retries while the old file closes.
   state.followSpectra()
   for w in 0 ..< state.plots.len:
@@ -2543,10 +2547,13 @@ proc followPlots*(state: var AppState) =
           (pw.archiveSeen != state.chosenReference or pw.archiveRev != state.refsRev):
         # The file may already be closed: `askPlot` then cannot replace the
         # picture, and the old curves must not remain.
-        if not state.askPlot(w) and pw.view == avCorrelation and not pw.result.awaiting and
+        if not state.askPlot(w) and not pw.result.awaiting and
             state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
           let blocked = state.correlationBlock(0.0)
-          state.showCorrelationProblem(w, blocked.problem, blocked.name)
+          if blocked.problem.len == 0:
+            state.showReferenceProblem(w, NoFilePilot, "")
+          elif pw.view == avCorrelation:
+            state.showCorrelationProblem(w, blocked.problem, blocked.name)
       if k >= 0 and state.panels[k].layers.len > 0:
         let i = state.shownFile(k)
         if i >= 0:

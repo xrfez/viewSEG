@@ -300,7 +300,7 @@ button **Use this record's recorded reference** (**aux reference** on a seismic 
 **Use this record's reference** once the window's file is closed) is pressed: the bar then names
 that reference with its record and trace, for example "This record's recorded reference (FFID 1,
 auxiliary trace 1)" or "This record's aux reference (FFID 6, auxiliary trace 1)", and the button
-  goes back. Its bar says
+goes back. Its bar says
 "Project's reference: <name>" when the shown result names one, and nothing when it does not,
 except "Project's reference: none" when that answer's problem is that none is chosen. A button
 opens this window. With none chosen, the plot area says

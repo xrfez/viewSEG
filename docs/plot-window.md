@@ -1193,6 +1193,10 @@ right of that line's first row. A change works it out again.
   In both Cross-correlation and Envelope, the bar and Explain keep naming the reference of
   the result on screen while a new record, trace or reference is being analysed. The name
   changes with the result. Closing a file clears the name when it clears the result.
+  If you choose another reference after closing the file, an unfrozen Cross-correlation,
+  Envelope or Vibrator signature window names no reference and says
+  "Open a file: the trace is taken from the record on show." This also applies to a window
+  using the record's own reference.
   With no result yet, or a result that names no reference and whose problem is not that
   none is chosen, the bar and Explain name no reference. The bar says "Project's reference:
   none", and Explain says "No reference is chosen.", only when the shown answer's problem

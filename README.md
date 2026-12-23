@@ -131,7 +131,7 @@ of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, 
 envelope, cross-correlation and others. See the [plot-window guide](docs/plot-window.md#new-plot)
 for per-trace match verdicts, warnings, [Explain](docs/user/plots.md) and how plots identify
 the reference used for each result, including after a
-[reference is deleted](docs/user/references.md#reference-archive).
+[reference is deleted](docs/user/references.md#reference-archive) or the file is closed.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 

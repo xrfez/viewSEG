@@ -7,6 +7,7 @@
 ## Deleting the project choice used to erase an own-reference correlation and put a
 ## deletion notice on a vibrator signature using its recorded trace.
 ## Accepting a named answer without clearing goneNote kept the deletion notice over it.
+## Following a new choice after close used to name it on an empty correlation.
 ##
 ## - correlation on the baseplate trace: no reference chosen at first; with
 ##   `fileReference` it draws, against "This record's recorded reference (FFID 1,
@@ -127,6 +128,37 @@ proc openReferences(st: var AppState; base: int; own: bool) =
   doAssert st.settle((0..st.plots.high).allIt(st.answered(it)))
 
 proc main*() =
+  block closed_file_cannot_use_a_new_choice:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      let sweepB = st.generate("sweep B")
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      st.openReferences(base, false)
+      st.openReferences(base, true)
+      for w in 0..5:
+        doAssert st.plots[w].result.plots.len > 0
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0)
+      st.apply Command(kind: ckSelectReference, refId: sweepB)
+      for w in 0..5:
+        let window = st.plots[w]
+        doAssert window.reference == "", "closed plot named " & window.reference
+        doAssert window.result.problem == NoFilePilot, "missing closed-file reason"
+        doAssert window.result.view == window.view
+        doAssert window.result.plots.len == 0
+        if window.view == avVibrator:
+          doAssert st.agentReference(w) == ""
+          doAssert "sweep A" notin st.explainWindow(window)
+          doAssert "sweep B" notin st.explainWindow(window)
+        else:
+          st.expectNoReference(w, NoFilePilot)
+      st.apply Command(kind: ckSelectReference, refId: "")
+      for w in [1, 2, 4, 5]:
+        doAssert st.plots[w].result.problem == NoFilePilot, "unexpected correlation refusal"
+      discard st.shutdown()
+
   block replacement_retires_deletion_notice:
     withFixtures fx:
       var st = initAppState()

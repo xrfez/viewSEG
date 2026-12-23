@@ -25,6 +25,7 @@
 ## `no_pilot_for_a_reference_in_what_is_read` failed with
 ## "core/analysis/plotmodel.nim says pilot in \"the pilot\"".
 ##
+## With the new choice copied into the closed window, its empty plot named "other pilot".
 ## Seen to fail: with no refusal when none is chosen (`correlationBlock`
 ## returned no problem), `askPlot` indexed the archive at -1
 ## ("index -1 not in 0 .. 0"). With `followPlots` discarding a failed
@@ -373,7 +374,7 @@ proc main*() =
       st.apply Command(kind: ckSelectReference, refId: other)
       doAssert st.plots[free].result.plots.len == 0,
         "old curves remained after another reference"
-      doAssert st.plots[free].reference == "other pilot", st.plots[free].reference
+      doAssert st.plots[free].reference == "", st.plots[free].reference
       doAssert st.plots[held].asks == heldAsks, "a frozen window followed a closed file"
       doAssert st.plots[held].result.plots[0].curves[0].ys == heldCurve
       doAssert st.plots[held].reference == heldName, st.plots[held].reference
