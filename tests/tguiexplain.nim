@@ -100,6 +100,8 @@
 ##
 ## Changing the Settings Units help in the table while drawing its old words fails
 ## "Settings settings.units tooltip cut".
+## Holding the catalog back until the pointer reached Cancel moved the button below
+## the pointer. Without following the new centre, the CRS cancel tooltip timed out.
 ## Replacing the coordinate search hint fails "crs.query label differs from the named read".
 ## Calling the Code column Search results fails "crs.result label differs from the named read".
 ## Omitting the shared coordinate result row fails "no CRS explain for result".
@@ -485,6 +487,7 @@ proc main*() =
       let expectedId = if rowId.len == 0: prefix & "." & id else: rowId
       var expected = ""
       var cutFrames = 0
+      var target: Vec2
       proc start(f: FrameInfo) =
         let rect = f.markOf(mark)
         doAssert rect.size.x > 0, mark & " is not shown"
@@ -494,9 +497,17 @@ proc main*() =
             if field == "whyNot" and expected.len == 0:
               expected = row["explain"].getStr
         doAssert expected.len > 0, "no " & window & " " & field & " for " & id
-        f.moveMouse(rect.centre)
+        target = rect.centre
+        f.moveMouse(target)
       step(window & " " & id & " tooltip matches the named read", start,
-        proc (f: FrameInfo): bool = drawsTooltip(leading & expected, window & " " & id, cutFrames))
+        proc (f: FrameInfo): bool =
+        let centre = f.markOf(mark).centre
+        if centre != target:
+          target = centre
+          f.moveMouse(target)
+          result = false
+        else:
+          result = drawsTooltip(leading & expected, window & " " & id, cutFrames))
 
     step("Keyboard shortcuts opens", proc (f: FrameInfo) =
       f.pressKey(skF1, true)
