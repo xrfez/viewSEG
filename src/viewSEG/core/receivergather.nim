@@ -83,6 +83,9 @@
 ## was left out and why; with no trace at all nothing is posted but the sentence. A cancel
 ## ends the job with no session. Nothing is written to disk, and no source file is opened for
 ## writing.
+##
+## The CMP gather's job (`core/cmpgather`) shares the time axis (`GatherAxis`), its sentences
+## and the making of the session (`gatherSession`).
 
 import std/[algorithm, atomics, math, options, os, sets, strutils, times]
 import parseSEG
@@ -139,10 +142,11 @@ type
     projectUnit*: SurveyUnit ## the unit of the project's survey, `suNotGiven` for none
     maxTraces, maxBytes, budget: int ## the limits, as `gatherWork` found them
 
-  GatherTrace = object
-    keys: TraceKeys
+  GatherTrace* = object
+    ## One trace of a gather as its file gives it, the survey and the station moves joined.
+    keys*: TraceKeys
     groups: set[JoinGroup]      ## what the join changed in the keys (`TraceIndex.joinedGroups`)
-    trace: int32                ## its trace number in its file
+    trace*: int32               ## its trace number in its file
     unit: SurveyUnit            ## the unit its file's header gives its offsets (`suNotGiven`: none)
     survey: bool                ## its offset is the distance between the survey's positions
     angular: bool               ## its offset is a distance of coordinates that are angles
@@ -151,7 +155,7 @@ type
     moved: Option[ReceiverBase] ## its receiver fields before the station moves replaced them
     movedUnit: SurveyUnit       ## the unit of the offset in `moved`
     coordUnit: SurveyUnit       ## the unit of an offset worked out from its coordinates
-    samples: seq[float32]
+    samples*: seq[float32]      ## all its file holds of it; empty until they are read
 
   SensorFamily* = enum
     ## The format a trace's component number is in.
@@ -191,8 +195,17 @@ type
     survey: ptr SurveyGeometry
     full: Atomic[bool] ## set by the job thread alone, once a limit is reached
 
-  GatherRow = object
-    keys: TraceKeys
+  GatherAxis* = object
+    ## The time axis every trace of a gather lies on, set by the first trace it keeps, and how
+    ## many traces were changed to lie on it.
+    intervalUs*: float64
+    t0Ms: float64 ## the time of sample 0 of the gather
+    length*: int ## samples per trace; 0 until a trace was taken
+    padded, cut, shifted, lostEnds: int
+
+  GatherRow* = object
+    ## One trace of a gather, its samples on the gather's axis (`place`).
+    keys*: TraceKeys
     groups: set[JoinGroup]
     # First through last sample in the source file, in ms.
     span: Slice[float64]
@@ -203,21 +216,19 @@ type
     left: bool  ## its offset is in another unit that could not be converted (`settleUnits`)
     moved: Option[ReceiverBase]
     movedUnit, coordUnit: SurveyUnit
-    samples: seq[float32]
-    file: int32 ## index in `Collected.paths`
-    order: int  ## the place in file order
+    samples*: seq[float32]
+    file: int32 ## index in the gather's source files
+    order*: int ## the place in file order
 
   Collected = object
     ## What the job thread has taken so far.
     rows: seq[GatherRow]
     paths: seq[string]
     looks: seq[SourceLook]  ## per path, its stamp, then what is remembered of it
-    intervalUs: float64
-    t0Ms: float64           ## the time of sample 0 of the gather
-    length: int             ## samples per trace; 0 until a trace was taken
+    axis: GatherAxis
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
-    padded, cut, mismatched, notAdded, shifted, lostEnds, twice: int
+    mismatched, notAdded, twice: int
     unit: SurveyUnit        ## the unit of the gather's offsets, `suNotGiven` when not one
     converted: int          ## traces whose offset was converted to `unit`
     unitLeft: int           ## traces left out of the first-break fit for their offset's unit
@@ -336,6 +347,22 @@ func offsetUnitOfTrace*(c: FileCrs; k: TraceKeys): tuple[unit: SurveyUnit; angul
   result = (offsetUnitOf(c), false)
   if derived: result = coordinateUnitOf(c)
 
+func gatherTrace*(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
+    bases: openArray[ReceiverBase]): GatherTrace =
+  ## Trace `trace` of joined `file`, without its samples: `key` are its keys, `bases` the
+  ## receiver fields the station moves replaced in the file, by trace (`OwnJoin.bases`).
+  let unit = offsetUnitOfTrace(crs, key)
+  let groups = file.index.joinedGroups(trace)
+  result = GatherTrace(keys: key, groups: groups, trace: int32(trace), unit: unit.unit,
+    angular: unit.angular, survey: {jgSourceXy, jgReceiverXy} <= groups,
+    coordUnit: coordinateUnitOf(crs).unit)
+  let b = bases.binarySearch(trace, proc (x: ReceiverBase; i: int): int = cmp(x.index, i))
+  if b >= 0:
+    var before = key
+    (before.rcvX, before.rcvY, before.offset) = (bases[b].rcvX, bases[b].rcvY, bases[b].offset)
+    result.moved = some(bases[b])
+    result.movedUnit = offsetUnitOfTrace(crs, before).unit
+
 proc openKeys*(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
   ## is read instead of walking the headers; a walk saves one (a failed save is ignored).
@@ -374,7 +401,6 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
         let file = s.filePtr
         let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not it.cancelled
         let bases = joinOwnFile(file, a.survey, ask.options, ask.moves, progress).bases
-        let coordUnit = coordinateUnitOf(s.crs).unit
         let n = file[].len
         var keys = newSeq[TraceKeys](min(n, KeysChunk))
         var at: seq[int] = @[]
@@ -393,23 +419,11 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
                 unmatched.note(own, ask.sensor)
               else:
                 at.add t + j
-                let traceUnit = offsetUnitOfTrace(s.crs, key)
-                result.traces.add GatherTrace(keys: key,
-                  groups: file[].index.joinedGroups(t + j), trace: int32(t + j),
-                  unit: traceUnit.unit, angular: traceUnit.angular,
-                  survey: {jgSourceXy, jgReceiverXy} <= file[].index.joinedGroups(t + j),
-                  renamed: component != AnyComponent and own.component != component,
-                  byNumber: component != AnyComponent and own.family == sfSegd and
-                    own.kind == ckOther and own.component != 0)
-                result.traces[^1].coordUnit = coordUnit
-                let b = bases.binarySearch(t + j, proc (x: ReceiverBase; i: int): int =
-                  cmp(x.index, i))
-                if b >= 0:
-                  var before = key
-                  (before.rcvX, before.rcvY, before.offset) =
-                    (bases[b].rcvX, bases[b].rcvY, bases[b].offset)
-                  result.traces[^1].moved = some(bases[b])
-                  result.traces[^1].movedUnit = offsetUnitOfTrace(s.crs, before).unit
+                var trace = gatherTrace(file[], s.crs, key, t + j, bases)
+                trace.renamed = component != AnyComponent and own.component != component
+                trace.byNumber = component != AnyComponent and own.family == sfSegd and
+                  own.kind == ckOther and own.component != 0
+                result.traces.add trace
           t += m
         result.elsewhere = unmatched.text(ask.sensor)
         var bytes = 0'i64
@@ -480,6 +494,47 @@ func shiftedBy(x: seq[float32]; by, length: int): seq[float32] =
     let src = j - by
     if src in 0 ..< x.len: result[j] = x[src]
 
+func initGatherAxis*(k: TraceKeys; samples: int): GatherAxis =
+  ## The axis of a gather whose first trace has keys `k` and `samples` samples.
+  GatherAxis(intervalUs: k.intervalUs, t0Ms: k.startMs, length: samples)
+
+func samplesLater(axis: GatherAxis; k: TraceKeys): float64 {.inline.} =
+  ## How many of the axis's samples after its start the trace starts, not rounded.
+  (k.startMs - axis.t0Ms) * 1000.0 / axis.intervalUs
+
+func misfit*(axis: GatherAxis; k: TraceKeys; samples: int): string =
+  ## Why a trace of the axis's interval cannot lie on it without being resampled, or has none
+  ## of its `samples` samples in its window; "" when it can.
+  let off = axis.samplesLater(k)
+  let whole = round(off)
+  if abs(off - whole) > WholeSample:
+    result = "starts " & numText(k.startMs - axis.t0Ms) &
+      " ms from the gather's start, not a whole number of samples"
+  elif not (whole < float64(axis.length) and whole + float64(samples) > 0):
+    result = "starts outside the gather's time window"
+  else: result = ""
+
+proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int): GatherRow =
+  ## Trace `t`, which has no `misfit`, with its samples on the axis: shifted by whole samples,
+  ## padded with zeros and cut as they need, which the axis counts. The row keeps the times
+  ## the samples had in the source file (`Session.sourceSpan`). `file` is the index of the
+  ## trace's file in the gather's source files, `order` the trace's place in file order.
+  let start = t.keys.startMs
+  let by = int(round(axis.samplesLater(t.keys)))
+  let count = t.samples.len
+  if count < axis.length: inc axis.padded
+  elif count > axis.length: inc axis.cut
+  if by != 0:
+    inc axis.shifted
+    if by < 0 or by + count > axis.length: inc axis.lostEnds
+    t.samples = t.samples.shiftedBy(by, axis.length)
+  else: t.samples.setLen axis.length
+  t.keys.t0Ms = axis.t0Ms
+  result = GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
+    span: start .. start + float64(count - 1) * (axis.intervalUs / 1000), unit: t.unit,
+    survey: t.survey, angular: t.angular, moved: t.moved, movedUnit: t.movedUnit,
+    coordUnit: t.coordUnit, samples: move t.samples, file: file, order: order)
+
 proc add(c: var Collected; path: string; part: sink GatherPart) =
   ## Takes the traces file `path` gave, in file order.
   if part.stopped: inc c.notAdded
@@ -501,54 +556,60 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
       var added = 0
       for t in part.traces.mitems:
         let usable = t.samples.len > 0 and t.keys.intervalUs.validInterval
-        if c.length == 0 and usable:
-          c.length = t.samples.len
-          c.intervalUs = t.keys.intervalUs
-          c.t0Ms = t.keys.startMs
+        if c.axis.length == 0 and usable:
+          c.axis = initGatherAxis(t.keys, t.samples.len)
         if t.samples.len == 0:
           inc c.mismatched # a trace with no samples says nothing
           named = true
         elif not t.keys.intervalUs.validInterval:
           nameOnce "sample interval not given"
-        elif t.keys.intervalUs != c.intervalUs:
+        elif t.keys.intervalUs != c.axis.intervalUs:
           nameOnce "sample interval " & numText(t.keys.intervalUs / 1000) &
               " ms, the gather's is " &
-            numText(c.intervalUs / 1000) & " ms"
+            numText(c.axis.intervalUs / 1000) & " ms"
         else:
-          let off = (t.keys.startMs - c.t0Ms) * 1000.0 / c.intervalUs               ## samples later
-          let whole = round(off)
-          if abs(off - whole) > WholeSample:
-            nameOnce "starts " & numText(t.keys.startMs - c.t0Ms) &
-              " ms from the gather's start, not a whole number of samples"
-          elif int(whole) >= c.length or int(whole) + t.samples.len <= 0:
-            nameOnce "starts outside the gather's time window"
-          elif not c.fits(c.length):
+          let why = c.axis.misfit(t.keys, t.samples.len)
+          if why.len > 0: nameOnce why
+          elif not c.fits(c.axis.length):
             c.capped = if c.rows.len >= c.maxTraces: "the limit of " & plural(c.maxTraces, "trace")
                        else: "the memory limit of " &
                          formatSize(c.maxBytes, includeSpace = true) & " of samples"
             inc c.notAdded
             break
           else:
-            let start = t.keys.startMs
-            let span = start .. start + float64(t.samples.len - 1) * (c.intervalUs / 1000)
-            if t.samples.len < c.length: inc c.padded
-            elif t.samples.len > c.length: inc c.cut
-            if whole != 0:
-              inc c.shifted
-              if whole < 0 or int(whole) + t.samples.len > c.length: inc c.lostEnds
-              t.samples = t.samples.shiftedBy(int(whole), c.length)
-            else: t.samples.setLen c.length
-            t.keys.t0Ms = c.t0Ms
-            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace, span: span,
-              unit: t.unit, survey: t.survey, angular: t.angular,
-              samples: move t.samples, file: file, order: c.rows.len, moved: t.moved,
-              movedUnit: t.movedUnit, coordUnit: t.coordUnit)
-            inc added
             if t.renamed: inc c.renamed
             if t.byNumber: inc c.byNumber
+            c.rows.add c.axis.place(move t, file, c.rows.len)
+            inc added
       if added > 0:
         c.paths.add path
         c.looks.add move part.look
+
+func lengthWords(axis: GatherAxis): string =
+  ## How many traces were padded or cut to the axis's length; "" for none.
+  if axis.padded > 0 or axis.cut > 0:
+    result = " The gather has " & plural(axis.length, "sample") & " per trace, as the first " &
+      "file has:"
+    if axis.padded > 0:
+      result.add " " & plural(axis.padded, "shorter trace") & " padded with zeros"
+    if axis.padded > 0 and axis.cut > 0: result.add ","
+    if axis.cut > 0: result.add " " & plural(axis.cut, "longer trace") & " cut"
+    result.add "."
+
+func shiftWords(axis: GatherAxis): string =
+  ## How many traces were shifted onto the axis, and how many lost samples by it; "" for none.
+  if axis.shifted > 0:
+    result = " " & plural(axis.shifted, "trace") & " start" &
+      (if axis.shifted == 1: "s" else: "") & " at another time and " &
+      (if axis.shifted == 1: "was" else: "were") & " shifted to the gather's"
+    if axis.lostEnds > 0:
+      result.add "; " & $axis.lostEnds & " of them lost samples at an end"
+    result.add "."
+
+func axisWords*(axis: GatherAxis): string =
+  ## What was done to the traces for them to lie on the axis, a space before each sentence;
+  ## "" when nothing was.
+  axis.lengthWords & axis.shiftWords
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
@@ -584,13 +645,7 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     result.add " " & plural(c.byNumber, "SEG-D trace") &
       (if c.byNumber == 1: " was taken by number, its" else: " were taken by number, their") &
       " sensor not stated."
-  if c.padded > 0 or c.cut > 0:
-    result.add " The gather has " & plural(c.length, "sample") & " per trace, as the first " &
-      "file has:"
-    if c.padded > 0: result.add " " & plural(c.padded, "shorter trace") & " padded with zeros"
-    if c.padded > 0 and c.cut > 0: result.add ","
-    if c.cut > 0: result.add " " & plural(c.cut, "longer trace") & " cut"
-    result.add "."
+  result.add c.axis.lengthWords
   if c.converted > 0:
     result.add " " & plural(c.converted, "trace") & "'s offset" &
       (if c.converted == 1: " was" else: "s were") & " converted to " & $c.unit &
@@ -604,13 +659,7 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     result.add " The unit of the offsets is not known: no project unit, and no file names one."
   if c.unit == suUsFeet:
     result.add " The offsets are in US survey feet, which the gather's header can only call feet."
-  if c.shifted > 0:
-    result.add " " & plural(c.shifted, "trace") & " start" & (if c.shifted == 1: "s" else: "") &
-      " at another time and " & (if c.shifted == 1: "was" else: "were") &
-      " shifted to the gather's"
-    if c.lostEnds > 0:
-      result.add "; " & $c.lostEnds & " of them lost samples at an end"
-    result.add "."
+  result.add c.axis.shiftWords
   if c.capped.len > 0:
     result.add " Stopped at " & c.capped & ": the traces of " &
       plural(c.notAdded, "later file") & " (or the rest of one) were not added."
@@ -706,49 +755,51 @@ func compareRows(a, b: GatherRow): int =
   if result == 0: result = cmp(a.keys.srcPoint, b.keys.srcPoint)
   if result == 0: result = cmp(a.order, b.order)
 
-proc buildSession(c: var Collected; ask: GatherAsk): Session =
-  ## The gather's traces as an in-memory SEG-Y file, opened and marked as a gather.
-  let title = gatherTitle(ask.line, ask.point)
+proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
+    paths: seq[string]; unit: SurveyUnit; sorting: int16): Session =
+  ## `rows`, in the order given, as an in-memory SEG-Y file, opened and marked as a gather
+  ## titled `title` of the files `paths`. `unit` is the unit of the offsets, `sorting` the
+  ## binary header's trace sorting code. The keys are the rows' own, so one ensemble needs one
+  ## ensemble number there. Gives the rows' samples back as they are written. A cancel raises
+  ## `JobCancelledError`.
   let key = freshGatherKey(title)
-  c.rows.sort(compareRows)
-  let system = case c.unit
+  let system = case unit
     of suMetres: 1'i16
     of suFeet, suUsFeet: 2'i16
     else: 0'i16
-  var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 6, measurementSystem: system),
-    key)
-  for r in c.rows:
-    var k = r.keys
-    k.intervalUs = c.intervalUs
-    k.ensemble = ask.point # one ensemble: the receiver's
-    w.writeTrace(k, r.samples)
+  var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: sorting,
+    measurementSystem: system), key)
+  for r in rows.mitems:
+    ctx.checkCancelled()
+    w.writeTrace(r.keys, r.samples)
+    reset(r.samples)
   var bytes = w.finishBytes()
   let size = int64(bytes.len)
   var opened = openSeismicBytes(move bytes, key, keys = true)
-  # What the SEG-Y headers cannot hold (stations, the receiver's index) is the source traces'
-  # own: set on the keys the viewer reads.
-  for i, r in c.rows:
-    var k = r.keys
-    k.intervalUs = c.intervalUs
-    k.ensemble = ask.point
-    opened.mindex.keys[i] = k
-    opened.mindex.markJoined(i, r.groups) # the survey's positions stay known as its own
-  result = newSession(key, opened, size, getTime())
-  var fileOf, traceOf = newSeq[int32](c.rows.len)
-  var spans = newSeq[Slice[float64]](c.rows.len)
-  for i, r in c.rows:
-    (fileOf[i], traceOf[i], spans[i]) = (r.file, r.trace, r.span)
+  var fileOf, traceOf = newSeq[int32](rows.len)
+  var spans = newSeq[Slice[float64]](rows.len)
+  var scale = newSeq[float64](rows.len)
   var left: seq[int] = @[]
-  for i, r in c.rows:
-    if r.left: left.add i
   var moved: seq[ReceiverBase] = @[]
-  var scale = newSeq[float64](c.rows.len)
-  for i, r in c.rows:
-    scale[i] = intoUnit(r.coordUnit, c.unit)
+  for i, r in rows:
+    # What the SEG-Y headers cannot hold (stations, the receiver's index) is the source
+    # traces' own: set on the keys the viewer reads.
+    opened.mindex.keys[i] = r.keys
+    opened.mindex.markJoined(i, r.groups) # the survey's positions stay known as its own
+    (fileOf[i], traceOf[i], spans[i]) = (r.file, r.trace, r.span)
+    scale[i] = intoUnit(r.coordUnit, unit)
+    if r.left: left.add i
     if r.moved.isSome:
       moved.add r.moved.get
       moved[^1].index = i
-  result.asGathered(title, c.paths, fileOf, traceOf, left, moved, scale, spans)
+  result = newSession(key, opened, size, getTime())
+  result.asGathered(title, paths, fileOf, traceOf, left, moved, scale, spans)
+
+proc buildSession(ctx: JobContext; c: var Collected; ask: GatherAsk): Session =
+  ## The gather's traces by record time, one ensemble: the receiver's.
+  c.rows.sort(compareRows)
+  for r in c.rows.mitems: r.keys.ensemble = ask.point
+  result = gatherSession(ctx, gatherTitle(ask.line, ask.point), c.rows, c.paths, c.unit, 6)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =
@@ -821,7 +872,7 @@ proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork {.jobMaker.} =
     if kept > 0:
       ctx.setPhase "making the gather"
       {.cast(gcsafe).}:
-        made = buildSession(c, mine)
+        made = buildSession(ctx, c, mine)
     ctx.checkCancelled()
     clearCycleRoots() # the UI thread may release the file's objects at once
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")

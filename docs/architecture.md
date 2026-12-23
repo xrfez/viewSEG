@@ -1044,7 +1044,9 @@ so the wait the user notices is never behind a long job.
   selection, fold included when a grid is given. A receiver split over several files is then one
   receiver. The report is the same with or without them; a mixed selection gives no rows.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
-  survey fold bin in memory, with source trace indices and kill marks in offset order.
+  survey fold bin in memory, with source trace indices and kill marks in offset order. Its
+  time axis and the session it makes are the receiver gather's code (`core/receivergather`:
+  `GatherAxis`, `gatherSession`).
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued

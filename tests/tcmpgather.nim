@@ -4,9 +4,10 @@
 ## Removing either kill source, station moves, component selection or the skip count failed.
 ## Removing interval checks or limits and reversing rows with several workers failed.
 ## Removing refusals for missing relations or an invalid bin failed, as did publishing on cancel.
+## With each trace on its own start, "the spikes are not on one line".
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 
-import std/[assertions, options, os, sequtils, strutils, tempfiles, times]
+import std/[assertions, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
 import processSEG/adapters
 import processSEG/qc/fold
@@ -84,6 +85,92 @@ proc actualCount(jobs: Jobs; ask: CmpGatherAsk): int =
   let info = jobs.done(id)
   doAssert info.state == jsDone, info.error
   result = int(counts.fold.toFlatSeq[ask.inline * ask.grid.crosslines + ask.crossline])
+
+proc writeOne(path: string; channel: int; samples: seq[float32]; startMs = 0.0; interval = 2000.0;
+    offset = NaN; system = 0'i16): CmpGatherFile =
+  ## One live trace of record 1. Channels 1 and 2 are 20 and 10 from the source, in one bin.
+  var writer = openSeismicWriter(path, SegyOutputOptions(measurementSystem: system))
+  var k = initTraceKeys()
+  k.record = 1
+  k.channel = float64(channel)
+  k.status = tsLive
+  k.t0Ms = startMs
+  k.intervalUs = interval
+  if not offset.isNaN: k.offset = offset
+  writer.writeTrace(k, samples)
+  doAssert writer.close().len == 0
+  result = CmpGatherFile(path: path, size: getFileSize(path))
+
+proc line(s: Session; trace: int): seq[float32] =
+  ## Every sample of one trace of the gather.
+  var log: DiagLog
+  result = s.file.readTraces([trace], 0..<int(s.file.index.entries[trace].numSamples),
+    log).toFlatSeq
+
+proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  ## A spike at 6 ms of source time stands on one sample whatever its file's start.
+  let zero = writeOne(dir / "zero.sgy", 2, @[0'f32, 0, 0, 9])
+  let late = writeOne(dir / "late.sgy", 2, @[0'f32, 9, 0, 0], startMs = 4)
+  var ask = base
+  ask.files = @[zero, late]
+  let got = jobs.collect(ask).answer
+  doAssert got.session.line(0) == @[0'f32, 0, 0, 9] and
+    got.session.line(1) == @[0'f32, 0, 0, 9], "the spikes are not on one line"
+  for i in 0..1:
+    doAssert got.session.file.traceKeys(i).t0Ms == 0, "a start is not the gather's"
+  doAssert got.session.sourceSpan(0) == 0.0..6.0 and got.session.sourceSpan(1) == 4.0..10.0,
+    "the source's own times are lost"
+  doAssert "1 trace starts at another time and was shifted to the gather's; 1 of them lost " &
+    "samples at an end." in got.said, got.said
+  # the first trace kept sets the start, also when it is the later one
+  ask.files = @[late, zero]
+  let other = jobs.collect(ask).answer
+  doAssert other.session.line(0) == @[0'f32, 9, 0, 0] and
+    other.session.line(1) == @[0'f32, 9, 0, 0] and
+    other.session.file.traceKeys(1).t0Ms == 4, "an earlier start was not cut"
+
+  # a part of a sample away, or wholly outside: left out and named, nothing is resampled
+  ask.files = @[zero, writeOne(dir / "part.sgy", 2, @[0'f32, 9, 0, 0], startMs = 1),
+    writeOne(dir / "far.sgy", 2, @[0'f32, 9, 0, 0], startMs = 8), late]
+  let some = jobs.collect(ask).answer
+  doAssert some.session.rows.mapIt(it.path) == @["zero.sgy", "late.sgy"], "a misfit was taken"
+  doAssert "part.sgy (1 trace, it starts 1 ms from the gather's start, not a whole number of " &
+    "samples)" in some.said, some.said
+  doAssert "far.sgy (1 trace, it starts outside the gather's time window)" in some.said, some.said
+  # a trace left out takes no room in the limits
+  ask.maxTraces = 2
+  doAssert jobs.collect(ask).answer.session.rows.len == 2, "a misfit used up the trace limit"
+  ask.maxTraces = 0
+
+  # one length: the first trace's
+  ask.files = @[zero, writeOne(dir / "short.sgy", 2, @[1'f32, 2]),
+    writeOne(dir / "long.sgy", 2, @[1'f32, 2, 3, 4, 5, 6])]
+  let lengths = jobs.collect(ask).answer
+  doAssert lengths.session.line(1) == @[1'f32, 2, 0, 0] and
+    lengths.session.line(2) == @[1'f32, 2, 3, 4], "the lengths are not the gather's"
+  doAssert "The gather has 4 samples per trace, as the first file has: 1 shorter trace padded " &
+    "with zeros, 1 longer trace cut." in lengths.said, lengths.said
+  # the padded length counts against the byte limit, and so does a trace read whole to be cut
+  ask.maxBytes = 28
+  let padded = jobs.collect(ask).answer
+  doAssert padded.session.rows.len == 1 and "short.sgy (1 trace beyond the limits)" in
+    padded.said, "a padded trace passed the byte limit: " & padded.said
+  ask.files = @[ask.files[1], ask.files[2]]
+  ask.maxBytes = 20
+  let whole = jobs.collect(ask).answer
+  doAssert whole.session.rows.len == 1 and "long.sgy (1 trace beyond the limits)" in whole.said,
+    "a longer trace passed the byte limit: " & whole.said
+
+  # no start given (no file format gives one through its default reading) counts as 0
+  var unknown = initTraceKeys()
+  unknown.intervalUs = 2000
+  doAssert unknown.t0Ms.isNaN
+  var at4 = unknown
+  at4.t0Ms = 4
+  var axis = initGatherAxis(unknown, 4)
+  let row = axis.place(GatherTrace(keys: at4, samples: @[0'f32, 9, 0, 0]), 0, 0)
+  doAssert row.keys.t0Ms == 0 and row.samples == @[0'f32, 0, 0, 9], "an unknown start is not 0"
+  doAssert initGatherAxis(at4, 4).misfit(unknown, 4) == "", "an unknown start fits nowhere"
 
 proc main*() =
   let dir = createTempDir("viewseg-cmp-", "")
@@ -165,6 +252,8 @@ proc main*() =
       "a.sgy (2 traces beyond the limits)" in byBytes.said and
       "b.sgy (3 traces beyond the limits)" in byBytes.said, "sample byte limit"
 
+  startTimes(jobs, ask, dir)
+
   block noRelations:
     var empty = initSurveyGeometry()
     var missing = ask
@@ -199,6 +288,24 @@ proc main*() =
     doAssert jobs.done(id).state == jsDone and got.answer.looks.mapIt(it.path) == @[b.path] and
       "a.sgy (it changed after its positions were read)" in got.answer.said,
       "a source replaced after the key scan must be left out"
+
+  block unreadStart:
+    # a file whose samples cannot be read sets no axis: the next one does
+    const phase = "reading samples from late-first.sgy"
+    let first = writeOne(dir / "late-first.sgy", 2, @[0'f32, 9, 0, 0], startMs = 4)
+    var asked = ask
+    asked.files = @[first, writeOne(dir / "zero.sgy", 2, @[0'f32, 0, 0, 9])]
+    holdStep(phase)
+    defer: releaseStep(phase)
+    var got: Run
+    let id = jobs.submit(cmpGatherSpec(asked), cmpGatherWork(asked, addr got, receive))
+    doAssert waitUntil(id in inStep(phase)), "CMP job did not reach the sample read"
+    discard writeOne(first.path, 2, @[0'f32, 9, 0, 0, 0, 0], startMs = 4)
+    releaseStep(phase)
+    doAssert jobs.done(id).state == jsDone and got.answer.session.rows.len == 1 and
+      got.answer.session.line(0) == @[0'f32, 0, 0, 9] and
+      got.answer.session.file.traceKeys(0).t0Ms == 0 and "shifted" notin got.answer.said,
+      "a file that was left out set the time axis: " & got.answer.said
 
   block cancel:
     const phase = "publishing the CMP gather"

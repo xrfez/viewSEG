@@ -1,4 +1,9 @@
 ## Collects a common-midpoint bin as an in-memory seismic session.
+##
+## The traces lie on one time axis by the receiver gather's rule (`GatherAxis`): the first trace
+## kept sets the start, the interval and the length. A trace that starts at another time is
+## shifted by whole samples, padded or cut; one that would have to be resampled, or that has no
+## sample in the window, is left out and its file named. An unknown start counts as 0.
 
 import std/[algorithm, math, options, os, times]
 import parseSEG
@@ -44,10 +49,8 @@ type
     ## Receives the answer on the job thread. Queue it to show it on another thread.
 
   Candidate = object
-    keys: TraceKeys
-    groups: set[JoinGroup]
-    base: Option[ReceiverBase]
-    trace, samples: int
+    trace: GatherTrace ## Without its samples.
+    samples: int       ## How many its file holds.
     killed: bool
 
   FileScan = object
@@ -62,12 +65,13 @@ type
     ask: ptr CmpGatherAsk
     bin, maxTraces: int
 
-  SampleRow = typeof(readTraces(default(SeismicFile), [0], 0..0))
-
-  Row = object
-    trace: Candidate
-    source: int32
-    samples: SampleRow
+  Fit = object
+    ## What of one file's scan the gather takes.
+    axis: GatherAxis ## The gather's, set by the file's first trace when it had none.
+    kept: seq[int]   ## Indices in `FileScan.candidates`.
+    misfits: int     ## Traces that cannot lie on the axis.
+    why: string      ## Why the first of them cannot.
+    limited: bool    ## A limit was reached.
 
 static:
   doAssert plainData(FileScan)
@@ -115,13 +119,10 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
               else:
                 inc result.matches
                 if result.candidates.len < args.maxTraces:
-                  let base = joined.bases.binarySearch(t, proc (b: ReceiverBase; i: int): int =
-                    cmp(b.index, i))
                   let killed = source.kills.binarySearch(t) >= 0 or
                     (rulesKill and ask.rules.ruleHolds(file[], t, rkKilled))
-                  result.candidates.add Candidate(keys: k, groups: file[].index.joinedGroups(t),
-                    trace: t, samples: samples, killed: killed,
-                    base: if base >= 0: some(joined.bases[base]) else: none(ReceiverBase))
+                  result.candidates.add Candidate(samples: samples, killed: killed,
+                    trace: gatherTrace(file[], s.crs, k, t, joined.bases))
       if result.candidates.len > 0:
         result.identity = quickIdentity(source.path, result.modified)
         if result.identity.size != s.size or result.modified != s.modified:
@@ -130,8 +131,28 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
     s = nil
     clearCycleRoots()
 
-proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan;
-    kept: int; source: int32; look: var SourceLook): seq[Row] =
+func fit(scan: FileScan; axis: GatherAxis; rows, maxTraces: int; maxBytes: int64): Fit =
+  ## The traces of `scan` that fit on `axis` and, after `rows` traces, within the limits.
+  result = Fit(axis: axis)
+  for i, candidate in scan.candidates:
+    if result.axis.length == 0:
+      result.axis = initGatherAxis(candidate.trace.keys, candidate.samples)
+    let why = result.axis.misfit(candidate.trace.keys, candidate.samples)
+    let count = rows + result.kept.len + 1
+    if why.len > 0:
+      if result.misfits == 0: result.why = why
+      inc result.misfits
+    # A trace is read whole before it is cut to the axis.
+    elif count > maxTraces or int64(candidate.samples) * sizeof(float32) > maxBytes or
+        int64(count) * int64(result.axis.length) * sizeof(float32) > maxBytes:
+      result.limited = true
+      break
+    else: result.kept.add i
+
+proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan; fit: Fit;
+    source: int32; order: int; look: var SourceLook): tuple[axis: GatherAxis;
+    rows: seq[GatherRow]] =
+  ## The kept traces of `path` on the gather's axis, and that axis with them counted.
   # The key scan closed its file. Check the stamp before reopening for samples.
   let before = fs.getFileInfo(path)
   if before.size != scan.identity.size or before.lastWriteTime != scan.modified:
@@ -144,59 +165,41 @@ proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan;
   var file = openSeismic(path, progress = progress,
     opts = OpenOptions(cache: cache, vendors: currentVendors()))
   defer: file.close()
-  result = newSeqOfCap[Row](kept)
-  for i in 0..<kept:
+  result = (fit.axis, newSeqOfCap[GatherRow](fit.kept.len))
+  for i in fit.kept:
     ctx.checkCancelled()
-    let row = scan.candidates[i]
+    var trace = scan.candidates[i].trace
+    let count = scan.candidates[i].samples
     if not file.inMemory: fs.mappedRead(path)
     var log: DiagLog
-    let samples = file.readTraces([row.trace], 0..<row.samples, log)
+    let samples = file.readTraces([int(trace.trace)], 0..<count, log)
     let cut = cutWhy(file)
     if cut.len > 0:
       raise newException(IOError, cut)
     if log.hasErrors:
       raise newException(IOError, "a trace could not be read")
-    result.add Row(trace: row, source: source, samples: samples)
+    trace.samples = @(rowBlock(samples).rowPtr(0).toOpenArray(0, count - 1))
+    result.rows.add result.axis.place(trace, source, order + result.rows.len)
   look = SourceLook(path: path, traces: scan.traceCount)
   look.identity = quickIdentity(path, look.modified)
   if look.identity != scan.identity or look.modified != scan.modified:
     raise newException(IOError, "it changed after its positions were read")
 
-func compareOffset(a, b: Row): int =
-  let x = if a.trace.keys.offset.isNaN: Inf else: a.trace.keys.offset
-  let y = if b.trace.keys.offset.isNaN: Inf else: b.trace.keys.offset
+func compareOffset(a, b: GatherRow): int =
+  let x = if a.keys.offset.isNaN: Inf else: a.keys.offset
+  let y = if b.keys.offset.isNaN: Inf else: b.keys.offset
   result = cmp(x, y)
 
-proc build(ctx: JobContext; title: string; bin: int; rows: var seq[Row]; paths: seq[string];
-    killed: var seq[int]): Session =
+proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
+    killedAt: seq[bool]; paths: seq[string]; killed: var seq[int]): Session =
   # Stable sort keeps ties in file order, then trace order.
   rows.sort(compareOffset)
-  let key = freshGatherKey(title)
-  var writer = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 2), key)
-  var fileOf, traceOf = newSeq[int32](rows.len)
-  var moved: seq[ReceiverBase] = @[]
   for i, row in rows.mpairs:
-    ctx.checkCancelled()
     # The CMP bin is one record. Source records are reachable through trace provenance.
-    row.trace.keys.ensemble = float64(bin + 1)
-    row.trace.keys.record = row.trace.keys.ensemble
-    let samples = rowBlock(row.samples).rowPtr(0)
-    writer.writeTrace(row.trace.keys, samples.toOpenArray(0, row.trace.samples - 1))
-    reset(row.samples)
-    (fileOf[i], traceOf[i]) = (row.source, int32(row.trace.trace))
-    if row.trace.killed: killed.add i
-    if row.trace.base.isSome:
-      var base = row.trace.base.get
-      base.index = i
-      moved.add base
-  let bytes = writer.finishBytes()
-  let size = int64(bytes.len)
-  var file = openSeismicBytes(bytes, key, keys = true)
-  for i, row in rows:
-    file.mindex.keys[i] = row.trace.keys
-    file.mindex.markJoined(i, row.trace.groups)
-  result = newSession(key, file, size, getTime())
-  result.asGathered(title, paths, fileOf, traceOf, moved = moved)
+    row.keys.ensemble = float64(bin + 1)
+    row.keys.record = row.keys.ensemble
+    if killedAt[row.order]: killed.add i
+  result = gatherSession(ctx, title, rows, paths, suNotGiven, 2)
 
 proc note(findings: var string; path, problem: string) =
   findings.add " " & path.extractFilename & " (" & problem & ")."
@@ -207,7 +210,7 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
     reply: CmpGatherReply): JobWork {.jobMaker.} =
   ## Collects live or unknown-status traces in one survey bin, including killed traces.
   ## Keeps a prefix in file and trace order within the limits, then sorts it by offset.
-  ## The first contributing file sets the sample interval. Source sample axes stay intact.
+  ## The first contributing trace sets the time axis. `Session.sourceSpan` gives a trace's own.
   ## The caller keeps target alive until work returns. Refusal or cancellation gives no reply.
   let maxTraces = if ask.maxTraces > 0: min(ask.maxTraces, gatherTraces) else: gatherTraces
   let maxBytes = if ask.maxBytes > 0: min(ask.maxBytes, gatherBytes) else: gatherBytes
@@ -227,12 +230,12 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
     var args = ScanArgs(ask: addr mine, bin: bin, maxTraces: maxTraces)
     var costs = newSeq[int64](mine.files.len)
     for i, f in mine.files: costs[i] = max(0'i64, f.size)
-    var rows: seq[Row] = @[]
+    var rows: seq[GatherRow] = @[]
+    var killedAt: seq[bool] = @[] # by `GatherRow.order`
     var paths: seq[string] = @[]
     var answer = CmpGatherResult()
     var findings = ""
-    var interval = 0.0
-    var bytes = 0'i64
+    var axis = GatherAxis()
     var full = false
 
     proc take(i: int; outcome: sink ItemOutcome[FileScan]) {.closure, gcsafe.} =
@@ -247,32 +250,30 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
           findings.note(path, traces(part.badInterval) & " with missing samples or a different " &
             "sample interval within the file")
         if part.matches > 0:
-          if interval > 0 and part.interval != interval:
+          if axis.length > 0 and part.interval != axis.intervalUs:
             findings.note(path, traces(part.matches) & " left out at " &
-              $(part.interval / 1000) & " ms, gather interval " & $(interval / 1000) &
+              $(part.interval / 1000) & " ms, gather interval " & $(axis.intervalUs / 1000) &
               " ms, nothing is resampled")
           else:
-            var kept = 0
-            var nextBytes = bytes
-            var limited = full
-            for candidate in part.candidates:
-              if full or rows.len + kept >= maxTraces or
-                  int64(candidate.samples) * sizeof(float32) > maxBytes - nextBytes:
-                limited = true
-                break
-              nextBytes += int64(candidate.samples) * sizeof(float32)
-              inc kept
-            if part.matches > kept:
-              findings.note(path, traces(part.matches - kept) & " beyond the limits")
-            if kept > 0:
+            var fit = Fit(axis: axis, limited: true)
+            if not full: fit = part.fit(axis, rows.len, maxTraces, maxBytes)
+            if fit.misfits > 0:
+              findings.note(path, traces(fit.misfits) &
+                (if fit.misfits == 1: ", it " else: ", the first ") & fit.why)
+            let beyond = part.matches - fit.kept.len - fit.misfits
+            if beyond > 0:
+              findings.note(path, traces(beyond) & " beyond the limits")
+            if fit.kept.len > 0:
               try:
                 var look = SourceLook()
                 ctx.setPhase "reading samples from " & path.extractFilename
                 {.cast(gcsafe).}:
-                  rows.add readSamples(ctx, path, mine.cacheDir, part, kept, int32(paths.len), look)
-                bytes = nextBytes
-                interval = part.interval
-                full = limited
+                  let read = readSamples(ctx, path, mine.cacheDir, part, fit, int32(paths.len),
+                    rows.len, look)
+                axis = read.axis
+                rows.add read.rows
+                for i in fit.kept: killedAt.add part.candidates[i].killed
+                full = fit.limited
                 paths.add path
                 answer.looks.add look
               except SegCancelledError:
@@ -283,7 +284,7 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
                 findings.note(path, e.msg)
               ctx.setPhase "scanning for " & title
             else:
-              full = limited
+              full = fit.limited
       elif outcome.failure.cancelled:
         raise newException(JobCancelledError, "cancelled")
       else:
@@ -298,9 +299,9 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
       ctx.setPhase "making the CMP gather"
       {.cast(gcsafe).}:
         lookUpSources(answer.looks, mine.access)
-        answer.session = build(ctx, title, bin, rows, paths, answer.killed)
+        answer.session = build(ctx, title, bin, rows, killedAt, paths, answer.killed)
     answer.said = title & " gathered " & traces(rows.len) & " from " & $paths.len &
-      (if paths.len == 1: " file." else: " files.") & findings
+      (if paths.len == 1: " file." else: " files.") & findings & axis.axisWords
     clearCycleRoots()
     ctx.setPhase "publishing the CMP gather"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
