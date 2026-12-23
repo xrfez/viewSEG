@@ -262,7 +262,9 @@ open cross-correlation using that choice says its name and stops drawing unless 
 its file is closed it names no reference and says only that none is chosen.
 Cross-correlation, Envelope and Vibrator signature windows using the record's own
 reference keep their plots. A deletion notice in Cross-correlation or Vibrator signature
-goes away when the window shows a result made with another reference.
+goes away with the first result worked out after the deletion, whichever reference it uses. A
+Vibrator signature that is not frozen is worked out again at once, against the recorded
+reference, or the aux reference.
 
 ## Store a trace
 

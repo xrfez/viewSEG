@@ -180,6 +180,7 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
     elif state.plots[w].view == avVibrator and state.plots[w].params.projectReference:
       state.plots[w].goneNote = sentence &
         " The choice is the recorded reference, or the aux reference."
+      state.plots[w].goneGen = state.plots[w].asked
       state.plots[w].result.note = state.plots[w].goneNote
       inc state.plots[w].revision
 

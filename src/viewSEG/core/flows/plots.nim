@@ -2150,14 +2150,14 @@ proc closePlot*(state: var AppState; cmd: Command) =
 
 proc takeAnalysis*(state: var AppState; m: sink Msg) =
   ## Takes the numbers and reference together for a still open window showing an older answer.
-  ## An answer naming a reference clears the previous deletion notice.
+  ## The first answer asked for after a deletion clears its notice, whatever reference it used.
   let w = state.findPlot(m.analysis.id)
   if w >= 0 and m.analysis.gen >= state.plots[w].since and
       m.analysis.gen <= state.plots[w].asked and m.analysis.gen > state.plots[w].result.gen:
     template pw: untyped = state.plots[w]
     pw.waiting = m.analysis.gen < pw.asked
     pw.result = move m.analysis
-    if pw.result.reference.len > 0: pw.goneNote = ""
+    if pw.result.gen > pw.goneGen: pw.goneNote = ""
     inc pw.revision
     if pw.result.warning.len > 0 and pw.result.problem.len == 0 and pw.traces.len > 0:
       # said in Messages once for the file, not at every redraw of the window

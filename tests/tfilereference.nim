@@ -7,6 +7,8 @@
 ## Deleting the project choice used to erase an own-reference correlation and put a
 ## deletion notice on a vibrator signature using its recorded trace.
 ## Accepting a named answer without clearing goneNote kept the deletion notice over it.
+## Clearing it only for an answer that names a reference kept it over a record pilot's and the
+## recorded reference's; clearing it for any answer lost it to one asked before the deletion.
 ## Following a new choice after close used to name it on an empty correlation.
 ## With a file closed, a rename or an unrelated deletion used to blank every window, a choice
 ## blanked those that do not use it, and a deletion left its name on the correlation.
@@ -306,9 +308,15 @@ proc main*() =
       st.apply Command(kind: ckSelectReference, refId: sweepB)
       st.openReferences(base, false)
       st.apply Command(kind: ckDeleteReference, refId: sweepB)
-      doAssert st.settle(st.chosenReference == "" and st.answered(2))
+      doAssert st.settle(st.chosenReference == "")
+      doAssert st.plots[2].waiting, "the vibrator signature was not asked again"
       for w in [0, 2]:
         doAssert "sweep B" in st.plots[w].goneNote, "the deletion notice left too early"
+      # the recorded reference has no archive name, and its answer ends the notice too
+      doAssert st.settle(st.answered(2))
+      doAssert st.plots[2].reference == "" and st.plots[2].result.plots.len > 0
+      doAssert st.plots[2].goneNote == "", "the notice outlived the recorded reference's answer"
+      doAssert "sweep B" in st.plots[0].goneNote, "nothing was asked for the correlation yet"
       st.apply Command(kind: ckSelectReference, refId: sweepA)
       doAssert st.settle(st.answered(0) and st.answered(2))
       for w in [0, 2]:
@@ -316,6 +324,58 @@ proc main*() =
         doAssert "sweep A" in answer.reference and answer.plots.len > 0
         doAssert st.plots[w].goneNote == "", "the deletion notice hid the new answer"
         doAssert answer.note.len > 0 and "sweep B" notin answer.note, answer.note
+      discard st.shutdown()
+
+  block a_record_pilot_retires_the_notice:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "record pilot",
+        aux: true, trace: 1, startMs: 0, spanMs: 1000))
+      doAssert st.settle(st.references.entries.len == 2)
+      let pilot = st.references.entries.filterIt(it.name == "record pilot")[0].id
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      st.openReferences(base, false)
+      st.apply Command(kind: ckDeleteReference, refId: sweepA)
+      doAssert st.settle(st.chosenReference == "")
+      for w in [0, 2]: doAssert "sweep A" in st.plots[w].goneNote
+      st.apply Command(kind: ckSelectReference, refId: pilot)
+      doAssert st.settle((0..2).allIt(st.answered(it)))
+      for w in [0, 2]:
+        doAssert st.plots[w].result.plots.len > 0
+        doAssert st.plots[w].goneNote == "", "window " & $w & " still says " & st.plots[w].goneNote
+      doAssert st.plots[2].reference == "", st.plots[2].reference
+      discard st.shutdown()
+
+  block an_answer_asked_before_the_deletion_keeps_the_notice:
+    # Both messages are held back, then taken in one drain with the deletion first.
+    withFixtures fx:
+      privateAccess(AppState)
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+        plotTraces: @[base, base + 1, base + 2, base + 3])
+      st.apply Command(kind: ckDeleteReference, refId: sweepA)
+      var others, analyses, posted: seq[Msg] = @[]
+      proc bothPosted(): bool =
+        st.inbox.drainInto(posted)
+        for m in posted.mitems:
+          if m.kind == mkAnalysis: analyses.add move m
+          else: others.add move m
+        result = analyses.len > 0 and
+          others.anyIt(it.kind == mkReferences and it.refNews.act == raDeleted)
+      doAssert waitUntil(bothPosted())
+      for m in others.mitems: st.inbox.poster.post move m
+      for m in analyses.mitems: st.inbox.poster.post move m
+      discard st.drainInbox()
+      doAssert st.chosenReference == "" and "sweep A" in st.plots[0].reference
+      doAssert st.plots[0].waiting, "the vibrator signature was not asked again"
+      doAssert "sweep A" in st.plots[0].goneNote, "the deleted reference's answer ended the notice"
+      doAssert st.settle(st.answered(0))
+      doAssert st.plots[0].reference == "" and st.plots[0].goneNote == "", st.plots[0].goneNote
       discard st.shutdown()
 
   block deletion_keeps_record_references:
