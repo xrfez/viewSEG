@@ -41,12 +41,12 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.27.0: capabilities | names | processSEG 0.20.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (30 in part) | 262 | 63 (34 in part) | 356 |
-| `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 205 | 34 | 312 |
+| `built` | 74 (30 in part) | 263 | 63 (34 in part) | 356 |
+| `internal` | 25 | 81 | 10 | 94 |
+| `planned` | 31 | 202 | 34 | 312 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 23 | 339 | 7 | 80 |
-| all | 154 | 891 | 115 | 847 |
+| `not applicable` | 23 | 337 | 7 | 80 |
+| all | 155 | 891 | 115 | 847 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -216,7 +216,8 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Pending edits saved as a patch | `writeHeaderPatch`, `initHeaderChange`, `HeaderChange` | Inline edits in the header table, saved as a patch | planned |
 | Apply a patch or header document (dry run, into a copy) | `importHeaders`, `ImportOptions` (`dryRun`, `outPath`, `force`, `onChange`), `ImportResult` | "Apply patch…": preview, then into the file or a copy | planned |
 | Export every header as a document | `exportHeaders` | Export headers (NIF) for editing elsewhere | planned |
-| In-place editor on the open file | `openEditor(f)`, `setTraceField`, `setRecordField`, `setFileField`, `beginBatch`, `endBatch`, `currentTraceField`, `release`, `HeaderEditor`, `currentRecordField`, `currentFileField`, `edits`, `journalPath`, `file`, `close` | Edit headers in place (explicit, confirmed) | planned |
+| One closed file's SEG-Y text header | `openEditor(f)`, `journalPath`, `replaceTextHeader`, `thfReadBack`, `SegyTextHeader`, `setCard` | The stamp job checks the rendered cards, opens the indexed file with an undo journal and replaces cards 1–38 (`core/stampvalues`, `core/stampjobs`) | internal |
+| In-place field edits on the open file | `setTraceField`, `setRecordField`, `setFileField`, `beginBatch`, `endBatch`, `currentTraceField`, `release`, `HeaderEditor`, `currentRecordField`, `currentFileField`, `edits`, `file`, `close` | Edit headers in place (explicit, confirmed) | planned |
 | Journal: undo and redo | `rollbackJournal`, `applyJournal`, `readJournal`, `JournalEdit` | Edit history window: list, undo all, redo | planned |
 
 ### Streams, tape and multiplexed data
@@ -241,9 +242,9 @@ Capabilities are the rows below, each counted by the first part of its status ("
 |---|---|---|---|
 | Any standard to SEG-Y, with a loss report | `convertFile`, `ConvertOptions`, `convertSegdToSegy`, `convertSeg2ToSegy` | Convert… (file or folder, progress, cancel, losses listed) | planned |
 | SEG-Y revision, byte order, sample format | `convertSegy`, `ConvertOptions(revision, byteOrder, format)`, `targetFormat`, `SegyTargetFormat` | Convert… | planned |
-| A text header template's characters checked for its character set | `checkTextHeader`, `thfBadCharacter` | The project's text header templates (`core/outputtext`); no window yet | internal |
+| A text header template's characters checked for its character set | `checkTextHeader`, `thfBadCharacter` | The Output window checks the project's text header templates (`core/outputtext`) | built |
 | A SEG-Y text header read from a file for a template | `decodeTextHeader`, `TextHeaderSize`, `looksLikeText` | The Output window's text header editor: Import... takes the lines of a text file or of the first 3200 bytes of a file, telling a text header from other bytes (`view/outputtextimport`) | built |
-| A client's SEG-Y textual header checked, written whole, or replaced later | `TextHeaderProblem`, `TextHeaderFault` (`thfTooManyLines`, `thfLineTooLong`, `thfRevisionCard`, `thfEndMarker`, `thfReadBack`), `replaceTextHeader` | Output: a client text header typed or pasted, its faults shown before writing; a header stamped into a finished file | planned |
+| Further checks on a client's SEG-Y textual header | `TextHeaderProblem`, `TextHeaderFault` (`thfTooManyLines`, `thfLineTooLong`, `thfRevisionCard`, `thfEndMarker`) | Output checks the revision and end marker of a supplied header | planned |
 | What a revision rewrite dropped | `revisionNotes`, `openSeismicWriter(path, like, segyRevision)`, `SegyOutputOptions.revision`, `SegdOutputOptions.revision` | Output: the Revision choice writes SEG-Y Rev 0, 1, 2.0, 2.1 or SEG-D Rev 3.0, 3.1 (or the source's own) and the notes list what the target revision cannot hold | built |
 | Binary file header values set on write | `binaryOverrides`, `binaryHeaderFields`, `HeaderOverride`'s `binary.<field>` names | A project's chosen binary header set (`core/outputbinary`, the output binary command) is written into every SEG-Y file Output writes: the settable fields come from `binaryHeaderFields`, the Rev 2 fields are left out of a Rev 0 or 1 file with a note, a set the writer refuses is not used and the result says why; no Output window choice yet | built (the project's sets and the command); planned (the window) |
 | A header patched after the traces are written | `patch` | Inside the writers | not applicable (the writers call it) |
@@ -273,7 +274,7 @@ name, so these are building blocks for code that works on raw headers.
 |---|---|---|---|
 | SEG-Y binary and trace headers from bytes | `BinaryHeaderSize`, `decodeBinaryHeader`, `encode`, `validate`, `detectByteOrder`, `ByteOrderDetection`, `looksLikeBinaryHeader`, `ByteOrderMarker`, `SegyTraceHeader`, `SegyTraceHeaderExt1`, `TraceHeaderSize`, `traceHeaderFields`, `traceHeaderExt1Fields`, `decodeTraceHeader`, `decodeTraceHeaderExt1`, `initTraceHeaderExt1`, `applyScalar`, `scaleCoordinate`, `scaleElevation`, `scaleTime`, `shotpoint`, `headerBlockName`, `headerNameText`, `LastInEnsemble`, `LastInLine`, `LastInFile`, `LastInSurvey` | The same fields by name in the header tables | not applicable (the viewer reads fields by name) |
 | Cards of a SEG-Y textual header | `card`, `cardPrefix`, `encodeText` | Output numbers and encodes provenance cards and carries source text cards where they fit | built |
-| SEG-Y textual header from bytes | `SegyTextHeader`, `TextHeaderSize`, `CardCount`, `CardWidth`, `CardNumber`, `initTextHeader`, `setCard`, `decodeTextHeader`, `detectTextEncoding`, `decodeText`, `text`, `text=` | The textual header as text (`textHeader`, above) | not applicable (`textHeader` gives the cards; a written file's text is supplied in the writer options) |
+| Other SEG-Y textual header helpers | `CardCount`, `CardWidth`, `CardNumber`, `initTextHeader`, `detectTextEncoding`, `decodeText`, `text`, `text=` | The textual header as text (`textHeader`, above) | not applicable (the reader supplies decoded cards) |
 | SEG-D headers from bytes | `SegdStorageUnitLabel`, `decodeLabel`, `isStorageUnitLabel`, `SegdGeneralHeader1`, `SegdGeneralHeader2`, `SegdGeneralHeaderN`, `SegdChannelSetDescriptor`, `SegdTraceHeader`, `SegdTraceHeaderExt1`, `SegdTrailerBlock`, `SegdHeaderBlock`, `SegdBlock`, `segdGeneralHeader1Fields`, `segdGeneralHeader2Fields`, `segdGeneralHeaderNFields`, `segdChannelSetDescriptorFields`, `segdTraceHeaderFields`, `segdTraceHeaderExt1Fields`, `segdTrailerBlockFields`, `SegdBlockSize`, `SegdTraceHeaderSize`, `decodeBlock`, `encoded`, `invalidBcdFields`, `asciiText`, `baseScanIntervalMs`, `recordLengthMs`, `sampleIntervalMs`, `channelSetNumber`, `endTimeMs`, `mpFactor`, `receiverLine`, `receiverPoint`, `isFixedRecord`, `bytesPerScan`, `scansPerBlock` | The same fields by name in the header tables | not applicable (the viewer reads fields by name) |
 | SEG-D Rev 3 blocks from bytes | `SegdGeneralHeader2Rev3`, `SegdGeneralHeader3`, `SegdChannelSetDescriptorRev3`, `SegdTraceHeaderExt1Rev3`, `SegdPositionBlock`, `SegdAdditionalSourceInfo`, `SegdSensorCalibration`, `SegdTimestampHeader`, `SegdTrailerDescription`, `SegdRev3Block`, `segdGeneralHeader2Rev3Fields`, `segdGeneralHeader3Fields`, `segdChannelSetDescriptorRev3Fields`, `segdTraceHeaderExt1Rev3Fields`, `segdPositionBlockFields`, `BlockTypeGeneralHeader2`, `BlockTypeGeneralHeader3`, `BlockTypeChannelSet1`, `BlockTypeChannelSet2`, `BlockTypeChannelSet3`, `BlockTypeTraceHeaderExt1`, `BlockTypePosition1`, `BlockTypePosition2`, `BlockTypePosition3`, `BlockTypeCrs`, `BlockTypeTrailerDescription`, `blockTypeName`, `isDefinedBlock`, `isUserBlock`, `findBlock`, `blocks`, `blockText`, `descriptionText`, `traceNumber`, `traceBytes`, `recordLengthUs`, `crsFormat`, `depth`, `unixToTimestamp`, `GpsEpochUnix` | The same fields by name in the header tables | not applicable (the viewer reads fields by name); internal (a slice carried into SEG-D finds a trace's Timestamp, Source Description and Position blocks by their type) |
 | A vibrator's source description in a SEG-D Rev 3 record | `SegdSourceDescription` (`vibratorType`, `phaseControl`, `phaseAngle`) | Vibroseis QC: each record's vibrator type, phase control and phase angle beside the vibrator plots | to plan (priority 4) |

@@ -1444,6 +1444,15 @@ and array placement use the same calculation, and meridian convergence uses the 
 The projection runs in plain Nim. Its tests use PROJ to check agreement within
 0.1 mm over a lattice extending 300 km along each axis from the surveyed origins.
 
+**Stamping a SEG-Y text header.** `core/stampjobs` reserves one closed file for an exclusive
+background write. It checks the template against the file's own encoding and keys before
+handing the indexed file to parseSEG's editor. An identical header leaves no journal.
+The editor syncs the undo entry before changing cards 1–38. The tape label, cards 39–40
+and everything after the text header stay in place.
+`core/stampvalues` joins Output's numbered provenance cards up to WRITTEN BY viewSEG.
+For a stamp, `{line}` takes the binary header's line number. `{source}`, `{edits}` and
+`{reference}` require complete values from those cards.
+
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
 commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The fold layer
