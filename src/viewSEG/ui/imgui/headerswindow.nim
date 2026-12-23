@@ -1059,8 +1059,7 @@ proc drawTraceData(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerIn
   if other: dim(t, "The traces have other sample intervals or start times: the times are " &
     "those of the first.")
   if not first.intervalKnown:
-    dim(t, "The file gives no sample interval for " & traceLabel(first, false) & ": the " &
-      "times count its samples, 1 ms each.")
+    dim(t, noIntervalText(first.trace))
     marks.mark("headers.data no interval")
   let withFile = answer.traces.manyFiles
   let cursor = if cursorMs.isNaN or first.dtMs <= 0: -1
@@ -1074,8 +1073,9 @@ proc drawTraceData(ui: var HeadersUi; st: AppState; cursorMs: float64; pointerIn
   igTableSetupColumn("Index", 0, 0, 0)
   igTableSetupColumn("Time (ms)", 0, 0, 1)
   for c, k in traces:
-    igTableSetupColumn((traceLabel(answer.traces[k], withFile) & (if answer.traces[k].displayed:
-      " as displayed" else: "")).cstring, 0, 0, ImGuiID(100 + c))
+    igTableSetupColumn(traceLabel(answer.traces[k], withFile,
+      if answer.traces[k].displayed: " as displayed" else: "").cstring, 0, 0,
+      ImGuiID(100 + c))
   fonts.withFont(frHeading, 0):
     igTableHeadersRow()
   marks.mark("headers.data header")

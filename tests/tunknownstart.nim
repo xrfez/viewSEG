@@ -26,7 +26,8 @@
 ## With the log still saying how the start was written, the layout file's like-source
 ## SEG-Y failed "layout output sentence" (its bytes 109-110 already held 700).
 ## With the keys' 0 handed to referenceDelay, the shifted reference's bytes 109-110
-## were -100 and RefDelayUnread was not said.
+## were -100 and RefDelayUnread was not said. With "as displayed" after the start
+## note, the copied data header was "start time unknown (drawn from 0) as displayed".
 
 import std/[assertions, json, math, options, os, sequtils, sets, strutils, times]
 import parseSEG
@@ -45,7 +46,8 @@ import viewSEG/core/records/[pickstore, queries, storeprotocol]
 from viewSEG/core/flows/geometry import takeGathered
 from viewSEG/core/records/storethread import RecordsAccess
 from viewSEG/remote/tools import askTraceHeaders, headersAnswer, stateReport, Frontend
-from viewSEG/view/headerviews import dataText, tableText, traceLabel, traceTable
+from viewSEG/core/headers import TraceDetail
+from viewSEG/view/headerviews import dataText, noIntervalText, tableText, traceLabel, traceTable
 from viewSEG/view/outputlog import logText, RunRecord
 import utils/[fixtures, waiting]
 from ../tools/coverage import codeNames, normName
@@ -457,6 +459,15 @@ proc layoutShifted(jobs: Jobs; root: string) =
   doAssert storedDelay(dest, 1) == 700, "reference bytes " & $storedDelay(dest, 1)
   doAssert RefDelayUnread in sink.result.items[0].lines, sink.result.items[0].lines.join(" | ")
 
+proc labelOrder() =
+  ## "as displayed" stands before the unknown-start note.
+  var d = TraceDetail(trace: 1, startUnknown: true, displayed: true, samples: @[1.0'f32],
+    dtMs: 2.0, t0Ms: 0.0, intervalKnown: true)
+  let text = dataText([d])
+  doAssert "Trace 2 as displayed — start time unknown (drawn from 0)" in text, text
+  doAssert noIntervalText(1) == "The file gives no sample interval for Trace 2: the " &
+    "times count its samples, 1 ms each."
+
 proc main*() =
   withFixtures fx:
     createDir(fx.dir / "in")
@@ -659,6 +670,7 @@ proc main*() =
     jobs.cancelOpen(path)
     jobs.layoutKept(fx.dir)
     jobs.layoutShifted(fx.dir)
+    labelOrder()
 
 when isMainModule:
   main()

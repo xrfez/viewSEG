@@ -129,16 +129,23 @@ func dumpLine*(bytes: openArray[byte]; base: int64; line: int): string =
     if i == a + 7: result.add ' '
   result.add ' ' & text
 
-func traceLabel*(d: TraceDetail; withFile: bool): string =
+func traceLabel*(d: TraceDetail; withFile: bool; tail = ""): string =
   ## A trace's column: "Trace 13" (its place in its file, from 1), its
   ## channel when its headers give one, and its file's name with
-  ## `withFile` (columns of several files). Includes an unknown start when the
-  ## source did not give one.
+  ## `withFile` (columns of several files). `tail` is inserted before an
+  ## unknown start, so "as displayed" precedes that note.
   result = (if withFile: d.file & " " else: "") & "Trace " & $(d.trace + 1)
   if not d.keys.channel.isNaN and d.keys.channel > 0:
     result.add " (ch " & exactText(d.keys.channel) & ")"
+  if tail.len > 0: result.add tail
   if d.startUnknown:
     result.add " — start time " & UnknownStartText
+
+func noIntervalText*(trace: int): string =
+  ## The Data tab's note when the file gives no sample interval. The label is
+  ## the plain "Trace N", without an unknown start.
+  "The file gives no sample interval for Trace " & $(trace + 1) &
+    ": the times count its samples, 1 ms each."
 
 func manyFiles*(traces: openArray[TraceDetail]): bool =
   ## Whether `traces` are of more than one file.
@@ -324,7 +331,7 @@ func dataText*(traces: openArray[TraceDetail]; column = -1): string =
   result = "Index\tTime (ms)"
   for c, d in traces:
     if column < 0 or c == column:
-      result.add '\t' & traceLabel(d, withFile) & (if d.displayed: " as displayed" else: "")
+      result.add '\t' & traceLabel(d, withFile, if d.displayed: " as displayed" else: "")
   result.add '\n'
   let (dt, t0) = (traces[0].dtMs, traces[0].t0Ms)
   for i in 0 ..< n:
