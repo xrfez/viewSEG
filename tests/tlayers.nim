@@ -2,6 +2,8 @@
 ## and the lower layers never import the ones above them. Checked from the import
 ## statements of every module under src/viewSEG/.
 ##
+## Only core/tiffpixels.nim imports nimJPEGio. Disabling jpegUsers missed an import in view/.
+##
 ## parseSSDAT and parseSSVIB (deps/, libraries of their own) may be imported only from
 ## `core/`: parseSSDAT only by `core/sigdat.nim`, parseSSVIB only by `core/sigvib.nim`.
 ## Seen to fail: with `import parseSSDAT` planted in `src/viewSEG/view/x.nim`,
@@ -128,6 +130,9 @@ proc ssdatUsers(file, text: string): seq[string] =
 proc ssvibUsers(file, text: string): seq[string] =
   ## parseSSVIB: only `core/sigvib.nim` reads a `.vib` signature file.
   libraryUsers("parseSSVIB", "core/sigvib.nim", file, text)
+
+proc jpegUsers(file, text: string): seq[string] {.inline.} =
+  libraryUsers("nimJPEGio", "core/tiffpixels.nim", file, text)
 
 proc projUsers(file, text: string): seq[string] =
   ## nimProjStatic: only `core/coords.nim` imports the coordinate library.
@@ -421,6 +426,16 @@ proc main*() =
         problems.add ssvibUsers(file.relativePath(srcDir), readFile(file))
     doAssert problems.len == 0,
       "only core/sigvib.nim may import parseSSVIB:\n  " & problems.join("\n  ")
+
+  block jpegOnlyFromTiffPixels:
+    doAssert jpegUsers("view/x.nim", "import nimJPEGio\n").len == 1,
+      "missed nimJPEGio import in view/"
+    doAssert jpegUsers("core/tiffpixels.nim", "import nimJPEGio\n").len == 0
+    var problems: seq[string] = @[]
+    for file in walkDirRec(srcDir):
+      if file.endsWith(".nim"):
+        problems.add jpegUsers(file.relativePath(srcDir), readFile(file))
+    doAssert problems.len == 0, problems.join("\n")
 
   block projOnlyFromCoords:
     var problems: seq[string]

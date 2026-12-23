@@ -27,7 +27,7 @@
 ##
 ## JPEG (compression 7): a block is an abbreviated JPEG stream, decoded against the
 ## picture's `JPEGTables` (parsed once for each picture of a file and kept; a block that
-## carries tables of its own uses them) by `core/jpegread` straight to RGBA8, so the
+## carries tables of its own uses them) by `nimJPEGio` straight to RGBA8, so the
 ## conversion below needs no second pass over the samples. Baseline, extended sequential
 ## and progressive streams decode.
 ##
@@ -102,7 +102,8 @@
 
 import std/tables
 from numbertext import parseFloatGuarded
-import inflate, jpegread, tiffcodecs, tiffread
+import nimJPEGio
+import inflate, tiffcodecs, tiffread
 
 {.push raises: [].}
 

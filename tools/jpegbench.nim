@@ -1,10 +1,10 @@
-## Speed of the JPEG decoder (`core/jpegread`): megapixels per second on pictures of about
+## Speed of the JPEG decoder (`nimJPEGio`): megapixels per second on pictures of about
 ## 4 megapixels, decoded to RGB (grey for the grey picture) with one reused decoder.
 ##
 ##   nim c -d:danger --path:src -r tools/jpegbench.nim [--runs:N] [--size:N] [--only:TEXT]
 ##
 ## It builds its pictures in memory (a sawtooth gradient with five bits of noise) and
-## encodes them with the test encoder `tests/utils/jpegwrite`: baseline 4:4:4, 4:2:0 and
+## encodes them with nimJPEGio’s test encoder: baseline 4:4:4, 4:2:0 and
 ## grey, and a progressive 4:2:0 stream with successive approximation, and smoother 4:2:0 ones. Each measurement is
 ## the best of `--runs` (default 7) decodes and prints one line:
 ##
@@ -16,8 +16,8 @@
 ## printed first: compare runs of the same build only. Every decode must give `jsOk`.
 
 import std/[monotimes, os, strutils, times]
-import ../src/viewSEG/core/jpegread
-import ../tests/utils/jpegwrite
+import nimJPEGio
+import ../deps/nimjpegio/tests/utils/jpegwrite
 
 const BuildMode = when defined(danger): "danger" elif defined(release): "release" else: "debug"
 

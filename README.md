@@ -62,7 +62,7 @@ receivers, and stations that are not where the survey says. Its [map legends](do
 make room for longer labels. Choose the project's
 [coordinate system](docs/user/QUICKSTART.md#the-projects-coordinate-system) to transform survey
 files into it, and put GeoTIFF aerial pictures or scanned maps underneath as
-[underlays](docs/plot-window.md#underlays).
+[underlays](docs/plot-window.md#underlays). The GeoTIFF reader uses nimJPEGio for JPEG compression.
 
 ![The Trace quality report beside the map, with the recorded fold](docs/images/mapqc.png)
 

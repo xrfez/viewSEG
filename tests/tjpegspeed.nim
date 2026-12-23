@@ -1,11 +1,11 @@
-## The JPEG decoder (`core/jpegread`) against a private copy of itself
+## The JPEG decoder (`nimJPEGio`) against a private copy of itself
 ## (`tests/support/jpegread_old.nim`, the decoder as it was before its speed work): the same
 ## generated and damaged streams go through both, and the status, the picture's size and
 ## every byte of the buffer (and the guard behind it) must be equal.
 ##
-## The streams: every fixture of `tests/data/jpeg` (all scan kinds, samplings, restart
+## The streams: every fixture of nimJPEGio’s `tests/data/jpeg` (all scan kinds, samplings, restart
 ## intervals, four components, 16-bit tables), pictures of the test encoder
-## (`tests/utils/jpegwrite`: baseline and progressive scripts, many samplings and sizes,
+## (nimJPEGio’s `tests/utils/jpegwrite`: baseline and progressive scripts, many samplings and sizes,
 ## restart intervals; noise, gradients and black and white checkerboards at the highest
 ## quality, whose coefficients reach the limit of the fast transform), and each of them cut, byte-changed (headers and entropy data), with
 ## bytes inserted or deleted, spliced with another stream, or filled with marker bytes. The
@@ -20,12 +20,12 @@
 ## of the new decoder ("status differs").
 
 import std/[os, strutils]
-from viewSEG/core/jpegread as newj import nil
+from nimJPEGio as newj import nil
 from support/jpegread_old as oldj import nil
-import utils/jpegwrite
+import ../deps/nimjpegio/tests/utils/jpegwrite
 
 const
-  Dir = currentSourcePath().parentDir / "data" / "jpeg"
+  Dir = currentSourcePath().parentDir.parentDir / "deps/nimjpegio/tests/data/jpeg"
   Count {.intdefine: "jpegSpeedCount".} = 1500
   Seed {.intdefine: "jpegSpeedSeed".} = 1
   Guard = 64
