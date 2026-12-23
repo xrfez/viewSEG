@@ -1,4 +1,5 @@
-## Without extension precedence, Files and File > Open missed a P1 behind 4 KiB of headers.
+## Without extension precedence, Files, a direct open (`ckOpen`) and `ckLoadSurvey` missed
+## a P1 behind 4 KiB of headers.
 ## Without the shared SPS filter a truncated point reached the layer as a missing position.
 ## An unread original can leave a manually loaded legacy layer visible. With the
 ## surviving layer's check left out, the message omitted its path and said nothing

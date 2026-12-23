@@ -9,7 +9,7 @@ import std/[importutils, monotimes, options, os, sequtils, strutils, tables, tim
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
 import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport, shottable,
-  surveycount, surveydraft, surveystate, vibchoices]
+  surveycount, surveydoor, surveydraft, surveystate, vibchoices]
 from ../reads/files import canonical, shownTraces
 from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
 from ../reads/project import lastFolderAfterRemove, lastFolderStart, leaveRefusal, livePresets,
@@ -457,11 +457,16 @@ proc clearSessionMap(state: var AppState) =
   state.followMap()
   state.survey.surveyCount.forget()
 
+proc forgetSurveyDraft*(state: var AppState) =
+  ## Forgets the edits made in Import survey and the files still waiting for it.
+  state.surveyDraft.forget()
+  state.surveyDoor.forget()
+
 proc clearSession(state: var AppState) =
   state.dropShotLogs()
   state.cancelSessionWork()
   state.closeSessionFiles()
-  state.surveyDraft.forget()
+  state.forgetSurveyDraft()
   state.clearSessionMap()
 
 proc releaseLock(state: var AppState) =
@@ -583,7 +588,9 @@ proc handOverSession(state: var AppState; d: SwitchDisposition;
     state.forgetFileMemory(dropOldJoins)
     result = SessionCarry(droppedMoves: doc.stationMoves.len, droppedRules: doc.traceRules.len)
   of swFirstNew:
-    state.surveyDraft.forget()
+    state.forgetSurveyDraft()
+    # Files being opened come along, but not as offers to Import survey.
+    for o in state.opening.mitems: o.withdrawn = true
     # Pending edits go to the user's database. Only the lists and sensors follow the files.
     state.forgetFileMemory(dropOldJoins)
     result = SessionCarry(moves: doc.stationMoves, rules: doc.traceRules, sensors: doc.sensors)

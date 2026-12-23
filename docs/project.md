@@ -322,7 +322,8 @@ or **Space** on its row to open **Import survey** with that file included and it
 shown. A file already on the map (pinned) or being loaded is read again instead when it
 changed on disk, and the window is left as it is.
 Opening a single survey file with **File > Open**, **Open recent** or the Seismic
-panel's recent files also opens **Import survey** on that file.
+panel's recent files also opens **Import survey** on that file. A file already on the
+map opens the window there too, and is not read again.
 If the window is already open, it comes forward and keeps the other files' ticks,
 your column edits and **Overwrite the whole survey**. Choosing a file again includes
 it again without adding a duplicate row. Only **Import** loads the selected files.
@@ -474,11 +475,13 @@ While the preview rereads an edit, the previous lines and row summary stay visib
 is dimmed until the preview matches the current reading choices. Import uses the
 settings on each included row, even if another row is selected. The project keeps
 them with the imported file. Removing a row, clearing the survey or changing projects
-discards temporary edits. The original file stays untouched.
+discards temporary edits. A survey file opened just before the project changes does not
+open **Import survey** in the next project. The original file stays untouched.
 Import survey accepts SPS and SEG P1 files. Adding a CSV shows a refusal.
 
 Import survey can open and preview a file during survey work or with a read-only
-database. The **Import** button checks whether the survey can be imported.
+database. The **Import** button checks the columns and that no import is running. It
+does not check for a read-only database.
 Import survey, Import again, Update survey, Clear survey and direct loads onto the map
 share one active operation. While an operation or Project > Database > Import runs, a
 second operation is refused with “Survey work is running: try again when it ends”. While a
