@@ -2586,8 +2586,9 @@ arrival moves out with the source-receiver offset the same way. The picker, the 
 (fitted to this receiver's gather) and the rule are the shot record's; where a shot record's
 neighbours are the receivers along its line, a gather's are the adjacent shots along each
 source line (a trace with no source station is beside the traces on its side of the receiver,
-by offset), whatever order the gather is shown in. The offsets are the survey's positions where
-the shot files were joined to it, else their headers', in the project's unit: a file whose
+by offset), whatever order the gather is shown in. Where the survey gave both the source's and
+the receiver's position, the offset is the distance between them, and the header's offset is not
+used; else it is the file's own, in the project's unit: a file whose
 header names another length unit is converted to it exactly; a file that names none is taken
 as it is only when no other unit is named among the traces, otherwise no pick is made for its
 traces and Messages says so (units are never mixed; US survey feet are written in the gather's

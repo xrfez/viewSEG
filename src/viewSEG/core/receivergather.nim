@@ -57,9 +57,10 @@
 ## the one most traces' files name, else none. Every trace whose file names a length unit is
 ## converted to it exactly; one whose file names none is taken as it is only when no other unit
 ## is named among the traces, else it gets no pick (`srUnit`); so does one whose offset is a
-## distance of coordinates that are angles. Messages says so. Offsets that are the distance
-## between the survey's positions are the survey's and stay as they are, and one parseSEG derived
-## from the file's own coordinates is in the coordinates' unit (`offsetUnitOfTrace`). The
+## distance of the file's own coordinates in angles. Messages says so. Where the survey set both
+## ends of a trace, its offset is the distance between them in the project's unit, never
+## converted, and the header's is not used. One parseSEG derived from the file's own
+## coordinates is in the coordinates' unit (`offsetUnitOfTrace`). The
 ## gather's header says the unit (1 metres, 2 feet: US survey feet are written as feet, and the
 ## sentence says so).
 ##
@@ -367,11 +368,14 @@ func gatherTrace*(file: SeismicFile; key: TraceKeys; trace: int;
 
 func stationTrace(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
     bases: openArray[ReceiverBase]): GatherTrace =
+  ## `gatherTrace` with what `settleUnits` needs. Where the survey set both ends, the offset is
+  ## the distance between them, whatever the header says; so is the one a station move saved.
   result = gatherTrace(file, key, trace, bases)
   let unit = offsetUnitOfTrace(crs, key)
   result.unit = unit.unit
-  result.angular = unit.angular
   result.survey = {jgSourceXy, jgReceiverXy} <= result.groups
+  result.angular = unit.angular and not result.survey
+  if result.survey: result.keys.offset = hypot(key.rcvX - key.srcX, key.rcvY - key.srcY)
   result.coordUnit = coordinateUnitOf(crs).unit
   if result.moved.isSome:
     let b = result.moved.get
@@ -379,6 +383,8 @@ func stationTrace(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
     (before.rcvX, before.rcvY, before.offset) = (b.rcvX, b.rcvY, b.offset)
     result.movedUnit = offsetUnitOfTrace(crs, before).unit
     result.movedSurvey = {jgSourceXy, jgReceiverXy} <= b.joined
+    if result.movedSurvey:
+      result.moved.get.offset = hypot(b.rcvX - key.srcX, b.rcvY - key.srcY)
 
 proc openKeys*(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`

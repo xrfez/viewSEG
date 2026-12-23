@@ -33,6 +33,11 @@
 ##   back, also for a gather made with the move in effect; a move made while a gather is read
 ##   reaches it; an offset worked out anew stays in the gather's unit. A header offset the
 ##   gather already converted, with no source coordinates, is not scaled again.
+## - Where the survey set both ends of a trace, its offset is the distance between them, not the
+##   header's (another unit, a stale or a signed number), nor a distance of angles; the same
+##   under both joins, and after a move and its removal as in a gather made anew. A file with
+##   coordinates of its own, or whose source the survey lacks, keeps its offset, converted, and
+##   its pick.
 ##
 ## - SEG-Y and SEG-D files of the vibroseis sample listed together give the traces of both
 ##   formats at a station, asked from a trace of either (the SEG-Y code 12 and the SEG-D
@@ -80,7 +85,10 @@
 ## during the gather is missing"; with no offset scale, or a survey distance scaled too, "the
 ## moved offset is in the wrong unit"; with the replaced offset not converted, or a survey
 ## distance converted, "the offset taken back is in the wrong unit"; with a kept offset scaled
-## on a gather move (source coordinates missing), "a kept offset was scaled";
+## on a gather move (source coordinates missing), "a kept offset was scaled"; with the header's
+## offset kept beside two surveyed ends, "the survey's distance is not shown"; with the one a
+## move saved kept, "the offset taken back is not the gather's"; with a surveyed distance left
+## out for the angles of its file, "a surveyed distance was left out";
 ## with every interval accepted, the first file's interval set the gather's and the run
 ## overflowed; with the stop flag not set, 150 files were touched; with the single-trace check
 ## taken out, no file said "over the memory limit"; with
@@ -98,8 +106,9 @@
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[components, cutfile, edits, filesystem, jobs, receivergather, session, state,
-  stationmoves, tracerules]
+import processSEG/synth
+import viewSEG/core/[components, cutfile, edits, filesystem, firstbreaks, jobs, join,
+  receivergather, session, state, stationmoves, tracerules]
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
 import utils/[fixtures, steps, waiting]
@@ -158,6 +167,22 @@ proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
     for i in 0 ..< samples: buf[i] = float32(int(record) * 1000 + ch * 10) + float32(i) * 0.37'f32
     w.writeTrace(k, buf)
   doAssert w.close().len == 0, "shot file was not written: " & path
+
+proc breakFile(path: string; record: int; offset: float64; system: int16; source = false;
+    units = 0) =
+  ## Channel 5 of a record, with a first break the picker finds. `units` is the code of its
+  ## coordinates' unit (2: arc seconds).
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: system))
+  var k = initTraceKeys()
+  (k.record, k.channel, k.time) = (float64(record), 5.0, Time0 + float64(record))
+  (k.offset, k.intervalUs, k.status) = (offset, 2000.0, tsLive)
+  if source: (k.srcX, k.srcY) = (1000.0, 2000.0)
+  var buf = newSeq[float32](1000)
+  buf.addRicker(2.0, 325, 30, 1.0)
+  buf.addNoise(0.03, int64(record))
+  w.writeTrace(k, buf, [HeaderOverride(name: "trace.coordinateUnits",
+    value: toFieldValue(units))])
+  doAssert w.close().len == 0, "break file was not written: " & path
 
 proc sensorsFile(path: string; record: float64; specs: openArray[(int, int)]) =
   ## A SEG-D Rev 3 file at receiver 100/105 with one trace per `(group index, sensor type)`;
@@ -1133,6 +1158,84 @@ proc main*() =
       doAssert abs(s.file.index.keys[0].offset - 30.48) < 1e-3,
         "a kept offset was scaled: " & $s.file.index.keys[0].offset
       lone.shutdown()
+
+    block surveyedOffsets:
+      const Lost = 6 # the record whose source the survey has no position of
+      let dir = fx.dir / "surveyed"
+      createDir(dir)
+      breakFile(dir / "1-feet.sgy", 1, 100, 2)
+      breakFile(dir / "2-stale.sgy", 2, 500, 1)
+      breakFile(dir / "3-signed.sgy", 3, -20, 1)
+      breakFile(dir / "4-angles.sgy", 4, NaN, 1, units = 2)
+      breakFile(dir / "5-own.sgy", 5, 500, 2, source = true)
+      breakFile(dir / "6-lost.sgy", Lost, 500, 2, source = true)
+      let sources = fx.dir / "surveyed.s"
+      var placed = SpsFile(headers: @[SpsHeader(code: "00",
+        description: "SPS format version num.", data: "SPS 2.1;"), SpsHeader(code: "20",
+        description: "Description of grid units", data: "Metres;"), SpsHeader(code: "201",
+        description: "Factor to metres", data: "1.0;")])
+      for k in 0..<MapSrcPoints:
+        if k + 1 != Lost:
+          let (x, y) = mapSrc(0, k)
+          placed.points.add SpsPoint(kind: pkSource, line: 1, point: 1001.0 + float64(k),
+            index: 1, easting: x, northing: y, dayOfYear: -1, hour: -1, minute: -1, second: -1)
+      doAssert writeSps(placed, sources).len == 0
+      let station = mapRcv(0, 4)
+      proc surveyed(record: int): float64 =
+        let source = mapSrc(0, record - 1)
+        result = hypot(station[0] - source[0], station[1] - source[1])
+      for join in [hcFill, hcReplace]:
+        var st = initAppState()
+        st.rememberFilesIn(fx.dir / ("config-surveyed-" & $ord(join)))
+        proc gatherAnew(): Session =
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "1-feet.sgy")
+          doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+            not st.sessions[0].gathered)
+          st.ask()
+          doAssert st.settle(st.jobs.active.len == 0 and st.gatherAt == 0), st.lastSaid
+          result = st.sessions[0]
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "1-feet.sgy")
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / ("Surveyed " & $ord(join)),
+          dataFolders: @[dir])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
+          JoinFile(path: sources, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+          JoinFile(path: xps, kind: jkSps)], joinOptions: JoinOptions(coordinates: join),
+          joinUnits: JoinUnits(survey: suMetres))
+        doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
+          st.project.doc.survey.len == 4 and not st.importing and st.jobs.active.len == 0)
+        st.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
+        let s = gatherAnew()
+        let was = s.receivers
+        doAssert s.len == 6 and offsetUnitOf(s.crs) == suMetres, st.lastSaid
+        for i in 0..<4:
+          doAssert was[i][2] == surveyed(i + 1), "the survey's distance is not shown: " &
+            $join & ", trace " & $i & ", " & $was[i][2] & " for " & $surveyed(i + 1)
+        if join == hcFill:
+          for i in 4..5: # the files' own 500 ft
+            doAssert abs(was[i][2] - 152.4) < 1e-9, "a file's own offset: " & $was[i][2]
+        else: doAssert was[4][2] == surveyed(5), "a replaced source: " & $was[4][2]
+        doAssert s.gatherUnitOff.len == 0, "a surveyed distance was left out: " &
+          $s.gatherUnitOff
+        doAssert st.breaksKilled.len == 0
+        let breaks = st.shownBreaks(st.findPanel(MainPanel))
+        for i in 0..<6:
+          doAssert breaks.skipped[i] == srNone and not breaks.pickOf(i).isNaN,
+            "no pick on trace " & $i & ": " & $breaks.skipped[i]
+
+        st.moveStation(3000.0, 4000.0)
+        doAssert st.settle(st.jobs.active.len == 0 and s.receivers[0][0] == 3000.0)
+        let moved = s.receivers
+        let anew = gatherAnew()
+        doAssert anew.receivers == moved, "the moved gather differs from one made anew: " &
+          $moved & ", " & $anew.receivers
+        st.moveStation(3000.0, 4000.0, forget = true)
+        doAssert st.settle(st.jobs.active.len == 0 and anew.receivers[0][0] != 3000.0)
+        doAssert anew.receivers == was, "the offset taken back is not the gather's: " &
+          $join & ", " & $anew.receivers & ", " & $was
+        st.shutdown()
 
     block cutShortWhileRead:
       ## The gather's source is truncated after it is opened. The first sample
