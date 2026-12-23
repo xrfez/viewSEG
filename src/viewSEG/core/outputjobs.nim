@@ -658,8 +658,8 @@ type DelayWritten* = enum
 proc referenceDelay*(file: SeismicFile; trace: int; heldMs, leadMs: float64;
     over: var seq[HeaderOverride]): DelayWritten =
   ## The delay override for a reference trace whose source delay is `heldMs`
-  ## (NaN: the library could not read it, and bytes 109-110 may hold another
-  ## value, so nothing is written).
+  ## (NaN: the delay was not read, and bytes 109-110 may hold another value,
+  ## so nothing is written).
   if heldMs.isNaN: dwUnread
   elif delayOverrides(file, trace, heldMs - leadMs, over): dwAdded
   else: dwScalar
@@ -826,6 +826,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
   ## holds it (`holdRef`).
   ## The project's trace rules (`opts.rules`) match the keys in `file`.
   ## `unknownStarts` borrows the session's immutable indices for the output log.
+  ## A trace named there is handed to `referenceDelay` as NaN, so a shifted
+  ## reference whose delay was not read leaves those header bytes alone.
   ## `report` is told traces handled of the file's traces, the same numbers
   ## `progress` is told, and false from it cancels. The caller names the
   ## phase. The library path names the write of the part file, so a cancel
@@ -1405,7 +1407,10 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             if correlating:
               var over = correlatedOver
               if shifted and not segdOut:
-                case referenceDelay(file[], t, file[].traceKeys(t).t0Ms, leadOf(t), over)
+                var heldMs = file[].traceKeys(t).t0Ms
+                if unknownStarts != nil:
+                  if unknownStarts[].binarySearch(t) >= 0: heldMs = NaN
+                case referenceDelay(file[], t, heldMs, leadOf(t), over)
                 of dwAdded: discard
                 of dwScalar: delayLost = true
                 of dwUnread: delayUnread = true

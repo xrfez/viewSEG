@@ -25,6 +25,8 @@
 ## conversion failed "source-header output count".
 ## With the log still saying how the start was written, the layout file's like-source
 ## SEG-Y failed "layout output sentence" (its bytes 109-110 already held 700).
+## With the keys' 0 handed to referenceDelay, the shifted reference's bytes 109-110
+## were -100 and RefDelayUnread was not said.
 
 import std/[assertions, json, math, options, os, sequtils, sets, strutils, times]
 import parseSEG
@@ -118,6 +120,16 @@ proc writeMovedDelay(path: string) =
     else: (k.traceCode, k.status) = (1'i16, tsLive)
     w.writeTrace(k, data)
   doAssert w.close().len == 0, "the layout file was not written"
+
+proc writeSweep(path: string) =
+  # Eight samples at the layout file's interval, shorter than its record.
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
+  var k = initTraceKeys()
+  (k.intervalUs, k.status, k.traceCode) = (2000.0, tsLive, 1'i16)
+  var data = newSeq[float32](8)
+  for j in 0 ..< 8: data[j] = float32(j + 1)
+  w.writeTrace(k, data)
+  doAssert w.close().len == 0, "the sweep was not written"
 
 proc writeVibrator(path: string; unknown: openArray[int]) =
   # Three traces of one described channel set, then those of `unknown` renamed to a set the
@@ -425,6 +437,26 @@ proc layoutKept(jobs: Jobs; root: string) =
   const sentence = "3 traces have an unknown start time (drawn from 0)."
   doAssert sentence in sink.result.items[0].lines, sink.result.items[0].lines.join(" | ")
 
+proc layoutShifted(jobs: Jobs; root: string) =
+  ## The same file, its reference trace delayed by 100 ms, written correlated
+  ## like its source: bytes 109-110 stay 700 and RefDelayUnread is said.
+  createDir(root / "shiftIn")
+  let src = root / "shiftIn" / "layout.sgy"
+  writeMovedDelay(src)
+  let sweep = root / "sweep.sgy"
+  writeSweep(sweep)
+  let sink = BatchSink()
+  let ask = BatchAsk(root: src.parentDir, destRoot: root / "shiftOut",
+    options: OutputOptions(format: ofSegy),
+    items: @[BatchItem(source: src, relative: src.extractFilename)],
+    correlate: BatchCorrelate(on: true, name: "sweep", path: sweep,
+      projectMarks: @[AuxMarkEntry(position: 1, marked: true, ms: 100.0)]))
+  jobs.run(outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
+  doAssert sink.result.written == 1, $sink.result
+  let dest = sink.result.items[0].destination
+  doAssert storedDelay(dest, 1) == 700, "reference bytes " & $storedDelay(dest, 1)
+  doAssert RefDelayUnread in sink.result.items[0].lines, sink.result.items[0].lines.join(" | ")
+
 proc main*() =
   withFixtures fx:
     createDir(fx.dir / "in")
@@ -626,6 +658,7 @@ proc main*() =
         doAssert every.startUnknown(i) and every.file.traceKeys(i).t0Ms == 0
     jobs.cancelOpen(path)
     jobs.layoutKept(fx.dir)
+    jobs.layoutShifted(fx.dir)
 
 when isMainModule:
   main()
