@@ -1136,8 +1136,14 @@ proc generateJson(fe: Frontend): JsonNode =
   for (key, text) in [("signal", preview.signal), ("spectrum", preview.spectrum)]:
     if text.len > 0: result[key] = %*{"explain": text}
 
+type
+  ArchiveRowKind = enum
+    arkStored = "stored"
+    arkGenerated = "generated"
+    arkFromRecord = "from record"
+
 proc archiveJson(state: AppState): JsonNode =
-  ## Lists the project's last archive read, including entries with unusable files.
+  ## Lists the project's last archive read, including unusable files and index failures.
   let entries = newJArray()
   var problems = newJArray()
   var why = ""
@@ -1149,13 +1155,17 @@ proc archiveJson(state: AppState): JsonNode =
     problems = %state.references.problems
     let chosen = state.chosenReference
     for e in state.references.entries:
-      let kind = if e.origin.generated: "generated"
-        elif e.isPilot: "from record"
-        else: "stored"
-      entries.add %*{"id": e.id, "name": e.name, "kind": kind, "samples": e.samples,
+      let kind = if e.origin.generated: arkGenerated
+        elif e.isPilot: arkFromRecord
+        else: arkStored
+      entries.add %*{"id": e.id, "name": e.name, "kind": $kind, "samples": e.samples,
         "intervalUs": e.intervalUs, "inUse": e.id == chosen, "missing": e.missing,
         "blocked": e.blocked}
-    if entries.len == 0:
+    if state.references.damaged:
+      why = "The reference archive's index cannot be read."
+    elif state.references.newer:
+      why = "The reference archive's index was written by a newer viewSEG."
+    elif entries.len == 0:
       why = "The project has no references."
   result = %*{"entries": entries, "problems": problems, "why": why}
 
@@ -1543,6 +1553,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `crsOptions` gives the Choose the coordinate system controls, with empty values even
   ## while that window is closed, only when named.
   ## `archive` lists project references, selection and read problems only when named.
+  ## An empty list includes a reason, including when the index is damaged or newer.
   ## `referenceOptions` gives archive and store controls without the window's draft edits.
   ## `sliceOptions` gives Slice by shot log controls without dialog drafts.
   ## `generateOptions` gives the Generate dialog's controls and the availability of its archive.

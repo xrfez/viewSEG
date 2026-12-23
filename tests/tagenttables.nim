@@ -17,6 +17,7 @@
 ## or empty check exposes configuration entries or loses the reason. Dropping the named
 ## check leaks the archive. Ignoring the loaded flag loses the unread reason.
 ## Dropping either origin check mislabels a sweep or record rule.
+## Without either index status check, the damaged or newer index is reported as an empty archive.
 ## Without the missing project reason, Slice asks for a template or set in a closed project.
 ## Without a written file check, Open the sliced file is available before a slice.
 ## Without sliceOptions the named read fails. Removing its selection checks leaks rows
@@ -958,6 +959,39 @@ proc referenceOptionsNamed() =
       doAssert read["entries"][2]["kind"] == %"from record", "record rule kind"
       doAssert read["entries"][0]["missing"] == %true and read["entries"][0]["blocked"] == %false
       doAssert read["problems"] == %st.references.problems
+
+proc archiveIndexReasons() =
+  withFixtures fx:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.readyArchive(fx.dir / "config")
+    let project = fx.dir / "project"
+    st.withFixtureProject(project):
+      discard
+    let index = indexPath(referencesFolder(project))
+    createDir(index.parentDir)
+    let newerIndex = "(.nif27)\n(references (version " & $(ReferenceVersion + 1) & "))\n"
+    var reasons: seq[string] = @[]
+    for (name, contents, problem) in [
+        ("damaged", "(.nif27)\n(notReferences)\n", "holds no reference index"),
+        ("newer", newerIndex, "was written by a newer viewSEG")]:
+      writeFile(index, contents)
+      st.apply Command(kind: ckOpenProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.referencesLoaded), name & " index was not read"
+      doAssert st.references.damaged == (name == "damaged"), name & " index damage status"
+      doAssert st.references.newer == (name == "newer"), name & " index version status"
+      let reply = st.stateReport(Frontend(), """{"parts":["archive"]}""")
+      doAssert not reply.isError, name & " archive read refused"
+      let part = reply.body["archive"]
+      doAssert part["entries"].len == 0, name & " archive showed entries"
+      doAssert part["problems"] == %st.references.problems and problem in $part["problems"],
+        name & " archive lost the index problem"
+      reasons.add name & ": " & part["why"].getStr
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0), "the project stayed open"
+    doAssert reasons == @["damaged: The reference archive's index cannot be read.",
+      "newer: The reference archive's index was written by a newer viewSEG."],
+      "archive index reasons: " & $reasons
 
 proc crsOptionsNamed() =
   ## The chooser's rows in the named read, with a project and with none.
@@ -2008,6 +2042,7 @@ proc main*() =
   sliceOptionsNamed()
   generateOptionsNamed()
   referenceOptionsNamed()
+  archiveIndexReasons()
   gatherPickRows()
   block traceQualityOptions:
     var st = initAppState()
