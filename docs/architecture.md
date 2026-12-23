@@ -2476,6 +2476,8 @@ Messages counts the affected traces at open. The inspector and the agent's heade
 read use the session's indices for the trace's label. The output log counts affected
 traces that were kept. A SEG-D output that copies the source headers preserves
 what those headers say.
+The correlation job borrows start indices under its file hold and copies them
+only into an owned result. A correlated view reads them from its raw source.
 
 ### From file to pixels
 

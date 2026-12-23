@@ -6,14 +6,14 @@
 ## lane free; a damaged file is reported in the log with where it is damaged,
 ## and nothing raises; the seismic files are never changed.
 ##
-## Seen to fail: with `openWork` ignoring the cache (`cache` not passed to
-## `openSession`), `cacheIsReadBack` found the file indexed again; with
+## Seen to fail: with `openCached` omitting `cache` from its `openIndex` call,
+## `cacheIsReadBack` found the file indexed again; with
 ## the save left out, it found no cache file; with `pruneIndexCache` deleting
 ## newest first, `pruneKeepsTheBudget` deleted the cache just written; with the
 ## progress hook always returning true and the check after the open left
 ## out, `cancelStopsARunningOpen` found the job done and a session posted
-## (either alone still cancels it); with `openSession` dropping its
-## `progress`, `progressReachesTheEnd` saw no calls, and so with the job's own
+## (either alone still cancels it); with `openCached` omitting `progress` from
+## its `openIndex` call, `progressReachesTheEnd` saw no calls, and so with the job's own
 ## progress left out of that hook ("indexing" at 0 of 0).
 ##
 ## Runs alone: it bounds the time stopping the jobs takes (1 s).

@@ -214,16 +214,17 @@ func codeNames*(s: string): HashSet[string] =
   while i < s.len:
     let c = s[i]
     if c == '#':
-      if i + 1 < s.len and s[i + 1] == '[' or i + 2 < s.len and s[i + 1] == '#' and
-          s[i + 2] == '[':
-        var depth = 0
+      let (opener, closer) = if s.continuesWith("##[", i): ("##[", "]##") else: ("#[", "]#")
+      if s.continuesWith(opener, i):
+        var depth = 1
+        i += opener.len
         while i < s.len:
-          if s.continuesWith("#[", i):
+          if s.continuesWith(opener, i):
             inc depth
-            i += 2
-          elif s.continuesWith("]#", i):
+            i += opener.len
+          elif s.continuesWith(closer, i):
             dec depth
-            i += 2
+            i += closer.len
             if depth == 0: break
           else: inc i
       else:

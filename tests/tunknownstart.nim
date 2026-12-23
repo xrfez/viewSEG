@@ -17,24 +17,25 @@
 ## copy of three unknown traces said 0, where the view of the same file said 3. An output
 ## that only made its missing keys kept the NaN ("output keys 0", sorted "output keys 1").
 ## Without a phase of its own the reading of the headers ran as "indexing". A job that
-## called `ensureKeys` itself was named ("keys read past the start rule").
+## called `ensureKeys` itself was named ("keys read past the start rule"). Scanning whole
+## lines flagged "trailing comment" and "quoted identifier" and missed "after block comment".
 ## Without the unknown start in the details, the header column, copied text and agent
 ## replies omitted the notice. Without the open and output notes, the counts were absent,
 ## including after the leap-second reread. Treating a source-header copy as a
 ## conversion failed "source-header output count".
 
-import std/[assertions, json, macros, math, options, os, sequtils, strutils, times]
+import std/[assertions, json, math, options, os, sequtils, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples]
 import parseSEG/io/diskio
 import processSEG/pipeline
 from processSEG/adapters import chunkMeta
-import processSEG/core/[basic, rows, types, workspace]
+import processSEG/core/[rows, types, workspace]
 import viewSEG/core/[command, correlateread, edits, filejobs, filesystem, firstbreaks,
   inbox, jobs, leapfile, outputbatch, outputjobs, panels, receivergather, recordingkind,
   recordingprobe,
-  references, session, sorting, state, unknownstart]
+  references, session, state, unknownstart]
 import viewSEG/core/app/pickstate {.all.}
 import viewSEG/core/records/[pickstore, queries, storeprotocol]
 from viewSEG/core/flows/geometry import takeGathered
@@ -43,6 +44,7 @@ from viewSEG/remote/tools import askTraceHeaders, headersAnswer, stateReport, Fr
 from viewSEG/view/headerviews import dataText, tableText, traceLabel, traceTable
 from viewSEG/view/outputlog import logText, RunRecord
 import utils/[fixtures, waiting]
+from ../tools/coverage import codeNames, normName
 
 const
   Samples = 32
@@ -110,14 +112,9 @@ proc writeVibrator(path: string; unknown: openArray[int]) =
   writeFile(path, bytes)
 
 func rawReads(source: string): seq[string] =
-  # The lines of `source` that name one of `RawReads`, in any spelling Nim accepts. A
-  # comment after code counts, so a string that holds a `#` cannot hide a call.
-  result = @[]
-  for line in source.splitLines:
-    if not line.strip.startsWith('#'):
-      for word in line.split(AllChars - IdentChars):
-        for name in RawReads:
-          if nimIdentNormalize(word) == nimIdentNormalize(name): result.add(line.strip)
+  let names = codeNames(source)
+  for name in RawReads:
+    if normName(name) in names: result.add name
 
 proc run(jobs: Jobs; work: sink JobWork) =
   let id = jobs.submit(JobSpec(title: "Trace times", lane: jlInteractive), work)
@@ -153,7 +150,8 @@ proc gathered(jobs: Jobs; files: openArray[string]): Session =
   jobs.run(gatherWork(ask, box.poster))
   var mail: seq[Msg] = @[]
   box.drainInto(mail)
-  doAssert mail.len == 1 and mail[0].kind == mkGathered
+  doAssert mail.len == 1
+  doAssert mail[0].kind == mkGathered
   doAssert not mail[0].gathered.isNil, mail[0].gatherSaid
   result = mail[0].gathered
 
@@ -429,7 +427,8 @@ proc main*() =
       jobs.run(traceHeadersWork(addr lazy, path, s.size, 1, box.poster))
       var mail: seq[Msg] = @[]
       box.drainInto(mail)
-      doAssert mail.len == 1 and mail[0].kind == mkTraceRead and mail[0].readKeys.t0Ms == 0
+      doAssert mail.len == 1
+      doAssert mail[0].kind == mkTraceRead and mail[0].readKeys.t0Ms == 0
       let made = planRecording(addr lazy, path, 2.0, VendorRegistry())
       doAssert made.endToEndTimes() == expected, "late keys"
 
@@ -450,7 +449,8 @@ proc main*() =
       writeRecord(early, [1, 2, 1], day = 59)
       let g = jobs.gathered([control, early])
       defer: discard g.close()
-      doAssert g.len == 6 and g.gatherSource(0) == early and g.gatherSource(5) == control
+      doAssert g.len == 6
+      doAssert g.gatherSource(0) == early and g.gatherSource(5) == control
       for t in 0..<g.len:
         doAssert g.startUnknown(t) == (g.gatherSource(t) == early and g.gatherSourceTrace(t) == 1),
           "gather row " & $t
@@ -491,13 +491,26 @@ proc main*() =
           "f[].trace_keysInto(0..1, keys) # read", "from parseSEG import ensureKeys"]:
         doAssert rawReads(form).len == 1, "not seen: " & form
       doAssert rawReads("  ## as `ensureKeys` does\n  file.prepareKeys()").len == 0
+      var failures: seq[string]
+      for (label, code, count) in [
+          ("trailing comment", "file.prepareKeys() # wraps ensureKeys", 0),
+          ("quoted identifier", "echo \"ensureKeys\"", 0),
+          ("escaped quote", "echo \"quoted \\\" ensureKeys\"", 0),
+          ("raw string", "echo r\"a \"\" ensureKeys\"", 0),
+          ("multiline string", "echo \"\"\"\nensureKeys\n\"\"\"", 0),
+          ("nested block comment", "#[ from disk #[ nested ]#\nensureKeys ]#", 0),
+          ("after block comment", "#[ from disk ]# file.ensureKeys()", 1),
+          ("after doc block", "##[ from disk ]## file.ensureKeys()", 1),
+          ("after a string with a hash", "echo \"#\"; file.ensureKeys()", 1)]:
+        if rawReads(code).len != count: failures.add label
+      doAssert failures.len == 0, failures.join(", ")
       let src = currentSourcePath().parentDir.parentDir / "src"
       var found: seq[string] = @[]
       for file in walkDirRec(src):
         if file.endsWith(".nim"):
           let rel = file.relativePath(src).replace('\\', '/')
-          for line in rawReads(readFile(file)):
-            if rel != "viewSEG/core/unknownstart.nim": found.add(rel & ": " & line)
+          for name in rawReads(readFile(file)):
+            if rel != "viewSEG/core/unknownstart.nim": found.add(rel & ": " & name)
       doAssert found.len == 0, "keys read past the start rule:\n" & found.join("\n")
       doAssert rawReads(readFile(src / "viewSEG/core/unknownstart.nim")).len > 0
 

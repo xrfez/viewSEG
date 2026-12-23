@@ -40,7 +40,9 @@
 ## Omitting the stale-entry diagnostic makes `aStaleMapAllowanceIsNamed` say
 ## "a stale entry was not named". The scan names a new call with "traceKeys
 ## (reads a file's map on the UI thread)" or "sampleIntervalUs (reads a file's map
-## on the UI thread)". For a missing line it says "MapReadsOnUi lists <line> in <file>,
+## on the UI thread)". With exact spelling or parentheses required for the
+## new key reads, `aKeyReadIsRefused` missed read_trace_keys or prepareKeys.
+## For a missing line it says "MapReadsOnUi lists <line> in <file>,
 ## which no longer calls it".
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 ## Tracking creation on ordinary locking reports a new file on the untracked call.
@@ -205,6 +207,12 @@ func callsIn(text: string; names: openArray[string]; mapScan = false):
                    case word[0] & word[1 .. ^1].normalize()
                    of "tracekeys": "traceKeys"
                    of "sampleintervalus": "sampleIntervalUs"
+                   of "tracekeysinto": "traceKeysInto"
+                   of "headerkeysinto": "headerKeysInto"
+                   of "ensurekeys": "ensureKeys"
+                   of "readtracekeys": "readTraceKeys"
+                   of "readheaderkeys": "readHeaderKeys"
+                   of "preparekeys": "prepareKeys"
                    else: word
                  else: word
       if name notin names:
@@ -235,8 +243,9 @@ func callsIn(text: string; names: openArray[string]; mapScan = false):
       let called = qualifier.len > 0 or after.startsWith("(") or
         (after.startsWith(" ") and after.strip.len > 0 and
           after.strip[0] notin {'=', ':', ',', ')', ']'})
-      # These two names also count in forms such as a backtick-quoted call.
-      if called or (mapScan and name in ["traceKeys", "sampleIntervalUs"]):
+      # Count these names in bare and backtick-quoted calls too.
+      if called or (mapScan and name in ["traceKeys", "sampleIntervalUs", "traceKeysInto",
+          "headerKeysInto", "ensureKeys", "readTraceKeys", "readHeaderKeys", "prepareKeys"]):
         result.add (i + 1, name)
 
 func allowanceMiss(a: MapAllowance): string =
@@ -419,20 +428,31 @@ proc main*() =
     for form in ["f.sampleIntervalUs(i)", "`sample_IntervalUs`(f, i)"]:
       let copy = plotSource & "\nproc added() =\n  discard " & form & "\n"
       let problems = mapReadProblems(PlotsFlow, copy, MapReadsOnUi)
-      doAssert problems.len == 1 and
-        problems[0].endsWith(": sampleIntervalUs (reads a file's map on the UI thread)"),
+      doAssert problems.len == 1, "a new sampleIntervalUs was allowed: " & form
+      doAssert problems[0].endsWith(": sampleIntervalUs (reads a file's map on the UI thread)"),
         "a new sampleIntervalUs was allowed: " & form & "\n" & problems.join("\n")
 
   block aKeyReadIsRefused:
-    # parseSEG's key reads and the forms `core/unknownstart` gives them
+    # parseSEG's key reads and the forms `core/unknownstart` gives them.
+    var missed: seq[string]
     for (name, form) in [("traceKeysInto", "f[].traceKeysInto(0 .. 3, keys)"),
         ("headerKeysInto", "f[].headerKeysInto([0], keys)"), ("ensureKeys", "f[].ensureKeys()"),
         ("readTraceKeys", "f[].readTraceKeys(0 .. 3, keys)"),
-        ("readHeaderKeys", "f[].readHeaderKeys([0], keys)"), ("prepareKeys", "f[].prepareKeys()")]:
+        ("readHeaderKeys", "f[].readHeaderKeys([0], keys)"), ("prepareKeys", "f[].prepareKeys()"),
+        ("traceKeysInto", "f[].trace_keys_into(0 .. 3, keys)"),
+        ("headerKeysInto", "f[].header_KEYS_into([0], keys)"),
+        ("ensureKeys", "f[].ensure_keys()"),
+        ("readTraceKeys", "f[].read_trace_keys(0..1, keys)"),
+        ("readHeaderKeys", "f[].read_header_keys([0], keys)"),
+        ("prepareKeys", "f[].prepare_keys()"),
+        ("prepareKeys", "f[].prepareKeys")]:
       let problems = mapReadProblems("core/reads/files.nim", "proc added() =\n  " & form & "\n", [])
-      doAssert problems.len == 1 and
-        problems[0].endsWith(": " & name & " (reads a file's map on the UI thread)"),
-        "a new " & name & " was allowed: " & problems.join("\n")
+      if problems.len != 1:
+        missed.add form
+      else:
+        doAssert problems[0].endsWith(": " & name & " (reads a file's map on the UI thread)"),
+          problems.join("\n")
+    doAssert missed.len == 0, "new key reads were allowed: " & missed.join(", ")
 
   block aCopiedMapReadIsRefused:
     let copy = plotSource.replace(listed, listed & "\n" & listed)

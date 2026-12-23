@@ -67,10 +67,10 @@ type
     ## the job has finished.
     file*: ptr SeismicFile
     path*: string ## The file's path, for the result and for `reads`.
-    unknownStarts*: seq[int]
-      ## The file's traces with an unknown start delay (`Session.unknownIndices`): the
-      ## correlated copy, which holds the same traces in the same order, names them too.
-      ## The file's keys no longer tell them from a delay of 0.
+    unknownStarts*: ptr seq[int]
+      ## Immutable indices of traces with an unknown start delay, borrowed under
+      ## the file's job hold and copied into an owned correlated session. Nil
+      ## supplies no indices.
     reference*: seq[float32] ## The sweep, at `referenceDtMs`.
     referenceDtMs*: float64 ## The sweep's sample interval, in ms.
     marked*: seq[AuxMark]
@@ -738,7 +738,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   let nBytes = bytes.len
   var opened = openSeismicBytes(bytes, ask.path, keys = true)
   let made = newSession(ask.path, opened, int64(nBytes), modified)
-  made.carryUnknownStarts(ask.unknownStarts)
+  made.carryUnknownStarts(if ask.unknownStarts == nil: @[] else: ask.unknownStarts[])
   clearCycleRoots()
   slot[].traces = nTraces
   slot[].samples = listen
