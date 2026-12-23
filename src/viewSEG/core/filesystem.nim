@@ -387,6 +387,22 @@ proc open*(_: FileSystem; f: var File; path: string; mode = fmRead): bool {.
   refuse(path)
   open(f, path, mode)
 
+proc openForUpdate*(_: FileSystem; path: string): File =
+  ## Opens an existing file for reading and writing without truncation or read-ahead.
+  ## A second read must see changes another program made since the first.
+  enter(foOpen, path)
+  refuse(path)
+  result = open(path, fmReadWriteExisting, bufSize = 0)
+
+proc getFileInfo*(_: FileSystem; f: File; path: string): FileInfo =
+  ## Reads the identity, size and times of the open file, even if its name has changed.
+  enter(foStat, path)
+  result = os.getFileInfo(f)
+
+proc seek*(_: FileSystem; f: File; offset: int64) {.inline.} =
+  ## Positions an open file for the next read or write at byte `offset`.
+  f.setFilePos(offset)
+
 proc readBuffer*(_: FileSystem; f: File; path: string; buffer: pointer; len: Natural): int {.
     raises: [IOError].} =
   ## `readBuffer` from `f`, opened here from `path`.
@@ -434,6 +450,11 @@ proc writeBuffer*(_: FileSystem; f: File; path: string; buffer: pointer; len: Na
   except OSError as e:
     raise newException(IOError, e.msg)
   writeBuffer(f, buffer, len)
+
+proc writeAll*(_: FileSystem; f: File; path, bytes: string) =
+  ## Writes the entire string, including embedded zeros. Raises on a short write.
+  enter(foWrite, path)
+  f.write(bytes)
 
 proc createDir*(_: FileSystem; dir: string) {.raises: [OSError, IOError].} =
   ## `os.createDir`.
@@ -846,6 +867,13 @@ proc syncFolder(dir: string) {.raises: [IOError].} =
     let msg = if failed: notTaken(dir) else: ""
     discard posix.close(fd)
     if failed: raise newException(IOError, msg)
+
+proc syncParent*(_: FileSystem; path: string) =
+  ## Persists a new directory entry on POSIX. Windows has no folder sync.
+  when not defined(windows):
+    let folder = path.parentDir
+    enter(foWrite, folder)
+    syncFolder(folder)
 
 proc syncFolderOf(path: string): PlaceOutcome {.raises: [].} =
   ## Syncs the folder that holds `path` (`parentDir` says "." for a bare name, and

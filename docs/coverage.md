@@ -42,11 +42,11 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Status | parseSEG 0.27.0: capabilities | names | processSEG 0.20.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 74 (30 in part) | 263 | 63 (34 in part) | 356 |
-| `internal` | 25 | 80 | 10 | 94 |
-| `planned` | 31 | 202 | 34 | 312 |
+| `internal` | 25 | 81 | 10 | 94 |
+| `planned` | 31 | 200 | 34 | 312 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 23 | 338 | 7 | 80 |
-| all | 155 | 891 | 115 | 847 |
+| `not applicable` | 24 | 339 | 7 | 80 |
+| all | 156 | 891 | 115 | 847 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -216,7 +216,8 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Pending edits saved as a patch | `writeHeaderPatch`, `initHeaderChange`, `HeaderChange` | Inline edits in the header table, saved as a patch | planned |
 | Apply a patch or header document (dry run, into a copy) | `importHeaders`, `ImportOptions` (`dryRun`, `outPath`, `force`, `onChange`), `ImportResult` | "Apply patch…": preview, then into the file or a copy | planned |
 | Export every header as a document | `exportHeaders` | Export headers (NIF) for editing elsewhere | planned |
-| One closed file's SEG-Y text header | `openEditor(f)`, `journalPath`, `replaceTextHeader`, `thfReadBack`, `setCard` | The stamp job checks the rendered cards, opens the indexed file with an undo journal and replaces cards 1–38 (`core/stampjobs`) | internal |
+| One closed file's SEG-Y text header | `openSegy`, `SegyTextHeader`, `TapeLabelSize`, `BinaryHeaderSize`, `thfReadBack`, `setCard` | The stamp job checks and replaces cards 1–38 after saving both complete headers for undo (`core/stampjobs`, `core/stampundo`) | internal |
+| Text header edits through the library editor | `openEditor(f)`, `journalPath`, `replaceTextHeader` | The stamp job writes through its own open handle and uses its own undo record | not applicable |
 | In-place field edits on the open file | `setTraceField`, `setRecordField`, `setFileField`, `beginBatch`, `endBatch`, `currentTraceField`, `release`, `HeaderEditor`, `currentRecordField`, `currentFileField`, `edits`, `file`, `close` | Edit headers in place (explicit, confirmed) | planned |
 | Journal: undo and redo | `rollbackJournal`, `applyJournal`, `readJournal`, `JournalEdit` | Edit history window: list, undo all, redo | planned |
 

@@ -1456,6 +1456,35 @@ written. The editor syncs the undo entry before changing cards 1–38. The tape 
 39–40 and everything after the text header stay in place. An error once the write was tried
 keeps the journal and names it.
 
+**Stamping a SEG-Y text header.**
+
+`core/stampjobs` reserves one closed file for an exclusive background write. It opens
+the file for update before reading any values and holds that handle through the sync.
+Templates can use values from the file's own binary and trace headers. The job refuses
+`{stem}`, `{file}`, `{source}`, `{date}`, `{clock}`, `{edits}`, `{reference}` and `{version}`
+by name. Only per-file tokens require an index with trace keys. For literal text,
+parseSEG reads the file headers from a prefix of at most 3,728 bytes.
+
+The job checks the rendered cards in the file's encoding. Before saving the undo
+record and again before writing, it checks that the path still names the open file
+with the same size, modification time and 3,200 header bytes. It writes the entire
+text header. Only cards 1–38 change. The tape label, raw bytes of cards 39–40
+(including NULs), binary header and traces stay intact.
+
+`core/stampundo` creates one new NIF file exclusively and syncs it before the header
+write. The `stamp` node holds version 1, the path, file size, tape label length in
+bytes, encoding, and the original and updated headers in hex. A failed save names
+the record, which can be incomplete, and leaves the target alone. A write, sync or
+close error after writing starts names the record that can restore the header.
+
+Undo uses the confirmed path and requires the recorded file size. Each header byte
+must match the original or updated byte at that position. This admits a partial
+write and refuses a conflicting edit, including a newer stamp on another card.
+Undo writes the whole original header and syncs it. If the original is already in
+place it reports “nothing to do” and skips the write. The record remains available.
+A replacement of the same size with a matching header is indistinguishable at undo.
+Other programs should leave the file alone during either job.
+
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
 commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The fold layer
