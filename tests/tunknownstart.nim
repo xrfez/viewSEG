@@ -11,8 +11,12 @@
 ## reading the headers posted the cancelled file. Leaving the probe's keys raw
 ## hid a recording whose delays were all unknown. Skipping the fallback when
 ## building missing keys broke the end-to-end times.
+##
+## A receiver gather and a correlated copy are made of keys that already read 0. Without
+## the source's indices the gather's first rows were all known ("gather row 1") and the
+## copy of three unknown traces said 0, where the view of the same file said 3.
 
-import std/[assertions, math, options, os, times]
+import std/[assertions, math, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples]
@@ -21,19 +25,22 @@ import processSEG/pipeline
 from processSEG/adapters import chunkMeta
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[command, correlateread, edits, filejobs, filesystem, firstbreaks,
-  inbox, jobs, leapfile, outputjobs, panels, recordingkind, recordingprobe, references, session,
-  unknownstart]
+  inbox, jobs, leapfile, outputjobs, panels, receivergather, recordingkind, recordingprobe,
+  references, session, state, unknownstart]
 import viewSEG/core/app/pickstate {.all.}
 import viewSEG/core/records/[pickstore, queries, storeprotocol]
 import utils/[fixtures, waiting]
 
-const Samples = 32
+const
+  Samples = 32
+  Station = (line: 20.0, point: 10.0) ## the receiver of every trace `writeRecord` makes
 
-proc writeRecord(path: string; sets: array[3, int]) =
+proc writeRecord(path: string; sets: array[3, int]; day = 60) =
+  # `day`: the record's day of the year.
   var r = SegdRecord(layout: slRev2, format: some(sd8058),
     revision: SegdRevision(major: 2, minor: 1), traceCount: 3)
   r.gh1 = SegdGeneralHeader1(fileNumber: 5, formatCode: ord(sd8058), year: 26,
-    additionalGhBlocks: 1, julianDay: 60, baseScanInterval16: 32, recordType: 8,
+    additionalGhBlocks: 1, julianDay: day, baseScanInterval16: 32, recordType: 8,
     recordLength: BcdAllF, scanTypesPerRecord: 1, channelSetsPerScanType: 1)
   r.gh2 = some(SegdGeneralHeader2(extFileNumber: 5, revisionMajor: 2, revisionMinor: 1,
     extRecordLength: 2 * Samples, blockNumber: 2))
@@ -56,6 +63,36 @@ proc writeRecord(path: string; sets: array[3, int]) =
   defer: sink.close()
   let log = writeSegd(sink, SegdData(records: @[SegdRecordData(record: r, traces: traces)]))
   doAssert log.len == 0, $log
+
+proc writeLate(path: string) =
+  # One trace of the same receiver whose first sample is at 8 ms.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples))
+  var k = initTraceKeys()
+  (k.status, k.record, k.channel) = (tsLive, 9.0, 1.0)
+  (k.rcvLine, k.rcvPoint) = (Station.line, Station.point)
+  (k.intervalUs, k.t0Ms, k.time) = (2000.0, 8.0, 1_700_000_000.0)
+  w.writeTrace(k, newSeq[float32](Samples))
+  doAssert w.close().len == 0, "the late file was not written"
+
+proc writeVibrator(path: string; unknown: openArray[int]) =
+  # Three traces of one described channel set, then those of `unknown` renamed to a set the
+  # record does not describe. A correlated copy can be written of this file's channel types.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples,
+    time: 1_700_000_000.0))
+  for i in 0..2:
+    var k = initTraceKeys()
+    (k.status, k.record, k.channel) = (tsLive, 7.0, float64(i + 1))
+    (k.intervalUs, k.t0Ms, k.time) = (2000.0, 0.0, 1_700_000_000.0)
+    var data = newSeq[float32](Samples)
+    for j in 0..<Samples: data[j] = float32(j + 1)
+    w.writeTrace(k, data)
+  doAssert w.close().len == 0, "the vibrator file was not written"
+  var f = openSeismic(path, keys = true)
+  let entries = f.index.entries
+  f.close()
+  var bytes = readFile(path)
+  for i in unknown: bytes[int(entries[i].offset) + 3] = '\x02' # the set's number, BCD
+  writeFile(path, bytes)
 
 proc run(jobs: Jobs; work: sink JobWork) =
   let id = jobs.submit(JobSpec(title: "Trace times", lane: jlInteractive), work)
@@ -83,6 +120,48 @@ proc gain(s: Session): seq[float32] =
   for i in 0..<Samples: result[i] = float32(samples[0, i])
   plan.apply(rowBlock(result, 1, Samples), chunkMeta(s.file, 1..1, dtMs = 2.0), ws)
 
+proc gathered(jobs: Jobs; files: openArray[string]): Session =
+  # The receiver gather of `files` at `Station`.
+  var ask = GatherAsk(line: Station.line, point: Station.point, component: AnyComponent)
+  for path in files: ask.files.add(GatherFile(path: path, size: getFileSize(path)))
+  let box = initInbox()
+  jobs.run(gatherWork(ask, box.poster))
+  var mail: seq[Msg] = @[]
+  box.drainInto(mail)
+  doAssert mail.len == 1 and mail[0].kind == mkGathered
+  doAssert not mail[0].gathered.isNil, mail[0].gatherSaid
+  result = mail[0].gathered
+
+proc correlated(raw: string; limit: int64): tuple[count: int; unknown: seq[int]; view: bool] =
+  # What the correlated session of `raw` says of its starts, asked for as the user does.
+  # Above `limit` bytes the session is a view of the raw file, else a copy.
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  defer: discard st.shutdown()
+  var settings = st.settings
+  settings.files.prepareNext = false
+  st.apply Command(kind: ckSettings, settings: settings)
+  st.rememberFilesIn(raw.parentDir / "config")
+  st.setCorrelateLimit(limit)
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
+  doAssert st.settle(st.sessions.len == 1 and st.referencesLoaded), "the raw file was not opened"
+  let name = raw.extractFilename & $limit
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: name,
+    trace: st.sessions[0].base, fromMs: 0, toMs: 8))
+  doAssert st.settle(st.references.entries.anyIt(it.name == name)), "the sweep was not stored"
+  for e in st.references.entries:
+    if e.name == name: st.apply Command(kind: ckSelectReference, refId: e.id)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.jobs.active.len == 0 and
+    (not st.correlateOn or st.sessions.anyIt(it.derived))) and st.correlateOn,
+    "no correlated record: " & st.log.mapIt(it.text).join(" / ")
+  result = (0, @[], false)
+  for s in st.sessions:
+    if s.derived:
+      (result.count, result.view) = (s.unknownStartCount, s.isCorrelatedView)
+      for t in 0..<s.len:
+        doAssert s.file.traceKeys(t).t0Ms == 0
+        if s.startUnknown(t): result.unknown.add(t)
+
 func pick(s: Session): string =
   let breaks = FirstBreaks(state: bkDone, pickMs: @[0.0, 2.0, 4.0], dtMs: 2)
   let target = markTarget(true, StoreId(1), ssReady, "", PanelId(1), true, s, fsConfirmed,
@@ -93,10 +172,10 @@ func pick(s: Session): string =
   if result.len == 0:
     doAssert target.markOf(cmd, 1, 1).pickMs == cmd.pickMs
 
-proc converted(jobs: Jobs; s: Session; dest: string): float64 =
+proc converted(jobs: Jobs; file: ptr SeismicFile; path, dest: string;
+    options = OutputOptions(format: ofSegy)): float64 =
   let sink = OutputSink()
-  jobs.run(outputWork(s.filePtr, s.path, dest, OutputOptions(format: ofSegy), FileEdits(),
-    @[s.path], addr sink[]))
+  jobs.run(outputWork(file, path, dest, options, FileEdits(), @[path], addr sink[]))
   var f = openSeismic(dest, keys = true)
   defer: f.close()
   doAssert f.len == 3
@@ -158,7 +237,7 @@ proc main*() =
     let gained = zero.gain()
     doAssert gained[1] != 2.0
     doAssert zero.pick() == ""
-    let written = jobs.converted(zero, fx.dir / "zero.sgy")
+    let written = jobs.converted(zero.filePtr, control, fx.dir / "zero.sgy")
     doAssert written == 0, "output delay"
     for pass in 0..1:
       s.checkStarts()
@@ -166,7 +245,7 @@ proc main*() =
       doAssert s.gain() == gained, "power gain"
       let why = s.pick()
       doAssert why.len == 0, why
-      doAssert jobs.converted(s, fx.dir / ($pass & ".sgy")) == written, "output delay"
+      doAssert jobs.converted(s.filePtr, path, fx.dir / ($pass & ".sgy")) == written, "output delay"
       if pass == 0:
         let box = initInbox()
         jobs.run(leapRereadWork(s.filePtr, path, s.id, jobs.holdRelease, box.poster))
@@ -191,6 +270,48 @@ proc main*() =
       doAssert mail.len == 1 and mail[0].kind == mkTraceRead and mail[0].readKeys.t0Ms == 0
       let made = planRecording(addr lazy, path, 2.0, VendorRegistry())
       doAssert made.endToEndTimes() == expected, "late keys"
+
+    block gather:
+      # The record read last is the earliest, so its traces are the gather's first rows.
+      let early = fx.dir / "in" / "early.sgd"
+      writeRecord(early, [1, 2, 1], day = 59)
+      let g = jobs.gathered([control, early])
+      defer: discard g.close()
+      doAssert g.len == 6 and g.gatherSource(0) == early and g.gatherSource(5) == control
+      for t in 0..<g.len:
+        doAssert g.startUnknown(t) == (g.gatherSource(t) == early and g.gatherSourceTrace(t) == 1),
+          "gather row " & $t
+      doAssert g.unknownStartCount == 1, "gather count " & $g.unknownStartCount
+      let known = jobs.gathered([control])
+      defer: discard known.close()
+      doAssert known.len == 3 and known.unknownStartCount == 0
+
+    block gatherStartsElsewhere:
+      # Drawn as a start at 0 on an axis from 8 ms, and still said to be unknown.
+      let late = fx.dir / "in" / "late.sgd"
+      writeLate(late)
+      let g = jobs.gathered([late, path])
+      defer: discard g.close()
+      doAssert g.len == 4 and g.unknownStartCount == 1
+      for t in 0..<g.len:
+        doAssert g.file.traceKeys(t).t0Ms == 8, "gather start"
+        if g.startUnknown(t):
+          doAssert g.gatherSource(t) == path and g.gatherSourceTrace(t) == 1
+          doAssert g.sourceSpan(t).a == 0
+          let x = g.file.readTraces(t..t)
+          doAssert x[0, 0] == 5 and x[0, Samples - 5] == Samples and x[0, Samples - 1] == 0,
+            "samples not shifted from 0 ms"
+
+    block correlation:
+      for (name, unknown) in [("three", @[0, 1, 2]), ("one", @[1]), ("none", @[])]:
+        let raw = fx.dir / "in" / (name & ".sgd")
+        raw.writeVibrator(unknown)
+        for limit in [MaxPrepareBytes, 1'i64]:
+          let got = raw.correlated(limit)
+          doAssert got.view == (limit == 1)
+          doAssert got.count == unknown.len and got.unknown == unknown,
+            name & " limit " & $limit & ": " & $got
+      markWorkerThread() # the opens below are a worker's, not the app state's thread's
 
     block lateSession:
       let late = newSession(path, openSeismic(path))

@@ -4,7 +4,8 @@
 ## kept sets the start, the interval and the length. A trace that starts at another time is
 ## shifted by whole samples, padded or cut; one that would have to be resampled, or that has no
 ## sample in the window, is left out. The summary names up to five affected files and counts
-## the rest. An unknown start counts as 0.
+## the rest. An unknown start counts as 0, and the session names the traces that had one
+## (`Session.startUnknown`).
 ##
 ## Offsets are unsigned distances between the joined positions after station moves, in the
 ## project's unit. The gather's header names that unit. A trace with a midpoint but without
@@ -124,7 +125,7 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
                   (rulesKill and ask.rules.ruleHolds(file[], t, rkKilled))
                 # A missing coordinate gives NaN, even if the header supplied an offset.
                 k.offset = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
-                var trace = gatherTrace(file[], k, t, joined.bases)
+                var trace = gatherTrace(s, k, t, joined.bases)
                 if trace.moved.isSome:
                   let b = trace.moved.get
                   trace.moved.get.offset = hypot(b.rcvX - k.srcX, b.rcvY - k.srcY)

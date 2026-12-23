@@ -2462,8 +2462,11 @@ When parseSEG reports a trace start delay (`TraceKeys.t0Ms`) as NaN, viewSEG use
 `core/session.newSession` applies `core/unknownstart` to the stored keys of disk and
 memory files and keeps the affected indices in file order. `unknownStartCount` counts
 them and `startUnknown` checks a zero-based file index. A correlated view consults
-its raw file. Changing the leap-second table rereads the keys and reapplies the same
-rule without changing which traces had an unknown delay.
+its raw file. A session made from other files' traces, whose keys were already set to 0,
+is told which source traces were unknown (`carryUnknownStarts`): a receiver or CMP gather
+row by row, also when the gather starts at another time and the trace is shifted to it,
+and a correlated copy trace for trace. Changing the leap-second table rereads the keys and
+reapplies the same rule without changing which traces had an unknown delay.
 
 The recording probe and archived reference reader prepare their own keys. Reads
 from headers, including list and range reads on a file without stored keys, apply

@@ -530,9 +530,17 @@ func file*(s: Session): lent SeismicFile {.inline.} =
   ## The open file. A correlated view's is the raw session's, not a copy.
   if not s.originSession.isNil: return s.originSession.file
   s.file
-func unknownIndices(s: Session): lent seq[int] {.inline.} =
+
+func unknownIndices*(s: Session): lent seq[int] {.inline.} =
+  ## Zero-based file indices of the traces `startUnknown` names, in file order.
   if s.originSession.isNil: result = s.unknownStarts
   else: result = s.originSession.unknownStarts
+
+proc carryUnknownStarts*(s: Session; traces: sink seq[int]) =
+  ## Names the traces of `s`, a session made from the traces of others, whose source trace
+  ## had an unknown start delay: zero-based indices in `s`, ascending. They replace what
+  ## `newSession` found, since the keys it was given already hold the time used instead.
+  s.unknownStarts = traces
 
 func unknownStartCount*(s: Session): int {.inline.} =
   ## Number of traces whose unknown start delay was taken as zero.
@@ -540,7 +548,9 @@ func unknownStartCount*(s: Session): int {.inline.} =
 
 func startUnknown*(s: Session; trace: int): bool {.inline.} =
   ## Whether zero-based file trace `trace` had an unknown start delay.
-  ## Returns false outside the file. A correlated view uses the raw file's indices.
+  ## Returns false outside the file. A correlated view uses the raw file's indices; a
+  ## receiver gather, a CMP gather and a correlated copy answer for the trace each was made
+  ## from.
   s.unknownIndices.binarySearch(trace) >= 0
 
 func zeroKept*(s: Session): int {.inline.} = s.zeroKept
