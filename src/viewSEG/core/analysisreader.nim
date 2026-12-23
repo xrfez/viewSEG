@@ -67,7 +67,7 @@ type
     own*: seq[FilterEntry] ## traces that carry a filter of their own, ascending
     shifts*: seq[ShiftEntry] ## traces that carry a time shift, ascending
     processing*: Processing ## the plot's filters and its Aux toggle
-    refName*: string
+    refName*: string ## reference name to display with this answer
     archivePath*: string ## a reference from the archive, instead of a trace
     archiveName*: string
     archiveIntervalUs*: float64
@@ -784,6 +784,8 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
   answer.gen = a.gen
   answer.id = a.id
   answer.view = a.view
+  answer.reference = a.refName
+  answer.fileReference = a.params.fileReference
   clearCycleRoots() # the UI thread frees what was made here
   p.poster.post Msg(job: NoJob, kind: mkAnalysis, analysis: answer)
   true

@@ -69,7 +69,7 @@ export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
 export plotnames.AnalysisWindow, plotnames.MaxAnalysisWindows, plotnames.viewName,
   plotnames.awaitingWords, plotnames.ownLine, plotnames.shiftLine, plotnames.reverseLine,
   plotnames.headLine, plotnames.label, plotnames.title, plotnames.identityCopy,
-  plotnames.freePlotId
+  plotnames.reference, plotnames.freePlotId
 
 # ------------------------------------------------------------ orientation --
 

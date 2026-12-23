@@ -905,7 +905,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   $rt & "|" & pilotKeyOf(e, rt)
 
 proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string) =
-  ## The correlation window says `problem` and draws nothing. A later answer
+  ## The correlation window names `name`, says `problem` and draws nothing. A later answer
   ## cannot put the old curves back.
   template pw: untyped = state.plots[w]
   if not state.analysisReader.isNil: state.analysisReader.cancel(pw.id)
@@ -913,8 +913,7 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
   pw.asked = state.plotGen
   pw.waiting = false
   pw.result = AnalysisResult(view: avCorrelation, gen: state.plotGen, id: pw.id,
-    problem: problem)
-  pw.reference = name
+    problem: problem, reference: name, fileReference: pw.params.fileReference)
   pw.archiveSeen = state.chosenReference
   pw.archiveRev = state.refsRev
   pw.pilotKey = state.pilotFollowKey(w)
@@ -942,7 +941,7 @@ proc correlationBlock(state: AppState; dtMs: float64): tuple[problem, name: stri
       return (intervalRefusal(rdt, dtMs), e.name)
   ("", e.name)
 
-proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
+proc chosenReferenceFor(state: AppState; w: int; s: Session; dtMs: float64;
     edits: FileEdits; a: var AnalysisAsk): tuple[problem, name: string] =
   ## Window `plots[w]`'s chosen reference, for a correlation and an envelope
   ## alike: `a` is told which (a trace of the record by the rule, or an archive
@@ -973,8 +972,8 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = fileName
-    pw.reference = fileName & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
-    return ("", pw.reference)
+    a.refName = fileName & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
+    return ("", a.refName)
   let blocked = state.correlationBlock(dtMs)
   if blocked.problem.len > 0: return blocked
   let e = state.refs.entries[state.refs.findId(state.chosenReference)]
@@ -999,13 +998,13 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotRecord = record
     a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
-    pw.reference = e.name & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
+    a.refName = e.name & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
   else:
     a.archivePath = state.refsHome / e.file
     a.archiveIntervalUs = e.intervalUs
-    pw.reference = e.name
+    a.refName = e.name
   a.archiveName = e.name
-  result = ("", pw.reference)
+  result = ("", a.refName)
 
 proc recordCodes(s: Session; g: int): seq[int16] =
   ## The identification codes of the traces of gather `g`, in order.
@@ -1198,7 +1197,6 @@ proc askPlot*(state: var AppState; w: int): bool =
       return true
     if pw.view == avEnvelope:
       a.notUsed = blocked.problem
-      pw.reference = if blocked.problem.len > 0: "" else: blocked.name
   elif pw.view == avVibrator and not (pw.params.projectReference and state.chosenReference.len > 0):
     # the Ref role's recorded trace is the reference, and the window says why
     a.vibWhy = if state.chosenReference.len == 0: "no project's reference is chosen"
@@ -1236,7 +1234,6 @@ proc askPlot*(state: var AppState; w: int): bool =
         a.archiveWhere = span.where
         a.exactTopHz = generatedTopHz(e)
     a.refName = a.archiveName & " (archive)"
-    pw.reference = a.refName
   if pw.view == avVibrator:
     a.topHz = state.vibTyped(pw)
   if pw.view == avVibrator and pw.params.roles.source == rsCodes:
@@ -2133,7 +2130,7 @@ proc closePlot*(state: var AppState; cmd: Command) =
       if i >= 0: state.closeSession(i, quiet = true)
 
 proc takeAnalysis*(state: var AppState; m: sink Msg) =
-  ## Numbers for a window still open, newer than those it shows.
+  ## Takes the numbers and reference together for a still open window showing an older answer.
   let w = state.findPlot(m.analysis.id)
   if w >= 0 and m.analysis.gen >= state.plots[w].since and
       m.analysis.gen <= state.plots[w].asked and m.analysis.gen > state.plots[w].result.gen:

@@ -274,6 +274,8 @@ type
       ## or filters (a correlation's lag span and sample interval, and one trace's match,
       ## shift and turn: of several, `table` has each trace's); an envelope's also says
       ## that its reference was not used
+    reference*: string ## the reference named by this answer, empty when none
+    fileReference*: bool ## the name belongs to this record's own reference
     referenceMethod*: string ## reference length and start assumptions for Explain
     phaseMethod*: string ## how the phase was compared in this result, for Explain
     notUsed*: string

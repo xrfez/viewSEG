@@ -952,8 +952,8 @@ proc main*() =
     var st = initAppState()
     defer: st.shutdown()
     const reason = "the reference \"same.interval v1.2\" is 0.5 ms. This file is 2 ms"
-    var env = AnalysisWindow(id: 3, view: avEnvelope, reference: "same.interval v1.2",
-      result: AnalysisResult(view: avEnvelope, notUsed: reason,
+    var env = AnalysisWindow(id: 3, view: avEnvelope,
+      result: AnalysisResult(view: avEnvelope, reference: "same.interval v1.2", notUsed: reason,
         note: "The reference was not used: " & reason & ". This turns once per cycle."))
     var row = st.envelopeRow(env, eoReference)
     doAssert not row.available and row.whyNot == reason, row.whyNot
@@ -965,15 +965,15 @@ proc main*() =
     env.result.notUsed = ""
     row = st.envelopeRow(env, eoReference)
     doAssert row.available and row.whyNot.len == 0, "a reference in use has no reason"
-    env.reference = ""
+    env.result.reference = ""
     row = st.envelopeRow(env, eoReference)
     doAssert not row.available and row.whyNot == ChooseReference and row.value.len == 0
     env.waiting = true
     row = st.envelopeRow(env, eoReference)
     doAssert not row.available and row.whyNot.len == 0, "nothing is said while it works"
 
-    var corr = AnalysisWindow(id: 4, view: avCorrelation, reference: "half ms",
-      result: AnalysisResult(view: avCorrelation, problem: reason))
+    var corr = AnalysisWindow(id: 4, view: avCorrelation,
+      result: AnalysisResult(view: avCorrelation, reference: "half ms", problem: reason))
     row = st.correlationRow(corr, cwReference)
     doAssert not row.available and row.whyNot == reason, row.whyNot
     doAssert row.value == "Project's reference: half ms", "the bar still names it"

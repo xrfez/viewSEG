@@ -16,10 +16,13 @@
 ## With View replies matched only by window ID, "a closed View's reply replaced the new View".
 ## With pending reads refreshed, "an edit restarted a View while its read was pending".
 ## With the record and trace only in the title the bar read "Project's reference: record pilot".
+## Writing the pilot on request changed the bar before the first of two quick switches
+## answered. Taking an older answer after the newer one would revert the pilot.
 
 import std/[assertions, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, edits, jobs, plotdocs, processing, references, state]
+from viewSEG/core/flows/plots import takeAnalysis
 import viewSEG/remote/schema
 from viewSEG/remote/tools import stateReport
 from viewSEG/remote/toolargs import Frontend
@@ -302,6 +305,7 @@ proc main*() =
         doAssert abs(lag - Delay * float64(c + 1)) < 1.0, "record 1, trace " & $(c + 2) &
           " peaks at " & $lag & " ms"
       let asks = st.plots[w].asks
+      var late = st.plots[w].result
       let noteFirst = st.plots[w].result.note
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.plots[w].asks > asks and not st.plots[w].waiting and
@@ -317,6 +321,18 @@ proc main*() =
         """{"parts":["plots","correlationOptions"]}"""))["content"][0]["text"].getStr)
       doAssert read["correlationOptions"]["options"][0]["value"].getStr == next
       doAssert read["plots"][w]["reference"].getStr == "record pilot (FFID 2, auxiliary trace 1)"
+      block quickSwitches:
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
+        doAssert st.plots[w].waiting
+        late.gen = st.plots[w].asked
+        let during = st.correlationRow(st.plots[w], cwReference).value
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+        doAssert st.plots[w].asked > late.gen
+        doAssert st.settle(not st.plots[w].waiting)
+        st.takeAnalysis(Msg(kind: mkAnalysis, analysis: late))
+        doAssert st.plots[w].result.gen == st.plots[w].asked
+        doAssert st.correlationRow(st.plots[w], cwReference).value == Second
+        doAssert during == Second, during
       # a frozen window keeps the pilot it showed
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
         plotParams: st.plots[w].params, plotFrozen: true)

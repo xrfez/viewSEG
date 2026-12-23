@@ -24,7 +24,6 @@ type
     record*: string ## the record's FFID, or its place in the file
     traces*: seq[int] ## survey-wide ids, in the order drawn
     first*: int ## the first one's index in its file
-    reference*: string ## a correlation's reference, in words
     archiveSeen*: string ## the chosen reference it was asked with; "" for none
     archiveRev*: int = -1 ## the archive's revision then
     fileRef*: bool
@@ -66,6 +65,10 @@ type
     pickShown*: int = -1 ## how many traces the plot had laid out then
 
 const MaxAnalysisWindows* = 32 ## analysis windows open at once, at most
+
+func reference*(w: AnalysisWindow): lent string {.inline.} =
+  ## The reference of the displayed answer, unchanged while a newer one is on its way.
+  w.result.reference
 
 func viewName*(v: AnalysisView): string =
   ## A view's name as the menus say it: "Spectrogram".

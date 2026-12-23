@@ -20,6 +20,9 @@
 ## 4-trace record failed), and the option row's whyNot put back to its own sentence (the
 ## trace 65 record failed). With the bar left as the kind only, the correlation and the
 ## envelope still said "This record's recorded reference" and "This record's aux reference".
+##
+## Writing the name on request showed FFID 9 over both FFID 8 results. Keeping it on
+## close left FFID 9 under the project's reference after the request was refused.
 
 import std/[assertions, json, os, strutils]
 import parseSEG
@@ -46,7 +49,7 @@ proc expectOwnReference(st: AppState; w: int; full: string) =
   doAssert full & " (" notin st.plots[w].reference
   let n = max(st.plots[w].result.plots.len, 1)
   var named = false
-  for pane in 0 ..< n:
+  for pane in 0..<n:
     let explained = st.explainPane(st.plots[w], pane)
     doAssert full & " (" notin explained, explained
     if "Against the reference " & full in explained: named = true
@@ -59,7 +62,7 @@ proc expectOwnReference(st: AppState; w: int; full: string) =
 proc agentReference(st: AppState; w: int): string =
   let read = parseJson(parseJson(st.stateReport(Frontend(),
     """{"parts":["plots"]}"""))["content"][0]["text"].getStr)
-  read["plots"][w]["reference"].getStr
+  result = read["plots"][w]["reference"].getStr
 
 proc main*() =
   withFixtures fx:
@@ -194,6 +197,11 @@ proc main*() =
     writer.writeTrace(keys, samples)
     (keys.channel, keys.traceCode, keys.status) = (3.0, 1'i16, tsLive)
     writer.writeTrace(keys, samples)
+    keys.record = 9
+    (keys.channel, keys.traceCode, keys.status) = (1.0, 21'i16, tsAuxiliary)
+    writer.writeTrace(keys, samples)
+    (keys.channel, keys.traceCode, keys.status) = (2.0, 1'i16, tsLive)
+    writer.writeTrace(keys, samples)
     let log = writer.close()
     doAssert log.len == 0, $log
     var st = initAppState()
@@ -219,6 +227,38 @@ proc main*() =
       st.plots[1].result.problem
     st.expectOwnReference(1, auxTwo)
     doAssert st.agentReference(1) == auxTwo, st.agentReference(1)
+    const auxOne = "This record's aux reference (FFID 9, auxiliary trace 1)"
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+    doAssert st.plots[0].waiting and st.plots[1].waiting
+    for w in 0..1:
+      st.expectOwnReference(w, auxTwo)
+      doAssert st.agentReference(w) == auxTwo
+    doAssert st.settle(st.answered(0) and st.answered(1))
+    for w in 0..1:
+      st.expectOwnReference(w, auxOne)
+      doAssert st.agentReference(w) == auxOne
+    q.fileReference = false
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: q)
+    doAssert st.plots[1].waiting
+    st.expectOwnReference(1, auxOne)
+    q.fileReference = true
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: q)
+    doAssert st.settle(st.answered(1))
+    st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 4],
+      plotParams: p)
+    doAssert st.plots[2].waiting
+    doAssert st.agentReference(2) == ""
+    doAssert st.shownReference(2) == ProjectReferencePrefix & "none"
+    st.apply Command(kind: ckClose, file: st.sessions[0].id)
+    doAssert st.settle(st.sessions.len == 0)
+    p.fileReference = false
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+    doAssert "is not open any more, or busy: it shows what it had." in st.log[st.log.len - 1].text
+    for w in 0..2:
+      doAssert st.agentReference(w) == "", st.agentReference(w)
+      doAssert st.plots[w].result.plots.len == 0
+    doAssert st.shownReference(0) == ProjectReferencePrefix & "none"
+    doAssert st.shownReference(1) == ""
     discard st.shutdown()
   echo "tfilereference: ok"
 

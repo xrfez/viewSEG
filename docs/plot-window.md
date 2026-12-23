@@ -1189,7 +1189,11 @@ right of that line's first row. A change works it out again.
   closed), described under Ref in the vibrator signature: the bar then names that
   reference with its record and trace, for example "This record's recorded reference (FFID 1,
   auxiliary trace 1)" or "This record's aux reference (FFID 6, auxiliary trace 1)", and the
-  button goes back. Nothing else chooses a reference from here. With none chosen, the plot area says
+  button goes back. Nothing else chooses a reference from here.
+  In both Cross-correlation and Envelope, the bar and Explain keep naming the reference of
+  the result on screen while a new record, trace or reference is being analysed. The name
+  changes with the result. Closing a file clears the name when it clears the result.
+  With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
   and does not draw. If the record's first 64 traces include code 21, the record button is
