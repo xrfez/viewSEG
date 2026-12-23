@@ -84,8 +84,8 @@
 ## ends the job with no session. Nothing is written to disk, and no source file is opened for
 ## writing.
 ##
-## The CMP gather's job (`core/cmpgather`) shares the time axis (`GatherAxis`), its sentences
-## and the making of the session (`gatherSession`).
+## The CMP gather's job (`core/cmpgather`) shares the time axis (`GatherAxis`), the offsets'
+## unit (`settleUnits`), the sentences on both and the making of the session (`gatherSession`).
 
 import std/[algorithm, atomics, math, options, os, sets, strutils, times]
 import parseSEG
@@ -154,6 +154,7 @@ type
     byNumber: bool              ## a SEG-D trace taken by its number alone, its sensor not stated
     moved: Option[ReceiverBase] ## its receiver fields before the station moves replaced them
     movedUnit: SurveyUnit       ## the unit of the offset in `moved`
+    movedSurvey: bool           ## that offset is the distance between the survey's positions
     coordUnit: SurveyUnit       ## the unit of an offset worked out from its coordinates
     samples*: seq[float32]      ## all its file holds of it; empty until they are read
 
@@ -213,12 +214,19 @@ type
     unit: SurveyUnit
     survey: bool
     angular: bool
-    left: bool  ## its offset is in another unit that could not be converted (`settleUnits`)
+    left*: bool ## its offset is in another unit that could not be converted (`settleUnits`)
     moved: Option[ReceiverBase]
     movedUnit, coordUnit: SurveyUnit
+    movedSurvey: bool
     samples*: seq[float32]
     file: int32 ## index in the gather's source files
     order*: int ## the place in file order
+
+  GatherUnits* = object
+    ## What `settleUnits` did to the offsets of a gather.
+    unit*: SurveyUnit ## their unit, `suNotGiven` when not one
+    converted: int    ## traces whose offset was converted to `unit`
+    left: int         ## traces left out of the first-break fit for their offset's unit
 
   Collected = object
     ## What the job thread has taken so far.
@@ -229,9 +237,7 @@ type
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
     mismatched, notAdded, twice: int
-    unit: SurveyUnit        ## the unit of the gather's offsets, `suNotGiven` when not one
-    converted: int          ## traces whose offset was converted to `unit`
-    unitLeft: int           ## traces left out of the first-break fit for their offset's unit
+    units: GatherUnits
     renamed: int            ## traces taken by their kind, numbered otherwise than the ask
     byNumber: int           ## SEG-D traces taken by their number alone, no sensor stated
     capped: string
@@ -337,31 +343,53 @@ func coordinateUnitOf(c: FileCrs): tuple[unit: SurveyUnit; angular: bool] =
   of cuArcSeconds, cuDegrees, cuDms: result = (suNotGiven, true)
   else: discard
 
+func isDerived(k: TraceKeys): bool =
+  ## Whether the trace's offset is the distance between its coordinates.
+  let d = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
+  result = k.hasSourceXY and k.hasReceiverXY and not k.offset.isNaN and
+    abs(abs(k.offset) - d) <= 1e-6 * max(1.0, d)
+
 func offsetUnitOfTrace*(c: FileCrs; k: TraceKeys): tuple[unit: SurveyUnit; angular: bool] =
   ## The unit a trace's offset is in. A header's offset is in the binary header's measurement
   ## system; one parseSEG derived from the file's own coordinates (the distance between them)
   ## is in the coordinates' unit, which is no length when they are angles.
-  let d = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
-  let derived = k.hasSourceXY and k.hasReceiverXY and not k.offset.isNaN and
-    abs(abs(k.offset) - d) <= 1e-6 * max(1.0, d)
-  result = (offsetUnitOf(c), false)
-  if derived: result = coordinateUnitOf(c)
+  if k.isDerived: result = coordinateUnitOf(c)
+  else: result = (offsetUnitOf(c), false)
+
+func headerOffset*(k: TraceKeys): float64 =
+  ## The offset the file's header states, from the keys `k` as they were before any join; NaN
+  ## when it states none (0 is one left unset) or it is the distance between the file's own
+  ## coordinates.
+  if k.offset == 0 or k.isDerived: NaN else: k.offset
+
+func basisOf(crs: FileCrs; k: TraceKeys; joined: set[JoinGroup]; header: float64):
+    tuple[unit: SurveyUnit; angular, survey: bool] =
+  ## The unit of the offset in `k`, whose `joined` groups a join changed, and whether it is
+  ## the distance between the survey's positions. A join keeps a header's offset (`header`)
+  ## also where it places both ends: that one is still the header's.
+  let surveyed = {jgSourceXy, jgReceiverXy} <= joined
+  if surveyed and k.offset == header: result = (offsetUnitOf(crs), false, false)
+  else:
+    let own = offsetUnitOfTrace(crs, k)
+    result = (own.unit, own.angular, surveyed)
 
 func gatherTrace*(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
-    bases: openArray[ReceiverBase]): GatherTrace =
+    bases: openArray[ReceiverBase]; header = NaN): GatherTrace =
   ## Trace `trace` of joined `file`, without its samples: `key` are its keys, `bases` the
   ## receiver fields the station moves replaced in the file, by trace (`OwnJoin.bases`).
-  let unit = offsetUnitOfTrace(crs, key)
+  ## `header` is its `headerOffset`; without it, every offset of a trace the survey placed at
+  ## both ends is taken as the distance between the survey's positions.
   let groups = file.index.joinedGroups(trace)
-  result = GatherTrace(keys: key, groups: groups, trace: int32(trace), unit: unit.unit,
-    angular: unit.angular, survey: {jgSourceXy, jgReceiverXy} <= groups,
-    coordUnit: coordinateUnitOf(crs).unit)
+  let basis = basisOf(crs, key, groups, header)
+  result = GatherTrace(keys: key, groups: groups, trace: int32(trace), unit: basis.unit,
+    angular: basis.angular, survey: basis.survey, coordUnit: coordinateUnitOf(crs).unit)
   let b = bases.binarySearch(trace, proc (x: ReceiverBase; i: int): int = cmp(x.index, i))
   if b >= 0:
     var before = key
     (before.rcvX, before.rcvY, before.offset) = (bases[b].rcvX, bases[b].rcvY, bases[b].offset)
+    let was = basisOf(crs, before, bases[b].joined, header)
     result.moved = some(bases[b])
-    result.movedUnit = offsetUnitOfTrace(crs, before).unit
+    (result.movedUnit, result.movedSurvey) = (was.unit, was.survey)
 
 proc openKeys*(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
@@ -533,6 +561,7 @@ proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int):
   result = GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
     span: start .. start + float64(count - 1) * (axis.intervalUs / 1000), unit: t.unit,
     survey: t.survey, angular: t.angular, moved: t.moved, movedUnit: t.movedUnit,
+    movedSurvey: t.movedSurvey,
     coordUnit: t.coordUnit, samples: move t.samples, file: file, order: order)
 
 proc add(c: var Collected; path: string; part: sink GatherPart) =
@@ -606,10 +635,37 @@ func shiftWords(axis: GatherAxis): string =
       result.add "; " & $axis.lostEnds & " of them lost samples at an end"
     result.add "."
 
-func axisWords*(axis: GatherAxis): string =
-  ## What was done to the traces for them to lie on the axis, a space before each sentence;
-  ## "" when nothing was.
-  axis.lengthWords & axis.shiftWords
+func unitWords(units: GatherUnits; any: bool): string =
+  ## What was done about the offsets' units, for a gather with `any` traces; "" for nothing.
+  if units.converted > 0:
+    result.add " " & plural(units.converted, "trace") & "'s offset" &
+      (if units.converted == 1: " was" else: "s were") & " converted to " & $units.unit &
+      ", the gather's unit."
+  if units.left > 0:
+    result.add " " & plural(units.left, "trace") & " (" &
+      (if units.left == 1: "its" else: "their") & " offset in no unit that can be told to be " &
+      $units.unit & ", the gather's, or in a distance of angles) " &
+      (if units.left == 1: "gets" else: "get") & " no pick."
+  if any and units.unit == suNotGiven:
+    result.add " The unit of the offsets is not known: no project unit, and no file names one."
+  if units.unit == suUsFeet:
+    result.add " The offsets are in US survey feet, which the gather's header can only call feet."
+
+func gatherWords*(axis: GatherAxis; units: GatherUnits): string =
+  ## What was done to a gather's traces for them to share `axis` and `units`, a space before
+  ## each sentence.
+  axis.lengthWords & units.unitWords(true) & axis.shiftWords
+
+func leftOutWords*(files: openArray[string]): string =
+  ## A sentence, after a space, of the files something was left out of, each with its reason in
+  ## `files`: the first `MaxNamed` are named, the rest counted. "" for none.
+  if files.len > 0:
+    result = " Left out: "
+    for i in 0..<min(files.len, MaxNamed):
+      result.add (if i > 0: ", " else: "") & files[i]
+    if files.len > MaxNamed:
+      result.add ", and " & plural(files.len - MaxNamed, "more file")
+    result.add "."
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
@@ -629,13 +685,7 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   if c.twice > 0:
     result.add " " & plural(c.twice, "file") & " listed twice " &
       (if c.twice == 1: "was" else: "were") & " read once."
-  if c.others.len > 0:
-    result.add " Left out: "
-    for i, o in c.others:
-      if i < MaxNamed: result.add (if i > 0: ", " else: "") & o
-    if c.others.len > MaxNamed:
-      result.add ", and " & plural(c.others.len - MaxNamed, "more file") & "."
-    else: result.add "."
+  result.add leftOutWords(c.others)
   if c.renamed > 0:
     let one = c.renamed == 1
     result.add " " & plural(c.renamed, "trace") & (if one: " was" else: " were") &
@@ -646,19 +696,7 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
       (if c.byNumber == 1: " was taken by number, its" else: " were taken by number, their") &
       " sensor not stated."
   result.add c.axis.lengthWords
-  if c.converted > 0:
-    result.add " " & plural(c.converted, "trace") & "'s offset" &
-      (if c.converted == 1: " was" else: "s were") & " converted to " & $c.unit &
-      ", the gather's unit."
-  if c.unitLeft > 0:
-    result.add " " & plural(c.unitLeft, "trace") & " (" &
-      (if c.unitLeft == 1: "its" else: "their") & " offset in no unit that can be told to be " &
-      $c.unit & ", the gather's, or in a distance of angles) " &
-      (if c.unitLeft == 1: "gets" else: "get") & " no pick."
-  if kept > 0 and c.unit == suNotGiven:
-    result.add " The unit of the offsets is not known: no project unit, and no file names one."
-  if c.unit == suUsFeet:
-    result.add " The offsets are in US survey feet, which the gather's header can only call feet."
+  result.add c.units.unitWords(kept > 0)
   result.add c.axis.shiftWords
   if c.capped.len > 0:
     result.add " Stopped at " & c.capped & ": the traces of " &
@@ -721,30 +759,30 @@ func unitPlan*(units: openArray[SurveyUnit]; fromSurvey: openArray[bool];
       if u.metresOf > 0: result.factor[i] = u.metresOf / result.unit.metresOf
       elif not unmixed: result.factor[i] = 0.0
 
-proc settleUnits(c: var Collected; ask: GatherAsk) =
+proc settleUnits*(rows: var seq[GatherRow]; project: SurveyUnit): GatherUnits =
   ## Converts, or marks as left out, the traces whose offsets are in another unit than the
-  ## gather's (`unitPlan`), and sets the gather's unit. Offsets from the survey's positions
-  ## stay as they are. The offset a station move replaced is converted the same way, for
-  ## the gather to take the move back.
+  ## gather's (`unitPlan`, with the `project`'s unit), and gives the gather's unit. Offsets from
+  ## the survey's positions stay as they are. The offset a station move replaced is converted
+  ## the same way, for the gather to take the move back.
   var units: seq[SurveyUnit] = @[]
   var surveyed, angular: seq[bool] = @[]
-  for r in c.rows:
+  for r in rows:
     units.add r.unit
     surveyed.add r.survey
     angular.add r.angular
-  let plan = unitPlan(units, surveyed, ask.projectUnit, angular)
-  c.unit = plan.unit
+  let plan = unitPlan(units, surveyed, project, angular)
+  result = GatherUnits(unit: plan.unit)
   for i, f in plan.factor:
     if f == 0.0:
-      c.rows[i].left = true
-      inc c.unitLeft
+      rows[i].left = true
+      inc result.left
     elif f != 1.0:
-      template o: untyped = c.rows[i].keys.offset
+      template o: untyped = rows[i].keys.offset
       if not o.isNaN: o = o * f
-      inc c.converted
-  for r in c.rows.mitems:
-    if r.moved.isSome and not ({jgSourceXy, jgReceiverXy} <= r.moved.get.joined):
-      r.moved.get.offset *= intoUnit(r.movedUnit, c.unit)
+      inc result.converted
+  for r in rows.mitems:
+    if r.moved.isSome and not r.movedSurvey:
+      r.moved.get.offset *= intoUnit(r.movedUnit, result.unit)
 
 func compareRows(a, b: GatherRow): int =
   ## Record time first (a trace with none last), then the source station, then file order.
@@ -799,7 +837,8 @@ proc buildSession(ctx: JobContext; c: var Collected; ask: GatherAsk): Session =
   ## The gather's traces by record time, one ensemble: the receiver's.
   c.rows.sort(compareRows)
   for r in c.rows.mitems: r.keys.ensemble = ask.point
-  result = gatherSession(ctx, gatherTitle(ask.line, ask.point), c.rows, c.paths, c.unit, 6)
+  result = gatherSession(ctx, gatherTitle(ask.line, ask.point), c.rows, c.paths, c.units.unit,
+    6)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =
@@ -866,7 +905,7 @@ proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork {.jobMaker.} =
       {.cast(gcsafe).}:
         lookUpSources(c.looks, mine.access)
     ctx.checkCancelled()
-    c.settleUnits(mine)
+    c.units = c.rows.settleUnits(mine.projectUnit)
     let said = sentence(c, mine, kept, total)
     var made: Session = nil
     if kept > 0:

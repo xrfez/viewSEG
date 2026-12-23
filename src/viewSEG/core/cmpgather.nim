@@ -4,8 +4,13 @@
 ## kept sets the start, the interval and the length. A trace that starts at another time is
 ## shifted by whole samples, padded or cut; one that would have to be resampled, or that has no
 ## sample in the window, is left out and its file named. An unknown start counts as 0.
+##
+## The offsets are in one length unit before they are sorted, by the receiver gather's rule
+## (`settleUnits`), and the gather's header names it. A header's offset that the join kept is in
+## its file's unit; any other offset of a trace the survey placed at both ends is in the
+## project's. A trace whose offset can be given no unit stands last, with those that have none.
 
-import std/[algorithm, math, options, os, times]
+import std/[algorithm, math, options, os, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/rows
@@ -32,6 +37,7 @@ type
     inline*, crossline*: Natural    ## Zero-based indices within the grid.
     component*: Option[TraceSensor] ## None selects all components.
     rules*: TraceRules
+    projectUnit*: SurveyUnit        ## Of the project's survey, `suNotGiven` for none.
     cacheDir*: string
     access*: RecordsAccess
     maxTraces*: Natural             ## Zero uses the receiver gather trace limit.
@@ -96,6 +102,10 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
         raise newException(IOError, "the recording format could not be read")
       let reportJoin = proc (done, total: int): bool {.gcsafe, raises: [].} =
         it.progress(done, total)
+      var headers = newSeq[float64](file[].len)
+      for t in 0..<headers.len:
+        if t mod CancelEvery == 0: it.checkCancelled()
+        headers[t] = headerOffset(file[].traceKeys(t))
       let joined = joinOwnFile(file, ask.survey, ask.options, ask.moves, reportJoin)
       let rulesKill = ask.rules.anyKill
       result = FileScan(traceCount: file[].len)
@@ -122,7 +132,7 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
                   let killed = source.kills.binarySearch(t) >= 0 or
                     (rulesKill and ask.rules.ruleHolds(file[], t, rkKilled))
                   result.candidates.add Candidate(samples: samples, killed: killed,
-                    trace: gatherTrace(file[], s.crs, k, t, joined.bases))
+                    trace: gatherTrace(file[], s.crs, k, t, joined.bases, headers[t]))
       if result.candidates.len > 0:
         result.identity = quickIdentity(source.path, result.modified)
         if result.identity.size != s.size or result.modified != s.modified:
@@ -186,12 +196,14 @@ proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan; fit: F
     raise newException(IOError, "it changed after its positions were read")
 
 func compareOffset(a, b: GatherRow): int =
-  let x = if a.keys.offset.isNaN: Inf else: a.keys.offset
-  let y = if b.keys.offset.isNaN: Inf else: b.keys.offset
-  result = cmp(x, y)
+  ## By offset; a trace with none, or in no unit that compares with the others', last.
+  template offsetOf(r: GatherRow): float64 =
+    (if r.left or r.keys.offset.isNaN: Inf else: r.keys.offset)
+  result = cmp(offsetOf(a), offsetOf(b))
 
 proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
-    killedAt: seq[bool]; paths: seq[string]; killed: var seq[int]): Session =
+    killedAt: seq[bool]; paths: seq[string]; unit: SurveyUnit;
+    killed: var seq[int]): Session =
   # Stable sort keeps ties in file order, then trace order.
   rows.sort(compareOffset)
   for i, row in rows.mpairs:
@@ -199,10 +211,7 @@ proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
     row.keys.ensemble = float64(bin + 1)
     row.keys.record = row.keys.ensemble
     if killedAt[row.order]: killed.add i
-  result = gatherSession(ctx, title, rows, paths, suNotGiven, 2)
-
-proc note(findings: var string; path, problem: string) =
-  findings.add " " & path.extractFilename & " (" & problem & ")."
+  result = gatherSession(ctx, title, rows, paths, unit, 2)
 
 func traces(n: int): string = $n & (if n == 1: " trace" else: " traces")
 
@@ -234,35 +243,36 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
     var killedAt: seq[bool] = @[] # by `GatherRow.order`
     var paths: seq[string] = @[]
     var answer = CmpGatherResult()
-    var findings = ""
+    var others: seq[string] = @[] # each file with something left out, and what
     var axis = GatherAxis()
     var full = false
 
     proc take(i: int; outcome: sink ItemOutcome[FileScan]) {.closure, gcsafe.} =
       ctx.checkCancelled()
       let path = mine.files[i].path
+      var problems: seq[string] = @[]
       if outcome.ok:
         let part = outcome.value
         assert part.candidates.len <= maxTraces, "the file scan exceeds the candidate limit"
         if part.unplaced > 0:
-          findings.note(path, traces(part.unplaced) & " without a position")
+          problems.add(traces(part.unplaced) & " without a position")
         if part.badInterval > 0:
-          findings.note(path, traces(part.badInterval) & " with missing samples or a different " &
+          problems.add(traces(part.badInterval) & " with missing samples or a different " &
             "sample interval within the file")
         if part.matches > 0:
           if axis.length > 0 and part.interval != axis.intervalUs:
-            findings.note(path, traces(part.matches) & " left out at " &
+            problems.add(traces(part.matches) & " at " &
               $(part.interval / 1000) & " ms, gather interval " & $(axis.intervalUs / 1000) &
               " ms, nothing is resampled")
           else:
             var fit = Fit(axis: axis, limited: true)
             if not full: fit = part.fit(axis, rows.len, maxTraces, maxBytes)
             if fit.misfits > 0:
-              findings.note(path, traces(fit.misfits) &
+              problems.add(traces(fit.misfits) &
                 (if fit.misfits == 1: ", it " else: ", the first ") & fit.why)
             let beyond = part.matches - fit.kept.len - fit.misfits
             if beyond > 0:
-              findings.note(path, traces(beyond) & " beyond the limits")
+              problems.add(traces(beyond) & " beyond the limits")
             if fit.kept.len > 0:
               try:
                 var look = SourceLook()
@@ -281,27 +291,32 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
               except JobCancelledError:
                 raise
               except CatchableError as e:
-                findings.note(path, e.msg)
+                problems.add(e.msg)
               ctx.setPhase "scanning for " & title
             else:
               full = fit.limited
       elif outcome.failure.cancelled:
         raise newException(JobCancelledError, "cancelled")
       else:
-        findings.note(path, outcome.failure.msg)
+        problems.add(outcome.failure.msg)
+      if problems.len > 0: others.add path.extractFilename & " (" & problems.join("; ") & ")"
 
     ctx.setPhase "scanning for " & title
     let ran = ctx.parallelItems(mine.files.len, addr args, scan, take,
       ItemOptions(cost: costs, budget: budget))
     if ran.taken < mine.files.len:
       raise newException(JobCancelledError, "cancelled")
+    var words = ""
     if rows.len > 0:
+      let units = rows.settleUnits(mine.projectUnit)
+      words = gatherWords(axis, units)
       ctx.setPhase "making the CMP gather"
       {.cast(gcsafe).}:
         lookUpSources(answer.looks, mine.access)
-        answer.session = build(ctx, title, bin, rows, killedAt, paths, answer.killed)
+        answer.session = build(ctx, title, bin, rows, killedAt, paths, units.unit,
+          answer.killed)
     answer.said = title & " gathered " & traces(rows.len) & " from " & $paths.len &
-      (if paths.len == 1: " file." else: " files.") & findings & axis.axisWords
+      (if paths.len == 1: " file." else: " files.") & leftOutWords(others) & words
     clearCycleRoots()
     ctx.setPhase "publishing the CMP gather"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")

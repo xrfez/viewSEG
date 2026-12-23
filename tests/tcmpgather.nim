@@ -5,6 +5,8 @@
 ## Removing interval checks or limits and reversing rows with several workers failed.
 ## Removing refusals for missing relations or an invalid bin failed, as did publishing on cancel.
 ## With each trace on its own start, "the spikes are not on one line".
+## With each offset in its file's own unit, "the order is not by true distance".
+## With no limit on the files named, all 30 were.
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 
 import std/[assertions, math, options, os, sequtils, strutils, tempfiles, times]
@@ -12,7 +14,7 @@ import parseSEG
 import processSEG/adapters
 import processSEG/qc/fold
 import processSEG/stack/binning
-import viewSEG/core/[cmpgather, components, foldactual, jobs, receivergather, session,
+import viewSEG/core/[cmpgather, components, foldactual, jobs, join, receivergather, session,
   stationmoves, tracerules]
 import utils/[steps, waiting]
 
@@ -131,16 +133,20 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
 
   # a part of a sample away, or wholly outside: left out and named, nothing is resampled
   ask.files = @[zero, writeOne(dir / "part.sgy", 2, @[0'f32, 9, 0, 0], startMs = 1),
-    writeOne(dir / "far.sgy", 2, @[0'f32, 9, 0, 0], startMs = 8), late]
+    writeOne(dir / "far.sgy", 2, @[0'f32, 9, 0, 0], startMs = 8),
+    writeOne(dir / "early.sgy", 2, @[0'f32, 9, 0, 0], startMs = -8), late]
   let some = jobs.collect(ask).answer
   doAssert some.session.rows.mapIt(it.path) == @["zero.sgy", "late.sgy"], "a misfit was taken"
   doAssert "part.sgy (1 trace, it starts 1 ms from the gather's start, not a whole number of " &
     "samples)" in some.said, some.said
-  doAssert "far.sgy (1 trace, it starts outside the gather's time window)" in some.said, some.said
-  # a trace left out takes no room in the limits
-  ask.maxTraces = 2
-  doAssert jobs.collect(ask).answer.session.rows.len == 2, "a misfit used up the trace limit"
-  ask.maxTraces = 0
+  for name in ["far", "early"]:
+    doAssert name & ".sgy (1 trace, it starts outside the gather's time window)" in some.said,
+      some.said
+  # a trace left out is not held to the limits: one too long for them does not end the gather
+  ask.files = @[zero, writeOne(dir / "long-part.sgy", 2, newSeq[float32](9), startMs = 1), late]
+  ask.maxBytes = 32
+  doAssert jobs.collect(ask).answer.session.rows.len == 2, "a misfit ended the gather"
+  ask.maxBytes = 0
 
   # one length: the first trace's
   ask.files = @[zero, writeOne(dir / "short.sgy", 2, @[1'f32, 2]),
@@ -155,11 +161,12 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let padded = jobs.collect(ask).answer
   doAssert padded.session.rows.len == 1 and "short.sgy (1 trace beyond the limits)" in
     padded.said, "a padded trace passed the byte limit: " & padded.said
-  ask.files = @[ask.files[1], ask.files[2]]
+  ask.files = @[ask.files[1], ask.files[2], ask.files[1]]
   ask.maxBytes = 20
   let whole = jobs.collect(ask).answer
-  doAssert whole.session.rows.len == 1 and "long.sgy (1 trace beyond the limits)" in whole.said,
-    "a longer trace passed the byte limit: " & whole.said
+  doAssert whole.session.rows.len == 1 and "long.sgy (1 trace beyond the limits)" in whole.said and
+    "short.sgy (1 trace beyond the limits)" in whole.said,
+        "a longer trace passed the byte limit: " & whole.said
 
   # no start given (no file format gives one through its default reading) counts as 0
   var unknown = initTraceKeys()
@@ -171,6 +178,69 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let row = axis.place(GatherTrace(keys: at4, samples: @[0'f32, 9, 0, 0]), 0, 0)
   doAssert row.keys.t0Ms == 0 and row.samples == @[0'f32, 0, 0, 9], "an unknown start is not 0"
   doAssert initGatherAxis(at4, 4).misfit(unknown, 4) == "", "an unknown start fits nowhere"
+
+proc offsetUnits(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  ## A header offset of 33 feet is nearer than one of 20 metres.
+  let spike = @[0'f32, 0, 0, 9]
+  let metres = writeOne(dir / "metres.sgy", 1, spike, offset = 20, system = 1)
+  let feet = writeOne(dir / "feet.sgy", 2, spike, offset = 33, system = 2)
+  var ask = base
+  ask.files = @[metres, feet]
+  let got = jobs.collect(ask).answer
+  doAssert got.session.rows.mapIt(it.path) == @["feet.sgy", "metres.sgy"],
+    "the order is not by true distance: " & $got.session.rows
+  doAssert abs(got.session.rows[0].offset - 33 * 0.3048) < 1e-9 and
+    got.session.rows[1].offset == 20, "the offsets are not in one unit"
+  doAssert got.session.crs.measurement == 1, "the unit is not written"
+  doAssert "1 trace's offset was converted to metres, the gather's unit." in got.said, got.said
+
+  # the project's unit wins, and only a header's offset is converted: the survey's distance
+  # (20 of the project's feet) stays, whatever unit its file names
+  let surveyed = writeOne(dir / "surveyed.sgy", 1, spike, system = 1)
+  ask.files = @[metres, feet, surveyed]
+  ask.projectUnit = suFeet
+  let project = jobs.collect(ask).answer
+  doAssert project.session.rows.mapIt(it.path) == @["surveyed.sgy", "feet.sgy", "metres.sgy"] and
+    project.session.rows[0].offset == 20 and project.session.rows[1].offset == 33 and
+    abs(project.session.rows[2].offset - 20 / 0.3048) < 1e-9 and
+    project.session.crs.measurement == 2, "not in the project's unit: " & $project.session.rows
+
+  # a header states no offset when it holds 0, or when its own coordinates gave it
+  var k = initTraceKeys()
+  k.offset = 0
+  doAssert headerOffset(k).isNaN, "0 is a header offset left unset"
+  (k.srcX, k.srcY, k.rcvX, k.rcvY) = (0.0, 0.0, 3.0, 4.0)
+  k.offset = 5
+  doAssert headerOffset(k).isNaN, "a distance of coordinates was taken as a header's offset"
+  k.offset = 6
+  doAssert headerOffset(k) == 6
+
+  # among several units, an offset whose file names none compares with no other: last, no pick
+  ask.projectUnit = suNotGiven
+  ask.files = @[writeOne(dir / "nounit.sgy", 2, spike, offset = 1), metres, feet]
+  let mixed = jobs.collect(ask).answer
+  doAssert mixed.session.rows.mapIt(it.path) == @["feet.sgy", "metres.sgy", "nounit.sgy"] and
+    mixed.session.gatherUnitOff == @[2], "an offset in no unit was ordered: " &
+    $mixed.session.rows
+  doAssert "gets no pick" in mixed.said, mixed.said
+
+  # the header offset a station move replaced is given back in the gather's unit
+  ask.files = @[metres, feet]
+  ask.moves.add StationMove(station: stationKey(10, 2, 1), x: 115, y: 100)
+  let moved = jobs.collect(ask).answer.session
+  doAssert moved.gatherMoved.len == 1 and moved.gatherSource(moved.gatherMoved[0].index) ==
+    feet.path and abs(moved.gatherMoved[0].offset - 33 * 0.3048) < 1e-9,
+    "the offset taken back is in the wrong unit"
+
+proc namedFiles(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  ## Thirty files at another interval: five are named, the rest counted.
+  let spike = @[0'f32, 0, 0, 9]
+  var ask = base
+  ask.files = @[writeOne(dir / "first.sgy", 2, spike)]
+  for i in 0..<30:
+    ask.files.add writeOne(dir / "rate" & $i & ".sgy", 2, spike, interval = 1000)
+  let said = jobs.collect(ask).answer.said
+  doAssert said.count(".sgy") == 5 and "rate4.sgy" in said and "and 25 more files." in said, said
 
 proc main*() =
   let dir = createTempDir("viewseg-cmp-", "")
@@ -243,16 +313,18 @@ proc main*() =
     limited.maxTraces = 2
     let byCount = jobs.collect(limited).answer
     doAssert byCount.session.rows == @[expected[0], expected[4]] and
-      "a.sgy (1 trace beyond the limits)" in byCount.said and
-      "b.sgy (3 traces beyond the limits)" in byCount.said, "trace limit"
+      "a.sgy (1 trace without a position; 1 trace beyond the limits)" in byCount.said and
+      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byCount.said, "trace limit"
     limited.maxTraces = 0
     limited.maxBytes = 16
     let byBytes = jobs.collect(limited).answer
     doAssert byBytes.session.rows == @[expected[4]] and
-      "a.sgy (2 traces beyond the limits)" in byBytes.said and
-      "b.sgy (3 traces beyond the limits)" in byBytes.said, "sample byte limit"
+      "a.sgy (1 trace without a position; 2 traces beyond the limits)" in byBytes.said and
+      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byBytes.said, "sample byte limit"
 
   startTimes(jobs, ask, dir)
+  offsetUnits(jobs, ask, dir)
+  namedFiles(jobs, ask, dir)
 
   block noRelations:
     var empty = initSurveyGeometry()
@@ -286,7 +358,8 @@ proc main*() =
     doAssert getLastModificationTime(a.path) == stamp
     releaseStep(phase)
     doAssert jobs.done(id).state == jsDone and got.answer.looks.mapIt(it.path) == @[b.path] and
-      "a.sgy (it changed after its positions were read)" in got.answer.said,
+      "a.sgy (1 trace without a position; it changed after its positions were read)" in
+      got.answer.said,
       "a source replaced after the key scan must be left out"
 
   block unreadStart:
