@@ -6,6 +6,7 @@
 ##
 ## Deleting the project choice used to erase an own-reference correlation and put a
 ## deletion notice on a vibrator signature using its recorded trace.
+## Accepting a named answer without clearing goneNote kept the deletion notice over it.
 ##
 ## - correlation on the baseplate trace: no reference chosen at first; with
 ##   `fileReference` it draws, against "This record's recorded reference (FFID 1,
@@ -126,6 +127,27 @@ proc openReferences(st: var AppState; base: int; own: bool) =
   doAssert st.settle((0..st.plots.high).allIt(st.answered(it)))
 
 proc main*() =
+  block replacement_retires_deletion_notice:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      let sweepB = st.generate("sweep B")
+      st.apply Command(kind: ckSelectReference, refId: sweepB)
+      st.openReferences(base, false)
+      st.apply Command(kind: ckDeleteReference, refId: sweepB)
+      doAssert st.settle(st.chosenReference == "" and st.answered(2))
+      for w in [0, 2]:
+        doAssert "sweep B" in st.plots[w].goneNote, "the deletion notice left too early"
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      doAssert st.settle(st.answered(0) and st.answered(2))
+      for w in [0, 2]:
+        let answer = st.plots[w].result
+        doAssert "sweep A" in answer.reference and answer.plots.len > 0
+        doAssert st.plots[w].goneNote == "", "the deletion notice hid the new answer"
+        doAssert answer.note.len > 0 and "sweep B" notin answer.note, answer.note
+      discard st.shutdown()
+
   block deletion_keeps_record_references:
     withFixtures fx:
       var st = initAppState()

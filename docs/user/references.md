@@ -260,7 +260,8 @@ was deleted says the reference's name, and the choice goes back to None. The log
 "No reference is chosen. Choose one in References." An
 open cross-correlation using that choice says its name and stops drawing unless frozen.
 Cross-correlation, Envelope and Vibrator signature windows using the record's own
-reference keep their plots.
+reference keep their plots. A deletion notice in Cross-correlation or Vibrator signature
+goes away when the window shows a result made with another reference.
 
 ## Store a trace
 
