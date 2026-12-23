@@ -1238,10 +1238,29 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
   ## The job count inputs of what is loaded now, with the name of what they were made from:
   ## the shot table's view, shared, the survey's receiver stations, read by the job, and its
   ## relation records, and the survey fold grid (`jobFoldGrid`). A row is not copied here.
-  ## Kept until the table, the survey or that grid change.
+  ## Kept until the table, the survey or that grid's spacing or origin change.
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
   let grid = st.jobFoldGrid
-  let gridKey = if grid.isSome: $grid.get.inlines & "x" & $grid.get.crosslines else: "none"
+  var along = st.project.doc.foldAlong
+  var across = st.project.doc.foldAcross
+  if st.jobCounts.hasHeldGrid:
+    let spec = st.jobCounts.heldGrid
+    if spec.on and spec.inlines > 0 and spec.crosslines > 0 and spec.binAlong > 0 and
+        spec.binAcross > 0:
+      along = spec.binAlong
+      across = spec.binAcross
+  var gridKey = "none"
+  if grid.isSome and grid.get.inlines > 0 and grid.get.crosslines > 0:
+    let g = grid.get
+    let origin = g.location(0)
+    gridKey = $g.inlines & "x" & $g.crosslines & "@" & $origin.x & "," & $origin.y &
+      " " & $along & "x" & $across
+    if g.crosslines > 1:
+      let next = g.location(1)
+      gridKey.add " a" & $hypot(next.x - origin.x, next.y - origin.y)
+    if g.inlines > 1:
+      let next = g.location(g.crosslines)
+      gridKey.add " c" & $hypot(next.x - origin.x, next.y - origin.y)
   result.key = $st.shotLogsRevision & "|" & st.qualityJoinKey & "|x " &
     st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & $(not o.isNil) &
     "|fold " & gridKey
@@ -1308,6 +1327,12 @@ proc countsFold*(inputs: JobCountInputs): tuple[fold: bool; inlines, crosslines:
   ## The fold flag and grid size of `inputs`, so a test can see an add left them.
   if inputs.isNil: return
   (inputs.fold, inputs.grid.inlines, inputs.grid.crosslines)
+
+proc countsGrid*(inputs: JobCountInputs): Option[Binning] =
+  ## The fold grid `inputs` bins on. None when `inputs` is nil or counts no fold,
+  ## so a test can tell two cached previews apart when they lay the same number of bins.
+  if not inputs.isNil and inputs.fold:
+    result = some(inputs.grid)
 
 proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; inputs: JobCountInputs;
     inputsKey: string; paths: seq[string] = @[]; folder = ""; subfolders = false;

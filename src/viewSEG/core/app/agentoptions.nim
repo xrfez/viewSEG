@@ -54,11 +54,12 @@ func sectorLimit(sectors: int): int =
 func foldProblem(fold: FoldEdit; map: MapOptions; origin: CommandOrigin): string =
   # The Map boxes accept smaller positive sizes than the command interface.
   let minimum = if origin == coWindow: 0.0 else: 1e-6
+  let low = if origin == coWindow: "0" else: "1e-6"
   for (name, value) in [("along", fold.along), ("across", fold.across)]:
     let size = value.get(0.0)
     if not (size == 0 or size in minimum..1e12):
       return "mapOptions.fold." & name & " needs 0 for the natural bin size, or a number " &
-        "from 1e-6 to 1e12"
+        "from " & low & " to 1e12"
   let sectors = parseSectors($fold.sectors.get(map.foldSectors))
   if sectors.error.len > 0:
     return "mapOptions.fold.sectors: " & sectors.error

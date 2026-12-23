@@ -1704,6 +1704,8 @@ fold in the Viridis colours, under the points, with a legend in the bottom-right
 grid follows the receiver lines; its bin is half the receiver interval along them by half the
 source interval across them, unless you type a size under **Bin along the receiver lines** or
 **Bin across them** (in the survey's unit). Changing either size counts the fold again.
+The map's fold follows the sizes at once. Job counts go on with the grid their stored
+fold was counted on.
 Each project remembers its own sizes. Clearing a box returns that direction to the
 natural bin size, which is also the default for a new project.
 It is counted in the background ("computing" beside the tick) and kept for a bin size you

@@ -188,6 +188,8 @@ inside its old `survey/` folder untouched.
   `foldAlong` and `foldAcross`, in the survey's units. Opening a project brings back
   its sizes and counts the fold on that grid. A new project starts with its natural bin
   sizes. Clearing either box also selects the natural size for that direction.
+  The map's fold follows the sizes at once. Job counts go on with the grid their stored
+  fold was counted on.
   Old bin sizes in `settings.nif` are skipped silently. Layer switches, offset classes
   and azimuth sectors are still program settings.
 - What is remembered about the data files of a writable project with an id is that

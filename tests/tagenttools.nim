@@ -7,6 +7,7 @@
 ##
 ## Saving fold sizes via settings left both obsolete keys in the file after an edit.
 ## Treating the agent's requested minimum like the Map box accepted a size below 1e-6.
+## Seen to fail: with the refusal always saying "from 1e-6", "window refusal named the agent bound".
 ## Reading fold sizes from every option command raised FieldDefect on noise options.
 ##
 ## Seen to fail: with the Columns part omitted from the `state` tool description,
@@ -662,7 +663,29 @@ proc alreadyOpenDoesNotRestart() =
       if "is open already" in m["text"].getStr: said = true
     doAssert said, "Messages did not say the project is open already: " & $answer.body["messages"]
 
+proc windowBinRefusal() =
+  ## A refused bin size names the door it came by: 0 for the window, 1e-6 for an agent.
+  var st = initAppState()
+  defer: discard st.shutdown()
+  let at = st.log.nextSerial
+  st.apply Command(kind: ckMapOptions, origin: coWindow,
+    mapOptions: MapOptionEdit(fold: FoldEdit(along: some(-1.0))))
+  var text = ""
+  for e in st.log.since(at):
+    if "mapOptions.fold.along" in e.text: text = e.text
+  doAssert "from 0 to 1e12" in text, "window refusal named the agent bound: " & text
+  doAssert "1e-6" notin text, "window refusal used the agent bound: " & text
+  st.useLiveAgentLevel(alKeep)
+  let agentAt = st.log.nextSerial
+  st.apply Command(kind: ckMapOptions, origin: coAgent,
+    mapOptions: MapOptionEdit(fold: FoldEdit(across: some(-1.0))))
+  var agentText = ""
+  for e in st.log.since(agentAt):
+    if "mapOptions.fold.across" in e.text: agentText = e.text
+  doAssert "from 1e-6 to 1e12" in agentText, "agent refusal: " & agentText
+
 proc main*() =
+  windowBinRefusal()
   alreadyOpenDoesNotRestart()
 
   block pickVerdictBelowFileBase:

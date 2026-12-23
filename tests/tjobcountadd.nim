@@ -82,13 +82,15 @@
 ## File and Folder Add in both reports, and Add by command, carry the preview's SNR
 ## tallies for each station and component group in both gather directions.
 ## Seen to fail with SNR dropped on the Add rescan: shot 1/99 had zero instead of four units.
+## Seen to fail: with the job-count cache key naming only the bin counts, two sizes larger
+## than the survey shared a binning and "the second preview binned on the first spacing".
 ## Sliced receiver 10/1 and logged shot 1/99 give the same SNR and RMS totals with X records
 ## alone as with O records ready. With empty geometry fed to the reducer, the X-only preview
 ## failed with zero SNR and RMS units at shot 1/99.
 ## Applying the receiver fallback to shot gathers failed with "jgkShot jcMissing preview O
 ## derivations".
 
-import std/[assertions, atomics, math, options, os, strutils, tables, times]
+import std/[assertions, atomics, importutils, math, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
 from processSEG/synth import addNoise
@@ -1584,7 +1586,66 @@ proc abandonedVoid() =
     discard st.shutdown()
     removeDir(opened.dir)
 
+proc sameGrid(a, b: Binning): bool =
+  ## Whether `a` and `b` bin the same way. A ring at 8000 is outside a 10000-bin
+  ## (its corner is about 7071 from the centre) and inside a 20000-bin.
+  let ca = a.location(0)
+  let cb = b.location(0)
+  result = a.inlines == b.inlines and a.crosslines == b.crosslines and
+    ca.x == cb.x and ca.y == cb.y
+  if result:
+    for step in 0 ..< 36:
+      let ang = degToRad(float64(step) * 10.0)
+      let x = cb.x + 8000.0 * cos(ang)
+      let y = cb.y + 8000.0 * sin(ang)
+      if a.binAt(x, y) != b.binAt(x, y): return false
+
+proc setBins(st: var AppState; along, across: float64) =
+  ## Writes the project's bin sizes without advancing its revision. A map command
+  ## advances that revision, which is already in the inputs key, and would hide
+  ## a cache that ignores the grid.
+  privateAccess(AppState)
+  st.project.doc.foldAlong = along
+  st.project.doc.foldAcross = across
+
+proc hugeBins() =
+  ## Two sizes larger than the survey both lay one bin. The second preview bins
+  ## on the second spacing, not the grid the first preview kept.
+  let dir = tempFolder("tjobcountadd-huge")
+  createDir(dir / "scratch")
+  createDir(dir / "data")
+  let shot = dir / "data" / "shot.sgd"
+  writeShot(shot, 1_700_000_000.0)
+  var st = start(dir / "cfg", dir / "job", @[dir / "data"])
+  try:
+    let survey = writeSurvey(dir / "data")
+    st.apply Command(kind: ckLoadSurvey, paths: survey)
+    doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
+      "the survey did not load"
+    st.setBins(10_000.0, 10_000.0)
+    let first = st.appJobCountInputs()
+    let firstGrid = countsGrid(first.inputs)
+    doAssert firstGrid.isSome and firstGrid.get.inlines == 1 and
+      firstGrid.get.crosslines == 1, "a size larger than the survey did not lay one bin"
+    discard st.requestJobCountPreview(jcQuality, first.inputs, first.key, @[shot])
+    doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady),
+      "the first preview did not finish"
+    st.setBins(20_000.0, 20_000.0)
+    let second = st.appJobCountInputs()
+    discard st.requestJobCountPreview(jcQuality, second.inputs, second.key, @[shot])
+    let got = countsGrid(second.inputs)
+    let want = st.jobFoldGrid
+    doAssert got.isSome and want.isSome and want.get.inlines == 1 and
+      want.get.crosslines == 1, "the second size did not lay one bin"
+    doAssert not sameGrid(firstGrid.get, want.get),
+      "the two sizes laid one grid, so the preview cannot show the second spacing"
+    doAssert sameGrid(got.get, want.get), "the second preview binned on the first spacing"
+  finally:
+    discard st.shutdown()
+    removeDir(dir)
+
 proc main*() =
+  hugeBins()
   installSteps()
   policy()
   workerHold()
