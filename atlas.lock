@@ -113,6 +113,12 @@
       "url": "https://github.com/xrfez/nimJPEGio",
       "commit": "97f0c07e5b7a9ffd233374032d6cf3f5a2e5fb05",
       "version": ""
+    },
+    "nimDeflate": {
+      "dir": "$deps/nimdeflate",
+      "url": "https://github.com/xrfez/nimDeflate",
+      "commit": "d774a6f09d045bb466755201744dbc1f84cd6a9b",
+      "version": ""
     }
   },
   "nimcfg": [
@@ -126,6 +132,7 @@
     "--path:\"deps/nimblas\"",
     "--path:\"deps/nimcl\"",
     "--path:\"deps/nimcuda/src\"",
+    "--path:\"deps/nimdeflate/src\"",
     "--path:\"deps/nimjpegio/src\"",
     "--path:\"deps/nimlapack\"",
     "--path:\"deps/opencl/src\"",
@@ -159,6 +166,7 @@
       "requires \"https://github.com/xrfez/parseSEG >= 0.25.0\"",
       "requires \"https://github.com/xrfez/processSEG >= 0.12.0\"",
       "requires \"https://github.com/xrfez/nimJPEGio >= 0.1.0\"",
+      "requires \"https://github.com/xrfez/nimDeflate >= 0.1.0\"",
       "requires \"https://github.com/xrfez/parseSSDAT >= 0.1.1\"",
       "requires \"https://github.com/xrfez/parseSSVIB >= 0.1.0\"",
       "requires \"https://github.com/dinau/imguin >= 1.92.9.0\"",
