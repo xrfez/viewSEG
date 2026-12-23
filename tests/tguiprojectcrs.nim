@@ -36,10 +36,12 @@
 ##
 ## Seen to fail: with the Coordinate system section drawn without its collapsing header, "the Coordinate system rows
 ## are drawn before the header is opened" failed.
+## Without the placeholder, "crs.cancel moved in empty" failed when the table appeared.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, importutils, math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[crsdocs, crsrows, geometry, state]
+import viewSEG/core/[crsdocs, crsrows, geometry, inbox, jobs, state]
+from viewSEG/core/app/crsstate import catalogJob
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/[app, projectwindow]
 from viewSEG/ui/imgui/outputwindow import fileUrl
@@ -99,6 +101,17 @@ proc runSteps(steps: seq[Step]; opts: RunOptions) =
   doAssert code == 0, "run() exit code " & $code
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
+var catalogGate: Gate
+
+proc holdCatalog(ctx: JobContext) {.gcsafe.} =
+  discard ctx.progress(1, 2)
+  catalogGate.waitAt(ctx)
+
+proc catalogReply(f: FrameInfo; problem = "") =
+  privateAccess(AppState)
+  f.core.inbox.poster.post Msg(kind: mkCrsCatalog, job: f.core.crs.catalogJob,
+    catalogProblem: problem)
 
 proc main*() =
   withFixtures fx:
@@ -171,10 +184,29 @@ proc main*() =
       doAssert f.markOf("project.crs.clear").size.x == 0, "Clear with no system"
       shot("1-none", f)
       true)
+    const buttons = ["crs.cancel", "crs.grids.open", "crs.ok", "crs.projected",
+      "crs.geographic", "crs.deprecated"]
+    var positions: array[buttons.len, Rect]
+    proc checkButtons(f: FrameInfo; name: string) =
+      shot(name, f)
+      for i, mark in buttons:
+        let rect = f.markOf(mark)
+        doAssert rect == positions[i], mark & " moved in " & name & " from " &
+          $positions[i] & " to " & $rect
+
     step("watch the grids folder", proc (f: FrameInfo) =
+      catalogGate.close()
+      discard f.core.jobs.submit(JobSpec(title: "Hold catalog", lane: jlInteractive), holdCatalog)
       faultyfs.install()
       fault(grids, fkHang, {foStat}), proc (f: FrameInfo): bool = true)
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+    # ImGui measures the popup hidden before centring it. This is its first visible frame.
+    step("remember the buttons while loading", proc (f: FrameInfo) =
+      doAssert f.core.crsCatalog.status == catLoading
+      for i, mark in buttons:
+        positions[i] = f.markOf(mark)
+        doAssert positions[i].size.x > 0, mark & " is missing"
+      shot("loading", f), proc (f: FrameInfo): bool = true)
     step("the search tooltip is the table's explain", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("crs.query").centre), proc (f: FrameInfo): bool =
       let text = crsDocs(f.core)[crsQuery].explain
@@ -184,9 +216,27 @@ proc main*() =
       doAssert f.markOf("crs.grids.counting").size.x > 0, "show counting while the drive waits"
       release(grids)
       true)
-    step("the list is asked for and read", noop, proc (f: FrameInfo): bool =
-      f.core.crsCatalog.status == catReady and f.markOf("crs.grids").size.x > 0 and
-        f.markOf("crs.grids.counting").size.x == 0)
+    # Supply both replies while the real job is queued, then let it fill the list.
+    step("the library is unavailable", proc (f: FrameInfo) =
+      f.catalogReply("coordinate library unavailable"), proc (f: FrameInfo): bool =
+      result = f.core.crsCatalog.status == catUnavailable
+      if result: checkButtons(f, "unavailable"))
+    step("the catalog is empty", proc (f: FrameInfo) =
+      f.catalogReply(), proc (f: FrameInfo): bool =
+      result = f.core.crsCatalog.status == catReady and f.core.crsCatalog.rows.len == 0
+      if result: checkButtons(f, "empty"))
+    step("the list is asked for and read", proc (f: FrameInfo) =
+      catalogGate.open(), proc (f: FrameInfo): bool =
+      result = f.markOf("crs.row.first").size.x > 0 and f.markOf("crs.grids").size.x > 0 and
+        f.markOf("crs.grids.counting").size.x == 0
+      if result: checkButtons(f, "listed"))
+    step("the search finds nothing", proc (f: FrameInfo) =
+      f.typeText("zzzznomatch"), proc (f: FrameInfo): bool =
+      result = f.markOf("crs.row.first").size.x == 0
+      if result: checkButtons(f, "no-match"))
+    press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
+    press("project.crs.change", proc (f: FrameInfo): bool =
+      f.markOf("crs.row.first").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
     step("the drive holds mkdir", proc (f: FrameInfo) = fault(grids, fkHang, {foWrite}),
       proc (f: FrameInfo): bool = true)
     press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, grids) > 0)
@@ -386,6 +436,7 @@ proc main*() =
       runSteps(steps, opts)
     finally:
       when canCaptureFolderLaunches: captureFolderLaunches = false
+      catalogGate.open()
       releaseAll()
       setFsHook(nil)
       setIoHook(nil)

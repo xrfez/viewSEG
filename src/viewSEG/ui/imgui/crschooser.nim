@@ -1,7 +1,8 @@
 ## The coordinate-system chooser: a modal popup with one search box (a code, or words
 ## of the name, the area or the unit), the filters, the list of systems the library
 ## has (`state.crsCatalog`, read once on a job), the picked system's details and an
-## OK that gives its code. The caller applies that choice. The grid folder counts
+## OK that gives its code. The caller applies that choice. The list keeps its height
+## while loading or unavailable so the buttons stay put. The grid folder counts
 ## and the creation of the project grids folder run on background jobs. The
 ## file-manager request is carried out even after closing the chooser. A refusal
 ## received after it closes goes to Messages.
@@ -275,6 +276,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   tip(rows[crsDeprecated].explain, "crs.deprecated", marks)
   c.refresh(cat)
   c.readProposals(st)
+  let footer = igGetFontSize() *
+    (17 + (if c.proposals.len > 0: 2 + 2 * c.proposals.len.float32 else: 0))
+  let listSize = ImVec2_c(y: -footer)
   case cat.status
   of catIdle, catLoading:
     igTextDisabled("Reading the list of coordinate systems...")
@@ -286,11 +290,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     igTextDisabled((if shown == 0: "No system matches." elif shown >= MaxCrsMatches:
       "The first " & $MaxCrsMatches & " matches: type more to narrow them." else:
       $shown & " matches.").cstring)
-    let footer = igGetFontSize() *
-      (17 + (if c.proposals.len > 0: 2 + 2 * c.proposals.len.float32 else: 0))
     if igBeginTable("##crslist", 4, ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_RowBg.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
-        ImVec2_c(x: 0, y: -footer), 0):
+        listSize, 0):
       igTableSetupScrollFreeze(0, 1)
       igTableSetupColumn(rows[crsResult].label.cstring, ImGui_TableColumnFlags_WidthFixed.cint,
         igGetFontSize() * 7, 0)
@@ -319,6 +321,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
         igTextUnformatted(r.areaName.cstring, nil)
         igPopID()
       igEndTable()
+  if cat.status != catReady:
+    discard igBeginChild_Str("##crsPlaceholder", listSize, 0, 0)
+    igEndChild()
   var pick = -1
   if c.picked.len > 0:
     for i, r in cat.rows:

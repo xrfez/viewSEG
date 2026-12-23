@@ -12,6 +12,9 @@ by code or by words of the name, the area or the unit. Pick a system and press *
 **Clear** takes it away. **From the files' headers**, in the same chooser, shows what the headers
 of the survey files on the map say, with a **Use** button where that gives a system.
 
+The chooser keeps **OK**, **Cancel** and **Open project grids folder** in place while the
+list loads, if the list is unavailable or empty, and when a search finds no matches.
+
 With none set, survey coordinates are drawn as the files give them, latitude and longitude as
 degrees, and nothing is asked.
 
