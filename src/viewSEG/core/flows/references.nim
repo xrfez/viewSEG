@@ -14,7 +14,7 @@ from ../reads/survey import derivedShown, originIndex, pilotKey, refsWritable, s
   shownRecord
 from base import commitKept, ignore
 from files import startCorrelate
-from plots import showCorrelationProblem
+from plots import fileClosed, showCorrelationProblem
 from survey import projectChanged
 
 privateAccess(AppState)
@@ -172,7 +172,9 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
   let sentence = referenceGone(name)
   state.log.add(sevInfo, "references", sentence & " " & NoReferenceChosen)
   for w in 0 ..< state.plots.len:
-    if state.plots[w].view == avCorrelation and not state.plots[w].frozen and
+    if not state.plots[w].frozen and state.fileClosed(state.plots[w]):
+      discard # `followPlots` treats it as any other change of the choice
+    elif state.plots[w].view == avCorrelation and not state.plots[w].frozen and
         not state.plots[w].params.fileReference:
       state.showCorrelationProblem(w, sentence, name)
     elif state.plots[w].view == avVibrator and state.plots[w].params.projectReference:

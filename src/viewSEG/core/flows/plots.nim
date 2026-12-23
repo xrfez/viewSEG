@@ -925,6 +925,22 @@ proc showCorrelationProblem*(state: var AppState; w: int; problem, name: string)
   ## cannot put the old curves back.
   state.showReferenceProblem(w, problem, name)
 
+func fileClosed*(state: AppState; w: AnalysisWindow): bool =
+  ## Whether the file of the traces `w` shows is no longer open. False for a window that has
+  ## no trace.
+  w.traces.len > 0 and state.findTrace(w.traces[0]) < 0
+
+func usesProjectReference(w: AnalysisWindow): bool =
+  ## Whether `w` depends on the project's choice: it is set to use the project's reference,
+  ## and its plots, if it has any, name one. Plots made while none could be used (an
+  ## envelope's own phase, a vibrator signature against its recorded trace) name none.
+  let chosen = case w.view
+    of avCorrelation: not w.params.fileReference
+    of avEnvelope: not w.params.fileReference and w.params.phaseAgainst == paReference
+    of avVibrator: w.params.projectReference
+    else: false
+  chosen and (w.result.plots.len == 0 or w.reference.len > 0)
+
 proc correlationBlock(state: AppState; dtMs: float64): tuple[problem, name: string] =
   ## Why a correlation cannot use the chosen reference, and that reference's
   ## name when it has one. `problem` "" : it can, and `name` is it.
@@ -2533,7 +2549,8 @@ proc followPlots*(state: var AppState) =
   ## the file it had. Filters and kills of the traces it shows are followed
   ## too, unless a repick already asked. A file followed away from is closed
   ## by the caller (`releaseFollowed`), once both have followed.
-  ## A new reference cannot be used after the file closes. The window names no reference.
+  ## Once a window's file is closed, only another project's choice (a reference, or none)
+  ## matters, and only to a window that uses it: its plots go, and it names no reference.
   ## A carried window that still needs a request retries while the old file closes.
   state.followSpectra()
   for w in 0 ..< state.plots.len:
@@ -2545,15 +2562,12 @@ proc followPlots*(state: var AppState) =
     if not pw.frozen and (not pw.waitsToAsk or orderReady):
       if pw.view in {avCorrelation, avEnvelope, avVibrator} and
           (pw.archiveSeen != state.chosenReference or pw.archiveRev != state.refsRev):
-        # The file may already be closed: `askPlot` then cannot replace the
-        # picture, and the old curves must not remain.
-        if not state.askPlot(w) and not pw.result.awaiting and
-            state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1) < 0:
-          let blocked = state.correlationBlock(0.0)
-          if blocked.problem.len == 0:
-            state.showReferenceProblem(w, NoFilePilot, "")
-          elif pw.view == avCorrelation:
-            state.showCorrelationProblem(w, blocked.problem, blocked.name)
+        if not state.fileClosed(pw):
+          discard state.askPlot(w)
+        elif pw.archiveSeen != state.chosenReference and pw.usesProjectReference:
+          # nothing can be worked out again, and the old curves must not remain
+          let noneChosen = pw.view == avCorrelation and state.chosenReference.len == 0
+          state.showReferenceProblem(w, if noneChosen: NoReferenceChosen else: NoFilePilot, "")
       if k >= 0 and state.panels[k].layers.len > 0:
         let i = state.shownFile(k)
         if i >= 0:
