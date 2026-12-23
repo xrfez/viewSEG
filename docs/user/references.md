@@ -258,7 +258,9 @@ Renaming a reference keeps it selected. Deleting it clears its selection in the 
 even while an agent has temporarily selected a different reference. A plot whose reference
 was deleted says the reference's name, and the choice goes back to None. The log says
 "No reference is chosen. Choose one in References." An
-open cross-correlation that is not frozen says that name and does not draw.
+open cross-correlation using that choice says its name and stops drawing unless frozen.
+Cross-correlation, Envelope and Vibrator signature windows using the record's own
+reference keep their plots.
 
 ## Store a trace
 

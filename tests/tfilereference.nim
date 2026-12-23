@@ -4,6 +4,9 @@
 ## reference a correlation still says "No reference is chosen" until the choice is
 ## made.
 ##
+## Deleting the project choice used to erase an own-reference correlation and put a
+## deletion notice on a vibrator signature using its recorded trace.
+##
 ## - correlation on the baseplate trace: no reference chosen at first; with
 ##   `fileReference` it draws, against "This record's recorded reference (FFID 1,
 ##   auxiliary trace 1)";
@@ -110,7 +113,39 @@ proc openArchived(st: var AppState; fx: Fixtures; path: string): int =
     st.referencesLoaded)
   result = st.sessions[0].base
 
+proc openReferences(st: var AppState; base: int; own: bool) =
+  for view in [avCorrelation, avEnvelope, avVibrator]:
+    let traces = if view == avVibrator: @[base, base + 1, base + 2, base + 3] else: @[base + 1]
+    st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: traces)
+    if own:
+      let w = st.plots.high
+      var params = st.plots[w].params
+      if view == avVibrator: params.projectReference = false
+      else: params.fileReference = true
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: params)
+  doAssert st.settle((0..st.plots.high).allIt(st.answered(it)))
+
 proc main*() =
+  block deletion_keeps_record_references:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let choice = st.generate("sweep A")
+      st.apply Command(kind: ckSelectReference, refId: choice)
+      st.openReferences(base, true)
+      let counts = st.plots.mapIt(it.result.plots.len)
+      let names = st.plots.mapIt(it.reference)
+      doAssert counts.allIt(it > 0)
+      doAssert names.allIt("sweep A" notin it)
+      st.apply Command(kind: ckDeleteReference, refId: choice)
+      doAssert st.settle(st.chosenReference == "")
+      for w in 0..2:
+        doAssert st.plots[w].result.plots.len == counts[w], "deletion erased a record plot"
+        doAssert st.plots[w].reference == names[w]
+        doAssert st.plots[w].result.problem == ""
+        doAssert st.plots[w].goneNote == "", "deletion marked a record plot"
+      discard st.shutdown()
+
   block no_answer_names_no_reference:
     withFixtures fx:
       var st = initAppState()

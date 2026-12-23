@@ -172,16 +172,17 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
   let sentence = referenceGone(name)
   state.log.add(sevInfo, "references", sentence & " " & NoReferenceChosen)
   for w in 0 ..< state.plots.len:
-    if state.plots[w].view == avCorrelation and not state.plots[w].frozen:
+    if state.plots[w].view == avCorrelation and not state.plots[w].frozen and
+        not state.plots[w].params.fileReference:
       state.showCorrelationProblem(w, sentence, name)
-    elif state.plots[w].view == avVibrator:
+    elif state.plots[w].view == avVibrator and state.plots[w].params.projectReference:
       state.plots[w].goneNote = sentence &
         " The choice is the recorded reference, or the aux reference."
       state.plots[w].result.note = state.plots[w].goneNote
       inc state.plots[w].revision
 
 proc takeReferences*(state: var AppState; m: sink Msg) =
-  ## Applies reference job results and logs failed View reads even after the View closes.
+  ## Applies archive replies, sparing record references on deletion. Logs even closed View failures.
   let n = m.refNews
   state.refIndexAsk.answered(m.job, n.indexBroken, n.failure)
   if n.act in {raPilotShown, raViewed} and n.pilotTrace >= 0 and
