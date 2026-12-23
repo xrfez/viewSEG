@@ -54,6 +54,7 @@ import parseSEG/model/traceindex
 import processSEG
 import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
+from ./unknownstart import prepareKeys
 import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe,
     correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, recordingkind,
     references, segmentclock, shotlog, threads, vendormaps, writeest
@@ -662,7 +663,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       readingSource:
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
-          file[].ensureKeys()
+          file[].prepareKeys()
 
       ctx.setPhase "planning"
       var recording: RecordingPlan

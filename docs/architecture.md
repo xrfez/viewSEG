@@ -1913,8 +1913,9 @@ index caches; the frontend passes `<cache>/index` from `platform/paths`, since `
 does not import `platform`. One cache per file, named after the file plus a hash of its
 full path (`filejobs.indexCacheFile`). The open job reads a cache when one exists
 (parseSEG checks it against the file and walks the file instead when it is stale, saying
-why in the log); after a walk it saves the index ("saving the index cache") before
-posting the session, because a `SeismicFile` is used by one thread at a time. A file
+why in the log). After a walk, both the open job and scans that write a cache save
+the index before creating the session. This keeps parseSEG's original delays in the
+cache, including NaN, so each open can identify the same unknown starts. A file
 whose index cannot be cached (a multiplexed SEG-D file's demultiplexed copy, a file that
 changed while it was opened) opens all the same. The folder is kept under a budget
 (4 GiB by default): after a save, the caches used longest ago are deleted; reading a
@@ -2453,6 +2454,22 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   The rules on rectangles (which screen holds a window, whether its top edge
   can be reached, putting it wholly on a screen) are `core/screens`, tested on made-up
   screens.
+
+### Unknown trace starts
+
+When parseSEG reports a trace start delay (`TraceKeys.t0Ms`) as NaN, viewSEG uses
+0 ms for that trace. A measured zero remains distinguishable from an unknown delay.
+`core/session.newSession` applies `core/unknownstart` to the stored keys of disk and
+memory files and keeps the affected indices in file order. `unknownStartCount` counts
+them and `startUnknown` checks a zero-based file index. A correlated view consults
+its raw file. Changing the leap-second table rereads the keys and reapplies the same
+rule without changing which traces had an unknown delay.
+
+The recording probe and archived reference reader prepare their own keys. Reads
+from headers, including list and range reads on a file without stored keys, apply
+the rule to the decoded keys. Receiver times, gain, picks and output built from
+keys therefore use the same start as a trace with a recorded delay of 0 ms.
+A SEG-D output that copies the source headers preserves what those headers say.
 
 ### From file to pixels
 

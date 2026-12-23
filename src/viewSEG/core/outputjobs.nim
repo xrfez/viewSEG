@@ -75,6 +75,7 @@ import std/[algorithm, math, options, os, random, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
+from ./unknownstart import readHeaderKeys, prepareKeys
 import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
   outputbinary, outputtext, panels, plancache, processing, reader, references, session, signatures, sorting,
@@ -764,7 +765,7 @@ func escapedText(s: string): string =
 proc sourcePointDiffers(file: SeismicFile; trace: int; point: float64): bool =
   if not file.inMemory: fs.mappedRead(file.path, headers = true)
   var raw: array[1, TraceKeys]
-  file.headerKeysInto([trace], raw)
+  file.readHeaderKeys([trace], raw)
   result = point != raw[0].srcPoint
 
 proc segyKeysPositionsStored(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
@@ -860,7 +861,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       if opts.rules.len > 0 and file != nil and file[].isOpen:
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
-          file[].ensureKeys()
+          file[].prepareKeys()
         let folded = foldedEdits(opts.rules, file[], fileEdits)
         edits = folded.edits
         ruleKilled = folded.ruleKilled
@@ -903,7 +904,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           raise newException(ValueError, "The file has no traces.")
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
-          file[].ensureKeys()
+          file[].prepareKeys()
         var loaded = opts.correlation.get
         var first = loaded.reference
         var sweepDt = loaded.referenceDtMs
@@ -1031,7 +1032,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       if not file[].hasKeys and
           (opts.sortKeys.len > 0 or (splitRecords and not byEntry) or wantedEdits != {}):
         if not file[].inMemory: fs.mappedRead(source, headers = true)
-        file[].ensureKeys()
+        file[].prepareKeys()
       var dropped = 0
       var written = 0
       var ownFiltered, reversedCount, shiftedCount, ownIgnored = 0
@@ -1157,7 +1158,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       if not file[].hasKeys and (opts.sortKeys.len > 0 or not like or opts.applyReversals or
           opts.applyShifts or opts.applyOwnFilters or opts.applyProcessing):
         if not file[].inMemory: fs.mappedRead(source, headers = true)
-        file[].ensureKeys()
+        file[].prepareKeys()
       if not like:
         lines.add "Headers were built from the trace keys. Template headers were not copied."
         if not segdOut and opts.revision == orSegy0: lines.add RevisionZeroKeysLoss
@@ -1197,7 +1198,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           recoded = true
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
-          file[].ensureKeys()
+          file[].prepareKeys()
         var wanted: set[NamePartKind] = {}
         for line in t.lines:
           if "{sensorSerial" in line: wanted.incl npSensorSerial
@@ -1420,7 +1421,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             var keys = file[].traceKeys(t)
             if ownPositions:
               var own: array[1, TraceKeys]
-              file[].headerKeysInto([t], own)
+              file[].readHeaderKeys([t], own)
               keys = withOwnGeometry(keys, own[0])
             let channel = if keys.status == tsAuxiliary: sctOther else: sctSeismic
             if correlating:

@@ -26,6 +26,7 @@
 
 import std/[options, os, strutils, tables, times]
 import parseSEG
+from ./unknownstart import readTraceKeys
 import filememory, filesystem, identity, inbox, jobs, nif, threads
 import app/gathersources
 import records/[queries, storeprotocol, storethread]
@@ -185,7 +186,7 @@ proc exportEditsWork*(file: ptr SeismicFile; r: FileRecord; dest: string;
       while i < rows.len:
         let n = min(keys.len, rows.len - i)
         {.cast(gcsafe).}:
-          file[].traceKeysInto(rows.toOpenArray(i, i + n - 1), keys.toOpenArray(0, n - 1))
+          file[].readTraceKeys(rows.toOpenArray(i, i + n - 1), keys.toOpenArray(0, n - 1))
         for j in 0 ..< n:
           (records[i + j], channels[i + j]) = (keys[j].record, keys[j].channel)
         i += n

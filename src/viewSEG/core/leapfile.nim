@@ -10,6 +10,7 @@
 import std/[atomics, os]
 import parseSEG
 import parseSEG/model/traceindex
+from ./unknownstart import useStarts
 import filesystem, inbox, jobs, log, persist, session
 
 const LeapFileName* = "leapseconds.nif"
@@ -179,7 +180,9 @@ proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
         let last = min(at + Chunk, n)
         var traces = newSeq[int](last - at)
         for i in 0 ..< traces.len: traces[i] = at + i
-        if file[].refreshKeys(traces): changed = true
+        if file[].refreshKeys(traces):
+          file[].mindex.keys.toOpenArray(at, last - 1).useStarts()
+          changed = true
         at = last
         if n > 0: discard ctx.progress(at, n)
       revision = file[].keysRevision

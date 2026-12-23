@@ -33,6 +33,7 @@
 import std/[cpuinfo, locks, options, os, sequtils, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
+from ./unknownstart import readTraceKeys
 import app/surveyrequest
 import surveyread
 import processSEG/qc/record
@@ -861,7 +862,7 @@ proc positionsWork*(file: ptr SeismicFile; path: string; kind: FileKind; session
     while t < n:
       let m = min(keys.len, n - t)
       {.cast(gcsafe).}:
-        file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
+        file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
       b.add(keys.toOpenArray(0, m - 1))
       t += m
       if not ctx.progress(t, n): raise newException(JobCancelledError, "cancelled")

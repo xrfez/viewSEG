@@ -166,21 +166,11 @@ proc openKeys[C: JobContext | ItemContext](path, cacheDir: string; ctx: C): Sess
   ## `cacheDir` is read instead of walking the headers; a walk saves one.
   ## A save that fails is ignored: the scan still has the keys.
   fs.unmappedFail(path)
-  let index = indexCacheFile(cacheDir, path)
-  let cached = index.len > 0 and fs.fileExists(index)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     try: fs.mappedRead(path)
     except CatchableError: discard
     ctx.progress(done, total)
-  result = openSession(path, progress, if cached: index else: "")
-  if index.len == 0 or result.file.kind == skUnknown or result.file.fromCache or
-      result.file.demuxPath.len > 0: return
-  try:
-    fs.createDir(cacheDir)
-    {.cast(gcsafe).}:
-      result.file.saveIndex(index)
-  except ValueError, IOError, OSError:
-    discard
+  result = openScanSession(path, cacheDir, progress)
 
 type
   IdSet* = object

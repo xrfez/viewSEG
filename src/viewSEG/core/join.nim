@@ -36,6 +36,7 @@
 import std/[algorithm, math, options, os, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
+from ./unknownstart import readTraceKeys
 from app/surveyrequest import SpsChoices
 import surveyread
 import processSEG/qc/record
@@ -640,7 +641,7 @@ proc planJoin*(file: ptr SeismicFile; g, relations: SurveyGeometry; opts: JoinOp
   var t = 0
   while t < n:
     let m = min(keys.len, n - t)
-    file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
+    file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
     for k in keys.toOpenArray(0, m - 1):
       if k.isSeismic:
         inc result.seismic
@@ -664,7 +665,7 @@ proc planJoin*(file: ptr SeismicFile; g, relations: SurveyGeometry; opts: JoinOp
   t = 0
   while t < n:
     let m = min(keys.len, n - t)
-    file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
+    file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
     for i in 0 ..< m:
       let k = keys[i]
       var s = k

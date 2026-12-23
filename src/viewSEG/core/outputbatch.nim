@@ -41,6 +41,7 @@
 import std/[math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
+from ./unknownstart import prepareKeys
 import cutfile, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
   sigtypes, stationmoves, surveyjobs, sweepinfo, sweeppairs, threads, tracerules, vendormaps
@@ -574,7 +575,7 @@ proc joinOpened(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFact
     return @[BatchOwnPositions]
   if not file[].hasKeys:
     if not file[].inMemory: fs.mappedRead(file[].path, headers = true)
-    file[].ensureKeys()
+    file[].prepareKeys()
   ctx.setPhase "joining the file to the survey"
   defer: ctx.setPhase(itemPhase)
   let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not ctx.cancelled
@@ -809,7 +810,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         elif file != nil:
           if not file[].hasKeys:
             if not file[].inMemory: fs.mappedRead(item.source, headers = true)
-            file[].ensureKeys()
+            file[].prepareKeys()
           let refName = if writing.correlate.name.len > 0: writing.correlate.name
             else: writing.correlate.path.extractFilename
           opts.correlation = some(OutputCorrelation(reference: refSamples,

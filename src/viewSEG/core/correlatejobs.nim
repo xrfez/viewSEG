@@ -44,6 +44,7 @@ import std/[algorithm, cpuinfo, math, options, sets, strutils, tables]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
+from ./unknownstart import readTraceKeys
 import cutfile, correlateview, edits, filesystem, jobs, processing, references, session, threads,
   tracerules
 
@@ -703,7 +704,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
     let span = start ..< start + n
     discard file[].readTracesInto(span, src, failed)
     if failed.len > 0: refuse(unreadWhy(file[]))
-    file[].traceKeysInto(span, keys.toOpenArray(0, n - 1))
+    file[].readTraceKeys(span, keys.toOpenArray(0, n - 1))
     if lags.len > 0:
       let rows = rowBlock(src)
       for r in 0 ..< n:

@@ -30,7 +30,9 @@
 ## before its origin.
 
 import std/[atomics, math, os, strutils, times]
+from std/algorithm import binarySearch
 import parseSEG
+from ./unknownstart import takeStarts
 import correlateview, filesystem, headers, records, sigtypes, stationmoves
 from surveyunit import SurveyUnit, suNotGiven
 
@@ -82,6 +84,7 @@ type
     origin: string
       ## the path of the file this session was derived from; empty for a file on disk
     file: SeismicFile
+    unknownStarts: seq[int]
     gathers: seq[Gather]
     records: seq[RecordRow]
     columns: set[RecordColumn]
@@ -275,7 +278,10 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
   ## in `facts.problems`. A signature file (`signature.kind` not `sgNone`) is decoded in
   ## memory: `path` is still the user's file, `size` and `modified` its own, and the
   ## memory file's bytes are not mapped from `path`.
+  ## Builds missing keys and uses zero for unknown start delays. Save any index
+  ## cache before passing the file here so it records the original delays.
   result = Session(path: path, file: file, size: size, modified: modified, signature: signature)
+  result.unknownStarts = result.file.takeStarts()
   result.gathers = result.file.gathers
   result.zeroKept = keepZeroRecords(result.file, result.gathers)
   result.records = recordRows(result.file, result.gathers)
@@ -524,6 +530,19 @@ func file*(s: Session): lent SeismicFile {.inline.} =
   ## The open file. A correlated view's is the raw session's, not a copy.
   if not s.originSession.isNil: return s.originSession.file
   s.file
+func unknownIndices(s: Session): lent seq[int] {.inline.} =
+  if s.originSession.isNil: result = s.unknownStarts
+  else: result = s.originSession.unknownStarts
+
+func unknownStartCount*(s: Session): int {.inline.} =
+  ## Number of traces whose unknown start delay was taken as zero.
+  s.unknownIndices.len
+
+func startUnknown*(s: Session; trace: int): bool {.inline.} =
+  ## Whether zero-based file trace `trace` had an unknown start delay.
+  ## Returns false outside the file. A correlated view uses the raw file's indices.
+  s.unknownIndices.binarySearch(trace) >= 0
+
 func zeroKept*(s: Session): int {.inline.} = s.zeroKept
   ## Traces with field record number 0 that were kept with the record before them.
 func gathers*(s: Session): lent seq[Gather] {.inline.} = s.gathers

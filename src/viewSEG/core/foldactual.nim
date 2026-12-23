@@ -31,6 +31,7 @@ import std/[algorithm, hashes, math, os, sets, times]
 import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning
+from ./unknownstart import readTraceKeys
 import edits, filejobs, filekinds, filelist, filesystem, foldsplit, itempool, jobs, join, project,
   session, state, stationmoves, survey, surveyjobs, threads, tracerules
 
@@ -153,21 +154,11 @@ proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
   ## is read instead of walking the headers; a walk saves one (a failed save is ignored).
   fs.unmappedFail(path)
-  let index = indexCacheFile(cacheDir, path)
-  let cached = index.len > 0 and fs.fileExists(index)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     try: fs.mappedRead(path)
     except CatchableError: discard
     it.progress(done, total)
-  result = openSession(path, progress, if cached: index else: "")
-  if index.len == 0 or result.file.kind == skUnknown or result.file.fromCache or
-      result.file.demuxPath.len > 0: return
-  try:
-    fs.createDir(cacheDir)
-    {.cast(gcsafe).}:
-      result.file.saveIndex(index)
-  except ValueError, IOError, OSError:
-    discard
+  result = openScanSession(path, cacheDir, progress)
 
 proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimcall, gcsafe.} =
   ## Opens the file of item `k`, joins the survey and the moves to its keys in memory, and counts
@@ -194,7 +185,7 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
           kills = sortedUnion(kills, a.inp.rules.ruleTraces(file[], 0 ..< n, rkKilled))
         while t < n:
           let m = min(keys.len, n - t)
-          file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
+          file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
           for j in 0 ..< m:
             let at = t + j
             if at mod CancelEvery == 0: it.checkCancelled()

@@ -5,6 +5,7 @@
 
 import std/[atomics, math, options, os, sequtils, sets]
 import parseSEG
+from ./unknownstart import readTraceKeys, readHeaderKeys
 import edits, outputnames, outputtext, recordtime, sigtypes, unitserial
 
 const KeyChunk = 64 ## traces whose keys are compared together
@@ -35,10 +36,10 @@ func ownGeometry(session, own: TraceKeys): TraceKeys =
 
 proc positionKeysInto(file: SeismicFile; span: Slice[int]; buf: var openArray[TraceKeys];
     ownPositions: bool) =
-  file.traceKeysInto(span, buf)
+  file.readTraceKeys(span, buf)
   if ownPositions:
     var own: array[KeyChunk, TraceKeys]
-    file.headerKeysInto(span, own.toOpenArray(0, buf.high))
+    file.readHeaderKeys(span, own.toOpenArray(0, buf.high))
     for i in 0 ..< buf.len:
       buf[i] = ownGeometry(buf[i], own[i])
 
@@ -415,7 +416,7 @@ proc vendorValuesOf*(file: SeismicFile; facts: SignatureFacts; edits: FileEdits;
     var t = 0
     while t < file.len:
       let count = min(KeyChunk, file.len - t)
-      file.traceKeysInto(t ..< t + count, buf.toOpenArray(0, count - 1))
+      file.readTraceKeys(t ..< t + count, buf.toOpenArray(0, count - 1))
       for k in 0 ..< count:
         let i = t + k
         if not (dropKilled and edits.has(teKilled, i)):

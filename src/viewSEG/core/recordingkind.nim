@@ -75,6 +75,7 @@ import std/[algorithm, math, sequtils, tables]
 import parseSEG
 import processSEG
 import processSEG/continuous/slice
+from ./unknownstart import prepareKeys
 import ./[components, cutcarry, filesystem, jobs, segmentclock, traceorder]
 
 export traceorder
@@ -170,7 +171,7 @@ proc planRecording*(file: ptr SeismicFile; source: string; dtMs: float64;
   ## `check` may raise to stop. Runs on a job's thread.
   if not file[].hasKeys:
     if not file[].inMemory: fs.mappedRead(source, headers = true)
-    file[].ensureKeys()
+    file[].prepareKeys()
   result.meta = chunkMeta(file[], 0 ..< file[].len, dtMs = dtMs)
   result.places = stationPlaces(file[])
   if startFieldDeclared(file[], reg):

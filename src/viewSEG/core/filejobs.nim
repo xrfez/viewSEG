@@ -19,6 +19,7 @@
 
 import std/[algorithm, monotimes, os, strutils, times]
 import parseSEG
+from ./unknownstart import readHeaderKeys, readTraceKeys
 import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfile,
   log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
 import records/[queries, storeprotocol, storethread]
@@ -84,20 +85,13 @@ func damagedSegyWhy*(f: SeismicFile): string =
         "and what follows is not made of trace headers, so the file looks damaged or is " &
         "not SEG-Y"
 
-proc openSession*(path: string; progress: Progress = nil; cache = "";
-    choice = OpenChoice()): Session =
-  ## Opens `path` read-only, with its keys and gathers, reading its index
-  ## from the index cache file `cache` when that is current, with the
-  ## options `choice` (which may leave the cache alone: `usesCache`). Worker-only: it
-  ## reads the file. Raises `IOError` or `OSError` when the file cannot be
-  ## opened or is a damaged SEG-Y file (`damagedSegyWhy`), and parseSEG's
-  ## `SegCancelledError` when `progress` returns false; problems with the data are in the file's log instead. The
-  ## session keeps the file's size and time from when the open finishes
-  ## (`Session.size`), not from before it. A file cut while this open reads
-  ## is the file the session holds, so the watch does not open it again for
-  ## that cut. Reading the size at the start and refusing a session that no
-  ## longer matches would not stop while the file keeps changing: each open
-  ## would mismatch and another would start.
+type IndexedFile = object
+  file: SeismicFile
+  info: FileInfo
+  leapRead: int
+
+proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoice): IndexedFile =
+  # The cache writers need the index exactly as parseSEG read it.
   assertWorkerThread()
   # Checked here too, for a plainer message, and because parseSEG 0.11 loses
   # a small allocation when it cannot open the file it is given.
@@ -117,8 +111,44 @@ proc openSession*(path: string; progress: Progress = nil; cache = "";
   let damaged = damagedSegyWhy(opened)
   if damaged.len > 0: raise newException(IOError, damaged)
   let info = fs.getFileInfo(path)
-  result = newSession(path, move opened, info.size, info.lastWriteTime, choice)
-  result.noteLeapRead(if before == after: before else: -1)
+  result = IndexedFile(file: opened, info: info, leapRead: if before == after: before else: -1)
+
+proc adopt(opened: sink IndexedFile; path: string; choice: OpenChoice): Session =
+  result = newSession(path, opened.file, opened.info.size, opened.info.lastWriteTime, choice)
+  result.noteLeapRead(opened.leapRead)
+
+proc openSession*(path: string; progress: Progress = nil; cache = "";
+    choice = OpenChoice()): Session =
+  ## Opens `path` read-only, with its keys and gathers, reading its index
+  ## from the index cache file `cache` when that is current, with the
+  ## options `choice` (which may leave the cache alone: `usesCache`). Worker-only: it
+  ## reads the file. Raises `IOError` or `OSError` when the file cannot be
+  ## opened or is a damaged SEG-Y file (`damagedSegyWhy`), and parseSEG's
+  ## `SegCancelledError` when `progress` returns false; problems with the data are in the file's log instead. The
+  ## session keeps the file's size and time from when the open finishes
+  ## (`Session.size`), not from before it. A file cut while this open reads
+  ## is the file the session holds, so the watch does not open it again for
+  ## that cut. Reading the size at the start and refusing a session that no
+  ## longer matches would not stop while the file keeps changing: each open
+  ## would mismatch and another would start.
+  ## The session remembers unknown start delays and uses zero for them.
+  openIndex(path, progress, cache, choice).adopt(path, choice)
+
+proc openScanSession*(path, cacheDir: string; progress: Progress): Session =
+  ## Opens a file for a scan, reading a current index from `cacheDir`. After a walk,
+  ## saves the original keys before adopting the file. A failed save is ignored.
+  let index = indexCacheFile(cacheDir, path)
+  let cached = index.len > 0 and fs.fileExists(index)
+  let opened = openIndex(path, progress, if cached: index else: "", OpenChoice())
+  if index.len > 0 and opened.file.kind != skUnknown and not opened.file.fromCache and
+      opened.file.demuxPath.len == 0:
+    try:
+      fs.createDir(cacheDir)
+      {.cast(gcsafe).}:
+        opened.file.saveIndex(index)
+    except ValueError, IOError, OSError:
+      discard
+  result = opened.adopt(path, OpenChoice())
 
 func endsEarly*(f: SeismicFile): bool =
   ## Whether the file ended before a structure it announces was complete when
@@ -134,21 +164,21 @@ proc note(to: Poster; job: JobId; severity: Severity; path, text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: severity,
     source: path.extractFilename, text: text))
 
-proc saveCache(s: Session; cache: string; budget: int64; to: Poster; job: JobId) =
-  ## Saves the index of `s` as `cache` and keeps the cache folder in
+proc saveCache(file: SeismicFile; path, cache: string; budget: int64; to: Poster; job: JobId) =
+  ## Saves the index of `file` as `cache` and keeps the cache folder in
   ## `budget`. A file whose index cannot be cached (a multiplexed SEG-D
   ## file's demultiplexed copy, a file still being written) is opened all
   ## the same; the log says why.
-  let name = s.name
+  let name = path.extractFilename
   try:
     fs.createDir(cache.parentDir)
     {.cast(gcsafe).}:
-      s.file.saveIndex(cache)
+      file.saveIndex(cache)
     discard pruneIndexCache(cache.parentDir, budget, keep = cache)
   except ValueError as e:
-    to.note(job, sevInfo, s.path, "The index of " & name & " was not cached: " & e.msg & ".")
+    to.note(job, sevInfo, path, "The index of " & name & " was not cached: " & e.msg & ".")
   except IOError, OSError:
-    to.note(job, sevWarning, s.path, "Cannot save the index cache of " & name & " in " &
+    to.note(job, sevWarning, path, "Cannot save the index cache of " & name & " in " &
       cache.parentDir & " (" & getCurrentExceptionMsg() & "): the next open walks the " &
       "file again.")
 
@@ -166,19 +196,21 @@ proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget
     except OSError:
       discard             # a real drive that fails here ends the walk in parseSEG
     ctx.progress(done, total)
-  result = openSession(path, progress, if cached: cache else: "", choice)
+  let opened = openIndex(path, progress, if cached: cache else: "", choice)
   ctx.checkCancelled() # the file closes here, on the thread that opened it
-  if cache.len > 0 and result.file.kind != skUnknown:
-    if result.file.fromCache:
+  if cache.len > 0 and opened.file.kind != skUnknown:
+    if opened.file.fromCache:
       try:
         fs.setLastModificationTime(cache, getTime()) # used now: pruned last
       except OSError:
         discard
-    elif result.file.demuxPath.len == 0 and not (whole and result.file.endsEarly):
+    elif opened.file.demuxPath.len == 0 and not (whole and opened.file.endsEarly):
       # (a demultiplexed copy is never cached)
       ctx.setPhase "saving the index cache"
-      result.saveCache(cache, budget, to, ctx.id)
+      opened.file.saveCache(path, cache, budget, to, ctx.id)
       ctx.checkCancelled()
+  result = opened.adopt(path, choice)
+  ctx.checkCancelled()
 
 proc openWork*(path: string; to: Poster; cache = "";
     cacheBudget = DefaultIndexCacheBudget; whole = false; choice = OpenChoice()): JobWork {.jobMaker.} =
@@ -251,24 +283,24 @@ proc traceHeadersWork*(file: ptr SeismicFile; path: string; size: int64; index: 
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading a trace's headers"
     if not file[].inMemory: fs.mappedRead(path, headers = true) # (tests: the drive holds the thread)
-    var keys: TraceKeys
+    var keys: array[1, TraceKeys]
     var rows: seq[HeaderRow]
     var vendor: VendorShown
     {.cast(gcsafe).}:
       let why = cutWhy(file[])
       if why.len > 0: raise newException(IOError, why)
-      keys = file[].traceKeys([index])[0]
+      file[].readTraceKeys([index], keys)
       rows = file[].traceHeaders(index)
       let (reg, choice) = currentVendorSet()
       vendor = vendorTrace(file[], index, reg, 0, choice)
     clearCycleRoots()
-    to.post Msg(job: ctx.id, kind: mkTraceRead, readKeys: keys, headerRows: move rows,
+    to.post Msg(job: ctx.id, kind: mkTraceRead, readKeys: keys[0], headerRows: move rows,
       readVendor: vendor)
 
 proc readOwnKeys(file: SeismicFile; path: string; traces: Slice[int];
     keys: var openArray[TraceKeys]) =
   if not file.inMemory: fs.mappedRead(path, headers = true)
-  file.headerKeysInto(traces, keys)
+  file.readHeaderKeys(traces, keys)
 
 proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int];
     cancelled: proc (): bool {.gcsafe, raises: [].}; rows: var seq[OwnHeader]): string =

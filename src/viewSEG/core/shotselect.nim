@@ -18,6 +18,7 @@
 
 import std/[algorithm, options, sets]
 import parseSEG
+from ./unknownstart import readTraceKeys
 import ./[shotfollow, shotfollowtarget, shotlog, spatial, survey]
 
 const
@@ -96,7 +97,7 @@ proc buildTraceMap*(f: ptr SeismicFile; index: ptr ShotIndex; rows: int;
     let b = min(a + KeyChunk, result.traces) - 1
     stop()
     var ok = true
-    try: f[].traceKeysInto(a .. b, keys.toOpenArray(0, b - a))
+    try: f[].readTraceKeys(a .. b, keys.toOpenArray(0, b - a))
     except CatchableError: ok = false
     for t in a .. b:
       rowOf[t] = -1

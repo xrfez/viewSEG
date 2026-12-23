@@ -92,6 +92,7 @@ import std/[algorithm, atomics, math, options, os, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
+from ./unknownstart import readTraceKeys
 import components, cutfile, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
   stationmoves, survey, surveyjobs, threads
 import app/gathersources
@@ -391,21 +392,11 @@ proc openKeys*(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
   ## is read instead of walking the headers; a walk saves one (a failed save is ignored).
   fs.unmappedFail(path)
-  let index = indexCacheFile(cacheDir, path)
-  let cached = index.len > 0 and fs.fileExists(index)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     try: fs.mappedRead(path)
     except CatchableError: discard
     it.progress(done, total)
-  result = openSession(path, progress, if cached: index else: "")
-  if index.len == 0 or result.file.kind == skUnknown or result.file.fromCache or
-      result.file.demuxPath.len > 0: return
-  try:
-    fs.createDir(cacheDir)
-    {.cast(gcsafe).}:
-      result.file.saveIndex(index)
-  except ValueError, IOError, OSError:
-    discard
+  result = openScanSession(path, cacheDir, progress)
 
 proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimcall, gcsafe.} =
   ## Opens file `k`, joins the survey and the moves to its keys in memory, and reads its
@@ -432,7 +423,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
         var t = 0
         while t < n:
           let m = min(keys.len, n - t)
-          file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
+          file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
           for j in 0 ..< m:
             if (t + j) mod CancelEvery == 0: it.checkCancelled()
             template key: untyped = keys[j]

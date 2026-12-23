@@ -11,6 +11,7 @@
 
 import std/[math, options]
 import parseSEG
+from ./unknownstart import readTraceKeys
 
 proc timeZeroOfRecord*(k: TraceKeys; kind: SeismicKind): Option[int64] =
   ## The UTC microsecond instant of time zero of the record of the trace
@@ -29,7 +30,7 @@ proc timeZeroOfRecord*(k: TraceKeys; kind: SeismicKind): Option[int64] =
 proc timeZeroOfRecord*(f: SeismicFile; trace: int): Option[int64] =
   ## `timeZeroOfRecord` of trace `trace` of an open file. Raises `ValueError`
   ## for a trace out of range, and as `traceKeysInto` does for a file it cannot
-  ## read.
+  ## read. An unknown trace delay counts as zero.
   var ks: array[1, TraceKeys]
-  f.traceKeysInto([trace], ks)
+  f.readTraceKeys([trace], ks)
   timeZeroOfRecord(ks[0], f.kind)

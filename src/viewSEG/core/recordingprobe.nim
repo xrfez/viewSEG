@@ -12,6 +12,7 @@
 
 import parseSEG
 import parseSEG/io/memsource
+from ./unknownstart import prepareKeys
 import ./[correlatejobs, filesystem, jobs, recordingkind]
 
 const
@@ -77,6 +78,7 @@ proc wholeKind(path: string; vendors: VendorRegistry; check: proc () {.gcsafe.})
     if check != nil: check() # raises the cancel
     return
   try:
+    f.prepareKeys()
     let dtMs = seismicDtMs(addr f)
     if f.len > 0 and not dtMs.isNaN and dtMs > 0:
       let facts = describeRecording(planRecording(addr f, path, dtMs, vendors, check))

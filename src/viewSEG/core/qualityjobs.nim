@@ -259,21 +259,11 @@ proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   # read instead of walking the headers; a walk saves one. A save that
   # fails is ignored: the scan still has the keys.
   fs.unmappedFail(path)
-  let index = indexCacheFile(cacheDir, path)
-  let cached = index.len > 0 and fs.fileExists(index)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     try: fs.mappedRead(path)
     except CatchableError: discard
     it.progress(if total > 0: Opening * done div total else: 0'i64, PerFile)
-  result = openSession(path, progress, if cached: index else: "")
-  if index.len == 0 or result.file.kind == skUnknown or result.file.fromCache or
-      result.file.demuxPath.len > 0: return
-  try:
-    fs.createDir(cacheDir)
-    {.cast(gcsafe).}:
-      result.file.saveIndex(index)
-  except ValueError, IOError, OSError:
-    discard
+  result = openScanSession(path, cacheDir, progress)
 
 proc killedSet(edits: Table[string, FileEdits]; path: string): HashSet[int] =
   if edits.hasKey(path):

@@ -15,6 +15,7 @@ import std/[math, os, strutils, times]
 import parseSEG
 import processSEG/vibroseis/taper
 import processSEG/core/types
+from ./unknownstart import prepareKeys
 import cutfile, filesystem, reffilter, threads
 import references/[indexdoc, preview, refmodel, refwords, waveforms]
 export reffilter
@@ -288,6 +289,7 @@ proc readReferenceFile*(path: string): tuple[samples: seq[float32];
   var us = 0.0
   {.cast(gcsafe).}:
     var f = openSeismic(path, keys = true)
+    f.prepareKeys()
     if f.len < 1:
       f.close()
       raise newException(ValueError, "the reference file has no trace")
