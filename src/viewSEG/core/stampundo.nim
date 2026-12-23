@@ -2,8 +2,9 @@
 ## arbitrary bytes, including the two retained cards, round-trip without conversion.
 ## The record knows its file by size and `fileMark`. Its path is only where to look first.
 
-from std/strutils import HexDigits, allCharsInSet, fromHex, parseHexStr, toHex
-import parseSEG
+from std/strutils import HexDigits, allCharsInSet, fromHex, parseHexStr, rfind, toHex
+import parseSEG except CardWidth
+from parseSEG/segy/textheader import CardWidth
 import ./[filesystem, identity, nif]
 
 type
@@ -44,6 +45,9 @@ proc fileMark*(f: File; path: string; size, offset: int64): uint64 =
     h.update(buf)
   result = h.digest
 
+func checksumLine(body: string): string =
+  "(checksum \"" & xxh64(body).hex & "\")\n"
+
 func document(r: StampRecord; finished: bool): string =
   var w = initNifWriter()
   w.open("stamp")
@@ -58,6 +62,7 @@ func document(r: StampRecord; finished: bool): string =
   w.add(finished)
   w.close()
   result = w.finish()
+  result.add checksumLine(result)
 
 proc save*(r: StampRecord; recordPath: string) =
   ## Exclusively creates and syncs the undo record before the first header write.
@@ -83,7 +88,8 @@ proc setFinished*(r: StampRecord; recordPath: string; finished: bool) =
   fs.writeTextAtomic(recordPath, r.document(finished))
 
 proc loadRecord*(recordPath: string): StampRecord =
-  ## Reads a complete version 2 record. Raises `IOError` when it cannot be read and
+  ## Checks the version 2 record's checksum and requires identical cards 39 and 40
+  ## in both headers. Raises `IOError` when the record cannot be read and
   ## `ValueError` when it is damaged. Whether a file is the record's own is for the caller
   ## to check, by `size` and `mark`.
   var f: File
@@ -95,8 +101,14 @@ proc loadRecord*(recordPath: string): StampRecord =
   finally:
     fs.closeChecked(f, recordPath)
   let invalid = "Invalid undo record " & recordPath
+  # The last line covers every preceding byte, including the directives and final newline.
+  let start = text.rfind("\n(checksum ") + 1
+  let stored = text.substr(start)
+  text.setLen(start)
+  if stored != checksumLine(text):
+    raise newException(ValueError, invalid)
   let doc =
-    try: parseNif(text, recordPath, MaxRecord, nodes = 16)
+    try: parseNif(text, recordPath, MaxRecord - stored.len, nodes = 16)
     except NifError as e: raise newException(ValueError, invalid, e)
   if doc.len != 3 or not doc[0].isTree(".nif27") or not doc[1].isTree(".vendor") or
       not doc[2].isTree("stamp") or doc[2].kids.len != 9:
@@ -117,3 +129,7 @@ proc loadRecord*(recordPath: string): StampRecord =
     encoding: (if fields[5].text == $teAscii: teAscii else: teEbcdic),
     original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text),
     finished: fields[8].text == "true")
+  const Retained = (CardCount - 2) * CardWidth
+  if result.original.toOpenArray(Retained, TextHeaderSize - 1) !=
+      result.updated.toOpenArray(Retained, TextHeaderSize - 1):
+    raise newException(ValueError, invalid)

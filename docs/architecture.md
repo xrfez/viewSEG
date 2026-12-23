@@ -1474,7 +1474,12 @@ text header. Only cards 1–38 change. The tape label, raw bytes of cards 39–4
 `core/stampundo` creates one new NIF file exclusively and syncs it before the header
 write. The `stamp` node holds version 2, the path, file size, tape label length in
 bytes, the file's mark, encoding, the original and updated headers in hex, and a
-finished flag. The mark (`fileMark`) is one hash of the first and last 64 KiB without the 3,200 header
+finished flag. The final `checksum` node stores XXH64 in hex over all preceding bytes,
+including the directives and the newline after the stamp. Undo rejects a checksum
+mismatch or any difference between the two images of cards 39 and 40 as an invalid
+record before opening the target.
+
+The mark (`fileMark`) is one hash of the first and last 64 KiB without the 3,200 header
 bytes, or of the whole file without them when it holds 128 KiB or less, so a stamp
 does not change it. A failed save names the record, which can be incomplete, and leaves
 the target alone. A write, sync or close error after writing starts names the record

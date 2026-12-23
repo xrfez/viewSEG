@@ -235,7 +235,8 @@ viewSEG is released often. Later:
   macOS before the desktop program starts.
 - [Architecture](docs/architecture.md), including [core layers](docs/architecture.md#layers),
   [how the CMP gather job orders traces on a common time axis](docs/architecture.md#threads),
-  the background jobs for stamping SEG-Y text headers and undoing stamps newest first,
+  the background jobs for stamping SEG-Y text headers and undoing stamps newest first
+  with checksummed records,
   [job row reduction](docs/architecture.md#job-row-reduction),
   [checking moved code and its operator imports](docs/architecture.md#checking-code-moves), and
   [building](docs/building.md)

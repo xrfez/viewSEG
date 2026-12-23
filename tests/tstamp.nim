@@ -11,6 +11,9 @@
 ## Without the finished check, undo erased a later crew change. Skipping a state change
 ## lost the distinction between a completed stamp and a torn stamp or undo. Failing the
 ## replacement must leave the previous record readable and report the outcome.
+## Without a checksum a valid hex edit changed the restored header. Without comparing
+## retained cards even a checksummed record could overwrite cards 39 and 40.
+## Excluding the checksum line from the size limit admitted a record one byte too long.
 import std/[assertions, options, os, sequtils, strutils, tempfiles]
 from std/times import fromUnix, `==`
 import parseSEG
@@ -336,6 +339,9 @@ when defined(posix):
       "short record write reported success"
     doAssert undo in info.error, "failed record path missing"
 
+func checksummed(body: string): string =
+  body & "(checksum \"" & xxh64(body).hex & "\")\n"
+
 proc recovery(jobs: Jobs; dir: string) =
   let path = dir / "first (é).sgy"
   let one = dir / "one.nif"
@@ -377,18 +383,41 @@ proc recovery(jobs: Jobs; dir: string) =
     let mark = '"' & r.mark.hex & '"'
     let header = r.original.toHex
     doAssert record.count(mark) == 1 and record.count(header) == 1
-    for bad in ["", record.replace(".nif27", ".nif28"), "(.nif27)", record.substr(0, 4000),
-        record.replace("(stamp 2 ", "(stamp 1 "), record.replace("(stamp 2 ", "(stamp 2 1 "),
-        record.replace(" true)", " other)"), record.replace(" true)", " \"true\")"),
-        record.replace("ascii", "other"),
-        record.substr(0, record.rfind(')') - 1) & " 5)", record.replace(mark, "\"12\""),
-        record.replace(mark, "12"), record.replace(mark, '"' & 'g' & r.mark.hex.substr(1) & '"'),
-        record.replace(header, 'Z' & header.substr(1))]:
+    let body = record.substr(0, record.rfind("(checksum ") - 1)
+    proc invalid(jobs: Jobs; bad, reason: string) =
       doAssert bad != record
       writeFile(one, bad)
       let info = jobs.restore(path, one)
       doAssert info.state == jsFailed and info.error == "Invalid undo record " & one & "." and
-        readFile(path) == stamped, "damaged record: " & info.error
+        readFile(path) == stamped and readFile(one) == bad, reason & ": " & info.error
+
+    var changed = header
+    changed[0] = '0'
+    jobs.invalid(record.replace(header, changed), "damaged original")
+    for i in [38 * 80, 39 * 80, TextHeaderSize - 1]:
+      var damaged = header
+      damaged[2 * i] = if damaged[2 * i] == '0': '1' else: '0'
+      jobs.invalid(record.replace(header, damaged), "damaged retained card")
+      jobs.invalid(checksummed(body.replace(header, damaged)), "unequal retained cards")
+    doAssert record == checksummed(body)
+    let extra = 512 * 1024 + 1 - record.len
+    jobs.invalid(checksummed(body & repeat(' ', extra - 1) & "\n"), "oversize record")
+    for bad in [body, record.replace(" true)", " false)"), record.replace("ascii", "ebcdic"),
+        record.replace("first", "other"), record.replace("viewSEG", "viewSEH"),
+        record.replace(mark, '"' & (r.mark xor 1).hex & '"'),
+        record.replace(" " & $r.size & " ", " " & $(r.size + 1) & " "),
+        record.replace(" 0 " & mark, " 128 " & mark),
+        record.replace(r.updated.toHex, '0' & r.updated.toHex.substr(1)),
+        record.replace(xxh64(body).hex, (xxh64(body) xor 1).hex)]:
+      jobs.invalid(bad, "checksum mismatch")
+    for malformed in ["", body.replace(".nif27", ".nif28"), "(.nif27)", body.substr(0, 4000),
+        body.replace("(stamp 2 ", "(stamp 1 "), body.replace("(stamp 2 ", "(stamp 2 1 "),
+        body.replace(" true)", " other)"), body.replace(" true)", " \"true\")"),
+        body.replace("ascii", "other"),
+        body.substr(0, body.rfind(')') - 1) & " 5)\n", body.replace(mark, "\"12\""),
+        body.replace(mark, "12"), body.replace(mark, '"' & 'g' & r.mark.hex.substr(1) & '"'),
+        body.replace(header, 'Z' & header.substr(1))]:
+      jobs.invalid(checksummed(malformed), "damaged record")
     writeFile(one, record)
     let folder = dir / "copied"
     createDir(folder)
@@ -585,7 +614,9 @@ proc cutShort(jobs: Jobs; dir: string) =
     writeFile(path, stamped)
   block noRoomForAHeader:
     let r = loadRecord(undo)
-    writeFile(undo, readFile(undo).replace(" " & $r.size & " ", " 100 "))
+    let text = readFile(undo)
+    let body = text.substr(0, text.rfind("(checksum ") - 1)
+    writeFile(undo, checksummed(body.replace(" " & $r.size & " ", " 100 ")))
     doAssert loadRecord(undo).size == 100
     writeFile(path, stamped.substr(0, 99))
     let info = jobs.restore(path, undo)
