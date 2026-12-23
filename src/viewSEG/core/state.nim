@@ -1474,7 +1474,8 @@ proc takeDbTaken(state: var AppState; m: sink Msg) =
 
 proc answerDbFind*(state: var AppState; yes: bool) =
   ## The user's answer to the question of a database kept for this project's folder that is
-  ## gone: yes takes it, on a job; no opens a new empty one. Never an agent's (D615).
+  ## gone. Yes starts a job to take it. No tries to open the project's own database.
+  ## Only the user can answer (D615).
   if state.dbFind.answer(yes, state.jobs, state.inbox.poster, state.log, state.recordsHome):
     state.takeChosenRecords()
 

@@ -7,8 +7,11 @@
 ## old folder, which is gone, shows in the middle of the window; Use it here renames that
 ## database to the folder's key and opens it. With `VIEWSEG_SCREENSHOTS` set, a picture of the
 ## question is saved there (`records-find.png`). Leaving the project closes the question.
+## When the folder's database arrives while the question waits, the No button reads
+## "Use this folder's database".
 ## Seen to fail: with the dialog left out of the frame, "Project databases stopped at the
-## moved project's question".
+## moved project's question". With "New empty database", the No button's drawn glyphs
+## differed. Appending " (empty)" made the No button too wide for the expected label.
 ##
 ## Seen to fail: with the menu item left out, "Project databases did not open". With the
 ## open project's Delete left enabled, "the open project's Delete was on". With Cancel
@@ -18,7 +21,8 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[geometry, project, projectnif, state]
 import viewSEG/core/app/[dbfind, projectdbs]
 import viewSEG/core/records/[projectdbfiles, queries, schema, travelnames]
@@ -45,6 +49,37 @@ proc hasMark(f: FrameInfo; name: string): bool =
 proc above(f: FrameInfo; a, b: string): bool =
   let (ra, rb) = (f.markOf("projectdbs.row." & a), f.markOf("projectdbs.row." & b))
   ra.size.y > 0 and rb.size.y > 0 and ra.pos.y < rb.pos.y
+
+proc glyphsAt(draw: ptr ImDrawList; pos: ImVec2_c; text: string): bool =
+  result = false
+  let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
+  defer: ImDrawList_destroy(expected)
+  expected.ImDrawList_ResetForNewFrame()
+  expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
+  expected.ImDrawList_AddText_FontPtr(igGetFont(), igGetFontSize(), pos, high(ImU32),
+    text.cstring, nil, 0, nil)
+  let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
+  let got = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
+  let count = expected.VtxBuffer.Size.int
+  if count > 0 and draw.VtxBuffer.Size.int >= count:
+    for first in 0..(draw.VtxBuffer.Size.int - count):
+      var same = true
+      var lineY = -1e30'f32
+      var lineShift = 0'f32
+      for j in 0..<count:
+        let drawn = got[first + j]
+        let need = want[j]
+        if drawn.uv != need.uv or drawn.pos.x != need.pos.x:
+          same = false
+          break
+        if abs(need.pos.y - lineY) > 0.5:
+          lineY = need.pos.y
+          lineShift = drawn.pos.y - need.pos.y
+          if abs(lineShift) > 0.5: same = false
+        elif abs((drawn.pos.y - need.pos.y) - lineShift) > 4:
+          same = false
+        if not same: break
+      if same: return true
 
 proc plant(config, id, folder, name: string; at: int64): string =
   ## A closed project database under `config`, stamped, and its key.
@@ -166,12 +201,34 @@ proc main*() =
       proc (f: FrameInfo): bool =
         f.core.dbFind.asking and f.hasMark("records.find.use") and
           f.core.project.dir == moved)
+    step("the No button after the folder's database arrives", proc (f: FrameInfo) =
+      createDir(takenDb.parentDir)
+      var c = open(takenDb, RecordsAppId, Migrations, dmReadWrite)
+      defer: c.close()
+      c.exec("INSERT INTO station_move(n, line, point, idx, has_from, x, y, has_elev, note) " &
+        "VALUES (0, 1, 2, 1, 0, 10, 20, 0, 'Moved receiver')"),
+      proc (f: FrameInfo): bool =
+        const label = "Use this folder's database"
+        let button = f.markOf("records.find.new")
+        let window = igFindWindowByName("###records.find")
+        doAssert window != nil and button.size.x > 0, "the No button was not drawn"
+        let scale = igGetIO_Nil().DisplayFramebufferScale
+        let origin = igGetMainViewport().Pos
+        let pad = igGetStyle().FramePadding
+        let pos = ImVec2_c(x: origin.x + button.pos.x / scale.x + pad.x,
+          y: origin.y + button.pos.y / scale.y + pad.y)
+        doAssert glyphsAt(window.DrawList, pos, label), "the No button's drawn glyphs differ"
+        let width = igCalcTextSize(label.cstring, nil, false, -1).x + 2 * pad.x
+        doAssert abs(button.size.x / scale.x - width) < 0.01,
+          "the No button width differs from the full label and frame padding"
+        true)
     step("left: the question goes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
         f.core.project.dir != moved and f.core.projectOpening.len == 0 and
           not f.core.dbFind.asking and not f.hasMark("records.find"))
     step("asked again", proc (f: FrameInfo) =
+      removeDir(takenDb.parentDir)
       f.apply(Command(kind: ckOpenProject, projectPath: moved)),
       proc (f: FrameInfo): bool =
         f.core.dbFind.asking and f.hasMark("records.find.use") and

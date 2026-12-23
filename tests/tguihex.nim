@@ -18,10 +18,9 @@
 ## of those nibbles only (`byteReadings`).
 ##
 ## Seen to fail: rounding each cell up at 15 px moved the last byte highlight past its
-## digits. With `covers` always true, the check of `covers`; with the click
-## on a value not picking it (`ui.hex` left alone in `drawFieldTable`), "the bytes did not happen"; with Find not
-## applied (`filtered` returning the table whole), "Find interval did not
-## happen".
+## digits. With `covers` always true, the dump drew an extra half-byte highlight. Leaving
+## `ui.hex` alone in `drawFieldTable` when a value was clicked gave "the bytes did not happen".
+## Returning the whole table from `filtered` gave "Find interval did not happen".
 ##
 ## The windows are kept inside the main one (`keepInMainWindow`): on a loaded machine a tooltip
 ## that reaches past the window edge becomes a window of its own in the very frame a click is

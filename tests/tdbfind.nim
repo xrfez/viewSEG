@@ -61,16 +61,13 @@
 ## named `extra"name` with a row) was cleared and the take went on.
 ## Ignoring which tree is the project changed its id ("the renamed project's survey is gone").
 ## Without assigning an absent id, "Plain did not get an id".
-## The old button and help promised an empty database after one arrived with a survey.
-## Reading the button from the dialog source instead of its drawn label left that promise.
+## The old help promised an empty database after one arrived with a survey.
 ## The old No message claimed an unreadable database was in use. Checking a source file
 ## with `isPlainFile` lost its stat error. Without the plain-directory check, Yes moved
 ## a link that replaced the source directory while the question waited.
 
 import std/[assertions, json, os, strutils, times]
-import imguin/cimgui
-import viewSEG/core/[filesystem, geometry, jobs, join, project, projectnif, state]
-import viewSEG/ui/imgui/[dbfinddialog, marks]
+import viewSEG/core/[filesystem, jobs, join, project, projectnif, state]
 import viewSEG/core/app/dbfind
 import viewSEG/core/records/[projectdbfiles, travelnames]
 from viewSEG/core/records/storeprotocol import ssUnavailable
@@ -80,78 +77,6 @@ from viewSEG/core/records/schema import Migrations, RecordsAppId
 from viewSEG/core/tracerules import len
 from viewSEG/remote/tools import Frontend, runCommand, stateReport
 import utils/[fixtures, records, waiting]
-
-func markOf(marks: Marks; name: string): Rect =
-  for item in marks:
-    if item[0] == name: return item[1]
-
-proc glyphsAt(draw: ptr ImDrawList; pos: ImVec2_c; text: string): bool =
-  let expected = ImDrawList_ImDrawList(igGetDrawListSharedData())
-  defer: ImDrawList_destroy(expected)
-  expected.ImDrawList_ResetForNewFrame()
-  expected.ImDrawList_PushClipRect(ImVec2_c(x: -1e6, y: -1e6), ImVec2_c(x: 1e6, y: 1e6), false)
-  expected.ImDrawList_AddText_FontPtr(igGetFont(), igGetFontSize(), pos, high(ImU32),
-    text.cstring, nil, 0, nil)
-  let want = cast[ptr UncheckedArray[ImDrawVert]](expected.VtxBuffer.Data)
-  let got = cast[ptr UncheckedArray[ImDrawVert]](draw.VtxBuffer.Data)
-  let count = expected.VtxBuffer.Size.int
-  if count > 0 and draw.VtxBuffer.Size.int >= count:
-    for first in 0..(draw.VtxBuffer.Size.int - count):
-      var same = true
-      var lineY = -1e30'f32
-      var lineShift = 0'f32
-      for j in 0..<count:
-        let drawn = got[first + j]
-        let need = want[j]
-        if drawn.uv != need.uv or drawn.pos.x != need.pos.x:
-          same = false
-          break
-        if abs(need.pos.y - lineY) > 0.5:
-          lineY = need.pos.y
-          lineShift = drawn.pos.y - need.pos.y
-          if abs(lineShift) > 0.5: same = false
-        elif abs((drawn.pos.y - need.pos.y) - lineShift) > 4:
-          same = false
-        if not same: break
-      if same: result = true
-
-proc ownButtonMiss(st: AppState; label: string): string =
-  ## "" when the No button's drawn glyphs are `label`; otherwise why not.
-  let ctx = igCreateContext(nil)
-  defer: igDestroyContext(ctx)
-  let io = igGetIO_Nil()
-  io.IniFilename = nil
-  io.DisplaySize = ImVec2_c(x: 1280, y: 800)
-  io.DeltaTime = 1.0 / 60
-  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
-  var ui: DbFindUi
-  var seenButton, seenWindow, matched = false
-  var glyphCount = 0
-  for frame in 0..5:
-    igNewFrame()
-    var marks: Marks = @[]
-    discard igBegin("host", nil, 0)
-    discard ui.drawDbFind(st, marks)
-    igEnd()
-    let button = marks.markOf("records.find.new")
-    let window = igFindWindowByName("###records.find")
-    if button.size.x > 0: seenButton = true
-    if window != nil: seenWindow = true
-    if button.size.x > 0 and window != nil:
-      let scale = io.DisplayFramebufferScale
-      let origin = igGetMainViewport().Pos
-      let pad = igGetStyle().FramePadding
-      let pos = ImVec2_c(x: origin.x + button.pos.x / scale.x + pad.x,
-        y: origin.y + button.pos.y / scale.y + pad.y)
-      glyphCount = window.DrawList.VtxBuffer.Size.int
-      if glyphsAt(window.DrawList, pos, label): matched = true
-      result = "glyphs missed at " & $pos & " verts " & $glyphCount
-    elif result.len == 0:
-      result = "button " & $seenButton & " window " & $seenWindow
-    igRender()
-    if matched: break
-  if matched: result = ""
-  elif result.len == 0: result = "button " & $seenButton & " window " & $seenWindow
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -720,10 +645,8 @@ proc main*() =
         label = "Use this folder's database"
       let at = help.find(label)
       let nearby = if at >= 0: help[at ..< min(at + 160, help.len)] else: ""
-      let missed = st.ownButtonMiss(label)
-      doAssert missed.len == 0, "the No button or its help promises an empty database: " & missed
       doAssert at >= 0 and "tries to open the project's own database" in nearby,
-        "the No button or its help promises an empty database"
+        "the help promises an empty database"
       st.answer(yes = false)
       doAssert st.recordsFile == own and st.project.surveyHeld and fileExists(oldDb)
       doAssert st.said("This project will try to open its own records database. The one kept " &
