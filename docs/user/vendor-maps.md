@@ -68,9 +68,9 @@ a map dropped in while viewSEG runs is used without a restart, and the files alr
 show the new decode (the Vendor tab of the Headers window, File headers). Reading the folders
 happens in the background. If files are open and the reload adds, removes or changes a
 map, Messages shows one reminder that the files keep the layout they were opened with.
-This includes editing a map in place or removing the last map. Reloading unchanged maps,
-or finding none before and after, leaves out the reminder. When an open file can be reopened,
-the reminder points to
+This includes editing a map in place or removing the last map. The reload compares the
+loaded maps' parsed contents, ignoring whitespace, comments, and filenames.
+When an open file can be reopened, the reminder points to
 **File > Reopen with options...** to apply the current layout to its receiver and source
 positions in geometry checks and station moves.
 

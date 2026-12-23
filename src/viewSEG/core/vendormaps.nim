@@ -86,7 +86,7 @@ type
     folder*: string
     origin*: VendorOrigin
     appliesTo*: string  ## its `match` and its targets, in words
-    fingerprint: uint64 # Hash of the parsed map's own fields (not its file's bytes).
+    fingerprint: uint64 # Hash of the parsed map with diagnostic locations cleared.
 
   VendorProblem* = object
     ## Something the loading found wrong with a map, or that left one out.
@@ -253,6 +253,15 @@ proc mapFiles(dir: string; problems: var seq[VendorProblem]): seq[string] =
     problems.add VendorProblem(file: dir, text: "the folder cannot be read (" & e.msg & ")")
   result.sort
 
+func fingerprint(m: VendorMap): uint64 =
+  var content = m
+  content.source = ""
+  for target in content.targets.mitems:
+    for field in target.fields.mitems:
+      for cond in field.conds.mitems:
+        cond.line = 0
+  result = xxh64($content)
+
 proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
   ## Loads every map of `folders`, in order, through parseSEG (`loadVendorMap`,
   ## `checkVendorMap`, `addMap`) from text read through the seam. One that does
@@ -280,7 +289,7 @@ proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
               result.problems.add VendorProblem(file: file, text: note, loaded: true)
             seen.add (m.name, file)
             result.maps.add VendorMapInfo(name: m.name, file: file, folder: fo.dir,
-              origin: fo.origin, appliesTo: m.appliesTo, fingerprint: xxh64($m))
+              origin: fo.origin, appliesTo: m.appliesTo, fingerprint: fingerprint(m))
             result.registry.addMap m
             inc info.loaded
         except CatchableError as e:
@@ -288,10 +297,9 @@ proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
     result.folders.add info
 
 func sameMaps*(a, b: seq[VendorMapInfo]): bool =
-  ## True when both loads hold the same map files with the same parsed content, whatever
-  ## the order of the folders: a save that changes only blanks or comments is no change.
-  func key(m: VendorMapInfo): (string, uint64) = (m.file, m.fingerprint)
-  result = a.len == b.len and a.mapIt(it.key).sorted == b.mapIt(it.key).sorted
+  ## Returns true when both loads hold the same parsed map content, ignoring source
+  ## paths, diagnostic line numbers, and load order.
+  a.mapIt(it.fingerprint).sorted == b.mapIt(it.fingerprint).sorted
 
 func fromWhere(load: VendorLoad): string =
   ## "2 from the project, 1 beside the program".

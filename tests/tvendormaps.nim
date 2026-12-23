@@ -38,6 +38,8 @@
 ## Said after a changed load, the summary came again on the next quiet reload; the mixed
 ## wording lost its branch unseen; a blank-and-comment save read as a changed map.
 ## Suppressing a repeated message signature hid a second edit on a quiet reload.
+## Hashing condition line numbers or including source paths in map equality made a comment
+## above a conditional field and a file rename report changes on quiet reloads.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[receivergather, state, vendormaps]
@@ -265,6 +267,52 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 11)
       doAssert not st.lines[beforeBlank .. ^1].anyIt(Reminder in it),
         "a whitespace and comment only save said the layout reminder"
+
+    block diagnosticChangesAreQuiet:
+      const ConditionalMap = """
+(.nif27)
+(vendormap "conditional" (version 1) (match (format segy))
+  (target (kind binaryHeaderBytes) (name binaryInfo)
+    (field interval (at 17) (enc u16) (when (byte 1) (is 0)))))
+"""
+      let dir = fx.dir / "diagnostic"
+      let fromFile = dir / "before.nif"
+      let toFile = dir / "after.nif"
+      let folders = @[VendorFolder(dir: dir, origin: voProgram)]
+      dir.put "before.nif", ConditionalMap
+      var st = initAppState()
+      defer: st.shutdown()
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 1)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let beforeLine = st.vendorLoad.registry.maps[0].targets[0].fields[0].conds[0].line
+      let commented = ConditionalMap.replace("    (field", "    ; a note\n    (field")
+      writeFile(fromFile, commented)
+      let beforeComment = st.lines.len
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 2)
+      doAssert st.vendorLoad.registry.maps[0].targets[0].fields[0].conds[0].line == beforeLine + 1
+      let afterComment = st.lines.len
+
+      moveFile(fromFile, toFile)
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 3)
+      doAssert st.vendorLoad.maps[0].file == toFile
+      doAssert st.vendorLoad.registry.maps[0].source == toFile
+      let afterRename = st.lines.len
+
+      let other = fx.dir / "diagnosticCopy"
+      other.put "copy.nif", commented
+      let copyLoad = loadVendorFolders(@[VendorFolder(dir: other, origin: voUser)])
+      var problems: seq[string] = @[]
+      if afterComment != beforeComment:
+        problems.add "a comment above a conditional field made a quiet reload speak"
+      if afterRename != afterComment:
+        problems.add "renaming a map file made a quiet reload speak"
+      if not sameMaps(st.vendorLoad.maps, copyLoad.maps):
+        problems.add "the same map in two folders compared as changed"
+      doAssert problems.len == 0, problems.join("\n")
 
     block mapOrderIsNoChange:
       let a = fx.dir / "orderA"
