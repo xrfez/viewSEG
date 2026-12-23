@@ -6,7 +6,9 @@
 ## package's requirement, never the project's own, and failing when stale. `deps add` of a local
 ## clone whose path has a `~` (a Windows short name, as `RUNNER~1` in a CI runner's temporary
 ## folder) names the package by the path's last part: with the name read as a requirement (cut
-## at the `~`), "-> deps/foo" was missing.
+## at the `~`), "-> deps/foo" was missing. Under AddressSanitizer, returning a slice of the
+## stripped target leaked the original string. Without `run`'s leak assertion, a leak on a path
+## where the tool is expected to fail passed, its exit code taken for the refusal.
 
 import std/[json, os, osproc, strutils]
 
@@ -19,11 +21,27 @@ proc main*() =
   let tool = fx / "deps".addFileExt(ExeExt)
   let src = currentSourcePath().parentDir.parentDir / "tools" / "deps.nim"
   # Built as the tester builds the tests (its --flags), in a cache of its own.
+  # tools/deps.nim sits outside tests/, so tests/config.nims does not apply: the same
+  # AddressSanitizer switches are passed here, or a leak in the tool is invisible.
+  const sanitizer = when defined(addressSanitizer):
+    when defined(vcc):
+      " -d:useMalloc -d:noSignalHandler --debugger:native --passC:/fsanitize=address"
+    else:
+      " -d:useMalloc -d:noSignalHandler --debugger:native" &
+        " --passC:-fsanitize=address --passC:-fno-omit-frame-pointer" &
+        " --passL:-fsanitize=address --passL:-fno-omit-frame-pointer"
+  else:
+    ""
   let (cout, ccode) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " c --hints:off --warnings:off " & getEnv("NIM_TEST_FLAGS") & " --nimcache:" &
+    " c --hints:off --warnings:off " & getEnv("NIM_TEST_FLAGS") & sanitizer & " --nimcache:" &
     quoteShell(fx / "cache") & " -o:" & quoteShell(tool) & " " & quoteShell(src))
   doAssert ccode == 0, cout
   var n = 0
+
+  proc run(args: string): (string, int) =
+    result = execCmdEx(quoteShell(tool) & " " & args)
+    # LeakSanitizer can exit with the same code as an expected command failure.
+    doAssert "LeakSanitizer: detected memory leaks" notin result[0], result[0]
 
   # A project whose nim.cfg, paths and nimble copy agree with its lock, so only `requires`
   # can make check fail. Returns check's output and exit code.
@@ -47,7 +65,7 @@ proc main*() =
     writeFile(root / "nim.cfg", cfg.join("\n"))
     if keepNimble: writeFile(root / nimbleName, nimble)
     if unused.len > 0: writeFile(root / "deps.unused", unused)
-    execCmdEx(quoteShell(tool) & " check --root:" & quoteShell(root))
+    run("check --root:" & quoteShell(root))
 
   const winim = "https://github.com/khchen/winim"
   let child: Dep = ("child", "https://github.com/a/child", "")
@@ -145,8 +163,7 @@ proc main*() =
       let (gout, gcode) = execCmdEx(git & cmd)
       doAssert gcode == 0, gout
     discard check("", @[])
-    (o, c) = execCmdEx(quoteShell(tool) & " add " & quoteShell(repo) & " --dry --root:" &
-      quoteShell(fx / ("p" & $n)))
+    (o, c) = run("add " & quoteShell(repo) & " --dry --root:" & quoteShell(fx / ("p" & $n)))
     doAssert c == 0 and "NOT IN THE LOCK" in o, "add counted b/foo as the package itself:\n" & o
     doAssert "-> deps/foo," in o, "add did not name the clone by its folder:\n" & o
   finally:

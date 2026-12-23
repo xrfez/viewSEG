@@ -254,7 +254,9 @@ proc targetOf(req: string): string =
   var stops = {' ', '\t', '>', '<', '=', '#', '^', '~', '['}
   if not result.isUrl: stops.incl '@'
   for i, ch in result:
-    if ch in stops: return result[0 ..< i]
+    if ch in stops:
+      result.setLen(i)
+      break
 
 proc packageOf(req: string): string =
   ## "https://github.com/a/foo >= 1.0" → "foo"; "bar#head" → "bar".
