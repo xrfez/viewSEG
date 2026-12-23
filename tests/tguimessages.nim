@@ -8,16 +8,21 @@
 ## The toggles are drawn on their own colour while on: Auto-scroll's face differs once it is
 ## off, and equals the Warnings toggle's, which is on.
 ##
+## A warning that names no trace is posted with the planted lines, and again
+## between stages, as a slow frame does. The click finds the planted row, and
+## the counts follow those lines, not whichever row came last.
+##
 ## Seen to fail: with the toggles drawn but `update` ignoring `hidden`, "the
 ## errors toggle hid nothing"; with the line's click not passed on
 ## (`showPath` left empty), "the click on the message did not show trace
-## 30"; with Clear not moving `cleared`, "Clear left lines".
+## 30"; with the click on `messages.last` after that warning, the same
+## message; with Clear not moving `cleared`, "Clear left lines".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves messages.png and uismall-messages.png there.
 ##
-## Runs alone: it counts and clicks the lines of the Messages window, where
-##   a debug build also warns of a frame over its 50-ms budget.
+## Runs alone: it steps in frames (clicks and waits), and a loaded machine's
+##   slow frames change what a click sees.
 
 import std/[math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, log]
@@ -51,6 +56,25 @@ func has(lines: seq[Message]; part: string): bool =
     if part in m.text: return true
   false
 
+const strayText = "Slow frame, nowhere to go"
+
+func shownSince(f: FrameInfo; since: int): int =
+  ## Lines that entered the log at `since` or after and that the toggles show.
+  let hidden = f.core.settings.messages.hidden
+  let lines = f.messages
+  for i in since ..< lines.len:
+    if severityOf(lines[i].level) notin hidden: inc result
+
+func lineMark(f: FrameInfo; part: string): string =
+  ## The drawn row whose text contains `part`, or "" when that row is not drawn.
+  for n in f.markNames("messages.line "):
+    if part in n and f.markOf(n).size.y > 0: return n
+
+func drawnCount(f: FrameInfo; part: string): int =
+  ## Drawn rows whose text contains `part`.
+  for n in f.markNames("messages.line "):
+    if part in n and f.markOf(n).size.y > 0: inc result
+
 proc main*() =
 
   withFixtures fx:
@@ -64,6 +88,8 @@ proc main*() =
       at: Vec2
       reached: seq[string]
       before, hiddenErrors, shownAgain = -1
+      logAtBefore, logAtClear = 0
+      aimed = false
       kept, scrollOff, jumped, cleared, newShown, wrote = false
       lines: seq[Message]
       stuck = ""
@@ -84,6 +110,12 @@ proc main*() =
         inc stage
         wait = 0
         since = getMonoTime()
+      proc postStray() =
+        f.core.mailbox.post Msg(kind: mkLog, entry: LogEntry(time: getTime(),
+          severity: sevWarning, source: "test", text: strayText))
+      proc listAt(): Vec2 =
+        let box = f.markOf("messages.lines")
+        if box.size.y > 0: box.centre else: f.markOf("messages").centre
       let k = f.core.findPanel(MainPanel)
       case stage
       of 0:
@@ -94,11 +126,16 @@ proc main*() =
           post.post Msg(kind: mkLog, entry: LogEntry(time: getTime(), severity: sevWarning,
             source: "test", text: "Planted warning about trace 30",
             loc: Location(file: survey, trace: 30)))
+          # a warning with nowhere to go, as a slow frame logs after the planted line
+          post.post Msg(kind: mkLog, entry: LogEntry(time: getTime(), severity: sevWarning,
+            source: "test", text: "Slow frame, nowhere to go"))
           next "file shown"
       of 1:
-        if f.messages.has("Planted warning") and wait > 3:
+        if f.messages.has("Planted warning") and f.messages.has(strayText) and wait > 3:
           before = f.shownMessages
+          logAtBefore = f.messages.len
           next "posted"
+          postStray()
       of 2:
         if wait == 1:
           # (the pointer is away from the buttons: no hover colour)
@@ -106,13 +143,15 @@ proc main*() =
           warningsOn = f.faceOf("messages.warnings")
           onInk = f.inkOf("messages.autoscroll")
         if f.click("messages.errors"):
-          hiddenErrors = f.shownMessages
+          hiddenErrors = f.shownMessages - f.shownSince(logAtBefore)
           kept = f.core.settings.messages.hidden == {sevError}
           next "hide errors"
+          postStray()
       of 3:
         if f.click("messages.errors"):
-          shownAgain = f.shownMessages
+          shownAgain = f.shownMessages - f.shownSince(logAtBefore)
           next "show errors"
+          postStray()
       of 4:
         if f.click("messages.autoscroll"):
           scrollOff = not f.core.settings.messages.autoScroll
@@ -128,7 +167,14 @@ proc main*() =
             discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "uismall-messages.png")
           next "toggle faces"
       of 6:
-        if f.click("messages.last"):
+        let mark = lineMark(f, "Planted warning about trace 30")
+        if not aimed:
+          if mark.len > 0:
+            aimed = true
+            wait = 0
+          elif wait == 1: f.moveMouse(listAt())
+          elif wait mod 5 == 0: f.scrollWheel(listAt(), 50)
+        elif f.click(mark):
           # the gather is read by a job: waited for, not given a number of frames
           let i = f.core.shownFile(k)
           var sel: seq[int]
@@ -142,14 +188,18 @@ proc main*() =
               discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "messages.png")
             next "jump"
       of 7:
+        if wait == 1: logAtClear = f.messages.len
         if f.click("messages.clear"):
           cleared = f.shownMessages == 0
           f.core.mailbox.post Msg(kind: mkLog, entry: LogEntry(time: getTime(),
             severity: sevInfo, source: "test", text: "After the clear"))
+          postStray()
           next "clear"
       of 8:
-        if wait > 3:
-          newShown = f.shownMessages == 1
+        if wait > 3 and f.messages.has("After the clear"):
+          newShown = drawnCount(f, "After the clear") == 1 and
+            drawnCount(f, "Planted ") == 0 and
+            f.shownMessages <= f.shownSince(logAtClear)
           postShellEvent ShellEvent(kind: sePathsChosen, dialog: dkExportLog, paths: @[exported])
           next "new line"
       of 9:
