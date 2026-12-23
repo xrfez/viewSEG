@@ -1049,7 +1049,11 @@ so the wait the user notices is never behind a long job.
   moves. It ignores header offsets and uses the project's unit, which the gather header names.
   A midpoint can place a trace in the bin even when an endpoint is missing. Such traces have
   no offset, come last and are counted in the summary. Ties keep file and trace order.
-  The time axis and in-memory file use `GatherAxis` and `gatherSession` in `core/receivergather`.
+  The first kept trace sets the time axis. The job checks each candidate's interval against
+  that axis, even within a file. It reads only the needed prefix of an unshifted trace and
+  keeps the original time span. Each file supplies at most the trace limit in candidates
+  before these checks. The time axis and in-memory file use `GatherAxis` and `gatherSession`
+  in `core/receivergather`.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued

@@ -157,7 +157,7 @@ type
     movedUnit: SurveyUnit  ## the unit of the offset in `moved`
     movedSurvey: bool      ## that offset is the distance between the survey's positions
     coordUnit: SurveyUnit  ## the unit of an offset worked out from its coordinates
-    samples*: seq[float32] ## all its file holds of it; empty until they are read
+    samples*: seq[float32] ## Source samples needed by `place`, empty until read.
 
   SensorFamily* = enum
     ## The format a trace's component number is in.
@@ -531,14 +531,20 @@ func misfit*(axis: GatherAxis; k: TraceKeys; samples: int): string =
     result = "starts outside the gather's time window"
   else: result = ""
 
-proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int): GatherRow =
+func samplesToRead*(axis: GatherAxis; k: TraceKeys; count: Natural): int =
+  ## Number of source samples to read for a trace that fits. With no shift, a prefix suffices.
+  if round(axis.samplesLater(k)) == 0: min(count, axis.length) else: count
+
+proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int;
+    sourceSamples: Natural = 0): GatherRow =
   ## Trace `t`, which has no `misfit`, with its samples on the axis: shifted by whole samples,
   ## padded with zeros and cut as they need, which the axis counts. The row keeps the times
   ## the samples had in the source file (`Session.sourceSpan`). `file` is the index of the
   ## trace's file in the gather's source files, `order` the trace's place in file order.
+  ## Pass the full length in `sourceSamples` when only the prefix from `samplesToRead` was read.
   let start = t.keys.startMs
   let by = int(round(axis.samplesLater(t.keys)))
-  let count = t.samples.len
+  let count = max(t.samples.len, sourceSamples)
   if count < axis.length: inc axis.padded
   elif count > axis.length: inc axis.cut
   if by != 0:
@@ -803,6 +809,7 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
     ctx.checkCancelled()
     w.writeTrace(r.keys, r.samples)
     reset(r.samples)
+    when defined(testJobOrder): ctx.setPhase("wrote a gather trace")
   var bytes = w.finishBytes()
   let size = int64(bytes.len)
   var opened = openSeismicBytes(move bytes, key, keys = true)

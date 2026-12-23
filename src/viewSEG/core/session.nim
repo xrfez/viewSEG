@@ -115,18 +115,18 @@ type
     hold: ViewHold
       ## this view's count in the raw session's `openViews`
     gatherTitle: string
-      ## a receiver gather's title (`asGathered`); empty for any other session
+      ## Title of a receiver or CMP gather (`asGathered`), empty otherwise.
     gatherPaths: seq[string]
-      ## a receiver gather: the seismic files its traces come from, each once
+      ## Source files of a receiver or CMP gather, each once.
     gatherFile: seq[int32]
-      ## a receiver gather: per trace, the index in `gatherPaths` of the file it was read from
+      ## Index in `gatherPaths` of each receiver or CMP gather trace's source file.
     gatherTrace: seq[int32]
-      ## a receiver gather: per trace, its trace number in that file
+      ## Source trace number for each trace of a receiver or CMP gather.
     gatherSpans: seq[Slice[float64]] # original sample times in ms, in gather order
     gatherLeft: seq[int]
-      ## a receiver gather: its traces that get no pick for their offset's unit
-    gatherBases: seq[ReceiverBase] ## a receiver gather: `gatherMoved`
-    gatherScale: seq[float64] ## a receiver gather: `gatherOffsetScale`
+      ## Receiver traces excluded from picking by offset unit. Empty for CMP gathers.
+    gatherBases: seq[ReceiverBase] ## `gatherMoved`
+    gatherScale: seq[float64] ## `gatherOffsetScale`
 
 proc `=destroy`(h: ViewHold)
 proc `=wasMoved`(h: var ViewHold)
@@ -330,17 +330,16 @@ proc asDerived*(s: Session) =
   s.path = freshDerivedKey(s.origin)
 
 proc freshGatherKey*(title: string): string =
-  ## The virtual key of one receiver gather: `title`, a NUL and a number no other derived
-  ## session of the run has. Not a path any file system can name, and not that of any file
-  ## or other derived session, so nothing keyed by it (the edits) is shared with a file.
+  ## Unique virtual key for a receiver or CMP gather. The title, a NUL and a sequence number
+  ## keep its edits separate from those of files on disk and other derived sessions.
   title & "\0gathered" & $(derivedKeys.fetchAdd(1, moRelaxed) + 1)
 
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
     traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]; moved: seq[ReceiverBase] = @[];
     offsetScale: seq[float64] = @[]; spans: seq[Slice[float64]] = @[]) =
-  ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
-  ## gather: titled `title`, with no file on disk behind it (its `origin` is its own
-  ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
+  ## Marks `s`, made under `freshGatherKey(title)`, as a receiver or CMP gather.
+  ## Its origin is its own key. It has no file on disk.
+  ## `sources` are the files its traces were read from and `fileOf` holds, per trace, the
   ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
   ## `spans` gives each source trace's first and last sample times in ms. Omit only
   ## when all traces retain their original time axes and lengths.
@@ -474,24 +473,23 @@ func diskPath*(s: Session): string {.inline.} =
   ## otherwise its path.
   if s.origin.len > 0: s.origin else: s.path
 func gathered*(s: Session): bool {.inline.} = not s.isNil and s.gatherTitle.len > 0
-  ## Whether `s` is a receiver gather: made in memory from other files' traces (its edits are
-  ## made in those files, `core/app/gatheredits`).
+  ## Whether `s` is a receiver or CMP gather made in memory from source files' traces.
 func gatherSource*(s: Session; trace: int): string =
-  ## The file trace `trace` (the session's own index) of a receiver gather was read from;
-  ## empty for another session or a trace outside it.
+  ## Source file path for trace `trace` of a receiver or CMP gather.
+  ## Empty for another session or an out-of-range trace.
   if s.gathered and trace in 0 ..< s.gatherFile.len: s.gatherPaths[s.gatherFile[trace]]
   else: ""
 func gatherSourceIndex*(s: Session; trace: int): int =
-  ## The index in `gatherSources` of the file trace `trace` (the session's own index) of a
-  ## receiver gather was read from; -1 for another session or a trace outside it.
+  ## Index in `gatherSources` for trace `trace` of a receiver or CMP gather.
+  ## Returns -1 for another session or an out-of-range trace.
   if s.gathered and trace in 0 ..< s.gatherFile.len: int(s.gatherFile[trace]) else: -1
 func gatherSourceTrace*(s: Session; trace: int): int =
-  ## The trace number in its source file of trace `trace` (the session's own index) of a
-  ## receiver gather; -1 for another session, a trace outside it, or when it is not known.
+  ## Source trace index for trace `trace` of a receiver or CMP gather.
+  ## Returns -1 for another session, an out-of-range trace or an unknown index.
   if s.gathered and trace in 0 ..< s.gatherTrace.len: int(s.gatherTrace[trace]) else: -1
 func sourceSpan*(s: Session; trace: Natural): Slice[float64] =
   ## First through last sample in file time (ms) for a valid session trace index.
-  ## A gather keeps the source times even where it padded, cut or shifted samples.
+  ## Receiver and CMP gathers keep source times even for padded, cut or shifted samples.
   if s.gatherSpans.len > 0:
     return s.gatherSpans[trace]
   let key = s.file.index.keys[trace]
@@ -499,22 +497,20 @@ func sourceSpan*(s: Session; trace: Natural): Slice[float64] =
   result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
 
 func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
-  ## The traces of a receiver gather that get no pick: their offset is in no unit that can be
-  ## told to be the gather's, or a distance of angles (`core/receivergather`).
+  ## Receiver gather traces excluded from picking because their offsets are angular or
+  ## cannot be converted to the gather's unit. Empty for CMP gathers.
 func gatherMoved*(s: Session): lent seq[ReceiverBase] {.inline.} = s.gatherBases
-  ## The receiver fields station moves had replaced in a receiver gather's traces when it was
-  ## made, as they were before the moves.
+  ## Receiver fields before station moves, in receiver or CMP gather order.
 func gatherOffsetScale*(s: Session): lent seq[float64] {.inline.} = s.gatherScale
-  ## Per trace of a receiver gather, what an offset worked out from its coordinates is
-  ## multiplied by to be in the gather's unit; empty for another session.
+  ## Per-trace factor for converting a distance from coordinates to the gather's unit.
+  ## One for CMP gathers, variable for receiver gathers, empty for other sessions.
 func findsFirstBreaks*(s: Session): bool {.inline.} =
-  ## The overlay can pick a file on disk, a receiver gather or a view's correlated traces.
+  ## Whether the overlay can pick this file, receiver or CMP gather, or correlated view.
   not s.derived or s.gathered or s.isCorrelatedView
 func gatherSources*(s: Session): lent seq[string] {.inline.} = s.gatherPaths
-  ## The files a receiver gather's traces come from, each once; none for another session.
+  ## Source files of a receiver or CMP gather, each once. Empty for other sessions.
 func name*(s: Session): string =
-  ## The file's name, for messages and titles: the file on disk, never a
-  ## derived session's virtual key; a receiver gather's title.
+  ## File name on disk or the title of a receiver or CMP gather, for messages and titles.
   if s.gatherTitle.len > 0: s.gatherTitle else: s.diskPath.extractFilename
 func file*(s: Session): lent SeismicFile {.inline.} =
   ## The open file. A correlated view's is the raw session's, not a copy.

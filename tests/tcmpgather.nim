@@ -9,13 +9,15 @@
 ## Replace disagree. Dropping the distance calculation also lost the offset saved for undo.
 ## Removing the missing-offset checks lost the count or put a missing offset first.
 ## With no limit on the files named, all 30 were.
+## Reading whole unshifted traces kept eight long buffers. Cutting shifted reads lost a spike.
+## Using the length read as the source length lost the cut count and the original span.
+## Checking the first interval per file lost a matching trace. Ignoring the zero fallback for
+## an unknown delay broke alignment. Without the per-row cancel check, writing continued.
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 
-import std/[assertions, math, options, os, sequtils, strutils, tempfiles, times]
+import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
-import processSEG/adapters
-import processSEG/qc/fold
-import processSEG/stack/binning
+import processSEG/[qc/fold, stack/binning]
 import viewSEG/core/[cmpgather, components, foldactual, jobs, join, receivergather, session,
   stationmoves, tracerules]
 import utils/[steps, waiting]
@@ -158,7 +160,7 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
     lengths.session.line(2) == @[1'f32, 2, 3, 4], "the lengths are not the gather's"
   doAssert "The gather has 4 samples per trace, as the first file has: 1 shorter trace padded " &
     "with zeros, 1 longer trace cut." in lengths.said, lengths.said
-  # the padded length counts against the byte limit, and so does a trace read whole to be cut
+  # The byte limit covers the padded gather and each source trace before cutting.
   ask.maxBytes = 28
   let padded = jobs.collect(ask).answer
   doAssert padded.session.rows.len == 1 and "short.sgy (1 trace beyond the limits)" in
@@ -168,18 +170,89 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let whole = jobs.collect(ask).answer
   doAssert whole.session.rows.len == 1 and "long.sgy (1 trace beyond the limits)" in whole.said and
     "short.sgy (1 trace beyond the limits)" in whole.said,
-        "a longer trace passed the byte limit: " & whole.said
+    "a longer trace passed the byte limit: " & whole.said
 
-  # no start given (no file format gives one through its default reading) counts as 0
-  var unknown = initTraceKeys()
-  unknown.intervalUs = 2000
-  doAssert unknown.t0Ms.isNaN
-  var at4 = unknown
-  at4.t0Ms = 4
-  var axis = initGatherAxis(unknown, 4)
-  let row = axis.place(GatherTrace(keys: at4, samples: @[0'f32, 9, 0, 0]), 0, 0)
-  doAssert row.keys.t0Ms == 0 and row.samples == @[0'f32, 0, 0, 9], "an unknown start is not 0"
-  doAssert initGatherAxis(at4, 4).misfit(unknown, 4) == "", "an unknown start fits nowhere"
+var shortReads, longReads, extraWrites: Atomic[int]
+
+proc countSteps(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  case phase
+  of "read 4 gather samples": shortReads.atomicInc
+  of "read 65536 gather samples": longReads.atomicInc
+  of "wrote a gather trace": extraWrites.atomicInc
+  else: discard
+
+proc mixedFile(path: string; intervals: openArray[int]; count: int): CmpGatherFile =
+  var writer = openSeismicWriter(path, SegyOutputOptions())
+  var k = initTraceKeys()
+  k.record = 1
+  k.channel = 2
+  k.status = tsLive
+  var data = newSeq[float32](count)
+  for i, interval in intervals:
+    k.intervalUs = float64(interval)
+    data[3] = float32(i + 1)
+    writer.writeTrace(k, data)
+  doAssert writer.close().len == 0
+  result = CmpGatherFile(path: path, size: getFileSize(path))
+
+proc sourceLengths(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  var ask = base
+  let first = writeOne(dir / "axis.sgy", 2, @[0'f32, 0, 0, 9])
+  let long = mixedFile(dir / "long-records.sgy", newSeqWith(8, 2000), 65_536)
+  ask.files = @[first, long]
+  shortReads.store(0)
+  longReads.store(0)
+  setJobHook(countSteps)
+  defer: setJobHook(nil)
+  let got = jobs.collect(ask).answer
+  doAssert got.session.rows.len == 9 and "8 longer traces cut" in got.said,
+    "wrong number of cut traces in " & got.said
+  for i in 1..8:
+    doAssert got.session.line(i) == @[0'f32, 0, 0, float32(i)] and
+      got.session.sourceSpan(i) == 0.0..131070.0, "cut lost samples or source span"
+  doAssert shortReads.load == 9 and longReads.load == 0,
+    "expected four samples per read, full reads " & $longReads.load
+
+  # An early trace can contribute samples from beyond the first four.
+  ask.files = @[first, writeOne(dir / "early-long.sgy", 2, @[0'f32, 0, 0, 0, 0, 9], startMs = -4)]
+  let shifted = jobs.collect(ask).answer.session
+  doAssert shifted.line(1) == shifted.line(0), "a shifted read lost its last sample"
+
+proc mixedIntervals(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  var ask = base
+  ask.files = @[writeOne(dir / "anchor.sgy", 2, @[0'f32, 0, 0, 9]),
+    mixedFile(dir / "mixed.sgy", [1000, 2000], 4)]
+  let got = jobs.collect(ask).answer
+  doAssert got.session.rows.mapIt(it.trace) == @[0, 1] and
+    got.session.line(1) == @[0'f32, 0, 0, 2], "the matching second trace was lost"
+  doAssert "mixed.sgy (1 trace" in got.said and "nothing is resampled" in got.said and
+    "within the file" notin got.said, got.said
+
+proc unknownStart(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  # The layout gives byte 109 to another field, so the reader has no delay.
+  let raw = writeOne(dir / "raw.sgy", 2, @[0'f32, 0, 0, 9], startMs = 2)
+  var data = readSegy(raw.path)
+  var ext = initExtendedTextHeader()
+  ext.addText("SEG", "Layout",
+    "<segy-layout><entry name=\"other\" byte=\"109\" type=\"int2\"/></segy-layout>", "text/xml")
+  ext.addEndText()
+  data.file.extended = ext
+  data.file.binary.numExtTextHeaders = int16(ext.recordCount)
+  let path = dir / "unknown.sgy"
+  let sink = openDiskSink(path)
+  var writer = openSegyWriter(sink, data.file, initSegyWriteOptions(data.file))
+  writer.writeTrace(data.traces[0])
+  writer.close()
+  sink.close()
+  var file = openSeismic(path, keys = true)
+  doAssert file.traceKeys(0).t0Ms.isNaN, "the layout still has a delay"
+  file.close()
+  var ask = base
+  ask.files = @[CmpGatherFile(path: path, size: getFileSize(path)),
+    writeOne(dir / "known.sgy", 2, @[0'f32, 9, 0, 0], startMs = 4)]
+  let s = jobs.collect(ask).answer.session
+  doAssert s.file.traceKeys(0).t0Ms == 0 and s.line(0) == s.line(1),
+    "unknown delay was not placed at zero"
 
 proc joinedOffsets(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let spike = @[0'f32, 0, 0, 9]
@@ -332,15 +405,20 @@ proc main*() =
     let byCount = jobs.collect(limited).answer
     doAssert byCount.session.rows == @[expected[0], expected[4]] and
       "a.sgy (1 trace without a position; 1 trace beyond the limits)" in byCount.said and
-      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byCount.said, "trace limit"
+      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byCount.said,
+      "trace limit"
     limited.maxTraces = 0
     limited.maxBytes = 16
     let byBytes = jobs.collect(limited).answer
     doAssert byBytes.session.rows == @[expected[4]] and
       "a.sgy (1 trace without a position; 2 traces beyond the limits)" in byBytes.said and
-      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byBytes.said, "sample byte limit"
+      "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byBytes.said,
+      "sample byte limit"
 
   startTimes(jobs, ask, dir)
+  unknownStart(jobs, ask, dir)
+  sourceLengths(jobs, ask, dir)
+  mixedIntervals(jobs, ask, dir)
   joinedOffsets(jobs, ask, dir)
   namedFiles(jobs, ask, dir)
 
@@ -409,6 +487,20 @@ proc main*() =
     releaseStep(phase)
     doAssert cancelled and jobs.done(id).state == jsCancelled and got.posts == 0,
       "a cancelled CMP job posted a result"
+
+  block cancelWriting:
+    const phase = "wrote a gather trace"
+    holdStep(phase)
+    defer: releaseStep(phase)
+    var got: Run
+    let id = jobs.submit(cmpGatherSpec(ask), cmpGatherWork(ask, addr got, receive))
+    doAssert waitUntil(id in inStep(phase)), "CMP job did not write the first trace"
+    let cancelled = jobs.cancel(id)
+    extraWrites.store(0)
+    setJobHook(countSteps)
+    releaseStep(phase)
+    doAssert cancelled and jobs.done(id).state == jsCancelled and got.posts == 0
+    doAssert extraWrites.load == 0, "writer continued after cancellation"
 
 when isMainModule:
   main()
