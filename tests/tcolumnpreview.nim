@@ -22,6 +22,7 @@
 ## the missing original lookup.
 ## An edit that reused a kept head returned the previous job after a same-size
 ## rewrite whose modification time was put back (`edited != first`).
+## A proc-local `AT_FDCWD` (0, shadowing `<fcntl.h>`) failed `utimensat` on a relative path.
 ## Looking in Jobs history loses a failed preview after its job is removed.
 ## Ignoring a cancelled ending leaves the current preview waiting for mail.
 ## The longer preview read retold an unknown 60-card head as P1. Giving a P1 the
@@ -42,8 +43,8 @@ when defined(posix):
       tv_sec: int64
       tv_nsec: int64
   proc utimensat(dirfd: cint; path: cstring; times: ptr Timespec; flags: cint): cint {.
-    importc, header: "<sys/stat.h>".}
-  const AT_FDCWD = cint(-100)
+    importc, cdecl, header: "<sys/stat.h>".}
+  let AT_FDCWD {.importc: "AT_FDCWD", header: "<fcntl.h>".}: cint
 
 proc restoreMtime(path: string; t: Time) =
   ## Puts `t` back exactly. `setLastModificationTime` keeps microseconds only, so a
@@ -301,6 +302,12 @@ proc main*() =
     let before = getFileInfo(path)
     writeFile(path, changedRows)
     restoreMtime(path, before.lastWriteTime)
+    let savedDir = getCurrentDir()
+    setCurrentDir(path.parentDir)
+    try:
+      restoreMtime(path.extractFilename, before.lastWriteTime)
+    finally:
+      setCurrentDir(savedDir)
     let rewritten = getFileInfo(path)
     doAssert before.size == rewritten.size and before.lastWriteTime == rewritten.lastWriteTime,
       "the rewrite keeps the size and modification time the kept head would accept"

@@ -21,7 +21,8 @@
 ##   next listing still shows what is left.
 ## - `findGoneDb` finds, for a project folder that can take a database, the database of the
 ##   same project id whose recorded folder is gone (the folder was renamed or moved on this
-##   computer); `moveProjectDb` takes it for the folder's key once the user said yes.
+##   computer) and whose own folder is a plain directory of plain files; `moveProjectDb`
+##   takes it for the folder's key once the user said yes.
 
 import std/[algorithm, atomics, monotimes, os, strutils, times]
 import ../filesystem
@@ -80,7 +81,8 @@ type
       ## the database offered: the last opened of `gone`; its `key` is "" when none is
     gone*: int
       ## how many databases of the project's id have a folder that is gone and could be taken:
-      ## one `findGoneDb` would not offer is not counted
+      ## one `findGoneDb` would not offer is not counted, including one whose folder is not a
+      ## plain directory
     into*: string ## the folder's own key, which a taken database is renamed to
 
   DbMove* = object
@@ -321,13 +323,14 @@ proc movable(dir: string): bool {.raises: [].} =
 proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   ## The database under `config` of the project `id` that the project folder `folder` may
   ## take: one whose recorded folder (its meta's) is gone, `dpGone`. Of several, the last
-  ## opened is offered and `gone` counts them; one that is not offered is not counted.
+  ## opened is offered and `gone` counts them; one it would not offer is not counted.
   ## None when `id` is not a project id, when the destination exists and contains anything
   ## beyond an empty working database and its WAL and SHM, or the earlier move's folder
   ## beside it (`.before-take`) does, or when no database of `id` records a folder
   ## that is gone: one that does not answer in `limit` is not gone, and a database that
   ## records no folder, whose folder's name is not a key, whose folder holds anything but
-  ## plain files (`checkDbSource`), or that already has this folder's key is not offered.
+  ## plain files or is not a plain directory (`checkDbSource`), or that already has this
+  ## folder's key is not offered.
   ## Reads the databases read-only. Never raises.
   result = FoundDb(into: projectKey(id, canonicalFolder(folder)))
   let root = config / RecordsFolder / ProjectsFolder
