@@ -8,11 +8,11 @@
 ## files are told apart by their first bytes (also when the first 4 KiB
 ## hold header records only, as the land survey files do) and listed as
 ## what they are; `ckLoadSurvey` loads them on a job with progress into the
-## survey, with what is wrong in them said in the log; File > Open, a drop
-## and a click in the file list send a survey file to the survey and leave
-## the plot as it is, and stepping through the list passes survey files by;
-## an open file's positions are read on a job and leave with the file;
-## hostile survey files (cut short, a huge line, binary junk, a junk tail,
+## survey, with what is wrong in them said in the log. A single File > Open
+## offers the file to Import survey. A drop loads it onto the map and leaves
+## the plot as it is. Stepping through the list passes survey files by.
+## An open file's positions are read on a job and leave with the file.
+## Hostile survey files (cut short, a huge line, binary junk, a junk tail,
 ## empty, a named pipe, a binary card among cards) are refused or read as
 ## far as they go, and nothing raises or hangs; a file of several chunks
 ## loads whole; a cancel stops a load; the files are never changed; a P1
@@ -25,7 +25,7 @@
 ## Seen to fail: with `surveyKind` judging only data records (no word from
 ## a name), `kindsOfHeads` found the headers-only file unknown; with the open
 ## job opening every file as seismic (`openWork` for `openFileWork`),
-## `openAndDropSurveyFiles` found no layer for the file opened; with the
+## `openAndDropSurveyFiles` found no layer for the direct open; with the
 ## junk check never stopping a read, `hostileFiles` found no word of where
 ## the junk tail's read stopped; with a chunk cut where the buffer ends
 ## instead of after its last line end, `bigFileInChunks` lost the records
@@ -266,14 +266,14 @@ when HaveCoords:
           code: "EPSG:4267", byHand: true))
         var chosen = CrsDef()
         doAssert st.settle(st.crsChoices.chosenFor(listed, chosen)), st.log.lastLines
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed, origin: coAgent)
         doAssert st.settle(st.survey.findFile(listed) >= 0 and st.idle()), st.log.lastLines
         doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267"
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: listed, byHand: false))
         doAssert st.settle(st.log.said(
           "cannot be changed while the survey is loaded")), st.log.lastLines
         doAssert st.crsChoices.chosenFor(listed, chosen) and chosen.code == "EPSG:4267"
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed, origin: coAgent)
         doAssert st.settle(st.idle()), st.log.lastLines
         doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267" and
           not st.fileLayer(listed).placed.sourceFromHeader
@@ -284,7 +284,7 @@ when HaveCoords:
         # a file shown by an absolute path that the file list does not hold is placed too
         var st = initAppState()
         st.setSystem "EPSG:32040"
-        st.apply Command(kind: ckShowFile, panel: MainPanel, path: nad27)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: nad27, origin: coAgent)
         doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
         let got = st.fileLayer(nad27).xys
         doAssert st.fileLayer(nad27).placed.target.id == "EPSG:32040" and got.len == 2 and
@@ -713,9 +713,9 @@ proc main*() =
       let layer = opened.survey.findFile(path)
       doAssert entry >= 0 and listed.fileList.entries[entry].kind == fkP1 and
         layer >= 0 and opened.survey.layers[layer].kind == fkP1,
-        "long.p190 was not P1 in Files or File > Open"
-      listed.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert listed.settle(listed.survey.findFile(path) >= 0), "Files did not load long.p190"
+        "long.p190 was not P1 in the listing or direct open"
+      listed.apply Command(kind: ckLoadSurvey, paths: @[path])
+      doAssert listed.settle(listed.survey.findFile(path) >= 0), "load survey missed long.p190"
       doAssert listed.fileLayer(path).kind == fkP1
 
   block spsByContent:
@@ -746,7 +746,7 @@ proc main*() =
         doAssert entry >= 0 and listed.fileList.entries[entry].kind == kind,
           path.extractFilename & " in Files"
         doAssert layer >= 0 and opened.survey.layers[layer].kind == kind,
-          path.extractFilename & " from File > Open"
+          path.extractFilename & " from the direct open"
 
   block listedAsWhatTheyAre:
     withFixtures fx:
@@ -773,12 +773,12 @@ proc main*() =
       doAssert t.stepped(st.fileList, shown, 1) == shown and
         t.stepped(st.fileList, shown, -1) == shown
       doAssert t.stepped(st.fileList, "", 1) == shown and t.stepped(st.fileList, "", -1) == shown
-      # A click on one loads it, and the plot stays.
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "planted.r")
+      # A direct load keeps the shown file.
+      st.apply Command(kind: ckLoadSurvey, paths: @[dir / "planted.r"])
       doAssert st.settle(st.survey.findFile(dir / "planted.r") >= 0)
       doAssert st.shownPath == shown and st.fileList.chosen == shown
-      # Clicked again, unchanged: loaded already.
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: dir / "planted.r")
+      # Requested again, unchanged: loaded already.
+      st.apply Command(kind: ckLoadSurvey, paths: @[dir / "planted.r"])
       doAssert st.log.has("planted.r is loaded already, as it is now.")
       st.shutdown()
 
@@ -927,8 +927,8 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: segy, listFolder: true)
       doAssert st.settle(st.shownPath == segy)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: sps.r)
-      doAssert st.settle(st.survey.findFile(sps.r) >= 0), st.log.lastLines
-      doAssert st.idle()
+      doAssert st.settle(st.surveyOffers == @[sps.r] and st.idle()), st.log.lastLines
+      doAssert st.survey.findFile(sps.r) < 0
       discard st.drainInbox()
       doAssert st.shownPath == segy and st.fileList.chosen == segy and st.sessions.len == 1
       doAssert not st.log.said("not a SEG-Y"), st.log.lastLines

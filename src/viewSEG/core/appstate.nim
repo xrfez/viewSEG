@@ -22,7 +22,7 @@ import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gathered
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
   messagefile, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
-  rulechanges, surveydraft, surveypreview, surveystate, vibchoices]
+  rulechanges, surveydoor, surveydraft, surveypreview, surveystate, vibchoices]
 
 type
   Notice* = object
@@ -518,6 +518,7 @@ type
     earlierSaid: HashSet[string]
       ## the keys of earlier outputs said in the log, once each
     crs: CrsState
+    surveyDoor: SurveyDoor
     surveyDraft: SurveyDraft
     surveyPreview: SurveyPreviewState
     underlays: seq[UnderlayRow]

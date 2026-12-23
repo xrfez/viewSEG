@@ -100,10 +100,9 @@ replace the database and says so, and the database is opened again when it ends.
 Import never writes the project folder. While survey work runs (an import,
 Update or Clear survey, a survey file opening, or the survey's database writes), Import is
 refused with “Survey work is running: try again when it ends”, so it never replaces the
-database under that work. The other way round too: while Import runs, a survey import, Update
-or Clear survey, and a survey file opened or dropped are refused with the same sentence and
-nothing of them is written, so no survey work is lost with the replaced database; nothing is
-queued, and survey work runs again once Import ends.
+database under that work. While the database Import runs, survey import, Update, Clear and
+direct loads onto the map are refused with the same sentence. You can still open one survey
+file to preview it in Import survey and press its Import button after the database Import ends.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 Project > Database > Project databases... lists every project database on this computer,
@@ -321,7 +320,10 @@ four warnings for unreadable headers.
 **File rows.** In **Files**, click a survey file that is not on the map or press **Enter**
 or **Space** on its row to open **Import survey** with that file included and its lines
 shown. A file already on the map (pinned) or being loaded is read again instead when it
-changed on disk, and the window is left as it is. If the window is already open, it comes forward and keeps the other files' ticks,
+changed on disk, and the window is left as it is.
+Opening a single survey file with **File > Open**, **Open recent** or the Seismic
+panel's recent files also opens **Import survey** on that file.
+If the window is already open, it comes forward and keeps the other files' ticks,
 your column edits and **Overwrite the whole survey**. Choosing a file again includes
 it again without adding a duplicate row. Only **Import** loads the selected files.
 
@@ -475,16 +477,18 @@ them with the imported file. Removing a row, clearing the survey or changing pro
 discards temporary edits. The original file stays untouched.
 Import survey accepts SPS and SEG P1 files. Adding a CSV shows a refusal.
 
-Import survey, Import again, Update survey, Clear survey and opening a survey file on the map share
-one active operation. An Open can name several files. While an operation or Project >
-Database > Import runs, a second survey request is refused with “Survey work is running:
-try again when it ends”. While a newly opened project checks what survey its database
-holds, the refusal says “The project's survey is being checked: try again in a moment”.
-Open, Browse and dropped files may need to identify the file first. Messages gives the
-reason captured when you requested the file. If Open identifies a survey file after
-an import or a rematch of reopened files has started, the load is refused even when the
-filenames indicate different kinds. A file labelled **SPS S** can hold both receivers
-and relations. Close project, quit and project switching wait for active survey work.
+Import survey can open and preview a file during survey work or with a read-only
+database. The **Import** button checks whether the survey can be imported.
+Import survey, Import again, Update survey, Clear survey and direct loads onto the map
+share one active operation. While an operation or Project > Database > Import runs, a
+second operation is refused with “Survey work is running: try again when it ends”. While a
+newly opened project checks what survey its database holds, the refusal says
+“The project's survey is being checked: try again in a moment”. With a selection of several
+files or a drop, viewSEG identifies survey files before loading them onto the map.
+Messages gives the refusal captured when the request was made. The load can
+also be refused if survey work starts while the file is being identified. Close project, quit
+and project switching wait for active survey work.
+A file labelled **SPS S** can hold both receivers and relations.
 A map-only load or a session-only join leaves the project
 tables as they were.
 The same refresh runs with no seismic file open. A map-only import summarizes

@@ -16,7 +16,7 @@ import ../[analysisreader, appstate, command, correlatejobs, correlateread, disk
   panels, pathlist, project, reader, recordingkind, references, selection, session, settings,
   shots, signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs,
   vendormaps, watch]
-import ../app/[browsedrop, crsstate, gathersources, surveystate]
+import ../app/[browsedrop, crsstate, gathersources, surveydoor, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
 from ../settingsnif import MaxRecent
@@ -450,6 +450,7 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
   ## An open no panel still waits for is cancelled and dropped if it arrives.
   ## A derived session's key is the file on disk: it is never opened or
   ## watched as a path.
+  ## A survey file named by the window goes to Import survey.
 
 proc openingFor(state: AppState; path: string): int =
   result = -1
@@ -1299,11 +1300,23 @@ proc preparedAsWanted(state: AppState; path: string): bool =
   s.signature.choice == chosenSignature(state.openChoiceOf(path).signature, s.signature.kind) and
     s.signature.pair == state.pairArgOf(path).path
 
+proc showSurvey*(state: var AppState; path: string; by: CommandOrigin) =
+  ## Offers a listed survey file to Import survey or admits an agent's direct load.
+  if opensWindow(by): state.surveyDoor.offer(path)
+  elif not state.refuseSurveyWork(): state.loadSurvey(path)
+
+proc takeSurveyProbe*(state: var AppState; opening: Pending) =
+  ## Routes a wanted survey probe to Import survey or the direct-load admission gate.
+  # A show request has a panel. Direct Open requests have none.
+  if opening.panel != NoPanel and opensWindow(opening.by):
+    state.surveyDoor.offer(opening.path)
+  elif state.admitSurveyOpen(opening.surveyOpen): state.loadSurvey(opening.path)
+
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false) =
   let path = diskOf(path)
   if not forced and state.listedSurvey(path):
-    if not state.refuseSurveyWork(): state.loadSurvey(path)
+    state.showSurvey(path, by)
     return
   let panel = state.panels[k].id
   state.supersedeOpen(panel, path)

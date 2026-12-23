@@ -525,6 +525,11 @@ Vibrator analysis lives in these modules.
 
 ## The SPS preview
 
+`core/app/surveydoor.nim` holds canonical survey paths from single-file show requests
+made by the window. The file list can identify the kind immediately, or the open job
+can report it through `mkOpenSurvey`. The UI drains the holder each frame and offers the
+paths to Import survey. The window's Import action applies the survey admission checks.
+
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
 up to 256 KiB and previews the first 200 lines by default, then posts a preview or a
 column problem using the kind supplied by the file row. The selected row keeps its
@@ -1131,10 +1136,11 @@ writer, which would hold the scan, the background lane and the quit. One file na
 folder. The first batch of files also names the folders inside the folders listed
 (`FileList.subfolders`: hidden ones left out, natural order). They are not entries, so nothing
 that takes the listed files takes them; the Files window draws them as rows above the files,
-and the agent's `fileList` does not name them. `ckShowFile` shows a file in a panel in place of the one it shows: at once when it
-is open, else through an open job made for that panel; when the panel has shown it, the file
-it showed before is closed unless another panel shows it, so stepping through a folder
-keeps one file open, and the index cache makes stepping back quick. A file chosen while
+and the agent's `fileList` does not name them. For a seismic file, `ckShowFile` replaces the
+one in the panel. It does so at once when the file is open, or through an open job for that
+panel. When the panel has shown it, the file it showed before is closed unless another
+panel shows it, so stepping through a folder keeps one file open and the index cache makes
+stepping back quick. A file chosen while
 another is still opening cancels that open (if it comes all the same, it is dropped). The
 next file is shown at the scales of the one before (`zoom.carried`), with the same display,
 order and display header. `FileList.chosen` is the file the main panel shows or is
@@ -2141,8 +2147,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   and headers.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
-  One survey operation is active at a time. Import survey, Update survey, Clear survey and
-  opening a survey file on the map share the same admission check (`surveyRefused`), which
+  One survey operation is active at a time. The import action, Update survey, Clear survey and
+  direct loads onto the map share the same admission check (`surveyRefused`), which
   also refuses them while a records-database Import runs. Close, quit and project
   switch wait for active survey work. One database transaction publishes the import
   before the worker builds the map layers.

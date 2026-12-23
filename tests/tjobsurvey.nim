@@ -1318,7 +1318,7 @@ proc main*() =
         doAssert refused, $cmd.kind & " was accepted during R publication"
       for cmd in [Command(kind: ckOpen, paths: @[Land & ".s"]),
           Command(kind: ckBrowse, paths: @[Land & ".s"]),
-          Command(kind: ckShowFile, panel: MainPanel, path: Land & ".s")]:
+          Command(kind: ckShowFile, panel: MainPanel, path: Land & ".s", origin: coAgent)]:
         let before = st.log.nextSerial
         st.apply cmd
         proc refused(state: AppState): bool =

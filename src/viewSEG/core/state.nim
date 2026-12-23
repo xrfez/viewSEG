@@ -87,11 +87,9 @@
 ##
 ## **The survey** (`core/survey`): where sources and receivers are, for the
 ## map. Each open file's positions are read from its keys by a job once it
-## is open (`surveyjobs.positionsWork`), and leave with the file. Survey
-## files (SPS, SEG P1) are loaded on their own (`ckLoadSurvey`): a file
-## named to File > Open, dropped, given on the command line or clicked in
-## the file list that is a survey file goes there instead of the plot (the
-## open job tells by its first bytes, `surveyjobs.openFileWork`).
+## is open (`surveyjobs.positionsWork`), and leave with the file. Survey files (SPS,
+## SEG P1) named in a single File > Open go to Import survey. A direct load puts
+## the file on the map. The file list or the open job tells the file's kind.
 ##
 ## **No undo history.** Each change to the edits is its own inverse, so
 ## `ckUndoEdit` reverts a file's last one and `ckClearEdits` takes every
@@ -149,7 +147,7 @@ import app/mapfold
 from app/gatheredits import AgentSessionEdit
 import app/[layoutreads, plotchoices]
 import app/[dbfind, joinreports, listsync, pickstate, projectdbs, recordspage, surveycount,
-  surveydraft, surveygrids, surveypreview, surveyrequest, surveywork]
+  surveydoor, surveydraft, surveygrids, surveypreview, surveyrequest, surveywork]
 import app/refindexask
 import app/rulechanges
 import app/relaunch
@@ -3181,6 +3179,14 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel
 
+func surveyOffers*(state: AppState): lent seq[string] {.inline.} =
+  ## Borrows the paths waiting for Import survey.
+  state.surveyDoor.waiting
+
+proc takeSurveyOffers*(state: var AppState): seq[string] {.inline.} =
+  ## Hands queued paths to Import survey and clears the queue.
+  state.surveyDoor.take()
+
 proc applyCmdShowTrace(state: var AppState; cmd: Command) =
   let k = state.findPanel(cmd.panel)
   if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
@@ -3206,7 +3212,7 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
     let r = state.rememberedAt(path)
     if r >= 0: state.checkAgain(r) # (a check that stopped goes on: the file shown again)
     if state.listedSurvey(path):
-      if not state.refuseSurveyWork(): state.loadSurvey(path)
+      state.showSurvey(path, cmd.origin)
     else:
       state.jump = ("", -1, -1) # another choice than a message's trace
       if cmd.panel == MainPanel: state.showFound = NoPanel # the user chose
@@ -4100,8 +4106,8 @@ proc drainInbox*(state: var AppState): bool =
       for i, opening in state.opening:
         if opening.job == m.job:
           state.opening.delete(i)
-          if not opening.unwanted and state.admitSurveyOpen(opening.surveyOpen):
-            state.loadSurvey(opening.path)
+          if not opening.unwanted:
+            state.takeSurveyProbe(opening)
           if opening.panel in [NoPanel, MainPanel]: state.chooseShown()
           break
     of mkSurvey:

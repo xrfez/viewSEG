@@ -127,11 +127,13 @@ headers (a variable-length file, one whose first trace is empty) and a headers-o
 as usual.
 
 **Survey files** (SPS source, receiver and relation files, `.s` `.r` `.x` or `.sps` `.rps`
-`.xps`, and SEG P1 files) open the same ways: File > Open, a drop (several at once), the
-command line. viewSEG tells them by their extension (`.sps` and a name that names no kind
-by what they hold; see [Survey file types](../project.md#survey-file-types)) and loads them into
-the survey (on a job, with progress, in the Jobs window) instead of the Seismic window,
-which stays on the file it shows. Messages says what each held ("Loaded land.r (SPS R):
+`.xps`, and SEG P1 files) open in **Import survey** when you choose one with
+**File > Open**, **Open recent** or the Seismic panel's recent files. Check the file's
+lines there and press **Import**. Seismic stays on the file it shows. A selection of
+several files, a drop or a file named on the command line loads survey files directly
+onto the map. viewSEG tells file kinds by extension or content. See
+[Survey file types](../project.md#survey-file-types).
+For a direct load, Messages says what each held ("Loaded land.r (SPS R):
 96 receiver points.") and what was left out: unread points and X/O records missing
 required fields, records at (0, 0), stations given twice (the last one is kept), damaged lines by
 number. A file that is not a
@@ -942,9 +944,9 @@ when it is in sight. The window lists every job.
   *Clear the list* empties it (Messages keeps the record).
 
 The Jobs window shows ordered survey steps without individual move or cancel controls.
-A second import, update, clear, or survey file open is refused while
-survey work runs. Closing, quitting, and switching projects wait for the running work to
-finish.
+A second import, update, clear or direct load onto the map is refused while survey
+work runs. You can open a single survey file to preview it in Import survey. Closing,
+quitting, and switching projects wait for the running work to finish.
 
 **Closing, switching or quitting while viewSEG is still writing for you** asks once, naming
 the work: **Stop it and go on**, or **Stay**. This covers **Project > Close project**,
@@ -1968,8 +1970,8 @@ as large as each other.
 ### Import a survey
 
 Field records often carry stations, or only record and channel numbers, and no
-coordinates. **Project > Survey > Import survey** imports the survey: its files are put on the
-map (as File > Open puts survey files there) and its stations are matched to an open
+coordinates. Choose **Project > Survey > Import survey** or open a single survey file,
+then press **Import**. The survey files go on the map and their stations are matched to an open
 seismic file's traces, so that each trace has its source's and receiver's coordinates
 (and its stations, offset and midpoint): **in memory only, the file itself is never
 changed**. The **Import survey** window goes in the order of the work:
@@ -2129,8 +2131,8 @@ is read as it is on disk: import the survey again (the window keeps your files a
 options).
 
 **Survey files that give latitude and longitude and name no datum** are not placed into the
-project's coordinate system on a guess. The load is refused ("... its headers name no datum:
-use Choose system... in the Files window."). Nothing opens by itself. The Files window shows
+project's coordinate system on a guess. A direct load is refused ("... its headers name no datum:
+use Choose system... in the Files window."). The Files window shows
 one line naming the waiting files of that load (at most 3, then a count), with
 **Choose system...**. Press it, pick the geographic system they are in and press **OK** to
 choose it for the waiting files and request a load onto the map. At most 32 files keep a choice,
@@ -3198,8 +3200,9 @@ as `records.vsdb`. On another computer, **Project > Database > Import**, after y
 replaces all of these on that computer with the copy's, including writes still queued and the
 undo history; the project folder is not changed. Nothing is imported on its own. While
 survey work runs, Import is refused with "Survey work is running: try again when it ends";
-while Import runs, importing, updating or clearing the survey and opening or dropping a survey
-file are refused with the same words, so ask again when it ends. The Project window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
+while Import runs, importing, updating or clearing the survey and loading survey files directly
+onto the map are refused with the same words. You can still preview a single survey file in
+Import survey. The Project window shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
 answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer.

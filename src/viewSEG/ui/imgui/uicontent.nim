@@ -98,9 +98,12 @@ proc drawAux(ui: var Ui) =
   if aux.showTraceEdits: ui.windows.bringForward(awHeaders)
 
 proc handOver(ui: var Ui; files: FileListOutput) =
-  ## Passes on what the Files window asked for that is neither a command nor a setting: the
-  ## survey file to offer to Import survey and what its coordinate-system chooser wants.
-  if files.surveyPath.len > 0: ui.join.offer([files.surveyPath])
+  ## Passes on what is neither a command nor a setting: the survey files a user opened and
+  ## the Files row they chose, offered to Import survey, and what the Files window's
+  ## coordinate-system chooser wants.
+  var paths = ui.core.takeSurveyOffers()
+  if files.surveyPath.len > 0: paths.add files.surveyPath
+  ui.join.offer(paths)
   if files.needCatalog: ui.core.needCrsCatalog()
   if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
 

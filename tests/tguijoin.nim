@@ -65,6 +65,7 @@
 ## With `inProject` removed from `sendsOverwrite`, "overwrite was sent with no project".
 ## Without the Add refusal, "Add accepted a CSV survey".
 ## Without the text extensions, "Add files hid .txt or .tsv survey files".
+## Without the survey handover each frame, "Open showed the survey row did not happen".
 ##
 ## Without the closed flag, hiding bad.s left its lines visible.
 ## Wrapped details were 45 px high at a 420 px window width. An inert added name
@@ -2176,6 +2177,17 @@ proc heldForItsFile() =
     echo "tguijoin: held reading stays with its file, ", steps.len, " steps"
 
 proc main*() =
+  withFixtures fx:
+    let path = fx.surveySps().r
+    let show = proc (f: FrameInfo) =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: path, listFolder: true)
+    let shown = proc (f: FrameInfo): bool =
+      result = f.joinWindow.shown and f.markOf("join.row " & path.extractFilename).size.x > 0
+      if result:
+        doAssert f.markOf("join.selected " & path.extractFilename).size.x > 0,
+          "the opened survey's lines are hidden"
+        doAssert f.core.survey.findFile(path) < 0, "the opened survey is already on the map"
+    drive(@[Step(name: "Open showed the survey row", act: show, done: shown)], @[], fx.dir)
   previewHeight()
   fitImportWindow()
   previewCells()
