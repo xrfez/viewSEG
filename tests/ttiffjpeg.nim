@@ -1,5 +1,5 @@
 ## JPEG-compressed TIFF pictures (compression 7) through the picture reader
-## (`core/tiffread`, `core/tiffpixels`) and the program's own JPEG decoder. The blocks are
+## (`core/tiffread`, `core/tiffpixels`) with nimJPEGio. The blocks are
 ## synthetic (tests/data/jpegtiff, made by its make.py with Pillow's libjpeg) and the
 ## expected pixels are what libjpeg gives for each block, laid out and cut to the picture.
 ##
@@ -15,7 +15,7 @@
 ## once warm.
 ##
 ## Tolerance: the decoder follows libjpeg and every fixture matches exactly; the
-## assertions allow 1 per sample (see tests/tjpegread.nim).
+## assertions allow 1 per sample.
 ##
 ## Seen to fail, each by breaking the code and restoring it: the frame-size test left out
 ## of the block decoder (the 256 x 256 stream in a tile of 16 was refused as "larger than
