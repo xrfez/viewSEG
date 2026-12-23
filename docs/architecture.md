@@ -1123,7 +1123,8 @@ SEG-2 apart (parseSEG's `detectKind`), and SPS (S, R, X) and SEG P1 survey files
 the list fills as the scan goes and no file is opened. Survey files are listed as what
 they are. Stepping through the list passes them by. Clicking a survey row or pressing
 Enter or Space on it passes its path through `FileListOutput` to `JoinUi.offer` for preview
-in Import survey. Survey files named to `ckBrowse` (a drop) load directly.
+in Import survey; a row on the map or being loaded sends `ckLoadSurvey` instead, which reads
+it again only if it changed. Survey files named to `ckBrowse` (a drop) load directly.
 What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its

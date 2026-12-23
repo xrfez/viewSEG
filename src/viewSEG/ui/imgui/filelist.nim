@@ -6,7 +6,8 @@
 ## window has the focus, the arrow keys step to the next or previous seismic
 ## file and show it, Home and End to the first and last.
 ## Clicking a survey row (SPS, P1) or pressing Enter or Space on it opens
-## Import survey on that file. A pin marks it once loaded.
+## Import survey on that file. A pin marks it once loaded; a click on a row
+## on the map or being loaded reads its file again if it changed on disk.
 ## The click that only brings the window forward
 ## does neither (`focus`). Only the rows in view are drawn (ImGui's list
 ## clipper), so a folder of thousands of files costs a frame no more than a
@@ -65,7 +66,7 @@ type
     ## What the window asks for.
     commands*: seq[Command]
     actions*: set[MenuAction]
-    surveyPath*: string     ## Survey file to preview in Import survey, or empty for none.
+    surveyPath*: string     ## Survey file not on the map to preview in Import survey, or "".
     toggleFollow*: bool     ## "Follow the latest" was clicked
     toggleSignatures*: bool ## "Signature files" was clicked
     crsCode*: string
@@ -165,7 +166,9 @@ proc openedText(e: FileEntry; st: AppState): string =
 proc surveyText(e: FileEntry; st: AppState): string =
   ## What a survey file's row says of it, for its tooltip.
   let i = st.survey.findFile(e.path)
-  if i >= 0: "\nLoaded into the survey: " & st.survey.layers[i].summary & "."
+  if i >= 0:
+    "\nLoaded into the survey: " & st.survey.layers[i].summary & "." &
+      "\nClick to read it again if it changed on disk."
   elif st.surveyLoading(e.path): "\nBeing loaded into the survey."
   else: "\nA survey file: click to open it in Import survey."
 
@@ -669,7 +672,11 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
         let byKey = igIsItemFocused() and (igIsKeyPressed_Bool(ImGui_Key_Enter, false) or
           igIsKeyPressed_Bool(ImGui_Key_Space, false))
         if byKey or (pressed and ui.focus.acts):
-          res.surveyPath = e.path
+          # On the map or being loaded: the load reads it again only if it changed on disk
+          if st.survey.findFile(e.path) >= 0 or st.surveyLoading(e.path):
+            res.commands.add Command(kind: ckLoadSurvey, paths: @[e.path])
+          else:
+            res.surveyPath = e.path
       elif pressed and ui.focus.acts and e.kind != fkUnknown and e.path != f.chosen:
         res.commands.add Command(kind: ckShowFile, panel: MainPanel, path: e.path)
       popRowTabStop()

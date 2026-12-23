@@ -318,9 +318,10 @@ four warnings for unreadable headers.
 
 <a id="survey-file-rows"></a>
 
-**File rows.** In **Files**, click a survey file or press **Enter** or **Space** on
-its row to open **Import survey** with that file included and its lines shown.
-If the window is already open, it comes forward and keeps the other files' ticks,
+**File rows.** In **Files**, click a survey file that is not on the map or press **Enter**
+or **Space** on its row to open **Import survey** with that file included and its lines
+shown. A file already on the map (pinned) or being loaded is read again instead when it
+changed on disk, and the window is left as it is. If the window is already open, it comes forward and keeps the other files' ticks,
 your column edits and **Overwrite the whole survey**. Choosing a file again includes
 it again without adding a duplicate row. Only **Import** loads the selected files.
 

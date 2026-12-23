@@ -1,8 +1,13 @@
-## Files skips survey rows on arrow steps. A click, Enter or Space opens Import survey
-## on the row and keeps the other rows and Overwrite. A direct load pins the file.
+## Files skips survey rows on arrow steps. A click, Enter or Space on a row not on the map
+## opens Import survey on the row and keeps the other rows and Overwrite. A direct load pins
+## the file. A row on the map keeps its load: Enter on it leaves its untick and the window's
+## selection, and a click on it after its file was rewritten reads it again with the window
+## closed, and a click on a row being loaded leaves the window closed.
 ## With direct loading on click the window stayed closed. Resetting an open window lost
 ## Overwrite. Offering a row on Down opened Import survey.
-## Without key activation after a focus click, Enter missed planted.r and Space missed second.r.
+## Without key activation after a focus click, Space missed second.r.
+## With every survey row offered, Enter on the loaded planted.r selected it ("loaded row
+## offered") and the rewritten planted.r opened the window ("window opened").
 ## The shown file's positions are in the survey. One file of each kind (R, S, X, O) is loaded at
 ## a time: a second R file loaded takes the first one's place, and of a dropped S file and
 ## P1 file (both sources) the later stays.
@@ -31,6 +36,12 @@ proc shownPath(f: FrameInfo): string =
   let i = f.core.shownFile(f.core.findPanel(MainPanel))
   if i >= 0: f.core.sessions[i].path else: ""
 
+proc said(f: FrameInfo; part: string): int =
+  ## How many messages hold `part`.
+  result = 0
+  for entry in f.core.log:
+    if part in entry.text: inc result
+
 proc main*() =
 
   withFixtures fx:
@@ -45,10 +56,12 @@ proc main*() =
     let last = dir / "z.sgy"
     copyFile(shown, last)
     let first = dir / "planted.r"
+    let big = dir / "big.r" # 200,000 receivers: read over several frames
+    moveFile(fx.bigSps(400, 500), big)
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     var
       stage = 0
-      wait = 0      # frames since the stage began, at `since`
+      wait = 0          # frames since the stage began, at `since`
       since = getMonoTime()
       at: Vec2
       reached: seq[string]
@@ -56,8 +69,10 @@ proc main*() =
       kinds: seq[string]
       stayed = true
       saved = false
-      pinned = true # the first R file still pinned when the second is
+      pinned = true     # the first R file still pinned when the second is
       once = false
+      rewritten = false # planted.r rewritten and seen so in Files
+      tipped = false    # its tooltip said what its click does
     proc next(f: FrameInfo; what: string) =
       reached.add what
       inc stage
@@ -132,29 +147,66 @@ proc main*() =
           doAssert first in f.joinWindow.unticked, "first tick changed"
           doAssert f.markOf("join.replacement").size.x > 0, "Overwrite lost"
           f.next "added"
-      of 6, 7:
-        let name = if stage == 6: "planted.r" else: "second.r"
-        if wait == 3: f.click("files.row " & name)
+      of 6: # on the map and unticked: Enter reads it as a load does, and offers nothing
+        if wait == 3: f.click("files.row planted.r")
         if wait == 8:
-          doAssert f.markOf("files.focused") == f.markOf("files.row " & name)
-          doAssert f.joinWindow.selected != dir / name, "focus click offered a file"
-          f.key(if stage == 6: skEnter else: skSpace)
+          doAssert f.markOf("files.focused") == f.markOf("files.row planted.r")
+          f.key(skEnter)
         if wait == 15:
-          doAssert f.markOf("join.selected " & name).size.x > 0, "key missed " & name
-          doAssert first notin f.joinWindow.unticked, "offered file still unticked"
+          doAssert f.said("planted.r is loaded already, as it is now.") == 1, "no load sent"
+          doAssert f.joinWindow.selected == second, "loaded row offered"
+          doAssert first in f.joinWindow.unticked, "loaded row ticked again"
           doAssert f.joinWindow.added.len == 1, "duplicate row"
-          f.next name
+          f.next "planted.r"
+      of 7: # not on the map: Space offers it
+        if wait == 3: f.click("join.select planted.r")
+        if wait == 8:
+          doAssert f.joinWindow.selected == first
+          f.click("files.row second.r")
+        if wait == 13:
+          doAssert f.markOf("files.focused") == f.markOf("files.row second.r")
+          f.key(skSpace)
+        if wait == 20:
+          doAssert f.markOf("join.selected second.r").size.x > 0, "key missed second.r"
+          doAssert f.joinWindow.added.len == 1, "duplicate row"
+          f.next "second.r"
       of 8:
         if wait == 3: f.click("join.close")
         if not f.joinWindow.shown: f.next "closed"
-      of 9: # a second R file loaded: it takes the first one's place
+      of 9: # rewritten on disk: a click on its row reads it again, the window stays closed
+        doAssert not f.joinWindow.shown, "window opened"
+        if wait == 1:
+          let text = readFile(first)
+          rewriteFile(first, text[0 ..< text.rfind('\n', last = text.len - 2) + 1])
+        let i = f.core.fileList.find(first)
+        if wait > 1 and not rewritten and i >= 0 and
+            f.core.fileList.entries[i].size == getFileSize(first):
+          doAssert f.said("Loaded planted.r (") == 1, "read again before the click"
+          rewritten = true
+          (wait, since) = (1, getMonoTime())
+        if rewritten and wait in [4, 10]: f.click("files.row planted.r")
+        for m in f.markNames("files.tooltip " & first):
+          if "Click to read it again if it changed on disk." in m: tipped = true
+        if rewritten and tipped and f.said("Loaded planted.r (") == 2 and
+            f.core.survey.findFile(first) >= 0:
+          f.next "read again"
+      of 10: # a second R file loaded: it takes the first one's place
         if wait == 1: f.apply Command(kind: ckLoadSurvey, paths: @[second])
         if wait > 1 and f.core.survey.findFile(second) >= 0 and
             f.markOf("files.loaded second.r").size.x > 0:
           pinned = f.markOf("files.loaded planted.r").size.x > 0
           once = f.core.survey.findFile(dir / "planted.r") < 0
           f.next "replaced"
-      of 10: # dropped: the other survey files, from where the fixtures are
+      of 11: # clicked while it is being loaded: the load says so, the window stays closed
+        doAssert not f.joinWindow.shown, "loading row offered"
+        if wait == 1:
+          f.apply Command(kind: ckLoadSurvey, paths: @[big])
+          f.click("files.row big.r")
+        # what the load's refusal says while the survey work runs
+        if f.said("big.r is already being loaded.") + f.said("Survey work is running") == 1 and
+            f.core.survey.findFile(big) >= 0:
+          f.next "clicked while loading"
+      of 12: # dropped: the other survey files, from where the fixtures are
         if wait == 2:
           if shots.len > 0:
             createDir(shots)
@@ -178,11 +230,11 @@ proc main*() =
       userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     const order = ["listed", "stepped across P1", "stepped back", "clicked", "pinned",
-      "added", "planted.r", "second.r", "closed", "replaced", "dropped"]
+      "added", "planted.r", "second.r", "closed", "read again", "replaced", "clicked while loading", "dropped"]
     for i, s in order:
       doAssert reached.len > i, "stopped before \"" & s & "\": reached " & $reached &
         "; Messages: " & $lines
-    doAssert kinds == @["planted.r SPS R", "planted.s SPS S", "second.r SPS R",
+    doAssert kinds == @["big.r SPS R", "planted.r SPS R", "planted.s SPS S", "second.r SPS R",
       "survey-clean.sgy SEG-Y", "survey.p1 P1", "z.sgy SEG-Y"], $kinds
     doAssert once and not pinned, "the first R file stayed with the second: " & $(once, pinned)
     doAssert stayed, "the plot left the seismic file"

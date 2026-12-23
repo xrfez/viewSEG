@@ -278,8 +278,8 @@ vendor header maps change, since a start time may come from a vendor block.
   compare one after the other.
 - **Click a survey file** or press **Enter** or **Space** on its row to preview it in
   **Import survey**. Click another survey file to add it to the same window. Check the
-  files and press **Import** when ready. A pin marks a loaded file. The Seismic window
-  stays as it is.
+  files and press **Import** when ready. A pin marks a loaded file: clicking it reads the
+  file again if it changed on disk. The Seismic window stays as it is.
 - **With the Files window focused** (click in it), **Up / Down** step to the next or
   previous seismic file and show it (survey files are passed by); **Page Up / Page Down**
   skip ten, **Home / End** go to the first and last. They do so wherever the focus is in
