@@ -22,7 +22,8 @@
 ## CPU target are printed first: compare runs of the same build only.
 
 import std/[monotimes, os, strutils, times]
-import ../src/viewSEG/core/[inflate, tiffcodecs, tiffpixels, tiffread]
+import nimDeflate
+import ../src/viewSEG/core/[tiffcodecs, tiffpixels, tiffread]
 import ../tests/utils/[deflatewrite, jpegtiff, lzwwrite, tiffwrite]
 
 const

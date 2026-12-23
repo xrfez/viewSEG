@@ -25,7 +25,8 @@ src/viewSEG/view/             view models: what each panel shows, toolkit-neutra
         ▼
 src/viewSEG/core/             application state, commands, jobs, kernels; no UI, no OS windows
         ▼
-parseSEG, processSEG, parseSSDAT, parseSSVIB, nimJPEGio   (deps/, locked in atlas.lock; the first two bind-mounted in the devcontainer)
+parseSEG, processSEG, parseSSDAT, parseSSVIB, nimJPEGio, nimDeflate
+                              (deps/, locked in atlas.lock; the first two bind-mounted in the devcontainer)
 
 src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows resources,
                               window chrome, config paths); used by the frontend
@@ -616,6 +617,9 @@ when that module is another destination.
 7. **Only `core/tiffpixels.nim` imports nimJPEGio.** It supplies the JPEG decoder with
    the TIFF tile or strip, any shared tables and the block size limits. The TIFF reader
    checks the dimensions and colour model and requests RGBA8 pixels for the underlay.
+
+8. **Under `src/viewSEG/`, only `core/tiffpixels.nim` imports nimDeflate.** It decodes Deflate
+   strips and tiles into a buffer sized for the uncompressed TIFF block.
 
 Swapping toolkits means writing `ui/<toolkit>/` (widgets bound to the same view models and
 commands), plus `gpu/` if the new toolkit is not OpenGL. `core`, `view`, `platform` and all

@@ -3,7 +3,6 @@
 ## `BitWriter`), not for compressing well.
 
 import std/[algorithm, sequtils]
-import viewSEG/core/inflate
 
 type
   BitWriter* = object
@@ -253,8 +252,13 @@ proc putDynamic*(w: var BitWriter; tokens: openArray[Token]; final: bool) =
   w.putTokens(tokens, ll, dd)
 
 proc adlerBytes*(data: openArray[byte]): array[4, byte] =
-  let a = adler32(data)
-  [(a shr 24).byte, (a shr 16).byte, (a shr 8).byte, a.byte]
+  ## Returns the Adler-32 trailer in zlib byte order.
+  var a = 1'u32
+  var b = 0'u32
+  for value in data:
+    a = (a + value.uint32) mod 65521
+    b = (b + a) mod 65521
+  result = [(b shr 8).byte, b.byte, (a shr 8).byte, a.byte]
 
 proc zlibWrap*(raw: seq[byte]; data: openArray[byte]): seq[byte] =
   ## `raw` behind a zlib header, with the Adler-32 of `data` after it.

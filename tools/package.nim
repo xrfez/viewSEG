@@ -159,6 +159,8 @@ proc licences(p: Packager): seq[Licence] =
       "SQLite-LICENSE.txt"),
     row("nimJPEGio", "MIT", p.root / "deps/nimjpegio/LICENSE",
       "nimJPEGio-LICENSE.txt"),
+    row("nimDeflate", "MIT", p.root / "deps/nimdeflate/LICENSE",
+      "nimDeflate-LICENSE.txt"),
     row("nimProjStatic", "MIT", p.root / "deps/nimProjStatic/LICENSE",
       "nimProjStatic-LICENSE.txt"),
     row("PROJ 9.9.0, EPSG Geodetic Parameter Dataset v13.102 (IOGP), libtiff 4.7.1, " &

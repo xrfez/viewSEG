@@ -1,8 +1,9 @@
-## Checks the release carries the nimJPEGio and coordinate library licences, the EPSG terms
+## Checks the release carries the decoder and coordinate library licences, the EPSG terms
 ## word for word, the ownership acknowledgement, `grids/README.md` and the shipped
 ## grid `grids/us_noaa_conus.tif`.
 ##
 ## Omitting the nimJPEGio row left its licence out of the package.
+## Omitting the nimDeflate row failed with "licences lack nimDeflate".
 ## Seen to fail: with the EPSG paragraph left out of `writeLicences` (the
 ## `text.add` of `terms` removed), "licences text lacks the EPSG terms"; with
 ## `EpsgAcknowledgement` not added to the About lines, "About lines lack the
@@ -49,6 +50,10 @@ proc checkCoordRelease*(root: string) =
     "licences lack nimJPEGio"
   doAssert readFile(tmp / "licences" / "nimJPEGio-LICENSE.txt") ==
     readFile(root / "deps/nimjpegio/LICENSE")
+  doAssert "| nimDeflate | MIT | `nimDeflate-LICENSE.txt` |" in licences,
+    "licences lack nimDeflate"
+  doAssert readFile(tmp / "licences" / "nimDeflate-LICENSE.txt") ==
+    readFile(root / "deps/nimdeflate/LICENSE")
   doAssert terms in licences, "licences text lacks the EPSG terms"
   doAssert releasetool.EpsgAcknowledgement in licences, "licences text lacks the acknowledgement"
   doAssert versions.EpsgAcknowledgement in licences, "licences text lacks About's acknowledgement"

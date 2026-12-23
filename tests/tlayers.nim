@@ -3,6 +3,7 @@
 ## statements of every module under src/viewSEG/.
 ##
 ## Only core/tiffpixels.nim imports nimJPEGio. Disabling jpegUsers missed an import in view/.
+## Only core/tiffpixels.nim imports nimDeflate. Disabling deflateUsers missed an import in view/.
 ##
 ## parseSSDAT and parseSSVIB (deps/, libraries of their own) may be imported only from
 ## `core/`: parseSSDAT only by `core/sigdat.nim`, parseSSVIB only by `core/sigvib.nim`.
@@ -133,6 +134,9 @@ proc ssvibUsers(file, text: string): seq[string] =
 
 proc jpegUsers(file, text: string): seq[string] {.inline.} =
   libraryUsers("nimJPEGio", "core/tiffpixels.nim", file, text)
+
+proc deflateUsers(file, text: string): seq[string] {.inline.} =
+  libraryUsers("nimDeflate", "core/tiffpixels.nim", file, text)
 
 proc projUsers(file, text: string): seq[string] =
   ## nimProjStatic: only `core/coords.nim` imports the coordinate library.
@@ -427,14 +431,20 @@ proc main*() =
     doAssert problems.len == 0,
       "only core/sigvib.nim may import parseSSVIB:\n  " & problems.join("\n  ")
 
-  block jpegOnlyFromTiffPixels:
+  block decodersOnlyFromTiffPixels:
     doAssert jpegUsers("view/x.nim", "import nimJPEGio\n").len == 1,
       "missed nimJPEGio import in view/"
     doAssert jpegUsers("core/tiffpixels.nim", "import nimJPEGio\n").len == 0
+    doAssert deflateUsers("view/x.nim", "import nimDeflate\n").len == 1,
+      "missed nimDeflate import in view/"
+    doAssert deflateUsers("core/tiffpixels.nim", "import nimDeflate\n").len == 0
     var problems: seq[string] = @[]
     for file in walkDirRec(srcDir):
       if file.endsWith(".nim"):
-        problems.add jpegUsers(file.relativePath(srcDir), readFile(file))
+        let path = file.relativePath(srcDir)
+        let source = readFile(file)
+        problems.add jpegUsers(path, source)
+        problems.add deflateUsers(path, source)
     doAssert problems.len == 0, problems.join("\n")
 
   block projOnlyFromCoords:

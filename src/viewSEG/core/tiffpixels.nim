@@ -3,9 +3,9 @@
 ##
 ## `readPiece` finds the blocks (strips or tiles) the rectangle touches, reads each one
 ## once through the `TiffFile`'s own source, decodes it (no compression, LZW, deflate,
-## PackBits, with the horizontal predictor; JPEG) and converts the pixels it needs. The result
-## is premultiplied RGBA8, four bytes a pixel, rows from the top: transparent pixels are
-## four zero bytes.
+## PackBits, with the horizontal predictor; JPEG) and converts the pixels it needs.
+## Deflate blocks are decoded by nimDeflate. The result is premultiplied RGBA8, four bytes a
+## pixel, rows from the top. Transparent pixels are four zero bytes.
 ##
 ## Colours: grey of 1, 2, 4 or 8 bits (either sense of zero), palette of 1, 2, 4 or 8 bits
 ## (the colour map's 16-bit values taken by their high byte), RGB of 8 bits. Extra samples
@@ -102,8 +102,8 @@
 
 import std/tables
 from numbertext import parseFloatGuarded
-import nimJPEGio
-import inflate, tiffcodecs, tiffread
+import nimDeflate, nimJPEGio
+import tiffcodecs, tiffread
 
 {.push raises: [].}
 
