@@ -527,10 +527,11 @@ Vibrator analysis lives in these modules.
 
 ## The SPS preview
 
-`core/app/surveydoor.nim` holds canonical survey paths from single-file show requests
-made by the window. The file list can identify the kind immediately, or the open job
-can report it through `mkOpenSurvey`. The UI drains the holder each frame and offers the
-paths to Import survey. The window's Import action applies the survey admission checks.
+`core/app/surveydoor.nim` holds canonical survey paths from window requests. For a
+single-file show the file list can identify the kind immediately, or the open job
+can report it through `mkOpenSurvey`. A browse offers the named survey files together
+after listing. The UI drains the holder each frame and offers the paths to Import survey.
+The window's Import action applies the survey admission checks.
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
 up to 256 KiB and previews the first 200 lines by default, then posts a preview or a
@@ -1149,7 +1150,11 @@ the list fills as the scan goes and no file is opened. Survey files are listed a
 they are. Stepping through the list passes them by. Clicking a survey row or pressing
 Enter or Space on it passes its path through `FileListOutput` to `JoinUi.offer` for preview
 in Import survey; a row on the map or being loaded sends `ckLoadSurvey` instead, which reads
-it again only if it changed. Survey files named to `ckBrowse` (a drop) load directly.
+it again only if it changed. For `ckBrowse` from a window, the scan identifies the named
+survey files and hands them to Import survey in selection order. `loadNamed` carries
+the window intent with those paths across listing changes. Agent and startup browse
+requests load named survey files directly. Survey files found when browsing a folder
+stay listed until you choose a row.
 What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its
@@ -1353,10 +1358,9 @@ model, two sources of positions, each a `SurveyLayer`:
   its keys (`traceKeysInto`: source and receiver coordinates with the SEG-Y scalar
   applied) a chunk at a time into a layer, which goes when the file closes;
 - **survey files** loaded on their own, with or without a seismic file: SPS source,
-  receiver and relation files and SEG P1 files (`ckLoadSurvey`). File → Open, a drop and the
-  command line reach them: the open job reads a file's first
-  bytes and loads a survey file into the survey instead of opening it (`openFileWork`),
-  and the plot stays as it is. An SPS file is read in 4 MiB chunks (`parseSps`, the
+  receiver and relation files and SEG P1 files (`ckLoadSurvey`). Survey files named on
+  the command line or by an agent can load directly. File → Open and window drops open
+  Import survey. An SPS file is read in 4 MiB chunks (`parseSps`, the
   revision and layout of the first chunk kept), each cut after its last line end and
   parsed by one of up to eight workers while the chunks before it are taken in, in
   order (`eachSpsPart`; "Survey scale" below), so any size is read in bounded memory,
@@ -2931,7 +2935,8 @@ type
       qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
         # relations and stations geometry held for record QC (the file's join's, else the
         # project's survey)
-      loadNamed: tuple[paths: seq[string]; surveyBusy: bool; chosen: string] # files asked for by the listing
+      loadNamed: tuple[paths: seq[string]; busyAtOpen: SurveyRefusal; chosen: string; toWindow: bool]
+        # files requested for the listing, with their survey destination
       saidPositions: HashSet[string] # open-file position problems already reported per folder
       surveyLeave: SurveyLeave # project close or open held until survey work ends
       surveyDbJobs: seq[JobId] # accepted survey reads and database writes still listed:

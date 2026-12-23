@@ -11,6 +11,11 @@ proc offer*(door: var SurveyDoor; path: string) =
   if path notin door.offered:
     door.offered.add path
 
+proc offer*(door: var SurveyDoor; paths: seq[string]) =
+  ## Queues canonical paths in the order supplied. Each path appears once in the queue.
+  for path in paths:
+    door.offer(path)
+
 proc take*(door: var SurveyDoor): seq[string] =
   ## Returns the queued paths and empties the holder.
   result = move(door.offered)
@@ -24,5 +29,5 @@ func waiting*(door: SurveyDoor): lent seq[string] {.inline.} =
   door.offered
 
 func opensWindow*(by: CommandOrigin): bool {.inline.} =
-  ## Whether a show request came from the window.
+  ## Whether a command came from the window.
   by == coWindow

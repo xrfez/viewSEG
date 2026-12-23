@@ -408,7 +408,7 @@ proc main*() =
       let stamp = getLastModificationTime(path)
       var st = initAppState(watchEvery = initDuration(milliseconds = 40))
       defer: discard st.shutdown()
-      st.apply Command(kind: ckBrowse, paths: @[path])
+      st.apply Command(kind: ckBrowse, paths: @[path], origin: coAgent)
       doAssert st.settle(not st.fileList.scanning and st.fileList.find(path) >= 0),
         "the survey file was not listed"
       st.apply Command(kind: ckSurveyUnits, unitsOf: @[JoinFile(path: path)])

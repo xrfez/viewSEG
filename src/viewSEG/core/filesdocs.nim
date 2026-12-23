@@ -199,7 +199,8 @@ func filesTip*(o: FilesOption; st: AppState): string =
     SortTip & "a column. The order is saved in layout.nif. When the saved column is " &
       "missing, the table sorts by name. Right-click a header to show or hide columns."
   of foEnterFolder: "A folder: double-click it, or press Enter on it, to list it."
-  of foFile: "Select a file to show it, or load it if it is a survey file."
+  of foFile: "Select a file to show it. A survey file opens in Import survey, or is read again " &
+    "if it is on the map."
   of foTreat: "Choose the kind of recording for this file."
   of foOrder: "Choose how this file's traces are grouped and sorted."
   of foTreatAutomatic: "Use the kind of recording told from the file."

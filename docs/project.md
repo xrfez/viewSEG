@@ -101,8 +101,8 @@ Import never writes the project folder. While survey work runs (an import,
 Update or Clear survey, a survey file opening, or the survey's database writes), Import is
 refused with “Survey work is running: try again when it ends”, so it never replaces the
 database under that work. While the database Import runs, survey import, Update, Clear and
-direct loads onto the map are refused with the same sentence. You can still open one survey
-file to preview it in Import survey and press its Import button after the database Import ends.
+direct loads onto the map are refused with the same sentence. You can still open survey files
+to preview them in Import survey and press its Import button after the database Import ends.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 Project > Database > Project databases... lists every project database on this computer,
@@ -329,9 +329,11 @@ four warnings for unreadable headers.
 or **Space** on its row to open **Import survey** with that file included and its lines
 shown. A file already on the map (pinned) or being loaded is read again instead when it
 changed on disk, and the window is left as it is.
-Opening a single survey file with **File > Open**, **Open recent** or the Seismic
-panel's recent files also opens **Import survey** on that file. A file already on the
-map opens the window there too, and is not read again.
+Choosing files with **File > Open** or dropping them opens **Import survey** with the
+survey files in the order you chose them. The window shows the first survey file's lines.
+If the selection includes seismic files, Files lists them and shows a seismic file as
+usual. Choosing a folder lists its files. **Open recent** and the Seismic panel's recent
+files also open **Import survey** on a survey file, even if it is already on the map.
 If the window is already open, it comes forward and keeps the other files' ticks,
 your column edits and **Overwrite the whole survey**. Choosing a file again includes
 it again without adding a duplicate row. Only **Import** loads the selected files.
@@ -493,9 +495,8 @@ Import survey, Import again, Update survey, Clear survey and direct loads onto t
 share one active operation. While an operation or Project > Database > Import runs, a
 second operation is refused with “Survey work is running: try again when it ends”. While a
 newly opened project checks what survey its database holds, the refusal says
-“The project's survey is being checked: try again in a moment”. With a selection of several
-files or a drop, viewSEG identifies survey files before loading them onto the map.
-Messages gives the refusal captured when the request was made. The load can
+“The project's survey is being checked: try again in a moment”. For a direct load
+through a listing, Messages gives the refusal captured when the request was made. The load can
 also be refused if survey work starts while the file is being identified. Close project, quit
 and project switching wait for active survey work.
 A file labelled **SPS S** can hold both receivers and relations.
@@ -1383,8 +1384,10 @@ Files supplied on the command line or dropped at startup wait for the project th
 So does what is asked, in the window or by an agent, while that project is being opened: a
 seismic, survey or shot log file to open or list, and every underlay action (an underlay
 added then is kept in that project).
-Startup arguments and drops open once the database question, if asked, is answered and
-the database check and any survey restore attempt finish.
+Startup arguments and startup drops open once the database question, if asked, is answered
+and the database check and any survey restore attempt finish. Survey files supplied at
+startup load onto the map. A drop on the window while the project is opening goes to
+Import survey after the opening attempt finishes.
 The default project never joins Recent projects and reopening the last project skips it.
 **Close project** in the default project changes nothing and says in Messages that it stays open.
 

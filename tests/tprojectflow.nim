@@ -8,7 +8,8 @@
 ## Accessing a lock on a late inspection or log message raises FieldDefect.
 ##
 ## Without Import again in the survey check it gave no reason to wait.
-## During the database check, Load survey, Open, Browse and a drop give its reason.
+## During the database check, direct survey loads through Load survey, Open and Browse
+## give its reason.
 ## Seen to fail when admission used a busy flag or checked again after identification
 ## without the captured reason: Open lost the check warning. A drop loses the same
 ## warning if classification drops that reason.
@@ -824,8 +825,8 @@ proc checkSurveyRefusal(fx: Fixtures) =
   let pending = RequestId(1_000_001)
   for cmd in [Command(kind: ckImportAgain), Command(kind: ckLoadSurvey, paths: @[survey.r]),
       Command(kind: ckOpen, paths: @[survey.r]),
-      Command(kind: ckBrowse, paths: @[survey.r]),
-      Command(kind: ckBrowse, paths: @[survey.r], projectDrop: true)]:
+      Command(kind: ckBrowse, paths: @[survey.r], origin: coAgent),
+      Command(kind: ckBrowse, paths: @[survey.r], projectDrop: true, origin: coAgent)]:
     let before = st.log.toSeq.len
     st.survey.askedHeld(pending)
     st.apply cmd

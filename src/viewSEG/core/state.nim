@@ -1995,13 +1995,15 @@ proc takeListed(state: var AppState; m: sink Msg) =
   if m.listDone:
     f.scanning = false
     let named = move state.survey.loadNamed
-    state.survey.loadNamed = (@[], srfNone, "")
+    reset(state.survey.loadNamed)
     target = named.chosen
     var files: seq[string] = @[]
     for path in named.paths:
       let i = f.find(path)
       if i >= 0 and f.entries[i].kind.isSurvey: files.add path
-    if files.len > 0 and not state.refuseSurveyWork(named.busyAtOpen):
+    if named.toWindow:
+      state.surveyDoor.offer(files)
+    elif files.len > 0 and not state.refuseSurveyWork(named.busyAtOpen):
       for path in files: state.loadSurvey(path, quiet = true)
     state.refreshPairs()
     # Watched from what the scan found: a folder listed, or the files chosen.
@@ -3174,7 +3176,8 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-    state.survey.loadNamed = (paths, refusal, "")
+    state.survey.loadNamed = (paths: paths, busyAtOpen: refusal, chosen: "",
+      toWindow: opensWindow(cmd.origin) and not cmd.atStart)
     state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel

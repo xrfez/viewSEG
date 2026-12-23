@@ -11,13 +11,12 @@
 ## offered") and the rewritten planted.r opened the window ("window opened"); with offer's
 ## `paths.len > 0` check taken out, offering nothing raised IndexDefect.
 ## The shown file's positions are in the survey. One file of each kind (R, S, X, O) is loaded at
-## a time: a second R file loaded takes the first one's place, and of a dropped S file and
-## P1 file (both sources) the later stays.
+## a time: a second R file loaded takes the first one's place. A drop offers the files
+## together in order and leaves the map alone.
 ##
 ## Seen to fail: with a second R file added to the first, "replaced" found both pinned;
 ## with the pin not drawn (its mark taken out), it "stopped
-## before pinned"; with `drop` sending no command for what was dropped, it
-## "stopped before dropped".
+## before pinned"; loading a drop directly "stopped before dropped".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves files-survey.png there (survey files
@@ -27,7 +26,7 @@ import std/[assertions, importutils, math, monotimes, options, os, sequtils, str
 import viewSEG/core/[geometry, jobs, state]
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/joindialog import JoinUi, offer
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 privateAccess(JoinUi)
 
@@ -62,8 +61,9 @@ proc main*() =
     let last = dir / "z.sgy"
     copyFile(shown, last)
     let first = dir / "planted.r"
-    let big = dir / "big.r" # 200,000 receivers: read over several frames
+    let big = dir / "big.r"
     moveFile(fx.bigSps(400, 500), big)
+    faultyfs.install()
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     var
       stage = 0
@@ -79,6 +79,7 @@ proc main*() =
       once = false
       rewritten = false # planted.r rewritten and seen so in Files
       tipped = false    # its tooltip said what its click does
+      holdingBig = false
     proc next(f: FrameInfo; what: string) =
       reached.add what
       inc stage
@@ -198,19 +199,24 @@ proc main*() =
           f.next "read again"
       of 10: # a second R file loaded: it takes the first one's place
         if wait == 1: f.apply Command(kind: ckLoadSurvey, paths: @[second])
-        if wait > 1 and f.core.survey.findFile(second) >= 0 and
+        if wait > 1 and f.core.survey.findFile(second) >= 0 and f.core.jobs.active.len == 0 and
             f.markOf("files.loaded second.r").size.x > 0:
           pinned = f.markOf("files.loaded planted.r").size.x > 0
           once = f.core.survey.findFile(dir / "planted.r") < 0
           f.next "replaced"
       of 11: # clicked while it is being loaded: the load says so, the window stays closed
-        doAssert not f.joinWindow.shown, "loading row offered"
         if wait == 1:
+          fault(big, fkHang, {foRead})
+          holdingBig = true
           f.apply Command(kind: ckLoadSurvey, paths: @[big])
           f.click("files.row big.r")
-        # what the load's refusal says while the survey work runs
-        if f.said("big.r is already being loaded.") + f.said("Survey work is running") == 1 and
-            f.core.survey.findFile(big) >= 0:
+        let refused = f.said("big.r is already being loaded.") +
+          f.said("Survey work is running") == 1
+        if holdingBig and (refused or f.joinWindow.shown):
+          release(big)
+          holdingBig = false
+        doAssert not f.joinWindow.shown, "loading row offered"
+        if refused and f.core.survey.findFile(big) >= 0:
           f.next "clicked while loading"
       of 12: # dropped: the other survey files, from where the fixtures are
         if wait == 2:
@@ -218,15 +224,19 @@ proc main*() =
             createDir(shots)
             saved = f.savePng(shots / "files-survey.png")
           f.dropPaths([sps.s, sps.x, fx.surveyP1()])
-        # the S file and the P1 file both hold sources: the later of the two stays
-        if wait > 2 and f.core.survey.findFile(sps.x) >= 0 and
-            f.core.survey.findFile(fx.surveyP1()) >= 0 and
-            f.messages.anyIt("planted.s" in it.text):
+        if wait > 2 and f.joinWindow.shown:
+          let dropped = @[sps.s, sps.x, fx.surveyP1()]
+          doAssert f.joinWindow.added.mapIt(it.path).filterIt(it in dropped) == dropped
+          doAssert f.joinWindow.selected == dropped[0]
+          for path in dropped:
+            doAssert path notin f.joinWindow.unticked
+            doAssert f.core.survey.findFile(path) < 0, "a dropped file reached the map"
           lines = f.messages
           f.next "dropped"
           f.stop()
       else: discard
       if overdue(wait, 3000, since): # given up: the checks below say what is missing
+        if holdingBig: release(big)
         lines = f.messages
         f.stop()
 

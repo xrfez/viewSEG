@@ -127,11 +127,12 @@ headers (a variable-length file, one whose first trace is empty) and a headers-o
 as usual.
 
 **Survey files** (SPS source, receiver and relation files, `.s` `.r` `.x` or `.sps` `.rps`
-`.xps`, and SEG P1 files) open in **Import survey** when you choose one with
-**File > Open**, **Open recent** or the Seismic panel's recent files. Check the file's
-lines there and press **Import**. Seismic stays on the file it shows. A selection of
-several files, a drop or a file named on the command line loads survey files directly
-onto the map. viewSEG tells file kinds by extension or content. See
+`.xps`, and SEG P1 files) open in **Import survey** when you choose them with
+**File > Open**, **Open recent** or the Seismic panel's recent files, or drop them
+on the window. If you choose several, they appear together in the order you chose them.
+Check their lines there and press **Import**. A mixed selection still shows a seismic
+file. Survey files named on the command line load directly onto the map.
+viewSEG tells file kinds by extension or content. See
 [Survey file types](../project.md#survey-file-types).
 For a direct load, Messages says what each held ("Loaded land.r (SPS R):
 96 receiver points.") and what was left out: unread points and X/O records missing
@@ -945,7 +946,7 @@ when it is in sight. The window lists every job.
 
 The Jobs window shows ordered survey steps without individual move or cancel controls.
 A second import, update, clear or direct load onto the map is refused while survey
-work runs. You can open a single survey file to preview it in Import survey. Closing,
+work runs. You can open survey files to preview them in Import survey. Closing,
 quitting, and switching projects wait for the running work to finish.
 
 **Closing, switching or quitting while viewSEG is still writing for you** asks once, naming
@@ -1975,7 +1976,7 @@ as large as each other.
 ### Import a survey
 
 Field records often carry stations, or only record and channel numbers, and no
-coordinates. Choose **Project > Survey > Import survey** or open a single survey file,
+coordinates. Choose **Project > Survey > Import survey** or open or drop survey files,
 then press **Import**. The survey files go on the map and their stations are matched to an open
 seismic file's traces, so that each trace has its source's and receiver's coordinates
 (and its stations, offset and midpoint): **in memory only, the file itself is never

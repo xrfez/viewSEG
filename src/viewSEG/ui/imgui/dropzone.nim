@@ -57,7 +57,7 @@ proc openOnMap*(z: var DropZone; map: MapUi; core: var AppState) =
 proc open*(z: var DropZone; core: var AppState) =
   ## Opens what was dropped on the window: one file is shown with its folder
   ## listed; a folder, or several files, are listed and the first seismic
-  ## file is shown; survey files dropped are loaded into the survey. A single
+  ## file is shown; survey files open in Import survey. A single
   ## dropped project opens as a project. The paths leave the drop.
   if z.paths.len > 0:
     core.apply Command(kind: ckBrowse, paths: z.paths, showFirst: true, projectDrop: true)
@@ -74,7 +74,7 @@ proc drawDropHint*(z: DropZone; theme: Theme) =
   ImDrawList_AddRectFilled(dl, a, b, u32(withAlpha(theme.roles[rlAccent], 40)), 0, 0)
   ImDrawList_AddRect(dl, a, b, u32(theme.roles[rlAccent]), 0, 4, 0) # 4 pixels thick
   let text = "Drop to open: a folder lists its files; a seismic file is shown, its folder " &
-    "listed; survey files (SPS, P1) are loaded into the survey"
+    "listed; survey files (SPS, P1) open in Import survey"
   let ts = igCalcTextSize(text.cstring, nil, false, -1)
   let at = ImVec2_c(x: a.x + (vp.WorkSize.x - ts.x) / 2, y: a.y + (vp.WorkSize.y - ts.y) / 2)
   let pad = igGetStyle().FramePadding

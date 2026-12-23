@@ -1606,7 +1606,7 @@ with the wheel, the sideways wheel and Ctrl with the arrow keys do nothing there
 | F1 | Help > Keyboard shortcuts: the list of keys and mouse gestures (docs/user/keyboard-shortcuts.md) |
 | Ctrl + Z | Undo the last edit of the file shown, or the last rule change when Trace rules has focus |
 | Ctrl + Shift + Z, Ctrl + Y | Redo the last undone edit of the file shown, or redo a rule change when Trace rules has focus |
-| Drop files or a folder on the window | A folder: list it and show its first file; one file: show it and list its folder; several files: list them and show the first |
+| Drop files or a folder on the window | List the files and show the first seismic file. Survey files named in the drop open in Import survey. |
 | Up / Down (file list focused) | Step to the next / previous file and show it in the same plot, keeping the display settings and the scales (wherever the focus is in the window, but in the filter box) |
 | Tab / Shift + Tab | Move between the controls of the window that has the focus, as in every window (the user: "tab should move between options in the window not files"): in the file list the folder's drop-down, its buttons, the filter, "Follow the latest file" and the list (one stop, at the file shown); Space or Enter acts on the control reached |
 | Page Down / Page Up, Home / End (file list focused) | Ten files on / back; the first / last file |

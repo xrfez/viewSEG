@@ -479,6 +479,7 @@ type
       paths*: seq[string]
         ## relative or absolute: one file opens once, however it is named
       showFirst*: bool ## ckBrowse: show the first file found in the main panel
+      atStart*: bool ## ckBrowse: the paths supplied when the program started
       surveyRefusalAtDrop*: SurveyRefusal ## ckBrowse: the survey refusal at the time of the drop
       quiet*: bool
         ## ckBrowse: a folder that is not there (any more) is said quietly, not

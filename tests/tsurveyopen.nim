@@ -57,7 +57,7 @@ proc main*() =
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
       st.useLiveAgentLevel(alChange)
-      st.apply Command(kind: ckBrowse, paths: @[listed])
+      st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
       doAssert st.settle(st.survey.findFile(listed) >= 0 and st.jobs.active.len == 0)
       doAssert st.listedSurvey(listed) and not st.listedSurvey(survey.s)
       st.apply Command(kind: ckClearSurvey)

@@ -9,9 +9,9 @@
 ## files are told apart by their first bytes (also when the first 4 KiB
 ## hold header records only, as the land survey files do) and listed as
 ## what they are; `ckLoadSurvey` loads them on a job with progress into the
-## survey, with what is wrong in them said in the log. A single File > Open
-## offers the file to Import survey. A drop loads it onto the map and leaves
-## the plot as it is. Stepping through the list passes survey files by.
+## survey, with what is wrong in them said in the log. File > Open offers
+## survey files to Import survey. A startup or agent browse loads them onto
+## the map. Stepping through the list passes survey files by.
 ## An open file's positions are read on a job and leave with the file.
 ## Hostile survey files (cut short, a huge line, binary junk, a junk tail,
 ## empty, a named pipe, a binary card among cards) are refused or read as
@@ -26,7 +26,7 @@
 ## Seen to fail: with `surveyKind` judging only data records (no word from
 ## a name), `kindsOfHeads` found the headers-only file unknown; with the open
 ## job opening every file as seismic (`openWork` for `openFileWork`),
-## `openAndDropSurveyFiles` found no layer for the direct open; with the
+## `openAndBrowseSurveyFiles` found no layer for the direct open; with the
 ## junk check never stopping a read, `hostileFiles` found no word of where
 ## the junk tail's read stopped; with a chunk cut where the buffer ends
 ## instead of after its last line end, `bigFileInChunks` lost the records
@@ -919,7 +919,7 @@ proc main*() =
       for e in st.log: doAssert e.severity != sevError, st.log.lastLines
       st.shutdown()
 
-  block openAndDropSurveyFiles:
+  block openAndBrowseSurveyFiles:
     withFixtures fx:
       let sps = fx.surveySps()
       let segy = fx.surveySegy()
@@ -936,17 +936,16 @@ proc main*() =
       # Opened (the command line): into the survey too.
       st.apply Command(kind: ckOpen, paths: @[sps.s])
       doAssert st.settle(st.survey.findFile(sps.s) >= 0) and st.sessions.len == 1
-      # Dropped together with a seismic file: the survey files are loaded
-      # and the seismic file is shown.
-      var dropped = initAppState()
-      dropped.apply Command(kind: ckBrowse, paths: @[sps.x, sps.s, fx.twoSetSegd(), sps.r],
-        showFirst: true)
-      doAssert dropped.settle(dropped.survey.layers.len >= 4 and
-        dropped.shownPath == fx.twoSetSegd() and dropped.idle()), dropped.log.lastLines
-      for p in [sps.s, sps.r, sps.x]: doAssert dropped.survey.findFile(p) >= 0, p
-      # One survey file dropped alone: loaded once, its folder listed.
+      # An agent's mixed selection loads the survey and shows the seismic file.
+      var browsed = initAppState()
+      browsed.apply Command(kind: ckBrowse, paths: @[sps.x, sps.s, fx.twoSetSegd(), sps.r],
+        showFirst: true, origin: coAgent)
+      doAssert browsed.settle(browsed.survey.layers.len >= 4 and
+        browsed.shownPath == fx.twoSetSegd() and browsed.idle()), browsed.log.lastLines
+      for p in [sps.s, sps.r, sps.x]: doAssert browsed.survey.findFile(p) >= 0, p
+      # One survey file supplied at startup: loaded once, its folder listed.
       var alone = initAppState()
-      alone.apply Command(kind: ckBrowse, paths: @[sps.r], showFirst: true)
+      alone.apply Command(kind: ckBrowse, paths: @[sps.r], showFirst: true, atStart: true)
       doAssert alone.settle(alone.survey.findFile(sps.r) >= 0 and not alone.fileList.scanning and
         alone.idle()), alone.log.lastLines
       discard alone.drainInbox()
@@ -956,7 +955,7 @@ proc main*() =
       doAssert loads == 1, $loads & " loads"
       doAssert alone.fileList.chosen == "" or alone.fileList.chosen.endsWith(".sgy") or
         alone.fileList.chosen.endsWith(".sgd"), alone.fileList.chosen
-      for s in [st.addr, dropped.addr, alone.addr]: s[].shutdown()
+      for s in [st.addr, browsed.addr, alone.addr]: s[].shutdown()
 
   block positionsOfOpenFiles:
     withFixtures fx:

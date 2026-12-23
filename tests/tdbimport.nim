@@ -26,8 +26,8 @@
 ## database was still noted after the import ("the replaced database's survey is still noted").
 ## With a running Import not counted by `surveyRefusal` (only `surveyBusy`), the survey
 ## import started during the Import was taken ("the window's survey import was not
-## refused"); with the drop's check given only `surveyBusy`, the file dropped during the
-## Import was loaded once it ended ("the opened or dropped survey file was not refused"),
+## refused"); with the project check given only `surveyBusy`, the file browsed during the
+## Import was loaded once it ended ("a direct survey load was not refused"),
 ## and so was a survey file opened during it with its admission given only `surveyBusy`;
 ## with the named files' listing given only `surveyBusy`, a survey file named to Files
 ## during the Import was loaded ("the survey file named during the import was not
@@ -950,8 +950,8 @@ proc main*() =
 
     block surveyWorkWaitsForImport:
       # The Import is held at its check of the copy: a survey import from the window and
-      # from an agent, Update, Clear survey and a dropped survey file are refused with D410's
-      # words and nothing is written; once the Import ends, survey work runs again.
+      # from an agent, Update, Clear survey and direct loads are refused and nothing is
+      # written. Once the Import ends, survey work runs again.
       privateAccess(AppState)
       let duringJob = fx.dir / "JobDuring"
       var st = start(config)
@@ -988,22 +988,22 @@ proc main*() =
         serial = st.log.nextSerial
         st.doImport()
         doAssert st.said("an import is already running", serial), st.saidText(serial)
-        # the open and the drop are taken in after the Import ended: refused all the same
+        # These direct loads are taken in after Import ends and still refused.
         let late = st.log.nextSerial
         let opened = absolutePath(Land & ".s")
         fault(opened, fkHang, {foOpen, foRead})
         st.apply Command(kind: ckOpen, paths: @[opened])
         doAssert waitUntil(hung() > 0), "the open did not reach the file"
-        st.apply Command(kind: ckBrowse, paths: @[Land & ".r"], projectDrop: true)
+        st.apply Command(kind: ckBrowse, paths: @[Land & ".r"], projectDrop: true, origin: coAgent)
         doAssert st.importRunning, "the import ended before the checks"
         holdImport.open()
         doAssert st.settle(st.said("Imported the records database", begun) and
           not st.importRunning and st.recordsReady), st.saidText(begun)
         releaseAll()
         doAssert st.settle(st.opening.len == 0 and not st.fileList.scanning and
-          st.refusals(late) >= 2), "the opened or dropped survey file was not refused: " &
+          st.refusals(late) >= 2), "a direct survey load was not refused: " &
           st.saidText(late)
-        doAssert not st.surveyBusy, "an opened or dropped survey file was loaded"
+        doAssert not st.surveyBusy, "a direct survey request started a load"
         # a second Import: survey files named to Files while it runs are listed after it
         # ended (the listing waits behind it), and refused
         holdImport.close()
@@ -1013,7 +1013,7 @@ proc main*() =
         doAssert waitUntil(importHeld.isOpen), "the second import did not reach the check"
         let named = st.log.nextSerial
         let jobsBefore = st.jobs.list.len
-        st.apply Command(kind: ckBrowse, paths: @[Land & ".x"])
+        st.apply Command(kind: ckBrowse, paths: @[Land & ".x"], origin: coAgent)
         holdImport.open()
         doAssert st.settle(st.said("Imported the records database", again) and
           not st.importRunning and not st.fileList.scanning and st.said(SurveyBusy, named)),

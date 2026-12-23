@@ -8,6 +8,10 @@
 ## file to the next one. Suppressing a pending open at first New lost the offer even
 ## after a Files row click or a direct Open. Without renewal, show file lost it too.
 ## Clearing the queue with the draft lost a waiting offer on Clear survey.
+## Loading named selections directly left Import survey empty, including for drops
+## behind a project open or during an import. Using the listing's origin lost an offer
+## after an agent's show file. Sending startup or agent selections to the window
+## left those files off the map.
 
 import std/[assertions, options, os, sequtils, strutils]
 import viewSEG/core/state
@@ -27,6 +31,27 @@ proc checkNotLoaded(st: AppState; path: string) =
   let title = "Load " & path.extractFilename
   doAssert not st.jobs.list.anyIt(it.spec.title == title), "offered survey started a Load job"
 
+proc checkSelections(paths, surveyPaths: seq[string]; record: string) =
+  for cmd in [
+      Command(kind: ckBrowse, paths: paths, showFirst: true),
+      Command(kind: ckBrowse, paths: paths, showFirst: true, atStart: true),
+      Command(kind: ckBrowse, paths: paths, showFirst: true, origin: coAgent)]:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.apply cmd
+    doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+    doAssert st.shownPath == record, "selection did not show the seismic file"
+    doAssert st.jobs.list.countIt(it.spec.title.startsWith("List the files in ")) == 1,
+      "selection needed more than one listing"
+    if cmd.atStart or cmd.origin == coAgent:
+      doAssert st.surveyOffers.len == 0, "startup or agent browse offered survey files"
+      for path in surveyPaths:
+        doAssert st.survey.findFile(path) >= 0, "direct browse did not load " & path
+    else:
+      doAssert st.surveyOffers == surveyPaths, "selection did not offer survey files in order"
+      doAssert st.survey.layers.allIt(it.origin != loSurveyFile), "selection loaded a survey layer"
+      for path in surveyPaths: st.checkNotLoaded(path)
+
 type Switch = enum
   swFirstNew = "first New"
   swFirstOpen = "first Open"
@@ -37,6 +62,17 @@ type Switch = enum
 proc settleProject(st: var AppState; dir: string) =
   doAssert st.settle(st.project.dir == dir and st.projectOpening.len == 0),
     "the project was not opened: " & dir
+
+proc checkStartup(root: string; paths, surveyPaths: seq[string]) =
+  var st = initAppState()
+  defer: st.shutdown()
+  st.keepDefaultProjectIn(root)
+  st.openStartupProject(none(string), coWindow, paths)
+  st.settleProject(root / "default")
+  doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+  doAssert st.surveyOffers.len == 0, "startup wiring offered survey files"
+  for path in surveyPaths:
+    doAssert st.survey.findFile(path) >= 0, "startup did not load " & path
 
 proc begin(change: Switch; root: string): AppState =
   ## A run in the project `change` starts from; none for a first New or a first Open.
@@ -174,6 +210,35 @@ proc main*() =
     let unlisted = fx.dir / "unlisted.txt"
     copyFile(survey.r, unlisted)
 
+    let paths = @[survey.x, survey.s, record, survey.r]
+    let surveyPaths = @[survey.x, survey.s, survey.r]
+    checkSelections(paths, surveyPaths, record)
+    checkStartup(fx.dir / "startup", paths, surveyPaths)
+
+    block replacedListing:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckBrowse, paths: @[listed], showFirst: true)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: record, listFolder: true,
+        origin: coAgent)
+      doAssert st.settle(st.shownPath == record and not st.fileList.scanning and
+        st.jobs.active.len == 0)
+      doAssert st.surveyOffers == @[listed], "agent listing lost the user's survey offer"
+      st.checkNotLoaded(listed)
+
+    block dropWhileOpening:
+      var st = initAppState()
+      defer: st.shutdown()
+      let root = fx.dir / "drop-start"
+      st.keepDefaultProjectIn(root)
+      st.openStartupProject(none(string), coWindow, @[])
+      st.apply Command(kind: ckBrowse, paths: @[listed], showFirst: true, projectDrop: true)
+      doAssert st.surveyOffers.len == 0 and not st.fileList.scanning
+      st.settleProject(root / "default")
+      doAssert st.settle(not st.fileList.scanning and st.jobs.active.len == 0)
+      doAssert st.surveyOffers == @[listed], "a drop waiting for the project was not offered"
+      st.checkNotLoaded(listed)
+
     block projectChange:
       checkProjectChange(fx.dir / "projects", record, listed, unlisted)
 
@@ -253,13 +318,15 @@ proc main*() =
           not st.fileList.scanning)
         doAssert st.takeSurveyOffers() == @[unlisted], "busy import refused an open probe"
         doAssert st.importing
+        st.apply Command(kind: ckBrowse, paths: @[listed], showFirst: true, projectDrop: true)
+        doAssert st.settle(st.fileList.folder == folder and not st.fileList.scanning)
+        doAssert st.takeSurveyOffers() == @[listed], "busy import refused a dropped survey"
         for entry in st.log.since(before):
           doAssert Busy notin entry.text, "a window offer logged a busy refusal"
 
-        # The last show listed a new folder. Exercise both direct-load routes there.
-        doAssert st.settle(st.listedSurvey(unlisted) and not st.listedSurvey(listed)),
-          "the opened file's folder was not listed"
-        for path in [unlisted, listed]:
+        # The drop listed its folder. Exercise both direct-load routes there.
+        doAssert st.listedSurvey(listed) and not st.listedSurvey(unlisted)
+        for path in [listed, unlisted]:
           let beforeAgent = st.log.nextSerial
           st.apply Command(kind: ckShowFile, panel: MainPanel, path: path, origin: coAgent)
           let probe = "Open " & path.extractFilename

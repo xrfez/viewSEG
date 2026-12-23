@@ -788,7 +788,8 @@ proc main*() =
       doAssert rows[0]["available"].getBool == shown, message
       doAssert rows[0]{"whyNot"}.getStr == (if shown: "" else: "No file rows"), message
       doAssert rows[0]["explain"].getStr ==
-        "Select a file to show it, or load it if it is a survey file."
+        "Select a file to show it. A survey file opens in Import survey, or is read again " &
+          "if it is on the map."
 
     checkRow(FileEntry(name: "survey.sps", path: "/records/survey.sps", kind: fkSpsSource),
       true, "an SPS-only folder has a selectable file row")

@@ -1,5 +1,5 @@
 ## The "Import survey" window (Project > Survey > Import survey): a survey's files
-## put on the map (as File > Open loads them) and matched to an open file's
+## put on the map and matched to an open file's
 ## traces, in memory (`ckJoin`, `core/join`; the code keeps parseSEG's word,
 ## the join); with no file open, put on the map only.
 ##

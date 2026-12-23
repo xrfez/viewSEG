@@ -338,7 +338,8 @@ proc browseFirst*(g: var ProjectGap; paths: sink seq[string]; quiet: bool) =
   ## Startup paths precede files requested while the job was checking them. They
   ## wait for the project's survey check and any restore.
   if paths.len > 0:
-    g.waiting.insert(Command(kind: ckBrowse, paths: paths, showFirst: not quiet, quiet: quiet), 0)
+    g.waiting.insert(Command(kind: ckBrowse, paths: paths, showFirst: not quiet, quiet: quiet,
+      atStart: true), 0)
     g.startupBrowse = true
 
 proc waitFor*(g: var ProjectGap; cmds: openArray[Command]) =
