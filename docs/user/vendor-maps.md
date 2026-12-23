@@ -66,13 +66,12 @@ viewSEG carries that block in memory too. These two maps are the library's as we
 Opening or closing a project loads the maps again, and so does **Tools > Reload vendor maps**:
 a map dropped in while viewSEG runs is used without a restart, and the files already open
 show the new decode (the Vendor tab of the Headers window, File headers). Reading the folders
-happens in the background. If files are open and the reload adds, removes or changes a
-map, Messages shows one reminder that the files keep the layout they were opened with.
-This includes editing a map in place or removing the last map. The reload compares the
-loaded maps' parsed contents, ignoring whitespace, comments, and filenames.
-When an open file can be reopened, the reminder points to
-**File > Reopen with options...** to apply the current layout to its receiver and source
-positions in geometry checks and station moves.
+happens in the background. When a reload adds, removes or changes a map, Messages shows a
+summary even with no file open. If files are open, Messages also reminds you that they keep
+the layout they were opened with. The reload compares the loaded maps' parsed contents,
+ignoring whitespace, comments, and filenames. When an open file can be reopened, the
+reminder points to **File > Reopen with options...** to apply the current layout to its
+receiver and source positions in geometry checks and station moves.
 
 ## What the window shows
 

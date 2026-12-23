@@ -1503,11 +1503,11 @@ proc refetchVendorLines(state: var AppState) =
 
 proc takeVendor(state: var AppState; m: sink Msg) =
   # Installs the registry under the project's rule and reports the load.
-  # Changed map content gets a layout reminder while files are open.
+  # Changed map content gets a summary, with a layout reminder while files are open.
   if m.vendorGen < state.vendor.asked: return # a newer load is on its way
   state.vendor.job = NoJob
-  let remindLayout = state.sessions.len > 0 and
-    not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
+  let mapsChanged = not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
+  let remindLayout = mapsChanged and state.sessions.len > 0
   state.vendor.load = move m.vendorLoad
   inc state.vendor.gen
   template load: untyped = state.vendor.load
@@ -1537,7 +1537,7 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   # same maps is quiet)
   for (_, text, _) in said:
     if text != reminder: signature.add text & "\n"
-  if remindLayout or state.vendor.loud or signature != state.vendor.lastSaid:
+  if mapsChanged or state.vendor.loud or signature != state.vendor.lastSaid:
     for (severity, text, file) in said:
       # (no map anywhere is said once, however many loads find none)
       if text.startsWith("No vendor header maps found") and state.vendor.saidNone: continue

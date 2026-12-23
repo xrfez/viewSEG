@@ -40,6 +40,7 @@
 ## Suppressing a repeated message signature hid a second edit on a quiet reload.
 ## Hashing condition line numbers or including source paths in map equality made a comment
 ## above a conditional field and a file rename report changes on quiet reloads.
+## Gating content changes on an open file hid the summary after closing the last file.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[receivergather, state, vendormaps]
@@ -313,6 +314,44 @@ proc main*() =
       if not sameMaps(st.vendorLoad.maps, copyLoad.maps):
         problems.add "the same map in two folders compared as changed"
       doAssert problems.len == 0, problems.join("\n")
+
+    block quietReloadAfterLastFileClosed:
+      const Summary = "1 vendor header map loaded: 1 beside the program."
+      let dir = fx.dir / "closed"
+      let folders = @[VendorFolder(dir: dir, origin: voProgram)]
+      dir.put "last.nif", map("last", "interval")
+      var st = initAppState()
+      defer: st.shutdown()
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 1)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let beforeLoud = st.lines.len
+      st.apply Command(kind: ckReloadVendors)
+      doAssert st.settle(st.vendorGen == 2)
+      doAssert st.lines[beforeLoud .. ^1] == @[Summary],
+        "a loud reload of unchanged maps with a file open said more than the summary"
+
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0)
+
+      dir.put "last.nif", map("last", "interval", intervalOffset = Intervals + 2)
+      let beforeEdit = st.lines.len
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 3)
+      let afterEdit = st.lines
+      doAssert afterEdit[beforeEdit .. ^1].countIt(it == Summary) == 1,
+        "a quiet reload after closing the last file did not say the changed map summary"
+      doAssert afterEdit.len == beforeEdit + 1,
+        "a quiet reload after closing the last file said more than the summary"
+
+      st.setVendorFolders(folders)
+      doAssert st.settle(st.vendorGen == 4)
+      doAssert st.lines == afterEdit, "a second quiet reload repeated the changed map summary"
+
+      st.apply Command(kind: ckReloadVendors)
+      doAssert st.settle(st.vendorGen == 5)
+      doAssert st.lines[afterEdit.len .. ^1] == @[Summary], "a loud reload lost its summary"
 
     block mapOrderIsNoChange:
       let a = fx.dir / "orderA"
