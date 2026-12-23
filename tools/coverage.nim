@@ -143,7 +143,9 @@ const
       "not processSEG's",
     "recordedPct": "processSEG's calculation (core/vibanalysis); the report field holds its result",
     "recordSamples": "the correlated view's raw record length (core/correlateview), " &
-      "not processSEG's flow op"}
+      "not processSEG's flow op",
+    "intervalUs": "parseSEG's is called (a file's, a trace's keys'); processSEG's reads " &
+      "a stack accumulator, which the viewer does not keep"}
     ## Library names `src/` names for something of its own too (a field, its
     ## own proc), each checked by hand, with what src/ does with them: a text
     ## search cannot tell them from the library's (`check`)

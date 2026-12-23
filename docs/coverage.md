@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.26.0: capabilities | names | processSEG 0.18.0: capabilities | names |
+| Status | parseSEG 0.27.0: capabilities | names | processSEG 0.19.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 73 (30 in part) | 262 | 63 (34 in part) | 353 |
 | `internal` | 25 | 77 | 10 | 94 |
-| `planned` | 31 | 205 | 32 | 305 |
+| `planned` | 31 | 205 | 34 | 312 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 23 | 339 | 7 | 77 |
-| all | 154 | 891 | 113 | 834 |
+| `not applicable` | 23 | 339 | 7 | 80 |
+| all | 154 | 891 | 115 | 844 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -370,8 +370,9 @@ name, so these are building blocks for code that works on raw headers.
 | NMO with stretch mute | `initNmoParams`, `applyNmo`, `nmoInto`, `nmoSlothInto`, `NmoParams` (`interp`, `maxStretch`, `taperMs`), `nmoWorkspace`, `vrmsToSloth` | NMO preview on CMP gathers with a velocity slider | planned |
 | CMP bins (header CDP, line, 3D grid, inline/crossline) | `cdpBinning`, `lineBinning`, `inlineCrosslineBinning`, `binOf`, `binAt`, `location`, `Binning` (`inlines`, `is3D`), `BinningKind`, `BinLocation`, `binsInto`, `locationOf` | Bin grid setup for fold maps and stacks; bin grid layer on the map | planned |
 | A stored fold grid from survey positions | `gridBinning` | A job-count commit stores the map's survey fold grid and later commits bin on it | built |
-| Stack accumulation | `initStackAccumulator`, `add`, `addLive`, `merge`, `stackInto`, `foldInto`, `finishInto`, `StackAccumulator` (`bins`, `startMs`, `foldAt`, `sumAt`, `tracesAt`, `cmpXAt`, `cmpYAt`, `addMidpoint`), `stackMemory`, `FoldNorm`, `liveSpan` | The brute stack window (`bruteStack` accumulates) | not applicable (`bruteStack` stacks a file, a range or a selection itself) |
+| Stack accumulation | `initStackAccumulator`, `add`, `addLive`, `merge`, `stackInto`, `foldInto`, `finishInto`, `StackAccumulator` (`bins`, `startMs`, `foldAt`, `sumAt`, `tracesAt`, `cmpXAt`, `cmpYAt`, `addMidpoint`, `intervalUs`, `skipped`, `failed`), `stackMemory`, `FoldNorm`, `liveSpan` | The brute stack window (`bruteStack` accumulates) | not applicable (`bruteStack` stacks a file, a range or a selection itself) |
 | Brute stack of a file, with progress and cancel | `bruteStack`, `BruteStackOptions`, `bruteStackMemory`, `StackResult`, `initBruteStackOptions` | Brute stack window; memory estimate before it starts | planned |
+| Brute stack of several files into one, each trace corrected on its way in | `bruteStackInto`, `TraceCorrection`, `finishBruteStack` | Brute stack window: the files of a line or a survey stacked together, with the polarity and time corrections the project holds | planned |
 | Stack written as SEG-Y | `writeStack`, `stackKeys`, `stackOverrides`, `maxFold` | Save stack as SEG-Y | planned |
 
 ### QC
@@ -385,6 +386,7 @@ name, so these are building blocks for code that works on raw headers.
 | Neighbour groups and supported offset range | `stationLines`, `expectedRange`, `RuleGeometry`, `RangeBins`, `RangeBinTraces`, `RangeShare`, `RangeSupportedPercentile` | First-break overlay: lines for neighbour comparisons and the offsets where breaks are expected | built |
 | First-break verdicts and model checks | `applyRule`, `BreakRule`, `LeanKind`, `LimitFloorMs`, `LimitSigmas`, `StationSigmas`, `NeighbourCount`, `NeighbourReach`, `MinNeighbours`, `DriftMinTraces`, `FarOffMaxMs`, `MismatchSigmas`, `StatementFloorMs`, `StatementSigmas`, `LeanMinSpanDeg`, `LeanMinTraces`, `MinLeanEigen` | First-break overlay, map filters and agent control: per-trace flags, record limits, supplied-model mismatch and residual lean | built |
 | Refraction fit per shot (swapped receivers, misplaced source) | `fitShot`, `ShotFitParams`, `ShotFit` (`suspect`, `asymmetryMs`, `v1`, `v2`), `RefractionModel` | View → First-break overlay: a bar across each trace at the time the model fitted to the confident picks expects the first break (`ShotFit.modelMs`, at the offsets the survey or the file gives), a line to the pick where they differ, and both times in the status bar; the same flags as the map's filters "first break off the model" and "first break off its neighbours" (Map > Layers > Filters, from the overlay's one result); the suspect traces and the survey QC issue list are planned | built (`fitShot`, `ShotFitParams`, `ShotFit`: the model's times); planned (the issue list, `RefractionModel`) |
+| A receiver's position from its own first breaks | `fitStation`, `StationFit`, `StationFitParams`, `StationFitWhy` (`sfSuggested`, `sfInPlace`, `sfNoBetter`, `sfTooFew`, `sfOneSided`, `sfAlongLine`, `sfBeyondReach`) | First-break overlay: a suggested position for a receiver whose breaks do not fit where it is planted, with how sure the picks make it and why there is none when there is none; the user decides | planned |
 | Robust start and trimmed model of first-break picks | `ConfidentPick`, `MadToSigma`, `TrimSigmas`, `TrimFloorMs`, `TrimRounds`, `MinTrimmedPicks`, `StartLines`, `MinSecondPicks`, `SecondGain`, `SecondGainMs`, `RestartSigmaShare`, `RestartSigmaFloorMs`, `ModelFn`, `Trimmed`, `median`, `robustSigma`, `lineFit`, `medianIfCloser`, `medianLineStart`, `trimmedModel`, `keepSecond` | View → First-break overlay: which confident picks the model is fitted to, a second segment kept only when it is the better fit | built |
 | Windowed SNR per trace | `windowSnrInto`, `WindowSnrParams`, `windowPowersInto`, `WindowPowers`, `unitSnrDb`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `SnrEstimator`, `DefaultSnrFloorDb` | First-break overlay: each trace's SNR about the record's model time and the record's median, in the status bar's first-break words, the key's tooltip and the agent's `picks` table (`windowPowersInto`, `WindowPowers`, `unitSnrDb`: an unrotated node's components summed; `WindowSnrParams`, `SnrEstimator`). Later: the QC limit, the map's filter and colour | built; planned (`windowSnrInto`, `powerSnrDb`, `windowSnrDb`, `meanPower`, `DefaultSnrFloorDb`: the limit, the map) |
 | Coherence SNR of a flattened gather | `coherenceSnrInto`, `coherenceSnrWorkspace` | SNR-against-time plot for an NMO or LMO flattened gather | planned |
