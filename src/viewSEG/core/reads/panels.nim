@@ -638,9 +638,6 @@ func joinedRelations*(state: AppState; session: SessionId): int =
   if j >= 0 and state.survey.joins[j].survey.relations > 0: j else: -1
 
 
-func surveyLengthUnit*(state: AppState): SurveyUnit
-
-
 func fileOffsetUnit(state: AppState; k: int): SurveyUnit =
   ## The unit the file names for the offsets of the record panel `panels[k]`: the import's
   ## when the file is joined, else its header's measurement system; not given when it names
@@ -657,9 +654,8 @@ func fileOffsetUnit(state: AppState; k: int): SurveyUnit =
 
 
 func layerUnit*(l: SurveyLayer): SurveyUnit =
-  ## The unit of a survey file's coordinates as they are on the map: the target's when they
-  ## were placed into it, else the file's own (`gridUnit`).
-  if not l.placed.noTarget and l.placed.placedUnit != suNotGiven: l.placed.placedUnit
+  ## Unit of the mapped positions from the target or source system, then the file's grid unit.
+  if l.placed.placedUnit != suNotGiven: l.placed.placedUnit
   elif l.gridUnit.known: unitOf(l.gridUnit)
   else: suNotGiven
 
@@ -667,15 +663,22 @@ func layerUnit*(l: SurveyLayer): SurveyUnit =
 func lengthUnitKnown(u: SurveyUnit): bool {.inline.} = u in {suMetres, suFeet, suUsFeet}
 
 
-func surveyLengthUnit*(state: AppState): SurveyUnit =
-  ## The unit of the project's survey, when it is a length: the one an import confirmed or
-  ## read from its headers, else the first survey file's; not given otherwise.
-  result = suNotGiven
+func positionUnit(state: AppState; allowed: set[SurveyUnit]): SurveyUnit =
   for j in state.survey.joins:
-    if result == suNotGiven and j.units.survey.lengthUnitKnown: result = j.units.survey
+    if j.units.survey in allowed: return j.units.survey
   for l in state.survey.layers.layers:
-    if result == suNotGiven and l.origin == loSurveyFile and l.layerUnit.lengthUnitKnown:
-      result = l.layerUnit
+    if l.origin == loSurveyFile and l.layerUnit in allowed: return l.layerUnit
+  result = suNotGiven
+
+
+func surveyPositionUnit*(state: AppState): SurveyUnit {.inline.} =
+  ## First known unit of a join, then of the survey layers, including angles.
+  state.positionUnit({suMetres..suDms})
+
+
+func surveyLengthUnit*(state: AppState): SurveyUnit {.inline.} =
+  ## First known length unit of a join, then of the survey layers, or `suNotGiven`.
+  state.positionUnit({suMetres, suFeet, suUsFeet})
 
 
 func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =

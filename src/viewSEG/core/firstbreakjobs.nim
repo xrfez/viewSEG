@@ -68,6 +68,7 @@
 
 import std/[algorithm, cpuinfo, math, options, os, sequtils, tables]
 import parseSEG
+from surveyunit import suNotGiven
 import processSEG/core/[pool, rows, types, workspace]
 import processSEG/pipeline
 import processSEG/filter/[design, iir]
@@ -270,7 +271,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     killed: openArray[int]; progress: BreakProgress = nil;
     off: openArray[uint8] = []; guide: BreakModel = BreakModel();
     pick: PickBasis = pbSmoothed; workers = 0; view: CorrelateView = CorrelateView();
-    shared: ptr ProcessPool = nil; gather = false; unitOff: openArray[int] = []): FirstBreaks =
+    shared: ptr ProcessPool = nil; gather = false; unitOff: openArray[int] = [];
+    positionUnit = suNotGiven): FirstBreaks =
   ## The first breaks of the record `traces` of `file` (at `path`), the
   ## traces in `killed` (file trace numbers, ascending) left out. Reads
   ## the record in place; raises `JobCancelledError` when `progress` says stop.
@@ -301,6 +303,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   of a shot's receiver lines: `stationLines` of the source stations), whatever order the
   ##   gather is shown in; a trace with no source station is in one line with the traces on its
   ##   side of the receiver, in order of offset. Shot statics are not removed (`GatherShotNote`).
+  ## - `positionUnit` is the unit of the joined survey positions, including angles.
   ## - `unitOff` are file trace numbers left out with `srUnit`: a gather's traces whose offset
   ##   is in another unit than the rest's (`core/receivergather`).
   ## - `workers` is the number of threads the filtering and picking of a chunk are shared among
@@ -764,18 +767,19 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
 
 proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
     traces: Slice[int]; to: Poster; gather = false; unitOff: seq[int] = @[];
-    view: CorrelateView = CorrelateView()): JobWork {.jobMaker.} =
+    view: CorrelateView = CorrelateView(); positionUnit = suNotGiven): JobWork {.jobMaker.} =
   ## The work of a job that finds the first breaks of record `key.gather`
   ## (`traces`) of open file `key.file` (`file`, at `path`) and posts them
   ## (`mkFirstBreaks`). Submitted with the file in `reads`. For a correlated `view` the
-  ## worker reads listen-time traces from the raw file.
+  ## worker reads listen-time traces from the raw file. `positionUnit` includes angles.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var found: FirstBreaks
     {.cast(gcsafe).}:
       ctx.setPhase "picking and fitting the first breaks"
       found = breaksOfRecord(file, path, traces, key.killed,
         proc (done, total: int): bool = ctx.progress(done, total), key.off, key.guide,
-        key.pick, view = view, gather = gather, unitOff = unitOff)
+        key.pick, view = view, gather = gather, unitOff = unitOff,
+        positionUnit = positionUnit)
       found.key = key
     discard ctx.progress(1, 1)
     clearCycleRoots()

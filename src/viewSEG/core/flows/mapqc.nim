@@ -18,7 +18,7 @@ import ../qclimits except AmplitudeParams
 from ../reads/files import editsAt, keyOf, shownKilled, templateTraces, traceRules
 from ../reads/panels import amplitudeInEffect, bytesOf, gatherKind, geometryUnitsOf, joinedOf,
   madeView, noiseInEffect, ownHeadersAt, positionToleranceSetting, sameView, shownBreaks,
-  stationsOf, viewOfPanel, wantsTemplate
+  stationsOf, surveyPositionUnit, viewOfPanel, wantsTemplate
 from ../reads/settings import stores
 from ../reads/spectra import ownKeyOf, shiftsOfTraces
 from ../reads/survey import derivedFailed, qcRelations, recordPanel, shownDomain,
@@ -176,15 +176,15 @@ proc followFirstBreaks(state: var AppState) =
     let traces = s.gathers[key.gather].traces
     for b in state.breaks:
       if b.key == key: have = true # computing, done or failed: an answer, never asked again
-    # the record's check is finding them itself (`RecordQc.picks`, guided by the record's fit):
-    # its answer is kept
+    # Keep the record check's own picks when it is already fitting this record.
     have = have or (not key.guide.given and state.recordQc.job != NoJob and
       state.recordQc.picks and state.recordQc.pickKey == key)
     if not have and s.findsFirstBreaks:
       var b = FirstBreaks(key: key, state: bkComputing, first: traces.a)
       b.job = state.jobs.submit(JobSpec(title: "Find the first breaks of the record shown",
         lane: jlBackground, auto: true, reads: @[s.path]), firstBreaksWork(s.filePtr, s.path,
-        key, traces, state.inbox.poster, s.gathered, s.gatherUnitOff, s.correlatedView))
+        key, traces, state.inbox.poster, s.gathered, s.gatherUnitOff, s.correlatedView,
+        state.surveyPositionUnit))
       state.breaks.add b
   # what each panel's overlay shows, made again only when its result or model changed
   var views: seq[BreakView]
@@ -590,7 +590,7 @@ proc followRecordQc(state: var AppState) =
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
   let minSnrDb = if mfLowSnr in filters: snr else: none(float64)
   var work = NoiseWork(on: samples and filters * NoiseFilters != {},
-    gather: state.sessions[i].gathered, unitOff: state.sessions[i].gatherUnitOff)
+    gather: s.gathered, unitOff: s.gatherUnitOff, positionUnit: state.surveyPositionUnit)
   var share = 0
   if work.on:
     work.settings = state.noiseInEffect.bounded

@@ -28,7 +28,7 @@ import ../app/[crsstate, gatheredits, gathersources, surveystate]
 from ../reads/helpers import plural
 from ../reads/files import gatherOf, recordsAccess, shownTraces, surveyLoaded
 from ../reads/linking import noPointNote, pointsOfTrace
-from ../reads/panels import fileList, joinedOf, layerUnit, surveyLengthUnit, surveyLoading,
+from ../reads/panels import fileList, joinedOf, layerUnit, surveyPositionUnit, surveyLoading,
   surveyMatchable
 from ../reads/settings import keeps, stores
 from ../reads/survey import copyKept, crsLocked, differingUnits, fileCrsLockedWords, gridFolders,
@@ -730,7 +730,7 @@ proc startReceiverGather*(state: var AppState; cmd: Command) =
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
     moves: state.stationMoves, cacheDir: state.indexCache, access: state.recordsAccess,
     surveyNotLoaded: state.inProject and state.project.surveyHeld and
-      state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
+      state.project.geometry.isNil, projectUnit: state.surveyPositionUnit)
   for i in 0 ..< state.fileList.entries.len:
     if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
       ask.files.add GatherFile(path: state.fileList.entries[i].path,

@@ -87,6 +87,8 @@ from missingjobs import MissingFile, MissingJobResult, MissingRun, NoSurvey, fin
   initMissingRun, missingOfSession, missingRel, missingUnread, noteMissing
 from missingreport import StationSide
 from qclimits import snrLimitOf
+from reads/panels import surveyPositionUnit
+from surveyunit import SurveyUnit
 from reads/survey import stationMovesRevision
 from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
@@ -137,6 +139,7 @@ type
   QualityJoin* = object
     ## What a scan joins: `survey`, read in place (nil: nothing is joined). The caller keeps it
     ## alive and unchanged until the work is back (the app's `holdRef`).
+    positionUnit*: SurveyUnit ## unit of the joined positions for first breaks
     survey*: ptr JoinedSurveyObj
     rules*: TraceRules
       ## the project's trace rules, as plain data: a trace one kills is counted as killed, as
@@ -310,7 +313,7 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
     amps: var seq[TraceAmplitude]; unread: openArray[int]; killed: HashSet[int];
     noise: NoiseSettings; outside: openArray[bool]; noisyJudged, weakJudged: var HashSet[int];
     workers: ptr ProcessPool; tick: BreakProgress; amplitude: AmplitudeParams;
-    br: var FirstBreaks): bool =
+    positionUnit: SurveyUnit; br: var FirstBreaks): bool =
   ## The map's noisy and weak test on the record `traces`, whose statistics are `amps`
   ## (`unread`: rows left out). Sets the flags in `amps`, and puts in `noisyJudged` the
   ## traces the test judged for noisy (not those in the exclusion area, ungrouped, of an
@@ -326,7 +329,7 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
   # Keep the record's SNR even when the noise check declines the record.
   try:
     {.cast(gcsafe).}:
-      br = breaksOfRecord(f, path, traces, off, tick, shared = workers)
+      br = breaksOfRecord(f, path, traces, off, tick, shared = workers, positionUnit = positionUnit)
       if br.state == bkFailed and cutWhy(f[]).len > 0:
         raise newException(IOError, br.why)
       result = true
@@ -444,7 +447,8 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     noise: NoiseSettings; minSnrDb: Option[float64]; it: ItemContext; workers: ptr ProcessPool;
     relation: ptr SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch;
     templates: bool; amplitude: AmplitudeParams; job: ptr JobCountInputsObj;
-    survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; feeds: var seq[JobGatherFeed]) =
+    survey: ptr SurveyGeometry; receivers: ptr ReceiverRows; positionUnit: SurveyUnit;
+    feeds: var seq[JobGatherFeed]) =
   ## Measures the file into `b`. With a `relation` (the relation records of `domain`) and
   ## `noise.templateOnly`, only the traces the record's template lists are measured: the
   ## others are counted as left out (`leaveOut`), as the map's check marks them, and apart
@@ -542,7 +546,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
         true
       var br = FirstBreaks()
       if judgeRecord(f, path, g, rec, skip, killed, noise, outside, noisyAt, weakAt, workers,
-          tick, amplitude, br):
+          tick, amplitude, positionUnit, br):
         for i in 0 ..< rec.len: held[g.a - heldFrom + i] = rec[i]
       if job != nil:
         feeds.add jobFeed(f, g, held.toOpenArray(g.a - heldFrom, g.b - heldFrom), missedAll,
@@ -585,6 +589,7 @@ type
     derived: ptr OnceGeometry ## the O records derived, shared by the preview or Add
     traceMatch: TraceMatch
     templates: bool ## the template is asked for, and some relation records are given
+    positionUnit: SurveyUnit
     join: ptr JoinedSurveyObj ## what is joined to each file (nil: nothing)
     survey: ptr SurveyGeometry ## its geometry (nil: no survey, only the moves)
     receiverRows: ptr ReceiverRows
@@ -735,7 +740,8 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
           var feeds: seq[JobGatherFeed] = @[]
           measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
             a.noise, a.minSnrDb, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
-            a.traceMatch, a.templates, a.amplitude, job, a.survey, a.receiverRows, feeds)
+            a.traceMatch, a.templates, a.amplitude, job, a.survey, a.receiverRows,
+            a.positionUnit, feeds)
           result.feeds = move feeds
           result.measured = true
           result.build = part[side]
@@ -930,7 +936,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
-      join: join.survey, survey: survey, rules: join.rules, job: st.job,
+      positionUnit: join.positionUnit, join: join.survey, survey: survey,
+      rules: join.rules, job: st.job,
       receiverRows: (if indexed: addr receiverRows else: nil))
     var seen = initHashSet[string]()
     var at: seq[int] = @[]
@@ -955,7 +962,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
           traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
-          join: args.join, survey: args.survey, rules: args.rules, job: args.job,
+          positionUnit: args.positionUnit, join: args.join, survey: args.survey, rules: args.rules,
+          job: args.job,
           receiverRows: args.receiverRows)
         for k in st.deferredAt: again.files.add args.files[k]
         st.deferred.setLen 0
@@ -1333,7 +1341,8 @@ proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; input
     sink.folderMoves = joined.moves
     sink.movesSeen = st.stationMovesRevision
     sink.movesSame = true
-  let join = QualityJoin(survey: addr joined[], rules: st.traceRules)
+  let join = QualityJoin(survey: addr joined[], rules: st.traceRules,
+    positionUnit: st.surveyPositionUnit)
   # (no O file loaded: the O records are derived from the X records, as the Missing window says)
   let jobCounts = JobCountScan(inputs: addr inputs[],
     receiversDerived: st.survey.listedLayer(rdReceiver) < 0)
@@ -1455,7 +1464,8 @@ proc startJobCountAdd(st: var AppState; cmd: Command): string =
   let access = st.recordsAccess
   let scan = AddScan(mine: mine, snap: snap, cacheDir: cacheDir, noise: noise,
     forced: forced, choice: choice, traceMatch: traceMatch, amplitude: amplitude,
-    xAt: x.addrOf, oAt: o.addrOf, join: QualityJoin(survey: joined.addrOf, rules: rules),
+    xAt: x.addrOf, oAt: o.addrOf, join: QualityJoin(survey: joined.addrOf, rules: rules,
+      positionUnit: st.surveyPositionUnit),
     derived: derived, access: access, survey: survey)
   let sink = CountSink()
   let scratchDir = if mine.scratchDir.len > 0: mine.scratchDir else: cacheDir

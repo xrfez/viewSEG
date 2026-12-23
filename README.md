@@ -108,7 +108,8 @@ The Edit menu [transfers a source file's trace edits](docs/plot-window.md#handin
 as CSV or NIF.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
-each picked break against a refraction model. It uses processSEG's rule to flag traces off
+each picked break against a refraction model. The overlay and receiver gathers share the
+unit of the survey positions, including degrees. It uses processSEG's rule to flag traces off
 the model or off their neighbours, on shot records and receiver gathers. It shows
 signal-to-noise ratios for traces and complete unrotated nodes, including nodes with unnamed
 axes, and measures correlated views too.

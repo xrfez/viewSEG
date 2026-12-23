@@ -58,6 +58,7 @@ import processSEG/pipeline
 import processSEG/qc/[amplitude, exclusion, record]
 import components, correlateread, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, inbox, jobs,
   geometryqc, itempool, mapkinds, noisearea, processing, relationcheck, session, threads
+from surveyunit import SurveyUnit
 from qualityreport import TemplateUnknown, tuNoStation, tuNoSources, tuNoRecord, tuByChannel
 
 export geometryqc, mapkinds, relationcheck.placeTraces
@@ -114,11 +115,12 @@ const
 
 type NoiseWork* = object
   ## The noisy-trace test's settings and the first-break inputs shared with low SNR.
-  on*: bool          ## run it (a filter of `NoiseFilters` is on)
+  on*: bool                 ## run it (a filter of `NoiseFilters` is on)
   settings*: NoiseSettings
-  key*: BreakKey     ## the first breaks it needs: the record, its keys, its killed traces
-  gather*: bool      ## the record is a receiver gather (`breaksOfRecord`)
-  unitOff*: seq[int] ## its traces left out for their offset's unit (`breaksOfRecord`)
+  key*: BreakKey            ## the first breaks it needs: the record, its keys, its killed traces
+  gather*: bool             ## the record is a receiver gather (`breaksOfRecord`)
+  positionUnit*: SurveyUnit ## unit of the joined positions, including angles
+  unitOff*: seq[int]        ## its traces left out for their offset's unit (`breaksOfRecord`)
   shared*: FirstBreaks
     ## the record's first breaks when they exist (`bkDone`): used, not found again; else
     ## the job finds them and posts them
@@ -518,7 +520,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
             br = breaksOfRecord(file, path, traces, noise.key.killed,
               proc (done, total: int): bool = ctx.progress(done, 2 * total), noise.key.off,
                 noise.key.guide, noise.key.pick, view = view, gather = noise.gather,
-                unitOff = noise.unitOff)
+                unitOff = noise.unitOff, positionUnit = noise.positionUnit)
             br.key = noise.key
             found = br
             picked = true

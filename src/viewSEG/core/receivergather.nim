@@ -140,7 +140,7 @@ type
       ## the way to the records database, asked what is remembered of the files (none: nothing
       ## is remembered in this run)
     surveyNotLoaded*: bool ## the project has a survey that is not loaded (said in the result)
-    projectUnit*: SurveyUnit ## the unit of the project's survey, `suNotGiven` for none
+    projectUnit*: SurveyUnit ## unit of the survey positions, including angles
     maxTraces, maxBytes, budget: int ## the limits, as `gatherWork` found them
 
   GatherTrace* = object

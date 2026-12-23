@@ -144,7 +144,8 @@ offset units a survey layer, a break and a station move are shown in. It also re
 first-break result a record panel shows, whether that panel's drive is slow, the break view
 those picks are shown as, the picks as that panel's overlay shows them (`shownBreaks`),
 and whether that view is cached (`shownBreaksKept`). Both `breakOffsetUnit` overloads read
-the offset unit here. `SurveyStatus`, `surveyStatus` and `surveyStatuses` say what the
+the offset unit here. `surveyPositionUnit` gives receiver gathers and first breaks the unit of
+the joined positions or survey layers, including angles. `SurveyStatus`, `surveyStatus` and `surveyStatuses` say what the
 survey did for a trace of a matched file.
 It also holds what a panel or the Files and Headers windows wait for when a drive does not
 answer (`WaitKind`, `Waiting`, `waiting`, `headersWait`, `listingWait`, `words`), a panel's

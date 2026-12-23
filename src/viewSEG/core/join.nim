@@ -80,10 +80,10 @@ type
       ## and how its traces find their channels
 
   JoinUnits* = object
-    ## The units of a join's coordinates: as the user chose them, or what
-    ## the headers say, worked out by the import from the files it reads
+    ## Units of joined positions after placement. Before placement the user chooses them or
+    ## the import reads them from the headers
     ## (`...FromHeaders`: never a guess made before they were read).
-    survey*: SurveyUnit ## the survey files': the coordinates the join gives
+    survey*: SurveyUnit ## unit of the positions the join gives, including angles
     file*: SurveyUnit ## the seismic file's own: the coordinates its headers give
     surveyFromHeaders*: bool
       ## `survey` is what the survey files' headers say (`surveyUnitsSaid`),
@@ -524,11 +524,11 @@ func resolved*(u: JoinUnits; heads: openArray[SurveyHead]; headers: SurveyUnit):
   if u.fileFromHeaders: result.file = fileUnitOf(headers, result.survey).unit
 
 func resolved*(u: JoinUnits; survey: JoinSurvey; headers: SurveyUnit): JoinUnits =
-  ## Resolves the header units and uses the project length unit for placed survey positions.
+  ## Resolves the header units and uses the placed unit, including angles, for survey positions.
   result = u.resolved(survey.heads, headers)
   for entry in survey.coords:
     let report = entry.report
-    if not report.noTarget and report.placedUnit in {suMetres, suFeet, suUsFeet}:
+    if report.placedUnit != suNotGiven:
       if result.survey != report.placedUnit:
         result.survey = report.placedUnit
         result.surveyFromHeaders = false

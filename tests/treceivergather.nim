@@ -103,12 +103,16 @@
 ## on a damaged part lost the gather's warning.
 ## With the GatherRunning refusal removed from startReceiverGather, "the second ask was not
 ## refused" (a second gather job started).
+## With only length units passed through, a survey placed in degrees still said metres.
+## Ignoring placement lost the unit on the join and on its layer after closing the file.
+## Omitting either length filter admitted degrees as a length.
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import processSEG/synth
-import viewSEG/core/[components, cutfile, edits, filesystem, firstbreaks, jobs, join,
+import viewSEG/core/[components, crsdef, cutfile, edits, filesystem, firstbreaks, jobs, join,
   receivergather, session, state, stationmoves, tracerules]
+from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
 import utils/[fixtures, steps, waiting]
@@ -357,11 +361,67 @@ proc moveStation(st: var AppState; x, y: float64; fromTime = NaN; forget = false
     moveX: x, moveY: y, moveHasFrom: not fromTime.isNaN,
     moveFrom: (if fromTime.isNaN: 0.0 else: fromTime), moveForget: forget)
 
+proc angularOffsets(fx: Fixtures; target: bool; join: HeaderCoordinates) =
+  let name = "angles-" & $target & "-" & $join
+  let dir = fx.dir / name
+  createDir(dir)
+  let feet = dir / "1-feet.sgy"
+  breakFile(feet, 1, 100, 2)
+  breakFile(dir / "2-metres.sgy", 2, 500, 1)
+  breakFile(dir / "3-metres.sgy", 3, -20, 1)
+  let stations = if target: fx.mapSps else: (fx.dir / (name & ".s"), fx.dir / (name & ".r"))
+  if not target:
+    let headers = @[SpsHeader(code: "00", data: "SPS 2.1;")]
+    var sources = SpsFile(headers: headers)
+    var receivers = SpsFile(headers: headers)
+    for i in 1..3:
+      sources.points.add SpsPoint(kind: pkSource, line: 1, point: 1000.0 + float64(i),
+        index: 1, easting: -99.0, northing: 50.0 + float64(i) / 10,
+        dayOfYear: -1, hour: -1, minute: -1, second: -1)
+    receivers.points.add SpsPoint(kind: pkReceiver, line: 100, point: 105, index: 1,
+      easting: -99.0, northing: 50.0, dayOfYear: -1, hour: -1, minute: -1, second: -1)
+    doAssert writeSps(sources, stations[0]).len == 0
+    doAssert writeSps(receivers, stations[1]).len == 0
+  var st = initAppState()
+  defer: st.shutdown()
+  st.rememberFilesIn(fx.dir / ("config-" & name))
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: feet)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  st.apply Command(kind: ckNewProject, projectPath: fx.dir / ("project-" & name),
+    dataFolders: @[dir])
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+  if target:
+    st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:4326")
+    doAssert st.settle(st.sayings("(EPSG:4326), in degrees") > 0)
+  let code = if target: "EPSG:32614" else: "EPSG:4326"
+  for path in [stations[0], stations[1]]:
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path, code: code, byHand: true))
+    var picked = CrsDef()
+    doAssert st.settle(st.crsChoices.chosenFor(path, picked))
+  st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
+    JoinFile(path: stations[0], kind: jkSps), JoinFile(path: stations[1], kind: jkSps),
+    JoinFile(path: fx.mapXps, kind: jkSps)], joinOptions: JoinOptions(coordinates: join),
+    joinUnits: JoinUnits(surveyFromHeaders: true, fileFromHeaders: true))
+  doAssert st.settle(st.project.survey == srLoaded and st.project.surveyHeld and
+    not st.importing and st.jobs.active.len == 0), $st.joinReport.words
+  doAssert st.joins.len == 1, $st.joinReport.words
+  let unit = st.surveyPositionUnit
+  doAssert st.joins[0].units.survey == suDegrees, "join unit was " & $st.joins[0].units.survey
+  doAssert unit == suDegrees, "position unit was " & $unit
+  doAssert st.surveyLengthUnit == suNotGiven, "join angle accepted as length"
+  st.apply Command(kind: ckClose, file: st.sessions[0].id)
+  doAssert st.settle(st.joins.len == 0)
+  doAssert st.surveyPositionUnit == suDegrees, "layer unit was " & $st.surveyPositionUnit
+  doAssert st.surveyLengthUnit == suNotGiven, "layer angle accepted as length"
+
 proc main*() =
   sensorRules()
   mainThread = getThreadId()
   initLock touchLock
   withFixtures fx:
+    block angularSurvey:
+      for target in [false, true]:
+        angularOffsets(fx, target, hcFill)
     let (sps, _) = (fx.mapSps, 0)
     let xps = fx.mapXps
     let dir = fx.dir / "shots"
