@@ -663,8 +663,10 @@ and Change if the underlay lasts only for the session. Only the user can set the
 an underlay they added.
 
 When files are waiting in the Files window, OK, Use or a double-click on a result
-sends one load request for the waiting survey files. At most 32 choices are kept.
-With 33 waiting files, the first choice is dropped and its file stays waiting.
+sends one load request for the waiting survey files. At most 32 files keep a choice,
+including files already loaded. Messages names the oldest choices dropped to make room.
+A waiting file whose choice is dropped stays waiting. With 33 waiting files and no
+other file with a choice, this happens to the first waiting file.
 If survey work is running, the choice is recorded and the load is refused.
 When survey work ends, ask the user to apply the choice again or send `load survey`
 for each waiting file. The `choose crs` command sets the system for one file and

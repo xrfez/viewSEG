@@ -466,8 +466,9 @@ proc shotTableAccess*(state: AppState): RecordsAccess
 func recordsWanted*(state: AppState): string
 
 proc shotTableAccess*(state: AppState): RecordsAccess =
-  ## The way to the project's shot table: none when that database is not the one open,
-  ## or when the project's id cannot be read (every project is given one at open).
+  ## Gives access to the project's shot table when its own database is open.
+  ## A project with no id field gets an id at open. With a malformed id the project
+  ## opens without an id, so this accessor returns no database access.
   result = RecordsAccess()
   if not state.inProject: return
   if not isProjectId(state.project.doc.id): return

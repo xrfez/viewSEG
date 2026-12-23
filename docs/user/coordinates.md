@@ -59,11 +59,14 @@ is cleared (Project > Survey > Clear survey)." Clear the survey and load it agai
 The chooser does not open by itself. The Files window shows a line naming the waiting
 files (at most 3, then a count), and its **Choose system...** button opens the chooser
 on the geographic systems. Pick the system they are in and press **OK** to choose it
-for the waiting files and request a load onto the map. At most 32 choices are kept,
-so with 33 waiting files the first choice is dropped and its file stays waiting.
+for the waiting files and request a load onto the map. At most 32 files keep a choice,
+including files already loaded. **Messages** names the oldest choices dropped to make room.
+A waiting file whose choice is dropped stays waiting. With 33 waiting files and no
+other file with a choice, this happens to the first waiting file.
 If survey work is running, the choice is recorded and the load is refused. Open
-**Choose system...** and press **OK** again when the work ends. Run **Import survey**
-again to match the loaded survey to traces.
+**Choose system...** and press **OK** again when the work ends. If **Import survey**
+refused the files while a seismic file was open, run it again with that file open to
+match the loaded survey to its traces.
 
 **Cancel** closes the chooser and the files stay waiting on the Files window line. Nothing
 is written to **Messages**.

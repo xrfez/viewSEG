@@ -435,9 +435,10 @@ func waitingForCrs*(state: AppState): seq[string] =
   state.crs.waitingForCrs.filterIt(not state.surveyLoading(it))
 
 proc chooseWaitingCrs*(state: var AppState; code: string) =
-  ## Looks up `code` for all files waiting in the Files window and records the choices
-  ## before requesting a load. If other survey work is running, the load is refused
-  ## and the files stay waiting.
+  ## Looks up `code` for all files waiting in the Files window. For a geographic
+  ## system, records the choices and requests a load. A non-geographic system is
+  ## refused. If other survey work is running, the load is refused. In both cases
+  ## the files stay waiting.
   state.crs.chooseWaiting(code, state.waitingForCrs, state.jobs, state.log, state.inbox)
 
 proc projectCrs*(state: var AppState; cmd: Command) =

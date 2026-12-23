@@ -34,6 +34,7 @@
 ## Omitting underlay from the chooser advice fails "crs.query omits a way to set a system".
 ## The old promise that every waiting file loads fails the conditional batch request check.
 ## Replacing "When files are waiting in the Files window" with "In the Files window" also fails it.
+## The old limit advice fails "crs.use omits earlier choices in the limit".
 ## Leaving the generic retry advice fails the check for "load survey" on each waiting file.
 ## With the Files window advice back in explain, "crs.use changed the tooltip" fails.
 ## Dropping the source read failure or the advice to gather again left a null marks
@@ -1083,9 +1084,11 @@ proc crsOptionsNamed() =
         doAssert ("When files are waiting in the Files window, OK, Use or a double-click " &
           "on a result sends one load request") in words,
           id & " omits the conditional batch request"
-        doAssert "At most 32 choices are kept" in words and
-          "the first choice is dropped and its file stays waiting" in words,
-          id & " omits the choice limit and its effect"
+        doAssert "At most 32 files keep a choice, including files already loaded" in words and
+          "Messages names the oldest choices" in words, id & " omits earlier choices in the limit"
+        doAssert "A waiting file whose choice is dropped stays waiting" in words and
+          "With 33 waiting files and no other file with a choice" in words,
+          id & " omits the condition and effect of the 33-file example"
         doAssert "the choice is recorded and the load is refused" in words,
           id & " omits the refusal during survey work"
         doAssert "send \"load survey\" for each waiting file" in words,

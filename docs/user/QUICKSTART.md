@@ -2133,8 +2133,10 @@ project's coordinate system on a guess. The load is refused ("... its headers na
 use Choose system... in the Files window."). Nothing opens by itself. The Files window shows
 one line naming the waiting files of that load (at most 3, then a count), with
 **Choose system...**. Press it, pick the geographic system they are in and press **OK** to
-choose it for the waiting files and request a load onto the map. At most 32 choices are kept,
-so with 33 waiting files the first choice is dropped and its file stays waiting.
+choose it for the waiting files and request a load onto the map. At most 32 files keep a choice,
+including files already loaded. **Messages** names the oldest choices dropped to make room.
+A waiting file whose choice is dropped stays waiting. With 33 waiting files and no
+other file with a choice, this happens to the first waiting file.
 If survey work is running, the choice is recorded and the load is refused. Open
 **Choose system...** and press **OK** again when the work ends. viewSEG does not check that
 the files are in the chosen system. **Cancel** changes nothing: they

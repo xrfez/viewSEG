@@ -129,10 +129,10 @@ proc forgetPastLimit(path: string; log: var MessageLog) =
 
 proc chooseWaiting*(crs: var CrsState; code: string; files: seq[string]; jobs: var Jobs;
     log: var MessageLog; inbox: var Inbox) =
-  ## Choose system...'s OK: `code` is looked up once, on a job; its answer is chosen for
-  ## each of `files` (those waiting at the click), and they load together
-  ## (`CrsTail.waited`). A system that is not geographic is not chosen, and they wait on.
-  ## A newer choice makes this one stale. A window's choice: kept.
+  ## Looks up `code` once on a job for the files waiting at the click. A geographic
+  ## choice is kept up to `MaxCrsChoices` and requests a load (`CrsTail.waited`).
+  ## A non-geographic system is refused. While survey work is running, the load is
+  ## refused. In both cases the files stay waiting. A newer request supersedes this one.
   if files.len > 0:
     let why = crsCodeProblem(code)
     if why.len > 0:
