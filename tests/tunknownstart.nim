@@ -23,6 +23,8 @@
 ## replies omitted the notice. Without the open and output notes, the counts were absent,
 ## including after the leap-second reread. Treating a source-header copy as a
 ## conversion failed "source-header output count".
+## With the log still saying how the start was written, the layout file's like-source
+## SEG-Y failed "layout output sentence" (its bytes 109-110 already held 700).
 
 import std/[assertions, json, math, options, os, sequtils, sets, strutils, times]
 import parseSEG
@@ -91,6 +93,32 @@ proc writeLate(path: string) =
   w.writeTrace(k, newSeq[float32](Samples))
   doAssert w.close().len == 0, "the late file was not written"
 
+proc storedDelay(path: string; trace: int): int =
+  ## Bytes 109-110 of trace `trace`, as a signed 16-bit big-endian value.
+  var f = openSeismic(path)
+  let at = int(f.traceEntry(trace).offset) + 108
+  f.close()
+  let bytes = readFile(path)
+  let u = int(uint8(bytes[at])) shl 8 or int(uint8(bytes[at + 1]))
+  if u >= 32768: u - 65536 else: u
+
+proc writeMovedDelay(path: string) =
+  # Three traces whose bytes 109-110 hold 700, and a Layout stanza that gives
+  # those bytes another name, so the delay reads as unknown.
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
+  w.addTextStanza("SEG", "Layout",
+    """<segy-layout><entry name="other2" byte="109" type="int2"/></segy-layout>""",
+    "text/xml")
+  for i in 0 .. 2:
+    var data = newSeq[float32](Samples)
+    for j in 0 ..< Samples: data[j] = float32(j + 1)
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs, k.t0Ms) = (7.0, float64(i + 1), 2000.0, 700.0)
+    if i == 1: (k.traceCode, k.status) = (5'i16, tsAuxiliary)
+    else: (k.traceCode, k.status) = (1'i16, tsLive)
+    w.writeTrace(k, data)
+  doAssert w.close().len == 0, "the layout file was not written"
+
 proc writeVibrator(path: string; unknown: openArray[int]) =
   # Three traces of one described channel set, then those of `unknown` renamed to a set the
   # record does not describe. A correlated copy can be written of this file's channel types.
@@ -158,7 +186,7 @@ proc gathered(jobs: Jobs; files: openArray[string]): Session =
 const
   UnknownWords = "unknown (drawn from 0)"
   OpenWords = "pair.sgd: the start time of 1 of 2 traces is not known; they are drawn from 0."
-  OutputWords = "1 trace with an unknown start time was written with a start of 0."
+  OutputWords = "1 trace has an unknown start time (drawn from 0)."
 
 proc body(reply: string): JsonNode =
   parseJson(parseJson(reply)["content"][0]["text"].getStr)
@@ -333,7 +361,7 @@ proc spoken(jobs: Jobs; root: string) =
     failures.add "exported log count"
   if sink.result.items[1].lines.anyIt("unknown start time" in it):
     failures.add "known-file output count"
-  if "2 traces with unknown start times were written with a start of 0." notin
+  if "2 traces have an unknown start time (drawn from 0)." notin
       sink.result.items[2].lines:
     failures.add "plural output count"
   let live = jobs.opened(path, "")
@@ -364,14 +392,38 @@ proc spoken(jobs: Jobs; root: string) =
   jobs.run(outputBatchWork(copied, RecordsAccess(), @[], addr saved[]))
   doAssert saved.result.written == 1, $saved.result
   doAssert saved.result.writtenTraces == 2
-  if "1 trace with an unknown start time was written with the original start headers (drawn from 0)." notin
-      saved.result.items[0].lines:
+  if OutputWords notin saved.result.items[0].lines:
     failures.add "source-header output count"
   var headersCopy = openSeismic(saved.result.items[0].destination, keys = true)
   defer: headersCopy.close()
   doAssert headersCopy.len == 2
   doAssert headersCopy.traceKeys(1).t0Ms.isNaN, "the original delay header was changed"
   doAssert failures.len == 0, failures.join(", ")
+
+proc layoutKept(jobs: Jobs; root: string) =
+  ## A SEG-Y whose Layout stanza gives bytes 109-110 another meaning, written
+  ## like its source: those bytes stay 700 and the log says only the count.
+  createDir(root / "layoutIn")
+  let src = root / "layoutIn" / "layout.sgy"
+  writeMovedDelay(src)
+  for t in 0 .. 2: doAssert storedDelay(src, t) == 700, "source byte " & $t
+  var raw = openSeismic(src, keys = true)
+  defer: raw.close()
+  doAssert raw.traceKeys(0).t0Ms.isNaN, "the layout still reads a delay"
+  let sink = BatchSink()
+  let ask = BatchAsk(root: src.parentDir, destRoot: root / "layoutOut",
+    options: OutputOptions(format: ofSegy),
+    items: @[BatchItem(source: src, relative: src.extractFilename)])
+  jobs.run(outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
+  doAssert sink.result.written == 1, $sink.result
+  let dest = sink.result.items[0].destination
+  var held = 0
+  for t in 0 .. 2:
+    let got = storedDelay(dest, t)
+    if got != 700: inc held
+  doAssert held == 0, "layout output changed bytes 109-110"
+  const sentence = "3 traces have an unknown start time (drawn from 0)."
+  doAssert sentence in sink.result.items[0].lines, sink.result.items[0].lines.join(" | ")
 
 proc main*() =
   withFixtures fx:
@@ -573,6 +625,7 @@ proc main*() =
       for i in 0..<every.len:
         doAssert every.startUnknown(i) and every.file.traceKeys(i).t0Ms == 0
     jobs.cancelOpen(path)
+    jobs.layoutKept(fx.dir)
 
 when isMainModule:
   main()

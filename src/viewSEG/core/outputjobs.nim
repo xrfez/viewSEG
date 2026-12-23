@@ -1597,12 +1597,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             for t in unknownStarts[]:
               if edits.has(teKilled, t): dec unknown
           if unknown > 0:
-            let traces = if unknown == 1: " trace with an unknown start time was"
-              else: " traces with unknown start times were"
-            let writtenHow = if like and segdOut:
-              " written with the original start headers (drawn from 0)."
-            else: " written with a start of 0."
-            lines.add $unknown & traces & writtenHow
+            let noun = if unknown == 1: "trace has" else: "traces have"
+            lines.add $unknown & " " & noun & " an unknown start time (drawn from 0)."
         for d in log: lines.add($d)
         for d in w.revisionNotes: lines.add($d)
         if correlating:

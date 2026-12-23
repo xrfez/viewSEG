@@ -2961,9 +2961,8 @@ holds, read-only, in four tabs:
 When a trace's start time is unknown, **Trace > Header** and **Trace > Data** label
 its column **unknown (drawn from 0)**. The label stays with copied columns and tables,
 including traces in receiver gathers and correlated records. **Messages** gives the
-affected trace count when the file opens. The output log counts the affected traces
-that were written with a start of 0. If the output copies the original SEG-D headers,
-the log gives the count and says those traces are drawn from 0.
+affected trace count when the file opens. The output log counts the affected
+traces, for every kind of output: "3 traces have an unknown start time (drawn from 0)."
 
 Above each header table, **Find** keeps the fields whose description, name or value holds
 what you type (**Clear** brings them all back). Click a value to see its field's bytes

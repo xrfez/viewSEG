@@ -2474,8 +2474,7 @@ the rule to the decoded keys. Receiver times, gain, picks and output built from
 keys therefore use the same start as a trace with a recorded delay of 0 ms.
 Messages counts the affected traces at open. The inspector and the agent's headers
 read use the session's indices for the trace's label. The output log counts affected
-traces that were kept. A SEG-D output that copies the source headers preserves
-what those headers say.
+traces, for every kind of output: "3 traces have an unknown start time (drawn from 0)."
 The correlation job borrows start indices under its file hold and copies them
 only into an owned result. A correlated view reads them from its raw source.
 
