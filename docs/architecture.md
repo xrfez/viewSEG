@@ -529,9 +529,6 @@ Vibrator analysis lives in these modules.
 made by the window. The file list can identify the kind immediately, or the open job
 can report it through `mkOpenSurvey`. The UI drains the holder each frame and offers the
 paths to Import survey. The window's Import action applies the survey admission checks.
-`forgetSurveyDraft` empties the holder with the draft when the survey is cleared or the
-project changes. A first New keeps the opens under way, but marks them `withdrawn`: one that
-turns out to be a survey file is offered only if it is asked for again.
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
 up to 256 KiB and previews the first 200 lines by default, then posts a preview or a

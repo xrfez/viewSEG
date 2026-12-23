@@ -475,8 +475,7 @@ While the preview rereads an edit, the previous lines and row summary stay visib
 is dimmed until the preview matches the current reading choices. Import uses the
 settings on each included row, even if another row is selected. The project keeps
 them with the imported file. Removing a row, clearing the survey or changing projects
-discards temporary edits. A survey file opened just before the project changes does not
-open **Import survey** in the next project. The original file stays untouched.
+discards temporary edits. The original file stays untouched.
 Import survey accepts SPS and SEG P1 files. Adding a CSV shows a refusal.
 
 Import survey can open and preview a file during survey work or with a read-only

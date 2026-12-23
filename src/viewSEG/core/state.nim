@@ -359,7 +359,7 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices,
-  closeProject, dropHeld, endProjectWork, forgetSaves, forgetSurveyDraft, loadReferences,
+  closeProject, dropHeld, endProjectWork, forgetSaves, loadReferences,
   projectFolder, reloadVendorMaps, saveArrangement, saveProject, saveSettings,
   takeFolderCopy, takeOpened, takeProject, takeSaved
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
@@ -2079,14 +2079,14 @@ proc dropKeys(state: var AppState; session: SessionId) =
     else: state.closeSession(i, quiet = true)
 
 proc clearSurvey(state: var AppState; cmd: Command) =
-  ## Clears the map, joins, document entries and database tables.
+  ## Clears the map, joins, draft, document entries and database tables. Keeps queued offers.
   template p: untyped = state.project
   let keptInProject = state.inProject and p.surveyHeld
   let why = state.clearSurveyRefusal(cmd.origin)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
   else:
-    state.forgetSurveyDraft()
+    state.surveyDraft.forget()
     state.crs.forgetChoices() # a file loaded again is placed afresh, or waits again
     # The project's survey.
     if state.inProject:

@@ -589,8 +589,6 @@ proc handOverSession(state: var AppState; d: SwitchDisposition;
     result = SessionCarry(droppedMoves: doc.stationMoves.len, droppedRules: doc.traceRules.len)
   of swFirstNew:
     state.forgetSurveyDraft()
-    # Files being opened come along, but not as offers to Import survey.
-    for o in state.opening.mitems: o.withdrawn = true
     # Pending edits go to the user's database. Only the lists and sensors follow the files.
     state.forgetFileMemory(dropOldJoins)
     result = SessionCarry(moves: doc.stationMoves, rules: doc.traceRules, sensors: doc.sensors)

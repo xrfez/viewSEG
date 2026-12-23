@@ -1307,10 +1307,9 @@ proc showSurvey*(state: var AppState; path: string; by: CommandOrigin) =
 
 proc takeSurveyProbe*(state: var AppState; opening: Pending) =
   ## Routes a wanted survey probe to Import survey or the direct-load admission gate.
-  ## A window's request from before the project was made (`withdrawn`) ends here.
   # A show request has a panel. Direct Open requests have none.
   if opening.panel != NoPanel and opensWindow(opening.by):
-    if not opening.withdrawn: state.surveyDoor.offer(opening.path)
+    state.surveyDoor.offer(opening.path)
   elif state.admitSurveyOpen(opening.surveyOpen): state.loadSurvey(opening.path)
 
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
@@ -1339,7 +1338,6 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
     if o >= 0:
       template pending: untyped = state.opening[o]
       pending.panel = panel
-      pending.withdrawn = false
       if pending.reopened: pending.revived = true
       if not follow: pending.follow = false # the user's own choice: shown as it is
       if keeps(by): pending.by = by # the user asked for it too

@@ -285,7 +285,7 @@ proc keepChosenOnSurvey*(state: var AppState; path: string; def: CrsDef) =
   if changed: state.projectChanged()
 
 proc dropChosenOnSurvey*(state: var AppState; path: string) =
-  ## Removes a withdrawn choice for `path` from the corresponding project entries.
+  ## Removes the user's CRS choice for `path` from matching project entries.
   if not state.inProject or path.len == 0: return
   template p: untyped = state.project
   var changed = false

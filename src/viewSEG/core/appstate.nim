@@ -53,9 +53,6 @@ type
     returns: bool ## an open that shows a file again after a change on disk
     unwanted: bool ## an open no longer wanted (another file was chosen): dropped when it comes
     surveyOpen: ref SurveyOpen ## shared by the probes of one Open request
-    withdrawn: bool
-      ## an open kept from before the project was made: a survey file is not offered to
-      ## Import survey unless it is asked for again
     follow: bool ## an open "Follow the latest" made: shown only when the file is whole
     quiet: bool ## a close of a file the plot stepped away from: not logged
     released: bool

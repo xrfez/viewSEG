@@ -16,7 +16,7 @@ proc take*(door: var SurveyDoor): seq[string] =
   result = move(door.offered)
 
 proc forget*(door: var SurveyDoor) {.inline.} =
-  ## Drops the queued paths when clearing the survey or changing projects.
+  ## Drops the queued paths when the project changes.
   door.offered.setLen 0
 
 func waiting*(door: SurveyDoor): lent seq[string] {.inline.} =

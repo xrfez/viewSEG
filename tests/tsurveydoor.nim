@@ -2,13 +2,12 @@
 ## Treating every open probe as a window show diverted ckOpen from the map.
 ## Dropping the origin check diverted agent shows. Checking for busy work first
 ## kept the file out of Import survey. Adding every offer queued duplicate rows.
-## Taking the result of a superseded probe offered the file after it was withdrawn.
+## Taking the result of a superseded probe offered a file the user had left.
 ## Skipping direct-load admission let an agent open a survey during an import.
 ## A project change that forgot the survey draft but not the door handed the old project's
-## file to the next one: "Close project kept a waiting survey file". Leaving the door out of
-## Clear survey failed with "Clear survey kept a waiting survey file". A first New that did
-## not withdraw the probes under way failed with "first New offered the old project's probe",
-## and a later request that did not renew one with "the new project's own request was lost".
+## file to the next one. Suppressing a pending open at first New lost the offer even
+## after a Files row click or a direct Open. Without renewal, show file lost it too.
+## Clearing the queue with the draft lost a waiting offer on Clear survey.
 
 import std/[assertions, options, os, sequtils, strutils]
 import viewSEG/core/state
@@ -29,11 +28,11 @@ proc checkNotLoaded(st: AppState; path: string) =
   doAssert not st.jobs.list.anyIt(it.spec.title == title), "offered survey started a Load job"
 
 type Switch = enum
-  firstNew = "first New"
-  firstOpen = "first Open"
-  replaceNew = "New"
-  replaceOpen = "Open"
-  close = "Close project"
+  swFirstNew = "first New"
+  swFirstOpen = "first Open"
+  swReplaceNew = "New"
+  swReplaceOpen = "Open"
+  swClose = "Close project"
 
 proc settleProject(st: var AppState; dir: string) =
   doAssert st.settle(st.project.dir == dir and st.projectOpening.len == 0),
@@ -42,7 +41,7 @@ proc settleProject(st: var AppState; dir: string) =
 proc begin(change: Switch; root: string): AppState =
   ## A run in the project `change` starts from; none for a first New or a first Open.
   result = initAppState()
-  if change notin {firstNew, firstOpen}:
+  if change notin {swFirstNew, swFirstOpen}:
     let dir = root / ($change & " from")
     result.apply Command(kind: ckNewProject, projectPath: dir)
     result.settleProject(dir)
@@ -52,13 +51,13 @@ proc make(st: var AppState; change: Switch; root, other: string) =
   ## Open opens.
   let dir = root / ($change & " to")
   case change
-  of firstNew, replaceNew:
+  of swFirstNew, swReplaceNew:
     st.apply Command(kind: ckNewProject, projectPath: dir)
     st.settleProject(dir)
-  of firstOpen, replaceOpen:
+  of swFirstOpen, swReplaceOpen:
     st.apply Command(kind: ckOpenProject, projectPath: other)
     st.settleProject(other)
-  of close:
+  of swClose:
     st.apply Command(kind: ckCloseProject)
     st.settleProject("")
 
@@ -100,30 +99,44 @@ proc checkProjectChange(root, record, listed, unlisted: string) =
       finally:
         fileGate.open()
       doAssert st.settle(st.jobs.active.len == 0)
-      doAssert st.surveyOffers.len == 0, $change & " offered the old project's probe"
+      if change == swFirstNew:
+        doAssert st.surveyOffers == @[unlisted], "first New lost a survey file being opened"
+      else:
+        doAssert st.surveyOffers.len == 0, $change & " offered the old project's probe"
       st.checkNotLoaded(unlisted)
 
-  block askedAgain:
-    # The probe under way from before the project answers for the new request too.
-    var st = begin(firstNew, root / "again")
+  for cmd in [
+      Command(kind: ckLoadSurvey, paths: @[listed]),
+      Command(kind: ckShowFile, panel: MainPanel, path: unlisted, origin: coAgent),
+      Command(kind: ckOpen, paths: @[unlisted], origin: coAgent)]:
+    let row = cmd.kind == ckLoadSurvey
+    let path = if row: listed else: unlisted
+    var st = initAppState()
     defer: st.shutdown()
-    st.holdFile(unlisted)
+    st.holdFile(path)
     try:
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: unlisted)
-      st.make(firstNew, root / "again", other)
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: unlisted)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path, listFolder: row)
+      st.make(swFirstNew, root / $cmd.kind, other)
+      if row:
+        # Files sends Load for a row whose file is still opening.
+        doAssert st.settle(st.listedSurvey(path) and not st.fileList.scanning)
+      else:
+        doAssert not st.listedSurvey(path)
+      doAssert st.surveyLoading(path)
+      st.apply cmd
     finally:
       fileGate.open()
     doAssert st.settle(st.jobs.active.len == 0)
-    doAssert st.surveyOffers == @[unlisted], "the new project's own request was lost"
+    doAssert st.surveyOffers == @[path] or st.survey.findFile(path) >= 0,
+      $cmd.kind & " left neither an offer nor a load after first New"
 
   block seismicStays:
-    var st = begin(firstNew, root / "seismic")
+    var st = begin(swFirstNew, root / "seismic")
     defer: st.shutdown()
     st.holdFile(record)
     try:
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
-      st.make(firstNew, root / "seismic", other)
+      st.make(swFirstNew, root / "seismic", other)
     finally:
       fileGate.open()
     doAssert st.settle(st.shownPath == record), "first New dropped a seismic file being opened"
@@ -143,7 +156,7 @@ proc checkProjectChange(root, record, listed, unlisted: string) =
       doAssert st.surveyOffers == @[listed]
       st.apply Command(kind: ckClearSurvey)
       doAssert st.survey.findFile(listed) < 0, "the survey was not cleared"
-      doAssert st.surveyOffers.len == 0, "Clear survey kept a waiting survey file"
+      doAssert st.takeSurveyOffers() == @[listed], "Clear survey dropped a waiting survey file"
     finally:
       fileGate.open()
     doAssert st.settle(st.jobs.active.len == 0)
