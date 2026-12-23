@@ -13,16 +13,25 @@
 ## progress hook always returning true and the check after the open left
 ## out, `cancelStopsARunningOpen` found the job done and a session posted
 ## (either alone still cancels it); with `openSession` dropping its
-## `progress`, `progressReachesTheEnd` saw no calls.
+## `progress`, `progressReachesTheEnd` saw no calls, and so with the job's own
+## progress left out of that hook ("indexing" at 0 of 0).
 ##
 ## Runs alone: it bounds the time stopping the jobs takes (1 s).
 
-import std/[os, strutils, times]
+import std/[atomics, os, strutils, times]
 import parseSEG
-import viewSEG/core/[filejobs, state]
+import viewSEG/core/[filejobs, filesystem, state]
 import utils/[fixtures, waiting]
 
-var gates: array[2, Gate]
+var
+  gates: array[2, Gate]
+  walked: Gate        ## closed: the job that walked a file waits before it goes on
+  walker: Atomic[int] ## the thread that last read a file's map; 0 for none
+
+proc holdAfterWalk(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## An open looks at its file's size and time first thing after the walk.
+  if op == foMapped: walker.store(getThreadId())
+  elif op == foStat and walker.load == getThreadId(): discard waitUntil(walked.isOpen)
 
 func has(log: MessageLog; part: string; severity = sevInfo): bool =
   for e in log:
@@ -70,14 +79,24 @@ proc main*() =
     # The hook runs on the opening thread about every MiB and once at the end.
     withFixtures fx:
       for path in [fx.surveySegy(), fx.twoSetSegd()]:
+        let title = "Open " & path.extractFilename
         var st = initAppState()
+        walked.close()
+        walker.store(0)
+        setFsHook(holdAfterWalk)
+        defer:
+          walked.open()
+          setFsHook(nil)
         st.apply openCmd(path)
+        doAssert waitUntil(walker.load != 0 and st.jobTitled(title).progress.done > 0,
+          initDuration(seconds = 20)), "no progress: " & $st.jobTitled(title).progress
+        template p: untyped = st.jobTitled(title).progress
+        doAssert waitUntil(p.done == getFileSize(path), initDuration(seconds = 20)) and
+          p.total == p.done and p.phase == "indexing", path.extractFilename & ": " & $p
+        walked.open()
         doAssert st.settle(st.sessions.len == 1)
-        let job = st.jobTitled("Open " & path.extractFilename)
-        doAssert job.state == jsDone
-        let p = job.progress
-        doAssert p.phase == "indexing" and p.total == getFileSize(path) and p.done == p.total,
-          path.extractFilename & ": " & $p
+        doAssert st.jobTitled(title).state == jsDone
+        doAssert p.phase == "reading the records and headers", $p
         doAssert st.log.count(sevWarning) + st.log.count(sevError) + st.log.count(sevFatal) == 0
         st.shutdown()
 

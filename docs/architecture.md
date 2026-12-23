@@ -1126,11 +1126,11 @@ so the wait the user notices is never behind a long job.
 **Open and close.** An open is an interactive job that reads the file; its session comes
 back as an `mkOpened` message, and `AppState` gives it a `SessionId` and the survey-wide id
 of its first trace, logs parseSEG's diagnostics, and shows its first gather in the main
-panel. The job reports progress ("indexing", or "reading the index cache") and stops at
-its cancel: parseSEG's walk stops at the next progress call, and a cancel that comes
-after the walk still closes the file on the job's thread and posts nothing. A close
-takes the file out of every view at once, cancels the jobs that use it, and queues a
-close job that needs the file exclusively; when that job ends (after every job that read
+panel. The job reports progress ("indexing", or "reading the index cache", then "reading
+the records and headers") and stops at its cancel: parseSEG's walk stops at the next
+progress call, and a cancel that comes after the walk still closes the file on the job's
+thread and posts nothing. A close takes the file out of every view at once, cancels the
+jobs that use it, and queues a close job that needs the file exclusively; when that job ends (after every job that read
 the file, and every hold on it), the UI thread hands the file to the closer's thread
 (`core/closer`, Network drives below), which posts `mkClosed` once it has let that mapping
 go. One release takes the oldest released closing entry of the path out. Messages says
@@ -1363,7 +1363,7 @@ model, two sources of positions, each a `SurveyLayer`:
 
 - **an open file's traces:** when a file is opened, a job on the interactive lane
   (`positionsWork`, the file in its `reads`, so a close cancels it and waits for it) copies
-  its keys (`traceKeysInto`: source and receiver coordinates with the SEG-Y scalar
+  its keys (`readTraceKeys`: source and receiver coordinates with the SEG-Y scalar
   applied) a chunk at a time into a layer, which goes when the file closes;
 - **survey files** loaded on their own, with or without a seismic file: SPS source,
   receiver and relation files and SEG P1 files (`ckLoadSurvey`). Survey files named on
@@ -1613,7 +1613,7 @@ active.
    for the same, and every refused one is posted (`mkWantsCrs`) before the job fails. They
    wait in `core/app/crsstate` for one system chosen from the Files window. The import is
    not run again; the user starts it again. Then the join is worked out on
-   copies of the keys (`planJoin`, `traceKeysInto` a chunk at a time, with progress and a
+   copies of the keys (`planJoin`, `readTraceKeys` a chunk at a time, with progress and a
    cancel): per trace, `joinStations` and `applySurvey` on the copy, so the plan is what
    the join will do, trace for trace: how each matched, which stations the survey has,
    how far the headers' coordinates are from the survey's, which traces stay unmatched,
@@ -2742,15 +2742,15 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 | `openSeismic`, `saveIndex`, `summary`, `channelSets`, `gathers`, `crsText` | interactive job | A move-only `SeismicFile`, kept in the `Session`; owned copies |
 | `close` | UI, once a job holding the file exclusively has ended | Unmaps the file |
 | `ensureKeys`, `applySurvey` | job, exclusive | Bump `keysRevision` |
-| `parseSps` (a chunk at a time), `addSps` (its relations), `parseP1`; `traceKeysInto` (an open file's positions, while the job reads the file) | interactive job | A `SurveyLayer`, moved to the UI thread (`mkSurvey`) |
-| `addSps` (a chunk at a time), `parseP1` and `addP1`; `traceKeysInto`, then `joinStations` and `applySurvey` on copies of the keys (`planJoin`) | interactive job (a join's first) | A `SurveyGeometry` and a `JoinPlan`, moved to the UI thread (`mkJoining`) |
+| `parseSps` (a chunk at a time), `addSps` (its relations), `parseP1`; `readTraceKeys` (an open file's positions, while the job reads the file) | interactive job | A `SurveyLayer`, moved to the UI thread (`mkSurvey`) |
+| `addSps` (a chunk at a time), `parseP1` and `addP1`; `readTraceKeys`, then `joinStations` and `applySurvey` on copies of the keys (`planJoin`) | interactive job (a join's first) | A `SurveyGeometry` and a `JoinPlan`, moved to the UI thread (`mkJoining`) |
 | `joinStations` (a copy of a hovered trace's keys) | UI | Fills the copy's stations from a loaded relation file |
 | `newPrefetcher`, `seek`, `nextInto`, `tryNextInto`, `recycle`, `close` | panel reader (the thread that made it) | `PrefetchChunk.samples` is the caller's until recycled |
 | `rowsOf`, `traceKeys`, `maxSamples`, `isSeismic` (the index in memory) | panel reader, while it holds the file | Views and copies of keys; nothing changes the index while the file is held |
 | `chunkMeta(c)`, `flow.compile`, `requiredMargin` | panel | A view of `c.rows` (no copy); a plan owned by the panel |
 | `pool.apply(plan, raw, processed, meta)` | panel (blocks) | Writes the caller's `processed` |
 | `traceStatsInto`, `panelStats`, `moveoutColumnsInto`, `checkGeometryInto` | panel | Fill the caller's seqs; ticks and flags tagged with `keysRevision` |
-| `readTracesInto`, `traceKeysInto`, `traceFieldColumnInto` | any | Fill the caller's buffer |
+| `readTracesInto`, `readTraceKeys`, `traceFieldColumnInto` | any | Fill the caller's buffer |
 | `summary`, `channelSets`, `crsText`, `fileHeaders`, `textHeader`, `extendedTextHeaders`, `copyBytes` (the Headers window's facts of a file) | interactive job (open) | Owned copies, kept in the `Session` |
 | `traceHeaders`, `recordHeaders`, `copyBytes`, `readTraces`, `traceKeys`, `joinedGroups` (the Headers window's record and traces) | Headers reader (`core/inspector`), holding the file | Owned copies, moved to the UI thread (`mkInspected`) |
 | `traceField` | UI | Owned copies |
@@ -2763,7 +2763,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 
 ### Thread-safety rules
 
-- **Shared reads.** `readTraces`, `readTracesInto`, `traceKeysInto` and
+- **Shared reads.** `readTraces`, `readTracesInto`, `readTraceKeys` and
   `traceFieldColumnInto` may run on several threads at once on one file, and each thread
   may make, use and close its own prefetchers (parseSEG 0.10 or later). Threads hold a
   `ptr SeismicFile`, so a `Session` is a `ref` with a stable address.

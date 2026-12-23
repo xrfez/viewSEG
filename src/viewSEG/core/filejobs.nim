@@ -209,6 +209,7 @@ proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget
       ctx.setPhase "saving the index cache"
       opened.file.saveCache(path, cache, budget, to, ctx.id)
       ctx.checkCancelled()
+  ctx.setPhase "reading the records and headers"
   result = opened.adopt(path, choice)
   ctx.checkCancelled()
 

@@ -14,9 +14,12 @@
 ##
 ## A receiver gather and a correlated copy are made of keys that already read 0. Without
 ## the source's indices the gather's first rows were all known ("gather row 1") and the
-## copy of three unknown traces said 0, where the view of the same file said 3.
+## copy of three unknown traces said 0, where the view of the same file said 3. An output
+## that only made its missing keys kept the NaN ("output keys 0", sorted "output keys 1").
+## Without a phase of its own the reading of the headers ran as "indexing". A job that
+## called `ensureKeys` itself was named ("keys read past the start rule").
 
-import std/[assertions, math, options, os, sequtils, strutils, times]
+import std/[assertions, macros, math, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples]
@@ -26,13 +29,15 @@ from processSEG/adapters import chunkMeta
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[command, correlateread, edits, filejobs, filesystem, firstbreaks,
   inbox, jobs, leapfile, outputjobs, panels, receivergather, recordingkind, recordingprobe,
-  references, session, state, unknownstart]
+  references, session, sorting, state, unknownstart]
 import viewSEG/core/app/pickstate {.all.}
 import viewSEG/core/records/[pickstore, queries, storeprotocol]
 import utils/[fixtures, waiting]
 
 const
   Samples = 32
+  RawReads = ["traceKeysInto", "headerKeysInto", "ensureKeys"]
+    ## the calls that give keys with the unknown delays parseSEG found
   Station = (line: 20.0, point: 10.0) ## the receiver of every trace `writeRecord` makes
 
 proc writeRecord(path: string; sets: array[3, int]; day = 60) =
@@ -93,6 +98,16 @@ proc writeVibrator(path: string; unknown: openArray[int]) =
   var bytes = readFile(path)
   for i in unknown: bytes[int(entries[i].offset) + 3] = '\x02' # the set's number, BCD
   writeFile(path, bytes)
+
+func rawReads(source: string): seq[string] =
+  # The lines of `source` that name one of `RawReads`, in any spelling Nim accepts. A
+  # comment after code counts, so a string that holds a `#` cannot hide a call.
+  result = @[]
+  for line in source.splitLines:
+    if not line.strip.startsWith('#'):
+      for word in line.split(AllChars - IdentChars):
+        for name in RawReads:
+          if nimIdentNormalize(word) == nimIdentNormalize(name): result.add(line.strip)
 
 proc run(jobs: Jobs; work: sink JobWork) =
   let id = jobs.submit(JobSpec(title: "Trace times", lane: jlInteractive), work)
@@ -203,6 +218,8 @@ proc cancelOpen(jobs: Jobs; path: string) =
     setFsHook(nil)
   let id = jobs.submit(JobSpec(title: "Open", lane: jlInteractive), openWork(path, box.poster))
   doAssert waitUntil(reading.isOpen)
+  let phase = jobs.info(id).get.progress.phase
+  doAssert phase == "reading the records and headers", "phase: " & phase
   doAssert jobs.cancel(id)
   resume.open()
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
@@ -271,6 +288,17 @@ proc main*() =
       let made = planRecording(addr lazy, path, 2.0, VendorRegistry())
       doAssert made.endToEndTimes() == expected, "late keys"
 
+    block lateOutput:
+      # A file handed to the output without its keys: the job makes them.
+      for i, options in [OutputOptions(format: ofSegy),
+          OutputOptions(format: ofSegy, sortKeys: @[SortKey(field: hfChannel)])]:
+        var lazy = openSeismic(path)
+        defer: lazy.close()
+        doAssert not lazy.hasKeys
+        let dest = fx.dir / ("late" & $i & ".sgy")
+        doAssert jobs.converted(addr lazy, path, dest, options) == written, "output delay"
+        doAssert lazy.hasKeys and lazy.traceKeys(1).t0Ms == 0, "output keys " & $i
+
     block gather:
       # The record read last is the earliest, so its traces are the gather's first rows.
       let early = fx.dir / "in" / "early.sgd"
@@ -312,6 +340,21 @@ proc main*() =
           doAssert got.count == unknown.len and got.unknown == unknown,
             name & " limit " & $limit & ": " & $got
       markWorkerThread() # the opens below are a worker's, not the app state's thread's
+
+    block rawReadsStayInOnePlace:
+      for form in ["  f.ensureKeys()", "let k = headerKeysInto(f, 0..1, keys)",
+          "f[].trace_keysInto(0..1, keys) # read", "from parseSEG import ensureKeys"]:
+        doAssert rawReads(form).len == 1, "not seen: " & form
+      doAssert rawReads("  ## as `ensureKeys` does\n  file.prepareKeys()").len == 0
+      let src = currentSourcePath().parentDir.parentDir / "src"
+      var found: seq[string] = @[]
+      for file in walkDirRec(src):
+        if file.endsWith(".nim"):
+          let rel = file.relativePath(src).replace('\\', '/')
+          for line in rawReads(readFile(file)):
+            if rel != "viewSEG/core/unknownstart.nim": found.add(rel & ": " & line)
+      doAssert found.len == 0, "keys read past the start rule:\n" & found.join("\n")
+      doAssert rawReads(readFile(src / "viewSEG/core/unknownstart.nim")).len > 0
 
     block lateSession:
       let late = newSession(path, openSeismic(path))

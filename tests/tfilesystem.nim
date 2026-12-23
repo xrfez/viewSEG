@@ -80,8 +80,10 @@ const
     ## the std/os (and streams) calls that touch the file system
   MapReaders = ["traceHeaders", "traceKeys", "traceKeysInto", "readTraces", "readTracesInto",
     "newPrefetcher", "textHeader", "binaryHeader", "copyBytes", "openSeismic",
-    "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace", "sampleIntervalUs"]
-    ## parseSEG's calls that can read a seismic file's map (or the file). A
+    "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace", "sampleIntervalUs",
+    "headerKeysInto", "ensureKeys", "readTraceKeys", "readHeaderKeys", "prepareKeys"]
+    ## parseSEG's calls that can read a seismic file's map (or the file), and the
+    ## forms of them in `core/unknownstart` (the last three). A
     ## scalar `traceKeys` is the cached keys, not that read; the bulk form and
     ## `sampleIntervalUs` are. A page a drive does not deliver holds the thread
     ## that touches it
@@ -420,6 +422,17 @@ proc main*() =
       doAssert problems.len == 1 and
         problems[0].endsWith(": sampleIntervalUs (reads a file's map on the UI thread)"),
         "a new sampleIntervalUs was allowed: " & form & "\n" & problems.join("\n")
+
+  block aKeyReadIsRefused:
+    # parseSEG's key reads and the forms `core/unknownstart` gives them
+    for (name, form) in [("traceKeysInto", "f[].traceKeysInto(0 .. 3, keys)"),
+        ("headerKeysInto", "f[].headerKeysInto([0], keys)"), ("ensureKeys", "f[].ensureKeys()"),
+        ("readTraceKeys", "f[].readTraceKeys(0 .. 3, keys)"),
+        ("readHeaderKeys", "f[].readHeaderKeys([0], keys)"), ("prepareKeys", "f[].prepareKeys()")]:
+      let problems = mapReadProblems("core/reads/files.nim", "proc added() =\n  " & form & "\n", [])
+      doAssert problems.len == 1 and
+        problems[0].endsWith(": " & name & " (reads a file's map on the UI thread)"),
+        "a new " & name & " was allowed: " & problems.join("\n")
 
   block aCopiedMapReadIsRefused:
     let copy = plotSource.replace(listed, listed & "\n" & listed)
