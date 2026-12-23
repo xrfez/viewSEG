@@ -39,14 +39,14 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.27.0: capabilities | names | processSEG 0.19.0: capabilities | names |
+| Status | parseSEG 0.27.0: capabilities | names | processSEG 0.20.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 73 (30 in part) | 262 | 63 (34 in part) | 353 |
+| `built` | 73 (30 in part) | 262 | 63 (34 in part) | 356 |
 | `internal` | 25 | 77 | 10 | 94 |
 | `planned` | 31 | 205 | 34 | 312 |
 | `to plan` | 2 | 8 | 1 | 5 |
 | `not applicable` | 23 | 339 | 7 | 80 |
-| all | 154 | 891 | 115 | 844 |
+| all | 154 | 891 | 115 | 847 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
 
@@ -369,7 +369,7 @@ name, so these are building blocks for code that works on raw headers.
 | Statics recorded in the headers | `headerStaticMs`, `headerStaticsInto`, `applyStatics(staticsMs)` | Processing window: apply header statics | planned |
 | NMO with stretch mute | `initNmoParams`, `applyNmo`, `nmoInto`, `nmoSlothInto`, `NmoParams` (`interp`, `maxStretch`, `taperMs`), `nmoWorkspace`, `vrmsToSloth` | NMO preview on CMP gathers with a velocity slider | planned |
 | CMP bins (header CDP, line, 3D grid, inline/crossline) | `cdpBinning`, `lineBinning`, `inlineCrosslineBinning`, `binOf`, `binAt`, `location`, `Binning` (`inlines`, `is3D`), `BinningKind`, `BinLocation`, `binsInto`, `locationOf` | Bin grid setup for fold maps and stacks; bin grid layer on the map | planned |
-| A stored fold grid from survey positions | `gridBinning` | A job-count commit stores the map's survey fold grid and later commits bin on it | built |
+| A stored fold grid from survey positions | `gridBinning`, `crosslineSpacing`, `inlineSpacing`, `azimuthDeg` | A job-count commit stores the survey fold grid with its resolved bin sizes and azimuth, and later commits bin on it | built |
 | Stack accumulation | `initStackAccumulator`, `add`, `addLive`, `merge`, `stackInto`, `foldInto`, `finishInto`, `StackAccumulator` (`bins`, `startMs`, `foldAt`, `sumAt`, `tracesAt`, `cmpXAt`, `cmpYAt`, `addMidpoint`, `intervalUs`, `skipped`, `failed`), `stackMemory`, `FoldNorm`, `liveSpan` | The brute stack window (`bruteStack` accumulates) | not applicable (`bruteStack` stacks a file, a range or a selection itself) |
 | Brute stack of a file, with progress and cancel | `bruteStack`, `BruteStackOptions`, `bruteStackMemory`, `StackResult`, `initBruteStackOptions` | Brute stack window; memory estimate before it starts | planned |
 | Brute stack of several files into one, each trace corrected on its way in | `bruteStackInto`, `TraceCorrection`, `finishBruteStack` | Brute stack window: the files of a line or a survey stacked together, with the polarity and time corrections the project holds | planned |

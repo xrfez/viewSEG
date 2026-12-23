@@ -30,6 +30,9 @@
 ## `location(0)`, "bins are placed where the library puts them" failed; with the cache
 ## key leaving the bin sizes out, "a bin size chosen again" found the first size's map
 ## for the second.
+## With sizes and azimuth reconstructed from bin centres, the one-row, one-column and
+## one-bin descriptions differed from the binning on the turned survey.
+## With the azimuth check removed from `sameGrid`, a half turn was accepted as the same grid.
 ##
 ## "pruned" waits for the count to reach its hold at the first phase before checking "computing".
 ## With the hold left out, the count finished and "the held count" found no job active.
@@ -42,6 +45,8 @@ import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning
 import viewSEG/core/[colourmaps, foldgrid, foldjobs, jobs, state]
+from viewSEG/core/app/foldcopy import sameGrid
+from viewSEG/core/records/foldread import StoredGrid
 import utils/[fixtures, foldgate, waiting]
 
 const Land = "samples/land/land"
@@ -332,6 +337,43 @@ proc main*() =
         gr.location(1).y != gr.location(0).y
       doAssert straight or abs(r.azimuthDeg - 90.0 * round(r.azimuthDeg / 90.0)) > 5,
         "the fixture's grid is turned: " & $r.azimuthDeg
+
+  block singleAxisDescriptions:
+    withFixtures fx:
+      let (sFile, rFile) = (fx.dir / "turn.s", fx.dir / "turn.r")
+      rotatedCopy(Land & ".s", sFile, 213)
+      rotatedCopy(Land & ".r", rFile, 213)
+      let xFile = absolutePath(Land & ".x")
+      var st = initAppState()
+      doAssert st.loaded(sFile, rFile, xFile)
+      var g = initSurveyGeometry()
+      for f in [sFile, rFile, xFile]: g.addSps(f)
+      var tracker: FoldTracker
+      var differences: seq[string] = @[]
+      for (name, along, across) in [("one row", NaN, 1e7), ("one column", 1e7, NaN),
+          ("one bin", 1e7, 2e7)]:
+        let grid = surveyGrid(g, binInline = along, binCrossline = across)
+        doAssert (grid.inlines == 1) == (name != "one column") and
+          (grid.crosslines == 1) == (name != "one row")
+        doAssert grid.azimuthDeg > 180, "the fixture needs an azimuth above 180 degrees"
+        doAssert tracker.finish(st, true, along, across) and tracker.status == fmReady,
+          tracker.reason
+        let r = tracker.shown
+        let want = (grid.crosslineSpacing, grid.inlineSpacing, grid.azimuthDeg)
+        let got = (r.binAlong, r.binAcross, r.azimuthDeg)
+        if got != want:
+          differences.add name & " described " & $got & ", expected " & $want
+      doAssert differences.len == 0, differences.join("\n")
+
+      doAssert tracker.finish(st, true) and tracker.status == fmReady, tracker.reason
+      let r = tracker.shown
+      var legacy = StoredGrid(x0: r.x0, y0: r.y0, azimuthDeg: surveyGrid(g).azimuthDeg - 360,
+        binAlong: r.binAlong, binAcross: r.binAcross, firstInline: r.firstInline,
+        firstCrossline: r.firstCrossline, inlines: r.inlines, crosslines: r.crosslines)
+      doAssert legacy.sameGrid(r[]), "a full turn changed the stored grid comparison"
+      legacy.azimuthDeg += 180
+      doAssert not legacy.sameGrid(r[]), "a half turn was accepted as the same grid"
+      discard st.shutdown()
 
   echo "tfoldjobs: ok"
 

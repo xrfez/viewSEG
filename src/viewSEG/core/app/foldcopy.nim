@@ -10,7 +10,7 @@
 ## it goes when the stored fold is turned off or the copy has no grid. Not imported by
 ## `state`: that would cycle through the fold job.
 
-import std/[algorithm, options]
+import std/[algorithm, math, options]
 import ../[foldjobs, jobs]
 import ../records/foldread
 from ../valuetext import trimFloat
@@ -53,9 +53,10 @@ func near(a, b: float64): bool =
 
 func sameGrid*(g: StoredGrid; r: FoldResult): bool =
   ## Whether the stored grid `g` and the map's fold `r` lay the same bins: the same
-  ## origin, azimuth, bin sizes, first numbers and counts.
+  ## origin, azimuth (modulo a full turn), bin sizes, first numbers and counts.
+  let azimuth = r.azimuthDeg + 360.0 * round((g.azimuthDeg - r.azimuthDeg) / 360.0)
   g.inlines == r.inlines and g.crosslines == r.crosslines and near(g.x0, r.x0) and
-    near(g.y0, r.y0) and near(g.azimuthDeg, r.azimuthDeg) and
+    near(g.y0, r.y0) and near(g.azimuthDeg, azimuth) and
     near(g.binAlong, r.binAlong) and near(g.binAcross, r.binAcross) and
     near(g.firstInline, r.firstInline) and near(g.firstCrossline, r.firstCrossline)
 

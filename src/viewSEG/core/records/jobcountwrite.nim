@@ -72,6 +72,7 @@ type
 
   JobGridSpec* = object
     ## A fold grid to store with the first file that brings one, when none is stored.
+    ## The bin sizes and azimuth come from the binning used to count that file.
     on*: bool
     projection*: string
     x0*, y0*, azimuthDeg*, binAlong*, binAcross*: float64

@@ -1238,29 +1238,16 @@ proc appJobCountInputs*(st: var AppState): tuple[inputs: JobCountInputs; key: st
   ## The job count inputs of what is loaded now, with the name of what they were made from:
   ## the shot table's view, shared, the survey's receiver stations, read by the job, and its
   ## relation records, and the survey fold grid (`jobFoldGrid`). A row is not copied here.
-  ## Kept until the table, the survey or that grid's spacing or origin change.
+  ## Kept while the table, survey and resolved grid are the same. Typing the natural
+  ## sizes reuses the inputs.
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
   let grid = st.jobFoldGrid
-  var along = st.project.doc.foldAlong
-  var across = st.project.doc.foldAcross
-  if st.jobCounts.hasHeldGrid:
-    let spec = st.jobCounts.heldGrid
-    if spec.on and spec.inlines > 0 and spec.crosslines > 0 and spec.binAlong > 0 and
-        spec.binAcross > 0:
-      along = spec.binAlong
-      across = spec.binAcross
   var gridKey = "none"
   if grid.isSome and grid.get.inlines > 0 and grid.get.crosslines > 0:
     let g = grid.get
     let origin = g.location(0)
     gridKey = $g.inlines & "x" & $g.crosslines & "@" & $origin.x & "," & $origin.y &
-      " " & $along & "x" & $across
-    if g.crosslines > 1:
-      let next = g.location(1)
-      gridKey.add " a" & $hypot(next.x - origin.x, next.y - origin.y)
-    if g.inlines > 1:
-      let next = g.location(g.crosslines)
-      gridKey.add " c" & $hypot(next.x - origin.x, next.y - origin.y)
+      " " & $g.crosslineSpacing & "x" & $g.inlineSpacing & " az " & $g.azimuthDeg
   result.key = $st.shotLogsRevision & "|" & st.qualityJoinKey & "|x " &
     st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & $(not o.isNil) &
     "|fold " & gridKey
@@ -1285,43 +1272,14 @@ proc contentIdOf(ctx: JobContext; access: RecordsAccess; path: string): ContentI
     result = ContentId(0)
 
 proc specOf(grid: Binning): JobGridSpec =
-  ## The fold grid as a row to store. Origin, first inline and first crossline from
-  ## bin 0 (the map's pre-plot fold numbers its lines the same way, so the two grids
-  ## compare equal); sizes measured, else 1. `putBins` writes line numbers from them.
+  ## The fold grid as a row to store, with the sizes and azimuth used for binning.
+  ## Bin 0 supplies the origin and the first line numbers used by `putBins`.
   if grid.inlines <= 0 or grid.crosslines <= 0: return
   let c0 = grid.location(0)
-  result.on = true
-  result.x0 = c0.x
-  result.y0 = c0.y
-  result.firstInline = c0.inline
-  result.firstCrossline = c0.crossline
-  result.inlines = grid.inlines
-  result.crosslines = grid.crosslines
-  result.madeAt = nsOf(getTime())
-  var (ux, uy) = (0.0, 1.0)
-  var sizeAlong = NaN
-  var sizeAcross = NaN
-  if result.crosslines > 1:
-    let c1 = grid.location(1)
-    let d = hypot(c1.x - c0.x, c1.y - c0.y)
-    if d > 0:
-      sizeAlong = d
-      (ux, uy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
-  if result.inlines > 1:
-    let c1 = grid.location(result.crosslines)
-    let d = hypot(c1.x - c0.x, c1.y - c0.y)
-    if d > 0:
-      sizeAcross = d
-      if result.crosslines <= 1:
-        let (vx, vy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
-        (ux, uy) = (-vy, vx)
-  if sizeAlong != sizeAlong or sizeAlong <= 0:
-    sizeAlong = if sizeAcross != sizeAcross or sizeAcross <= 0: 1.0 else: sizeAcross
-  if sizeAcross != sizeAcross or sizeAcross <= 0: sizeAcross = sizeAlong
-  result.binAlong = sizeAlong
-  result.binAcross = sizeAcross
-  result.azimuthDeg = radToDeg(arctan2(ux, uy))
-  if result.azimuthDeg != result.azimuthDeg: result.azimuthDeg = 0
+  result = JobGridSpec(on: true, x0: c0.x, y0: c0.y, azimuthDeg: grid.azimuthDeg,
+    binAlong: grid.crosslineSpacing, binAcross: grid.inlineSpacing, firstInline: c0.inline,
+    firstCrossline: c0.crossline, inlines: grid.inlines, crosslines: grid.crosslines,
+    madeAt: nsOf(getTime()))
 
 proc countsFold*(inputs: JobCountInputs): tuple[fold: bool; inlines, crosslines: int] =
   ## The fold flag and grid size of `inputs`, so a test can see an add left them.
@@ -1333,6 +1291,8 @@ proc countsGrid*(inputs: JobCountInputs): Option[Binning] =
   ## so a test can tell two cached previews apart when they lay the same number of bins.
   if not inputs.isNil and inputs.fold:
     result = some(inputs.grid)
+  else:
+    result = none(Binning)
 
 proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; inputs: JobCountInputs;
     inputsKey: string; paths: seq[string] = @[]; folder = ""; subfolders = false;

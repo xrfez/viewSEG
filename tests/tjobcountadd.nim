@@ -89,8 +89,12 @@
 ## failed with zero SNR and RMS units at shot 1/99.
 ## Applying the receiver fallback to shot gathers failed with "jgkShot jcMissing preview O
 ## derivations".
+## Seen to fail with sizes inferred from neighbouring centres: the second add left 5 of 8
+## traces in one bin and 6 of 8 on the crooked line, in both sessions. The stored grid
+## differed from the pre-plot grid and the stored difference was refused. Keying inputs
+## on the requested sizes made a second set when the natural sizes were typed.
 
-import std/[assertions, atomics, importutils, math, options, os, strutils, tables, times]
+import std/[assertions, atomics, math, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/stack/binning
 from processSEG/synth import addNoise
@@ -1601,12 +1605,96 @@ proc sameGrid(a, b: Binning): bool =
       if a.binAt(x, y) != b.binAt(x, y): return false
 
 proc setBins(st: var AppState; along, across: float64) =
-  ## Writes the project's bin sizes without advancing its revision. A map command
-  ## advances that revision, which is already in the inputs key, and would hide
-  ## a cache that ignores the grid.
-  privateAccess(AppState)
-  st.project.doc.foldAlong = along
-  st.project.doc.foldAcross = across
+  st.apply Command(kind: ckMapOptions,
+    mapOptions: MapOptionEdit(fold: FoldEdit(along: some(along), across: some(across))))
+
+proc narrowGridAdds(along, across: float64; crooked, reopen: bool):
+    tuple[first, total: int64; matches: bool; refusal: string] =
+  let dir = tempFolder("tjobcountadd-narrow")
+  let data = dir / "data"
+  let job = dir / "job"
+  let cfg = dir / "cfg"
+  createDir(data)
+  createDir(dir / "scratch")
+  let survey = writeSurvey(data)
+  if crooked:
+    var receivers = readSps(survey[1])
+    for i in 2..3:
+      receivers.points[i].northing += 30
+    doAssert writeSps(receivers, survey[1]).len == 0
+  var st = start(cfg, job, @[data])
+  try:
+    st.apply Command(kind: ckLoadSurvey, paths: survey)
+    doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len == 3)
+    st.setBins(along, across)
+    var plan: FoldTracker
+    let wantAlong = if along == 0: NaN else: along
+    doAssert st.settled((plan.follow(st.jobs, st.survey, true, wantAlong, across);
+      plan.status == fmReady)), plan.reason
+    doAssert plan.shown.inlines == 1 and plan.shown.crosslines == (if crooked: 4 else: 1),
+      "unexpected pre-plot grid shape"
+    let want = plan.shown
+    let records = st.recordsFile
+    let roster = @[stationKey(10, 1, 0), stationKey(10, 2, 0), stationKey(10, 3, 0),
+      stationKey(10, 4, 0)]
+    for n in 0..1:
+      let shot = data / ("shot-" & $n & ".sgd")
+      writeShot(shot, 1_700_000_000.0 + float64(n) * 100)
+      let logged = shotTime(shot)
+      seedShot(records, logged)
+      let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+      let grid = st.jobFoldGrid
+      doAssert grid.isSome, "no grid for preview " & $n
+      let log = ShotView(rows: @[shotlog.Shot(timeUtcUs: some(logged), sourceLine: 1,
+        shotPoint: 99)])
+      let inputs = tableInputs(log, roster, x, o, grid, dir / "scratch")
+      let sink = st.requestJobCountPreview(jcQuality, inputs, "narrow-" & $n, @[shot])
+      doAssert st.settled(st.jobCounts.previewStatus(jcQuality) == psReady)
+      doAssert sink.result.jobCounts.traces == 4
+      st.apply Command(kind: ckAddJobCounts, jobConfirmed: true, jobConsumer: ord(jcQuality) + 1)
+      doAssert st.jobCounts.writing, "add " & $n & " did not start"
+      doAssert st.settled(not st.jobCounts.writing), "add " & $n & " did not finish"
+      doAssert st.jobCounts.commitRun.applied, st.jobCounts.commitRun.why
+      if n == 0:
+        result.first = storedGrid(records).bins
+        if reopen:
+          discard st.shutdown()
+          st = initAppState()
+          st.rememberFilesIn(cfg)
+          st.keepDefaultProjectIn(cfg)
+          st.apply Command(kind: ckOpenProject, projectPath: job)
+          doAssert st.settled(st.inProject and st.recordsFile == records and
+            st.recordsStatus.state == ssReady and st.jobs.active.len == 0)
+          st.apply Command(kind: ckLoadSurvey, paths: survey)
+          doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len == 3)
+    let kept = storedGrid(records)
+    doAssert kept.rows == 1 and kept.id > 0
+    result.total = kept.bins
+    doAssert st.settled((st.followMapFold(true); st.mapFold.finished)), st.mapFold.failed
+    doAssert st.mapFold.hasGrid
+    let stored = st.mapFold.gridOf
+    result.matches = stored.sameGrid(want[])
+    result.refusal = stored.differenceWhy(want, "")
+  finally:
+    discard st.shutdown()
+    removeDir(dir)
+
+proc naturalBinsKept(): bool =
+  let dir = tempFolder("tjobcountadd-natural")
+  var st = start(dir / "cfg", dir / "job", @[])
+  try:
+    st.apply Command(kind: ckLoadSurvey,
+      paths: @["samples/land/land.s", "samples/land/land.r", "samples/land/land.x"])
+    doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len == 3)
+    let first = st.appJobCountInputs()
+    let grid = countsGrid(first.inputs)
+    doAssert grid.isSome
+    st.setBins(grid.get.crosslineSpacing, grid.get.inlineSpacing)
+    let typed = st.appJobCountInputs()
+    result = first.key == typed.key and first.inputs == typed.inputs
+  finally:
+    discard st.shutdown()
+    removeDir(dir)
 
 proc hugeBins() =
   ## Two sizes larger than the survey both lay one bin. The second preview bins
@@ -1645,6 +1733,19 @@ proc hugeBins() =
     removeDir(dir)
 
 proc main*() =
+  block singleAxisAdds:
+    let oneBinReopen = narrowGridAdds(10_000, 10_000, crooked = false, reopen = true)
+    let oneBinSame = narrowGridAdds(10_000, 10_000, crooked = false, reopen = false)
+    let oneRowReopen = narrowGridAdds(0, 50, crooked = true, reopen = true)
+    let oneRowSame = narrowGridAdds(0, 50, crooked = true, reopen = false)
+    let kept = naturalBinsKept()
+    let want = (4'i64, 8'i64, true, "")
+    doAssert oneBinReopen == want and oneBinSame == want and oneRowReopen == want and
+      oneRowSame == want and kept,
+      "expected 4 then 8 fold, matching grid and no refusal" &
+      "\none bin after reopen " & $oneBinReopen & "\none bin in same session " & $oneBinSame &
+      "\none row after reopen " & $oneRowReopen & "\none row in same session " & $oneRowSame &
+      "\nkept natural inputs after typing their sizes " & $kept
   hugeBins()
   installSteps()
   policy()

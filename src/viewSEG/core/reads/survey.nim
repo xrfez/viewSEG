@@ -548,11 +548,9 @@ func joinOptions*(state: AppState): JoinOptions =
 
 proc qualityJoinKey*(state: AppState): string =
   ## Identifies the cached quality join, cheaply enough for every frame, by survey files, join
-  ## options, revision and vendor maps.
-  ## Uses the project revision in a project and the station moves revision otherwise.
-  let revision = if state.inProject: $state.project.revision else: "-" & $state.stationMovesRevision
+  ## options, station moves and vendor maps.
   result = surveySignature(state.survey.layers) & "|" & $state.joinOptions & "|" &
-    revision & "|" & $state.vendorGen
+    $state.stationMovesRevision & "|" & $state.vendorGen
 
 
 func templateAvailable*(state: AppState; k: int): bool =

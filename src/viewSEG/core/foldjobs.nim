@@ -424,33 +424,15 @@ proc surveyFoldGrid*(s: Survey; along, across: float64): Option[Binning] =
   except ValueError:
     none(Binning)
 
-proc describe(res: var FoldResult; grid: Binning; along, across: float64) =
-  ## Fills the grid's origin, azimuth and bin sizes and its counts' shape in `res`.
+proc describe(res: var FoldResult; grid: Binning) =
+  ## Copies the origin, azimuth, resolved bin sizes and shape of `grid` into `res`.
   res.inlines = grid.inlines
   res.crosslines = grid.crosslines
   let c0 = grid.location(0)
   (res.x0, res.y0) = (c0.x, c0.y)
-  # The sizes asked for, as typed; the natural ones are measured between bin
-  # centres, and an axis of one bin has none to measure (the other axis's size
-  # stands in, or 1).
-  var (ux, uy) = (0.0, 1.0)
-  var (sizeAlong, sizeAcross) = (along, across)
-  if res.crosslines > 1:
-    let c1 = grid.location(1)
-    let d = hypot(c1.x - c0.x, c1.y - c0.y)
-    if sizeAlong.isNaN: sizeAlong = d
-    (ux, uy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
-  if res.inlines > 1:
-    let c1 = grid.location(res.crosslines)
-    let d = hypot(c1.x - c0.x, c1.y - c0.y)
-    if sizeAcross.isNaN: sizeAcross = d
-    if res.crosslines <= 1: # the inline axis is the crossline axis turned clockwise
-      let (vx, vy) = ((c1.x - c0.x) / d, (c1.y - c0.y) / d)
-      (ux, uy) = (-vy, vx)
-  if sizeAlong.isNaN: sizeAlong = if sizeAcross.isNaN: 1.0 else: sizeAcross
-  if sizeAcross.isNaN: sizeAcross = sizeAlong
-  (res.binAlong, res.binAcross) = (sizeAlong, sizeAcross)
-  res.azimuthDeg = radToDeg(arctan2(ux, uy))
+  res.binAlong = grid.crosslineSpacing
+  res.binAcross = grid.inlineSpacing
+  res.azimuthDeg = grid.azimuthDeg
 
 func plural(n: int; word: string): string = $n & " " & word & (if n == 1: "" else: "s")
 
@@ -539,7 +521,7 @@ proc foldWork*(stations: array[PointRole, FoldStations]; binAlong, binAcross: fl
         var plannedTotals: seq[int32] = @[]
         if split.drawn: plannedTotals = m.restrictPlan(split)
         ctx.checkCancelled()
-        res.describe(grid, along, across)
+        res.describe(grid)
         res.split = split
         if kind.isActual:
           var actual = initFoldMap(grid)
