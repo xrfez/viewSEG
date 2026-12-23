@@ -38,10 +38,10 @@
 ## 111 and 112 only.
 ## With the spreads reread's bare format check, `readingChoices` refused forced.stations
 ## after the map had loaded it as receivers. Dropping the chosen columns lost the
-## source's spread. Dropping the header count added a source. Ignoring the choices
-## when checking whether to rerun the job left the old spread after reimport.
-## Clearing the restored layers' choices only on reopen lost the planned spread.
-## Comparing spread inputs without choices kept the old spread on project reimport.
+## source's spread. Dropping the header count added a source. Dropping the held layer's
+## choices broke project import. Clearing the restored layers' choices only on reopen
+## lost the planned spread. Comparing spread inputs without choices kept the old spread
+## on project reimport. Skipping the second reading lost the new columns on reimport.
 
 import std/[algorithm, assertions, math, options, os, strutils, times]
 import parseSEG

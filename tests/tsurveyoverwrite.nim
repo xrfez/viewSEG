@@ -10,6 +10,8 @@
 ## Allowing text in chosen SPS 2.1 columns kept an extra X.
 ## Forgetting X before filtering let valid receivers hide the loss of every X.
 ## Updating an original without the relation check replaced its held X with a bare X.
+## Assigning refusedTextName instead of accumulating it dropped the SPS 1.0 sentence
+## when a text row was followed by a row with no channel.
 
 import std/[assertions, json, options, os, sequtils, strutils, tables]
 import parseSEG
@@ -136,6 +138,18 @@ proc main*() =
                 failures.add $revision & " " & name & " overwrite=" & $overwrite
               st.checkSeed()
         doAssert failures.len == 0, "text advice for missing channel: " & failures.join(", ")
+        block mixedTextThenNoChannel:
+          let path = fx.dir / "mixed.x"
+          var bare = relation
+          bare.fromChannel = MissingInt
+          writeFile(path, header & line21 & "\n" & encodeSps(bare, sps21) & "\n")
+          for overwrite in [false, true]:
+            st.load([input.r, path], overwrite = overwrite)
+            let words = st.joinReport.words.join(" ")
+            doAssert st.joinReport.outcome == joFailed, words
+            doAssert "2 unread lines" in words, words
+            doAssert "Text line and point names count only in SPS 1.0." in words, words
+            st.checkSeed()
       st.refused([partial], "1 unread line")
       st.refused([partial], "1 unread line", viaCommand = true)
       st.refused([input.s, partial], "1 unread line")

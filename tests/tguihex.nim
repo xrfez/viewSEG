@@ -10,7 +10,6 @@
 ## extended textual headers' stanzas; a click on
 ## another shows it. The file is never changed.
 ##
-## Rounding each cell up at 15 px moved the last byte highlight past its digits.
 ## The bytes lit in the dump are the field's: the binary header's sample
 ## interval (file bytes 3216 and 3217) in a big-endian and in a little-endian
 ## SEG-Y file, and a SEG-D BCD field that starts at a low nibble and takes three
@@ -18,7 +17,8 @@
 ## nibbles of byte 12), not the nibble of byte 11 before it; its readings are
 ## of those nibbles only (`byteReadings`).
 ##
-## Seen to fail: with `covers` always true, the check of `covers`; with the click
+## Seen to fail: rounding each cell up at 15 px moved the last byte highlight past its
+## digits. With `covers` always true, the check of `covers`; with the click
 ## on a value not picking it (`ui.hex` left alone in `drawFieldTable`), "the bytes did not happen"; with Find not
 ## applied (`filtered` returning the table whole), "Find interval did not
 ## happen".
