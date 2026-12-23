@@ -1,36 +1,66 @@
 ## One versioned NIF record per stamp. Both complete headers are hex strings so that
 ## arbitrary bytes, including the two retained cards, round-trip without conversion.
+## The record knows its file by size and `fileMark`. Its path is only where to look first.
 
-from std/strutils import parseHexStr, toHex
+from std/strutils import HexDigits, allCharsInSet, fromHex, parseHexStr, toHex
 import parseSEG
-import ./[filesystem, nif]
+import ./[filesystem, identity, nif]
 
 type
   StampRecord* = object
-    ## File size and tape label length in bytes, and the two raw text headers.
+    ## The file's path at the stamp, its size and tape label length in bytes, its
+    ## `fileMark`, and the two raw text headers.
+    path*: string
     size*, offset*: int64
+    mark*: uint64
     encoding*: TextEncoding
     original*, updated*: string
 
 const MaxRecord = 512 * 1024 # two hex headers and room for an escaped long path
 
-func document(r: StampRecord; path: string): string =
+proc fileMark*(f: File; path: string; size, offset: int64): uint64 =
+  ## Hashes the first and last `QuickSpan` bytes of `f`, opened from `path` with `size`
+  ## bytes, without the text header at `offset`. A file of up to twice `QuickSpan` is
+  ## hashed whole. A stamp keeps the mark, and so does a copy. A change between the two
+  ## ends does not show in it. Raises `IOError` when `f` holds less than `size` bytes or
+  ## no whole text header.
+  let headerEnd = offset + TextHeaderSize
+  if size < headerEnd:
+    raise newException(IOError, "cannot read the whole text header")
+  var h = initHasher()
+  var buf = newSeq[byte](int(min(size, QuickSpan)))
+  fs.seek(f, 0)
+  if fs.readBuffer(f, path, addr buf[0], buf.len) != buf.len:
+    raise newException(IOError, "cannot read the whole start of the file")
+  h.update(buf.toOpenArray(0, offset.int - 1))
+  h.update(buf.toOpenArray(headerEnd.int, buf.high))
+  let tail = min(size - buf.len, QuickSpan)
+  if tail > 0:
+    buf.setLen(int(tail))
+    fs.seek(f, size - tail)
+    if fs.readBuffer(f, path, addr buf[0], buf.len) != buf.len:
+      raise newException(IOError, "cannot read the whole end of the file")
+    h.update(buf)
+  result = h.digest
+
+func document(r: StampRecord): string =
   var w = initNifWriter()
   w.open("stamp")
   w.add(1)
-  w.add(path)
+  w.add(r.path)
   w.add(r.size)
   w.add(r.offset)
+  w.add(r.mark.hex)
   w.ident($r.encoding)
   w.add(r.original.toHex)
   w.add(r.updated.toHex)
   w.close()
   result = w.finish()
 
-proc save*(r: StampRecord; path, recordPath: string) =
+proc save*(r: StampRecord; recordPath: string) =
   ## Exclusively creates and syncs the undo record before the first header write.
   ## A failed save can leave an incomplete record at the named path.
-  let text = r.document(path)
+  let text = r.document
   var f: File
   try:
     if not fs.createNew(f, recordPath):
@@ -45,9 +75,10 @@ proc save*(r: StampRecord; path, recordPath: string) =
     raise newException(IOError, "cannot save undo record " & recordPath & ": " &
       getCurrentExceptionMsg())
 
-proc loadRecord*(path, recordPath: string): StampRecord =
-  ## Reads a complete version 1 record for exactly `path`. The caller supplies the
-  ## target so a record cannot redirect a confirmed write to another file.
+proc loadRecord*(recordPath: string): StampRecord =
+  ## Reads a complete version 1 record. Raises `IOError` when it cannot be read and
+  ## `ValueError` when it is damaged. Whether a file is the record's own is for the caller
+  ## to check, by `size` and `mark`.
   var f: File
   if not fs.open(f, recordPath):
     raise newException(IOError, "cannot read undo record " & recordPath)
@@ -56,18 +87,24 @@ proc loadRecord*(path, recordPath: string): StampRecord =
     text.setLen(fs.readBuffer(f, recordPath, addr text[0], text.len))
   finally:
     fs.closeChecked(f, recordPath)
-  let doc = parseNif(text, recordPath, MaxRecord, nodes = 16)
+  let invalid = "Invalid undo record " & recordPath
+  let doc =
+    try: parseNif(text, recordPath, MaxRecord, nodes = 16)
+    except NifError as e: raise newException(ValueError, invalid, e)
   if doc.len != 3 or not doc[0].isTree(".nif27") or not doc[1].isTree(".vendor") or
-      not doc[2].isTree("stamp") or doc[2].kids.len != 7:
-    raise newException(ValueError, "Invalid undo record " & recordPath)
+      not doc[2].isTree("stamp") or doc[2].kids.len != 8:
+    raise newException(ValueError, invalid)
   let fields = doc[2].kids
   if fields[0].kind != nkInt or fields[0].intVal != 1 or
-      fields[1].kind != nkString or fields[1].text != path or fields[2].kind != nkInt or
+      fields[1].kind != nkString or fields[2].kind != nkInt or
       fields[3].kind != nkInt or fields[3].intVal notin [0'i64, TapeLabelSize.int64] or
-      fields[4].kind != nkIdent or fields[4].text notin [$teAscii, $teEbcdic] or
-      fields[5].kind != nkString or fields[6].kind != nkString or
-      fields[5].text.len != 2 * TextHeaderSize or fields[6].text.len != 2 * TextHeaderSize:
-    raise newException(ValueError, "Invalid undo record for this file at " & recordPath)
-  result = StampRecord(size: fields[2].intVal, offset: fields[3].intVal,
-    encoding: (if fields[4].text == $teAscii: teAscii else: teEbcdic),
-    original: parseHexStr(fields[5].text), updated: parseHexStr(fields[6].text))
+      fields[4].kind != nkString or fields[4].text.len != 16 or
+      fields[5].kind != nkIdent or fields[5].text notin [$teAscii, $teEbcdic] or
+      fields[6].kind != nkString or fields[7].kind != nkString or
+      fields[6].text.len != 2 * TextHeaderSize or fields[7].text.len != 2 * TextHeaderSize or
+      not allCharsInSet(fields[4].text & fields[6].text & fields[7].text, HexDigits):
+    raise newException(ValueError, invalid)
+  result = StampRecord(path: fields[1].text, size: fields[2].intVal, offset: fields[3].intVal,
+    mark: fromHex[uint64](fields[4].text),
+    encoding: (if fields[5].text == $teAscii: teAscii else: teEbcdic),
+    original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text))

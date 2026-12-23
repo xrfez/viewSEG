@@ -104,7 +104,7 @@ proc prepare(ctx: JobContext; f: File; path: string; size: int64; t: OutputText)
     let reader = openSegy(openMemorySource(head, path), headersOnly = true)
     header = reader.file.text
     offset = reader.file.tapeLabel.len
-  result = StampRecord(size: size, offset: offset, encoding: header.encoding,
+  result = StampRecord(path: path, size: size, offset: offset, encoding: header.encoding,
     original: header.raw, updated: replacement(header, t, values))
 
 proc readHeader(f: File; path: string; offset: int64): string =
@@ -132,26 +132,28 @@ proc stamp(ctx: JobContext; f: File; path, recordPath: string; t: OutputText;
     raise newException(ValueError, "{" & word & "} tells how the file was written, which a " &
       "stamp cannot know: take it out of the template.")
   let opened = fs.getFileInfo(f, path)
-  let r = ctx.prepare(f, path, opened.size, t)
+  var r = ctx.prepare(f, path, opened.size, t)
   fs.mappedRead(path, headers = true)
   f.checkSource(path, opened, r)
+  # Taken between the two checks, so that a change made meanwhile is seen by the second.
+  r.mark = f.fileMark(path, r.size, r.offset)
   if not ctx.commit():
     raise newException(JobCancelledError, "cancelled")
-  r.save(path, recordPath)
+  r.save(recordPath)
   # A slow sync leaves time for a replacement or edit after the first check.
   f.checkSource(path, opened, r)
   f.writeHeader(path, r.offset, r.updated, attempted)
 
-proc undo(ctx: JobContext; f: File; path, recordPath: string; attempted: var bool) =
-  let r = loadRecord(path, recordPath)
+proc undo(ctx: JobContext; f: File; path, recordPath: string; r: StampRecord;
+    attempted: var bool) =
   let opened = fs.getFileInfo(f, path)
-  let conflict = "A newer stamp or another program changed the header."
-  if opened.size != r.size:
-    raise newException(ValueError, conflict)
+  if opened.size != r.size or f.fileMark(path, r.size, r.offset) != r.mark:
+    raise newException(ValueError, "This is not the file of undo record " & recordPath &
+      ", or another program changed it outside the text header.")
   let header = readHeader(f, path, r.offset)
   for i, c in header:
     if c != r.original[i] and c != r.updated[i]:
-      raise newException(ValueError, conflict)
+      raise newException(ValueError, "A newer stamp or another program changed the header.")
   if header == r.original:
     ctx.setDetail("nothing to do")
   else:
@@ -160,7 +162,7 @@ proc undo(ctx: JobContext; f: File; path, recordPath: string; attempted: var boo
     f.writeHeader(path, r.offset, r.original, attempted)
 
 proc change(ctx: JobContext; path, recordPath: string; openInProject: bool; t: OutputText;
-    restoring: static[bool]) =
+    saved: StampRecord; restoring: static[bool]) =
   var attempted = false
   try:
     if openInProject:
@@ -168,10 +170,17 @@ proc change(ctx: JobContext; path, recordPath: string; openInProject: bool; t: O
     if recordPath.len == 0:
       raise newException(ValueError, "The undo record needs a path.")
     fs.refuseDbFile(recordPath)
-    let f = fs.openForUpdate(path)
+    let f =
+      try: fs.openForUpdate(path)
+      except IOError:
+        when restoring:
+          if not fs.fileExists(path):
+            raise newException(ValueError,
+              "No file was found here for undo record " & recordPath & ".")
+        raise
     try:
       when restoring:
-        undo(ctx, f, path, recordPath, attempted)
+        undo(ctx, f, path, recordPath, saved, attempted)
       else:
         stamp(ctx, f, path, recordPath, t, attempted)
     finally:
@@ -189,21 +198,32 @@ proc change(ctx: JobContext; path, recordPath: string; openInProject: bool; t: O
 
 proc stampWork*(path: string; t: OutputText; recordPath: string;
     openInProject: bool): JobWork {.jobMaker.} =
-  ## Submit with `stampSpec(path)` after confirmation. Supply a new undo record path
-  ## for each file. Only tokens the file's own headers answer can be filled.
+  ## Submit with `stampSpec(path)` after confirmation. `path` must be absolute, since the
+  ## undo record keeps it as the place to look first. Supply a new undo record path for
+  ## each file. Only tokens the file's own headers answer can be filled.
   ## A failed write names the synced record to use with `undoWork`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      change(ctx, path, recordPath, openInProject, t, false)
+      change(ctx, path, recordPath, openInProject, t, StampRecord(), false)
 
 proc undoSpec*(path: string): JobSpec =
-  ## Reserves the same closed file exclusively for a confirmed undo.
+  ## Reserves the closed file that `undoWork` will write exclusively for a confirmed undo:
+  ## its `at`, or else the path its record holds (`loadRecord`).
   result = stampSpec(path)
   result.title = "Undo stamp " & extractFilename(path)
 
-proc undoWork*(path, recordPath: string; openInProject: bool): JobWork {.jobMaker.} =
-  ## Submit with `undoSpec(path)`. Restores a complete or partial stamp when every
-  ## header byte still matches one of the saved images and the size is unchanged.
-  ## An already original header succeeds with "nothing to do" in the progress phase.
+proc undoWork*(recordPath: string; openInProject: bool; at = ""): JobWork {.jobMaker.} =
+  ## Submit with `undoSpec`. Restores the text header of the record's file, looked for at
+  ## `at` when given and otherwise where it was stamped. A file is the record's when its
+  ## size and `fileMark` are the recorded ones, so a moved or copied file can be restored.
+  ## Every header byte must also match one of the saved images, which admits a partial
+  ## stamp. An already original header succeeds with "nothing to do" in the progress phase.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    change(ctx, path, recordPath, openInProject, OutputText(), true)
+    if recordPath.len == 0:
+      raise newException(ValueError, "The undo record needs a path.")
+    let saved =
+      try: loadRecord(recordPath)
+      except ValueError as e: raise newException(ValueError, e.msg & ".")
+      except CatchableError as e: raise newException(IOError, firstLine(e.msg) & ".")
+    change(ctx, if at.len > 0: at else: saved.path, recordPath, openInProject, OutputText(),
+      saved, true)

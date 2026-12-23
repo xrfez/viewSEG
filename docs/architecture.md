@@ -1473,17 +1473,24 @@ text header. Only cards 1–38 change. The tape label, raw bytes of cards 39–4
 
 `core/stampundo` creates one new NIF file exclusively and syncs it before the header
 write. The `stamp` node holds version 1, the path, file size, tape label length in
-bytes, encoding, and the original and updated headers in hex. A failed save names
-the record, which can be incomplete, and leaves the target alone. A write, sync or
-close error after writing starts names the record that can restore the header.
+bytes, the file's mark, encoding, and the original and updated headers in hex. The
+mark (`fileMark`) is one hash of the first and last 64 KiB without the 3,200 header
+bytes, or of the whole file without them when it holds 128 KiB or less, so a stamp
+does not change it. A failed save names the record, which can be incomplete, and leaves
+the target alone. A write, sync or close error after writing starts names the record
+that can restore the header.
 
-Undo uses the confirmed path and requires the recorded file size. Each header byte
-must match the original or updated byte at that position. This admits a partial
-write and refuses a conflicting edit, including a newer stamp on another card.
-Undo writes the whole original header and syncs it. If the original is already in
-place it reports “nothing to do” and skips the write. The record remains available.
-A replacement of the same size with a matching header is indistinguishable at undo.
-Other programs should leave the file alone during either job.
+Undo takes the record and opens the path it holds, or another place the caller gives
+when the file was moved or copied. It reads and writes through one handle. The size and
+the mark must be the recorded ones, which refuses another file of the same line. A
+refusal names both the file and the record. Each header byte must match the original or
+updated byte at that position. This admits a partial write and refuses a conflicting
+edit, including a newer stamp on another card. Undo writes the whole original header and
+syncs it. If the original is already in place it reports “nothing to do” and skips the
+write. The record remains available. Undo is also refused after another program changed
+the size or the marked bytes. It cannot see a change between the two ends of a longer
+file, nor tell apart two files whose size, marked bytes and header all match. Other
+programs should leave the file alone during either job.
 
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
