@@ -2,12 +2,14 @@
 ## opens Import survey on the row and keeps the other rows and Overwrite. A direct load pins
 ## the file. A row on the map keeps its load: Enter on it leaves its untick and the window's
 ## selection, and a click on it after its file was rewritten reads it again with the window
-## closed, and a click on a row being loaded leaves the window closed.
+## closed, and a click on a row being loaded leaves the window closed. Offering nothing does
+## nothing.
 ## With direct loading on click the window stayed closed. Resetting an open window lost
 ## Overwrite. Offering a row on Down opened Import survey.
 ## Without key activation after a focus click, Space missed second.r.
 ## With every survey row offered, Enter on the loaded planted.r selected it ("loaded row
-## offered") and the rewritten planted.r opened the window ("window opened").
+## offered") and the rewritten planted.r opened the window ("window opened"); with offer's
+## `paths.len > 0` check taken out, offering nothing raised IndexDefect.
 ## The shown file's positions are in the survey. One file of each kind (R, S, X, O) is loaded at
 ## a time: a second R file loaded takes the first one's place, and of a dropped S file and
 ## P1 file (both sources) the later stays.
@@ -24,7 +26,7 @@
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, jobs, state]
 import viewSEG/ui/imgui/app
-from viewSEG/ui/imgui/joindialog import JoinUi
+from viewSEG/ui/imgui/joindialog import JoinUi, offer
 import utils/[fixtures, waiting]
 
 privateAccess(JoinUi)
@@ -43,6 +45,10 @@ proc said(f: FrameInfo; part: string): int =
     if part in entry.text: inc result
 
 proc main*() =
+  block offerNothing:
+    var j = JoinUi()
+    j.offer(newSeq[string]())
+    doAssert not j.shown and not j.bringUp and j.added.len == 0, "offering nothing did something"
 
   withFixtures fx:
     let dir = fx.dir / "line 3"

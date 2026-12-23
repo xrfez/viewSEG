@@ -162,14 +162,18 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
 
 proc offer*(ui: var JoinUi; paths: openArray[string]) =
   ## Brings Import survey forward, includes the files and shows the first one's lines.
-  ## Pass at least one path. An open window keeps its edits and Overwrite setting.
-  if ui.shown:
-    ui.bringUp = true
-  else:
-    ui.open()
-  ui.addFiles(paths)
-  ui.selected = canonical(paths[0])
-  ui.linesHidden = false
+  ## An open window keeps its edits and Overwrite setting. A file on the map that was
+  ## unticked is ticked again. A .csv path is refused (`CsvSurveyRefusal`); when it is the
+  ## first, `selected` names no row and the preview shows the first ticked one. With no paths
+  ## it does nothing.
+  if paths.len > 0:
+    if ui.shown:
+      ui.bringUp = true
+    else:
+      ui.open()
+    ui.addFiles(paths)
+    ui.selected = canonical(paths[0])
+    ui.linesHidden = false
 
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

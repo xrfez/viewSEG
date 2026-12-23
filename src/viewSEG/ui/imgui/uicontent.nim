@@ -97,6 +97,13 @@ proc drawAux(ui: var Ui) =
     ui.core.apply move c
   if aux.showTraceEdits: ui.windows.bringForward(awHeaders)
 
+proc handOver(ui: var Ui; files: FileListOutput) =
+  ## Passes on what the Files window asked for that is neither a command nor a setting: the
+  ## survey file to offer to Import survey and what its coordinate-system chooser wants.
+  if files.surveyPath.len > 0: ui.join.offer([files.surveyPath])
+  if files.needCatalog: ui.core.needCrsCatalog()
+  if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
+
 proc drawUi*(ui: var Ui): set[MenuAction] =
   ## Draws one frame of the main window and returns the menu actions the
   ## frame loop applies between frames: the menu, the toolbar, each docked
@@ -270,9 +277,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.windows.beforeDrawing(awFiles)
     files = ui.files.drawFileList(filesTitle, ui.core, ui.look.theme, ui.marks)
   result.incl files.actions
-  if files.surveyPath.len > 0: ui.join.offer([files.surveyPath])
-  if files.needCatalog: ui.core.needCrsCatalog()
-  if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
+  ui.handOver(files)
   if menu.togglePrepare:
     var s = ui.core.settings
     s.files.prepareNext = not s.files.prepareNext
@@ -291,7 +296,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     var s = ui.core.settings
     s.files.followLatest = not s.files.followLatest
     ui.core.apply Command(kind: ckSettings, settings: s)
-  for c in files.commands.mitems: ui.core.apply move c
+  for c in files.commands.mitems:
+    ui.core.apply move c
   if ui.windows.shows(awRecords):
     ui.windows.beforeDrawing(awRecords)
     var records = ui.records.drawRecordList(recordsTitle, ui.core, MainPanel, ui.look.theme,
