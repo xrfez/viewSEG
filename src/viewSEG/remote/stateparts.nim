@@ -3,6 +3,7 @@
 
 import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
+from ../core/headers import UnknownStartText
 import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
   gendocs, geometry, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits, memorydocs,
   optiondocs,
@@ -913,10 +914,13 @@ proc headersJson(state: AppState; fe: Frontend; limit: int; overview: bool): Jso
   let statuses = state.surveyStatuses(ins.answer.traces)
   for i in 0 ..< min(ins.answer.traces.len, limit):
     let d = ins.answer.traces[i]
-    answered.add %*{"trace": d.id, "file": d.file, "index": d.trace, "fields": d.rows.len,
+    var detail = %*{"trace": d.id, "file": d.file, "index": d.trace, "fields": d.rows.len,
       "samples": d.samples.len, "samplesLeftOut": d.cut, "asDisplayed": d.displayed,
       "joined": toJson(d.joined), "survey": $statuses[i], "problem": d.problem,
-          "vendor": vendorJson(d.vendor)}
+      "vendor": vendorJson(d.vendor)}
+    if d.startUnknown:
+      detail["startTime"] = %UnknownStartText
+    answered.add detail
   result["trace"] = %*{"chosenBy": $ins.chosen.by, "traces": clipped(ins.chosen.traces, limit),
     "total": ins.chosen.total, "reading": ins.waiting, "read": answered}
   if not overview:

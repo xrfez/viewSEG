@@ -819,11 +819,13 @@ proc defaultTextCards(file: SeismicFile; values: TextValues; firstKept: int): De
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: ptr OutputSinkObj;
-    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts()) =
+    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts();
+    unknownStarts: ptr seq[int] = nil) =
   ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does, into `sink`
   ## (nil writes nothing into it). A job that keeps `sink` after this returns
   ## holds it (`holdRef`).
   ## The project's trace rules (`opts.rules`) match the keys in `file`.
+  ## `unknownStarts` borrows the session's immutable indices for the output log.
   ## `report` is told traces handled of the file's traces, the same numbers
   ## `progress` is told, and false from it cancels. The caller names the
   ## phase. The library path names the write of the part file, so a cancel
@@ -1589,6 +1591,18 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         if dropped > 0:
           lines.add($dropped & (if dropped == 1: " killed trace was left out"
             else: " killed traces were left out") & byRule(ruleDropped) & ".")
+        if unknownStarts != nil:
+          var unknown = unknownStarts[].len
+          if opts.dropKilled:
+            for t in unknownStarts[]:
+              if edits.has(teKilled, t): dec unknown
+          if unknown > 0:
+            let traces = if unknown == 1: " trace with an unknown start time was"
+              else: " traces with unknown start times were"
+            let writtenHow = if like and segdOut:
+              " written with the original start headers (drawn from 0)."
+            else: " written with a start of 0."
+            lines.add $unknown & traces & writtenHow
         for d in log: lines.add($d)
         for d in w.revisionNotes: lines.add($d)
         if correlating:

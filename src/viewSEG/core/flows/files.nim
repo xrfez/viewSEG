@@ -797,6 +797,17 @@ proc supersedeReturn(state: var AppState; path: string) =
     if o.returns and o.panel == MainPanel and o.path != path and not o.unwanted:
       dropOpen(state.jobs, o)
 
+proc sayOpened(state: var AppState; s: Session) =
+  state.log.add(s.file.log, s.name)
+  state.log.add(sevInfo, "open", "Opened " & s.name & ": " & plural(s.len, "trace") &
+    " in " & plural(s.gathers.len, "gather") &
+    (if s.file.fromCache: " (index from the cache)." else: "."))
+  let unknown = s.unknownStartCount
+  if unknown > 0:
+    state.log.add(sevInfo, s.name, s.name & ": the start time of " & $unknown & " of " &
+      plural(s.len, "trace") & " is not known; they are drawn from 0.")
+  state.warnStatedCrs(s)
+
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
   ## or keep the original open for correlation. Discard an unwanted result, a failed
@@ -884,11 +895,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     for w in s.signature.warnings: state.log.add(sevWarning, s.name, w)
     for w in s.signature.notes: state.log.add(sevInfo, s.name, w)
   else:
-    state.log.add(s.file.log, s.name)
-    state.log.add(sevInfo, "open", "Opened " & s.name & ": " & plural(s.len, "trace") &
-      " in " & plural(s.gathers.len, "gather") &
-      (if s.file.fromCache: " (index from the cache)." else: "."))
-    state.warnStatedCrs(s)
+    state.sayOpened(s)
   if s.zeroKept > 0:
     state.log.add(sevInfo, s.name, plural(s.zeroKept, "trace") & " with field record number " &
       "0 " & (if s.zeroKept == 1: "was" else: "were") & " kept with the record before " &

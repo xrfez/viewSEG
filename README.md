@@ -42,7 +42,8 @@ filters. A newly created default project starts unfiltered. See
 and keep the Seismic window on the same record, with the Aux window following it.
 [Headers > Trace > Edits](docs/user/QUICKSTART.md#headers) lists a trace's stored edits
 and shows where its own filter runs in the plot.
-Traces with an [unknown start delay](docs/architecture.md#unknown-trace-starts) start at 0 ms.
+The [Headers window](docs/user/QUICKSTART.md#headers) identifies traces whose unknown start delay
+puts them at 0 ms.
 Use the [Files window](docs/user/QUICKSTART.md#step-through-a-folder) to filter a folder by name,
 check recording kinds and trace orders, and step through the results.
 

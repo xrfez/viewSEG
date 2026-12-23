@@ -1321,7 +1321,9 @@ proc followInspect(state: var AppState) =
     let i = state.findTrace(t)
     if i >= 0:
       let s = state.sessions[i]
-      req.traces.add InspectTrace(id: t, at: state.fileOf(req, held, i), trace: t - s.base,
+      let local = t - s.base
+      req.traces.add InspectTrace(id: t, at: state.fileOf(req, held, i), trace: local,
+        startUnknown: s.startUnknown(local),
         edits: (if want.displayed: want.edits[n] else: {}),
         own: (if want.displayed and n < want.own.len: want.own[n] else: OwnFilter()),
         hasOwn: want.displayed and n < want.hasOwn.len and want.hasOwn[n],

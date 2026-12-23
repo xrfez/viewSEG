@@ -396,11 +396,11 @@ proc main*() =
       dv = initAppState()
       doAssert da.openIt(a) and db.openIt(b) and dv.openIt(v)
       var opens: seq[OpenFile] = @[]
-      opens.add (path: a, file: da.sessions[da.shown].filePtr, edits: FileEdits(),
+      opens.add OpenFile(path: a, file: da.sessions[da.shown].filePtr, edits: FileEdits(),
         signature: da.sessions[da.shown].signature)
-      opens.add (path: b, file: db.sessions[db.shown].filePtr, edits: FileEdits(),
+      opens.add OpenFile(path: b, file: db.sessions[db.shown].filePtr, edits: FileEdits(),
         signature: db.sessions[db.shown].signature)
-      opens.add (path: v, file: dv.sessions[dv.shown].filePtr, edits: FileEdits(),
+      opens.add OpenFile(path: v, file: dv.sessions[dv.shown].filePtr, edits: FileEdits(),
         signature: dv.sessions[dv.shown].signature)
       let warm = fx.dir / "warm"
       let ask = BatchAsk(root: root, items: items, destRoot: warm,

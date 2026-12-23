@@ -256,7 +256,7 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 109),
-    ("followInspect", 184),
+    ("followInspect", 186),
     ("onFinished", 188),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
@@ -296,7 +296,7 @@ const
     ("core/flows/plots.nim", "stepTrace", 61),
     ("core/flows/files.nim", "startCorrelate", 63),
     ("core/flows/files.nim", "carryOver", 70),
-    ("core/flows/files.nim", "adoptOpened", 144),
+    ("core/flows/files.nim", "adoptOpened", 140),
     ("core/flows/mapqc.nim", "followFirstBreaks", 85),
     ("core/flows/mapqc.nim", "filterHits", 74),
     ("core/flows/mapqc.nim", "followRecordQc", 89)]

@@ -132,10 +132,13 @@ func dumpLine*(bytes: openArray[byte]; base: int64; line: int): string =
 func traceLabel*(d: TraceDetail; withFile: bool): string =
   ## A trace's column: "Trace 13" (its place in its file, from 1), its
   ## channel when its headers give one, and its file's name with
-  ## `withFile` (columns of several files).
+  ## `withFile` (columns of several files). Includes an unknown start when the
+  ## source did not give one.
   result = (if withFile: d.file & " " else: "") & "Trace " & $(d.trace + 1)
   if not d.keys.channel.isNaN and d.keys.channel > 0:
     result.add " (ch " & exactText(d.keys.channel) & ")"
+  if d.startUnknown:
+    result.add " — start time " & UnknownStartText
 
 func manyFiles*(traces: openArray[TraceDetail]): bool =
   ## Whether `traces` are of more than one file.

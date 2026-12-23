@@ -2472,7 +2472,10 @@ The recording probe and archived reference reader prepare their own keys. Reads
 from headers, including list and range reads on a file without stored keys, apply
 the rule to the decoded keys. Receiver times, gain, picks and output built from
 keys therefore use the same start as a trace with a recorded delay of 0 ms.
-A SEG-D output that copies the source headers preserves what those headers say.
+Messages counts the affected traces at open. The inspector and the agent's headers
+read use the session's indices for the trace's label. The output log counts affected
+traces that were kept. A SEG-D output that copies the source headers preserves
+what those headers say.
 
 ### From file to pixels
 

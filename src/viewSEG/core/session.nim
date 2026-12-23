@@ -536,6 +536,11 @@ func unknownIndices*(s: Session): lent seq[int] {.inline.} =
   if s.originSession.isNil: result = s.unknownStarts
   else: result = s.originSession.unknownStarts
 
+proc unknownIndicesPtr*(s: Session): ptr seq[int] {.inline.} =
+  ## Borrows the immutable indices for a worker. Keep the session alive and its
+  ## file held until the worker returns, just as for `filePtr`.
+  addr s.unknownIndices
+
 proc carryUnknownStarts*(s: Session; traces: sink seq[int]) =
   ## Names the traces of `s`, a session made from the traces of others, whose source trace
   ## had an unknown start delay: zero-based indices in `s`, ascending. They replace what

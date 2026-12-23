@@ -551,7 +551,7 @@ when not defined(windows):
     moveFile(src, src & ".moved")
     discard segdAt(inDir, leaf, 87500.0, 2, point = FirstSrcPoint)
     let opts = OutputOptions(format: ofSegy, writeSessionPositions: false)
-    let openFiles = @[(src, addr f, FileEdits(), SignatureFacts())]
+    let openFiles = @[OpenFile(path: src, file: addr f)]
     let pattern = OutputPattern(separator: nsDot, parts: @[NamePart(kind: npSrcPoint, pad: 4)])
     heldPathOpened.store(false)
     setFsHook(noteHeldOpen)
@@ -629,7 +629,7 @@ proc runJoinedConversionCases(outDir: string) =
     moveFile(src, src & ".moved")
     let ask = BatchAsk(root: inDir, items: @[BatchItem(source: src, relative: "batch-held.sgd")],
       destRoot: outDir / "batch-held", options: opts)
-    let got = runIt(ask, @[(src, addr f, FileEdits(), SignatureFacts())])
+    let got = runIt(ask, @[OpenFile(path: src, file: addr f)])
     doAssert got.written == 1, "batch with held SPS X input aborted: " & $got.items
     checkRelationOutput(got.items[0].destination, withReceiver = true)
 

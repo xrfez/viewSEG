@@ -323,7 +323,7 @@ proc main*() =
       doAssert rules.put(TraceRule(station: StationKey(line: killed.rcvLine,
         point: killed.rcvPoint, index: killed.rcvIndex), component: int(killed.component),
         kind: rkKilled, on: true))
-      let opened: seq[OpenFile] = @[(path: source, file: addr held, edits: FileEdits(),
+      let opened: seq[OpenFile] = @[OpenFile(path: source, file: addr held, edits: FileEdits(),
         signature: SignatureFacts())]
       install()
       defer:
@@ -630,7 +630,7 @@ proc main*() =
     let ask = BatchAsk(root: srcRoot, items: @[BatchItem(source: edited,
       relative: "line1" / "shots.sgy")], destRoot: dest, options: opts, mirrorFolders: false)
     var opens: seq[OpenFile] = @[]
-    opens.add (path: edited, file: addr src, edits: passed, signature: SignatureFacts())
+    opens.add OpenFile(path: edited, file: addr src, edits: passed, signature: SignatureFacts())
     let got = runBatch(ask, access, opens)
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     var back = openSeismic(dest / "shots.sgy", keys = true)
@@ -984,7 +984,7 @@ proc main*() =
           destRoot: dest, options: OutputOptions(format: ofSegy, writeSessionPositions: false),
           pattern: OutputPattern(name: "Point", parts: @[NamePart(kind: npSrcPoint)]))
         writeFile(path, "")
-        let got = runBatch(ask, RecordsAccess(), @[(path: path, file: addr file,
+        let got = runBatch(ask, RecordsAccess(), @[OpenFile(path: path, file: addr file,
           edits: FileEdits(), signature: SignatureFacts())])
         let item = itemOf(got.wrote, "cut-name.sgd")
         doAssert item.outcome == boFailed, $item
@@ -1002,7 +1002,7 @@ proc main*() =
         destRoot: dest, options: OutputOptions(format: ofSegy, writeSessionPositions: false),
         pattern: OutputPattern(name: "Point", separator: nsDot,
           parts: @[NamePart(kind: npSrcPoint, pad: 4)]))
-      let got = runBatch(ask, RecordsAccess(), @[(path: held, file: addr open,
+      let got = runBatch(ask, RecordsAccess(), @[OpenFile(path: held, file: addr open,
         edits: FileEdits(), signature: SignatureFacts())])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "joined.sgd")
@@ -1019,7 +1019,7 @@ proc main*() =
       var joined = ask
       joined.destRoot = dir / "named-joined"
       joined.options.writeSessionPositions = true
-      let joinedRun = runBatch(joined, RecordsAccess(), @[(path: held, file: addr open,
+      let joinedRun = runBatch(joined, RecordsAccess(), @[OpenFile(path: held, file: addr open,
         edits: FileEdits(), signature: SignatureFacts())])
       let joinedItem = itemOf(joinedRun.wrote, "joined.sgd")
       doAssert joinedItem.outcome == boWritten, joinedItem.why
@@ -1034,7 +1034,7 @@ proc main*() =
       for t in 0..<open.len: open.mindex.keys[t].srcPoint = 103.0
       open.mindex.keys[0].srcLine = 999.0
       joined.destRoot = dir / "named-line-only"
-      let lineRun = runBatch(joined, RecordsAccess(), @[(path: held, file: addr open,
+      let lineRun = runBatch(joined, RecordsAccess(), @[OpenFile(path: held, file: addr open,
         edits: FileEdits(), signature: SignatureFacts())])
       let lineItem = itemOf(lineRun.wrote, "joined.sgd")
       doAssert lineItem.outcome == boWritten, lineItem.why
@@ -1339,7 +1339,7 @@ proc main*() =
       items: @[BatchItem(source: vib, relative: rel)],
       pattern: OutputPattern(name: "Ctl", separator: nsDot,
         parts: @[NamePart(kind: npController)]))
-    let got = runBatch(ask, RecordsAccess(), @[(path: vib, file: opened.filePtr,
+    let got = runBatch(ask, RecordsAccess(), @[OpenFile(path: vib, file: opened.filePtr,
       edits: FileEdits(), signature: opened.signature)])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     let it = itemOf(got.wrote, rel)

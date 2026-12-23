@@ -18,8 +18,12 @@
 ## that only made its missing keys kept the NaN ("output keys 0", sorted "output keys 1").
 ## Without a phase of its own the reading of the headers ran as "indexing". A job that
 ## called `ensureKeys` itself was named ("keys read past the start rule").
+## Without the unknown start in the details, the header column, copied text and agent
+## replies omitted the notice. Without the open and output notes, the counts were absent,
+## including after the leap-second reread. Treating a source-header copy as a
+## conversion failed "source-header output count".
 
-import std/[assertions, macros, math, options, os, sequtils, strutils, times]
+import std/[assertions, json, macros, math, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples]
@@ -28,10 +32,16 @@ import processSEG/pipeline
 from processSEG/adapters import chunkMeta
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[command, correlateread, edits, filejobs, filesystem, firstbreaks,
-  inbox, jobs, leapfile, outputjobs, panels, receivergather, recordingkind, recordingprobe,
+  inbox, jobs, leapfile, outputbatch, outputjobs, panels, receivergather, recordingkind,
+  recordingprobe,
   references, session, sorting, state, unknownstart]
 import viewSEG/core/app/pickstate {.all.}
 import viewSEG/core/records/[pickstore, queries, storeprotocol]
+from viewSEG/core/flows/geometry import takeGathered
+from viewSEG/core/records/storethread import RecordsAccess
+from viewSEG/remote/tools import askTraceHeaders, headersAnswer, stateReport, Frontend
+from viewSEG/view/headerviews import dataText, tableText, traceLabel, traceTable
+from viewSEG/view/outputlog import logText, RunRecord
 import utils/[fixtures, waiting]
 
 const
@@ -40,10 +50,10 @@ const
     ## the calls that give keys with the unknown delays parseSEG found
   Station = (line: 20.0, point: 10.0) ## the receiver of every trace `writeRecord` makes
 
-proc writeRecord(path: string; sets: array[3, int]; day = 60) =
+proc writeRecord(path: string; sets: openArray[int]; day = 60) =
   # `day`: the record's day of the year.
   var r = SegdRecord(layout: slRev2, format: some(sd8058),
-    revision: SegdRevision(major: 2, minor: 1), traceCount: 3)
+    revision: SegdRevision(major: 2, minor: 1), traceCount: sets.len)
   r.gh1 = SegdGeneralHeader1(fileNumber: 5, formatCode: ord(sd8058), year: 26,
     additionalGhBlocks: 1, julianDay: day, baseScanInterval16: 32, recordType: 8,
     recordLength: BcdAllF, scanTypesPerRecord: 1, channelSetsPerScanType: 1)
@@ -51,7 +61,7 @@ proc writeRecord(path: string; sets: array[3, int]; day = 60) =
     extRecordLength: 2 * Samples, blockNumber: 2))
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[
     SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, endTime: Samples,
-      channelCount: 3, channelType: 1, traceHeaderExtensions: 1)])]
+      channelCount: sets.len, channelType: 1, traceHeaderExtensions: 1)])]
   var traces: seq[SegdTrace] = @[]
   for i, number in sets:
     var t = SegdTrace(layout: slRev2, index: i, numSamples: Samples)
@@ -147,7 +157,47 @@ proc gathered(jobs: Jobs; files: openArray[string]): Session =
   doAssert not mail[0].gathered.isNil, mail[0].gatherSaid
   result = mail[0].gathered
 
-proc correlated(raw: string; limit: int64): tuple[count: int; unknown: seq[int]; view: bool] =
+const
+  UnknownWords = "unknown (drawn from 0)"
+  OpenWords = "pair.sgd: the start time of 1 of 2 traces is not known; they are drawn from 0."
+  OutputWords = "1 trace with an unknown start time was written with a start of 0."
+
+proc body(reply: string): JsonNode =
+  parseJson(parseJson(reply)["content"][0]["text"].getStr)
+
+proc inspectStarts(st: var AppState; s: Session; traces: seq[int]; missing: openArray[int];
+    failures: var seq[string]; label: string) =
+  st.apply Command(kind: ckSelect, traces: traces.mapIt(s.base + it), mode: smReplace)
+  st.apply Command(kind: ckInspect, inspect: {ipTraceHeaders, ipTraceSamples})
+  doAssert st.settle(not st.inspection.waiting and st.inspection.answer.traces.len == traces.len)
+  let details = st.inspection.answer.traces
+  let table = traceTable(details)
+  let report = st.stateReport(Frontend(), """{"parts":["headers"]}""").body
+  let read = report["headers"]["trace"]["read"]
+  doAssert read.len == details.len
+  doAssert table.columns.len == details.len
+  for i, d in details:
+    doAssert d.trace == traces[i] and d.problem.len == 0, d.problem
+    let unknown = d.trace in missing
+    if (UnknownWords in traceLabel(d, false)) != unknown:
+      failures.add label & " trace " & $d.trace & " details"
+    if (UnknownWords in table.columns[i]) != unknown:
+      failures.add label & " trace " & $d.trace & " header column"
+    if (UnknownWords in tableText(table, i)) != unknown:
+      failures.add label & " trace " & $d.trace & " copied headers"
+    if (UnknownWords in dataText(details, i)) != unknown:
+      failures.add label & " trace " & $d.trace & " copied data"
+    var call = st.askTraceHeaders($(%*{"trace": d.id}))
+    doAssert st.settle(st.headersAnswer(call))
+    let answer = call.answer.body
+    for (kind, reply) in [("state reply", read[i]), ("headers reply", answer)]:
+      let saysUnknown = if unknown:
+        reply.hasKey("startTime") and reply["startTime"].getStr == UnknownWords
+      else: not reply.hasKey("startTime")
+      if not saysUnknown: failures.add label & " trace " & $d.trace & " " & kind
+
+proc correlated(raw: string; limit: int64; missing: openArray[int]): tuple[count: int; unknown: seq[
+    int]; view: bool] =
   # What the correlated session of `raw` says of its starts, asked for as the user does.
   # Above `limit` bytes the session is a view of the raw file, else a copy.
   var st = initAppState(watchEvery = initDuration(hours = 1))
@@ -176,6 +226,9 @@ proc correlated(raw: string; limit: int64): tuple[count: int; unknown: seq[int];
       for t in 0..<s.len:
         doAssert s.file.traceKeys(t).t0Ms == 0
         if s.startUnknown(t): result.unknown.add(t)
+      var failures: seq[string]
+      st.inspectStarts(s, toSeq(0..<s.len), missing, failures, "correlated")
+      doAssert failures.len == 0, failures.join(", ")
 
 func pick(s: Session): string =
   let breaks = FirstBreaks(state: bkDone, pickMs: @[0.0, 2.0, 4.0], dtMs: 2)
@@ -231,6 +284,97 @@ proc checkStarts(s: Session) =
   doAssert not s.startUnknown(-1) and not s.startUnknown(3)
   doAssert s.file.traceKeys(1).t0Ms == 0, "stored start"
 
+proc spoken(jobs: Jobs; root: string) =
+  let path = root / "in" / "pair.sgd"
+  let known = root / "in" / "known.sgd"
+  let both = root / "in" / "both.sgd"
+  writeRecord(path, [1, 2])
+  writeRecord(known, [1, 1])
+  writeRecord(both, [2, 2])
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  defer: discard st.shutdown()
+  st.rememberFilesIn(root / "spokenConfig")
+  var settings = st.settings
+  settings.files.prepareNext = false
+  st.apply Command(kind: ckSettings, settings: settings)
+  var failures: seq[string]
+  for file in [path, known]:
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: file)
+    doAssert st.settle(st.shownFile(0) >= 0 and st.sessions[st.shownFile(0)].path == file)
+    let s = st.sessions[st.shownFile(0)]
+    if file == path:
+      if st.log.mapIt(it.text).count(OpenWords) != 1: failures.add "opening message"
+      st.inspectStarts(s, @[0, 1], [1], failures, "mixed file")
+      let leaps = currentLeapTable()
+      defer: useLeapTable(leaps)
+      let revision = s.keysRevision
+      st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
+      doAssert st.settle(s.keysRevision > revision), "no reread"
+      if st.log.mapIt(it.text).count(OpenWords) != 1: failures.add "message after reread"
+      st.inspectStarts(s, @[0, 1], [1], failures, "reread")
+    else:
+      if st.log.anyIt(it.text.startsWith("known.sgd: the start time")):
+        failures.add "known-file message"
+      st.inspectStarts(s, @[0, 1], [], failures, "known file")
+  let gather = jobs.gathered([path])
+  st.takeGathered(Msg(job: NoJob, kind: mkGathered, gathered: gather))
+  doAssert gather.len == 2
+  let missing = toSeq(0..<gather.len).filterIt(gather.gatherSourceTrace(it) == 1)
+  doAssert missing.len == 1
+  st.inspectStarts(gather, @[0, 1], missing, failures, "receiver gather")
+  let sink = BatchSink()
+  let ask = BatchAsk(root: path.parentDir, destRoot: root / "spokenOutput",
+    options: OutputOptions(format: ofSegy), items: @[
+      BatchItem(source: path, relative: path.extractFilename),
+      BatchItem(source: known, relative: known.extractFilename),
+      BatchItem(source: both, relative: both.extractFilename)])
+  jobs.run(outputBatchWork(ask, RecordsAccess(), @[], addr sink[]))
+  doAssert sink.result.written == 3, $sink.result
+  if OutputWords notin sink.result.items[0].lines: failures.add "output count"
+  if OutputWords notin logText(RunRecord(), sink.result, [0'i64, 0, 0]):
+    failures.add "exported log count"
+  if sink.result.items[1].lines.anyIt("unknown start time" in it):
+    failures.add "known-file output count"
+  if "2 traces with unknown start times were written with a start of 0." notin
+      sink.result.items[2].lines:
+    failures.add "plural output count"
+  let live = jobs.opened(path, "")
+  defer: discard live.close()
+  for (drop, killed) in [(false, 1), (true, 1), (true, 0)]:
+    var edits: FileEdits
+    discard edits.change(teKilled, [killed], on = true)
+    var held = ask
+    held.destRoot = root / ("spokenHeld" & $drop & $killed)
+    held.items = @[ask.items[0]]
+    held.options.dropKilled = drop
+    let saved = BatchSink()
+    jobs.run(outputBatchWork(held, RecordsAccess(), @[OpenFile(path: path, file: live.filePtr,
+      edits: edits, unknownStarts: live.unknownIndicesPtr)], addr saved[]))
+    doAssert saved.result.written == 1, $saved.result
+    doAssert saved.result.writtenTraces == (if drop: 1 else: 2)
+    if (OutputWords in saved.result.items[0].lines) == (drop and killed == 1):
+      failures.add "held file output count with drop " & $drop & ", killed " & $killed
+    var written = openSeismic(saved.result.items[0].destination, keys = true)
+    defer: written.close()
+    for t in 0..<written.len:
+      doAssert written.traceKeys(t).t0Ms == 0
+  var copied = ask
+  copied.destRoot = root / "spokenCopy"
+  copied.items = @[ask.items[0]]
+  copied.options.format = ofSegd
+  let saved = BatchSink()
+  jobs.run(outputBatchWork(copied, RecordsAccess(), @[], addr saved[]))
+  doAssert saved.result.written == 1, $saved.result
+  doAssert saved.result.writtenTraces == 2
+  if "1 trace with an unknown start time was written with the original start headers (drawn from 0)." notin
+      saved.result.items[0].lines:
+    failures.add "source-header output count"
+  var headersCopy = openSeismic(saved.result.items[0].destination, keys = true)
+  defer: headersCopy.close()
+  doAssert headersCopy.len == 2
+  doAssert headersCopy.traceKeys(1).t0Ms.isNaN, "the original delay header was changed"
+  doAssert failures.len == 0, failures.join(", ")
+
 proc main*() =
   withFixtures fx:
     createDir(fx.dir / "in")
@@ -240,6 +384,7 @@ proc main*() =
     writeRecord(control, [1, 1, 1])
     let jobs = initJobs()
     defer: jobs.stop()
+    jobs.spoken(fx.dir)
     let cache = indexCacheFile(fx.dir / "cache", path)
     let zero = jobs.opened(control, "")
     defer: discard zero.close()
@@ -335,7 +480,7 @@ proc main*() =
         let raw = fx.dir / "in" / (name & ".sgd")
         raw.writeVibrator(unknown)
         for limit in [MaxPrepareBytes, 1'i64]:
-          let got = raw.correlated(limit)
+          let got = raw.correlated(limit, unknown)
           doAssert got.view == (limit == 1)
           doAssert got.count == unknown.len and got.unknown == unknown,
             name & " limit " & $limit & ": " & $got

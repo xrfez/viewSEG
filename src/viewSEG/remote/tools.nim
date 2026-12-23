@@ -28,6 +28,7 @@
 
 import std/[algorithm, base64, json, math, monotimes, options, os, sets, strutils, tables, times]
 import parseSEG
+from ../core/headers import UnknownStartText
 import ../core/[agentask, agentlevel, geometry, join, log, reportdocs, shotlogsps, state,
   tracerules]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
@@ -686,6 +687,8 @@ proc askTraceHeaders*(state: var AppState; arguments: string): HeaderCall =
   var r = %*{"trace": s.base + index, "file": int(s.id), "index": index,
     "edits": toJson(state.traceEdits(s.base + index))}
   r.noteSession(s)
+  if s.startUnknown(index):
+    r["startTime"] = %UnknownStartText
   for g, gather in s.gathers:
     if index in gather.traces: r["gather"] = %g
   result.head = r

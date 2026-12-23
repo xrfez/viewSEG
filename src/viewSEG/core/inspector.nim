@@ -104,6 +104,7 @@ type
     id*: int               ## its survey-wide id
     at*: int               ## its file: an index into `InspectRequest.files`
     trace*: int            ## its index in its file
+    startUnknown*: bool    ## the session recorded an unknown start delay for this trace
     edits*: set[TraceEdit] ## as displayed: its edits
     own*: OwnFilter        ## as displayed: its own filter, when `hasOwn`
     hasOwn*: bool
@@ -581,6 +582,7 @@ proc serve(p: ptr InspectorObj; req: InspectRequest; ws: var Workspace;
       if why[t.at].len > 0: d.problem = why[t.at]
       else:
         try:
+          d.startUnknown = t.startUnknown
           d.keys = f.file[].traceKeys(t.trace) # (the index, in memory)
           d.joined = f.file[].index.joinedGroups(t.trace)
           if f.view != nil:

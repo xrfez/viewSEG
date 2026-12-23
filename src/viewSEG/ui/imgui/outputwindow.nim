@@ -20,6 +20,7 @@ import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
   processing,
   settings, state, vendormaps, windowbook]
 from ../../core/project import MaxOutputTexts
+from ../../core/session import unknownIndicesPtr
 import ../../view/[filetable, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
 import fittext, focus, fonts, icons, marks, outbinary, outputparts, overflow, style
@@ -583,8 +584,8 @@ proc liveFiles(st: AppState; items: seq[BatchItem]): seq[OpenFile] =
     for item in items:
       if sameString(item.source.normalizedPath, want):
         var copied: FileEdits = st.editsAt(sessionPath)
-        result.add (path: item.source, file: fp, edits: copied,
-          signature: st.sessions[i].signature)
+        result.add OpenFile(path: item.source, file: fp, edits: copied,
+          signature: st.sessions[i].signature, unknownStarts: st.sessions[i].unknownIndicesPtr)
         break
 
 proc projectJoin(st: AppState): BatchProject =

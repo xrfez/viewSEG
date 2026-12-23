@@ -30,6 +30,8 @@ import fielddocs, openchoice, tracetable, traceids, vendormaps
 export FileSummary, ChannelSetSummary, JoinGroup, openchoice, vendormaps
 
 const
+  UnknownStartText* = "unknown (drawn from 0)"
+    ## What trace details say when the source did not give a start delay.
   MaxSideBySide* = 64
     ## Maximum value columns beside each field. Dear ImGui takes fewer than 512 columns
     ## and a SEG-D record may have 65 535 channel sets a scan type.
@@ -127,6 +129,7 @@ type
                        ## the display gain's processing; false: as recorded
     cut*: int ## samples left out of `samples` (too many at once); 0 for none
     dtMs*, t0Ms*: float64 ## its sample interval and the time of its first sample
+    startUnknown*: bool ## the source gave no start delay and was drawn from zero
     intervalKnown*: bool ## its file gives `dtMs`; else it is 1 (the times count samples)
     problem*: string ## what could not be read; "" when all was
     joined*: set[JoinGroup]

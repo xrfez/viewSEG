@@ -166,11 +166,14 @@ type
     result*: BatchResult
   BatchSink* = ref BatchSinkObj
 
-  OpenFile* = tuple[path: string; file: ptr SeismicFile; edits: FileEdits;
-    signature: SignatureFacts]
-    ## A file already open in the program: its path, the open file, the edits
-    ## to write, and its signature facts (empty for any other file). Used only
-    ## when `path` is that item's `source`.
+  OpenFile* = object
+    ## An already open source passed to the batch. The caller keeps its session
+    ## alive under the same job hold as the file until the work returns.
+    path*: string ## the item's source path
+    file*: ptr SeismicFile ## the open file
+    edits*: FileEdits ## the edits to write
+    signature*: SignatureFacts ## empty for a seismic file
+    unknownStarts*: ptr seq[int] ## the session's immutable unknown start indices
 
   Plan = object
     dest: string
@@ -758,11 +761,13 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
       var file: ptr SeismicFile = nil
       var edits: FileEdits
       var signature = SignatureFacts()
+      var unknownStarts: ptr seq[int] = nil
       let pair = controllerOf(item, scanned)
       let at = held[i]
       if at >= 0:
         file = openFiles[at].file
         edits = openFiles[at].edits
+        unknownStarts = openFiles[at].unknownStarts
         signature = withController(openFiles[at].signature, pair)
       else:
         let progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
@@ -778,6 +783,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         else:
           s = openSession(item.source, progress)
         file = s.filePtr
+        unknownStarts = s.unknownIndicesPtr
         edits = savedEdits(ctx, access, item.source, s.modified, itemLines, doneFiles, count)
         if s != nil: signature = s.signature
         var notes = joinOpened(ctx, file, signature, writing, phase)
@@ -822,7 +828,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
           int64(count) * BatchScale)
       {.cast(gcsafe).}:
         writeOutput(ctx, file, item.source, dest, opts, edits, guard,
-          addr outSink[], report, signature)
+          addr outSink[], report, signature, unknownStarts)
       let writerLines = outSink.result.lines
       if OwnPositionsWritten in writerLines or PositionsNotWritten in writerLines:
         itemLines.keepItIf(it != BatchOwnPositions)
