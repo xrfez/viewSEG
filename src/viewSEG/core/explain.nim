@@ -107,6 +107,9 @@ type
     lagMs*: float64 = NaN
     colour*: string
     reference*: string
+    noneChosen*: bool
+      ## the shown answer's problem is that none is chosen; a live window with no
+      ## reference name otherwise says nothing of one
     referenceMethod*, phaseMethod*: string ## how this result used the reference and phase
     against*: bool
       ## an envelope's phase is the difference from the reference's (else the
@@ -299,7 +302,8 @@ func spectrogramText(f: ExplainFacts): string =
 
 func referenceWords(f: ExplainFacts): string =
   if f.live and f.reference.len > 0: "Against the reference " & f.reference & "."
-  elif f.live: "No reference is chosen."
+  elif f.live and f.noneChosen: "No reference is chosen."
+  elif f.live: ""
   else: "Against the project's reference chosen in References (a stored trace, a generated " &
     "sweep, or a trace of each record), or, when you pick it in the window, this record's " &
     "recorded reference or its aux reference (trace identification code 21)."
@@ -787,7 +791,8 @@ func factsOf*(w: AnalysisWindow; units: UnitSystem): ExplainFacts =
     picture: p.phasePicture,
     phaseShow: p.phaseShow,
     windowMs: p.windowMs, overlap: p.overlap, floorDb: p.floorDb, withinDb: p.phaseWithinDb,
-    lagMs: p.maxLagMs, reference: w.reference, fkFromMs: p.fkFromMs, fkToMs: p.fkToMs,
+    lagMs: p.maxLagMs, reference: w.reference,
+    noneChosen: w.result.problem == NoReferenceChosen, fkFromMs: p.fkFromMs, fkToMs: p.fkToMs,
     fkRaw: p.fkRaw, colourMap: p.colourMap,
     against: w.view == avEnvelope and w.result.plots.len > 1 and
       w.result.plots[1].title == "Phase against the reference", harmonics: p.harmonics,

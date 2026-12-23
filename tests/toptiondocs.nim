@@ -67,9 +67,10 @@
 ## `envelopeDrawsOptionWords`; so does drawing the reference only while its row is available
 ## (the bar names a reference the answer did not use, and the note says why).
 ## The reference rows on hand-made answers (`referenceRowsSayTheHeldReason`), each seen to
-## fail: with the reason cut at its first full stop; with an awaited answer's old reason read
-## ("that answer is of the plot before"); with the fallback said while the window waits
-## ("nothing is said while it works"); with the Correlation row not reading the problem; with
+## fail: with the reason cut at its first full stop; with an awaited answer dropping the shown
+## reason ("that answer is of the plot before"); with the fallback said while the first answer
+## is still awaited ("nothing is said while it works"); with the Correlation row not reading the
+## problem; with
 ## the error area's References row written out again ("a second copy of the words"); with its
 ## record row built apart from the bar's.
 
@@ -927,7 +928,8 @@ proc main*() =
   block correlationDrawsOptionWords:
     const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
     for needle in ["let references = correlationWords(cwReferences)",
-        "label(st.correlationRow(w, cwReference).value)", "tip(references.explain)",
+        "let reference = st.correlationRow(w, cwReference)",
+        "if reference.value.len > 0: label(reference.value)", "tip(references.explain)",
         "line.fileReferenceButton(st.correlationRow(w, cwFileReference))",
         "let lags = correlationWords(cwLags)", "label(lags.label)", "tip(lags.explain)",
         "unit(lags.unit)"]:
@@ -947,8 +949,9 @@ proc main*() =
 
   block referenceRowsSayTheHeldReason:
     ## The reference row of an Envelope and of a Correlation window on hand-made answers: the
-    ## reason comes whole (full stops, decimals and a dotted name in it), and nothing is said
-    ## of an answer still awaited.
+    ## reason comes whole (full stops, decimals and a dotted name in it), and an answer still
+    ## awaited does not drop the shown result's reason. The fallback is empty only while the
+    ## first answer is still awaited.
     var st = initAppState()
     defer: st.shutdown()
     const reason = "the reference \"same.interval v1.2\" is 0.5 ms. This file is 2 ms"
@@ -960,7 +963,7 @@ proc main*() =
     doAssert row.value == "Project's reference: same.interval v1.2", "the bar still names it"
     env.waiting = true
     row = st.envelopeRow(env, eoReference)
-    doAssert row.available and row.whyNot.len == 0, "that answer is of the plot before"
+    doAssert not row.available and row.whyNot == reason, "that answer is of the plot before"
     env.waiting = false
     env.result.notUsed = ""
     row = st.envelopeRow(env, eoReference)
@@ -979,7 +982,7 @@ proc main*() =
     doAssert row.value == "Project's reference: half ms", "the bar still names it"
     corr.waiting = true
     row = st.correlationRow(corr, cwReference)
-    doAssert row.available and row.whyNot.len == 0, "that problem is of the plot before"
+    doAssert not row.available and row.whyNot == reason, "that problem is of the plot before"
     corr.waiting = false
     let bar = correlationWords(cwReferences)
     let area = correlationAreaReferences(corr)

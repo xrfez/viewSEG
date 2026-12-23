@@ -24,10 +24,10 @@
 ## Writing the name on request showed FFID 9 over both FFID 8 results. Keeping it on
 ## close left FFID 9 under the project's reference after the request was refused.
 
-import std/[assertions, json, os, strutils]
+import std/[assertions, json, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, explain, optiondocs, plotdocs, references, state]
-import utils/[fixtures, vibfiles, waiting]
+import utils/[chosenref, fixtures, vibfiles, waiting]
 from viewSEG/remote/tools import stateReport
 from viewSEG/remote/toolargs import Frontend
 
@@ -38,9 +38,12 @@ proc answered(st: AppState; w: int): bool =
   not st.plots[w].waiting and st.plots[w].result.gen > 0 and
     st.plots[w].result.gen == st.plots[w].asked
 
+proc referenceRow(st: AppState; w: int): OptionDoc =
+  if st.plots[w].view == avCorrelation: st.correlationRow(st.plots[w], cwReference)
+  else: st.envelopeRow(st.plots[w], eoReference)
+
 proc shownReference(st: AppState; w: int): string =
-  if st.plots[w].view == avCorrelation: st.correlationRow(st.plots[w], cwReference).value
-  else: st.envelopeRow(st.plots[w], eoReference).value
+  st.referenceRow(w).value
 
 proc expectOwnReference(st: AppState; w: int; full: string) =
   ## The bar and Explain name `full`, and no reader appends the record and trace again.
@@ -64,7 +67,163 @@ proc agentReference(st: AppState; w: int): string =
     """{"parts":["plots"]}"""))["content"][0]["text"].getStr)
   result = read["plots"][w]["reference"].getStr
 
+proc expectNoReference(st: AppState; w: int; whyNot: string) =
+  ## The bar, the agent's rows and Explain name no reference and do not say that none is
+  ## chosen; the row is unavailable for the reason `whyNot` ("" while nothing is known).
+  let at = $st.plots[w].view & " " & $w & ": "
+  let row = st.referenceRow(w)
+  doAssert row.value == "", at & "the bar says " & row.value
+  doAssert not row.available and row.whyNot == whyNot, at & $row.available & " " & row.whyNot
+  doAssert st.agentReference(w) == "", at & st.agentReference(w)
+  let explained = st.explainWindow(st.plots[w])
+  doAssert "No reference is chosen" notin explained, at & explained
+  doAssert "Against the reference" notin explained, at & explained
+
+proc expectUnavailable(st: AppState; w: int; name, whyNot: string) =
+  ## The row names the project's reference `name`, unavailable for the reason `whyNot`.
+  let row = st.referenceRow(w)
+  let at = $st.plots[w].view & " " & $w & ": "
+  doAssert row.value == ProjectReferencePrefix & name, at & row.value
+  doAssert not row.available and row.whyNot == whyNot, at & $row.available & " " & row.whyNot
+  doAssert st.agentReference(w) == name, at & st.agentReference(w)
+
+proc expectNoneChosen(st: AppState; w: int) =
+  ## Correlation `w` says that no reference is chosen, on its bar, in its row and in Explain.
+  let row = st.referenceRow(w)
+  doAssert row.value == ProjectReferencePrefix & "none", row.value
+  doAssert not row.available and row.whyNot == NoReferenceChosen, row.whyNot
+  doAssert "No reference is chosen." in st.explainWindow(st.plots[w])
+
+proc generate(st: var AppState; name: string): string =
+  ## Stores a sweep `name` at the first open file's interval, and returns its id.
+  let dtMs = st.sessions[0].filePtr[].traceKeys(0).intervalUs / 1000
+  st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(name: name,
+    law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 100, dtMs: dtMs, amplitude: 1))
+  doAssert st.settle(st.references.entries.anyIt(it.name == name)), name & " was not stored"
+  result = st.references.entries.filterIt(it.name == name)[0].id
+
+proc openArchived(st: var AppState; fx: Fixtures; path: string): int =
+  ## Shows the file at `path` with a reference archive ready, and returns its first trace.
+  st.readyArchive(fx.dir / "refs")
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+    st.referencesLoaded)
+  result = st.sessions[0].base
+
 proc main*() =
+  block no_answer_names_no_reference:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      const views = [avCorrelation, avEnvelope]
+      # none chosen: a correlation refuses at once; an envelope has no answer yet
+      for view in views: st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: @[base + 1])
+      st.expectNoneChosen(0)
+      st.expectNoReference(1, "")
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      st.expectNoneChosen(0)
+      doAssert st.referenceRow(1).value == "" and st.referenceRow(1).whyNot == ChooseReference
+      let sweepA = st.generate("sweep A")
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      # the refusal stays with its answer while the chosen one is awaited
+      doAssert st.plots[0].waiting and st.plots[1].waiting
+      st.expectNoneChosen(0)
+      doAssert st.referenceRow(1).value == "" and st.referenceRow(1).whyNot == ChooseReference
+      # chosen, and not answered yet
+      for view in views: st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: @[base + 1])
+      for w in 2..3:
+        doAssert st.plots[w].waiting and st.plots[w].result.gen == 0
+        st.expectNoReference(w, "")
+      doAssert st.settle((0..3).allIt(st.answered(it)))
+      for w in 0..3:
+        let row = st.referenceRow(w)
+        doAssert row.value == ProjectReferencePrefix & "sweep A" and row.available and
+          row.whyNot == "", $w & " " & row.value & " " & row.whyNot
+      # a window with no trace yet: its reason is what to click
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation)
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
+      st.expectNoReference(4, awaitingWords(avCorrelation))
+      st.expectNoReference(5, awaitingWords(avEnvelope))
+      discard st.shutdown()
+
+  block a_closed_record_pilot_names_no_reference:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "record pilot",
+        aux: true, trace: 1, startMs: 0, spanMs: 1000))
+      doAssert st.settle(st.references.entries.len == 1)
+      st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 1])
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      for w in 0..1:
+        doAssert "record pilot (" in st.shownReference(w), st.shownReference(w)
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0)
+      for w in 0..1:
+        doAssert st.plots[w].result.problem == NoFilePilot, st.plots[w].result.problem
+        st.expectNoReference(w, NoFilePilot)
+      discard st.shutdown()
+
+  block a_refused_reference_keeps_its_reason_until_the_next_answer:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      let sweepB = st.generate("sweep B")
+      let at = st.references.findId(sweepB)
+      removeFile(st.referencesHome / st.references.entries[at].file)
+      st.apply Command(kind: ckSelectReference, refId: sweepB)
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 1])
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      let notUsed = st.plots[1].result.notUsed
+      doAssert "no longer in the archive" in notUsed, notUsed
+      st.expectUnavailable(0, "sweep B", st.plots[0].result.problem)
+      st.expectUnavailable(1, "sweep B", notUsed)
+      st.apply Command(kind: ckDeleteReference, refId: sweepB)
+      doAssert st.settle(st.chosenReference == "")
+      doAssert st.plots[1].waiting, "the envelope was not asked again"
+      st.expectUnavailable(1, "sweep B", notUsed)
+      st.expectUnavailable(0, "sweep B", referenceGone("sweep B"))
+      doAssert st.settle(st.answered(1))
+      st.apply Command(kind: ckSelectReference, refId: sweepA)
+      doAssert st.plots[0].waiting
+      st.expectUnavailable(0, "sweep B", referenceGone("sweep B"))
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      for w in 0..1:
+        doAssert st.referenceRow(w).value == ProjectReferencePrefix & "sweep A"
+        doAssert st.referenceRow(w).available
+      discard st.shutdown()
+
+  block a_deleted_reference_leaves_with_its_result:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepB = st.generate("sweep B")
+      st.apply Command(kind: ckSelectReference, refId: sweepB)
+      for _ in 0..1:
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[base, base + 1, base + 2, base + 3])
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      const named = "sweep B (archive)"
+      for w in 0..1: doAssert st.agentReference(w) == named, st.agentReference(w)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id,
+        plotParams: st.plots[0].params, plotFrozen: true)
+      let kept = st.plots[0].result.plots.len
+      doAssert kept > 0
+      st.apply Command(kind: ckDeleteReference, refId: sweepB)
+      doAssert st.settle(st.chosenReference == "")
+      doAssert st.plots[1].waiting, "the vibrator signature was not asked again"
+      doAssert st.agentReference(1) == named, "the name left before its result"
+      doAssert st.settle(st.answered(1))
+      doAssert st.agentReference(1) == "", st.agentReference(1)
+      doAssert st.plots[0].result.plots.len == kept
+      doAssert st.agentReference(0) == named, "a frozen window lost the name of its result: " &
+        st.agentReference(0)
+      discard st.shutdown()
+
   withFixtures fx:
     var st = initAppState()
     let path = fx.vibFourSegy()
@@ -181,6 +340,10 @@ proc main*() =
     let problem = st.plots[0].result.problem
     doAssert problem == "None of this record's first 64 traces has trace identification code 21 " &
       "(the vibrator reference).", problem
+    # the refusal is of the record's own reference, so the bar does not call it the project's
+    doAssert st.shownReference(0) == "This record's aux reference", st.shownReference(0)
+    doAssert not st.referenceRow(0).available and st.referenceRow(0).whyNot == problem
+    doAssert st.agentReference(0) == "This record's aux reference", st.agentReference(0)
     let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation", true, "")
     doAssert row.whyNot == problem, row.whyNot
     discard st.shutdown()
@@ -247,18 +410,15 @@ proc main*() =
     st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 4],
       plotParams: p)
     doAssert st.plots[2].waiting
-    doAssert st.agentReference(2) == ""
-    doAssert st.shownReference(2) == ProjectReferencePrefix & "none"
+    st.expectNoReference(2, "")
     st.apply Command(kind: ckClose, file: st.sessions[0].id)
     doAssert st.settle(st.sessions.len == 0)
     p.fileReference = false
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert "is not open any more, or busy: it shows what it had." in st.log[st.log.len - 1].text
     for w in 0..2:
-      doAssert st.agentReference(w) == "", st.agentReference(w)
       doAssert st.plots[w].result.plots.len == 0
-    doAssert st.shownReference(0) == ProjectReferencePrefix & "none"
-    doAssert st.shownReference(1) == ""
+      st.expectNoReference(w, st.plots[w].result.problem)
     discard st.shutdown()
   echo "tfilereference: ok"
 

@@ -144,9 +144,10 @@ func referenceText*(w: AnalysisWindow): string =
 
 func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =
   ## The control as drawn for Envelope window `w`, with its value, availability and command.
-  ## The reference row's `whyNot` is the reason the window's answer holds (`notUsed`), never
-  ## words taken from its note; with no reference and no reason it is `ChooseReference`, and
-  ## it is empty while the window is still working the plot out.
+  ## The reference row reads the shown answer, whether or not a newer one is awaited. Its
+  ## `whyNot` is `notUsed` when that answer did not use the reference, else the answer's
+  ## problem when it drew nothing, else `ChooseReference` when an answer is in and names no
+  ## reference. It is empty only while the first answer is still awaited.
   let prefix = "envelope." & $w.id
   let againstReference = w.params.phaseAgainst == paReference
   case option
@@ -172,13 +173,22 @@ func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): Opti
       result.change = w.plotChange("plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" &
         $psSigned & "\")")
     else:
-      # a reference the window names can still be one its answer did not use (its file gone,
-      # found when the plot is worked out); an answer still awaited is of the plot before
-      let notUsed = if w.waiting: "" else: w.result.notUsed
+      # the shown answer, whether or not a newer one is awaited
+      let notUsed = w.result.notUsed
       result.value = if w.reference.len > 0: w.referenceText else: ""
-      result.available = w.reference.len > 0 and notUsed.len == 0
-      if notUsed.len > 0: result.whyNot = notUsed
-      elif not (result.available or w.waiting): result.whyNot = ChooseReference
+      if notUsed.len > 0:
+        result.available = false
+        result.whyNot = notUsed
+      elif w.result.problem.len > 0 and w.result.plots.len == 0:
+        result.available = false
+        result.whyNot = w.result.problem
+      elif w.reference.len > 0:
+        result.available = true
+      elif w.result.gen > 0 or not w.waiting:
+        result.available = false
+        result.whyNot = ChooseReference
+      else:
+        result.available = false
       result.refused = "Choose the project's reference with `select reference`; this row " &
         "only reads it"
 
@@ -268,9 +278,10 @@ func correlationWords*(option: CorrelationOption): OptionDoc {.inline.} =
   CorrelationWords[option]
 
 func showsReferenceProblem*(w: AnalysisWindow): bool =
-  ## The correlation error area is up: a reference problem, and no plot yet.
-  w.view == avCorrelation and not w.waiting and w.result.problem.len > 0 and
-    w.result.plots.len == 0 and w.result.image.isEmpty
+  ## The correlation error area is up: the shown answer has a reference problem and no
+  ## plot, whether or not a newer answer is awaited.
+  w.view == avCorrelation and w.result.problem.len > 0 and w.result.plots.len == 0 and
+    w.result.image.isEmpty
 
 func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption): OptionDoc =
   ## The control as drawn for Correlation window `w`, with its value, availability and command.
@@ -287,9 +298,12 @@ func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption)
     result.available = true
     case option
     of cwReference:
-      result.value = if w.reference.len > 0: w.referenceText
-                     else: ProjectReferencePrefix & "none"
-      if w.showsReferenceProblem: (result.available, result.whyNot) = (false, w.result.problem)
+      if w.reference.len > 0: result.value = w.referenceText
+      elif w.result.problem == NoReferenceChosen:
+        result.value = ProjectReferencePrefix & "none"
+      if w.showsReferenceProblem:
+        (result.available, result.whyNot) = (false, w.result.problem)
+      elif w.reference.len == 0: result.available = false
       result.refused = "Choose the project's reference with `select reference`; this row " &
         "only reads it"
     of cwLags:

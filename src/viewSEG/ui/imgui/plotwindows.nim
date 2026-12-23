@@ -223,7 +223,8 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       tip(w.phaseRow(phPicture).explain)
     of avCorrelation:
       let references = correlationWords(cwReferences)
-      label(st.correlationRow(w, cwReference).value)
+      let reference = st.correlationRow(w, cwReference)
+      if reference.value.len > 0: label(reference.value)
       line.follow(buttonWidth(references.label))
       if igSmallButton((references.label & "##bar").cstring): res.openReferences = true
       marks.mark(name & ".references")

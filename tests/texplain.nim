@@ -231,6 +231,9 @@ proc main*() =
     doAssert "Against the reference chirp 8-80 Hz (FFID 1)" in against and
       "±120 ms" in against, against
     f.reference = ""
+    doAssert "No reference is chosen" notin explain(pkCorrelation, f)
+    doAssert "Against the reference" notin explain(pkCorrelation, f)
+    f.noneChosen = true
     doAssert "No reference is chosen" in explain(pkCorrelation, f)
     f.withinDb = 25
     doAssert "within 25 dB" in explain(pkCorrelationRatio, f)

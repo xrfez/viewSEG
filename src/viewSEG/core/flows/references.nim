@@ -178,7 +178,6 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
       state.plots[w].goneNote = sentence &
         " The choice is the recorded reference, or the aux reference."
       state.plots[w].result.note = state.plots[w].goneNote
-      state.plots[w].result.reference = ""
       inc state.plots[w].revision
 
 proc takeReferences*(state: var AppState; m: sink Msg) =
