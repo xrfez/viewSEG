@@ -5,8 +5,14 @@
 ## requested sensor field the serial was missing. Removing exclusive use or
 ## the user write flag broke the job contract.
 ## Values read back out of text cards stamped other text as the file's edits,
-## and {file} stamped the file's own name as its source.
-import std/[assertions, options, os, sequtils, strutils, tempfiles]
+## and {file} stamped the file's own name as its source. Without the check
+## before the open, a second file was added to an existing journal; without
+## the exclusive creation, so was one that appeared during the reading.
+## Leaving the journal after a refusal left a stub. Without the check of cards
+## 39 and 40 the refusal came from the editor. Without the check of what the
+## editor wrote, a header another program had put there passed as a stamp, and
+## an error after the write did not name the journal.
+import std/[assertions, atomics, options, os, sequtils, strutils, tempfiles]
 import parseSEG
 import viewSEG/core/[edits, jobs, outputjobs, outputtext, stampjobs]
 from viewSEG/core/vendormaps import currentVendors, publishVendors
@@ -83,8 +89,10 @@ proc refusals(jobs: Jobs; dir: string) =
     let info = jobs.run(path, undo, survey(line), opened)
     doAssert readFile(path) == before, "changed file for " & reason
     doAssert not fileExists(undo), "journal left for " & reason
+    # The character set is named before a character problem only.
     if info.state != jsFailed or path notin info.error or reason notin info.error or
-        not info.error.endsWith('.') or '\n' in info.error:
+        not info.error.endsWith('.') or '\n' in info.error or
+        ("ASCII header:" in info.error) != ("cannot hold" in reason):
       failures.add "expected " & reason & ", got " & $info.state & " " & info.error
 
   let path = dir / "plain.sgy"
@@ -95,9 +103,9 @@ proc refusals(jobs: Jobs; dir: string) =
     jobs.refused(other, "C 1 New", "not a SEG-Y file")
   jobs.refused(path, "C 1 New", "close it first", opened = true)
   jobs.refused(path, "C 1 {vibrator}", "{vibrator} is not in this file")
-  jobs.refused(path, "C 1 Café", "ASCII cannot hold")
+  jobs.refused(path, "C 1 Café", "ASCII header: Line 1 column 8 holds a character ASCII cannot hold")
   jobs.refused(path, "C 1 Plain", "already holds this header")
-  jobs.refused(path, "C 1 New", "journal", journal = dir / "missing" / "undo")
+  jobs.refused(path, "C 1 New", "undo journal", journal = dir / "missing" / "undo")
   let db = dir / "other.vsdb"
   writeSmall(db, teAscii, @["C 1 DB"])
   jobs.refused(db, "C 1 New", "database file")
@@ -136,6 +144,86 @@ proc writeTokens(jobs: Jobs; dir: string) =
   doAssert "{vendor:{edits} is not in this file" in jobs.refusal("C 1 {vendor:{edits}")
   doAssert "no } after it" in jobs.refusal("C 1 {edits")
 
+proc journalPaths(jobs: Jobs; dir: string) =
+  const Exists = ": The undo journal already exists."
+  let a = dir / "a.sgy"
+  let b = dir / "b.sgy"
+  writeSmall(a, teAscii, @["C 1 FILE A ORIGINAL"])
+  writeSmall(b, teAscii, @["C 1 FILE B ORIGINAL"])
+  let (original, other) = (readFile(a), readFile(b))
+  let undo = dir / "shared.undo"
+  let t = survey("C 1 NEW")
+  block oneJournalForTwoFiles:
+    doAssert jobs.run(a, undo, t).state == jsDone
+    let entries = readFile(undo)
+    let info = jobs.run(b, undo, t)
+    doAssert info.state == jsFailed and info.error == b & Exists, $info.state & " " & info.error
+    doAssert readFile(b) == other and readFile(undo) == entries, "a refusal changed a file"
+    doAssert not rollbackJournal(a, undo).hasErrors
+    doAssert readFile(a) == original, "the journal holds more than its own file"
+  block somethingElse:
+    let folder = dir / "folder.undo"
+    createDir(folder)
+    var taken = @[a, b, folder]
+    when defined(posix):
+      let link = dir / "link.undo"
+      createSymlink(dir / "nowhere", link)
+      taken.add link
+    for journal in taken:
+      # Nothing of the file is read first: a missing one gives the same words.
+      for path in [b, dir / "absent.sgy"]:
+        let info = jobs.run(path, journal, t)
+        doAssert info.state == jsFailed and info.error == path & Exists, info.error
+    doAssert readFile(a) == original and readFile(b) == other, "wrote to a file named as journal"
+    doAssert dirExists(folder) and not fileExists(dir / "nowhere")
+
+proc controlCards(jobs: Jobs; dir: string) =
+  let path = dir / "padded.sgy"
+  for encoding in TextEncoding:
+    for n in [39, 40]:
+      writeSmall(path, encoding, @["C 1 Padded"])
+      var bytes = readFile(path)
+      bytes[(n - 1) * 80 + 79] = '\0'
+      writeFile(path, bytes)
+      let info = jobs.run(path, path & ".undo", survey("C 1 NEW"))
+      doAssert info.state == jsFailed and
+        path & ": Card " & $n & " of this file holds a control character" in info.error,
+        $encoding & " " & info.error
+      doAssert readFile(path) == bytes and not fileExists(path & ".undo"), "changed a file"
+
+proc meddled(jobs: Jobs; path, undo: string; t: OutputText; meddle: proc ()): JobInfo =
+  ## Runs `meddle` after the job has read the file and before it opens it for writing.
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+  fault(path, fkHang, {foHeaders})
+  defer: release(path)
+  let id = jobs.submit(stampSpec(path), stampWork(path, t, undo, false))
+  doAssert waitUntil(hung() == 1)
+  meddle()
+  release(path)
+  result = jobs.finished(id)
+
+proc changedMeanwhile(jobs: Jobs; dir: string) =
+  let path = dir / "meanwhile.sgy"
+  let undo = path & ".undo"
+  let t = survey("C 1 NEW")
+  writeSmall(path, teAscii, @["C 1 OLD"])
+  let before = readFile(path)
+  block journalAppeared:
+    let info = jobs.meddled(path, undo, t, proc () = writeFile(undo, "not ours"))
+    doAssert info.state == jsFailed and "The undo journal already exists." in info.error, info.error
+    doAssert readFile(undo) == "not ours" and readFile(path) == before, "took over a journal"
+    removeFile(undo)
+  block headerAppeared:
+    let info = jobs.meddled(path, undo, t, proc () =
+      var f = open(path, fmReadWriteExisting)
+      defer: f.close()
+      f.write "C 1 NEW")
+    doAssert info.state == jsFailed and "already holds this header" in info.error, info.error
+    doAssert not fileExists(undo), "journal left for no change"
+
 proc stalled(jobs: Jobs; path: string; cancel: bool) =
   let undo = path & ".undo"
   let before = readFile(path)
@@ -173,13 +261,8 @@ when defined(posix):
   from std/posix import RLimit, getrlimit, setrlimit, signal, SIGXFSZ, SIG_IGN, SIG_DFL
   let rlimitFsize {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
 
-  proc fullJournal(jobs: Jobs; path: string) =
-    # Enough for the journal's opening line but not the span reaching card 38.
-    let undo = path & ".full"
-    let before = readFile(path)
-    var t = survey("C 1 Replacement")
-    t.lines.setLen(38)
-    t.lines[37] = "C38 Last"
+  proc runLimited(jobs: Jobs; path, undo: string; t: OutputText): JobInfo =
+    ## No file can be written past its first 1024 bytes.
     var original: RLimit
     doAssert getrlimit(rlimitFsize, original) == 0
     var limit = original
@@ -188,11 +271,72 @@ when defined(posix):
     defer: signal(SIGXFSZ, SIG_DFL)
     doAssert setrlimit(rlimitFsize, limit) == 0
     defer: doAssert setrlimit(rlimitFsize, original) == 0
-    let info = jobs.run(path, undo, t)
+    result = jobs.run(path, undo, t)
+
+  proc fullJournal(jobs: Jobs; path: string) =
+    # Enough for the journal's opening line but not the span reaching card 38.
+    let undo = path & ".full"
+    let before = readFile(path)
+    var t = survey("C 1 Replacement")
+    t.lines.setLen(38)
+    t.lines[37] = "C38 Last"
+    let info = jobs.runLimited(path, undo, t)
     doAssert readFile(path) == before, "write preceded journal sync"
     doAssert info.state == jsFailed and path in info.error and "journal" in info.error,
       "short journal write reported success"
-    doAssert getFileSize(undo) > 0 and "(edit " notin readFile(undo)
+    doAssert not fileExists(undo), "journal left for its own refusal"
+
+when defined(linux):
+  from std/posix import errno, EIO
+
+  {.passL: "-Wl,--wrap=msync,--wrap=statfs".}
+
+  var failSync, onShare: Atomic[bool]
+
+  proc realSync(p: pointer; n: int; flags: cint): cint {.importc: "__real_msync", cdecl.}
+  proc realStatFs(path: cstring; info: ptr clong): cint {.importc: "__real_statfs", cdecl.}
+
+  proc sync(p: pointer; n: int; flags: cint): cint {.exportc: "__wrap_msync", cdecl.} =
+    if failSync.load:
+      errno = EIO
+      result = -1
+    else:
+      result = realSync(p, n, flags)
+
+  proc statFs(path: cstring; info: ptr clong): cint {.exportc: "__wrap_statfs", cdecl.} =
+    ## `info` starts with the file system's type.
+    result = realStatFs(path, info)
+    if onShare.load: info[] = 0x6969 # NFS: the file is read and written unmapped
+
+  proc failedAfterWrite(jobs: Jobs; dir: string) =
+    var cards = newSeq[string](40)
+    cards[0] = "C 1 Same"
+    cards[37] = "C38 Old"
+    var t = survey("C 1 Same")
+    t.lines.setLen(38)
+    t.lines[37] = "C38 New"
+    for (name, unmapped) in [("flush.sgy", false), ("share.sgy", true)]:
+      let path = dir / name
+      let undo = dir / name & ".undo"
+      writeSmall(path, teAscii, cards)
+      let before = readFile(path)
+      var info: JobInfo
+      if unmapped:
+        # The journal fits under the limit; card 38 lies past it.
+        onShare.store true
+        defer: onShare.store false
+        info = jobs.runLimited(path, undo, t)
+      else:
+        failSync.store true
+        defer: failSync.store false
+        info = jobs.run(path, undo, t)
+      doAssert info.state == jsFailed and '\n' notin info.error and info.error.startsWith(
+        path & "'s text header may be partly changed; the undo journal " & undo &
+        " undoes it ("), name & " " & $info.state & " " & info.error
+      doAssert (readFile(path) == before) == unmapped, name & " met another failure"
+      doAssert fileExists(undo) and "(edit " in readFile(undo), "removed the only undo"
+      doAssert not rollbackJournal(path, undo).hasErrors
+      doAssert readFile(path) == before, "undo changed the file"
 
 proc main*() =
   let dir = createTempDir("stamp-", "")
@@ -201,6 +345,9 @@ proc main*() =
   defer: jobs.stop()
   refusals(jobs, dir)
   jobs.writeTokens(dir)
+  jobs.journalPaths(dir)
+  jobs.controlCards(dir)
+  jobs.changedMeanwhile(dir)
   block defaultHeader:
     let path = dir / "output.sgy"
     createDir(dir / "in")
@@ -262,6 +409,8 @@ proc main*() =
   jobs.stalled(plain, true)
   when defined(posix):
     jobs.fullJournal(plain)
+  when defined(linux):
+    jobs.failedAfterWrite(dir)
 
 when isMainModule:
   main()

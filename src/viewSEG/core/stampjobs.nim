@@ -1,10 +1,12 @@
 ## Replaces the first 38 text cards of one closed SEG-Y on a background worker.
 
 from std/os import extractFilename
+from std/strscans import scanf
 from std/strutils import find, toUpperAscii, strip
 from std/times import getTime, toUnix
 import parseSEG
 import ./[filesystem, jobs, outputtext]
+from ./cutfile import firstLine
 from ./edits import FileEdits
 from ./outputnames import npSensorSerial
 from ./outputnamevalues import textValuesOf
@@ -56,7 +58,10 @@ proc replacement(file: SeismicFile; t: OutputText; vendors: VendorRegistry): seq
     vendorFields = bound.vendorFieldsOf)
   let problem = bound.renderProblem(values)
   if problem.len > 0:
-    raise newException(ValueError, ($header.encoding).toUpperAscii & " header: " & problem)
+    var line, column: int
+    let ofCharacter = problem.scanf("Line $i column $i ", line, column)
+    raise newException(ValueError,
+      (if ofCharacter: ($header.encoding).toUpperAscii & " header: " else: "") & problem)
   result = bound.cardsOf(values)
   result.setLen(MaxTextLines)
   var updated = header
@@ -64,20 +69,49 @@ proc replacement(file: SeismicFile; t: OutputText; vendors: VendorRegistry): seq
     updated.setCard(i + 1, line)
   if updated.data == header.data:
     raise newException(ValueError, "This file already holds this header.")
-  result.add header.card(39)
-  result.add header.card(40)
+  for n in MaxTextLines + 1 .. 40:
+    let card = header.card(n)
+    # The editor takes all 40 cards and refuses these characters in any of them.
+    if card.find({'\0' .. '\31'}) >= 0:
+      raise newException(ValueError, "Card " & $n & " of this file holds a control character, " &
+        "and a stamp keeps that card as it is.")
+    result.add card
   for fault in checkTextHeader(result, SegyRevision(), header.encoding):
     if fault.kind == thfReadBack:
       raise newException(ValueError, fault.message)
 
+proc present(path: string): bool =
+  ## Whether anything is at `path`: a file, a folder, or a link that leads nowhere.
+  try:
+    discard fs.getFileInfo(path, followSymlink = false)
+    result = true
+  except OSError:
+    result = false
+
+proc replaceCards(file: sink SeismicFile; cards: seq[string]; journalPath: string;
+    wrote: var bool) =
+  ## Writes `cards` through an editor that is gone, its journal closed, when this returns
+  ## or raises. `wrote` says whether a write to the file was tried, whatever came of it.
+  var editor = openEditor(file, journalPath)
+  try:
+    if not editor.replaceTextHeader(cards):
+      raise newException(IOError, editor.log[0].msg)
+    if editor.edits == 0: # another program put the same header there since it was read
+      raise newException(ValueError, "This file already holds this header.")
+  finally:
+    wrote = editor.edits > 0
+    editor.close()
+
 proc stamp(ctx: JobContext; path: string; t: OutputText; journalPath: string;
-    openInProject: bool) =
+    openInProject: bool; wrote: var bool) =
   if openInProject:
     raise newException(ValueError, "Please close it first because it is open in this project.")
   if journalPath.len == 0:
     raise newException(ValueError, "The undo journal needs a path.")
   for name in [path, journalPath]:
     fs.refuseDbFile(name)
+  if present(journalPath):
+    raise newException(ValueError, "The undo journal already exists.")
   let word = t.writingToken
   if word.len > 0:
     raise newException(ValueError, "{" & word & "} tells how the file was written, which a " &
@@ -94,28 +128,41 @@ proc stamp(ctx: JobContext; path: string; t: OutputText; journalPath: string;
   fs.mappedRead(path, headers = true)
   if not ctx.commit():
     raise newException(JobCancelledError, "cancelled")
-  var editor = openEditor(file, journalPath)
+  # The editor adds to a journal it finds. Creating it here refuses one made since the
+  # first look, also by another stamp, and makes it this job's to remove.
+  var created = false
   try:
-    if not editor.replaceTextHeader(cards):
-      raise newException(IOError, editor.log[0].msg & " (journal " & editor.journalPath & ")")
+    created = fs.createExclusive(journalPath)
+  except OSError as e:
+    raise newException(IOError, "the undo journal " & journalPath & " cannot be created: " & e.msg)
+  if not created:
+    raise newException(ValueError, "The undo journal already exists.")
+  try:
+    replaceCards(file, cards, journalPath, wrote)
   finally:
-    editor.close()
+    if not wrote: discard fs.tryRemoveFile(journalPath)
 
 proc stampWork*(path: string; t: OutputText; journalPath: string;
     openInProject: bool): JobWork {.jobMaker.} =
-  ## Submit with `stampSpec(path)` after confirmation. Supply a fresh journal path
-  ## per file. A template may hold only the tokens the file's own binary and
-  ## trace headers answer. A refusal fails the job with one sentence in `JobInfo.error`.
-  ## A successful edit can be undone with parseSEG's `rollbackJournal`.
+  ## Submit with `stampSpec(path)` after confirmation. Nothing may exist at
+  ## `journalPath` yet, so each file needs its own. A template may hold only the
+  ## tokens the file's own binary and trace headers answer. A refusal fails the job
+  ## with one sentence in `JobInfo.error` and leaves the file as it was and no
+  ## journal. An error once the write was tried keeps the journal and says so.
+  ## parseSEG's `rollbackJournal` undoes the edit.
   result = proc (ctx: JobContext) {.gcsafe.} =
+    var wrote = false
     try:
       # The worker owns the index, editor and journal for their whole lifetime.
       {.cast(gcsafe).}:
-        stamp(ctx, path, t, journalPath, openInProject)
+        stamp(ctx, path, t, journalPath, openInProject, wrote)
     except JobCancelledError, SegCancelledError:
       raise newException(JobCancelledError, "cancelled")
     except ValueError as e:
       raise newException(ValueError, path & ": " & e.msg.strip(chars = {'.'}) & ".")
     except CatchableError as e:
-      raise newException(IOError, path & " could not be opened for writing or stamped (" &
-        e.msg & ").")
+      let why = " (" & firstLine(e.msg) & ")."
+      raise newException(IOError,
+        if wrote: path & "'s text header may be partly changed; the undo journal " & journalPath &
+          " undoes it" & why
+        else: path & " could not be opened for writing or stamped" & why)
