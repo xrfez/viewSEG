@@ -1449,9 +1449,9 @@ background write. It checks the template against the file's own encoding and key
 handing the indexed file to parseSEG's editor. An identical header leaves no journal.
 The editor syncs the undo entry before changing cards 1–38. The tape label, cards 39–40
 and everything after the text header stay in place.
-`core/stampvalues` joins Output's numbered provenance cards up to WRITTEN BY viewSEG.
-For a stamp, `{line}` takes the binary header's line number. `{source}`, `{edits}` and
-`{reference}` require complete values from those cards.
+A stamp fills a template from the file's own binary and trace headers only: a template with a
+token that tells how the file was written (`{stem}`, `{file}`, `{source}`, `{date}`, `{clock}`,
+`{edits}`, `{reference}`, `{version}`) is refused by the token's name.
 
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's

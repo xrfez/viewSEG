@@ -1,10 +1,10 @@
 ## Replaces the first 38 text cards of one closed SEG-Y on a background worker.
 
 from std/os import extractFilename
-from std/strutils import toUpperAscii, strip
+from std/strutils import find, toUpperAscii, strip
 from std/times import getTime, toUnix
 import parseSEG
-import ./[filesystem, jobs, outputtext, stampvalues]
+import ./[filesystem, jobs, outputtext]
 from ./edits import FileEdits
 from ./outputnames import npSensorSerial
 from ./outputnamevalues import textValuesOf
@@ -16,9 +16,38 @@ proc stampSpec*(path: string): JobSpec =
   JobSpec(title: "Stamp " & extractFilename(path), lane: jlBackground, exclusive: @[path],
     userWrite: true)
 
+func tellsOfWriting(kind: TextTokenKind): bool =
+  ## Whether a token of `kind` names the source, the edits or the moment of
+  ## writing: values the file's own binary and trace headers do not hold.
+  case kind
+  of ttStem, ttFile, ttDate, ttClock, ttEdits, ttReference, ttVersion: true
+  of ttPart, ttVendor: false
+
+func writingToken(t: OutputText): string =
+  ## The first token of `t` that tells how a file was written, without its
+  ## braces; "" when there is none. {source} counts, though Output has no such
+  ## token. A line that is not well formed is left to `renderProblem`.
+  result = ""
+  for line in t.lines:
+    var i = line.find('{')
+    while i >= 0:
+      if i + 1 < line.len and line[i + 1] == '{':
+        i = line.find('{', i + 2)
+      else:
+        let close = line.find('}', i + 1)
+        if close < 0:
+          i = -1
+        else:
+          let word = line.substr(i + 1, close - 1)
+          if word == "source": return word
+          for info in TextTokens:
+            if info.word == word and info.kind.tellsOfWriting: return word
+          i = line.find('{', close + 1)
+
 proc replacement(file: SeismicFile; t: OutputText; vendors: VendorRegistry): seq[string] =
   let header = file.index.segy.text
-  let bound = t.forStamp(header, file.index.segy.binary.lineNumber)
+  var bound = t
+  bound.encoding = header.encoding
   if bound.lines.len > MaxTextLines:
     raise newException(ValueError, "A template can hold at most 38 lines.")
   let wanted = if bound.usesParts({npSensorSerial}): {npSensorSerial} else: {}
@@ -49,6 +78,10 @@ proc stamp(ctx: JobContext; path: string; t: OutputText; journalPath: string;
     raise newException(ValueError, "The undo journal needs a path.")
   for name in [path, journalPath]:
     fs.refuseDbFile(name)
+  let word = t.writingToken
+  if word.len > 0:
+    raise newException(ValueError, "{" & word & "} tells how the file was written, which a " &
+      "stamp cannot know: take it out of the template.")
   fs.mappedRead(path)
   let vendors = currentVendors()
   let file = openSeismic(path, keys = true, opts = OpenOptions(vendors: vendors),
@@ -71,7 +104,8 @@ proc stamp(ctx: JobContext; path: string; t: OutputText; journalPath: string;
 proc stampWork*(path: string; t: OutputText; journalPath: string;
     openInProject: bool): JobWork {.jobMaker.} =
   ## Submit with `stampSpec(path)` after confirmation. Supply a fresh journal path
-  ## per file. A refusal fails the job with one sentence in `JobInfo.error`.
+  ## per file. A template may hold only the tokens the file's own binary and
+  ## trace headers answer. A refusal fails the job with one sentence in `JobInfo.error`.
   ## A successful edit can be undone with parseSEG's `rollbackJournal`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     try:

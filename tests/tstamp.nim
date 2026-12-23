@@ -1,13 +1,14 @@
 ## A job that skipped the edit left Output's SOURCE card in place and accepted
 ## every refusal. Ignoring the editor result reported a short journal write as
-## success. Removing the commit check wrote after cancellation. Reading through
-## the writer picked up a carried reference. Skipping validation wrote missing
-## or shortened fields, invalid templates or the wrong character set. Without
-## the requested sensor field the serial was missing. Removing exclusive use
-## or the user write flag broke the job contract.
-import std/[assertions, options, os, strutils, tempfiles]
+## success. Removing the commit check wrote after cancellation. Skipping
+## validation wrote invalid templates or the wrong character set. Without the
+## requested sensor field the serial was missing. Removing exclusive use or
+## the user write flag broke the job contract.
+## Values read back out of text cards stamped other text as the file's edits,
+## and {file} stamped the file's own name as its source.
+import std/[assertions, options, os, sequtils, strutils, tempfiles]
 import parseSEG
-import viewSEG/core/[edits, jobs, outputjobs, outputtext, stampjobs, stampvalues]
+import viewSEG/core/[edits, jobs, outputjobs, outputtext, stampjobs]
 from viewSEG/core/vendormaps import currentVendors, publishVendors
 import utils/faultyfs
 from utils/waiting import waitUntil
@@ -21,6 +22,7 @@ proc writeSmall(path: string; encoding: TextEncoding; cards: seq[string]) =
     fixCards: false, binaryOverrides: @[headerOverride("binary.lineNumber", 723)]))
   var k = initTraceKeys()
   k.record = 47
+  k.srcPoint = 101
   k.channel = 1
   k.intervalUs = 2000
   k.status = tsLive
@@ -100,18 +102,39 @@ proc refusals(jobs: Jobs; dir: string) =
   writeSmall(db, teAscii, @["C 1 DB"])
   jobs.refused(db, "C 1 New", "database file")
   jobs.refused(path, "C 1 New", "database file", journal = dir / "undo.vsdb")
-  for word in ["edits", "reference", "source"]:
-    let token = "{" & word & "}"
-    jobs.refused(path, "C 1 " & token, token & " is missing")
-    let short = dir / word & ".sgy"
-    var cards: seq[string] = @[]
-    for i in 1..8:
-      let start = if i == 1: word.toUpperAscii & ": " else: ""
-      let stop = if i == 8: "..." else: ""
-      cards.add cardPrefix(i) & start.alignLeft(76 - stop.len, 'x') & stop
-    writeSmall(short, teAscii, cards)
-    jobs.refused(short, "C 1 " & token, token & " was cut short")
   doAssert failures.len == 0, failures.join(" / ")
+
+proc writeTokens(jobs: Jobs; dir: string) =
+  const
+    Refused = ["stem", "file", "date", "clock", "edits", "reference", "version"]
+    Allowed = ["record", "srcLine", "srcPoint", "srcIndex", "rcvLine", "rcvPoint", "rcvIndex",
+      "time", "systemSerial", "controller", "vibrator", "fileNumber", "sigLine", "sigStation",
+      "shotId", "sweepId", "sensorSerial", "vendor:NAME"]
+  doAssert TextTokens.mapIt(it.word) == @Refused & @Allowed, "a token nobody has ruled on"
+  let path = dir / "written.sgy"
+  # Cards that never were viewSEG's, cards of an earlier stamp, and a default header.
+  let headers = [
+    @["C 1 CLIENT", "C 2 SOURCE: VIBROSEIS 2 X 60000 LB"],
+    @["C 1 CLIENT", "C 2 EDITS: none", "C 3 AREA 5"],
+    @["C 1 CLIENT", "C 2 EDITS: polarity reversals", "C 3 CRS NAD83 / UTM 13N AND MORE"],
+    @["C 1 SOURCE: a.sgd", "C 2 EDITS: none", "C 3 REFERENCE: none",
+      "C 4 WRITTEN BY viewSEG 1.2"]]
+  proc refusal(jobs: Jobs; line: string): string =
+    let before = readFile(path)
+    let info = jobs.run(path, path & ".undo", survey(line))
+    doAssert readFile(path) == before and not fileExists(path & ".undo"), line & " was stamped"
+    doAssert info.state == jsFailed, line & " passed"
+    result = info.error
+  for cards in headers:
+    writeSmall(path, teAscii, cards)
+    for word in @Refused & "source":
+      let why = jobs.refusal("C 1 WRITTEN FROM {" & word & "}")
+      doAssert why == path & ": {" & word & "} tells how the file was written, which a stamp " &
+        "cannot know: take it out of the template.", why
+  doAssert "{edits} tells how" in jobs.refusal("C 1 {record} {{{edits}}}"), "missed a later token"
+  doAssert "{line}, which is not one" in jobs.refusal("C 1 LINE {line}")
+  doAssert "{vendor:{edits} is not in this file" in jobs.refusal("C 1 {vendor:{edits}")
+  doAssert "no } after it" in jobs.refusal("C 1 {edits")
 
 proc stalled(jobs: Jobs; path: string; cancel: bool) =
   let undo = path & ".undo"
@@ -176,51 +199,32 @@ proc main*() =
   defer: removeDir(dir)
   let jobs = initJobs()
   defer: jobs.stop()
-  block provenanceCards:
-    var header = initTextHeader(teAscii)
-    header.setCard(1, "C 1 SOURCE: source.sgy")
-    header.setCard(2, "C 2 EDITS: " & repeat('x', 68) & " ")
-    header.setCard(3, "C 3 retained")
-    header.setCard(4, "C 4 WRITTEN BY viewSEG 1.2")
-    header.setCard(5, "C 5 REFERENCE: from a carried header")
-    let p = provenance(header)
-    doAssert p.source == "source.sgy" and p.version == "1.2", "lost writer or source"
-    doAssert p.edits == repeat('x', 68) & " retained", "lost wrapped text"
-    doAssert p.reference == "", "read a carried reference"
-    header.setCard(1, "XYZ SOURCE: made up")
-    doAssert provenance(header).source == "", "read an unnumbered card"
-    header.setCard(1, "C 1 Plain")
-    doAssert provenance(header).source == "", "invented a source"
-
   refusals(jobs, dir)
+  jobs.writeTokens(dir)
   block defaultHeader:
     let path = dir / "output.sgy"
     createDir(dir / "in")
     jobs.writeDefault(dir / "in" / "source.sgy", path, teAscii)
     let t = OutputText(name: "Survey", encoding: teEbcdic,
-      lines: @["C 1 {edits} on {line}", "C 2 {source} {record} {reference}"])
-    jobs.checkStamp(path, t, @["C 1 polarity reversals on 723", "C 2 source.sgy 47 none"], teAscii)
+      lines: @["C 1 {{edits}} and {{line}}", "C 2 {record:5} at {srcPoint}"])
+    jobs.checkStamp(path, t, @["C 1 {edits} and {line}", "C 2 00047 at 101"], teAscii)
 
   block tape:
     let path = dir / "tape.sgy"
     var cards = newSeq[string](40)
-    cards[0] = "C 1 SOURCE: {file}.sgy"
-    cards[1] = "C 2 EDITS: " & repeat('a', 69)
-    cards[2] = "C 3  kept"
-    cards[3] = "C 4 WRITTEN BY viewSEG 1.2"
-    cards[4] = "C 5 REFERENCE: older"
+    cards[0] = "C 1 SOURCE: tape.sgd"
     cards[38] = "C39 Custom revision"
     cards[39] = "C40 Custom end"
     writeSmall(path, teEbcdic, cards)
     let label = "   1SY".alignLeft(TapeLabelSize)
     writeFile(path, label & readFile(path))
     var t = OutputText(name: "Survey", encoding: teAscii,
-      lines: @["C 1 Café {source}", "{edits}", "{{reference}} {{line}}"])
+      lines: @["C 1 Café {record}", "", "{{reference}}"])
     t.lines.setLen(38)
-    t.lines[37] = "C38 {file}"
-    var expected = @["C 1 Caf\xe9 {file}.sgy", repeat('a', 69) & " kept", "{reference} {line}"]
+    t.lines[37] = "C38 Last"
+    var expected = @["C 1 Caf\xe9 47", "", "{reference}"]
     expected.setLen(38)
-    expected[37] = "C38 tape.sgy"
+    expected[37] = "C38 Last"
     jobs.checkStamp(path, t, expected, teEbcdic, TapeLabelSize)
 
   block traceFields:
