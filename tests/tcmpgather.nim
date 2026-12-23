@@ -1,0 +1,216 @@
+## A CMP gather uses the actual fold's joined positions and keeps source trace indices.
+## The empty job, unfiltered bin and unsorted rows failed the membership check.
+## Keeping source record numbers split the in-memory gather.
+## Removing either kill source, station moves, component selection or the skip count failed.
+## Removing interval checks or limits and reversing rows with several workers failed.
+## Removing refusals for missing relations or an invalid bin failed, as did publishing on cancel.
+## Skipping the final source identity check accepted a replacement with the same size and time.
+
+import std/[assertions, options, os, sequtils, strutils, tempfiles, times]
+import parseSEG
+import processSEG/adapters
+import processSEG/qc/fold
+import processSEG/stack/binning
+import viewSEG/core/[cmpgather, components, foldactual, jobs, receivergather, session,
+  stationmoves, tracerules]
+import utils/[steps, waiting]
+
+type
+  Row = tuple[path: string; trace: int; offset: float64]
+  Run = object
+    info: JobInfo
+    answer: CmpGatherResult
+    posts: int
+
+proc geometry(): SurveyGeometry =
+  result = initSurveyGeometry()
+  result.addSource(1, 1, 1, 100, 100)
+  for i, x in [120.0, 110.0, 170.0, 110.0]:
+    result.addReceiver(10, float64(i + 1), 1, x, 100)
+  for shot in 1..2:
+    result.addSps(SpsFile(relations: @[SpsRelation(recordType: 'X', fieldRecord: shot,
+      recordIncrement: 1, srcLine: 1, srcPoint: 1, srcIndex: 1, fromChannel: 1, toChannel: 4,
+      channelIncrement: 1, rcvLine: 10, fromReceiver: 1, toReceiver: 4, rcvIndex: 1)]))
+
+proc writeShot(path: string; interval: float64; base: int): CmpGatherFile =
+  var writer = openSeismicWriter(path, SegyOutputOptions())
+  for i in 0..5:
+    var k = initTraceKeys()
+    k.record = if i == 5: 3.0 elif base == 10: 1.0 else: 2.0
+    k.ensemble = float64(base)
+    k.channel = float64(if i == 4: 4 else: i + 1)
+    k.status = if i == 4: tsDead else: tsLive
+    k.traceCode = if i == 3: 13 else: 12
+    k.intervalUs = interval
+    writer.writeTrace(k, @[float32(base + i), 0'f32, -1, 2])
+  doAssert writer.close().len == 0
+  result = CmpGatherFile(path: path, size: getFileSize(path))
+
+proc receive(target: pointer; job: JobId; answer: sink CmpGatherResult) {.nimcall, gcsafe.} =
+  let run = cast[ptr Run](target)
+  inc run.posts
+  run.answer = answer
+
+proc done(jobs: Jobs; id: JobId): JobInfo =
+  doAssert waitUntil(jobs.active.len == 0), "CMP job did not finish"
+  result = jobs.info(id).get
+
+proc collect(jobs: Jobs; ask: CmpGatherAsk): Run =
+  let id = jobs.submit(cmpGatherSpec(ask), cmpGatherWork(ask, addr result, receive))
+  result.info = jobs.done(id)
+
+proc rows(s: Session): seq[Row] =
+  if s != nil:
+    for i in 0..<s.file.len:
+      result.add (s.gatherSource(i).extractFilename, s.gatherSourceTrace(i),
+        s.file.traceKeys(i).offset)
+
+proc samples(s: Session): seq[float32] =
+  var log: DiagLog
+  result = s.file.readTraces(0..<s.file.len, 0..0, log).toFlatSeq
+
+proc actualCount(jobs: Jobs; ask: CmpGatherAsk): int =
+  var counts = initFoldMap(ask.grid)
+  var inputs = ActualInputs()
+  for f in ask.files:
+    inputs.files.add ActualFile(path: f.path, size: f.size)
+  let input = addr inputs
+  let output = addr counts
+  let work: JobWork = proc (ctx: JobContext) {.gcsafe.} =
+    var totals: seq[int32] = @[]
+    var parts: seq[ActualPart] = @[]
+    discard countActual(ctx, input, [], ask.survey, ask.grid, FoldSplit(), output[], totals, parts)
+  let id = jobs.submit(JobSpec(title: "Actual fold"), work)
+  let info = jobs.done(id)
+  doAssert info.state == jsDone, info.error
+  result = int(counts.fold.toFlatSeq[ask.inline * ask.grid.crosslines + ask.crossline])
+
+proc main*() =
+  let dir = createTempDir("viewseg-cmp-", "")
+  defer: removeDir(dir)
+  var survey = geometry()
+  let grid = gridBinning(110, 100, 90, 20, 20, 2, 2)
+  let a = writeShot(dir / "a.sgy", 2000, 10)
+  let b = writeShot(dir / "b.sgy", 2000, 20)
+  let c = writeShot(dir / "other-rate.sgy", 1000, 30)
+  let jobs = initJobs()
+  defer: jobs.stop()
+  jobs.setItemThreads(1)
+  let ask = CmpGatherAsk(files: @[a, b], survey: addr survey, grid: grid)
+  let expected = @[("a.sgy", 1, 10.0), ("a.sgy", 3, 10.0), ("b.sgy", 1, 10.0),
+    ("b.sgy", 3, 10.0), ("a.sgy", 0, 20.0), ("b.sgy", 0, 20.0)]
+
+  block membership:
+    let got = jobs.collect(ask)
+    doAssert got.info.state == jsDone and got.posts == 1, got.info.error
+    doAssert got.answer.session.rows == expected, "CMP bin membership or offset order"
+    doAssert got.answer.session.gathers.len == 1, "the CMP session must open as one gather"
+    doAssert got.answer.session.file.len == jobs.actualCount(ask), "CMP count differs from fold"
+    doAssert got.answer.session.samples == @[11'f32, 13, 21, 23, 10, 20], "wrong source samples"
+    doAssert got.answer.looks.mapIt(it.path) == @[a.path, b.path], "wrong source lookups"
+    doAssert "a.sgy (1 trace without a position)" in got.answer.said, got.answer.said
+
+  block ownKill:
+    var killed = ask
+    killed.files[0].kills = @[0]
+    let got = jobs.collect(killed).answer
+    doAssert got.session.rows == expected and got.killed == @[4], "own kill must mark its row"
+
+  block ruleKill:
+    var ruled = ask
+    doAssert ruled.rules.put(TraceRule(station: stationKey(10, 2, 1), component: 12,
+      kind: rkKilled, always: true, on: true))
+    let got = jobs.collect(ruled).answer
+    doAssert got.session.rows == expected and got.killed == @[0, 2], "rule kills must mark rows"
+
+  block stationMove:
+    var moved = ask
+    moved.moves.add StationMove(station: stationKey(10, 1, 1), x: 160, y: 100)
+    let before = jobs.collect(moved).answer.session.rows
+    moved.crossline = 1
+    let after = jobs.collect(moved).answer.session.rows
+    doAssert before == expected[0..3] and after == @[("a.sgy", 0, 60.0), ("b.sgy", 0, 60.0),
+      ("a.sgy", 2, 70.0), ("b.sgy", 2, 70.0)], "station move must change the bin"
+
+  block component:
+    var selected = ask
+    selected.component = some(TraceSensor(kind: ckVertical))
+    let got = jobs.collect(selected).answer.session.rows
+    doAssert got == @[expected[0], expected[2], expected[4], expected[5]], "wrong component"
+
+  block intervalAndThreads:
+    var mixed = ask
+    mixed.files = @[a, c, b]
+    jobs.setItemThreads(1)
+    let single = jobs.collect(mixed).answer
+    doAssert single.session.rows == expected and "other-rate.sgy" in single.said and
+      "1.0 ms" in single.said and "nothing is resampled" in single.said, "sample interval mismatch"
+    jobs.setItemThreads(4)
+    let parallel = jobs.collect(mixed).answer
+    doAssert parallel.session.rows == single.session.rows and
+      parallel.session.samples == single.session.samples and parallel.said == single.said,
+      "CMP result differs with several item threads"
+
+  block limits:
+    var limited = ask
+    limited.maxTraces = 2
+    let byCount = jobs.collect(limited).answer
+    doAssert byCount.session.rows == @[expected[0], expected[4]] and
+      "a.sgy (1 trace beyond the limits)" in byCount.said and
+      "b.sgy (3 traces beyond the limits)" in byCount.said, "trace limit"
+    limited.maxTraces = 0
+    limited.maxBytes = 16
+    let byBytes = jobs.collect(limited).answer
+    doAssert byBytes.session.rows == @[expected[4]] and
+      "a.sgy (2 traces beyond the limits)" in byBytes.said and
+      "b.sgy (3 traces beyond the limits)" in byBytes.said, "sample byte limit"
+
+  block noRelations:
+    var empty = initSurveyGeometry()
+    var missing = ask
+    missing.survey = addr empty
+    let got = jobs.collect(missing)
+    doAssert got.info.refused and "Import the survey (relations)" in got.info.error and
+      got.posts == 0, "missing relations must refuse the job"
+
+  block outsideGrid:
+    var outside = ask
+    outside.crossline = grid.crosslines
+    let got = jobs.collect(outside)
+    doAssert got.info.refused and "inside the survey grid" in got.info.error and
+      got.posts == 0, "a bin outside the grid must refuse the job"
+
+  installSteps()
+  defer: setJobHook(nil)
+  block changedSource:
+    const phase = "reading samples from a.sgy"
+    let stamp = fromUnix(1_700_000_000)
+    setLastModificationTime(a.path, stamp)
+    holdStep(phase)
+    defer: releaseStep(phase)
+    var got: Run
+    let id = jobs.submit(cmpGatherSpec(ask), cmpGatherWork(ask, addr got, receive))
+    doAssert waitUntil(id in inStep(phase)), "CMP job did not reach the sample read"
+    let replaced = writeShot(a.path, 2000, 100)
+    doAssert replaced.size == a.size
+    setLastModificationTime(a.path, stamp)
+    doAssert getLastModificationTime(a.path) == stamp
+    releaseStep(phase)
+    doAssert jobs.done(id).state == jsDone and got.answer.looks.mapIt(it.path) == @[b.path] and
+      "a.sgy (it changed after its positions were read)" in got.answer.said,
+      "a source replaced after the key scan must be left out"
+
+  block cancel:
+    const phase = "publishing the CMP gather"
+    holdStep(phase)
+    defer: releaseStep(phase)
+    var got: Run
+    let id = jobs.submit(cmpGatherSpec(ask), cmpGatherWork(ask, addr got, receive))
+    doAssert waitUntil(id in inStep(phase)), "CMP job did not reach publication"
+    let cancelled = jobs.cancel(id)
+    releaseStep(phase)
+    doAssert cancelled and jobs.done(id).state == jsCancelled and got.posts == 0,
+      "a cancelled CMP job posted a result"
+
+when isMainModule:
+  main()

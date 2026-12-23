@@ -336,7 +336,7 @@ func offsetUnitOfTrace*(c: FileCrs; k: TraceKeys): tuple[unit: SurveyUnit; angul
   result = (offsetUnitOf(c), false)
   if derived: result = coordinateUnitOf(c)
 
-proc openKeys(path, cacheDir: string; it: ItemContext): Session =
+proc openKeys*(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
   ## is read instead of walking the headers; a walk saves one (a failed save is ignored).
   fs.unmappedFail(path)
