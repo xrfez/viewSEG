@@ -10,7 +10,10 @@
 ## then left no settings file, and this test failed at random.
 ##
 ## Seen to fail: with the window left as it was during the wait (no `tick`
-## given to `shutdown`), "no frame said it was saving".
+## given to `shutdown`), "no frame said it was saving". With a saving frame
+## that raised still followed by another, the run is killed by signal 6
+## (Dear ImGui: Forgot to call UpdatePlatformWindows() in main loop after
+## EndFrame()) instead of returning 0.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -61,6 +64,40 @@ proc main*() =
       uiCalls().join("\n")
     echo "tguiquit: the quit waited ", took.inMilliseconds, " ms for the settings, ", saving,
       " frames saying so"
+
+    # A hook that raises in the first saving frame: the quit still ends, and
+    # the write is waited for. Another saving frame after that raise aborts.
+    let config2 = fx.dir / "raise"
+    createDir(config2)
+    var raised = 0
+    var stopping2 = false
+    let since2 = getMonoTime()
+    proc raising(f: FrameInfo) =
+      if f.markOf("saving").size.x > 0:
+        inc raised
+        raise newException(ValueError, "saving frame failed")
+      elif f.index >= 10 and f.core.panels[f.core.findPanel(MainPanel)].laidOut:
+        fault(config2, fkDelay, {foOpen}, delay = initDuration(milliseconds = 1500))
+        var s = f.core.settings
+        s.theme = "nord"
+        f.apply Command(kind: ckSettings, settings: s)
+        stopping2 = true
+        f.stop()
+      elif overdue(f.index, 600, since2):
+        f.stop()
+    let code2 = run(RunOptions(persist: true, configDir: some(config2),
+      logDir: some(config2 / "logs"), openPaths: @[fx.surveySegy()], windowSize: (1280, 800),
+      theme: forceDark, userThemeDir: some(config2 / "no-user-themes"),
+      assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
+      indexCacheDir: some(config2 / "cache"), onFrame: raising,
+      quitDiskLimit: initDuration(seconds = 60)))
+    fault(config2, fkNone)
+    doAssert code2 == 0, "a raising saving frame did not end normally: exit " & $code2
+    doAssert stopping2, "the setting was never changed"
+    doAssert raised == 1, "saving frames after the raise: " & $raised
+    doAssert "(theme \"nord\")" in readFile(config2 / SettingsFileName),
+      "the setting is not in the settings file"
+    echo "tguiquit: a raising saving frame ended normally, one frame"
 
 when isMainModule:
   main()

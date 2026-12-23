@@ -1172,14 +1172,16 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   # Saves the settings and the layout. A disk slow to write them is waited
   # for (up to `DiskQuitLimit`); past a moment the window says so, and goes
   # on drawing (tried against hiding the window at once: then a slow save,
-  # or one given up, was not seen at all).
+  # or one given up, was not seen at all). A failed frame is the last drawn;
+  # the wait goes on. A hook raise in the frame loop still leaves `run`.
   let quitAt = getMonoTime()
   let diskLimit = if opts.quitDiskLimit > initDuration(): opts.quitDiskLimit else: DiskQuitLimit
+  var messageStopped = false
   let ended = ui.core.shutdown(diskLimit = diskLimit, tick = proc () {.raises: [].} =
-    if not show.opening and getMonoTime() - quitAt >= SavingShownAfter:
+    if not messageStopped and not show.opening and getMonoTime() - quitAt >= SavingShownAfter:
       inc frame
       try: ui.savingFrame(window, opts, frame)
-      except Exception: discard) # a frame that fails only stops the message
+      except Exception: messageStopped = true) # a frame that fails only stops the message
   if not ended: ui.map.keepForStragglers() # the fold's count may still be reading
   ui.cut.keepForStragglers(ui.core.jobs) # a folder slice left running reads its facts
   if startupFailure.isSome: return opts.fail(ssProject, startupFailure.get, window)
