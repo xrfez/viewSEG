@@ -1186,8 +1186,9 @@ right of that line's first row. A change works it out again.
   auxiliary trace 1)".
   The one other choice is the button **Use this record's recorded reference** (**aux
   reference** on a seismic record; **Use this record's reference** once the window's file is
-  closed), described under Ref in the vibrator signature: the bar then says "This record's
-  recorded reference" or "This record's aux reference", and the
+  closed), described under Ref in the vibrator signature: the bar then names that
+  reference with its record and trace, for example "This record's recorded reference (FFID 1,
+  auxiliary trace 1)" or "This record's aux reference (FFID 6, auxiliary trace 1)", and the
   button goes back. Nothing else chooses a reference from here. With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence

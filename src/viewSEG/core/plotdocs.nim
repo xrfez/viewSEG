@@ -139,7 +139,7 @@ const EnvelopeWords: array[EnvelopeOption, OptionDoc] = [
 
 func referenceText*(w: AnalysisWindow): string =
   ## What a correlation or envelope window says it draws against: the record's own reference
-  ## (already named by its kind) or the project's.
+  ## (its kind, record and trace) or the project's.
   if w.params.fileReference: w.reference else: ProjectReferencePrefix & w.reference
 
 func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): OptionDoc =

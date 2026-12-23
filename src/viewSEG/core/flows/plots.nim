@@ -815,9 +815,9 @@ proc vibRefNoun*(state: AppState; w: AnalysisWindow): string
   ## when the window has no trace or its file is closed.
 
 func fileReferenceName*(noun: string): string =
-  ## What a window calls the record's own reference when it is drawn: "This record's recorded
+  ## The kind of the record's own reference, from `noun` (`vibRefNoun`): "This record's recorded
   ## reference", "This record's aux reference", or "This record's reference" when its file is
-  ## closed, from `noun` (`vibRefNoun`).
+  ## closed. The bar adds the record and the trace once that trace is found.
   "This record's " & noun
 
 func noFileReference*(traces: int): string =
@@ -946,9 +946,9 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     edits: FileEdits; a: var AnalysisAsk): tuple[problem, name: string] =
   ## Window `plots[w]`'s chosen reference, for a correlation and an envelope
   ## alike: `a` is told which (a trace of the record by the rule, or an archive
-  ## file). For a trace of each record, the window's `reference` includes the record
-  ## and trace. If the reference cannot be used, returns its name and the `problem`
-  ## (none chosen, gone, another interval or a record with no such trace).
+  ## file). Once found, the record's own reference and a trace of each record
+  ## name the record and trace. If it cannot be used, returns its name and the
+  ## `problem` (none chosen, gone, another interval or a record with no such trace).
   template pw: untyped = state.plots[w]
   if pw.params.fileReference:
     # the record's own reference trace, by the rule: no archive involved
@@ -973,8 +973,8 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = fileName
-    pw.reference = fileName
-    return ("", fileName)
+    pw.reference = fileName & " (" & record & ", " & pilotWords(rule.aux, rule.trace) & ")"
+    return ("", pw.reference)
   let blocked = state.correlationBlock(dtMs)
   if blocked.problem.len > 0: return blocked
   let e = state.refs.entries[state.refs.findId(state.chosenReference)]

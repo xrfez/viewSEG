@@ -294,8 +294,10 @@ it is not saved with the archive or the project.
 
 A cross-correlation uses the reference chosen here, and no other, except where the window's
 button **Use this record's recorded reference** (**aux reference** on a seismic record;
-**Use this record's reference** once the window's file is closed) is pressed: the bar then says "This record's recorded reference" or "This record's aux
-reference" instead, and the button goes back. Its bar says
+**Use this record's reference** once the window's file is closed) is pressed: the bar then names
+that reference with its record and trace, for example "This record's recorded reference (FFID 1,
+auxiliary trace 1)" or "This record's aux reference (FFID 6, auxiliary trace 1)", and the button
+goes back. Its bar says
 "Project's reference: <name>" and a button opens this window. With none chosen, the plot area says
 "No reference is chosen. Choose one in References." With the chosen one
 gone, or a different sample interval, the plot area says which and does not draw. A
