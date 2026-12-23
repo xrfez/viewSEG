@@ -107,6 +107,12 @@
       "url": "https://github.com/xrfez/parseSSVIB",
       "commit": "b5c8720bbbdaa4f97dbc0396be6d5e821b4b02da",
       "version": ""
+    },
+    "nimJPEGio": {
+      "dir": "$deps/nimjpegio",
+      "url": "https://github.com/xrfez/nimJPEGio",
+      "commit": "97f0c07e5b7a9ffd233374032d6cf3f5a2e5fb05",
+      "version": ""
     }
   },
   "nimcfg": [
@@ -120,6 +126,7 @@
     "--path:\"deps/nimblas\"",
     "--path:\"deps/nimcl\"",
     "--path:\"deps/nimcuda/src\"",
+    "--path:\"deps/nimjpegio/src\"",
     "--path:\"deps/nimlapack\"",
     "--path:\"deps/opencl/src\"",
     "--path:\"deps/parseSEG/src\"",
@@ -151,6 +158,7 @@
       "requires \"nim >= 2.4.0\"",
       "requires \"https://github.com/xrfez/parseSEG >= 0.25.0\"",
       "requires \"https://github.com/xrfez/processSEG >= 0.12.0\"",
+      "requires \"https://github.com/xrfez/nimJPEGio >= 0.1.0\"",
       "requires \"https://github.com/xrfez/parseSSDAT >= 0.1.1\"",
       "requires \"https://github.com/xrfez/parseSSVIB >= 0.1.0\"",
       "requires \"https://github.com/dinau/imguin >= 1.92.9.0\"",
