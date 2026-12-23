@@ -36,6 +36,8 @@
 ## Replacing "When files are waiting in the Files window" with "In the Files window" also fails it.
 ## The old limit advice fails "crs.use omits earlier choices in the limit".
 ## Leaving the generic retry advice fails the check for "load survey" on each waiting file.
+## Removing "ask the user to apply the choice again" fails the other retry advice check.
+## Restoring 30_000 after starting at 10_000 fails the busy wait restoration check.
 ## With the Files window advice back in explain, "crs.use changed the tooltip" fails.
 ## Dropping the source read failure or the advice to gather again left a null marks
 ## cell without the reason beside the affected file. The former note also omitted the
@@ -631,9 +633,10 @@ proc listParts() =
     # a write that fails marks the list it was of
     # (a locked database answers soon: the write fails at its own busy wait, not at the
     # 30 s a loaded machine can stretch past the wait's limit)
+    let initialBusyMs = storeBusyMs
     block shortBusyWait:
       storeBusyMs = 300
-      defer: storeBusyMs = 30_000
+      defer: storeBusyMs = initialBusyMs
       st.apply Command(kind: ckCloseProject)
       st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "project")
       doAssert st.settle(st.inProject and not st.listSync.opening), "not opened again"
@@ -649,7 +652,8 @@ proc listParts() =
       doAssert part("traceRules")["kept"] == %"kept", "a failed moves write marked the rules"
       unlockWrites(other)
       st.apply Command(kind: ckCloseProject)
-    doAssert storeBusyMs == 30_000, "the records busy wait was not restored after the failure step"
+    doAssert storeBusyMs == initialBusyMs,
+      "the records busy wait was not restored after the failure step"
 
     # a project with no id is given one at open: its lists are kept
     makeIdless(fx.dir / "idless", fx.dir / "idlessConfig")
@@ -1091,6 +1095,8 @@ proc crsOptionsNamed() =
           id & " omits the condition and effect of the 33-file example"
         doAssert "the choice is recorded and the load is refused" in words,
           id & " omits the refusal during survey work"
+        doAssert "ask the user to apply the choice again" in words,
+          id & " omits asking the user to apply the choice again"
         doAssert "send \"load survey\" for each waiting file" in words,
           id & " omits load survey for each waiting file"
         doAssert "\"choose crs\" sets the system for one file and loads nothing" in words,
