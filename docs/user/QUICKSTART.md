@@ -1703,7 +1703,9 @@ pairs the X records list, how many pairs fall in it, from none (left clear) to t
 fold in the Viridis colours, under the points, with a legend in the bottom-right corner. The
 grid follows the receiver lines; its bin is half the receiver interval along them by half the
 source interval across them, unless you type a size under **Bin along the receiver lines** or
-**Bin across them** (in the survey's unit; empty is the natural bin), which counts again.
+**Bin across them** (in the survey's unit). Changing either size counts the fold again.
+Each project remembers its own sizes. Clearing a box returns that direction to the
+natural bin size, which is also the default for a new project.
 It is counted in the background ("computing" beside the tick) and kept for a bin size you
 used before, until the survey files change. Under the tick: how many pairs fell in how many
 bins, the highest fold, the pairs outside the grid (a station far from the rest) and those
@@ -3186,9 +3188,8 @@ leaves it as it is and saves no settings in that run, saying so.
 
 A release folder may carry site defaults in `config/settings.nif`. At startup, viewSEG
 reads those first, then your own settings. A missing setting keeps its site value.
-Your saved Files and Map choices override it even when you turn an option off or clear
-a box. For example, clear the fold bin sizes to use the natural bins again. That choice
-survives a restart even if the site specifies bin sizes.
+Your saved Files and Map settings override the corresponding site defaults when you turn
+an option off or clear a box. The project saves its fold bin sizes.
 
 ## Database backup and import
 

@@ -38,6 +38,12 @@
 ##   lower-case hexadecimal digits, and project.nif reads back with it.
 ## - New project from the window or the agent makes no cache, survey or survey-copy folder.
 ##
+## Reading no project bins left unknown fields when opening a project. Forcing a natural
+## count ignored the second project's bins. Removing the writer lost the saved sizes and
+## giving the New project document nonzero bins defeated the natural defaults. Removing the
+## change check dirtied the project on an equal edit. Applying the agent minimum refused a
+## small window bin.
+##
 ## Creating those old folders made "New created old project folders" fail; checked by
 ## adding "survey" back to the folders New makes (projectjobs.nim makeProject).
 ## Without seeding the layout in makeProject, the new folder had no layout.nif.
@@ -105,20 +111,22 @@
 ## put Given in the user display. Replaying a colour edit saved a temporary model.
 ## Ignoring the origin stored the agent model. Unconditional projectChanged dirtied the
 ## project on a colour edit.
+## Old project files treated fold sizes as unknown fields. Marking the project changed for
+## an unchanged bin edit dirtied it. Using the agent minimum for a box rejected a small bin.
 import std/[algorithm, assertions, atomics, importutils, locks, monotimes, options, os, sequtils,
     strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/app/surveyrequest
-import viewSEG/core/[agentlevels, breakmodel, filesystem, geometry, jobs, layouts, project,
-  projectnif]
+import viewSEG/core/[agentlevels, breakmodel, filesystem, foldjobs, geometry, jobs, layouts, project,
+  projectnif, qualityjobs]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/surveystate import askedHeld, tookHeld
 from viewSEG/core/records/storeprotocol import RequestId
 import viewSEG/view/joblist
 from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, jobcountfiles, waiting]
 
 var surveyOpens, originalOpens: Atomic[int]
 var watched: string ## the survey files' names opened are counted
@@ -828,6 +836,52 @@ proc checkSurveyRefusal(fx: Fixtures) =
     doAssert st.survey.layers.layers.len == 0, "a file entered the survey despite the pending check"
 
 proc main*() =
+  block projectFoldBins:
+    withFixtures fx:
+      let first = fx.dir / "first"
+      let second = fx.dir / "second"
+      createDir(first)
+      createDir(second)
+      writeFile(first / "project.nif", "(project (version " & $ProjectVersion &
+        ") (id \"11111111111111111111111111111111\") (name \"First\") " &
+        "(foldAlong 40) (foldAcross 20))")
+      writeFile(second / "project.nif", "(project (version " & $ProjectVersion &
+        ") (id \"22222222222222222222222222222222\") (name \"Second\") " &
+        "(foldAlong 60) (foldAcross 30))")
+      var st = start(fx.dir / "config")
+      defer: discard st.shutdown()
+      let survey = writeSurvey(fx.dir)
+      for (dir, sizes) in [(first, (40.0, 20.0)), (second, (60.0, 30.0))]:
+        let before = st.log.nextSerial
+        st.apply Command(kind: ckOpenProject, projectPath: dir)
+        doAssert st.settle(st.project.dir == canonical(dir) and st.projectOpening.len == 0 and
+          st.jobs.active.len == 0 and not st.surveyBusy), st.seen(before)
+        doAssert st.project.doc.later.len == 0, "project did not read its fold bins"
+        doAssert (st.project.doc.foldAlong, st.project.doc.foldAcross) == sizes
+        st.apply Command(kind: ckLoadSurvey, paths: survey)
+        doAssert st.settle(st.jobs.active.len == 0 and st.survey.layers.len >= 3), st.seen(before)
+        let grid = st.jobFoldGrid
+        doAssert grid.isSome and grid == st.survey.surveyFoldGrid(sizes[0], sizes[1]),
+          "fold grid did not follow the project"
+      let revision = st.project.revision
+      st.apply Command(kind: ckMapOptions,
+        mapOptions: MapOptionEdit(fold: FoldEdit(along: some(60.0))))
+      doAssert st.project.revision == revision, "unchanged bins dirtied the project"
+      st.apply Command(kind: ckMapOptions,
+        mapOptions: MapOptionEdit(fold: FoldEdit(along: some(1e-7))))
+      doAssert st.project.revision == revision + 1, "the small window bin did not dirty the project"
+      doAssert st.project.doc.foldAlong == 1e-7 and st.project.doc.foldAcross == 30.0
+      st.flushFiles()
+      let fresh = fx.dir / "fresh"
+      st.apply Command(kind: ckNewProject, projectPath: fresh)
+      doAssert st.settle(st.project.dir == canonical(fresh) and st.projectOpening.len == 0)
+      doAssert st.project.doc.foldAlong == 0 and st.project.doc.foldAcross == 0,
+        "New project carried the previous project's bins"
+      st.apply Command(kind: ckOpenProject, projectPath: second)
+      doAssert st.settle(st.project.dir == canonical(second) and st.projectOpening.len == 0)
+      doAssert st.project.doc.foldAlong == 1e-7 and st.project.doc.foldAcross == 30.0,
+        "project fold bins did not survive save and reopen"
+
   block editedRow:
     withFixtures fx:
       let path = fx.dir / "forced.r"

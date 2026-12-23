@@ -17,6 +17,7 @@
 ##   (units (survey usFeet) (file usFeet) (surveyFromHeaders false) (fileFromHeaders true))
 ##   (notes "H20 Description of grid units: US survey feet")
 ##   (imported "2026-11-15T21:42:10Z"))
+##  (foldAlong 25.0) (foldAcross 12.5)
 ##  (processing (dc none) (band bandPass) (f1 4.0) ...)
 ##  (displayPresets (preset "Section" (mode density) ...))
 ##  (breakModel (source fitted) (v1 0.0) (interceptMs 0.0) (v2 0.0) (crossover 0.0))
@@ -674,6 +675,8 @@ proc writeProject(d: ProjectDoc): NifWriter =
   of vmAutomatic: discard
   of vmNamed: w.value("vendorMap", d.vendorChoice.name)
   of vmNone: w.value("vendorMap", "") # (a named map is never empty)
+  w.value("foldAlong", d.foldAlong)
+  w.value("foldAcross", d.foldAcross)
   w.writeProcessing(d.processing)
   w.writeDisplayPresets(d.displayPresets)
   if d.hasOutputPatterns: w.writeOutputPatterns(d)
@@ -1999,6 +2002,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   ## The project document `doc` (`parseNif`; `name` names it in problems).
   ## SPS and SEG P1 entries are listed in `unheld` until the records database confirms them.
   ## Interrupted imports are skipped. Only their CSV names are kept for the `retiredCsv` warning.
+  ## Absent fold sizes use the natural bins.
   ## Missing plot choices mean no presets, no filters and a fitted first-break model.
   ## Raises `NifError` when it is not a project document.
   var r = Reading(name: name)
@@ -2012,6 +2016,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   var binaryChoiceNode = NifNode(kind: nkTree, tag: "outputBinary")
   var sawBinaryChoice = false
   var sawQcLimits = false
+  const foldSize = SettingRange(lo: 0, hi: 1e12, words: "from 0 to 1e12")
   var root = -1
   for i, n in doc:
     if n.kind == nkTree and n.tag.startsWith("."): discard
@@ -2057,6 +2062,8 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
           sawUnderlays = true
           r.readUnderlays(c, result)
       of "importing": r.retiredImports(c)
+      of "foldAlong": r.number(c, foldSize, result.foldAlong)
+      of "foldAcross": r.number(c, foldSize, result.foldAcross)
       of "processing":
         result.processing = readProcessing(c, name, Processing(), r.problems)
       of "displayPresets":

@@ -5,6 +5,10 @@
 ## Omitting leapOptions from the named-only list fails the overview check with "leapOptions".
 ## Agent control without a window and without a socket:
 ##
+## Saving fold sizes via settings left both obsolete keys in the file after an edit.
+## Treating the agent's requested minimum like the Map box accepted a size below 1e-6.
+## Reading fold sizes from every option command raised FieldDefect on noise options.
+##
 ## Seen to fail: with the Columns part omitted from the `state` tool description,
 ## "State does not describe the Columns options".
 ## Removing the folder Stop check for an active run leaves Stop available after cancellation.
@@ -503,10 +507,8 @@ proc agentAdd() =
     st.apply Command(kind: ckLoadSurvey, paths: writeSurvey(data))
     doAssert st.settle(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
       "the survey did not load"
-    var sized = st.settings
-    sized.map.foldAlong = 50
-    sized.map.foldAcross = 50
-    st.apply Command(kind: ckSettings, settings: sized)
+    st.apply Command(kind: ckMapOptions,
+      mapOptions: MapOptionEdit(fold: FoldEdit(along: some(50.0), across: some(50.0))))
     let shot = data / "shot.sgd"
     writeShot(shot, 1_700_000_000.0)
     seedShot(st.recordsFile, shotTime(shot))
@@ -1525,6 +1527,12 @@ proc main*() =
           "offsets": "0 10 20", "offsetClass": 2, "sectors": 4, "sector": 0},
         "colourComponent": "vertical"}}
       doAssert not st.runCommand(fe, $shape, applied).isError
+      # With the command writing settings, the current project never received the sizes.
+      st.flushFiles()
+      let kept = readFile(settingsPath)
+      doAssert "foldAlong" notin kept and "foldAcross" notin kept, "agent kept bins in settings"
+      doAssert (st.project.doc.foldAlong, st.project.doc.foldAcross) == (25.0, 30.0),
+        "agent did not change the current project's bins"
       let settings = st.settings.map
       doAssert settings.spreadTemplate.lines == 1 and settings.spreadTemplate.channels ==
         MaxTemplateChannels, "map template was not bounded"
@@ -1543,7 +1551,12 @@ proc main*() =
         "offsets": "0, 10, 20", "offsetClass": 0, "sectors": 4, "sector": 2},
         "map fold state: " & $back["fold"]
       doAssert back["colourBy"]["component"] == %"vertical"
-      for (field, value) in [("along", %(-1)), ("across", %1.0e20), ("offsetClass", %17),
+      let rows = st.stateReport(fe, """{"parts":["mapOptions"]}""").body["mapOptions"]["options"]
+      for (id, value) in [("map.fold.along", "25.0"), ("map.fold.across", "30.0")]:
+        doAssert rows.elems.anyIt(it["id"].getStr == id and it["value"].getStr == value),
+          "map description did not read the project bin: " & id
+      for (field, value) in [("along", %(-1)), ("along", %1e-7), ("across", %1.0e20),
+          ("offsetClass", %17),
           ("sector", %37), ("sectors", %1), ("offsets", %"20 10")]:
         let invalid = %*{"kind": "map options", "mapOptions": {"folderShots": true, "fold": {}}}
         invalid["mapOptions"]["fold"][field] = value
@@ -1551,6 +1564,8 @@ proc main*() =
         doAssert error.isError and ("mapOptions.fold." & field) in error,
           "map options accepted invalid fold " & field
         doAssert not st.settings.map.folderShots, "refused map options partly applied"
+        doAssert (st.project.doc.foldAlong, st.project.doc.foldAcross) == (25.0, 30.0),
+          "refused map options changed the project's bins"
       let pastClass = %*{"kind": "map options", "mapOptions": {"folderShots": true,
         "fold": {"offsetClass": 9}}}
       let pastClassError = st.runCommand(fe, $pastClass, applied)

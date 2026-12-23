@@ -25,9 +25,10 @@
 ##   its fold in all; edges that do not ascend are refused and the last good ones stay; a
 ##   number of sectors typed and one sector picked: the legend names it and the offset class
 ##   is back to All. `map-fold-offset.png` and `map-fold-azimuth.png` show the popover rows.
-## - A bin size typed in the popover is saved, and a restart brings the layer
-##   back with it, counting again with that bin.
+## - Bin sizes typed in the popover are saved with the project, and a restart brings
+##   the layer back with them. A negative size is refused.
 ##
+## Leaving the along box's buffer alone after the project size changed showed a stale size.
 ## Seen to fail: with the bins' inline axis mirrored in the shader (`vAxis` negated),
 ## "the colour at the centre of the bins" found 8 of 64 bins right; with the hover
 ## bin looked up on the unrotated grid, "the hover names the bin" found another bin's fold.
@@ -806,16 +807,51 @@ proc main*() =
         f.mapWindow.foldStatus == fmReady and not r.isNil and r.split.kind == spNone and
           f.mapWindow.foldLegendTitle == "Pre-plot fold")
 
-      proc typeAct(f: FrameInfo) =
-        var s = f.core.settings
-        s.map.foldAlong = 40
-        s.map.foldAcross = 40
-        f.apply Command(kind: ckSettings, settings: s)
-      proc typeDone(f: FrameInfo): bool =
+      step("the popover for bin sizes", openLayers, proc (f: FrameInfo): bool =
+        f.popoverOpen("map.fold along"))
+      step("invalid along size typed", proc (f: FrameInfo) =
+        box = Typed(press: Press(at: f.markOf("map.fold along").centre))
+        f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
+        f.typeWhenFocused("map.fold along", "-1", box))
+      step("invalid along size refused", enter, proc (f: FrameInfo): bool =
+        wait > 4 and f.core.project.doc.foldAlong == 0)
+      step("along size typed", proc (f: FrameInfo) =
+        box = Typed(press: Press(at: f.markOf("map.fold along").centre))
+        f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
+        f.typeWhenFocused("map.fold along", "40", box))
+      step("along size entered", enter, proc (f: FrameInfo): bool =
+        f.core.project.doc.foldAlong == 40 and f.core.project.doc.foldAcross == 0)
+      proc resizeAlong(f: FrameInfo; size: float64) =
+        f.apply Command(kind: ckMapOptions,
+          mapOptions: MapOptionEdit(fold: FoldEdit(along: some(size))))
+      step("another along size from the project", proc (f: FrameInfo) = f.resizeAlong(50),
+        proc (f: FrameInfo): bool = f.core.project.doc.foldAlong == 50)
+      step("the refreshed along box focused", proc (f: FrameInfo) =
+        box = Typed(press: Press(at: f.markOf("map.fold along").centre))
+        f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
+        f.pressRelease(f.markOf("map.fold along"), box.press) and f.typing)
+      step("the cursor moved to the end", proc (f: FrameInfo) =
+        f.pressKey(skEnd, true)
+        f.pressKey(skEnd, false), proc (f: FrameInfo): bool = wait > 2)
+      step("the refreshed along box edited", proc (f: FrameInfo) = f.typeText("5"),
+        proc (f: FrameInfo): bool = wait > 2)
+      step("the refreshed along size entered", enter, proc (f: FrameInfo): bool =
+        result = wait > 6 and not f.typing
+        if result:
+          doAssert abs(f.core.project.doc.foldAlong - 50.05) < 1e-6,
+            "the along box showed a stale project size: " & $f.core.project.doc.foldAlong)
+      step("along size set back to 40", proc (f: FrameInfo) = f.resizeAlong(40),
+        proc (f: FrameInfo): bool = f.core.project.doc.foldAlong == 40)
+      step("across size typed", proc (f: FrameInfo) =
+        box = Typed(press: Press(at: f.markOf("map.fold across").centre))
+        f.moveMouse(box.press.at), proc (f: FrameInfo): bool =
+        f.typeWhenFocused("map.fold across", "40", box))
+      step("across size entered", enter, proc (f: FrameInfo): bool =
         let r = f.mapWindow.foldResult
-        result = f.mapWindow.foldStatus == fmReady and not r.isNil and abs(r.binAlong - 40) < 1e-6
-        if result: doAssert abs(r.binAcross - 40) < 1e-6
-      step("a bin size typed", typeAct, typeDone)
+        f.core.project.doc.foldAcross == 40 and f.mapWindow.foldStatus == fmReady and
+          not r.isNil and abs(r.binAlong - 40) < 1e-6 and abs(r.binAcross - 40) < 1e-6)
+      step("the bin size popover closed", closePopover, proc (f: FrameInfo): bool =
+        wait > 4 and f.markOf("map.fold").size.x == 0)
 
       proc importSurvey(f: FrameInfo) =
         f.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
@@ -833,8 +869,8 @@ proc main*() =
       steps.add Step(name: "the setting came back", act: proc (f: FrameInfo) = discard,
         done: proc (f: FrameInfo): bool =
         let m = f.core.settings.map
-        doAssert m.foldLayer and m.foldAlong == 40 and m.foldAcross == 40,
-          "the setting did not survive the restart"
+        doAssert m.foldLayer and f.core.project.doc.foldAlong == 40 and
+          f.core.project.doc.foldAcross == 40, "the project's sizes did not survive the restart"
         let r = f.mapWindow.foldResult
         result = f.core.project.surveyHeld and f.mapWindow.foldStatus == fmReady and not r.isNil
         if result: doAssert abs(r.binAlong - 40) < 1e-6)

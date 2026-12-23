@@ -168,7 +168,7 @@ inside its old `survey/` folder untouched.
   desktop's file manager needs a file association, which needs an extension of its own,
   such as `.viewseg`, and there is none.)
 - **`project.nif`** describes the project. It has its name, data folders, survey import
-  options and units, and the
+  options and units, fold bin sizes, and the
   project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: the project's records database keeps them (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
@@ -184,6 +184,12 @@ inside its old `survey/` folder untouched.
   opens itself takes the project's survey join and station moves, worked out for
   its own traces, as an open file does, and the result says so; one the survey does
   not cover is written with its own positions, and the result says that.
+- **Fold bin sizes** in the Map's Layers popover are saved in `project.nif` as
+  `foldAlong` and `foldAcross`, in the survey's units. Opening a project brings back
+  its sizes and counts the fold on that grid. A new project starts with its natural bin
+  sizes. Clearing either box also selects the natural size for that direction.
+  Old bin sizes in `settings.nif` are skipped silently. Layer switches, offset classes
+  and azimuth sectors are still program settings.
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
@@ -1036,6 +1042,7 @@ second.
 | The plot's filters | yes | named filter presets |
 | Display presets | yes | |
 | First-break model | yes | |
+| Fold bin sizes | yes | |
 | Selected reference | yes | |
 | Vibrator roles and polarity per file layout | yes | |
 | Output name patterns | yes | |

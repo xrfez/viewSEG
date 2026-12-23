@@ -418,7 +418,7 @@ export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTra
 export flowRecords.lookupWait, flowRecords.GatherReadOnly
 export flowRecords.traceRuleWords, flowRecords.keysHeld, flowRecords.undoKeptEdit,
   flowRecords.redoKeptEdit, flowRecords.undoTraceRules, flowRecords.redoTraceRules
-from flows/mapqc import endBreaksWork, endMapWork, followMapWork, storeQcLimits,
+from flows/mapqc import applyFoldBins, endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters
 export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits, mapqc.MaxOwnHeaderBytes
@@ -3677,6 +3677,10 @@ proc applyCmdWindows(state: var AppState; cmd: Command) =
     state.adoptLoadedMap(resetMissing = true)
     state.agreePatchedMap(cmd.windowPatch.map)
 
+proc applyKeptOptions(state: var AppState; cmd: Command) =
+  state.change(coWindow, s): s.applyOptions(cmd)
+  if cmd.kind == ckMapOptions: state.applyFoldBins(cmd.mapOptions.fold)
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -3732,7 +3736,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if not state.refuseBelowKeep(cmd):
       let problem = cmd.optionProblem(state.settings.map)
       if problem.len > 0: state.ignore(cmd, problem)
-      else: state.change(coWindow, s): s.applyOptions(cmd)
+      else: state.applyKeptOptions(cmd)
   of ckExportSettings:
     if not state.refusedExport(cmd):
       state.diskIo.replace(cmd.docPath, settingsDocument(state.kept),

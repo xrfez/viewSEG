@@ -8,8 +8,9 @@
 ##   header said;
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
-## - a document with no system written without a CRS node, with default filters, empty presets
-##   and a fitted model (omitting the model from the expected document failed the comparison);
+## - a document with no system written without a CRS node, with natural bins, default filters,
+##   empty presets and a fitted model. Omitting the bins or the model from the expected
+##   document failed the comparison;
 ## - the files' systems as one node, each entry with its original's paths and identity: an
 ##   entry with a different path or identity is reported
 ##   and left out; the node kept as it was by a program that does not know it;
@@ -116,6 +117,8 @@ const WithoutCrs = """
   (units (survey usFeet) (file feet) (surveyFromHeaders false) (fileFromHeaders false))
   (notes "H20 grid units: US survey feet"))
  (referenceId "")
+ (foldAlong 0.0)
+ (foldAcross 0.0)
  (processing
   (dc none)
   (band none)

@@ -38,9 +38,9 @@
 ## back in `resetDisplayOverSite`. Rejecting 0 or keeping it as an amplitude also failed.
 ## Writing a negative Fixed amplitude verbatim failed `invalidFixedAmplitude`.
 ## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
-## The old bin minimum also rejected small positive sizes accepted by the map.
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
-## Dropping the lower bounds accepted negative bins, one sector or too small a tolerance.
+## Dropping the lower bounds accepted one sector or too small a tolerance.
+## The old fold bin reader reported obsolete sizes, and the writer emitted both keys.
 ##
 ## Reading old models restored Given from the site. Reporting their contents caused
 ## unwanted warnings and a rewrite. Writing the old keys left them in a settings export.
@@ -84,7 +84,7 @@ proc everyFieldSet(): Settings =
       templateBox: true, spreadTemplate: TemplateSpec(shape: tsBox, lines: 12, channels: 240,
       inlineHalf: 2500.5, crosslineHalf: 750), folderShots: false, foldLayer: true,
       foldActual: true, foldDifference: true, foldStored: true, colourBy: cbRms, colourSide: 1,
-      colourComponent: 2, foldAlong: 25.5, foldAcross: 12.25,
+      colourComponent: 2,
       foldOffsets: "0, 1000, 2000.5", foldOffsetClass: 2, foldSectors: 8, foldSector: 3,
       filters: {mfNoisy, mfClipped, mfMissing, mfSpreadDiffers, mfPositionOff, mfBreakOffModel,
         mfBreakOffNeighbours},
@@ -192,8 +192,7 @@ proc main*() =
       not s.map.templateBox and s.map.spreadTemplate == TemplateSpec() and s.map.folderShots and
       s.map.filters == {} and not s.map.foldLayer and not s.map.foldActual and
       not s.map.foldDifference and not s.map.foldStored and s.map.colourBy == cbOff and
-      s.map.colourSide == 0 and s.map.colourComponent == -1 and s.map.foldAlong == 0 and
-          s.map.foldOffsets == "" and
+      s.map.colourSide == 0 and s.map.colourComponent == -1 and s.map.foldOffsets == "" and
       s.map.foldOffsetClass == 0 and s.map.foldSectors == 0 and s.map.foldSector == 0 and
       s.map.positionTolerance == 0, "the map's settings take their defaults"
     doAssert s.join == JoinOptions(), "the join's options take their defaults"
@@ -274,20 +273,25 @@ proc main*() =
     doAssert readSettings(saved, "settings.nif", Settings(), problems).map == s.map,
       "Mean SNR map settings did not round-trip"
 
+  block retiredFoldBins:
+    # The settings reader reported malformed old bins, and the writer emitted both keys.
+    var problems: seq[string]
+    let s = readSettings("(settings (version 1) (map (foldAlong -1) (foldAcross 35)))",
+      "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "obsolete fold bins were diagnosed: " & $problems
+    let saved = settingsDocument(s)
+    doAssert "foldAlong" notin saved and "foldAcross" notin saved, "settings wrote fold bins"
+
   block foldBounds:
-    let base = Settings(map: MapOptions(foldAlong: 25, foldAcross: 50, foldSectors: 8,
+    let base = Settings(map: MapOptions(foldSectors: 8,
       positionTolerance: 10, foldOffsets: "0, 100"))
     var problems: seq[string] = @[]
     let bad = readSettings("""
-      (settings (version 1) (map (foldAlong -1) (foldAcross -1) (foldSectors 1)
+      (settings (version 1) (map (foldSectors 1)
         (positionTolerance 0.01) (foldOffsets false) (foldOffsets "" "extra")))
       """, "settings.nif", base, problems)
-    doAssert bad.map == base.map and problems.len == 6, "invalid fold or tolerance accepted"
-    doAssert "or 0" in problems[2], problems[2]
-    doAssert "or 0" in problems[3], problems[3]
-    let small = Settings(map: MapOptions(foldAlong: 1e-7, foldAcross: 2e-7))
-    let (back, errors) = roundTrip(small)
-    doAssert errors.len == 0 and back.map == small.map, $errors
+    doAssert bad.map == base.map and problems.len == 4, "invalid fold restriction or tolerance accepted"
+    doAssert "or 0" in problems[0] and "or 0" in problems[1], $problems
 
   block foldRestriction:
     # The fold layers' restriction: edges that do not ascend, a class or sector count out of
@@ -858,7 +862,7 @@ proc main*() =
     let user = dir / SettingsFileName
     let defaults = Settings(files: FilesView(subfolders: true, listSignatureFiles: false),
       map: MapOptions(foldLayer: true, foldActual: true, foldDifference: true, foldStored: true,
-        colourBy: cbRms, colourSide: 1, colourComponent: 2, foldAlong: 25, foldAcross: 50,
+        colourBy: cbRms, colourSide: 1, colourComponent: 2,
         foldOffsets: "0, 100, 200, 300", foldOffsetClass: 3, foldSectors: 8, foldSector: 2,
         positionTolerance: 10))
     writeFile(site, settingsDocument(defaults))

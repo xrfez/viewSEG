@@ -690,10 +690,8 @@ proc door(agent: bool) =
     st.apply Command(kind: ckLoadSurvey, paths: survey)
     doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
       "the survey did not load"
-    var sized = st.settings
-    sized.map.foldAlong = 50
-    sized.map.foldAcross = 50
-    st.apply Command(kind: ckSettings, settings: sized)
+    st.apply Command(kind: ckMapOptions,
+      mapOptions: MapOptionEdit(fold: FoldEdit(along: some(50.0), across: some(50.0))))
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let log = ShotView(rows: @[shotlog.Shot(timeUtcUs: some(logged), sourceLine: 1,
@@ -758,10 +756,8 @@ proc door(agent: bool) =
       st.apply Command(kind: ckLoadSurvey, paths: survey)
       doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
         "the survey did not reload"
-      var resized = st.settings
-      resized.map.foldAlong = 50
-      resized.map.foldAcross = 50
-      st.apply Command(kind: ckSettings, settings: resized)
+      st.apply Command(kind: ckMapOptions,
+        mapOptions: MapOptionEdit(fold: FoldEdit(along: some(50.0), across: some(50.0))))
       let later = dir / "data" / "later.sgd"
       writeShot(later, 1_700_000_100.0)
       let laterTime = shotTime(later)
@@ -929,10 +925,8 @@ proc projectWith(name: string): tuple[st: AppState; dir: string] =
   result.st.apply Command(kind: ckLoadSurvey, paths: survey)
   doAssert result.st.settled(result.st.jobs.active.len == 0 and result.st.survey.layers.len >= 3),
     "the survey did not load"
-  var sized = result.st.settings
-  sized.map.foldAlong = 50
-  sized.map.foldAcross = 50
-  result.st.apply Command(kind: ckSettings, settings: sized)
+  result.st.apply Command(kind: ckMapOptions,
+    mapOptions: MapOptionEdit(fold: FoldEdit(along: some(50.0), across: some(50.0))))
 
 proc rosterOf(): seq[StationKey] =
   for p in 1 .. 4: result.add stationKey(10, float64(p), 0)
@@ -1395,10 +1389,8 @@ proc listedAndStatus() =
     st.apply Command(kind: ckLoadSurvey, paths: survey)
     doAssert st.settled(st.jobs.active.len == 0 and st.survey.layers.len >= 3),
       "the survey did not load"
-    var sized = st.settings
-    sized.map.foldAlong = 50
-    sized.map.foldAcross = 50
-    st.apply Command(kind: ckSettings, settings: sized)
+    st.apply Command(kind: ckMapOptions,
+      mapOptions: MapOptionEdit(fold: FoldEdit(along: some(50.0), across: some(50.0))))
     let grid = st.jobFoldGrid
     doAssert grid.isSome, "no survey fold grid"
     let log = ShotView(rows: @[

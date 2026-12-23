@@ -576,8 +576,9 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
               elif map.foldActual: flActual
               elif map.foldLayer: flPreplot
               else: flOff
-  result["fold"] = %*{"layer": $layer, "stored": map.foldStored, "along": map.foldAlong,
-    "across": map.foldAcross, "offsets": map.foldOffsets, "offsetClass": map.foldOffsetClass,
+  result["fold"] = %*{"layer": $layer, "stored": map.foldStored,
+    "along": state.project.doc.foldAlong, "across": state.project.doc.foldAcross,
+    "offsets": map.foldOffsets, "offsetClass": map.foldOffsetClass,
     "sectors": map.foldSectors, "sector": map.foldSector}
   # The kind uses the same spelling as the map options command.
   result["colourBy"] = %*{"kind": $map.colourBy, "side": $MapColourSide(map.colourSide),

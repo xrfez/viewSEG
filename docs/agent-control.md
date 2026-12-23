@@ -817,7 +817,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `look at records database` | | Reads what the records database holds (its files, edits, pick marks, job rows, size and free space) and what removing old records would take, as Edit > File memory... does when it opens; `state`'s `memory` part gives it under `database`. Removing them (`remove old records`) is the user's: refused at every level, and also while a file open now is still being identified. The file keeps its size and reuses the space |
 | `map view` | `mapView` (`centre`: `x`, `y`; `perPixel`: survey units a pixel) | Pans and zooms the map, as you would |
 | `map filters` | `mapFilters` (array of filter names from the command schema, or `[]` to turn them all off) | Replaces the entire enabled set and returns `filters` with the same entries as `state`’s `map.filters`. Omitting the array keeps the current set. Requires keep and saves the selection in `settings.nif` |
-| `map options` | `mapOptions` with optional `spreadTemplate`, `fold`, `colourBy`, `colourSide`, `colourComponent` and `folderShots` | Updates the supplied Map window settings. Requires keep and saves in `settings.nif`. Read them back in the `map` part of `state` |
+| `map options` | `mapOptions` with optional `spreadTemplate`, `fold`, `colourBy`, `colourSide`, `colourComponent` and `folderShots` | Updates the supplied Map options. Requires keep. Bin sizes are saved with the project and the other options in `settings.nif`. Read them back in the `map` part of `state` |
 | `noise options` | `noiseOptions` (`choice`: `auto`, `time`, `radius` or `steps`; `edgeMs`: fixed time in milliseconds; `radius`: in the offsets' unit) | Updates the global noise exclusion in Project > Program settings. Omitted fields keep their values. Time and radius must be positive finite numbers. Requires keep and saves in `settings.nif`. A project's noise overrides continue to take precedence. Read the global values under `map.noiseOptions` in `state` |
 | `map layer` | `mapLayer` (as `state` names it), `shown` | Shows or hides a layer of the map (`shown` defaults to true) |
 | `underlay` | `underlayDo` (`add`, `remove`, `show`, `opacity`, `moveUp`, `moveDown`, `system`, `clearSystem`, `find`), `underlayFile` (the absolute path it was added with; for `add`, the file), `underlayShown`, `underlayOpacity` (0 to 1), `underlayCode` (`add` and `system`: a coordinate system's code), `underlayFound` (`find`: where the file is now) | Changes the GeoTIFF underlays under the map, as the Underlays group of the Layers popover and the gear's Add underlay do |
@@ -932,7 +932,8 @@ Omitted fields keep their current values, including fields inside `spreadTemplat
 - `fold.layer` is `off`, `pre-plot`, `actual` or `difference`. Set `fold.stored` to use the
   project's stored fold. Stored with no layer named turns the recorded fold on when no fold layer
   is on. `fold.along` and `fold.across` are bin sizes in survey units from
-  0.000001 to 1,000,000,000,000, with zero selecting the natural bin size.
+  0.000001 to 1,000,000,000,000, with zero selecting the natural bin size. The project keeps
+  the two sizes in `project.nif`.
 - `fold.offsets` takes ascending offset class edges such as `"0, 1000, 2000"`. An empty string
   clears them. `fold.sectors` is 2–36 or zero for no sectors. `fold.offsetClass` and
   `fold.sector` are one-based. Zero uses all offsets or bearings. A pick past the classes or
@@ -1582,7 +1583,8 @@ Turn agent control on for agents you would let do what you can do in the windows
   subfolders tick and untold choice in Missing traces or Trace quality. `noise options`
   sets the global noise exclusion area, `headers options` changes tabs, ticks and columns,
   `shot log options` sets Follow the plot in the Shot log window, and `component colours` sets
-  the four component colours. These changes are saved in `settings.nif`.
+  the four component colours. Map bin sizes are saved in `project.nif`. The other changes
+  are saved in `settings.nif`.
 - **The map reports the global noise options.** `state` lists their values in `map.noiseOptions`
   and explains the controls in `map.options`, even with no record shown. When no record is
   shown, the map and the agent's reply say the enabled record filters are "not checked".
@@ -1604,9 +1606,10 @@ Turn agent control on for agents you would let do what you can do in the windows
   gain stays as you last set it. Plot filter edits save only the changed group in
   `project.nif`. Agent filter commands last for the session at every level, as does the
   spectrum's Aux button. Raw affects the current layer. Saved settings, project filters and
-  layouts are restored when viewSEG starts again. A settings export includes the map filters, map options, Follow the latest file,
-  report options, noise options, Headers options, shot log options and component colours kept
-  by an agent. Messages and the session log still list every command an agent gave. Opening a file writes its index
+  layouts are restored when viewSEG starts again. A settings export includes the map filters,
+  the Map options held in program settings, Follow the latest file, report options, noise options,
+  Headers options, shot log options and component colours kept by an agent. Messages and the
+  session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Display numbers are brought within the controls' ranges.
 - **Its trace edits go by its level.** What an agent kills, reverses (one trace or all of
   them), excludes, filters, shifts, marks as an auxiliary trace, undoes, redoes or clears, on a

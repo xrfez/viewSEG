@@ -46,7 +46,7 @@ type
     flActual = "actual"
     flDifference = "difference"
 
-  FoldEdit* = object                 ## Supplied values overlay the fold display settings.
+  FoldEdit* = object                 ## Changes to the fold display and the project bin sizes.
     layer*: Option[FoldLayerChoice]  ## off, pre-plot, actual or difference
     stored*: Option[bool]            ## use the project's stored fold
     along*, across*: Option[float64] ## bin sizes in survey units, or zero for natural bins
@@ -610,7 +610,8 @@ type
       mapOptions*: MapOptionEdit
         ## Optional spreadTemplate, fold, colourBy, colourSide, colourComponent and folderShots.
         ## A nested object also keeps each field left out. Fold bins are 0 for natural, or
-        ## from 1e-6 to 1e12 in survey units. Use 0 for all offset classes or azimuth sectors.
+        ## from 1e-6 to 1e12 in survey units for agents. The project keeps the sizes.
+        ## Use 0 for all offset classes or azimuth sectors.
         ## A pick past the classes or sectors in effect is refused. Setting one clears the other.
         ## Two picks above zero are refused. A zero beside a pick is accepted.
         ## Stored fold turns the recorded fold on when no layer is named and no fold layer is on.

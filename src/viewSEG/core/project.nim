@@ -142,6 +142,8 @@ type
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset] ## named displays in the order saved
     processing*: Processing ## stored plot filters, unfiltered when absent from the file
+    foldAlong*, foldAcross*: float64
+      ## Bin sizes along and across the receiver lines, in survey units. Zero uses the natural bin.
     outputPatterns*: seq[OutputPattern]
       ## how a file written from this project is named
     hasOutputPatterns*: bool

@@ -1,6 +1,6 @@
 ## Fold layer controls, job followers, and drawing state for the map window.
 
-import std/[bitops, math]
+import std/[bitops, math, options]
 import imguin/cimgui
 import ../../core/app/[foldcopy, mapfold]
 import ../../core/[foldactual, foldgrid, foldjobs, mapdocs, state]
@@ -25,7 +25,7 @@ type
     foldLegend: string
       # the title of the colour bar drawn last; empty when the last draw had none
     foldBufs: tuple[along, across: array[24, char]]
-    foldBufsFor: tuple[along, across: float64]         # the settings the text boxes show
+    foldBufsFor: tuple[along, across: float64]         # the project bin sizes the text boxes show
     foldBufsSet: bool
     foldSplitBufs: tuple[offsets: array[160, char]; sectors: array[8, char]]
     foldSplitFor: tuple[offsets: string; sectors: int] # the settings the text boxes show
@@ -307,21 +307,22 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
   marks.mark("map.fold stored")
   tip(mapTipArg(mapWords(moFoldStored).id, mapWords(moFoldStored).explain))
   for kind in FoldKind: fu.foldTick(st, marks, commands, kind)
-  var s = st.settings
-  if s.map.foldAny:
+  if st.settings.map.foldAny:
     igIndent(0)
-    if not fu.foldBufsSet or fu.foldBufsFor != (s.map.foldAlong, s.map.foldAcross):
-      fu.foldBufs.along.fillBox(boxText(s.map.foldAlong))
-      fu.foldBufs.across.fillBox(boxText(s.map.foldAcross))
-      fu.foldBufsFor = (s.map.foldAlong, s.map.foldAcross)
+    let sizes = (along: st.project.doc.foldAlong, across: st.project.doc.foldAcross)
+    if not fu.foldBufsSet or fu.foldBufsFor != sizes:
+      fu.foldBufs.along.fillBox(boxText(sizes.along))
+      fu.foldBufs.across.fillBox(boxText(sizes.across))
+      fu.foldBufsFor = sizes
       fu.foldBufsSet = true
     let unit = st.unitsOf
-    var changed = false
     igTextUnformatted(mapLabelArg(mapWords(moBinAlong).id, mapWords(moBinAlong).label).cstring, nil)
     igSameLine(0, -1)
     if binBox("##foldalong", fu.foldBufs.along, "natural"):
       let v = boxValue(fu.foldBufs.along)
-      if v >= 0: (s.map.foldAlong, changed) = (v, true)
+      if v >= 0:
+        commands.add Command(kind: ckMapOptions,
+          mapOptions: MapOptionEdit(fold: FoldEdit(along: some(v))))
       else: fu.foldBufsSet = false
     marks.mark("map.fold along")
     igSameLine(0, -1)
@@ -331,12 +332,13 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
     igSameLine(0, -1)
     if binBox("##foldacross", fu.foldBufs.across, "natural"):
       let v = boxValue(fu.foldBufs.across)
-      if v >= 0: (s.map.foldAcross, changed) = (v, true)
+      if v >= 0:
+        commands.add Command(kind: ckMapOptions,
+          mapOptions: MapOptionEdit(fold: FoldEdit(across: some(v))))
       else: fu.foldBufsSet = false
     marks.mark("map.fold across")
     igSameLine(0, -1)
     igTextUnformatted(unit.cstring, nil)
-    if changed: commands.add Command(kind: ckSettings, settings: s)
     fu.drawSplitRows(st, marks, commands)
     if st.settings.map.foldStored:
       if fu.storedSaid.len > 0: wrapped(fu.storedSaid)
@@ -358,10 +360,10 @@ proc drawFoldRow*(fu: var FoldUi; st: AppState; marks: var Marks; commands: var 
     igUnindent(0)
 
 proc follow*(fu: var FoldUi; st: AppState) =
-  ## Advances the file and stored fold followers from the current map settings.
+  ## Advances the file and stored fold followers from the project bin sizes and map settings.
   let map = st.settings.map
-  let along = if map.foldAlong > 0: map.foldAlong else: NaN
-  let across = if map.foldAcross > 0: map.foldAcross else: NaN
+  let along = if st.project.doc.foldAlong > 0: st.project.doc.foldAlong else: NaN
+  let across = if st.project.doc.foldAcross > 0: st.project.doc.foldAcross else: NaN
   if st.settings.map.foldStored:
     # the stored pre-plot and difference take the survey's pre-plot fold, counted while
     # Stored fold is on so the difference's tick can say beforehand why it is not drawn

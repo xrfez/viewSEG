@@ -406,9 +406,10 @@ proc mapDocs*(st: AppState; inputs: MapInputs): seq[OptionDoc] =
       label = (if inputs.foldLabels[kind].len > 0: inputs.foldLabels[kind] else: ""),
       explain = inputs.foldWhy[kind])
   let noFold = if foldAny: "" else: "Shown once a fold layer is ticked"
-  result.add described(moBinAlong, boxText(m.foldAlong), fold & "along)" & NeedsKeep, why = noFold)
-  result.add described(moBinAcross, boxText(m.foldAcross), fold & "across)" & NeedsKeep,
-      why = noFold)
+  result.add described(moBinAlong, boxText(st.project.doc.foldAlong),
+    fold & "along)" & NeedsKeep, why = noFold)
+  result.add described(moBinAcross, boxText(st.project.doc.foldAcross),
+    fold & "across)" & NeedsKeep, why = noFold)
   result.add described(moOffsets, (if m.foldOffsets.len > 0: m.foldOffsets else: "all"),
     fold & "offsets: edges as text, \"\" for all)" & NeedsKeep, why = noFold)
   result.add described(moOffsetPick, $m.foldOffsetClass, fold & "offsetClass: 1-based, 0 for all)" &

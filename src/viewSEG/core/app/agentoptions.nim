@@ -51,10 +51,12 @@ func classCount(offsets: string): int =
 func sectorLimit(sectors: int): int =
   if sectors >= MinSectors: sectors else: 0
 
-func foldProblem(fold: FoldEdit; map: MapOptions): string =
+func foldProblem(fold: FoldEdit; map: MapOptions; origin: CommandOrigin): string =
+  # The Map boxes accept smaller positive sizes than the command interface.
+  let minimum = if origin == coWindow: 0.0 else: 1e-6
   for (name, value) in [("along", fold.along), ("across", fold.across)]:
     let size = value.get(0.0)
-    if not (size == 0 or size in 1e-6..1e12):
+    if not (size == 0 or size in minimum..1e12):
       return "mapOptions.fold." & name & " needs 0 for the natural bin size, or a number " &
         "from 1e-6 to 1e12"
   let sectors = parseSectors($fold.sectors.get(map.foldSectors))
@@ -94,8 +96,6 @@ proc applyMapOptions(m: var MapOptions; edit: MapOptionEdit) =
   if f.stored.get(false) and not f.layer.isSome and
       not (m.foldLayer or m.foldActual or m.foldDifference):
     m.foldActual = true
-  m.foldAlong = f.along.get(m.foldAlong)
-  m.foldAcross = f.across.get(m.foldAcross)
   let oldOffsets = m.foldOffsets
   let oldSectors = m.foldSectors
   m.foldOffsets = f.offsets.map(offsetEdges).get(m.foldOffsets)
@@ -123,7 +123,7 @@ func optionProblem*(cmd: Command; map: MapOptions): string =
   if cmd.kind == ckHeadersOptions:
     result = headersProblem(cmd.headersOptions)
   elif cmd.kind == ckMapOptions:
-    result = foldProblem(cmd.mapOptions.fold, map)
+    result = foldProblem(cmd.mapOptions.fold, map, cmd.origin)
   elif cmd.kind == ckComponentColours:
     result = componentColourProblem(cmd.componentColours)
   elif cmd.kind == ckNoiseOptions:
@@ -132,7 +132,8 @@ func optionProblem*(cmd: Command; map: MapOptions): string =
         return "noiseOptions." & name & " must be a positive finite number"
 
 proc applyOptions*(s: var Settings; cmd: Command) =
-  ## Applies a validated option command to one copy of the settings.
+  ## Applies the settings fields of a validated option command to one copy of the settings.
+  ## Fold bin sizes belong to the project document.
   case cmd.kind
   of ckFollowLatest:
     s.files.followLatest = cmd.followLatest

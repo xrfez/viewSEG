@@ -36,7 +36,7 @@
 ##  (idleDraw true)
 ##  (files (followLatest false) (subfolders false) (prepareNext true) (listSignatureFiles false))
 ##  (map (info popup) (lengths survey) (hide recorded) (templateBox false) (folderShots true)
-##   (foldLayer true) (foldAlong 25.0) (foldAcross 25.0) (foldOffsets "0, 1000, 2000")
+##   (foldLayer true) (foldOffsets "0, 1000, 2000")
 ##   (foldOffsetClass 2) (foldSectors 8) (foldSector 3)
 ##   (filters noisy clipped)
 ##   (template (shape patch) (lines 8) (channels 120) (inline 1500.0) (crossline 500.0)))
@@ -74,9 +74,9 @@
 ## ```
 ##
 ## Missing settings keep their defaults. The reader silently skips old display
-## presets, plot processing, both displays' break models, the selected reference
-## and vibrator roles. The project document holds these choices. Unknown settings and unusable
-## values are reported with their line numbers and leave the corresponding
+## presets, plot processing, both displays' break models, the selected reference,
+## vibrator roles and fold bin sizes. The project document holds these choices. Unknown
+## settings and unusable values are reported with their line numbers and leave the corresponding
 ## defaults in effect. A document that is not NIF at
 ## all raises `NifError` (`core/nif`) instead: the caller decides what then.
 ##
@@ -506,8 +506,6 @@ proc settingsDocument*(s: Settings): string =
   w.choice("colourBy", ColourByNames[s.map.colourBy])
   w.value("colourSide", s.map.colourSide)
   w.value("colourComponent", s.map.colourComponent)
-  w.value("foldAlong", s.map.foldAlong)
-  w.value("foldAcross", s.map.foldAcross)
   w.value("foldOffsets", s.map.foldOffsets)
   w.value("foldOffsetClass", s.map.foldOffsetClass)
   w.value("foldSectors", s.map.foldSectors)
@@ -1161,7 +1159,8 @@ proc readDisplayPresets*(n: NifNode; name: string; problems: var seq[string]):
 proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Silently skips old display presets,
-  ## plot filters, both displays' first-break models, the selected reference and vibrator roles.
+  ## plot filters, both displays' first-break models, the selected reference, vibrator roles
+  ## and fold bin sizes.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
   ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
   ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`
@@ -1258,8 +1257,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           elif k.isTree("colourBy"): r.choice(k, ColourByNames, result.map.colourBy)
           elif k.isTree("colourSide"): r.integer(k, 0, 1, result.map.colourSide)
           elif k.isTree("colourComponent"): r.integer(k, -1, 3, result.map.colourComponent)
-          elif k.isTree("foldAlong"): r.number(k, 0, 1e12, result.map.foldAlong)
-          elif k.isTree("foldAcross"): r.number(k, 0, 1e12, result.map.foldAcross)
+          elif k.isTree("foldAlong") or k.isTree("foldAcross"): discard
           elif k.isTree("foldOffsets"):
             if k.kids.len == 1 and k.kids[0] == NifNode(kind: nkString, text: ""):
               result.map.foldOffsets = ""

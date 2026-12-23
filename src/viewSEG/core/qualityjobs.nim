@@ -1201,15 +1201,15 @@ proc binningOf(spec: JobGridSpec): Binning =
 
 proc jobFoldGrid*(st: AppState): Option[Binning] =
   ## The grid a job-count preview bins on: the one the last capture used, when this
-  ## session has one, otherwise the map's survey fold grid. Bin sizes are the map's;
+  ## session has one, otherwise the survey fold grid with the project's bin sizes;
   ## 0 means the natural size. None when no survey grid can be laid.
   if st.jobCounts.hasHeldGrid:
     let spec = st.jobCounts.heldGrid
     if spec.on and spec.inlines > 0 and spec.crosslines > 0 and spec.binAlong > 0 and
         spec.binAcross > 0:
       return some(binningOf(spec))
-  let along = if st.settings.map.foldAlong > 0: st.settings.map.foldAlong else: NaN
-  let across = if st.settings.map.foldAcross > 0: st.settings.map.foldAcross else: NaN
+  let along = if st.project.doc.foldAlong > 0: st.project.doc.foldAlong else: NaN
+  let across = if st.project.doc.foldAcross > 0: st.project.doc.foldAcross else: NaN
   surveyFoldGrid(st.survey, along, across)
 
 type HeldJob = object

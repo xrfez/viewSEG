@@ -23,6 +23,7 @@
 ## Omitting unheld entries from the survey node lost the only entry on save.
 ## With a slash-only original, the protection check missed the normalized Windows path.
 ## Writing the old binary survey metadata again left a store node in the document.
+## Widening the fold bin bounds accepted sizes the fold cannot use.
 ## Writing processing only when flagged omitted the unfiltered project choices.
 ## With the folder's copy of the
 ## database, the survey files' originals or the
@@ -191,6 +192,13 @@ proc main*() =
     problems.setLen 0
     discard readProject(text.replace("(size 4812733)", "(size big)"), "project.nif", problems)
     doAssert problems.len == 1 and "line" in problems[0], $problems
+
+  block foldBinBounds:
+    var problems: seq[string]
+    let d = readProject("(project (version 1) (foldAlong -1) (foldAcross 1e13))",
+      "project.nif", problems)
+    doAssert d.foldAlong == 0 and d.foldAcross == 0, "invalid project bins did not use natural sizes"
+    doAssert problems.len == 2, "invalid project bins were not reported"
 
   block tooManyInTheFile:
     var doc = ProjectDoc(name: "Land")

@@ -386,6 +386,16 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
     if sp.job == NoJob:
       for d in sp.differing: result[mfSpreadDiffers].sources.add d.source
 
+proc applyFoldBins*(state: var AppState; fold: FoldEdit) =
+  ## Keeps the supplied bin sizes in the project, preserving either size left out.
+  ## Marks the project for saving if a size changes.
+  let along = fold.along.get(state.project.doc.foldAlong)
+  let across = fold.across.get(state.project.doc.foldAcross)
+  if (along, across) != (state.project.doc.foldAlong, state.project.doc.foldAcross):
+    state.project.doc.foldAlong = along
+    state.project.doc.foldAcross = across
+    state.projectChanged()
+
 proc storeVibProfile*(state: var AppState; origin: CommandOrigin; p: VibQcProfile) =
   ## Keeps `p` in the project's document when the origin may store a keep and
   ## the project can be written. An agent at change holds it for this run only.

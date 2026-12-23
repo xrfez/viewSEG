@@ -183,17 +183,15 @@ proc main*() =
         f.hover(binMore)
         if wait > 4 and f.says("2 more than planned"):
           gen = f.core.mapFold.generation
-          var s = f.core.settings
-          s.map.foldAlong = plan.binAlong * 2
-          f.apply Command(kind: ckSettings, settings: s)
+          f.apply Command(kind: ckMapOptions,
+            mapOptions: MapOptionEdit(fold: FoldEdit(along: some(plan.binAlong * 2))))
           next()
       of 8:
         # another pre-plot grid: no difference, a line says why, the copy stays as read
         if wait > 4 and "not the grid of the pre-plot fold" in f.mapWindow.storedNote and
             f.mapWindow.foldLegendTitle.len == 0 and f.core.mapFold.generation == gen:
-          var s = f.core.settings
-          s.map.foldAlong = 0
-          f.apply Command(kind: ckSettings, settings: s)
+          f.apply Command(kind: ckMapOptions,
+            mapOptions: MapOptionEdit(fold: FoldEdit(along: some(0.0))))
           next()
       of 9:
         if wait > 4 and "difference" in f.mapWindow.foldLegendTitle and

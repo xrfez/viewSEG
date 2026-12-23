@@ -155,9 +155,6 @@ type
     colourComponent*: int = -1
       ## the component whose figure colours them: -1 all traces, else 0..3 (Hydrophone,
       ## Vertical, Inline, Crossline)
-    foldAlong*, foldAcross*: float64
-      ## its bin sizes along the receiver lines and across them, in the survey's
-      ## unit; 0: the natural bin (half the receiver interval, half the source interval)
     foldOffsets*: string
       ## the offset class edges the fold layers can be restricted to, in the survey's length
       ## unit, as `core/foldsplit.edgesText` gives them ("0, 1000, 2000"); empty: none
