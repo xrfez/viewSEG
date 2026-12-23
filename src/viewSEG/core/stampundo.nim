@@ -15,6 +15,7 @@ type
     mark*: uint64
     encoding*: TextEncoding
     original*, updated*: string
+    finished*: bool ## True after a synced stamp until undo starts restoring the header.
 
 const MaxRecord = 512 * 1024 # two hex headers and room for an escaped long path
 
@@ -43,10 +44,10 @@ proc fileMark*(f: File; path: string; size, offset: int64): uint64 =
     h.update(buf)
   result = h.digest
 
-func document(r: StampRecord): string =
+func document(r: StampRecord; finished: bool): string =
   var w = initNifWriter()
   w.open("stamp")
-  w.add(1)
+  w.add(2)
   w.add(r.path)
   w.add(r.size)
   w.add(r.offset)
@@ -54,13 +55,14 @@ func document(r: StampRecord): string =
   w.ident($r.encoding)
   w.add(r.original.toHex)
   w.add(r.updated.toHex)
+  w.add(finished)
   w.close()
   result = w.finish()
 
 proc save*(r: StampRecord; recordPath: string) =
   ## Exclusively creates and syncs the undo record before the first header write.
   ## A failed save can leave an incomplete record at the named path.
-  let text = r.document
+  let text = r.document(false)
   var f: File
   try:
     if not fs.createNew(f, recordPath):
@@ -75,8 +77,13 @@ proc save*(r: StampRecord; recordPath: string) =
     raise newException(IOError, "cannot save undo record " & recordPath & ": " &
       getCurrentExceptionMsg())
 
+proc setFinished*(r: StampRecord; recordPath: string; finished: bool) =
+  ## Replaces the record with a synced copy in the new state. The caller syncs the
+  ## directory separately so it can distinguish a failed rename from a failed sync.
+  fs.writeTextAtomic(recordPath, r.document(finished))
+
 proc loadRecord*(recordPath: string): StampRecord =
-  ## Reads a complete version 1 record. Raises `IOError` when it cannot be read and
+  ## Reads a complete version 2 record. Raises `IOError` when it cannot be read and
   ## `ValueError` when it is damaged. Whether a file is the record's own is for the caller
   ## to check, by `size` and `mark`.
   var f: File
@@ -92,19 +99,21 @@ proc loadRecord*(recordPath: string): StampRecord =
     try: parseNif(text, recordPath, MaxRecord, nodes = 16)
     except NifError as e: raise newException(ValueError, invalid, e)
   if doc.len != 3 or not doc[0].isTree(".nif27") or not doc[1].isTree(".vendor") or
-      not doc[2].isTree("stamp") or doc[2].kids.len != 8:
+      not doc[2].isTree("stamp") or doc[2].kids.len != 9:
     raise newException(ValueError, invalid)
   let fields = doc[2].kids
-  if fields[0].kind != nkInt or fields[0].intVal != 1 or
+  if fields[0].kind != nkInt or fields[0].intVal != 2 or
       fields[1].kind != nkString or fields[2].kind != nkInt or
       fields[3].kind != nkInt or fields[3].intVal notin [0'i64, TapeLabelSize.int64] or
       fields[4].kind != nkString or fields[4].text.len != 16 or
       fields[5].kind != nkIdent or fields[5].text notin [$teAscii, $teEbcdic] or
       fields[6].kind != nkString or fields[7].kind != nkString or
       fields[6].text.len != 2 * TextHeaderSize or fields[7].text.len != 2 * TextHeaderSize or
+      fields[8].kind != nkIdent or fields[8].text notin ["true", "false"] or
       not allCharsInSet(fields[4].text & fields[6].text & fields[7].text, HexDigits):
     raise newException(ValueError, invalid)
   result = StampRecord(path: fields[1].text, size: fields[2].intVal, offset: fields[3].intVal,
     mark: fromHex[uint64](fields[4].text),
     encoding: (if fields[5].text == $teAscii: teAscii else: teEbcdic),
-    original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text))
+    original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text),
+    finished: fields[8].text == "true")

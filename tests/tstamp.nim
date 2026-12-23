@@ -8,6 +8,9 @@
 ## update delayed a write refusal. Omitting the original check rewrote an unchanged file.
 ## Knowing the file by its path refused a renamed folder and a copy. Without the mark, or
 ## with a mark of the first bytes only, a file took its neighbour's old header.
+## Without the finished check, undo erased a later crew change. Skipping a state change
+## lost the distinction between a completed stamp and a torn stamp or undo. Failing the
+## replacement must leave the previous record readable and report the outcome.
 import std/[assertions, options, os, sequtils, strutils, tempfiles]
 from std/times import fromUnix, `==`
 import parseSEG
@@ -340,7 +343,7 @@ proc recovery(jobs: Jobs; dir: string) =
   writeSmall(path, teAscii, @["C 1 AREA 4", "C 2 CREW 9"])
   let original = readFile(path)
   var t = survey("C 1 AREA 5")
-  t.lines.add "C 2 CREW 9"
+  t.lines.add "C 2 CREW 7"
   doAssert jobs.run(path, one, t).state == jsDone
   let stamped = readFile(path)
   let record = readFile(one)
@@ -355,7 +358,7 @@ proc recovery(jobs: Jobs; dir: string) =
       readFile(path) == before, expected & " " & info.error
 
   block history:
-    t.lines[1] = "C 2 CREW 7"
+    t.lines[1] = "C 2 CREW 9"
     doAssert jobs.run(path, two, t).state == jsDone
     jobs.refused("newer stamp or another program changed the header")
     doAssert jobs.restore(path, two).state == jsDone and readFile(path) == stamped
@@ -375,7 +378,8 @@ proc recovery(jobs: Jobs; dir: string) =
     let header = r.original.toHex
     doAssert record.count(mark) == 1 and record.count(header) == 1
     for bad in ["", record.replace(".nif27", ".nif28"), "(.nif27)", record.substr(0, 4000),
-        record.replace("(stamp 1 ", "(stamp 2 "), record.replace("(stamp 1 ", "(stamp 1 1 "),
+        record.replace("(stamp 2 ", "(stamp 1 "), record.replace("(stamp 2 ", "(stamp 2 1 "),
+        record.replace(" true)", " other)"), record.replace(" true)", " \"true\")"),
         record.replace("ascii", "other"),
         record.substr(0, record.rfind(')') - 1) & " 5)", record.replace(mark, "\"12\""),
         record.replace(mark, "12"), record.replace(mark, '"' & 'g' & r.mark.hex.substr(1) & '"'),
@@ -403,13 +407,46 @@ proc recovery(jobs: Jobs; dir: string) =
     let full = dir / "full.nif"
     t.lines = newSeqWith(38, repeat('X', 80))
     writeFile(path, original)
-    doAssert jobs.run(path, full, t).state == jsDone
+    install()
+    defer:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
+    fault(path, fkHang, {foWrite})
+    let stamp = jobs.submit(stampSpec(path), stampWork(path, t, full, false))
+    doAssert waitUntil(hung() == 1)
+    let pending = readFile(full)
+    doAssert not loadRecord(full).finished, "finished before the write"
+    release(path)
+    doAssert jobs.finished(stamp).state == jsDone
     let updated = readFile(path)
-    for n in [0, 5, 1024, 3199]:
-      writeFile(path, updated.substr(0, n - 1) & original.substr(n))
+    let complete = readFile(full)
+    doAssert loadRecord(full).finished, "stamp stayed unfinished"
+    fault(path, fkHang, {foWrite})
+    let undo = jobs.submit(undoSpec(path), undoWork(full, false))
+    doAssert waitUntil(hung() == 1)
+    let restoring = readFile(full)
+    doAssert not loadRecord(full).finished, "undo started with a finished record"
+    release(path)
+    doAssert jobs.finished(undo).state == jsDone and readFile(path) == original
+    for n in [0, 5, 512, 1024, 1536, 2048, 2560, 3072, 3199, 3200]:
+      let partial = updated.substr(0, n - 1) & original.substr(n)
+      writeFile(full, pending)
+      writeFile(path, partial)
       let info = jobs.restore(path, full)
-      doAssert info.state == jsDone and readFile(path) == original, "torn at " & $n & info.error
+      doAssert info.state == jsDone and readFile(path) == original, "stamp torn at " & $n
       doAssert (info.progress.phase == "nothing to do") == (n == 0), "no-op"
+      writeFile(full, complete)
+      writeFile(path, partial)
+      let marked = jobs.restore(path, full)
+      if partial == updated:
+        doAssert marked.state == jsDone and readFile(path) == original, "finished stamp"
+      else:
+        doAssert marked.state == jsFailed and readFile(path) == partial, "finished mix at " & $n
+      writeFile(full, restoring)
+      writeFile(path, original.substr(0, n - 1) & updated.substr(n))
+      doAssert jobs.restore(path, full).state == jsDone and readFile(path) == original,
+        "undo torn at " & $n
 
 proc markOf(path: string; offset = 0): uint64 =
   var f = open(path)
@@ -565,6 +602,47 @@ proc faults(jobs: Jobs; dir: string) =
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
+  block finishFailure:
+    fault(record & ".", fkFail, {foWrite})
+    let info = jobs.run(path, record, t)
+    releaseAll()
+    doAssert info.state == jsDone and "stayed unfinished" in info.progress.phase and
+      record in info.progress.phase, "missing completion warning"
+    let r = loadRecord(record)
+    doAssert not r.finished and readFile(path).startsWith(r.updated), "lost unfinished record"
+    fault(record & ".", fkFail, {foWrite})
+    let restored = jobs.restore(path, record)
+    releaseAll()
+    doAssert restored.state == jsDone and readFile(path) == before, "rewrote unfinished record"
+    removeFile(record)
+  block undoFailure:
+    doAssert jobs.run(path, record, t).state == jsDone
+    let stamped = readFile(path)
+    let saved = readFile(record)
+    fault(record & ".", fkFail, {foWrite})
+    let info = jobs.restore(path, record)
+    releaseAll()
+    doAssert info.state == jsFailed and "unchanged" in info.error and
+      readFile(path) == stamped and readFile(record) == saved, "undo without a synced record"
+    doAssert jobs.restore(path, record).state == jsDone and readFile(path) == before
+    removeFile(record)
+  when defined(posix):
+    block finishSync:
+      fault(path, fkHang, {foWrite})
+      let id = jobs.submit(stampSpec(path), stampWork(path, t, record, false))
+      doAssert waitUntil(hung() == 1)
+      fault(dir, fkFail, {foWrite})
+      fault(record, fkNone, {foWrite})
+      fault(path, fkNone, {foWrite})
+      let info = jobs.finished(id)
+      doAssert info.state == jsDone and "could not be synced" in info.progress.phase and
+        loadRecord(record).finished, "lost folder sync warning"
+      let stamped = readFile(path)
+      let failed = jobs.restore(path, record)
+      doAssert failed.state == jsFailed and readFile(path) == stamped, "undo before folder sync"
+      releaseAll()
+      doAssert jobs.restore(path, record).state == jsDone and readFile(path) == before
+      removeFile(record)
   block writableFirst:
     resetCounts()
     fault(path, fkFail, {foOpen})
@@ -613,7 +691,7 @@ proc faults(jobs: Jobs; dir: string) =
     let info = jobs.run(path, record, t)
     doAssert info.state == jsFailed and "may be partly changed" in info.error and
       record in info.error and '\n' notin info.error, "write failure " & $op & info.error
-    doAssert calls(foWrite, record) == 2 and fileExists(record), "record sync"
+    doAssert calls(foWrite, record) == (if op == foWrite: 2 else: 5), "record sync"
     doAssert (readFile(path) == before) == (op == foWrite), "write outcome"
     releaseAll()
     if op == foClose:
