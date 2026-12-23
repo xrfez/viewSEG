@@ -5,7 +5,9 @@
 ## Removing interval checks or limits and reversing rows with several workers failed.
 ## Removing refusals for missing relations or an invalid bin failed, as did publishing on cancel.
 ## With each trace on its own start, "the spikes are not on one line".
-## With each offset in its file's own unit, "the order is not by true distance".
+## Keeping header offsets hid the survey distance, changed the order and made Fill and
+## Replace disagree. Dropping the distance calculation also lost the offset saved for undo.
+## Removing the missing-offset checks lost the count or put a missing offset first.
 ## With no limit on the files named, all 30 were.
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 
@@ -179,58 +181,74 @@ proc startTimes(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   doAssert row.keys.t0Ms == 0 and row.samples == @[0'f32, 0, 0, 9], "an unknown start is not 0"
   doAssert initGatherAxis(at4, 4).misfit(unknown, 4) == "", "an unknown start fits nowhere"
 
-proc offsetUnits(jobs: Jobs; base: CmpGatherAsk; dir: string) =
-  ## A header offset of 33 feet is nearer than one of 20 metres.
+proc joinedOffsets(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let spike = @[0'f32, 0, 0, 9]
-  let metres = writeOne(dir / "metres.sgy", 1, spike, offset = 20, system = 1)
-  let feet = writeOne(dir / "feet.sgy", 2, spike, offset = 33, system = 2)
+  let stale = writeOne(dir / "stale.sgy", 1, spike, offset = 500, system = 1)
+  let signed = writeOne(dir / "signed.sgy", 1, spike, offset = -20, system = 1)
+  let near = writeOne(dir / "near.sgy", 2, spike, offset = 10, system = 1)
+  let feet = writeOne(dir / "feet.sgy", 1, spike, offset = 33, system = 2)
   var ask = base
-  ask.files = @[metres, feet]
-  let got = jobs.collect(ask).answer
-  doAssert got.session.rows.mapIt(it.path) == @["feet.sgy", "metres.sgy"],
-    "the order is not by true distance: " & $got.session.rows
-  doAssert abs(got.session.rows[0].offset - 33 * 0.3048) < 1e-9 and
-    got.session.rows[1].offset == 20, "the offsets are not in one unit"
-  doAssert got.session.crs.measurement == 1, "the unit is not written"
-  doAssert "1 trace's offset was converted to metres, the gather's unit." in got.said, got.said
+  ask.projectUnit = suMetres
+  ask.grid = lineBinning(110, 100, 90, 20, 2)
+  ask.files = @[stale, signed, near, feet]
+  let fill = jobs.collect(ask).answer
+  let rows = fill.session.rows
+  doAssert rows.filterIt(it.path == "stale.sgy")[0].offset == 20,
+    "header 500 hid the survey distance of 20"
+  doAssert rows.filterIt(it.path in ["near.sgy", "signed.sgy"]).mapIt(it.offset) == @[10.0, 20],
+    "signed offsets changed the order"
+  doAssert rows.filterIt(it.path == "feet.sgy")[0].offset == 20 and
+    "converted" notin fill.said and "feet" notin fill.said, "a file label changed the distance"
+  doAssert rows.mapIt(it.path) == @["near.sgy", "stale.sgy", "signed.sgy", "feet.sgy"] and
+    rows.mapIt(it.offset) == @[10.0, 20, 20, 20], "one station pair has different offsets"
+  doAssert "without an offset" notin fill.said, "reported missing offsets for placed traces"
+  doAssert fill.session.crs.measurement == 1 and fill.session.gatherUnitOff.len == 0
+  ask.options.coordinates = hcReplace
+  let replaced = jobs.collect(ask).answer
+  doAssert replaced.session.rows == rows and replaced.said == fill.said and
+    replaced.session.samples == fill.session.samples, "Fill and Replace disagree"
 
-  # the project's unit wins, and only a header's offset is converted: the survey's distance
-  # (20 of the project's feet) stays, whatever unit its file names
-  let surveyed = writeOne(dir / "surveyed.sgy", 1, spike, system = 1)
-  ask.files = @[metres, feet, surveyed]
-  ask.projectUnit = suFeet
-  let project = jobs.collect(ask).answer
-  doAssert project.session.rows.mapIt(it.path) == @["surveyed.sgy", "feet.sgy", "metres.sgy"] and
-    project.session.rows[0].offset == 20 and project.session.rows[1].offset == 33 and
-    abs(project.session.rows[2].offset - 20 / 0.3048) < 1e-9 and
-    project.session.crs.measurement == 2, "not in the project's unit: " & $project.session.rows
-
-  # a header states no offset when it holds 0, or when its own coordinates gave it
-  var k = initTraceKeys()
-  k.offset = 0
-  doAssert headerOffset(k).isNaN, "0 is a header offset left unset"
-  (k.srcX, k.srcY, k.rcvX, k.rcvY) = (0.0, 0.0, 3.0, 4.0)
-  k.offset = 5
-  doAssert headerOffset(k).isNaN, "a distance of coordinates was taken as a header's offset"
-  k.offset = 6
-  doAssert headerOffset(k) == 6
-
-  # among several units, an offset whose file names none compares with no other: last, no pick
+  ask.options = base.options
   ask.projectUnit = suNotGiven
-  ask.files = @[writeOne(dir / "nounit.sgy", 2, spike, offset = 1), metres, feet]
-  let mixed = jobs.collect(ask).answer
-  doAssert mixed.session.rows.mapIt(it.path) == @["feet.sgy", "metres.sgy", "nounit.sgy"] and
-    mixed.session.gatherUnitOff == @[2], "an offset in no unit was ordered: " &
-    $mixed.session.rows
-  doAssert "gets no pick" in mixed.said, mixed.said
-
-  # the header offset a station move replaced is given back in the gather's unit
-  ask.files = @[metres, feet]
-  ask.moves.add StationMove(station: stationKey(10, 2, 1), x: 115, y: 100)
+  ask.files = @[feet]
+  let unnamed = jobs.collect(ask).answer
+  doAssert unnamed.session.crs.measurement == 0 and "no length unit" in unnamed.said,
+    "the file supplied a missing project unit"
+  ask.projectUnit = suFeet
+  ask.files = @[stale]
+  let project = jobs.collect(ask).answer.session
+  doAssert project.crs.measurement == 2 and project.rows[0].offset == 20,
+    "the project unit was lost"
+  ask.projectUnit = suMetres
+  ask.files = @[feet]
+  ask.moves.add StationMove(station: stationKey(10, 1, 1), x: 112, y: 109)
   let moved = jobs.collect(ask).answer.session
-  doAssert moved.gatherMoved.len == 1 and moved.gatherSource(moved.gatherMoved[0].index) ==
-    feet.path and abs(moved.gatherMoved[0].offset - 33 * 0.3048) < 1e-9,
-    "the offset taken back is in the wrong unit"
+  doAssert moved.rows[0].offset == 15 and moved.gatherOffsetScale == @[1.0] and
+    moved.gatherMoved.len == 1 and moved.gatherMoved[0].offset == 20,
+    "station move or undo used the header unit"
+
+  # A midpoint can put a trace in the bin even when a position is missing.
+  let path = dir / "midpoint.sgy"
+  var writer = openSeismicWriter(path, SegyOutputOptions(measurementSystem: 1))
+  var k = initTraceKeys()
+  k.record = 3
+  k.channel = 1
+  k.status = tsLive
+  k.intervalUs = 2000
+  k.offset = 1
+  (k.cmpX, k.cmpY) = (110.0, 100.0)
+  writer.writeTrace(k, spike)
+  doAssert writer.close().len == 0
+  ask = base
+  ask.projectUnit = suMetres
+  ask.files = @[CmpGatherFile(path: path, size: getFileSize(path)), near]
+  let missing = jobs.collect(ask).answer
+  doAssert missing.session.rows.mapIt(it.path) == @["near.sgy", "midpoint.sgy"] and
+    missing.session.rows[^1].offset.isNaN, "trace without both positions did not stand last"
+  doAssert "1 trace without an offset" in missing.said, "missing offset was not counted"
+  swap(ask.files[0], ask.files[1])
+  doAssert jobs.collect(ask).answer.session.rows[^1].offset.isNaN,
+    "a missing offset moved ahead of a distance"
 
 proc namedFiles(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   ## Thirty files at another interval: five are named, the rest counted.
@@ -323,7 +341,7 @@ proc main*() =
       "b.sgy (1 trace without a position; 3 traces beyond the limits)" in byBytes.said, "sample byte limit"
 
   startTimes(jobs, ask, dir)
-  offsetUnits(jobs, ask, dir)
+  joinedOffsets(jobs, ask, dir)
   namedFiles(jobs, ask, dir)
 
   block noRelations:

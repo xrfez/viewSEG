@@ -5,10 +5,9 @@
 ## shifted by whole samples, padded or cut; one that would have to be resampled, or that has no
 ## sample in the window, is left out and its file named. An unknown start counts as 0.
 ##
-## The offsets are in one length unit before they are sorted, by the receiver gather's rule
-## (`settleUnits`), and the gather's header names it. A header's offset that the join kept is in
-## its file's unit; any other offset of a trace the survey placed at both ends is in the
-## project's. A trace whose offset can be given no unit stands last, with those that have none.
+## Offsets are unsigned distances between the joined positions after station moves, in the
+## project's unit. The gather's header names that unit. A trace with a midpoint but without
+## both positions has no offset and stands last.
 
 import std/[algorithm, math, options, os, strutils, times]
 import parseSEG
@@ -102,10 +101,6 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
         raise newException(IOError, "the recording format could not be read")
       let reportJoin = proc (done, total: int): bool {.gcsafe, raises: [].} =
         it.progress(done, total)
-      var headers = newSeq[float64](file[].len)
-      for t in 0..<headers.len:
-        if t mod CancelEvery == 0: it.checkCancelled()
-        headers[t] = headerOffset(file[].traceKeys(t))
       let joined = joinOwnFile(file, ask.survey, ask.options, ask.moves, reportJoin)
       let rulesKill = ask.rules.anyKill
       result = FileScan(traceCount: file[].len)
@@ -115,7 +110,7 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
         if k.status in {tsLive, tsUnknown} and
             (ask.component.isNone or sensorsMatch(sensorOf(file[].kind, k), ask.component.get)):
           if not (finite(k.cmpX) and finite(k.cmpY)):
-            k.deriveGeometry()
+            k.deriveGeometry(overwrite = true)
           if not (finite(k.cmpX) and finite(k.cmpY)):
             inc result.unplaced
           elif ask.grid.binAt(k.cmpX, k.cmpY) == args.bin:
@@ -131,8 +126,13 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
                 if result.candidates.len < args.maxTraces:
                   let killed = source.kills.binarySearch(t) >= 0 or
                     (rulesKill and ask.rules.ruleHolds(file[], t, rkKilled))
-                  result.candidates.add Candidate(samples: samples, killed: killed,
-                    trace: gatherTrace(file[], s.crs, k, t, joined.bases, headers[t]))
+                  # A missing coordinate gives NaN, even if the header supplied an offset.
+                  k.offset = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
+                  var trace = gatherTrace(file[], k, t, joined.bases)
+                  if trace.moved.isSome:
+                    let b = trace.moved.get
+                    trace.moved.get.offset = hypot(b.rcvX - k.srcX, b.rcvY - k.srcY)
+                  result.candidates.add Candidate(samples: samples, killed: killed, trace: trace)
       if result.candidates.len > 0:
         result.identity = quickIdentity(source.path, result.modified)
         if result.identity.size != s.size or result.modified != s.modified:
@@ -196,14 +196,14 @@ proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan; fit: F
     raise newException(IOError, "it changed after its positions were read")
 
 func compareOffset(a, b: GatherRow): int =
-  ## By offset; a trace with none, or in no unit that compares with the others', last.
+  ## By distance, with missing offsets last.
   template offsetOf(r: GatherRow): float64 =
-    (if r.left or r.keys.offset.isNaN: Inf else: r.keys.offset)
+    (if r.keys.offset.isNaN: Inf else: r.keys.offset)
   result = cmp(offsetOf(a), offsetOf(b))
 
 proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
     killedAt: seq[bool]; paths: seq[string]; unit: SurveyUnit;
-    killed: var seq[int]): Session =
+    killed: var seq[int]; missing: var int): Session =
   # Stable sort keeps ties in file order, then trace order.
   rows.sort(compareOffset)
   for i, row in rows.mpairs:
@@ -211,6 +211,7 @@ proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
     row.keys.ensemble = float64(bin + 1)
     row.keys.record = row.keys.ensemble
     if killedAt[row.order]: killed.add i
+    if row.keys.offset.isNaN: inc missing
   result = gatherSession(ctx, title, rows, paths, unit, 2)
 
 func traces(n: int): string = $n & (if n == 1: " trace" else: " traces")
@@ -218,7 +219,8 @@ func traces(n: int): string = $n & (if n == 1: " trace" else: " traces")
 proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
     reply: CmpGatherReply): JobWork {.jobMaker.} =
   ## Collects live or unknown-status traces in one survey bin, including killed traces.
-  ## Keeps a prefix in file and trace order within the limits, then sorts it by offset.
+  ## Sorts by source-receiver distance in the project's unit after station moves.
+  ## Traces missing either position come last and are counted in the summary.
   ## The first contributing trace sets the time axis. `Session.sourceSpan` gives a trace's own.
   ## The caller keeps target alive until work returns. Refusal or cancellation gives no reply.
   let maxTraces = if ask.maxTraces > 0: min(ask.maxTraces, gatherTraces) else: gatherTraces
@@ -308,13 +310,15 @@ proc cmpGatherWork*(ask: sink CmpGatherAsk; target: pointer;
       raise newException(JobCancelledError, "cancelled")
     var words = ""
     if rows.len > 0:
-      let units = rows.settleUnits(mine.projectUnit)
-      words = gatherWords(axis, units)
+      words = gatherWords(axis, mine.projectUnit)
+      var missing = 0
       ctx.setPhase "making the CMP gather"
       {.cast(gcsafe).}:
         lookUpSources(answer.looks, mine.access)
-        answer.session = build(ctx, title, bin, rows, killedAt, paths, units.unit,
-          answer.killed)
+        answer.session = build(ctx, title, bin, rows, killedAt, paths, mine.projectUnit,
+          answer.killed, missing)
+      if missing > 0:
+        words.add " " & traces(missing) & " without an offset (missing source or receiver)."
     answer.said = title & " gathered " & traces(rows.len) & " from " & $paths.len &
       (if paths.len == 1: " file." else: " files.") & leftOutWords(others) & words
     clearCycleRoots()

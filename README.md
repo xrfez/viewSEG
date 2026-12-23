@@ -213,7 +213,7 @@ For build instructions and the start-up smoke check, see [docs/building.md](docs
 
 viewSEG is released often. Later:
 
-- Brute stack, CMP gathers and binning.
+- Brute stack and controls for CMP gathers and binning.
 - A velocity model window.
 - Rotation of node components.
 - Printable PDF reports.
@@ -228,6 +228,7 @@ viewSEG is released often. Later:
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.
 - [Architecture](docs/architecture.md), including [core layers](docs/architecture.md#layers),
+  [background jobs and CMP gathers](docs/architecture.md#threads),
   [job row reduction](docs/architecture.md#job-row-reduction),
   [checking moved code and its operator imports](docs/architecture.md#checking-code-moves), and
   [building](docs/building.md)
