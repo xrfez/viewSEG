@@ -41,6 +41,9 @@
 ## Hashing condition line numbers or including source paths in map equality made a comment
 ## above a conditional field and a file rename report changes on quiet reloads.
 ## Gating content changes on an open file hid the summary after closing the last file.
+## Comparing fingerprints sorted, so load order was ignored, a quiet reload after renaming
+## a.nif to z.nif said nothing and a loud one omitted the layout reminder; copying b.nif
+## into an earlier folder did the same.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[receivergather, state, vendormaps]
@@ -363,8 +366,146 @@ proc main*() =
       let ba = loadVendorFolders(@[VendorFolder(dir: b, origin: voProgram),
         VendorFolder(dir: a, origin: voProject)])
       doAssert ab.maps.len == 2 and ba.maps.len == 2
-      doAssert sameMaps(ab.maps, ba.maps), "folder order was read as a changed map"
+      doAssert not sameMaps(ab.maps, ba.maps), "swapped folders were read as no change"
       doAssert not sameMaps(ab.maps, ab.maps[0 .. 0]), "a missing map was read as no change"
+      let segd = fx.dir / "orderSegd"
+      segd.put "s.nif", map("orderSegd", "interval", "(format segd)")
+      let ay = loadVendorFolders(@[VendorFolder(dir: a, origin: voProject),
+        VendorFolder(dir: segd, origin: voProgram)])
+      let ya = loadVendorFolders(@[VendorFolder(dir: segd, origin: voProgram),
+        VendorFolder(dir: a, origin: voProject)])
+      doAssert not sameMaps(ay.maps, ya.maps),
+        "swapped folders of maps that cannot tie were read as no change"
+
+    block loadOrderThatDecidesATieIsAChange:
+      const
+        Reminder = "The open files keep the layout they were opened with"
+        Reopen = "File > Reopen with options..."
+        Summary = "2 vendor header maps loaded: 2 beside the program."
+      proc tieMap(name: string; fieldAt, lineAt: int): string {.nimcall.} =
+        "(.nif27)\n(vendormap \"" & name & "\" (version 1) (match (format segy))\n" &
+          "  (doc \"a map for the test\")\n" &
+          "  (target (kind binaryHeaderBytes) (name binaryInfo)\n" &
+          "    (field " & name & "Mark (at " & $fieldAt & ") (enc u16) (unit \"us\")))\n" &
+          "  (layout (entry rec_line (at " & $lineAt & ") (type int4))))\n"
+      proc winner(st: AppState): (string, int) {.nimcall.} =
+        let layout = st.vendorLoad.registry.vendorLayout(
+          VendorContext(format: skSegy, manufacturer: -1, serial: -1))
+        doAssert layout.len == 1 and layout[0].name == "rec_line", "no rec_line layout"
+        result = (st.vendorLoad.maps[0].name, layout[0].bytePos)
+      proc openTied(st: var AppState; folders: seq[VendorFolder]) =
+        st.setVendorFolders(folders)
+        doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 2 and
+          st.winner == ("one", 197)), "the earlier file did not win the tie"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckInspect, inspect: {ipRecord})
+        doAssert st.settle(st.shows("oneMark") and
+          st.inspection.answer.vendor.blocks[0].map == "one"),
+          "map one did not decode the open SEG-Y file"
+      proc freshProblems(st: AppState; fromLine: int; loud: bool): seq[string] {.nimcall.} =
+        let fresh = st.lines[fromLine .. ^1]
+        let which = if loud: "loud" else: "quiet"
+        if not fresh.anyIt(it == Summary): result.add which & " reload said no summary"
+        if not fresh.anyIt(Reminder in it and Reopen in it):
+          result.add which & " reload said no layout reminder"
+
+      block renameQuiet:
+        let dir = fx.dir / "tieRenameQuiet"
+        dir.put "a.nif", tieMap("one", 17, 197)
+        dir.put "b.nif", tieMap("two", 21, 201)
+        var st = initAppState()
+        defer: st.shutdown()
+        let folders = @[VendorFolder(dir: dir, origin: voProgram)]
+        st.openTied(folders)
+        moveFile(dir / "a.nif", dir / "z.nif")
+        let before = st.lines.len
+        st.setVendorFolders(folders)
+        doAssert st.settle(st.vendorGen == 2 and st.winner == ("two", 201)),
+          "renaming a.nif to z.nif did not hand the tie to map two"
+        st.apply Command(kind: ckInspect, inspect: {ipRecord})
+        doAssert st.settle(st.shows("twoMark")),
+          "renaming a.nif to z.nif did not change the open file's decode"
+        let problems = st.freshProblems(before, loud = false)
+        doAssert problems.len == 0, "rename a.nif to z.nif, quiet: " & problems.join("; ")
+
+      block renameLoud:
+        let dir = fx.dir / "tieRenameLoud"
+        dir.put "a.nif", tieMap("one", 17, 197)
+        dir.put "b.nif", tieMap("two", 21, 201)
+        var st = initAppState()
+        defer: st.shutdown()
+        let folders = @[VendorFolder(dir: dir, origin: voProgram)]
+        st.openTied(folders)
+        moveFile(dir / "a.nif", dir / "z.nif")
+        let before = st.lines.len
+        st.apply Command(kind: ckReloadVendors)
+        doAssert st.settle(st.vendorGen == 2 and st.winner == ("two", 201)),
+          "renaming a.nif to z.nif did not hand the tie to map two"
+        let problems = st.freshProblems(before, loud = true)
+        doAssert problems.len == 0, "rename a.nif to z.nif, loud: " & problems.join("; ")
+
+      block copyEarlierQuiet:
+        let earlier = fx.dir / "tieCopyQuietEarly"
+        let later = fx.dir / "tieCopyQuietLate"
+        createDir(earlier)
+        later.put "a.nif", tieMap("one", 17, 197)
+        later.put "b.nif", tieMap("two", 21, 201)
+        var st = initAppState()
+        defer: st.shutdown()
+        let folders = @[VendorFolder(dir: earlier, origin: voProgram),
+          VendorFolder(dir: later, origin: voProgram)]
+        st.openTied(folders)
+        copyFile(later / "b.nif", earlier / "b.nif")
+        let before = st.lines.len
+        st.setVendorFolders(folders)
+        doAssert st.settle(st.vendorGen == 2 and st.winner == ("two", 201) and
+          st.vendorLoad.shadowed.len == 1),
+          "copying b.nif into an earlier folder did not hand the tie to map two"
+        var problems = st.freshProblems(before, loud = false)
+        if not st.lines[before .. ^1].anyIt("left out" in it):
+          problems.add "quiet reload said no left-out line"
+        doAssert problems.len == 0, "copy b.nif into an earlier folder, quiet: " &
+          problems.join("; ")
+
+      block copyEarlierLoud:
+        let earlier = fx.dir / "tieCopyLoudEarly"
+        let later = fx.dir / "tieCopyLoudLate"
+        createDir(earlier)
+        later.put "a.nif", tieMap("one", 17, 197)
+        later.put "b.nif", tieMap("two", 21, 201)
+        var st = initAppState()
+        defer: st.shutdown()
+        let folders = @[VendorFolder(dir: earlier, origin: voProgram),
+          VendorFolder(dir: later, origin: voProgram)]
+        st.openTied(folders)
+        copyFile(later / "b.nif", earlier / "b.nif")
+        let before = st.lines.len
+        st.apply Command(kind: ckReloadVendors)
+        doAssert st.settle(st.vendorGen == 2 and st.winner == ("two", 201) and
+          st.vendorLoad.shadowed.len == 1),
+          "copying b.nif into an earlier folder did not hand the tie to map two"
+        var problems = st.freshProblems(before, loud = true)
+        if not st.lines[before .. ^1].anyIt("left out" in it):
+          problems.add "loud reload said no left-out line"
+        doAssert problems.len == 0, "copy b.nif into an earlier folder, loud: " &
+          problems.join("; ")
+
+      block renameKeepsOrder:
+        let dir = fx.dir / "tieKeep"
+        dir.put "a.nif", tieMap("one", 17, 197)
+        dir.put "b.nif", tieMap("two", 21, 201)
+        var st = initAppState()
+        defer: st.shutdown()
+        let folders = @[VendorFolder(dir: dir, origin: voProgram)]
+        st.openTied(folders)
+        moveFile(dir / "b.nif", dir / "c.nif")
+        let before = st.lines.len
+        st.setVendorFolders(folders)
+        doAssert st.settle(st.vendorGen == 2 and st.winner == ("one", 197)),
+          "renaming b.nif to c.nif changed which map wins"
+        doAssert st.lines.len == before,
+          "renaming b.nif to c.nif, which keeps the load order, made a quiet reload speak"
 
     block aProjectsMapsComeFirst:
       var st = initAppState()

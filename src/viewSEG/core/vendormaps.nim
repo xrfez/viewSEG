@@ -12,8 +12,8 @@
 ##   earlier folder's is the one kept: a project's copy of a map replaces the
 ##   program's. Of maps with different names that apply to the same block
 ##   parseSEG chooses the one whose `match` clauses are the most specific, and
-##   the one loaded first when they are equally so, which is the one of the
-##   folder preferred.
+##   the one loaded first when they are equally so: the earlier folder, then
+##   the earlier file name.
 ## - `publishVendors` and `currentVendors`: the registry in force, for the
 ##   threads that decode a file's blocks (a copy: nothing is shared).
 ## - `vendorBlocks`: what the registry decodes of a SEG-D record's extended,
@@ -297,9 +297,11 @@ proc loadVendorFolders*(folders: openArray[VendorFolder]): VendorLoad =
     result.folders.add info
 
 func sameMaps*(a, b: seq[VendorMapInfo]): bool =
-  ## Returns true when both loads hold the same parsed map content, ignoring source
-  ## paths, diagnostic line numbers, and load order.
-  a.mapIt(it.fingerprint).sorted == b.mapIt(it.fingerprint).sorted
+  ## Returns true when both loads hold the same parsed map content in the same
+  ## load order. Source paths and diagnostic line numbers are left out. Load
+  ## order decides a tie between maps that fit equally, so a different order is
+  ## a different load.
+  a.mapIt(it.fingerprint) == b.mapIt(it.fingerprint)
 
 func fromWhere(load: VendorLoad): string =
   ## "2 from the project, 1 beside the program".

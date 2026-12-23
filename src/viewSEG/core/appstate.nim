@@ -200,7 +200,12 @@ type
     saidNone: bool          ## "no maps" was said, and no map has been found since
     choice: VendorChoice    ## the project's rule for the maps; automatic outside a project
     loud: bool              ## the load asked for last was the user's (Reload vendor maps): said always
-    lastSaid: string        ## what the last load said: a load that says the same is quiet
+    lastSaid: string
+      ## what the last load said: a load that says the same is quiet unless the
+      ## maps' content changed. Comments, blanks and a new file name are no change
+      ## unless the name or folder changes the order the maps load in, which decides
+      ## between two that fit equally. Tools > Reload vendor maps always gives the
+      ## summary; the reload at a project's open or close is quiet when nothing changed.
     mismatched: seq[string] ## the files the project's map was said not to apply to
 
   RecordState* = enum
