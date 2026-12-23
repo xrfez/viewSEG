@@ -151,25 +151,27 @@ proc readIndex(folder: string): ReferenceIndex =
   ## A newer version is returned as `readIndexDoc` left it: no missing-file
   ## or orphan note is added.
   let path = indexPath(folder)
-  if not fs.fileExists(path): return ReferenceIndex(version: ReferenceVersion)
-  result = readIndexDoc(indexText(path), path)
-  if result.newer: return
-  markMissing(folder, result)
-  noteOrphans(folder, result)
+  if fs.fileExists(path) or fs.dirExists(path):
+    result = readIndexDoc(indexText(path), path)
+    if not result.newer:
+      markMissing(folder, result)
+      noteOrphans(folder, result)
+  else:
+    result = ReferenceIndex(version: ReferenceVersion)
 
 proc loadIndex*(folder: string): ReferenceIndex {.gcsafe.} =
   ## The archive in `folder`. A missing folder is an empty archive. A
   ## document that is not one is `damaged` (the file is left as it was) and
   ## its problem is said; an entry that cannot be used is left out and said.
   ## A SEG-Y file that is not there marks its entry `missing`. An index file
-  ## that cannot be read is an empty archive whose problem says why. A newer
+  ## that cannot be read gives an empty archive (`unreadable`) whose problem says why. A newer
   ## version is refused whole (`newer`, no entries): its problem says why, and
   ## SEG-Y files beside it are not reported as missing from the index.
   assertWorkerThread()
   try:
     result = readIndex(folder)
   except IOError as e:
-    result = ReferenceIndex(problems: @[e.msg])
+    result = ReferenceIndex(unreadable: true, problems: @[e.msg])
 
 proc writeAtomic(path, text: string) =
   ## `text` written to `path`: a temporary file beside it, flushed, then

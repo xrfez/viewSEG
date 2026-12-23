@@ -684,7 +684,7 @@ interval are zero. Pass the row's `id` as `refId` to `select reference`.
 
 A row flags a `missing` file or a `blocked` file name. The archive's `problems` list gives
 warnings from reading the index and folder. When `entries` is empty, `why` explains why.
-A damaged index or one written by a newer viewSEG has its own reason in `why`.
+For an unreadable, damaged or newer index, `why` repeats the message shown in References.
 
 Request `{"parts":["referenceOptions"]}` for the archive actions, Use radios, inline name,
 column sorting, delete confirmation, Store as reference fields, index confirmation and fixed

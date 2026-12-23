@@ -83,6 +83,7 @@ type
     version*: int
     entries*: seq[ReferenceEntry]
     problems*: seq[string]
+    unreadable*: bool ## The index could not be read. The first problem gives the reason.
     damaged*: bool
     newer*: bool
     later*: seq[NifNode]

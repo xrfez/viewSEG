@@ -138,7 +138,7 @@ for per-trace match verdicts, warnings, [Explain](docs/user/plots.md) and refere
 [first-break model](docs/plot-window.md#first-break-overlay) and
 [reference archive](docs/user/references.md#reference-archive) live in the project folder.
 Agents can [list and select project references](docs/agent-control.md#reference-archive-controls),
-see archive read problems, and [generate a reference](docs/agent-control.md#generate-a-reference-controls).
+see the same archive read problems as in the References window, and [generate a reference](docs/agent-control.md#generate-a-reference-controls).
 [New projects](docs/project.md#opening-making-and-closing-a-project) can copy the display
 presets currently in use.
 The local [records database](docs/architecture.md#the-programs-own-files) holds the

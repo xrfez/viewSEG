@@ -1143,7 +1143,8 @@ type
     arkFromRecord = "from record"
 
 proc archiveJson(state: AppState): JsonNode =
-  ## Lists the project's last archive read, including unusable files and index failures.
+  ## Lists the project's last archive read. For an unusable index, `why` repeats the
+  ## first problem shown in References, before any warnings about unlisted files.
   let entries = newJArray()
   var problems = newJArray()
   var why = ""
@@ -1161,10 +1162,8 @@ proc archiveJson(state: AppState): JsonNode =
       entries.add %*{"id": e.id, "name": e.name, "kind": $kind, "samples": e.samples,
         "intervalUs": e.intervalUs, "inUse": e.id == chosen, "missing": e.missing,
         "blocked": e.blocked}
-    if state.references.damaged:
-      why = "The reference archive's index cannot be read."
-    elif state.references.newer:
-      why = "The reference archive's index was written by a newer viewSEG."
+    if state.references.damaged or state.references.newer or state.references.unreadable:
+      why = state.references.problems[0]
     elif entries.len == 0:
       why = "The project has no references."
   result = %*{"entries": entries, "problems": problems, "why": why}
