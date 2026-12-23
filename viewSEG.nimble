@@ -10,7 +10,7 @@ bin           = @["viewSEG"]
 
 # Dependencies
 
-requires "nim >= 2.4.0"
+requires "nim >= 2.4.2"
 requires "https://github.com/xrfez/parseSEG >= 0.25.0"
 requires "https://github.com/xrfez/processSEG >= 0.12.0"
 requires "https://github.com/xrfez/nimJPEGio >= 0.1.0"

@@ -2,7 +2,7 @@
 """Writes the blocks of the JPEG-compressed TIFF fixtures of tests/ttiffjpeg.nim.
 
 Run it from anywhere: `python3 tests/data/jpegtiff/make.py` (Pillow needed). The pictures
-are made from formulas and a fixed seed by tests/data/jpeg/make.py: no photographs.
+are made from formulas and a fixed seed by nimJPEGio's tests/data/jpeg/make.py: no photographs.
 
 Per case NAME it writes
   NAME.tables  a tables-only stream (SOI, DQT, DHT, EOI): the TIFF's JPEGTables value
@@ -21,7 +21,7 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "jpeg"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "deps", "nimjpegio", "tests", "data", "jpeg"))
 import make as jm  # noqa: E402
 from PIL import Image  # noqa: E402
 
