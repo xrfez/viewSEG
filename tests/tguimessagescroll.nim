@@ -8,7 +8,9 @@
 ##
 ## Seen to fail: with the list followed only while it was already at the end (the old rule),
 ## "switching it on again left the end out of view"; with the scroll after a new line left
-## out, "new lines left the end out of view".
+## out, "new lines left the end out of view"; with the check taken the frame a
+## new line arrived, before Auto-scroll followed it, "400 lines left the end out
+## of view".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -37,6 +39,8 @@ proc main*() =
       problems: seq[string]
       held = 0.0'f32
       posted = 0
+      shown = -1 # the shown count last frame
+      quiet = 0  # frames since the shown count last changed
     proc onFrame(f: FrameInfo) =
       inc wait
       if f.index == 0: f.moveMouse(vec2(4, 4))
@@ -62,18 +66,28 @@ proc main*() =
         if wait == 4: f.scrollWheel(f.markOf("messages").centre, 400)
         wait > 10
       let scrolled = f.messageScroll
+      let count = f.shownMessages
+      if count == shown: inc quiet
+      else:
+        shown = count
+        quiet = 0
+      proc settled(bound: int): bool =
+        ## Past `bound` frames, and a frame since the shown count changed: Auto-scroll
+        ## has had its frame to follow the new line.
+        wait > bound and quiet > 1
       case stage
       of 0:
         if f.index > 10 and f.markOf("messages").size.y > 0:
           post 400
           next()
       of 1: # on, at the end: more lines
-        if wait > 10:
+        if wait == 10: post 1, sevWarning
+        if settled(10):
           if not f.lastInView: problems.add "400 lines left the end out of view"
           post 60
           next()
       of 2:
-        if wait > 10:
+        if settled(10):
           if not f.lastInView: problems.add "new lines left the end out of view"
           next()
       of 3: # the user scrolled up, then switches it off and on
@@ -85,7 +99,7 @@ proc main*() =
       of 5:
         if f.click("messages.autoscroll"): next() # on again
       of 6:
-        if wait > 8:
+        if settled(8):
           if not f.lastInView: problems.add "switching it on again left the end out of view"
           next()
       of 7: # off: the view stays
@@ -103,25 +117,25 @@ proc main*() =
       of 10: # on again, then the chips
         if f.click("messages.autoscroll"): next()
       of 11:
-        if wait > 8:
+        if settled(8):
           if not f.lastInView: problems.add "on: the end is out of view before the chips"
           post 20, sevWarning
           next()
       of 12:
         if f.click("messages.warnings"): next() # hide the warnings
       of 13:
-        if wait > 8:
+        if settled(8):
           if not f.lastInView: problems.add "chip off: the end is out of view"
           post 30
           next()
       of 14:
-        if wait > 8:
+        if settled(8):
           if not f.lastInView: problems.add "chip off, new lines: the end is out of view"
           next()
       of 15:
         if f.click("messages.warnings"): next() # show them
       of 16:
-        if wait > 8:
+        if settled(8):
           if not f.lastInView: problems.add "chip on: the end is out of view"
           next()
           f.stop()

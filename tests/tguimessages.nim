@@ -16,7 +16,10 @@
 ## errors toggle hid nothing"; with the line's click not passed on
 ## (`showPath` left empty), "the click on the message did not show trace
 ## 30"; with the click on `messages.last` after that warning, the same
-## message; with Clear not moving `cleared`, "Clear left lines".
+## message; with Clear not moving `cleared`, "Clear left lines"; with a warning
+## logged the frame after Clear's release, "Clear left lines" too; with the row aimed
+## at before its centre is in the list (24 warnings either side of it, not kept in
+## the test), "the click on the message did not show trace 30".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves messages.png and uismall-messages.png there.
@@ -60,18 +63,27 @@ const strayText = "Slow frame, nowhere to go"
 
 func shownSince(f: FrameInfo; since: int): int =
   ## Lines that entered the log at `since` or after and that the toggles show.
+  result = 0
   let hidden = f.core.settings.messages.hidden
   let lines = f.messages
   for i in since ..< lines.len:
     if severityOf(lines[i].level) notin hidden: inc result
 
+func within(r, clip: Rect): bool =
+  ## Whether the centre of `r` lies inside `clip`.
+  let c = r.centre
+  c.x >= clip.pos.x and c.x <= clip.pos.x + clip.size.x and
+    c.y >= clip.pos.y and c.y <= clip.pos.y + clip.size.y
+
 func lineMark(f: FrameInfo; part: string): string =
   ## The drawn row whose text contains `part`, or "" when that row is not drawn.
+  result = ""
   for n in f.markNames("messages.line "):
     if part in n and f.markOf(n).size.y > 0: return n
 
 func drawnCount(f: FrameInfo; part: string): int =
   ## Drawn rows whose text contains `part`.
+  result = 0
   for n in f.markNames("messages.line "):
     if part in n and f.markOf(n).size.y > 0: inc result
 
@@ -169,11 +181,12 @@ proc main*() =
       of 6:
         let mark = lineMark(f, "Planted warning about trace 30")
         if not aimed:
-          if mark.len > 0:
+          # one notch at a time, and aim only once the row's centre is in the list
+          if mark.len > 0 and f.markOf(mark).within(f.markOf("messages.clip")):
             aimed = true
             wait = 0
           elif wait == 1: f.moveMouse(listAt())
-          elif wait mod 5 == 0: f.scrollWheel(listAt(), 50)
+          elif wait mod 5 == 0: f.scrollWheel(listAt(), 1)
         elif f.click(mark):
           # the gather is read by a job: waited for, not given a number of frames
           let i = f.core.shownFile(k)
@@ -188,9 +201,13 @@ proc main*() =
               discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "messages.png")
             next "jump"
       of 7:
-        if wait == 1: logAtClear = f.messages.len
-        if f.click("messages.clear"):
+        if wait == 6:
+          # the frame after the button's release: Clear has run or not, and lines
+          # logged from here on are the ones after it
           cleared = f.shownMessages == 0
+          logAtClear = f.messages.len
+          postStray()
+        if f.click("messages.clear"):
           f.core.mailbox.post Msg(kind: mkLog, entry: LogEntry(time: getTime(),
             severity: sevInfo, source: "test", text: "After the clear"))
           postStray()
