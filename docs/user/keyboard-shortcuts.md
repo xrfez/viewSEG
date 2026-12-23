@@ -15,6 +15,7 @@ Mouse gestures are listed after the keys of each group.
 | Ctrl+Q | Quit |
 | Drop files or a folder | List them, and show the first seismic file |
 | Enter | Go into the subfolder row that has the focus, and list it |
+| Enter / Space | On a survey file's row, open Import survey on it (a file already on the map is read again if it changed) |
 
 ## Seismic plot
 

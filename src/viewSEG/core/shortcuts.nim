@@ -68,6 +68,11 @@ const
     ShortcutRow(group: sgFiles, gesture: gsKey, id: "files.folder",
       keys: "Enter", what: "Go into the subfolder row that has the focus, and list it",
       covers: "Enter KeypadEnter"),
+    ShortcutRow(group: sgFiles, gesture: gsKey, id: "files.survey",
+      keys: "Enter / Space",
+      what: "On a survey file's row, open Import survey on it (a file already on the " &
+        "map is read again if it changed)",
+      covers: "Enter Space"),
     ShortcutRow(group: sgPlot, gesture: gsKey, id: "plot.pan",
       keys: "Left / Right / Up / Down",
       what: "Pan a tenth of the view, the way the key points",
