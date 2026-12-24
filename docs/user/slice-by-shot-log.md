@@ -318,8 +318,10 @@ When a vendor header map names each trace's start time (see `vendormaps/README.m
 reads the segments' start times from the trace headers and says so in Messages. A trace
 without the field is left out and counted; a recording that crosses a leap second shows a
 one-second overlap between the segments either side, because each segment's GPS time is
-converted to UTC at its own instant. The window
-reads the file the same way, in a job, before it sums up: while it does, it says the recording
+converted to UTC at its own instant. When no vendor map supplies start times for the
+recording, a SEG-D Rev 3 Timestamp can give the first sample's time directly. Slicing can
+place a trace at that time even when its delay from the source event is unknown. The window
+reads the file the same way, in a job, before it sums up. While it does, it says the recording
 is being read and **Slice** is dim.
 
 ## Where the recording does not fit the shots

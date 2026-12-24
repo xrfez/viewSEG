@@ -166,12 +166,13 @@ type
 
 proc planRecording*(file: ptr SeismicFile; source: string; dtMs: float64;
     reg: VendorRegistry; check: proc () {.gcsafe.} = nil): RecordingPlan =
-  ## The plan of `file` (open, read from `source`): its keys are read when missing and the start
-  ## times come from the trace headers when a map of `reg` names them.
+  ## Plans the segments of `file`, open from `source`. Builds missing keys and uses zero
+  ## for unknown start delays in the stored keys. Takes segment start times from vendor
+  ## headers when a map of `reg` supplies them.
   ## `check` may raise to stop. Runs on a job's thread.
   if not file[].hasKeys:
     if not file[].inMemory: fs.mappedRead(source, headers = true)
-    file[].prepareKeys()
+  file[].prepareKeys()
   result.meta = chunkMeta(file[], 0 ..< file[].len, dtMs = dtMs)
   result.places = stationPlaces(file[])
   if startFieldDeclared(file[], reg):

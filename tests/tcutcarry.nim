@@ -12,6 +12,9 @@
 ## lost. Seen failing with the start time left as the segment's: "start time of
 ## trace 3 ..." with a shot spanning two segments; with the trace number left
 ## as the source's: "trace number of trace 4".
+## With unknown delays left in keys read before planning, only the first
+## segment of a stamped Rev 3 recording could be placed. The carried slice,
+## SEG-Y slice, correlated slice and shot count each found one shot of three.
 
 import std/[algorithm, assertions, os, strutils, times]
 import parseSEG
@@ -20,6 +23,8 @@ import parseSEG/segd/[reader, writer, headers, samples, rev3]
 import parseSEG/io/diskio
 import viewSEG/core/[cutcarry, cutfile, cutgather, cutgatherjobs, jobs, segmentclock, shotlog,
   vendormaps]
+from viewSEG/core/references import ReferenceOrigin, writeReferenceFile
+from viewSEG/core/threads import markWorkerThread
 from viewSEG/core/writeest import setDriveFree
 import viewSEG/view/cutwords
 import utils/waiting
@@ -728,25 +733,34 @@ proc checkMixedStarts(dir: string; jobs: Jobs) =
         doAssert x[j] == value(c, FirstSamples[s] + j), "sample " & $j & " of trace " & $o &
           " is " & $x[j]
 
-proc checkTimestampKeys(dir: string; jobs: Jobs) =
+proc checkTimestampKeys(dir: string; jobs: Jobs; csUs: int64; standard: CutStandard;
+    sweepPath = "") =
   ## A Rev 3 recording timed by its Timestamp blocks alone (no map names a start time), its
-  ## channel set starting 4 ms after time zero: the slices begin at the shots' first samples,
-  ## carried into SEG-D and built from keys into SEG-Y alike. Seen failing two samples early
-  ## ("sample 0 of trace 0 is 8.0") with the Timestamp's first sample taken as time zero.
+  ## channel set starting at zero or 4 ms after time zero. The Timestamp places every
+  ## segment, even when the shot-relative delay is unknown. With a known 4 ms delay, using
+  ## the Timestamp as time zero instead gives "sample 0 of trace 0 is 8.0".
   base = BaseUs
   publishVendors(VendorRegistry())
-  let path = dir / "rec" / "tskeys.sgd"
-  makeRev3(path, 1, csUs = 4000, componentNumbers = true)
+  let name = "tskeys-" & $csUs & "-" & $(sweepPath.len > 0) & standardExt(standard)
+  let path = dir / "rec" / (name & ".sgd")
+  makeRev3(path, 1, csUs = csUs, componentNumbers = true)
   var src = openSeismic(path, keys = true)
   defer: src.close()
-  for (name, standard) in [("tskeys.sgd", csSegdRev3), ("tskeys.sgy", csSegy)]:
-    var opts = initCutOptions(LengthMs, StartMs)
-    opts.standard = standard
-    let dest = dir / "out" / name
-    let got = runCut(jobs, src, path, dest, shotsOf(true), opts)
-    doAssert got.st == jsDone and got.res.shotsWritten == 3, name & ": " & got.error &
-      got.res.reason
-    doAssert got.res.carried == (standard == csSegdRev3) and not got.res.segmentsFromHeaders
+  let correlating = sweepPath.len > 0
+  var opts = initCutOptions(LengthMs, (if correlating: 0.0 else: StartMs), standard = standard)
+  opts.sweepPath = sweepPath
+  if correlating: opts.sweepName = "test sweep"
+  let dest = dir / "out" / name
+  let got = runCut(jobs, src, path, dest, shotsOf(true), opts)
+  doAssert got.st == jsDone, name & ": " & got.error & got.res.reason
+  doAssert got.res.shotsWritten == 3 and got.res.shotsOutside == 0,
+    name & " wrote " & $got.res.shotsWritten & " shots and found " & $got.res.shotsOutside &
+    " outside"
+  doAssert got.res.carried == (standard == csSegdRev3 and not correlating)
+  doAssert not got.res.segmentsFromHeaders
+  if correlating:
+    doAssert got.res.correlatedWith == "test sweep" and got.res.samples == Window - 2
+  else:
     var g = openSeismic(dest, keys = true)
     defer: g.close()
     for o in 0 ..< 3:
@@ -754,6 +768,20 @@ proc checkTimestampKeys(dir: string; jobs: Jobs) =
       for j in 0 ..< Window:
         doAssert x[j] == value(0, FirstSamples[o] + j), name & ": sample " & $j & " of trace " &
           $o & " is " & $x[j]
+
+proc checkTimestampCount(dir: string; jobs: Jobs) =
+  let path = dir / "rec" / "ts-count.sgd"
+  makeRev3(path, 1)
+  discard publishMaps(dir, [Rev3Map])
+  var src = openSeismic(path, keys = true)
+  defer: src.close()
+  var flight = startHeldCount(jobs, addr src, path, shotsOf(true),
+    initCutOptions(LengthMs, StartMs), nil, path)
+  doAssert waitUntil(flight.over(jobs)), "the shot count did not finish"
+  let counted = flight.take()
+  doAssert counted.reason.len == 0, counted.reason
+  doAssert counted.held.shots.len == 3 and counted.outside == 0,
+    "count held " & $counted.held.shots.len & " shots and found " & $counted.outside & " outside"
 
 proc checkCutBeforeJob(dir: string; jobs: Jobs; reg: VendorRegistry) =
   ## A recording cut short after it was opened, before the slice starts: the job fails with
@@ -1077,7 +1105,15 @@ proc main*() =
   checkOrder(dir, jobs)
   checkFallback(dir, jobs)
   checkMultiplexedSpace(dir, jobs)
-  checkTimestampKeys(dir, jobs)
+  checkTimestampCount(dir, jobs)
+  let sweepPath = dir / "sweep.sgy"
+  markWorkerThread()
+  writeReferenceFile(sweepPath, "test sweep", float64(DtUs), [1.0'f32, -1.0'f32],
+    ReferenceOrigin())
+  for standard in [csSegdRev3, csSegy]:
+    checkTimestampKeys(dir, jobs, 0, standard)
+    checkTimestampKeys(dir, jobs, 4000, standard)
+    checkTimestampKeys(dir, jobs, 0, standard, sweepPath)
   when not defined(windows): # Windows refuses to cut a file that is mapped
     checkCutBeforeJob(dir, jobs, load.registry)
   publishVendors(load.registry)
