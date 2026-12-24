@@ -26,8 +26,9 @@
 ## - **The record** (`snrSummary`): the median of the measured traces, with how many of the
 ##   record's traces are measured.
 
-import std/[algorithm, math, strutils]
+import std/[math, strutils]
 from parseSEG import TraceKeys, tsLive, tsUnknown
+from processSEG/qc/breakfit import median
 import processSEG/qc/[exclusion, snr]
 import components
 
@@ -173,16 +174,12 @@ func carriesOf*(units: openArray[seq[int]]; roles: openArray[TraceRole];
       for r in u: result[r] = scOwn
 
 func snrSummary*(snrDb: openArray[float64]): SnrSummary =
-  ## The median of the values in `snrDb` that are not NaN, and how many there are of how many.
+  ## Returns the median SNR in dB and the measured and total trace counts. NaN readings are
+  ## skipped. The median is NaN when no trace was measured.
   var measured: seq[float64] = @[]
   for x in snrDb:
     if not x.isNaN: measured.add x
-  result = SnrSummary(medianDb: NaN, measured: measured.len, traces: snrDb.len)
-  if measured.len > 0:
-    measured.sort()
-    let m = measured.len div 2
-    result.medianDb = if measured.len mod 2 == 1: measured[m]
-                      else: (measured[m - 1] + measured[m]) / 2
+  result = SnrSummary(medianDb: median(measured), measured: measured.len, traces: snrDb.len)
 
 func dbWords(x: float64): string = formatFloat(x, ffDecimal, 1) & " dB"
 

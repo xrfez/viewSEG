@@ -38,8 +38,11 @@
 ## comparison baseline survived the close or switch.
 ## Not mutated: that an agent's polarity is never saved (it is the existing `keeps` rule); the
 ## words of the three kinds of polarity beyond "opposite", "in phase" and "unclear".
+## Averaging only the first phase changed the mean. The vector sum used to give cancelling
+## phases a direction, and counting an infinite phase let seven points meet the minimum.
 
-import std/[assertions, importutils, json, math, monotimes, os, sequtils, strutils, times]
+import std/[assertions, importutils, json, math, monotimes, os, random, sequtils, strutils, times]
+from processSEG/vibroseis/sweeptrack import wrapDeg
 import parseSEG
 import parseSSDAT
 import parseSSVIB
@@ -129,6 +132,56 @@ proc datOf(sign: float64; more = SynthDat(samples: 12000)): SynthDat =
     for i, v in ref0: result.data[c][i] = int32(round(sign * k * float64(v)))
 
 proc main*() =
+  block phaseStatistics:
+    var rng = initRand(4096)
+    for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1000]:
+      for centre in [0, 90, 180]:
+        var phases = newSeq[float64](n)
+        for p in phases.mitems: p = float64(centre + rng.rand(-15..15))
+        if n == 9: phases[1] = NaN
+        var (sx, sy, count) = (0.0, 0.0, 0)
+        for p in phases:
+          if not p.isNaN:
+            sx += cos(degToRad(p))
+            sy += sin(degToRad(p))
+            inc count
+        for reversed in [false, true]:
+          let r = polarityOf(phases, reversed, false, SignatureAsk())
+          if count < 8:
+            doAssert r.kind == pkUnclear and "no part of the sweep" in r.line
+            doAssert r.meanPhaseDeg == 0 and r.consistency == 0
+          else:
+            var mean = radToDeg(arctan2(sy, sx))
+            if reversed: mean += 180
+            let expected = wrapDeg(mean)
+            let length = sqrt(sx * sx + sy * sy) / float64(count)
+            doAssert abs(r.meanPhaseDeg - expected) < 1e-10, "wrong mean phase"
+            doAssert abs(r.consistency - length) < 1e-12, "wrong phase consistency"
+            let kind = if length < 0.5: pkUnclear
+                       elif abs(expected) <= 45: pkInPhase
+                       elif abs(expected) >= 135: pkOpposite
+                       else: pkOther
+            doAssert r.kind == kind, r.line
+
+  block cancellingPhases:
+    let phases = [0.0, 180, 0, 180, 0, 180, 0, 180]
+    for reversed in [false, true]:
+      let r = polarityOf(phases, reversed, true, SignatureAsk())
+      doAssert r.meanPhaseDeg.isNaN, "cancelling phases have no direction " & $r
+      doAssert r.kind == pkUnclear and r.consistency < 1e-12
+      doAssert "weakly" in r.line and "nan" notin r.line.toLowerAscii, r.line
+
+  block infinitePhases:
+    for infinite in [Inf, -Inf]:
+      var phases = newSeqWith(7, 10.0)
+      phases.add infinite
+      let short = polarityOf(phases, false, false, SignatureAsk())
+      doAssert short.kind == pkUnclear and "no part of the sweep" in short.line,
+        "infinite phase counted toward minimum"
+      phases.add 10.0
+      let full = polarityOf(phases, false, false, SignatureAsk())
+      doAssert full == polarityOf(newSeqWith(8, 10.0), false, false, SignatureAsk())
+
   block oppositeVib:
     block:
       withFixtures fx:

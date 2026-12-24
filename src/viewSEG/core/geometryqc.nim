@@ -16,8 +16,9 @@
 ## - A receiver farther than the tolerance (`GeometryAsk.tolerance`) marks its traces; a source
 ##   marks its station, never the receivers' traces.
 
-import std/[algorithm, math, options, strutils, tables]
+import std/[math, options, strutils, tables]
 import parseSEG
+from processSEG/qc/breakfit import median
 import join, mapkinds, stationmoves, survey
 
 type
@@ -190,11 +191,6 @@ type StationFact = object
   far: float64       ## the farthest of its traces' header positions from `fx`, `fy`
   surveyFar: float64 ## the same, from the survey's position
   moved: bool        ## a station move gives the position in force
-
-func median(xs: var seq[float64]): float64 =
-  xs.sort()
-  let n = xs.len
-  if n mod 2 == 1: xs[n div 2] else: (xs[n div 2 - 1] + xs[n div 2]) / 2
 
 func unitWhy(facts: openArray[StationFact]): string =
   ## "the header positions look like feet and the survey's like metres" (or the reverse) when

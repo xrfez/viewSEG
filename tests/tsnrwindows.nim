@@ -40,8 +40,9 @@
 ## carrying, "carried: @[scNode, scNode, scNode, ...]"; with an unnamed node carried by its
 ## ordinal 1 alone, "carried: @[..., scNone, scNode, scNone, ...]" (its first copy, ordinal 3,
 ## is the one the job keeps).
+## Taking the first measured value as the median failed on unordered trace values.
 
-import std/[assertions, json, math, os, strutils]
+import std/[algorithm, assertions, json, math, os, random, strutils]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG/core/[pool, types]
@@ -171,6 +172,31 @@ when not defined(windows):
     if op == foMapped: inc mappedReads
 
 proc main*() =
+  block recordMedian:
+    var rng = initRand(2048)
+    for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1000]:
+      var values = newSeq[float64](n)
+      for x in values.mitems: x = float64(rng.rand(-5..5))
+      for missing in [false, true]:
+        if missing:
+          for i in countup(0, values.high, 3): values[i] = NaN
+        let original = values
+        var measured: seq[float64] = @[]
+        for x in values:
+          if not x.isNaN: measured.add x
+        let s = snrSummary(values)
+        doAssert s.traces == n and s.measured == measured.len
+        if measured.len == 0:
+          doAssert s.medianDb.isNaN
+        else:
+          measured.sort()
+          let m = measured.len div 2
+          let expected = if measured.len mod 2 == 1: measured[m]
+                         else: (measured[m - 1] + measured[m]) / 2
+          doAssert s.medianDb == expected, "wrong record median"
+        for i, x in original:
+          doAssert values[i] == x or (values[i].isNaN and x.isNaN), "trace order changed"
+
   block aKnownRatioAndNoiseAlone:
     withFixtures fx:
       let b = breaksOf(fx.snrShot("known.sgy"))

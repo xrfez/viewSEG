@@ -7,6 +7,7 @@
 ## Pure: numbers in, words out.
 
 import std/[algorithm, math, strutils, tables]
+from processSEG/fft/spectrum import circularMeanDeg
 import processSEG/vibroseis/sweeptrack
 import sigtypes, sigvib, units, vibjudge
 
@@ -27,11 +28,12 @@ type
   PolarityReport* = object
     ## The ground force's relation to the reference over the judged part, as recorded.
     kind*: PolarityKind
-    meanPhaseDeg*: float64 = NaN ## the circular mean, as recorded, in (-180, 180]
+    meanPhaseDeg*: float64 = NaN
+      ## The circular mean as recorded, in (-180, 180]. NaN when the phases cancel.
     consistency*: float64 = NaN
       ## the mean resultant length of the phases (1: they all agree; near 0: no relation)
-    reversed*: bool              ## the analysis reverses the ground force, by the user's choice
-    line*: string                ## the words, one line
+    reversed*: bool ## the analysis reverses the ground force, by the user's choice
+    line*: string   ## the words, one line
 
   ControllerRow* = object
     label*, viewseg*, controller*, tip*: string
@@ -125,15 +127,13 @@ func degText(x: float64): string =
 
 func polarityOf*(phasesDeg: openArray[float64]; reversed, byUser: bool;
     s: SignatureAsk): PolarityReport =
-  ## The report from the phases of the ground force to the reference as the analysis got them
-  ## (`reversed`: the analysis turned the ground force over, so the phase as recorded is half
-  ## a turn from these; `byUser`: it was the user's choice, not the Automatic polarity of a
-  ## SEG-Y window). NaN phases are left out.
-  var (sx, sy, n) = (0.0, 0.0, 0)
+  ## Reports the ground force phase relative to the reference as recorded. `reversed` means
+  ## the analysis turned the ground force over. `byUser` means the user chose that reversal.
+  ## At least eight finite readings are needed. Cancelling phases give an unclear verdict
+  ## and a NaN mean phase.
+  var n = 0
   for p in phasesDeg:
-    if not p.isNaN:
-      sx += cos(degToRad(p))
-      sy += sin(degToRad(p))
+    if p.classify in {fcNormal, fcSubnormal, fcZero, fcNegZero}:
       inc n
   result.reversed = reversed
   # (a reversed ground force says so whatever its relation, an unclear one too)
@@ -145,10 +145,9 @@ func polarityOf*(phasesDeg: openArray[float64]; reversed, byUser: bool;
     result.line = "Ground force against the reference: unclear: no part of the sweep could " &
       "be compared with the reference" & turned
     return
-  result.consistency = sqrt(sx * sx + sy * sy) / float64(n)
-  var mean = radToDeg(arctan2(sy, sx))
-  if reversed: mean += 180
-  result.meanPhaseDeg = wrapDeg(mean)
+  let (meanDeg, consistency) = circularMeanDeg(phasesDeg)
+  result.consistency = consistency
+  result.meanPhaseDeg = wrapDeg(if reversed: meanDeg + 180 else: meanDeg)
   let size = abs(result.meanPhaseDeg)
   result.kind = if result.consistency < WeakConsistency: pkUnclear
     elif size <= InPhaseWithinDeg: pkInPhase

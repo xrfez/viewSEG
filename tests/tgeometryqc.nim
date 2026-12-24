@@ -52,8 +52,9 @@
 ## Without the cancellation check, a cancelled header read succeeded. Without the trace range
 ## check, an invalid range gave the wrong reason. With the disk read hook used on held bytes,
 ## the own headers in memory could not be read.
+## Taking the northing median for both axes gave the wrong common shift.
 
-import std/[assertions, math, options, os, strutils]
+import std/[algorithm, assertions, math, options, os, random, strutils]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/rows
@@ -232,6 +233,39 @@ proc onLine(fx: Fixtures; off: openArray[tuple[dx, dy: float64]]; mode = hcRepla
   result.joinTo(sps, mode)
 
 proc main*() =
+
+  block shiftMedians:
+    func middle(values: seq[float64]): float64 =
+      let xs = values.sorted()
+      let n = xs.len
+      if n mod 2 == 1: xs[n div 2] else: (xs[n div 2 - 1] + xs[n div 2]) / 2
+
+    var rng = initRand(1024)
+    for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1000]:
+      var survey = initSurveyGeometry()
+      var f = SeismicFile()
+      var own = OwnHeaders()
+      var xs, ys: seq[float64] = @[]
+      for i in 0..<n:
+        let point = float64(i + 1)
+        survey.addReceiver(1, point, 1, Origin, Northing)
+        f.mindex.keys.add TraceKeys(rcvLine: 1, rcvPoint: point, rcvIndex: 1, status: tsLive)
+        let dx = float64(rng.rand(48..52))
+        let dy = float64(rng.rand(-27 .. -23))
+        if n == 7 and i == 0:
+          own.rows.add OwnHeader(rcvX: NaN, rcvY: Northing + dy)
+        else:
+          own.rows.add OwnHeader(rcvX: Origin + dx, rcvY: Northing + dy)
+          xs.add dx
+          ys.add dy
+      var hits: array[MapFilter, FilterHits]
+      let ask = GeometryAsk(survey: addr survey, tolerance: 6)
+      let g = checkGeometryOf(f, 0..<n, 0, ask, own, hits)
+      doAssert g.positionsJudged == xs.len
+      if xs.len < PatternLeast:
+        doAssert g.shift.stations == 0
+      else:
+        doAssert g.shift == (xs.len, middle(xs), middle(ys)), "wrong common shift"
 
   block noSurvey:
     withFixtures fx:

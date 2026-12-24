@@ -381,9 +381,11 @@ share one value (same unit, same curve).
 - **The ground force against the reference.** A line under the verdict says how the ground force
   stands to the reference over the judged part, as recorded: "opposite" with its mean phase in
   degrees, "in phase", "neither in phase nor opposite", or "unclear" when it follows the
-  reference weakly (little drive, a pulse). Nothing is changed or corrected. When it is opposite
-  the line ends with **Roles...**, which opens the roles at the GF row. If you want the analysis to
-  take the ground force the other way round, choose **reversed** in the GF polarity (the one
+  reference weakly (little drive, a pulse). Only finite phase readings count. With fewer than
+  eight such readings, or when phases cancel, the line says "unclear" and gives no mean phase.
+  Nothing is changed or corrected. When it is opposite the line ends with **Roles...**, which
+  opens the roles at the GF row. If you want the analysis to take the ground force the other way
+  round, choose **reversed** in the GF polarity (the one
   place to reverse a polarity; M's choice carries B with it): it affects the analysis only (the
   samples and the file stay as recorded), is remembered for
   this file layout in the project, and is said in the
