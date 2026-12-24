@@ -46,6 +46,6 @@ func channelSetText*(f: SeismicFile; trace: int): string =
   let at = f.channelSetIndexOf(trace)
   if at >= 0:
     let e = f.index.entries[trace]
-    let name = channelTypeName(f.index.segdRecords[int(e.record)].isRev3, int(e.channelType))
+    let name = channelTypeName(f.recordRevision(int(e.record)), int(e.channelType))
     result = $f.channelSetNumberOf(trace) & " · " &
       (if name == UnlistedCode: "type " & $e.channelType & " (" & name & ")" else: name)

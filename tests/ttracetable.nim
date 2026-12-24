@@ -27,6 +27,8 @@
 ## "a closed session's columns stayed cached"; with a request queued at the
 ## close served after the drop (`applyDrops` not run again after that serve),
 ## "a closed open's columns came back".
+## With the catalogue taken from `traceRows`, it offered ext2.phaseControl, which no column
+## can be read from.
 ## Comparing the codes as strings instead of numbers sorted 29 before 8,
 ## and applying the range to strings excluded 29 from 8..29.
 ##
@@ -204,6 +206,24 @@ proc main*() =
       doAssert a.values.len == 4 and a.values[0][0].isNaN
       st.shutdown()
       doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"
+
+  block catalogueOfASourceBlock:
+    # the chooser offers the fields a column can be read from, not the codes the Trace tab
+    # finds in a source block's type-specific bytes
+    withFixtures fx:
+      let path = fx.sourceExtensionSegd()
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let answer = st.table(TableView(fields: @["keys.channel"], scope: tsFile, rows: 0..0))
+      var names: seq[string]
+      for field in answer.catalogue:
+        if field.blockName == "ext2":
+          names.add field.name
+          doAssert field.description.len > 0, field.name
+      doAssert "ext2.sourcePointNumber" in names, $names
+      doAssert "ext2.phaseControl" notin names, $names
+      st.shutdown()
 
   block codedColumn:
     withFixtures fx:

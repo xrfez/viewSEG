@@ -217,15 +217,18 @@ func fieldRows(rows: openArray[HeaderRow]; revision: StandardRevision): seq[Fiel
   result = newSeqOfCap[FieldRow](rows.len)
   for r in rows: result.add fieldRow(r, revision)
 
+func recordRevision*(f: SeismicFile; record: int): StandardRevision =
+  ## The revision of SEG-D record `record`, from the in-memory index.
+  let rev = f.index.segdRecords[record].revision
+  StandardRevision(major: int(rev.major), minor: int(rev.minor))
+
 func traceHeaderRevision*(f: SeismicFile; trace: int): StandardRevision =
   ## The revision governing a valid trace's headers, from the in-memory index.
   case f.kind
   of skSegy:
     let rev = f.index.segy.revision
     result = StandardRevision(major: int(rev.major), minor: int(rev.minor))
-  of skSegd:
-    let rev = f.index.segdRecords[f.index.entries[trace].record].revision
-    result = StandardRevision(major: int(rev.major), minor: int(rev.minor))
+  of skSegd: result = f.recordRevision(int(f.index.entries[trace].record))
   else: discard
 
 const MaxStanzaBytes* = 256 * 1024
@@ -332,6 +335,9 @@ proc fileFacts*(f: SeismicFile; headers = true): FileFacts =
       result.problems.add "the file headers cannot be read: " & e.msg
 
 proc withSourceCodes(f: SeismicFile; rows: seq[HeaderRow]): seq[HeaderRow] =
+  ## `rows` with a row for each code that parseSEG leaves in the type-specific bytes of
+  ## a SEG-D Rev 3 source description block: a vibrator's phase control and type, an
+  ## explosive's soil type, an electromagnetic source's type. Reads those bytes.
   for r in rows:
     if r.kind == hbSegdSourceDescription and r.field == "blockType":
       let sourceType = r.value.intVal
@@ -358,9 +364,7 @@ proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
   result = RecordHeaders(record: record)
   if f.kind != skSegd: return
   try:
-    let rows = withSourceCodes(f, f.recordHeaders(record))
-    let rev = f.index.segdRecords[record].revision
-    result.rows = fieldRows(rows, StandardRevision(major: int(rev.major), minor: int(rev.minor)))
+    result.rows = fieldRows(withSourceCodes(f, f.recordHeaders(record)), f.recordRevision(record))
     var problems: seq[string]
     result.raw = rawBlocks(f, result.rows, problems)
     result.blocks = namedBlocks(f, result.rows)
@@ -368,11 +372,16 @@ proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
   except ValueError as e:
     result.problem = e.msg
 
+proc traceHeaderRows*(f: SeismicFile; trace: int): seq[HeaderRow] =
+  ## parseSEG's `traceHeaders`, and the codes in the type-specific bytes of a SEG-D
+  ## Rev 3 source description block among them. Raises `ValueError` for a trace out of
+  ## range or a closed file.
+  withSourceCodes(f, f.traceHeaders(trace))
+
 proc traceRows*(f: SeismicFile; trace: int): seq[FieldRow] =
   ## Every header field of trace `trace` of `f`, its extensions included.
   ## Raises `ValueError` for a trace out of range or a closed file.
-  let rows = f.traceHeaders(trace)
-  result = fieldRows(rows, traceHeaderRevision(f, trace))
+  result = fieldRows(traceHeaderRows(f, trace), traceHeaderRevision(f, trace))
 
 func segdRecordOf*(f: SeismicFile; trace: int): int =
   ## The index of the SEG-D record trace `trace` is in (the index in memory);
@@ -425,6 +434,7 @@ func formatName*(standard: SeismicKind; code: int; revision: StandardRevision): 
       else: ""
   of skUnknown: discard
 
-func channelTypeName*(revision3: bool; code: int): string =
-  ## A SEG-D channel set's type in words ("seismic", "time break").
-  segdChannelName(code, revision3)
+func channelTypeName*(revision: StandardRevision; code: int): string =
+  ## A SEG-D channel set's type in the words of its record's revision ("seismic", "time
+  ## break"); "not in the standard" for one it does not list: show the number beside it.
+  segdChannelName(code, revision)

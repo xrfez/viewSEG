@@ -226,6 +226,8 @@
 ## Omitting its set and clear each failed the corresponding change reply. Removing finite
 ## validation accepted a non-finite value, and allowing set and clear together failed its refusal.
 ## Skipping low SNR when writing the Map settings failed "low SNR filter preference did not round trip".
+## With the job reading parseSEG's rows alone, "no phase control of the source block in the
+## trace's extension".
 ## The blanket gather refusal hid an unknown source trace. Without the source trace check
 ## the command tried to use a missing source.
 
@@ -2398,6 +2400,19 @@ proc main*() =
       doAssert not st.run(%*{"kind": "sort", "order": [{"field": "channel",
         "descending": true}]}).isError # as it was
       doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
+
+    block headersOfASourceBlock:
+      var own = initAppState()
+      own.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.sourceExtensionSegd())
+      doAssert own.settle(own.sessions.len == 1 and own.panel(MainPanel).laidOut)
+      let answer = own.headers($(%*{"trace": own.sessions[0].base})).body
+      var phase: JsonNode = nil
+      for row in answer["headers"]:
+        if row["block"].getStr == "ext2" and row["field"].getStr == "phaseControl": phase = row
+      doAssert phase != nil, "no phase control of the source block in the trace's extension"
+      doAssert phase["value"].getStr == "1" and
+        phase{"meaning"}.getStr == "baseplate accelerometer", $phase
+      own.shutdown()
 
     block headersAnswer:
       let h = st.headers("""{"panel":1,"position":0}""").body

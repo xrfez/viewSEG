@@ -80,12 +80,14 @@ const
     "getFilePermissions", "setFilePermissions", "getCreationTime", "getLastAccessTime",
     "fileNewer", "createSymlink", "newFileStream", "openFileStream", "existsFile", "existsDir"]
     ## the std/os (and streams) calls that touch the file system
-  MapReaders = ["traceHeaders", "traceKeys", "traceKeysInto", "readTraces", "readTracesInto",
+  MapReaders = ["traceHeaders", "traceHeaderRows", "traceKeys", "traceKeysInto", "readTraces",
+    "readTracesInto",
     "newPrefetcher", "textHeader", "binaryHeader", "copyBytes", "openSeismic",
     "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace", "sampleIntervalUs",
     "headerKeysInto", "ensureKeys", "readTraceKeys", "readHeaderKeys", "prepareKeys"]
     ## parseSEG's calls that can read a seismic file's map (or the file), and the
-    ## forms of them in `core/unknownstart` (the last three). A
+    ## forms of them in `core/headers` (`traceHeaderRows`) and `core/unknownstart` (the
+    ## last three). A
     ## scalar `traceKeys` is the cached keys, not that read; the bulk form and
     ## `sampleIntervalUs` are. A page a drive does not deliver holds the thread
     ## that touches it

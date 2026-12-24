@@ -47,6 +47,7 @@ import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
 import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, headercodes, headers,
   inbox, jobs, log, processing, selection, session, threads, tracetable, vendormaps
+from fielddocs import fieldDescription
 
 export tracetable
 
@@ -456,10 +457,11 @@ proc serveTable(p: ptr InspectorObj; f: InspectFile; ask: TableAsk; why: string;
     try:
       if not f.file[].inMemory: fs.mappedRead(f.path, headers = true)
       if not f.file[].inMemory: fs.unmappedFail(f.path)
-      for r in traceRows(f.file[], ask.traces.a):
+      # parseSEG's own fields: the codes `traceRows` adds cannot be read as a column
+      for r in f.file[].traceHeaders(ask.traces.a):
         if r.field.len > 0 and r.kind != hbRaw:
           cache.catalogue.add CatalogueField(name: r.blockName & "." & r.field,
-            blockName: r.blockName, description: r.description)
+            blockName: r.blockName, description: fieldDescription(r.kind, r.field))
       cache.catalogueOf = catalogueOf
       cache.catalogueSession = int(f.session)
     except CatchableError:

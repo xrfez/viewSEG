@@ -1950,6 +1950,12 @@ window keeps no copy of any of it. For code columns, the reader supplies the mea
 each returned row using the trace header's revision. Find, sort and graph use the numeric
 columns.
 
+The codes in the type-specific bytes of a SEG-D Rev 3 source description block (phase control,
+vibrator, soil and electromagnetic source type), which parseSEG gives no field, are added as
+rows of their own by one step, for the record's block and for one in a trace's extension:
+`readRecordHeaders`, and `traceHeaderRows` for the Trace tab and the agent's `headers`. They
+are not columns of the trace table.
+
 **Header bytes.** The blocks with named fields are read with their fields (`namedBlocks`:
 the file's on the open job, a SEG-D record's and a trace's by the Headers reader), so the
 hex pane under a header table shows the block of the value clicked, the field's bytes

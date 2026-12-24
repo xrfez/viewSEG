@@ -1445,6 +1445,24 @@ proc unlistedSetSegd*(fx: Fixtures): string =
     writeSegdRecord(result, [SetSpec(channelType: 0x20), SetSpec(channelType: 0xD5)],
       stations = false, positioned = false)
 
+proc sourceExtensionSegd*(fx: Fixtures): string =
+  ## A record of one seismic channel set whose first three traces hold a source
+  ## description block as header extension 2, in place of a position: a marine vibrator
+  ## controlled by its baseplate accelerometer, an explosive in mud and a loop coil.
+  result = fx.dir / "source-extension.sgd"
+  if not fileExists(result):
+    writeSegdRecord(result, [SetSpec(channelType: 0x10, line: RcvLine, y: OriginY, scale: 1)])
+    var bytes = readFile(result)
+    var f = openSeismic(result)
+    for (trace, blockType, typed) in [(0, 0x15, [1, 3, 0, 0]), (1, 0x16, [0, 0, 0, 4]),
+        (2, 0x19, [2, 0, 0, 0])]:
+      let at = int(f.index.entries[trace].offset) + SegdTraceHeaderSize + SegdBlockSize
+      for i in 0 ..< SegdBlockSize: bytes[at + i] = '\0'
+      for i, code in typed: bytes[at + 14 + i] = char(code)
+      bytes[at + 31] = char(blockType)
+    f.close()
+    writeFile(result, bytes)
+
 proc areasSegd*(fx: Fixtures): string =
   ## `twoSetSegd`'s record with an extended header (one block, starting
   ## with `SegdExtendedText`) and an external header (two blocks, starting

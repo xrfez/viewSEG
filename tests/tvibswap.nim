@@ -16,7 +16,8 @@
 ## - a command from an agent is temporary.
 ##
 ## Seen to fail: with the choice kept nowhere (`rememberRoles` not called), the file of the
-## same layout opened with the codes' roles ("remembered" not found).
+## same layout opened with the codes' roles ("remembered" not found);
+## with every code read as Rev 1's, a Rev 2 trace was listed as "code 29 (optional use)".
 
 import std/[assertions, os, strutils]
 import viewSEG/core/[analysis, settings, state]

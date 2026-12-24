@@ -41,8 +41,8 @@ func segyFormatName(code: int64; revision: StandardRevision): string =
       result = unlistedFormat(result, revision)
 
 func segdFormatName(code: int64; revision: StandardRevision): string =
-  # SEG-D Rev 2.1 §4.1, Rev 3 §4.2 and Rev 3.1 §4.1. The reader decodes every one of
-  # them whatever the record's revision.
+  # SEG-D Rev 0 §4.1, Rev 2.1 §4.1, Rev 3 §4.2 and Rev 3.1 §4.1. The reader decodes
+  # every one of them whatever the record's revision.
   result = case code
     of ord(sd8015): "20-bit binary, demultiplexed"
     of ord(sd8022): "8-bit quaternary, demultiplexed"
@@ -60,13 +60,15 @@ func segdFormatName(code: int64; revision: StandardRevision): string =
   let since = # the revision that added the code
     if littleEndian: (3, 1)
     elif code == ord(sd8080): (3, 0)
+    elif code in [int64(ord(sd8036)), ord(sd8038), ord(sd8058)]: (1, 0)
     else: (0, 0)
   if (revision.major, revision.minor) < since:
     result = unlistedFormat(result, revision)
 
-func segdChannelName*(code: int64; rev3: bool): string =
-  ## Name a channel type in SEG-D Rev 2.1 §4.3 or Rev 3 §4.12.
-  if rev3:
+func segdChannelName*(code: int64; revision: StandardRevision): string =
+  ## The name of a channel type in SEG-D Rev 0 §4.2, Rev 2.1 §4.3 or Rev 3 §4.12;
+  ## `UnlistedCode` for one the revision does not list.
+  if revision.major >= 3:
     result = case code
       of ord(sctUnused): "unused"
       of ord(sctSeismic): "seismic"
@@ -113,6 +115,8 @@ func segdChannelName*(code: int64; rev3: bool): string =
       of ord(sctAngle): "angle measurement"
       of ord(sctCalibration): "calibration trace"
       else: UnlistedCode
+  elif revision.major == 0 and code in [5'i64, 12]:
+    result = UnlistedCode # Rev 0 forbids a time counter and has no trailer
   else:
     result = nameAt(code, ["unused", "seismic", "time break", "up hole", "water break",
       "time counter", "external data", "other", "signature, unfiltered", "signature, filtered",
@@ -212,8 +216,9 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
       result = nameAt(code, ["other", "test record", "", "parallel channel test",
         "", "direct channel test", "", "normal record"], 1)
     of "polarity":
-      result = nameAt(code, ["untested", "0°", "45°", "90°", "135°", "180°",
-        "225°", "270°", "315°", "", "", "", "unassigned"])
+      result = if major == 0 and code in 9..15: "unassigned"
+        else: nameAt(code, ["untested", "0°", "45°", "90°", "135°", "180°",
+          "225°", "270°", "315°", "", "", "", "unassigned"])
     else: discard
   of hbSegdGh3Rev3:
     # SEG-D Rev 3 §3.3.
@@ -239,7 +244,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
   of hbSegdChannelSet, hbSegdChannelSetRev3:
     # SEG-D Rev 2.1 §4.3–4.4, §4.11 and Rev 3 §4.12–4.16.
     case field
-    of "channelType": result = segdChannelName(code, kind == hbSegdChannelSetRev3)
+    of "channelType": result = segdChannelName(code, revision)
     of "gainControl", "channelGainControl":
       result = nameAt(code, ["individual AGC", "ganged AGC", "fixed gain", "programmed gain",
         "", "", "", "binary gain control", "IFP gain control"], 1)
@@ -247,7 +252,8 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
       result = case code
         of 1: "no array forming"
         of 2..15: $code & " groups summed, no weighting"
-        of 17..31: $(code - 16) & " groups weighted, overlapping summation"
+        of 17: "1 group weighted, overlapping summation"
+        of 18..31: $(code - 16) & " groups weighted, overlapping summation"
         else: UnlistedCode
     of "extendedHeaderFlag":
       result = nameAt(code, ["no extra channel set information", "see extended header"])
@@ -275,10 +281,11 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
       result = nameAt(code, ["stationary", "moving"])
     else: discard
   of hbSegdTrace:
-    # SEG-D Rev 2.1 §4.7 and Rev 3 §4.17.
+    # SEG-D Rev 2.0 §4.7 (which added code 3) and Rev 3 §4.17.
     if field == "traceEdit":
-      result = nameAt(code, ["no edit", "dead channel, intentionally zeroed",
-        "intentionally zeroed", "edited by acquisition system"])
+      result = if major < 2 and code == 3: UnlistedCode
+        else: nameAt(code, ["no edit", "dead channel, intentionally zeroed",
+          "intentionally zeroed", "edited by acquisition system"])
   of hbSegdAdditionalSourceInfo:
     # SEG-D Rev 3 §4.9.
     case field

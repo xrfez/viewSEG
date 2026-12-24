@@ -37,6 +37,9 @@
 ## With an unlisted 0 not told apart, the taper type read "0 (not in the standard)"; with
 ## `unlistedFormat` left out of the SEG-Y formats, format 5 of Rev 0 read "4-byte IEEE
 ## float", and left out of the SEG-D ones, 8080 of Rev 2.1 "64-bit IEEE float, demultiplexed".
+## With `traceRows` reading parseSEG's rows alone, `sourceBlockOfATraceExtension` found no
+## ext2.phaseControl. With each revision gate of the SEG-D codes removed, `segdRevisionGates`
+## named the code it let through.
 ## With the Rev 2 names enabled for Rev 1, code 29 became "electric field, in-line".
 
 import std/[intsets, monotimes, os, strutils, times]
@@ -117,6 +120,11 @@ proc main*() =
         (hbSegyBinary, 6, 2, 0, "8-byte IEEE float"),
         (hbSegyBinary, 13, 2, 1, "not in the standard"),
         (hbSegyBinary, 0, 0, 0, "not set"),
+        (hbSegdGh1, 8036, 0, 0, "24-bit integer, demultiplexed, not in Rev 0"),
+        (hbSegdGh1, 8038, 0, 0, "32-bit integer, demultiplexed, not in Rev 0"),
+        (hbSegdGh1, 8058, 0, 0, "32-bit IEEE float, demultiplexed, not in Rev 0"),
+        (hbSegdGh1, 8058, 1, 0, "32-bit IEEE float, demultiplexed"),
+        (hbSegdGh1, 8048, 0, 0, "32-bit hexadecimal, demultiplexed"),
         (hbSegdGh1, 8080, 2, 1, "64-bit IEEE float, demultiplexed, not in Rev 2.1"),
         (hbSegdGh1, 8080, 3, 0, "64-bit IEEE float, demultiplexed"),
         (hbSegdGh1, 9036, 3, 0, "24-bit integer, demultiplexed, little-endian, not in Rev 3.0"),
@@ -390,6 +398,38 @@ proc main*() =
         doAssert cs.value == expected, $cs
         doAssert rowOf(f.traceRows(0), "trace", "traceEdit").value == "0 (no edit)"
         f.close()
+
+  block segdRevisionGates:
+    # what a SEG-D revision added, or forbids, is not named in an earlier one
+    for (kind, field, code, major, want) in [
+        (hbSegdChannelSet, "channelType", 5, 0, "not in the standard"),
+        (hbSegdChannelSet, "channelType", 5, 1, "time counter"),
+        (hbSegdChannelSet, "channelType", 12, 0, "not in the standard"),
+        (hbSegdChannelSet, "channelType", 12, 1, "auxiliary data trailer"),
+        (hbSegdChannelSet, "channelType", 9, 0, "signature, filtered"),
+        (hbSegdTrace, "traceEdit", 3, 1, "not in the standard"),
+        (hbSegdTrace, "traceEdit", 3, 2, "edited by acquisition system"),
+        (hbSegdTrace, "traceEdit", 2, 0, "intentionally zeroed"),
+        (hbSegdGh1, "polarity", 9, 0, "unassigned"),
+        (hbSegdGh1, "polarity", 15, 0, "unassigned"),
+        (hbSegdGh1, "polarity", 9, 2, "not in the standard"),
+        (hbSegdGh1, "polarity", 12, 2, "unassigned"),
+        (hbSegdChannelSet, "arrayForming", 17, 2, "1 group weighted, overlapping summation"),
+        (hbSegdChannelSet, "arrayForming", 18, 2, "2 groups weighted, overlapping summation")]:
+      let got = headerCodeName(kind, field, code, StandardRevision(major: major))
+      doAssert got == want, field & " " & $code & " of Rev " & $major & ": " & got
+
+  block sourceBlockOfATraceExtension:
+    # a source description block among a trace's header extensions says its codes as the
+    # one among the general headers does
+    withFixtures fx:
+      var f = openSeismic(fx.sourceExtensionSegd())
+      for (trace, field, want, at) in [(0, "phaseControl", "1 (baseplate accelerometer)", 15),
+          (0, "vibratorType", "3 (marine)", 16), (1, "soilType", "4 (mud)", 18),
+          (2, "emSourceType", "2 (loop coil)", 15)]:
+        let row = rowOf(f.traceRows(trace), "ext2", field)
+        doAssert row.value == want and row.first == at, $row
+      f.close()
 
   block recordHeadersOfASegdRecord:
     # A SEG-D record's general headers, channel sets, extended and external

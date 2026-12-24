@@ -433,10 +433,10 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
         if c.record == rec: inc sets
       if sets > 0:
         result.heading "Channel sets of the record shown (SEG-D record " & $(rec + 1) & ")"
-        let rev3 = s.file.index.segdRecords[rec].isRev3
+        let revision = s.file.recordRevision(rec)
         for c in facts.channelSets:
           if c.record == rec:
-            let channelType = codeText($c.channelType, channelTypeName(rev3, c.channelType))
+            let channelType = codeText($c.channelType, channelTypeName(revision, c.channelType))
             result.add "Set " & $c.number & (if c.scanType > 0: " (scan type " &
               $(c.scanType + 1) & ")" else: ""),
               channelType & ", " & $c.traceCount &
@@ -444,7 +444,7 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
               (if correlated: " (correlated)" else: "") &
               " samples at " & msText(c.sampleIntervalUs / 1000) & ", " &
               endTimeText(c.startTimeMs, c.endTimeMs, c.samplesPerTrace, c.sampleIntervalUs,
-                rev3)
+                rev3 = revision.major >= 3)
   for p in facts.problems:
     result.add "Not read", p
 

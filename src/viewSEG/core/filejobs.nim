@@ -19,6 +19,7 @@
 
 import std/[algorithm, monotimes, os, strutils, times]
 import parseSEG
+from ./headers import traceHeaderRows
 from ./unknownstart import readHeaderKeys, readTraceKeys
 import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfile,
   log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
@@ -291,7 +292,7 @@ proc traceHeadersWork*(file: ptr SeismicFile; path: string; size: int64; index: 
       let why = cutWhy(file[])
       if why.len > 0: raise newException(IOError, why)
       file[].readTraceKeys([index], keys)
-      rows = file[].traceHeaders(index)
+      rows = file[].traceHeaderRows(index)
       let (reg, choice) = currentVendorSet()
       vendor = vendorTrace(file[], index, reg, 0, choice)
     clearCycleRoots()
