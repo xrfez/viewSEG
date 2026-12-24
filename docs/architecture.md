@@ -25,7 +25,7 @@ src/viewSEG/view/             view models: what each panel shows, toolkit-neutra
         ▼
 src/viewSEG/core/             application state, commands, jobs, kernels; no UI, no OS windows
         ▼
-parseSEG, processSEG, parseSSDAT, parseSSVIB, nimJPEGio, nimDeflate
+parseSEG, processSEG, parseSSDAT, parseSSVIB, nimJPEGio, nimDeflate, nimPDFio
                               (deps/, locked in atlas.lock; the first two bind-mounted in the devcontainer)
 
 src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows resources,
@@ -647,9 +647,26 @@ when that module is another destination.
 8. **Under `src/viewSEG/`, only `core/tiffpixels.nim` imports nimDeflate.** It decodes Deflate
    strips and tiles into a buffer sized for the uncompressed TIFF block.
 
+9. **Under `src/viewSEG/`, only `core/missingpdf.nim` imports nimPDFio.** It formats the Missing
+   traces report and sends its bytes to a caller-supplied sink.
+
 Swapping toolkits means writing `ui/<toolkit>/` (widgets bound to the same view models and
 commands), plus `gpu/` if the new toolkit is not OpenGL. `core`, `view`, `platform` and all
 tests stay as they are.
+
+## Missing traces PDF
+
+`core/missingpdf.writeMissingPdf` takes the rows in their display order, the figures for
+the whole result, the title, project and creation time. The caller supplies the filter text
+when it narrowed the rows. The report uses portrait Letter by default and also supports A4.
+The table reads down each column group, then across the page. Each group repeats the column
+headings, and each page has a numbered footer. The first page carries the figures and reports
+any characters replaced by question marks in the built-in Courier font.
+
+The writer passes one page at a time to a callback, followed by the cross-reference table
+and trailer. nimPDFio retains object offsets until that final chunk. The caller owns the
+destination and discards partial output after cancellation or a write failure. The writer
+checks cancellation before each page.
 
 ## Job row reduction
 

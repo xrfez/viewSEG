@@ -238,6 +238,7 @@ viewSEG is released often. Later:
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.
 - [Architecture](docs/architecture.md), including [core layers](docs/architecture.md#layers),
+  [Missing traces PDF generation](docs/architecture.md#missing-traces-pdf),
   [how the CMP gather job orders traces on a common time axis](docs/architecture.md#threads),
   the background jobs for stamping SEG-Y text headers, checking undo records and
   undoing stamps newest first,

@@ -4,6 +4,7 @@
 ##
 ## Only core/tiffpixels.nim imports nimJPEGio. Disabling jpegUsers missed an import in view/.
 ## Only core/tiffpixels.nim imports nimDeflate. Disabling deflateUsers missed an import in view/.
+## Only core/missingpdf.nim imports nimPDFio. Disabling pdfUsers missed an import in view/.
 ##
 ## parseSSDAT and parseSSVIB (deps/, libraries of their own) may be imported only from
 ## `core/`: parseSSDAT only by `core/sigdat.nim`, parseSSVIB only by `core/sigvib.nim`.
@@ -137,6 +138,9 @@ proc jpegUsers(file, text: string): seq[string] {.inline.} =
 
 proc deflateUsers(file, text: string): seq[string] {.inline.} =
   libraryUsers("nimDeflate", "core/tiffpixels.nim", file, text)
+
+proc pdfUsers(file, text: string): seq[string] {.inline.} =
+  libraryUsers("nimPDFio", "core/missingpdf.nim", file, text)
 
 proc projUsers(file, text: string): seq[string] =
   ## nimProjStatic: only `core/coords.nim` imports the coordinate library.
@@ -445,6 +449,17 @@ proc main*() =
         let source = readFile(file)
         problems.add jpegUsers(path, source)
         problems.add deflateUsers(path, source)
+    doAssert problems.len == 0, problems.join("\n")
+
+  block pdfOnlyFromMissingPdf:
+    doAssert pdfUsers("view/x.nim", "import nimPDFio\n").len == 1,
+      "missed nimPDFio import in view/"
+    doAssert pdfUsers("ui/imgui/x.nim", "import nimPDFio/parser\n").len == 1
+    doAssert pdfUsers("core/missingpdf.nim", "import nimPDFio\n").len == 0
+    var problems: seq[string] = @[]
+    for file in walkDirRec(srcDir):
+      if file.endsWith(".nim"):
+        problems.add pdfUsers(file.relativePath(srcDir), readFile(file))
     doAssert problems.len == 0, problems.join("\n")
 
   block projOnlyFromCoords:
