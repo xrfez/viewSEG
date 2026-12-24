@@ -3,6 +3,7 @@
 ## Seen to fail: with the decimation keeping only the sample of largest magnitude
 ## (the old `peakBins`), "tone is drawn at 0 dB" saw -17 dB, "narrow line" saw a level
 ## near the noise, and "deep notch" saw no notch.
+## With the spectrogram's non-finite trace exclusion removed, "spectrogram: used 8, left out 0".
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, fkanalysis, panels, processing, spectra, state, viewport]
@@ -102,17 +103,6 @@ proc main*() =
     let mid = img.cols div 2
     doAssert img.valueAt(mid, 0) < -40, "0 Hz row of a middle frame: " & $img.valueAt(mid, 0)
     doAssert "mean removed" notin sg.note, sg.note
-    # Phase spectrum: DC 5 + a cosine on 97.66 Hz (1000 x 2 ms).
-    var y = newSeq[float32](1000)
-    for i in 0 ..< y.len: y[i] = float32(5 + cos(2 * PI * 97.65625 * float64(i) * 0.002))
-    let ph = phaseOf(y, "y", 2.0, AnalysisParams(phaseWithinDb: 40))
-    let db = ph.plots[0].curves[0].ys
-    var top = 0
-    for k in 0 ..< db.len:
-      if db[k] > db[top]: top = k
-    doAssert abs(ph.plots[0].xs[top] - 97.65625) < 1.5, "the peak is at " & $ph.plots[0].xs[top]
-    doAssert db[0] < -30, "the direct current reads " & $db[0] & " dB"
-    doAssert "mean removed" notin ph.note, ph.note
     # f-k: DC 4 + a dipping 30 Hz event on 8 traces, 25 m apart.
     var rows: seq[seq[float32]]
     for i in 0 ..< 8:
@@ -131,6 +121,28 @@ proc main*() =
     doAssert "mean removed" in fk.note, fk.note
 
   withFixtures fx:
+    block fftRemovesTheMean:
+      # A 97.65625 Hz cosine with a DC offset.
+      var y = newSeq[float32](1000)
+      for i in 0..<y.len:
+        y[i] = float32(5 + cos(2 * PI * 97.65625 * float64(i) * 0.002))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.open(fx.tracesSegy("offset.sgy", [y]))
+      let w = st.fft(@[st.sessions[0].base], SpectrumDisplay(phase: true))
+      let sw = st.spectra[w]
+      let amplitude = sw.spectrumPlot(EverforestDark)
+      let phase = sw.phasePlot(EverforestDark)
+      doAssert amplitude.curves.len == 1 and phase.curves.len == 1,
+        "a one-trace FFT must draw amplitude and phase"
+      let db = amplitude.curves[0].ys
+      var top = 0
+      for k in 0..<db.len:
+        if db[k] > db[top]: top = k
+      doAssert abs(amplitude.xs[top] - 97.65625) < 1.5, "the peak is at " & $amplitude.xs[top]
+      doAssert db[0] < -30, "the direct current reads " & $db[0] & " dB"
+      doAssert "mean removed" notin sw.summaryText, sw.summaryText
+
     block lateArrivalPhase:
       var spike = newSeq[float32](1000)
       spike[700] = 1 # 1400 ms at 2 ms
@@ -309,8 +321,8 @@ proc main*() =
         else:
           doAssert r.used == 7 and r.leftOut == 1 and r.notNumber == 1,
             $view & ": used " & $r.used & ", left out " & $r.leftOut
-      # a Phase spectrum of the bad trace alone has nothing to use
-      st.apply Command(kind: ckOpenPlot, plotView: avPhase, plotTraces: @[base + 3])
+      # A Spectrogram of the bad trace alone has nothing to use.
+      st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[base + 3])
       let w = st.plots.high
       doAssert st.settle(st.answered(w) and not st.plots[w].waiting)
       doAssert st.plots[w].result.leftOut == 1 and

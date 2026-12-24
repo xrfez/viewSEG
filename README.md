@@ -131,11 +131,10 @@ or SEG-D with your edits and trace rules applied, and
 [reusable binary header sets](docs/user/binary-header.md). The default provenance header records when
 the trace headers store positions from the project's survey.
 
-**Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) of any window
-of traces, live as you move, and [more plots](docs/user/plots.md): spectrogram, f-k,
-envelope, cross-correlation and others. See the [plot-window guide](docs/plot-window.md#new-plot)
-for per-trace match verdicts, warnings, [Explain](docs/user/plots.md) and how plots identify
-the reference used for each result.
+**Spectra and analysis.** [Amplitude spectra](docs/user/QUICKSTART.md#spectra) update live, and
+the FFT window can show amplitude and phase for one trace. The [plot-window guide](docs/plot-window.md#new-plot)
+covers spectrogram, f-k, envelope and cross-correlation, including match verdicts,
+warnings and [Explain](docs/user/plots.md).
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 

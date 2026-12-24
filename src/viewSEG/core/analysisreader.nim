@@ -523,10 +523,9 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
         let viewWsPtr = if a.correlated == nil: nil else: addr viewWs
         if not p.readRows(f, a.path, list, a.id, rows, failed, notNumber, a.correlated,
             viewWsPtr): return false
-        # A Spectrogram and a Phase spectrum leave out a trace with a sample that is not a
-        # number, and count it, as an FFT window does. An f-k keeps its row (as zeros: its
-        # spacing and units stay) and counts it; the others draw it as 0.
-        let leaveOut = a.view in {avSpectrogram, avPhase}
+        # A Spectrogram leaves out traces with non-finite samples, as an FFT window does.
+        # An f-k keeps those rows as zeros and counts them. Other views draw zeros.
+        let leaveOut = a.view == avSpectrogram
         var kept: seq[seq[float32]] = @[]
         var keptNames: seq[string] = @[]
         var keptList: seq[int] = @[]
@@ -603,10 +602,6 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
               let subject = if a.params.fileReference: refName else: "The project's reference"
               answer.referenceMethod = (subject & " is " & StartsTogether & ". " &
                 answer.referenceMethod).strip
-          of avPhase:
-            let n = (answer.leftOut, answer.atOtherInterval)
-            answer = phaseOf(kept[0], keptNames[0], dtMs, a.params)
-            (answer.leftOut, answer.atOtherInterval) = n
           of avCorrelation:
             # the chosen reference only, read raw (an archive file) or cut from
             # the record's own trace; none is said and nothing is drawn

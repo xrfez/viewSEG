@@ -1,7 +1,7 @@
 ## A reversed trace is reversed in every graph, with no option to leave it
 ## out (`samples/land/shots.sgy`, `samples/vib/vib_uncorrelated.sgd`):
 ##
-## - reversing one trace moves that trace's phase spectrum and instantaneous
+## - reversing one trace moves that trace's FFT phase and instantaneous
 ##   phase by 180 degrees, turns its correlation peak into a trough of the
 ##   same size, and leaves the amplitude spectrum, the envelope, the
 ##   spectrogram and the neighbours alone;
@@ -154,9 +154,6 @@ proc main*() =
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
     let envBefore = st.plots[env].result.plots[0].curves[1].ys
     let instBefore = st.plots[env].result.plots[1].curves[0].ys
-    let phase = st.openPlot(avPhase, @[base + 1])
-    let phaseBefore = st.plots[phase].result.plots[1].curves[0].ys
-    let phaseAmp = st.plots[phase].result.plots[0].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-land-" & $getCurrentProcessId()),
       base + 4, "land ref")
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
@@ -193,13 +190,6 @@ proc main*() =
     let inst = shifted180(instBefore, st.plots[env].result.plots[1].curves[0].ys)
     doAssert inst.n > 8 and inst.ok > inst.n * 9 div 10,
       "the instantaneous phase did not move 180 degrees: " & $inst.ok & " of " & $inst.n
-    doAssert st.settle(st.plots[phase].result.gen == st.plots[phase].asked and
-      not st.plots[phase].waiting)
-    doAssert closeSeq(phaseAmp, st.plots[phase].result.plots[0].curves[0].ys, 1e-3),
-      "the phase spectrum's amplitude changed"
-    let ph = shifted180(phaseBefore, st.plots[phase].result.plots[1].curves[0].ys)
-    doAssert ph.n > 8 and ph.ok > ph.n * 9 div 10, "the phase plot did not move 180 degrees: " &
-      $ph.ok & " of " & $ph.n
     doAssert st.settle(st.plots[corr].result.gen == st.plots[corr].asked and not st.plots[corr].waiting)
     doAssert st.plots[corr].result.problem == "", st.plots[corr].result.problem
     doAssert negated(corrBefore, st.plots[corr].result.coeff(1)),
@@ -260,7 +250,7 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     let base = st.sessions[0].base
     let spec = st.spectrumOf(@[base + 1])
-    let plot = st.openPlot(avPhase, @[base + 1])
+    let plot = st.openPlot(avEnvelope, @[base + 1])
     let asksS = st.spectra[spec].asks
     let asksP = st.plots[plot].asks
     st.reverse(@[base + 1], true)
@@ -319,8 +309,6 @@ proc main*() =
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
     let envBefore = st.plots[env].result.plots[0].curves[1].ys
     let instBefore = st.plots[env].result.plots[1].curves[0].ys
-    let phase = st.openPlot(avPhase, @[base + 1])
-    let phaseBefore = st.plots[phase].result.plots[1].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-all-" & $getCurrentProcessId()),
       base + 4, "all ref")
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
@@ -328,13 +316,12 @@ proc main*() =
     let neighCorr = st.plots[corr].result.coeff(0)
     let asksS = st.spectra[spec].asks
     let asksE = st.plots[env].asks
-    let asksP = st.plots[phase].asks
     let asksC = st.plots[corr].asks
     st.reverseAll(true)
     doAssert st.settle(st.answered and st.spectra[spec].asks > asksS and
-      st.plots[env].asks > asksE and st.plots[phase].asks > asksP and
+      st.plots[env].asks > asksE and
       st.plots[corr].asks > asksC and not st.spectra[spec].waiting and
-      not st.plots[env].waiting and not st.plots[phase].waiting and not st.plots[corr].waiting),
+      not st.plots[env].waiting and not st.plots[corr].waiting),
       "an open window did not ask again when reverse-all was set"
     doAssert negated(f64(beforeTile.rowOf(1)), f64(st.tiles(0)[^1].rowOf(1)), 1e-4),
       "the plot did not reverse every trace"
@@ -352,10 +339,6 @@ proc main*() =
       "reverse-all did not move the instantaneous phase: " & $inst.ok & " of " & $inst.n
     doAssert saysAll(st.plots[env].reverseLine), st.plots[env].reverseLine
     doAssert not listsTraces(st.plots[env].reverseLine), st.plots[env].reverseLine
-    let ph = shifted180(phaseBefore, st.plots[phase].result.plots[1].curves[0].ys)
-    doAssert ph.n > 8 and ph.ok > ph.n * 9 div 10,
-      "reverse-all did not move the phase plot: " & $ph.ok & " of " & $ph.n
-    doAssert saysAll(st.plots[phase].reverseLine), st.plots[phase].reverseLine
     # the chosen reference stays as stored, so reverse-all of the traces flips
     doAssert negated(corrBefore, st.plots[corr].result.coeff(1)),
       "reverse-all did not flip the correlation"
@@ -365,10 +348,9 @@ proc main*() =
     doAssert "reference, Trace" notin st.plots[corr].result.note, st.plots[corr].result.note
     # undo asks again and puts the phase back
     let asksS1 = st.spectra[spec].asks
-    let asksP1 = st.plots[phase].asks
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
-    doAssert st.settle(st.spectra[spec].asks > asksS1 and st.plots[phase].asks > asksP1 and
-      not st.spectra[spec].waiting and not st.plots[phase].waiting),
+    doAssert st.settle(st.spectra[spec].asks > asksS1 and
+      not st.spectra[spec].waiting),
       "an open window did not ask again when reverse-all was undone"
     doAssert "reversed" notin st.spectra[spec].filterText, st.spectra[spec].filterText
     doAssert closeSeq(plainPhase, st.spectra[spec].spectrum.rawPhase, 1e-3),
@@ -395,8 +377,6 @@ proc main*() =
     # the trace's own phase (a reference chosen below would make it a difference)
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
     let instBefore = st.plots[env].result.plots[1].curves[0].ys
-    let phase = st.openPlot(avPhase, @[base + 1])
-    let phaseBefore = st.plots[phase].result.plots[1].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-cancel-" & $getCurrentProcessId()),
       base + 4, "cancel ref")
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
@@ -405,10 +385,10 @@ proc main*() =
     let neighBefore = st.plots[corr].result.coeff(0)
     st.reverse(@[base + 1], true)
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[env].waiting and
-      not st.plots[phase].waiting and not st.plots[corr].waiting)
+      not st.plots[corr].waiting)
     st.reverseAll(true)
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[env].waiting and
-      not st.plots[phase].waiting and not st.plots[corr].waiting)
+      not st.plots[corr].waiting)
     doAssert closeSeq(plainPhase, st.spectra[spec].spectrum.rawPhase, 1e-3),
       "reverse-all did not cancel the per-trace reversal in the spectrum"
     doAssert closeSeq(plainAmp, st.spectra[spec].spectrum.raw, 1e-4),
@@ -420,9 +400,6 @@ proc main*() =
     doAssert inst.ok < inst.n div 10, "the instantaneous phase stayed flipped: " & $inst.ok &
       " of " & $inst.n
     doAssert "reversed" notin st.plots[env].reverseLine, st.plots[env].reverseLine
-    doAssert closeSeq(phaseBefore, st.plots[phase].result.plots[1].curves[0].ys, 1e-3),
-      "reverse-all did not cancel the reversal in the phase plot"
-    doAssert "reversed" notin st.plots[phase].reverseLine, st.plots[phase].reverseLine
     # trace 2 cancels (as recorded); the neighbour stays reversed; the reference
     # stays as stored, so trace 2's coefficient holds and the neighbour's flips
     doAssert closeSeq(corrBefore, st.plots[corr].result.coeff(1), 1e-3),
@@ -439,7 +416,7 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     let base = st.sessions[0].base
     let spec = st.spectrumOf(@[base + 1])
-    let plot = st.openPlot(avPhase, @[base + 1])
+    let plot = st.openPlot(avEnvelope, @[base + 1])
     st.apply Command(kind: ckSpectrumDisplay, spectrum: st.spectra[spec].id,
       spectrumShow: st.spectra[spec].display, frozen: true)
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[plot].id, plotParams: st.plots[
@@ -459,7 +436,7 @@ proc main*() =
     doAssert st.spectra[spec].asks == asksS and st.plots[plot].asks == asksP,
       "a frozen window asked again when reverse-all was undone"
     doAssert closeSeq(phaseBefore, st.plots[plot].result.plots[1].curves[0].ys, 1e-6),
-      "a frozen phase plot moved"
+      "a frozen envelope phase moved"
     # redo of a frozen window holds too
     st.reverseAll(true)
     doAssert st.settle(not st.plots[plot].waiting)

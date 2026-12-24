@@ -734,7 +734,7 @@ type
         ## `state`'s `plots` lists them)
       plotView*: AnalysisView
         ## ckOpenPlot: what it shows: a spectrogram, the envelope and
-        ## instantaneous phase, the phase spectrum, a cross-correlation
+        ## instantaneous phase, a cross-correlation
       plotOf*: PanelId
         ## ckOpenPlot: the panel whose file and filters it is of (1: the
         ## Seismic window)

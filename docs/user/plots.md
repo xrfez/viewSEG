@@ -74,26 +74,6 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Careful.** The window is shorter at the ends of the trace. An abrupt sweep end can show its final frequency briefly into the tail. A strong harmonic can pull the estimate away from the sweep frequency.
 
-## Phase spectrum: amplitude
-
-**Shows.** Amplitude in dB below its peak (0 dB at the top) against frequency in Hz.
-
-**Computed from.** The first trace chosen. The whole trace, its mean removed, with no taper, zero padded to four times its length; phase is drawn only where this curve is within the dB set above dB of its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
-
-**Reading it.** It tells where the phase below can be trusted: the phase means something only where the amplitude is high.
-
-**Careful.** The whole trace is used, not the part shown in the Seismic window.
-
-## Phase spectrum: phase
-
-**Shows.** Phase in degrees up, against frequency in Hz across, for one trace. The phase followed along frequency without jumps: a delay is a straight slope, a sweep a curve.
-
-**Computed from.** The first trace chosen. Phase from the trace's first sample (the trace's mean removed, then zero-padded to 4 times its length), drawn where the amplitude is within the dB set above dB of its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
-
-**Reading it.** A straight slope means a pure time delay; a flat line none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the recorded reference in the vibrator signature plot.
-
-**Careful.** Phase depends on where the trace starts. Where there is no line the amplitude is too low for the phase to mean anything.
-
 ## Cross-correlation: correlation
 
 **Shows.** How well each trace matches the reference, up (1 is the reference's own shape whatever its amplitude, -1 its mirror image), against the time shift in ms across, one line per trace and its envelope over it.
@@ -108,7 +88,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Amplitude ratio in dB up, against frequency in Hz across: each trace's amplitude over the reference's; 0 dB is the same amplitude.
 
-**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Drawn only where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
+**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Drawn only where the reference has energy, within 20 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
 **Reading it.** A flat line near 0 dB means the trace has the reference's spectrum. A line that falls with frequency means high frequencies are lost; a step shows a band that is weaker or stronger.
 
@@ -118,7 +98,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it. The plot shows phase after removing each trace's found time shift (a trace with no clear match or no peak is not shifted).
 
-**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Drawn where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
+**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Drawn where the reference has energy, within 20 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
 **Reading it.** A flat line at 0° means no phase difference. A straight slope means a time delay (a delay T reads -360° × frequency × T). A flat line at 180° means reversed polarity.
 

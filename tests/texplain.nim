@@ -6,7 +6,7 @@
 ##   added to `PlotKind` cannot be without them (the `case` is exhaustive),
 ##   and one with an empty text fails here (as `tshortcuts` does for keys);
 ## - every analysis view names its plots, and the panes of real results (an
-##   envelope, a phase spectrum, a correlation, a vibrator signature on
+##   envelope, a correlation, a vibrator signature on
 ##   samples/vib) are the kinds the view lists, in order;
 ## - the words follow the settings they name: the filters on and off, the
 ##   reference, the units, the picture of the phase, the scale, the display;
@@ -82,8 +82,7 @@ proc main*() =
     doAssert "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
       EnvelopeFrequencyGate & "." in explain(pkInstFrequency)
     doAssert "both traces pass the frequency gate" in explain(pkInstPhase, f)
-    doAssert "zero-padded to 4 times its length" in explain(pkPhase, f)
-    doAssert PhaseHelp in explain(pkPhase)
+    doAssert PhaseHelp in explain(pkSpectrumPhase)
     let frames = explain(pkSpectrogram, ExplainFacts(count: 2))
     for words in ["Each trace's mean is removed first.", "power average", "largest amplitude",
         "Hann"]:
@@ -109,8 +108,6 @@ proc main*() =
       ("envelope with no reference", avEnvelope, envelopeOf(late, "late", dt, 0, p)),
       ("envelope refused", avEnvelope, envelopeOf(late, "late", dt, 0, p, notUsed = "gone",
         haveReference = true)),
-      ("phase", avPhase, phaseOf(late, "late", dt, AnalysisParams(
-        phasePicture: ppDelayRemoved))),
       ("correlation of one", avCorrelation, correlationOf([("late", late)], sweep, "pilot",
         dt, p)),
       ("correlation of the reference", avCorrelation, correlationOf([("same", sweep)], sweep,
@@ -150,11 +147,10 @@ proc main*() =
     for i in 0 ..< x.len: x[i] = float32(sin(float64(i) * 0.1) * exp(-float64(i) / 400))
     let params = AnalysisParams()
     let env = windowOf(avEnvelope, envelopeOf(x, "trace 1", dt, 0))
-    let phase = windowOf(avPhase, phaseOf(x, "trace 1", dt, params))
     let corr = windowOf(avCorrelation, correlationOf([("trace 1", x)], x, "the reference", dt,
       params))
     let spec = windowOf(avSpectrogram, spectrogramOf([x], dt, 0, params))
-    for w in [env, phase, corr, spec]:
+    for w in [env, corr, spec]:
       doAssert w.result.problem.len == 0, w.result.problem
       let want = w.view.viewKinds
       if w.view == avSpectrogram:
@@ -224,7 +220,6 @@ proc main*() =
     for p in PhasePicture:
       f.picture = p
       doAssert PhaseMeaning[p] in explain(pkSpectrumPhase, f), $p
-      doAssert PhaseMeaning[p] in explain(pkPhase, f), $p
     # the reference
     f = ExplainFacts(live: true, reference: "chirp 8-80 Hz (FFID 1)", lagMs: 120)
     let against = explain(pkCorrelation, f)

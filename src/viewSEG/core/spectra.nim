@@ -239,9 +239,8 @@ type
 const
   PhaseStep* = 4
     ## the phase's grid is this many times finer than the bins (the trace
-    ## zero-padded to `PhaseStep` times the FFT's length), as New plot's Phase
-    ## spectrum pads, so the unwrap does not alias for an arrival at any time in
-    ## the window
+    ## zero-padded to `PhaseStep` times the FFT's length) so arrivals late in
+    ## the window unwrap correctly
   LiveSpectrum* = 0 ## the live panel's id
   MaxSpectrumTraces* = 4096
     ## traces a spectrum averages at most: more chosen are taken evenly

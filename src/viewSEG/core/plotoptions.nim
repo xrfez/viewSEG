@@ -3,7 +3,7 @@
 ## settings file keeps (`Settings.plotOptions`).
 ##
 ## Only a kind's own options are remembered: the spectrogram's frame, overlap,
-## floor and colour map; the phase spectrum's threshold and picture; the
+## floor and colour map; the
 ## correlation's lags; the vibrator signature's harmonics, masses and limits;
 ## the f-k's floor, colour map and Raw; the envelope's phase against the reference
 ## or of the trace itself; for the envelope, correlation and vibrator signature, whether a
@@ -16,7 +16,7 @@
 ## `builtin` puts the built-in values into one (Reset options).
 
 import std/math
-import analysis, colourmaps, phasepicture, phaseshow
+import analysis, colourmaps, phaseshow
 
 type
   SpectrogramOptions* = object
@@ -24,10 +24,6 @@ type
     overlap*: float64 = 75.0
     floorDb*: float64 = -60.0
     colourMap*: ColourMap = cmViridis
-
-  PhaseOptions* = object
-    phaseWithinDb*: float64 = 20.0
-    phasePicture*: PhasePicture = ppUnwrapped
 
   CorrelationOptions* = object
     maxLagMs*: float64 = 250.0
@@ -62,13 +58,12 @@ type
   PlotOptions* = object
     ## The remembered options, one set per kind that has any.
     spectrogram*: SpectrogramOptions
-    phase*: PhaseOptions
     correlation*: CorrelationOptions
     envelope*: EnvelopeOptions
     vibrator*: VibratorOptions
     fk*: FkOptions
 
-const OptionViews* = {avSpectrogram, avEnvelope, avPhase, avCorrelation, avVibrator, avFk}
+const OptionViews* = {avSpectrogram, avEnvelope, avCorrelation, avVibrator, avFk}
   ## the kinds of plot that have options to remember
 
 func `==`*(a, b: PlotOptions): bool =
@@ -94,8 +89,6 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
   of avSpectrogram:
     result.spectrogram = SpectrogramOptions(windowMs: p.windowMs, overlap: p.overlap,
       floorDb: p.floorDb, colourMap: p.colourMap)
-  of avPhase:
-    result.phase = PhaseOptions(phaseWithinDb: p.phaseWithinDb, phasePicture: p.phasePicture)
   of avCorrelation: result.correlation = CorrelationOptions(maxLagMs: p.maxLagMs,
     phaseShow: p.phaseShow)
   of avEnvelope: result.envelope = EnvelopeOptions(phaseAgainst: p.phaseAgainst,
@@ -117,7 +110,6 @@ func remember*(o: var PlotOptions; view: AnalysisView; p: AnalysisParams) =
   let got = p.optionsOf(view)
   case view
   of avSpectrogram: o.spectrogram = got.spectrogram
-  of avPhase: o.phase = got.phase
   of avCorrelation: o.correlation = got.correlation
   of avEnvelope: o.envelope = got.envelope
   of avVibrator: o.vibrator = got.vibrator
@@ -132,8 +124,6 @@ func applied*(o: PlotOptions; view: AnalysisView; p: AnalysisParams): AnalysisPa
     (result.windowMs, result.overlap, result.floorDb, result.colourMap) =
       (o.spectrogram.windowMs, o.spectrogram.overlap, o.spectrogram.floorDb,
        o.spectrogram.colourMap)
-  of avPhase:
-    (result.phaseWithinDb, result.phasePicture) = (o.phase.phaseWithinDb, o.phase.phasePicture)
   of avCorrelation: (result.maxLagMs, result.phaseShow) = (o.correlation.maxLagMs,
       o.correlation.phaseShow)
   of avEnvelope: (result.phaseAgainst, result.phaseShow) = (o.envelope.phaseAgainst,

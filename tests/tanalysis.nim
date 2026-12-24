@@ -7,11 +7,6 @@
 ##   bin), and the image is in dB from its largest amplitude, 0 at the top;
 ## - envelope: of `A(t)·cos(2π·f·t)` with a slow Gaussian `A`, the envelope
 ##   is `A` and the instantaneous frequency `f` away from the ends;
-## - phase spectrum: an impulse at sample m has the phase `-360·f·m·dt`
-##   (degrees, unwrapped) where the amplitude is within the threshold, and
-##   none (NaN) where it is not; wrapped, it stays within ±180; of a linear
-##   sweep over most of its trace, the unwrapped phase falls all the way
-##   and by the sweep's own amount;
 ## - cross-correlation: a Ricker wavelet delayed 40 ms against itself peaks
 ##   at +40 ms, scaled by 0.5 its amplitude ratio is -6 dB in band, and
 ##   none is given where the reference has no energy (past 150 Hz).
@@ -26,13 +21,8 @@
 ## Seen to fail: with the frames' times taken at their start rather than
 ## their centre, "frame 4: peak 31.25 Hz, the chirp at 17.6"; with the
 ## instantaneous frequency not divided by the two samples' span, "frequency
-## 60.00009145758993 at 1000.0 ms, want 30.0"; with the unwrap's offset not
-## kept between bins, "phase at 6.8359375 Hz: 177.89..., want -182.109375";
-## with the comparison not cut to the reference's band, "a ratio at 150.39
-## Hz: -6.02" (noise read as a ratio); with the phase's transform not
-## zero-padded (the power of two past the trace), "the phase rises from
-## -102735.49838558499 at 77.63671875 Hz to -102555.57570173252 at
-## 77.69775390625 Hz" (the unwrap aliases past half the trace's length);
+## 60.00009145758993 at 1000.0 ms, want 30.0"; with the comparison not cut
+## to the reference's band, "a ratio at 150.39 Hz: -6.02" (noise read as a ratio);
 ## with the spectrogram's mean not removed, "a direct-current offset changed
 ## the spectrogram: peak at 7.8125 Hz"; with an empty trace left out of the
 ## average, "the spectrogram used 1 traces, not 2"; with a short trace's
@@ -62,8 +52,8 @@ const DtMs = 2.0
 func near(a, b, tol: float64): bool = abs(a - b) <= tol
 
 const
-  NotedViews = [avSpectrogram, avEnvelope, avPhase, avCorrelation]
-  CorrelationAt = 3 ## where `NotedViews` has the correlation
+  NotedViews = [avSpectrogram, avEnvelope, avCorrelation]
+  CorrelationAt = NotedViews.find(avCorrelation)
 
 proc plotResults(st: var AppState; first, count: int; filtered: bool): seq[AnalysisResult] =
   ## What a window of each of `NotedViews` answers for `count` traces from `first`, in
@@ -328,95 +318,6 @@ proc main*() =
     let signedText = "largest " & formatFloat(signedLargest, ffDecimal, 1) & "°"
     doAssert signedText in signed.plots[1].aside and signedText in signed.note, signed.note
 
-  block phaseOfAnImpulse:
-    let n = 512
-    let m = 37
-    var x = newSeq[float32](n)
-    x[m] = 1
-    # an impulse's amplitude is flat: every bin within 20 dB, the phase a line
-    let r = phaseOf(x, "impulse", DtMs, AnalysisParams(phaseWithinDb: 20,
-      phasePicture: ppUnwrapped))
-    doAssert r.problem == ""
-    let hz = r.plots[1].xs
-    let ph = r.plots[1].curves[0].ys
-    # The trace's mean is removed: that adds the boxcar's sinc, whose size against
-    # the impulse's flat amplitude is 1/(π·f·T) radians at most.
-    let span = float64(n) * DtMs / 1000
-    for k in 1 ..< hz.len - 1:
-      let want = -360 * hz[k] * float64(m) * DtMs / 1000
-      let slack = 1e-3 + 360 / (PI * PI * hz[k] * span)
-      doAssert abs(ph[k] - want) <= slack,
-        "phase at " & $hz[k] & " Hz: " & $ph[k] & ", want " & $want
-    let wrapped = phaseOf(x, "impulse", DtMs, AnalysisParams(phasePicture: ppSigned))
-    var lo, hi = 0.0
-    for v in wrapped.plots[1].curves[0].ys:
-      if not v.isNaN:
-        lo = min(lo, v)
-        hi = max(hi, v)
-    doAssert hi - lo <= 360 + 1e-3, "the signed picture spans a turn at most: " & $(lo, hi)
-    # a band-limited pulse: no phase where its amplitude is 20 dB under its peak
-    var y = newSeq[float32](n)
-    for i in 0 ..< n:
-      let t = (float64(i - 200) * DtMs / 1000) * PI * 25
-      y[i] = float32((1 - 2 * t * t) * exp(-t * t)) # a 25 Hz Ricker
-    let rp = phaseOf(y, "ricker", DtMs, AnalysisParams(phaseWithinDb: 20))
-    let db = rp.plots[0].curves[0].ys
-    let yp = rp.plots[1].curves[0].ys
-    var shown, hidden = 0
-    for k in 0 ..< db.len:
-      if db[k] >= -20:
-        doAssert not yp[k].isNaN
-        inc shown
-      else:
-        doAssert yp[k].isNaN, "a phase at " & $db[k] & " dB"
-        inc hidden
-    doAssert shown > 5 and hidden > 5, $(shown, hidden)
-    doAssert unwrapWhere([170.0, -170, -150, 170], [true, true, true, true]) ==
-      @[170.0, 190, 210, 170]
-
-  block phaseOfALongSweep:
-    # A linear up-sweep (8 to 110 Hz) over 12 s of a 12.5 s trace: frequency
-    # f arrives at t(f) = 12·(f - 8)/102 s, so the phase falls with
-    # frequency all the way (its slope is -360°·t(f)), steeper and steeper,
-    # past half the trace's length: the unwrap must not alias there.
-    let n = 6251
-    let (f0, f1, T) = (8.0, 110.0, 12.0)
-    var x = newSeq[float32](n)
-    for i in 0 ..< n:
-      let t = float64(i) * DtMs / 1000
-      if t <= T:
-        let taper = min(1.0, min(t, T - t) / 0.25) # 250 ms ramps
-        x[i] = float32(taper * sin(2 * PI * (f0 * t + (f1 - f0) / (2 * T) * t * t)))
-    let r = phaseOf(x, "sweep", DtMs, AnalysisParams(phaseWithinDb: 20,
-      phasePicture: ppUnwrapped))
-    doAssert r.problem == "", r.problem
-    let hz = r.plots[1].xs
-    let ph = r.plots[1].curves[0].ys
-    var last = NaN
-    var lastHz = NaN
-    var shown = 0
-    for k in 0 ..< hz.len:
-      if not ph[k].isNaN:
-        inc shown
-        if not last.isNaN:
-          doAssert ph[k] < last, "the phase rises from " & $last & " at " & $lastHz &
-            " Hz to " & $ph[k] & " at " & $hz[k] & " Hz"
-        (last, lastHz) = (ph[k], hz[k])
-    doAssert shown > 100, $shown & " bins shown"
-    # and it is the sweep's: from 12 to 100 Hz it falls by 360°·∫t(f)df,
-    # within 1 %
-    var at100 = -1
-    for k in 0 ..< hz.len:
-      if at100 < 0 and hz[k] >= 100: at100 = k
-    var firstK = -1
-    for k in 0 ..< hz.len:
-      if firstK < 0 and not ph[k].isNaN and hz[k] >= 12: firstK = k
-    proc integral(f: float64): float64 = T * (f - f0) * (f - f0) / (2 * (f1 - f0))
-    let want = -360 * (integral(hz[at100]) - integral(hz[firstK]))
-    let got = ph[at100] - ph[firstK]
-    doAssert abs(got - want) < 0.01 * abs(want), "the phase falls " & $got & "° from " &
-      $hz[firstK] & " to " & $hz[at100] & " Hz, the sweep's " & $want & "°"
-
   block correlationLag:
     let n = 1001
     var r, s, half = newSeq[float32](n)
@@ -499,9 +400,7 @@ proc main*() =
       let (one, eight) = (seen[0], seen[1])
       doAssert eight[0].note == one[0].note & ", 8 traces", eight[0].note & " / " & one[0].note
       doAssert one[1].note.len > 0, "an envelope against a reference has no note"
-      for i in [1, 2]:
-        doAssert eight[i].note == one[i].note, $one[i].view & ": " & eight[i].note & " / " &
-          one[i].note
+      doAssert eight[1].note == one[1].note, eight[1].note & " / " & one[1].note
       let lines = one[CorrelationAt].note.splitLines
       doAssert lines.len == 2 and "best match 1.00 at +2.0 ms" in lines[1],
         one[CorrelationAt].note

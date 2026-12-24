@@ -1051,8 +1051,8 @@ says what did not go as asked: a trace shorter than its reference or ending earl
 that did not run, traces that ran their own filter instead of the plot's. The note is a
 fixed few numbers per plot, the same whatever the count of traces or filters: a
 Spectrogram's frame, hop and count of traces; an Envelope's mean and largest phase against
-its reference (or that the reference was not used, or that none is chosen); a Phase
-spectrum's fitted delay; a Cross-correlation's lag span and sample interval, and for one
+its reference (or that the reference was not used, or that none is chosen); a Cross-correlation's
+lag span and sample interval, and for one
 trace its match, shift and turn. Open **Explain** on a plot for the method,
 including the reference timing and any padding. Every plot that compares with a project's
 reference states that the reference is taken to start with the trace. The FFT line gives
@@ -1105,9 +1105,8 @@ one's is left out too, and counted "at another interval", as a spectrum window d
 trace with no sample interval of its own takes its file's, and is left out when it has
 none. Unless **Freeze** is on (the pin at the right of the first row of controls), a window
 follows the Seismic plot it was opened from, as the Spectrum panel does: the selection in
-the record on show, or, with no selection, what that view shows of the record (an envelope
-or a phase spectrum: its first trace; an f-k: its seismic traces; a vibrator signature:
-its recorded reference and the next channels). A new record, a sort, a kill or a restore, the plot's
+the record on show. With no selection, an envelope uses the first trace, an f-k uses
+the seismic traces, and a vibrator signature uses the recorded reference and the next channels. A new record, a sort, a kill or a restore, the plot's
 filters, a reversal, reverse-all and another file opened in the plot all work it out again. A file that cannot feed
 the view (a vibrator signature of a record with no recorded reference, or no aux reference on a seismic record) leaves the window open and says
 so, and a file that can brings the numbers back. Frozen, a window keeps the traces and the
@@ -1119,7 +1118,6 @@ settings works out from the traces it is frozen on.
 |---|---|---|---|
 | **Spectrogram** | the traces (several: their power average) | amplitude against time and frequency, in dB from the largest, in a density colour map, with its scale | `averageSpectrogramInto` |
 | **Envelope and instantaneous phase** | the first trace | the trace and its envelope; its instantaneous phase (°), or with a chosen reference the phase against it (trace minus reference, -180 to 180); its instantaneous frequency (Hz), with the reference's dim | `analyticInto`, `wrapDeg` |
-| **Phase spectrum** | the first trace | amplitude (dB) and phase against frequency | `amplitudeInto` |
 | **Cross-correlation** | each trace (up to 8) against a reference | the correlation coefficient and its envelope against lag; the amplitude ratio (dB) and phase difference (°) per frequency | `crossCorrelateInto`, `compareInto` |
 | **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to Ref; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded reference, the harmonics and a table per signal | `analyzeVibrators` |
 
@@ -1160,27 +1158,6 @@ right of that line's first row. A change works it out again.
   dB drawn, -60 at first) and the colour map (density's maps; viridis at first). Each
   frame is placed at its centre's time. Each trace's mean is removed first, so a direct
   current offset is not the brightest row.
-- **Phase spectrum:** the phase is drawn **only where the amplitude is within N dB of its
-  peak** (20 dB at first): elsewhere it is noise, a gap, and the unwrap starts again on
-  the far side from the last drawn value. The picture is **Unwrapped** at first.
-  Also offered: **Magnitude 0-180**
-  (the absolute value of the wrapped phase, axis fixed 0 to 180). **Signed +-180** is
-  the wrapped phase, with the same gaps. **Unwrapped** joins it along frequency, so a
-  delay is a straight line (`-360·f·τ` degrees) and the axis may be large. **Delay
-  removed** takes that line's best straight fit off (a pure time delay; the readout
-  says it in ms), which leaves a linear sweep as a parabola. The cursor reads the phase
-  as drawn and, unless the picture is signed, the signed value in brackets. A sweep's
-  phase climbs steeply because its delay grows with frequency; for vibrator QC, read
-  the phase against the recorded reference in the vibrator signature plot. The phase is from the
-  trace's first sample, of the whole trace, **its mean removed first** (as an FFT
-  window does, as **Explain** describes), untapered,
-  **zero-padded to 4 times its length**: between bins the phase of energy
-  arriving at time t steps 360°·t/(4T), at most a quarter turn for any t within the
-  trace (length T), so the unwrap cannot alias. Unpadded, a step passes half a turn once
-  t is past T/2, and a sweep's phase (which falls all the way) turned and rose there.
-  A trace with a sample that is not a number is left out and counted in the window's line of
-  words ("1 left out (killed, dead or unreadable; 1 with a sample that is not a number)"),
-  as the FFT window does, not drawn as 0; so are such traces of a spectrogram and an f-k.
 - **Cross-correlation:** the reference is the one chosen in View > Grids > Reference archive,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
   For a [trace of each record](user/references.md#a-trace-of-the-record), the bar
@@ -2392,9 +2369,8 @@ degrees, from the window's first sample, drawn under the amplitude). The picture
 **Unwrapped** at first; **Magnitude 0-180** (absolute value, axis fixed 0 to 180),
 **Signed +-180** and **Delay removed** are the other choices, kept with the window's
 other choices. The Unwrapped and Delay removed pictures are unwrapped on a grid 4 times finer
-than the bins (the trace zero-padded to 4 times the FFT's length, as the Phase spectrum
-plot does) and read at the bins, so an arrival late in the window (past half of the FFT's
-length) is not folded the wrong way. Where the amplitude is more than 60 dB below that curve's peak the phase is
+than the bins (the trace zero-padded to 4 times the FFT's length) and read at the bins,
+so arrivals past half the FFT's length unwrap correctly. Where the amplitude is more than 60 dB below that curve's peak the phase is
 not drawn, and the unwrap does not run across the gap. The readout gives the phase as
 drawn and, unless the picture is signed, the signed value in brackets; Delay removed
 also says the delay in ms. A sweep's phase climbs steeply because its delay grows with

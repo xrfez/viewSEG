@@ -59,6 +59,7 @@
 ## "Ignored \"run trace quality\": Choose a folder first..". With the stop left off a
 ## reason that has none, the clear-shot-log reply had no stop.
 ## Removing either survey refusal returns a successful reply for that CSV request.
+## With avPhase present, "the command schema still offers phase spectrum".
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -286,7 +287,7 @@ const
     ## not the default, unwrapped)
 
 const PlotShown = AnalysisParams(windowMs: 64, overlap: 50, floorDb: -80, colourMap: cmGrey,
-  phaseWithinDb: 30, phasePicture: ppSigned, maxLagMs: 100, fkRaw: true, phaseAgainst: paSelf,
+  maxLagMs: 100, fkRaw: true, phaseAgainst: paSelf,
   phaseShow: psSigned,
   reactionMassKg: 3500, baseplateMassKg: 1500, harmonics: 8, projectReference: false,
   tops: @[TopFrequency(reference: "a reference", hz: 180), TopFrequency(reference: RecordedKey &
@@ -298,7 +299,7 @@ const PlotShown = AnalysisParams(windowMs: 64, overlap: 50, floorDb: -80, colour
   rolesOpen: true, details: true, setupOpen: true, setupSet: true, targetPct: 50)
   ## the options of every kind of New plot window away from their defaults
 
-const PlotViews = [avSpectrogram, avEnvelope, avPhase, avCorrelation, avVibrator, avFk]
+const PlotViews = [avSpectrogram, avEnvelope, avCorrelation, avVibrator, avFk]
   ## the kinds of New plot window that have options
 
 const Filters = Processing(raw: true, aux: true, dc: dcTrend, band: pbBandPass, f1: 3, f2: 6,
@@ -306,6 +307,10 @@ const Filters = Processing(raw: true, aux: true, dc: dcTrend, band: pbBandPass, 
   ## filters with every field away from its default (raw is never kept)
 
 proc main*() =
+
+  block offeredPlots:
+    doAssert "phase spectrum" notin $commandSchema()["properties"]["plotView"],
+      "the command schema still offers phase spectrum"
 
   block oneStopOnARefusal:
     var st = initAppState()
@@ -588,6 +593,10 @@ proc main*() =
         $st.spectra[1].traces
       st.agent(%*{"kind": "close spectrum", "spectrum": st.spectra[1].id})
       doAssert st.spectra.len == 1
+      var applied = false
+      let retired = st.runCommand(fe, """{"kind":"open plot","plotView":"phase spectrum"}""",
+        applied)
+      doAssert not applied and st.plots.len == 0, retired
       st.agent(%*{"kind": "open plot", "plotView": "spectrogram"})
       doAssert st.plots.len == 1, "the agent's plot window: " & $st.plots.len
       st.agent(%*{"kind": "plot display", "plot": st.plots[0].id, "plotParams": {"windowMs": 64},

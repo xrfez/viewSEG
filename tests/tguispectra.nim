@@ -176,7 +176,10 @@ proc main*() =
     click("plot.menu.newplot")
     step("New plot lists the FFT", noop, proc (f: FrameInfo): bool =
       result = f.markOf("plot.menu.newplot.fft").size.x > 0
-      if result: doAssert f.markOf("plot.menu.fft").size.x == 0)
+      if result:
+        doAssert f.markOf("plot.menu.fft").size.x == 0
+        doAssert f.markOf("plot.menu.newplot.phase spectrum").size.x == 0,
+          "the trace menu still offers Phase spectrum")
     click("plot.menu.newplot.fft")
     step("the selection's FFT", noop, proc (f: FrameInfo): bool =
       result = f.core.spectra.len == 3 and not f.core.spectra[2].waiting and

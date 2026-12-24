@@ -110,7 +110,6 @@ proc everyFieldSet(): Settings =
     plotOptions: PlotOptions(
       spectrogram: SpectrogramOptions(windowMs: 64, overlap: 50, floorDb: -80,
         colourMap: cmRedBlack),
-      phase: PhaseOptions(phaseWithinDb: 30, phasePicture: ppSigned),
       correlation: CorrelationOptions(maxLagMs: 100),
       envelope: EnvelopeOptions(phaseAgainst: paSelf),
       vibrator: VibratorOptions(reactionMassKg: 3500, baseplateMassKg: 1500.5, harmonics: 7,

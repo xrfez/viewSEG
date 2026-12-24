@@ -22,8 +22,6 @@ const
   OverlapRange* = SettingRange(lo: 0, hi: 95, words: "from 0 to 95 %")
   FloorDbRange* = SettingRange(lo: -400, hi: 0, hiOpen: true,
     words: "from -400 to below 0 dB")
-  PhaseWithinRange* = SettingRange(lo: 0, loOpen: true, hi: 400,
-    words: "above 0 and at most 400 dB")
   LagMsRange* = SettingRange(lo: 0, loOpen: true, hi: MaxTimeMs,
     words: "above 0 and at most 3600000 ms")
   TimeMsRange* = SettingRange(lo: -MaxTimeMs, hi: MaxTimeMs,
@@ -76,8 +74,6 @@ func settingProblem*(p: AnalysisParams; view: AnalysisView; signature = false): 
     check("overlap", p.overlap, OverlapRange)
     check("floorDb", p.floorDb, FloorDbRange)
   of avEnvelope, avOrientation: discard
-  of avPhase:
-    check("phaseWithinDb", p.phaseWithinDb, PhaseWithinRange)
   of avCorrelation:
     check("maxLagMs", p.maxLagMs, LagMsRange)
   of avFk:

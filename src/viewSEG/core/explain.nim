@@ -39,8 +39,6 @@ type
     pkEnvelope = "Envelope: amplitude and envelope"
     pkInstPhase = "Envelope: instantaneous phase"
     pkInstFrequency = "Envelope: instantaneous frequency"
-    pkPhaseAmplitude = "Phase spectrum: amplitude"
-    pkPhase = "Phase spectrum: phase"
     pkCorrelation = "Cross-correlation: correlation"
     pkCorrelationRatio = "Cross-correlation: amplitude to the reference"
     pkCorrelationPhase = "Cross-correlation: phase to the reference"
@@ -374,30 +372,6 @@ func instFrequencyText(f: ExplainFacts): string =
       "can show its final frequency briefly into the tail. A strong harmonic can pull the " &
       "estimate away from the sweep frequency."))
 
-func phaseAmplitudeText(f: ExplainFacts): string =
-  join4(part("Shows", "Amplitude in dB below its peak (0 dB at the top) against frequency in Hz."),
-    part("Computed from", f.what("The first trace chosen."),
-      "The whole trace, its mean removed, with no taper, zero padded to four times its " &
-      "length; phase is drawn " &
-      "only where this curve is within " & (if known(f.withinDb): num(f.withinDb) else:
-    "the dB set above") & " dB of its peak.", f.filterClause, f.editsClause),
-    part("Reading it", "It tells where the phase below can be trusted: the phase means " &
-      "something only where the amplitude is high."),
-    part("Careful", "The whole trace is used, not the part shown in the Seismic window."))
-
-func phaseText(f: ExplainFacts): string =
-  join4(part("Shows", "Phase in degrees up, against frequency in Hz across, for one trace.",
-      PhaseMeaning[f.picture]),
-    part("Computed from", f.what("The first trace chosen."),
-      "Phase from the trace's first sample (the trace's mean removed, then zero-padded to " &
-      $PhasePadding & " times its length), " &
-      "drawn where the amplitude is within " & (if known(f.withinDb): num(f.withinDb) else:
-    "the dB set above") & " dB of its peak.", f.filterClause, f.editsClause),
-    part("Reading it", "A straight slope means a pure time delay; a flat line none. " &
-      PhaseHelp),
-    part("Careful", "Phase depends on where the trace starts. Where there is no line the " &
-      "amplitude is too low for the phase to mean anything."))
-
 func rawClause(f: ExplainFacts): string =
   ## The words of a window that compares traces with a reference: raw, and the reversal.
   var words = RawWords & " " & (if f.live and f.reversal.len > 0: closed(f.reversal)
@@ -435,7 +409,7 @@ func ratioText(f: ExplainFacts): string =
     part("Computed from", f.what("The traces chosen."), f.referenceWords,
       f.referenceMethod.orDefault(ReferenceStart),
       "Drawn only where the reference has energy, within " & (if known(f.withinDb):
-    num(f.withinDb) else: "the dB set above") & " dB of its peak.", f.rawClause),
+    num(f.withinDb) else: num(AnalysisParams().phaseWithinDb)) & " dB of its peak.", f.rawClause),
     part("Reading it", "A flat line near 0 dB means the trace has the reference's spectrum. " &
       "A line that falls with frequency means high frequencies are lost; a step shows a band " &
       "that is weaker or stronger."),
@@ -450,7 +424,7 @@ func ratioPhaseText(f: ExplainFacts): string =
     part("Computed from", f.what("The traces chosen."), f.referenceWords,
       f.referenceMethod.orDefault(ReferenceStart),
       "Drawn where the reference has energy, within " & (if known(f.withinDb): num(f.withinDb)
-    else: "the dB set above") & " dB of its peak.", f.rawClause),
+    else: num(AnalysisParams().phaseWithinDb)) & " dB of its peak.", f.rawClause),
     part("Reading it", "A flat line at 0° means no phase difference. A straight slope means " &
       "a time delay (a delay T reads -360° × frequency × T). A flat line at 180° means " &
       "reversed polarity."),
@@ -716,8 +690,6 @@ func explain*(kind: PlotKind; f = ExplainFacts()): string =
   of pkEnvelope: f.envelopeText
   of pkInstPhase: f.instPhaseText
   of pkInstFrequency: f.instFrequencyText
-  of pkPhaseAmplitude: f.phaseAmplitudeText
-  of pkPhase: f.phaseText
   of pkCorrelation: f.correlationText
   of pkCorrelationRatio: f.ratioText
   of pkCorrelationPhase: f.ratioPhaseText
@@ -746,7 +718,6 @@ func viewKinds*(v: AnalysisView): seq[PlotKind] =
   case v
   of avSpectrogram: @[pkSpectrogram]
   of avEnvelope: @[pkEnvelope, pkInstPhase, pkInstFrequency]
-  of avPhase: @[pkPhaseAmplitude, pkPhase]
   of avCorrelation: @[pkCorrelation, pkCorrelationRatio, pkCorrelationPhase]
   of avVibrator: @[pkVibPhase, pkVibForce, pkVibForceMB, pkVibFrequency, pkVibDistortion]
   of avFk: @[pkFk]
@@ -763,7 +734,6 @@ func kindOfPane*(v: AnalysisView; title: string): PlotKind =
     of "Instantaneous phase of the trace", "Phase against the reference": pkInstPhase
     of "Instantaneous frequency": pkInstFrequency
     else: pkEnvelope
-  of avPhase: (if title == "Phase": pkPhase else: pkPhaseAmplitude)
   of avCorrelation:
     case title
     of "Amplitude compared with the reference, by frequency": pkCorrelationRatio
@@ -788,7 +758,6 @@ func factsOf*(w: AnalysisWindow; units: UnitSystem): ExplainFacts =
   result = ExplainFacts(live: true, units: units, label: w.label, count: w.traces.len,
     filters: w.filters, own: w.ownLine, reversal: w.reverseLine, shift: w.shiftLine,
     referenceMethod: w.result.referenceMethod, phaseMethod: w.result.phaseMethod,
-    picture: p.phasePicture,
     phaseShow: p.phaseShow,
     windowMs: p.windowMs, overlap: p.overlap, floorDb: p.floorDb, withinDb: p.phaseWithinDb,
     lagMs: p.maxLagMs, reference: w.reference,

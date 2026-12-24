@@ -5,8 +5,7 @@
 ## - a cross-correlation of the seismic traces uses the chosen reference (the
 ##   record's pilot, stored), and each trace peaks at its delay (10, 20, 30,
 ##   40 ms); with none chosen it says so and draws nothing;
-## - a spectrogram of the pilot rises with the sweep; the envelope and the
-##   phase spectrum of a trace come back with their curves;
+## - a spectrogram of the pilot rises with the sweep and both envelope windows draw their curves;
 ## - not frozen, a window follows the plot it was opened from: new filters
 ##   ask again (and the note says what they are), a kill of one of its
 ##   traces asks again and leaves it out; frozen, it asks nothing;
@@ -23,6 +22,7 @@
 ## - a frozen window keeps the kills it was frozen with, a kill made after
 ##   the freeze not taken when a setting changes.
 ##
+## With the envelope's first-trace limit removed, "an envelope of @[2, 1]".
 ## Seen to fail: with a frozen window's kills taken from the plot again, "the
 ## kill made after the freeze is taken: (3, 1)"; with the agent's settings not
 ## judged, "plots.len == before + 1" (the zero window taken); with the trace with
@@ -41,6 +41,7 @@
 ## the cold file counted a read for each of the interval, plot and shift.
 ## With the map marked cut, the same fallback raised SegTruncatedError.
 ## Stopping at the first unknown interval refused a shift with a usable second trace.
+## Without the Envelope first-trace limit, "an envelope of @[2, 1]".
 ## Without the index check a past-end trace raised IndexDefect. Without the
 ## interval check a missing SEG-2 keyword gave NaN instead of zero.
 
@@ -311,7 +312,7 @@ proc main*() =
         "unfrozen, it did not take the selection: " & $st.plots[0].traces
 
     block otherViews:
-      for v in [avSpectrogram, avEnvelope, avPhase]:
+      for v in [avSpectrogram, avEnvelope, avEnvelope]:
         st.apply Command(kind: ckOpenPlot, plotView: v, plotTraces: @[s.base])
       doAssert st.plots.len == 4
       doAssert st.settle(st.answered(1) and st.answered(2) and st.answered(3))
@@ -326,7 +327,7 @@ proc main*() =
       let late = int((1700 - img.x0) / img.dx)
       doAssert peakHz(late) > peakHz(early) + 20, "the sweep does not rise: " & $peakHz(early) &
         " Hz at 300 ms, " & $peakHz(late) & " at 1700"
-      doAssert st.plots[2].result.plots.len == 3 and st.plots[3].result.plots.len == 2
+      doAssert st.plots[2].result.plots.len == 3 and st.plots[3].result.plots.len == 3
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[s.base + 2,
         s.base + 1])
       doAssert st.plots[^1].traces == @[s.base + 2], "an envelope of " & $st.plots[^1].traces
@@ -590,12 +591,6 @@ proc main*() =
       st.apply Command(kind: ckOpenPlot, plotView: avFk, plotTraces: @[s.base],
         plotParams: huge)
       doAssert st.plots.len == before + 1 and "fkFromMs must be" in st.log.lastText,
-        st.log.lastText
-      huge = AnalysisParams()
-      huge.phaseWithinDb = 1e300
-      st.apply Command(kind: ckOpenPlot, plotView: avPhase, plotTraces: @[s.base],
-        plotParams: huge)
-      doAssert st.plots.len == before + 1 and "phaseWithinDb must be" in st.log.lastText,
         st.log.lastText
       huge = AnalysisParams()
       huge.floorDb = -1e300

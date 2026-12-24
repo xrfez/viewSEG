@@ -33,7 +33,7 @@ type
     done: proc (f: FrameInfo): bool
 
 const Buttons = ["Open file", "Open folder", "Reopen with options", "Close file", "Undo", "Redo", "FFT",
-  "Spectrogram", "Envelope and instantaneous phase", "Phase spectrum", "Cross-correlation",
+  "Spectrogram", "Envelope and instantaneous phase", "Cross-correlation",
   "Vibrator signature", "f-k", "Node orientation", "Files", "Records", "Map", "Headers",
   "Spectrum", "Aux", "Messages", "Jobs", "Shot log", "Imported Survey", "Trace rules",
   "Reference archive", "Missing traces", "Trace quality", "Vibrator QC"]

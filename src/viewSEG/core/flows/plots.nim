@@ -1352,7 +1352,7 @@ proc codeRolesIn(s: Session; fileTraces: openArray[int]; roles: VibRoles;
 
 proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[int];
     order: openArray[int] = []) =
-  # An envelope or phase spectrum keeps the first chosen trace. A vibrator signature
+  # An envelope keeps the first chosen trace. A vibrator signature
   # opened on one trace takes the record's coded traces when its first traces carry
   # the vibrator codes. Outside a signature file, it adds traces after the first coded
   # trace up to `MaxVibratorTraces`. Without codes it takes the chosen trace and the next
@@ -1361,7 +1361,7 @@ proc shapeOpened(state: AppState; view: AnalysisView; i: int; traces: var seq[in
   # first traces side by side and other views keep evenly spaced traces.
   if traces.len == 0 or i < 0: return
   let s = state.sessions[i]
-  if view in {avEnvelope, avPhase} and traces.len > 1: traces.setLen 1
+  if view == avEnvelope and traces.len > 1: traces.setLen 1
   if view == avVibrator:
     if traces.len == 1:
       let g = s.gatherOf(traces[0])
@@ -1725,8 +1725,8 @@ proc openPlot*(state: var AppState; cmd: Command) =
   ## pointer). A node orientation, when no traces are named, takes the
   ## traces the plot shows, in its order, whatever is selected. With nothing
   ## to show, the window opens empty and says what to click, and a selection
-  ## fills it; otherwise the numbers are asked for at once. An envelope or a
-  ## phase spectrum is of the first trace. A vibrator signature opened on one trace takes
+  ## fills it; otherwise the numbers are asked for at once. An envelope is of
+  ## the first trace. A vibrator signature opened on one trace takes
   ## the record's coded traces when its first traces carry the vibrator codes. A `.vib`
   ## without ground force keeps the reference and the chosen set's accelerations. Outside a
   ## signature file, it adds traces after the first coded trace up to `MaxVibratorTraces`.
@@ -2212,7 +2212,7 @@ proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
   ## What `view` shows of the record with no selection, and why it cannot
   ## when the record has nothing for it.
   case view
-  of avEnvelope, avPhase:
+  of avEnvelope:
     if order.len == 0: return (@[], "the plot shows no trace")
     (@[order[0]], "")
   of avSpectrogram, avCorrelation, avOrientation:

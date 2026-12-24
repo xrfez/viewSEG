@@ -51,7 +51,7 @@ proc main*() =
       st.apply Command(kind: ckSelect, traces: ids(s, @[0, 1]), mode: smReplace)
       st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
-      st.apply Command(kind: ckOpenPlot, plotView: avPhase)
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
       doAssert st.plots.len == 3, st.log[st.log.len - 1].text
       doAssert st.plots[0].traces == ids(s, @[0, 1])
       doAssert st.plots[1].traces == ids(s, @[0]), "an envelope is of the first selected"

@@ -33,7 +33,7 @@ const
     ("View", "Grids", @["Shot log", "Imported Survey", "Trace rules", "Reference archive",
       "Missing traces", "Trace quality", "Vibrator QC"]),
     ("View", "Analysis", @["Spectrogram", "Envelope and instantaneous phase",
-      "Phase spectrum", "Cross-correlation", "Vibrator signature", "f-k", "Node orientation",
+      "Cross-correlation", "Vibrator signature", "f-k", "Node orientation",
       "Compare two traces"])]
     ## Submenus with fixed entries in the open file.
   VariableSubmenus* = [("Project", "Recent projects"), ("Project", "Vendor map"),

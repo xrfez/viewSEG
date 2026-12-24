@@ -6,7 +6,7 @@
 ##   amplitude axis holds the new curve and the curve fills a good part of it
 ##   (it stayed at the first trace's limits);
 ## - the same window set to dB, then back: the curve lies inside its limits;
-## - a phase spectrum window, its phase picture changed: the phase plot's
+## - the FFT window, its phase picture changed: the phase plot's
 ##   limits hold the new curve;
 ## - a vibrator signature window, its highest harmonic changed: every plot's
 ##   limits hold its curves;
@@ -16,8 +16,7 @@
 ## Seen to fail: with the axes never following new data (`plan` called with
 ## `follow` false), "the loud trace did not happen" (the amplitude axis
 ## stayed as the quieter trace's); with the new plot window's key as it was
-## (its view, plot number and x range only), the phase picture's and the
-## harmonic's plots stayed at the old limits.
+## (its view, plot number and x range only), the harmonic's plots stayed at the old limits.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -108,62 +107,57 @@ proc main*() =
           let (_, y) = axisLimitsOf("fft 1")
           result = y.lo < 0 # dB values are negative here
           if result: fits("fft 1", f.core.spectra[1].spectrumPlot(f.theme), "dB"))
-    step("a phase spectrum", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckOpenPlot, plotView: avPhase, plotTraces: @[0])),
+    step("unwrapped FFT phase", proc (f: FrameInfo) =
+      var display = f.core.spectra[1].display
+      display.phase = true
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
+      proc (f: FrameInfo): bool = f.markOf("fft 1.phase.data").size.x > 0)
+    step("magnitude FFT phase", proc (f: FrameInfo) =
+      var display = f.core.spectra[1].display
+      display.phasePicture = ppMagnitude
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
       proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 1 and not f.core.plots[0].waiting and
-          f.markOf("new plot 1.plot 1.data").size.x > 0
-        if result: doAssert f.core.plots[0].result.problem == "", f.core.plots[0].result.problem)
-    step("another phase picture", proc (f: FrameInfo) =
-      var params = f.core.plots[0].params
-      params.phasePicture = ppMagnitude
-      params.phaseWithinDb = 60
-      f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: params)),
-      proc (f: FrameInfo): bool =
-        result = f.core.plots[0].params.phasePicture == ppMagnitude and
-          not f.core.plots[0].waiting and f.markOf("new plot 1.plot 1.data").size.x > 0
+        result = f.core.spectra[1].display.phasePicture == ppMagnitude and
+          not f.core.spectra[1].waiting and f.markOf("fft 1.phase.data").size.x > 0
         if result:
-          let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
-          result = plots.len == 2
-          if result:
-            for i, p in plots: fits("new plot 1.plot " & $i, p, "the phase picture", 0.0))
+          fits("fft 1.phase", f.core.spectra[1].phasePlot(f.theme), "the phase picture", 0.0))
     step("a vibrator signature", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[0, 1, 2, 3])),
       proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 2 and not f.core.plots[1].waiting and
-          f.markOf("new plot 2.plot 3.data").size.x > 0)
+        result = f.core.plots.len == 1 and not f.core.plots[0].waiting and
+          f.markOf("new plot 1.plot 3.data").size.x > 0)
     step("another harmonic", proc (f: FrameInfo) =
-      var params = f.core.plots[1].params
+      var params = f.core.plots[0].params
       params.harmonics = 2
-      f.apply(Command(kind: ckPlotDisplay, plot: 2, plotParams: params)),
+      f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: params)),
       proc (f: FrameInfo): bool =
-        result = f.core.plots[1].params.harmonics == 2 and not f.core.plots[1].waiting and
-          f.markOf("new plot 2.plot 3.data").size.x > 0
+        result = f.core.plots[0].params.harmonics == 2 and not f.core.plots[0].waiting and
+          f.markOf("new plot 1.plot 3.data").size.x > 0
         if result:
-          let plots = f.core.plots[1].result.curvePlots(f.theme, f.core.settings.units)
-          for i, p in plots: fits("new plot 2.plot " & $i, p, "the harmonic", 0.0))
+          let plots = f.core.plots[0].result.curvePlots(f.theme, f.core.settings.units)
+          for i, p in plots: fits("new plot 1.plot " & $i, p, "the harmonic", 0.0))
     # an analysis window that follows the selection: other traces, new axes
     step("an envelope of the selected trace", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[7], mode: smReplace))
       f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope)),
       proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 3 and not f.core.plots[2].waiting and
-          f.core.plots[2].traces == @[7] and f.markOf("new plot 3.plot 0.data").size.x > 0
+        result = f.core.plots.len == 2 and not f.core.plots[1].waiting and
+          f.core.plots[1].traces == @[7] and f.markOf("new plot 2.plot 0.data").size.x > 0
         if result:
-          let plots = f.core.plots[2].result.curvePlots(f.theme, f.core.settings.units)
-          for i, p in plots: fits("new plot 3.plot " & $i, p, "the first trace", 0.0))
+          let plots = f.core.plots[1].result.curvePlots(f.theme, f.core.settings.units)
+          for i, p in plots: fits("new plot 2.plot " & $i, p, "the first trace", 0.0))
     step("the loud trace selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[8], mode: smReplace)),
       proc (f: FrameInfo): bool =
-        result = f.core.plots[2].traces == @[8] and not f.core.plots[2].waiting and
-          f.markOf("new plot 3.plot 0.data").size.x > 0
+        result = f.core.plots[1].traces == @[8] and not f.core.plots[1].waiting and
+          f.markOf("new plot 2.plot 0.data").size.x > 0
         if result:
-          let plots = f.core.plots[2].result.curvePlots(f.theme, f.core.settings.units)
-          for i, p in plots: fits("new plot 3.plot " & $i, p, "another trace selected", 0.0))
+          let plots = f.core.plots[1].result.curvePlots(f.theme, f.core.settings.units)
+          for i, p in plots: fits("new plot 2.plot " & $i, p, "another trace selected", 0.0))
     step("settled", noop, after(5))
     step("still fitted", noop, proc (f: FrameInfo): bool =
-      let plots = f.core.plots[2].result.curvePlots(f.theme, f.core.settings.units)
-      for i, p in plots: fits("new plot 3.plot " & $i, p, "the same data again", 0.0)
+      let plots = f.core.plots[1].result.curvePlots(f.theme, f.core.settings.units)
+      for i, p in plots: fits("new plot 2.plot " & $i, p, "the same data again", 0.0)
       true)
     # the live Spectrum panel keeps its view when the data changes
     var live: (Span, Span)

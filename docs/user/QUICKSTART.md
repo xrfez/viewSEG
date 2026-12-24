@@ -2633,8 +2633,7 @@ file. Freeze keeps those traces and that file; the title names them ("Frozen · 
 FFID 1 · shots.sgy"). Unfreezing follows at once.
 Each kind of graph window remembers the options you set in it, and a new window of that kind
 opens with them, also after a restart: an FFT window's scale, log frequency, curves and
-phase picture; a spectrogram's frame, overlap, floor and colour map; a phase spectrum's
-threshold and picture; a cross-correlation's lags; a vibrator signature's masses, harmonics
+phase picture, a spectrogram's frame, overlap, floor and colour map, a cross-correlation's lags; a vibrator signature's masses, harmonics
 and limits; an f-k's floor, colour map and Raw; an envelope's phase. Windows already open keep their own. What is
 not an option is not remembered: the traces, the vibrator's roles, the f-k's time box,
 Freeze, the zoom. **Reset options** (on the window's control line) puts the built-in options

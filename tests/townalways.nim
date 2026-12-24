@@ -3,7 +3,7 @@
 ##
 ## - a narrow own band-pass on one trace, no plot filter: the Seismic plot,
 ##   the spectrum's raw curve (Processed and Response locked), the spectrogram,
-##   the envelope, the phase spectrum, the cross-correlation, the vibrator
+##   the envelope, the cross-correlation, the vibrator
 ##   signature and the f-k (Raw on and off) show the filter, energy outside
 ##   the band gone; the neighbour is unchanged;
 ## - the spectrum's line names the own filter; an own filter that runs instead
@@ -16,7 +16,7 @@
 ##
 ## A reversal is applied by the Seismic plot and by Headers shown as displayed.
 ## These graphs ignore it, as they did before (not changed here): spectrum and
-## FFT, spectrogram, envelope, phase spectrum, cross-correlation, vibrator
+## FFT, spectrogram, envelope, cross-correlation, vibrator
 ## signature, f-k, and the map's amplitude flags.
 
 import std/[math, os, strutils]
@@ -45,13 +45,6 @@ proc imageOutside(img: AnalysisImage; hz: float64): float64 =
 proc refHz(r: AnalysisResult): seq[float64] =
   for p in r.plots:
     if p.title == "Frequency" and p.curves.len > 0: return p.curves[0].ys
-
-proc ampOutside(plot: AnalysisPlot; hz: float64): float64 =
-  ## Power of an amplitude-in-dB curve below `hz`.
-  let ys = plot.curves[0].ys
-  for i, f in plot.xs:
-    if f < hz and i < ys.len and ys[i] > -200:
-      result += pow(10.0, ys[i] / 10.0)
 
 proc rowOf(t: Tile; trace: int): seq[float32] =
   let r = t.traces.find(trace)
@@ -98,8 +91,6 @@ proc main*() =
     let specPower = st.plots[spec].result.image.imageOutside(20)
     # the trace's own phase (against a reference nothing is filtered, raw against raw)
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
-    let phase = st.openPlot(avPhase, @[base + 1])
-    let phasePower = st.plots[phase].result.plots[0].ampOutside(20)
     discard st.chooseStored(root / ".scratch" / ("own-land-" & $getCurrentProcessId()),
       base + 3, "own ref")
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
@@ -148,11 +139,6 @@ proc main*() =
         if f >= 30 and f <= 70: inc inBand
     doAssert loud > 20 and inBand > loud * 8 div 10, "the envelope's frequency left the band: " &
       $inBand & " of " & $loud
-    doAssert st.settle(st.plots[phase].result.gen == st.plots[phase].asked and
-      not st.plots[phase].waiting)
-    let phaseCut = st.plots[phase].result.plots[0].ampOutside(20)
-    doAssert phaseCut < phasePower * 0.25, "the phase spectrum does not show the own filter: " &
-      $phaseCut & " against " & $phasePower
     doAssert st.settle(st.plots[corr].result.gen == st.plots[corr].asked and
       not st.plots[corr].waiting)
     doAssert st.plots[corr].result.problem == "", st.plots[corr].result.problem

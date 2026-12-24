@@ -1,4 +1,4 @@
-## How a phase spectrum is drawn: the phase unwrapped along frequency (the
+## Phase pictures for FFT and Compare: phase unwrapped along frequency (the
 ## default), the absolute value, the signed value within ±180°, or that line
 ## with its best straight line taken off (a pure time delay).
 ##
@@ -15,7 +15,7 @@ import phaseshow
 
 type
   PhasePicture* = enum
-    ## Which picture of a phase spectrum is drawn.
+    ## How phase is drawn against frequency.
     ppUnwrapped = "Unwrapped" ## the default, and the drop-down's first entry
     ppMagnitude = "Magnitude 0-180"
     ppSigned = "Signed +-180"

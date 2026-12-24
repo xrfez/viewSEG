@@ -7,19 +7,12 @@
 ## |---|---|---|
 ## | Spectrogram | amplitude against time and frequency, in dB, an image | `averageSpectrogramInto` |
 ## | Envelope | the trace, its envelope, its instantaneous phase and frequency | `analyticInto` |
-## | Phase spectrum | amplitude (dB) and phase against frequency | `amplitudeInto` |
 ## | Cross-correlation | each trace against a reference: against lag, and compared per frequency | `crossCorrelateInto`, `compareInto` |
 ## | Vibrator signature | a unit's Ref, GF, M and B against sweep time: phase, force, frequency, distortion (`core/vibanalysis`) | `analyzeVibrators` |
 ## | f-k | a box of traces × time: amplitude against frequency and wavenumber, an image (`core/fkanalysis`) | `fkAmplitudeInto` |
 ## | Node orientation | roll, pitch and azimuth from the traces' orientation headers, one point per trace; no samples are read | parseSEG's `traceOrientation` |
 ##
-## Every number here is processSEG's but for what it leaves to the caller:
-## the phase spectrum drawn as its
-## picture asks (`phasepicture`: unwrapped by default, magnitude, signed or
-## with the delay taken off) and only where the amplitude is within
-## `phaseWithinDb` of its peak (elsewhere the phase is noise), and the
-## spectrogram of several traces, their power average (as the spectrum
-## windows average): each trace's mean removed first, then
+## Spectrograms of several traces use a power average. Each trace's mean is removed first, then
 ## `averageSpectrogramInto`, which stops between traces. processSEG's
 ## `demean` rounds a float32 mean, which moves the image, so that
 ## subtraction is done here.
@@ -61,7 +54,7 @@ export plotmodel.RecordedKey, plotmodel.forceAxisLabel, plotmodel.AnalysisView,
   plotmodel.MaxAnalysisCurves, plotmodel.isEmpty, plotmodel.valueAt
 export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
   plotranges.WindowMsRange, plotranges.OverlapRange, plotranges.FloorDbRange,
-  plotranges.PhaseWithinRange, plotranges.LagMsRange, plotranges.TimeMsRange,
+  plotranges.LagMsRange, plotranges.TimeMsRange,
   plotranges.HarmonicRange, plotranges.TopHzRange, plotranges.TargetPctRange,
   plotranges.MassKgRange, plotranges.ForceHundredRange, plotranges.HundredUnits,
   plotranges.ForceScaleRange, plotranges.NumberRange, plotranges.SweepMatchRange,
@@ -356,68 +349,6 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
       xs: times, curves: @[AnalysisCurve(name: name, ys: signal),
       AnalysisCurve(name: "envelope", ys: env)]),
     phasePlot, freqPlot]
-
-# ---------------------------------------------------------- phase spectrum --
-
-func unwrapWhere*(phaseDeg: openArray[float64]; shown: openArray[bool]): seq[float64] =
-  ## `phaseDeg` (per bin, -180 to 180) unwrapped along the bins that are
-  ## `shown` (`unwrapPhase`): a jump of more than half a turn from the last
-  ## drawn bin is a whole turn the other way, and a gap is not crossed.
-  unwrapPhase(phaseDeg, shown)
-
-const PhasePadding* = 4
-  ## the phase spectrum's transform is this many times the trace's length
-  ## (zero-padded): between bins `1/(PhasePadding·T)` apart the phase of
-  ## energy arriving at `t` steps `360°·t/(PhasePadding·T)`, at most a
-  ## quarter turn for `t` within the trace (length `T`), so the unwrap
-  ## cannot alias. Unpadded it does past `t = T/2`: a sweep's phase, which
-  ## falls all the way, turned and rose from there.
-
-proc phaseOf*(x: openArray[float32]; name: string; dtMs: float64;
-    p: AnalysisParams): AnalysisResult =
-  ## The amplitude (dB from its peak) and the phase (degrees, from the
-  ## trace's first sample) of the whole trace against frequency, the trace
-  ## zero-padded to `PhasePadding` times its length; the phase where the
-  ## amplitude is within `p.phaseWithinDb` of the peak only, drawn as
-  ## `p.phasePicture` asks. The note gives the delay when a fitted delay was removed.
-  result = AnalysisResult(view: avPhase, dtMs: dtMs, used: 1)
-  if x.len < 2:
-    result.problem = "the trace has no samples"
-    return
-  var sp: SpectrumPlan[float32]
-  try:
-    sp = initSpectrumPlan(float32, dtMs, x.len, taperFraction = 0.0,
-      nfft = nextFastLen(PhasePadding * x.len), demean = true)
-  except ValueError as e:
-    result.problem = e.msg
-    return
-  var ws = initWorkspace()
-  ws.reserve(sp.workspaceSize)
-  var amp, ph = newSeq[float32](sp.bins)
-  sp.amplitudeInto(x, amp, ph, ws)
-  var hz, db, deg, ampHz = newSeq[float64](sp.bins)
-  var shown = newSeq[bool](sp.bins)
-  let within = abs(p.phaseWithinDb)
-  for k in 0 ..< sp.bins: ampHz[k] = float64(amp[k])
-  toDbInto(ampHz, db, dbPeak, -Inf)
-  for k in 0 ..< sp.bins:
-    hz[k] = sp.binHz(k)
-    shown[k] = db[k] >= -within
-    deg[k] = radToDeg(float64(ph[k]))
-  let drawn = drawnPhase(deg, shown, hz, p.phasePicture)
-  var phaseCurve = AnalysisCurve(name: name, ys: drawn.ys)
-  if p.phasePicture != ppSigned: phaseCurve.brackets = drawn.signed
-  var phasePlot = AnalysisPlot(title: "Phase", xLabel: "Frequency (Hz)", xUnit: "Hz",
-    yLabel: "Phase (°)", yUnit: "°", xs: hz, curves: @[phaseCurve])
-  if p.phasePicture == ppMagnitude:
-    (phasePlot.yLo, phasePlot.yHi) = (-0.04 * 180.0, 180.0) # 0 is clear of the border
-  if p.phasePicture == ppDelayRemoved: phasePlot.aside = delayWords(drawn.delayMs)
-  result.plots = @[
-    AnalysisPlot(title: "Amplitude", xLabel: "Frequency (Hz)", xUnit: "Hz",
-      yLabel: "Amplitude (dB)", yUnit: "dB", xs: hz,
-      curves: @[AnalysisCurve(name: name, ys: db)]),
-    phasePlot]
-  result.note = phasePlot.aside
 
 # ------------------------------------------------------- cross-correlation --
 

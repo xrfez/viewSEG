@@ -1,7 +1,7 @@
 ## The plots of the special views open with a file shown and no trace selected,
 ## in the running frontend, headless, by real clicks:
 ##
-## - View > Analysis > each view (spectrogram, envelope, phase spectrum,
+## - View > Analysis > each view (spectrogram, envelope,
 ##   cross-correlation, vibrator signature, f-k) with no trace selected opens a
 ##   window that is shown and says what to click (`awaitingWords`), not a
 ##   refusal;
@@ -33,7 +33,7 @@ type
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
 
-const Views = [avSpectrogram, avEnvelope, avPhase, avCorrelation, avVibrator, avFk]
+const Views = [avSpectrogram, avEnvelope, avCorrelation, avVibrator, avFk]
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -89,7 +89,12 @@ proc main*() =
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 0)
     proc openView(n: int; v: AnalysisView) =
       step("View > Analysis", noop, viewReady("Analysis", "menu.newplot." & $v))
-      if n == 0: shot("menu-enabled-no-trace", park = false)
+      if n == 0:
+        step("the analysis menu omits Phase spectrum", noop, proc (f: FrameInfo): bool =
+          doAssert f.markOf("menu.newplot.phase spectrum").size.x == 0,
+            "View > Analysis still offers Phase spectrum"
+          true)
+        shot("menu-enabled-no-trace", park = false)
       click("menu.newplot." & $v)
       step("View > Analysis > " & $v & " opened its window", noop,
         proc (f: FrameInfo): bool =

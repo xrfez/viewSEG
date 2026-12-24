@@ -62,7 +62,6 @@
 ##    (response true) (phase false) (phasePicture unwrapped)))
 ##  (plotOptions
 ##   (spectrogram (windowMs 128.0) (overlap 75.0) (floorDb -60.0) (colourMap viridis))
-##   (phase (phaseWithinDb 20.0) (phasePicture unwrapped))
 ##   (correlation (maxLagMs 250.0) (phaseShow absolute))
 ##   (envelope (phaseAgainst reference) (phaseShow absolute))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
@@ -311,10 +310,6 @@ proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
   w.value("overlap", o.spectrogram.overlap)
   w.value("floorDb", o.spectrogram.floorDb)
   w.choice("colourMap", ColourMapNames[o.spectrogram.colourMap])
-  w.close()
-  w.open("phase")
-  w.value("phaseWithinDb", o.phase.phaseWithinDb)
-  w.choice("phasePicture", PhasePictureNames[o.phase.phasePicture])
   w.close()
   w.open("correlation")
   w.value("maxLagMs", o.correlation.maxLagMs)
@@ -1056,10 +1051,7 @@ proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
         elif c.isTree("colourMap"): r.choice(c, ColourMapNames, o.spectrogram.colourMap)
         else: r.unknown(c, "spectrogram")
     elif k.isTree("phase"):
-      for c in k.kids:
-        if c.isTree("phaseWithinDb"): r.ranged(c, PhaseWithinRange, o.phase.phaseWithinDb)
-        elif c.isTree("phasePicture"): r.choice(c, PhasePictureNames, o.phase.phasePicture)
-        else: r.unknown(c, "phase")
+      discard # retired plot options
     elif k.isTree("correlation"):
       for c in k.kids:
         if c.isTree("maxLagMs"): r.ranged(c, LagMsRange, o.correlation.maxLagMs)

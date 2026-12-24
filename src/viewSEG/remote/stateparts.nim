@@ -48,8 +48,6 @@ const
       about: "Each Spectrogram window's controls and their current values, only when named."),
     StatePart(name: "envelopeOptions",
       about: "Each Envelope window's controls and their current values, only when named."),
-    StatePart(name: "phaseOptions",
-      about: "Each Phase window's controls and their current values, only when named."),
     StatePart(name: "correlationOptions",
       about: "Each Correlation window's controls and their current values, only when named."),
     StatePart(name: "fkOptions",
@@ -1294,8 +1292,6 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["spectrogramOptions"] = optionsJson(state.spectrogramDocs)
   if parts != nil and "envelopeOptions" in wanted:
     r["envelopeOptions"] = optionsJson(state.envelopeDocs)
-  if parts != nil and "phaseOptions" in wanted:
-    r["phaseOptions"] = optionsJson(state.phaseDocs)
   if parts != nil and "correlationOptions" in wanted:
     r["correlationOptions"] = optionsJson(state.correlationDocs)
   if parts != nil and "fkOptions" in wanted:
@@ -1540,10 +1536,10 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## File memory includes stored pick counts per file and across the database.
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.
-  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Phase, Correlation, F-K,
+  ## Reopen, Seismic, Map, Spectrum, Spectrogram, Envelope, Correlation, F-K,
   ## Vibrator analysis, Vibrator QC, Shot log and its Columns give their controls when the
   ## corresponding part is named: `reopenOptions`, `seismicOptions`, `mapOptions`,
-  ## `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`, `phaseOptions`,
+  ## `spectrumOptions`, `spectrogramOptions`, `envelopeOptions`,
   ## `correlationOptions`, `fkOptions`, `vibratorOptions`, `vibratorQcOptions`,
   ## `shotLogOptions` or `shotColumnsOptions`. When a shot log is staged, the latter
   ## gives both the option rows and the complete `map` object to pass as `logMap`.

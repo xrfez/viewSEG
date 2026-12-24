@@ -2164,7 +2164,6 @@ proc main*() =
       doAssert not all.hasKey("spectrogramOptions"),
         "the overview includes Spectrogram options"
       doAssert not all.hasKey("envelopeOptions"), "the overview includes Envelope options"
-      doAssert not all.hasKey("phaseOptions"), "the overview includes Phase options"
       doAssert not all.hasKey("correlationOptions"),
         "the overview includes Correlation options"
       doAssert not all.hasKey("fkOptions"), "the overview includes F-K options"
@@ -2304,7 +2303,7 @@ proc main*() =
       let s = st.stateReport(fe, "{}").body
       for part in StateParts:
         doAssert s.hasKey(part) == (part notin ["reopenOptions", "seismicOptions", "mapOptions",
-            "spectrumOptions", "spectrogramOptions", "envelopeOptions", "phaseOptions",
+            "spectrumOptions", "spectrogramOptions", "envelopeOptions",
             "correlationOptions", "fkOptions", "vibratorOptions", "vibratorQcOptions",
             "shotLogOptions", "shotColumnsOptions", "qualityOptions", "missingOptions",
             "headersOptions", "outputOptions", "outputTextOptions", "outputBinaryOptions",

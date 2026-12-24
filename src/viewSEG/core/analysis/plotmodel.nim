@@ -7,7 +7,6 @@ from ../numbertext import toFloatGuarded
 import processSEG/vibroseis/vibqc
 import ../colourmaps
 import ../matchpeak
-import ../phasepicture
 import ../phaseshow
 import ../sigjudge
 import ../traceids
@@ -21,7 +20,6 @@ type
     ## What an analysis window shows.
     avSpectrogram = "spectrogram"
     avEnvelope = "envelope"
-    avPhase = "phase spectrum"
     avCorrelation = "cross-correlation"
     avVibrator = "vibrator signature"
     avFk = "f-k"
@@ -92,10 +90,8 @@ type
       ## spectrogram, f-k: the lowest dB drawn (the colour map's low end)
     colourMap*: ColourMap = cmViridis ## spectrogram's and f-k's colours
     phaseWithinDb*: float64 = 20.0
-      ## phase spectrum: the phase is shown where the amplitude is within
-      ## this of the peak (elsewhere it is noise)
-    phasePicture*: PhasePicture = ppUnwrapped
-      ## phase spectrum: which picture is drawn (unwrapped by default)
+      ## cross-correlation: frequency comparisons use the reference band within this many
+      ## dB of its peak
     phaseShow*: PhaseShow = psAbsolute
       ## envelope (against the reference), correlation, vibrator signature: a phase
       ## difference shown as its size (0 to 180) or signed around its circular mean
@@ -253,8 +249,7 @@ type
       ## columns ("N", "as recorded", "kg × m/s²", ...); empty when the
       ## table has none
     used*: int ## traces it is of
-    leftOut*: int ## of those asked about: killed, dead, not decoded, or (a Spectrogram or
-                    ## Phase spectrum) with a sample that is not a number
+    leftOut*: int ## killed, dead, not decoded, or (Spectrogram) with a non-finite sample
     notNumber*: int ## of `leftOut`, those with a sample that is not a number
     zeroed*: int ## an f-k: traces with a sample that is not a number, taken as zeros
     atOtherInterval*: int ## of those asked about: sampled at another interval, or none

@@ -43,7 +43,6 @@ const
   IconFft* = "\u{EB03}"         ## nf-cod-graph
   IconSpectrogram* = "\u{EBE3}" ## nf-cod-graph_scatter
   IconEnvelope* = "\u{EBAD}"    ## nf-cod-graph_left
-  IconPhase* = "\u{EBD5}"       ## nf-cod-compass
   IconCorrelation* = "\u{EAFD}" ## nf-cod-git_compare
   IconVibrator* = "\u{F0D1}"    ## nf-fa-truck
   IconQuality* = "\u{EACD}"     ## nf-cod-dashboard
@@ -96,7 +95,7 @@ const
     IconSettings, IconLog, IconMap, IconFilter, IconShift, IconEye, IconEyeOff, IconZoomIn,
     IconZoomOut, IconFit, IconPlay, IconStep, IconPrevious, IconNext, IconWarning,
     IconError, IconInfo, IconClose, IconCheck, IconTheme, IconTable, IconPlot, IconPulse,
-    IconFft, IconSpectrogram, IconEnvelope, IconPhase, IconCorrelation, IconVibrator,
+    IconFft, IconSpectrogram, IconEnvelope, IconCorrelation, IconVibrator,
     IconQuality, IconVibQc, IconFk,
     IconOrientation,
     IconRuler,

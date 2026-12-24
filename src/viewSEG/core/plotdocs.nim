@@ -5,7 +5,7 @@
 ## every plot window; the window kinds that have no table of their own draw them from here too.
 
 import std/[math, strutils]
-import colourmaps, command, optiondocs, phasepicture, phaseshow, plotoptions, spectrumdocs, state,
+import colourmaps, command, optiondocs, phaseshow, plotoptions, spectrumdocs, state,
     vibjudge
 from units import sensible
 export optiondocs.ResetLabel
@@ -55,8 +55,6 @@ func builtinWords*(view: AnalysisView): string =
       boxNumber(b.floorDb) & ", colourMap \"" & $b.colourMap & "\""
   of avEnvelope:
     "phaseAgainst \"" & $b.phaseAgainst & "\", phaseShow \"" & $b.phaseShow & "\""
-  of avPhase:
-    "phaseWithinDb " & boxNumber(b.phaseWithinDb) & ", phasePicture \"" & $b.phasePicture & "\""
   of avCorrelation:
     "maxLagMs " & boxNumber(b.maxLagMs) & ", phaseShow \"" & $b.phaseShow & "\""
   of avFk:
@@ -198,53 +196,6 @@ func envelopeDocs*(st: AppState): seq[OptionDoc] =
     if w.view == avEnvelope:
       for option in EnvelopeOption:
         result.add st.envelopeRow(w, option)
-
-type
-  PhaseOption* = enum ## A control of a Phase window, in draw order.
-    phWithin
-    phPicture
-    phReset
-    phFreeze
-
-const PhaseWords: array[PhaseOption, OptionDoc] = [
-  phWithin: OptionDoc(id: "within", label: "Phase where within", unit: "dB of the peak",
-    explain: "The phase is drawn where the amplitude is within this many dB of its peak: " &
-      "elsewhere it is noise"),
-  phPicture: OptionDoc(id: "picture", label: PhaseLabel),
-  phReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
-  phFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
-
-func phaseWords*(option: PhaseOption): OptionDoc {.inline.} =
-  ## The label, unit and tooltip of a Phase window's box as drawn, without its value.
-  PhaseWords[option]
-
-func phaseRow*(w: AnalysisWindow; option: PhaseOption): OptionDoc =
-  ## The control as drawn for Phase window `w`, with its value and command.
-  let prefix = "phase." & $w.id
-  case option
-  of phReset: result = resetRow(prefix, avPhase)
-  of phFreeze: result = freezeRow(prefix, w)
-  else:
-    result = PhaseWords[option]
-    result.id = prefix & "." & result.id
-    result.available = true
-    if option == phWithin:
-      result.value = boxNumber(w.params.phaseWithinDb)
-      result.change = w.plotChange("plotParams (phaseWithinDb: " & PhaseWithinRange.words & ")")
-    else:
-      var pictures: seq[string]
-      for v in PhasePicture: pictures.add "\"" & $v & "\""
-      result.value = $w.params.phasePicture
-      result.explain = phasePictureTip(w.params.phasePicture)
-      result.change = w.plotChange("plotParams (phasePicture: " &
-        pictures[0 ..< ^1].join(", ") & " or " & pictures[^1] & ")")
-
-func phaseDocs*(st: AppState): seq[OptionDoc] =
-  ## The controls of each open Phase window, in window order.
-  for w in st.plots:
-    if w.view == avPhase:
-      for option in PhaseOption:
-        result.add w.phaseRow(option)
 
 type
   CorrelationOption* = enum ## A control of a Correlation window, in draw order.

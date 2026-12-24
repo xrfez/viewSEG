@@ -4,8 +4,7 @@
 ## on the selection or the trace under the pointer.
 ##
 ## Each shows a line of its view's settings (a spectrogram's frame length,
-## overlap, floor and colour map; a phase spectrum's dB threshold and
-## phase picture; a correlation's chosen reference and lags) and Freeze, a pin at the
+## overlap, floor and colour map, or a correlation's reference and lags) and Freeze, a pin at the
 ## right of that line's first row, what it is
 ## of and through which filters, then its plots: an image in a density
 ## colour map with its scale (a spectrogram), or curve plots (`curveplot`)
@@ -198,29 +197,6 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
         line.follow(textBoxWidth(reference.value, 0))
         unit(reference.value) # no same-line: Reset options decides its own
       if p.phaseAgainst == paReference: line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
-    of avPhase:
-      let within = phaseWords(phWithin)
-      label(within.label)
-      if numberBox("##within", p.phaseWithinDb, box, typed) and PhaseWithinRange.allows(typed):
-        (p.phaseWithinDb, changed) = (typed, true)
-      marks.mark(name & ".within")
-      tip(within.explain)
-      igSameLine(0, -1)
-      unit(within.unit)
-      let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
-        igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-      let picture = phaseWords(phPicture)
-      line.follow(textBoxWidth(picture.label, pictureW))
-      label(picture.label)
-      igSetNextItemWidth(pictureW)
-      if igBeginCombo("##picture", ($p.phasePicture).cstring, 0):
-        for v in PhasePicture:
-          if igSelectable_Bool(($v).cstring, v == p.phasePicture, 0, ImVec2_c(x: 0, y: 0)) and
-              v != p.phasePicture:
-            (p.phasePicture, changed) = (v, true)
-        igEndCombo()
-      marks.mark(name & ".phase picture")
-      tip(w.phaseRow(phPicture).explain)
     of avCorrelation:
       let references = correlationWords(cwReferences)
       let reference = st.correlationRow(w, cwReference)

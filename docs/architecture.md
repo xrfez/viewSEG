@@ -863,8 +863,8 @@ state of its own (`PlotGearUi`); `tracestrip` opens and places it.
 The analysis windows (New plot) are `ui/imgui/plotwindows`. What one asks its caller for
 (`PlotWindowsOutput`), a window's mark, and the number boxes, limit
 boxes and popover placement the windows share, live in `ui/imgui/plotoutput`. Freeze's
-label and tip live in `core/spectrumdocs`, Reset's in `core/optiondocs`; the Envelope, Phase
-and Correlation tables, and the plot windows' Reset and Freeze rows made from those words,
+label and tip live in `core/spectrumdocs`, Reset's in `core/optiondocs`; the Envelope and
+Correlation tables, and the plot windows' Reset and Freeze rows made from those words,
 live in `core/plotdocs`. `plotwindows`
 re-exports `PlotWindowsOutput` and `markName`. A vibrator window's roles
 table, settings wheel and the findings those hold live in `ui/imgui/vibsettings`
@@ -2741,7 +2741,7 @@ The controls' words (label, tooltip, value, availability, the command that sets 
 table in `core/spectrumdocs`: the window draws from it and `state`'s `spectrumOptions` part
 reads it. The Spectrogram window draws from `core/spectrogramdocs`. The named
 `spectrogramOptions` read uses the same table, with current values for each open window.
-`core/plotdocs` holds the Envelope window's, Phase window's and Correlation window's tables
+`core/plotdocs` holds the Envelope and Correlation windows' tables
 for their named reads, and the Reset and Freeze rows every plot window shares: Reset's label
 and tip come from `core/optiondocs`, Freeze's from `core/spectrumdocs`. A reference row's
 `whyNot` there is the reason the window's answer holds (`AnalysisResult.notUsed` of an

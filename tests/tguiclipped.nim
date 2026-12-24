@@ -1,5 +1,5 @@
 ## No window's text or controls reach past the window's right edge: each kind of analysis
-## window (spectrogram, envelope, phase spectrum, cross-correlation, vibrator signature,
+## window (spectrogram, envelope, cross-correlation, vibrator signature,
 ## f-k, node orientation) and the FFT window, on the vibrator sample, at the default size
 ## and with the main window made narrow (the windows are then as narrow as they can open).
 ## The windows' check is `markOverflow` ("<window>.overflow": points past the right edge).
@@ -92,7 +92,7 @@ proc main*() =
         proc (f: FrameInfo): bool =
           f.core.plots.len == want and not f.core.plots[^1].waiting)
     var n = 0
-    for view in [avSpectrogram, avEnvelope, avPhase, avCorrelation, avVibrator, avFk,
+    for view in [avSpectrogram, avEnvelope, avCorrelation, avVibrator, avFk,
         avOrientation]:
       inc n
       openStep(view, n)
@@ -103,19 +103,21 @@ proc main*() =
     step("settle again", noop, after(20))
     var shot = false
     step("default size: every window fits", proc (f: FrameInfo) =
-      for i in 1 .. 7:
-        f.fits("new plot " & $i & ".overflow", "default size, " & $f.core.plots[i - 1].view)
-        f.apart("new plot " & $i, "default size")
-        f.labelled("new plot " & $i, "default size")
-        f.legended("new plot " & $i)
+      for w in f.core.plots:
+        let name = "new plot " & $w.id
+        f.fits(name & ".overflow", "default size, " & $w.view)
+        f.apart(name, "default size")
+        f.labelled(name, "default size")
+        f.legended(name)
       f.fits("fft 1.overflow", "default size, FFT")
       shot = f.savePng(shots / "handtest-windows.png"), after(2))
     step("a narrow window", proc (f: FrameInfo) = f.resizeWindow(760, 640), after(30))
     step("narrow: every window fits", proc (f: FrameInfo) =
-      for i in 1 .. 7:
-        f.fits("new plot " & $i & ".overflow", "narrow, " & $f.core.plots[i - 1].view)
-        f.apart("new plot " & $i, "narrow")
-        f.labelled("new plot " & $i, "narrow")
+      for w in f.core.plots:
+        let name = "new plot " & $w.id
+        f.fits(name & ".overflow", "narrow, " & $w.view)
+        f.apart(name, "narrow")
+        f.labelled(name, "narrow")
       f.fits("fft 1.overflow", "narrow, FFT")
       discard f.savePng(shots / "handtest-windows-narrow.png"), after(2))
 

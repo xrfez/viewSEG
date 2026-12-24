@@ -839,7 +839,7 @@ proc main*() =
       step("close the " & $view, proc (f: FrameInfo) =
         f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
         proc (f: FrameInfo): bool = f.core.plots.len == 0)
-    for view in [avSpectrogram, avEnvelope, avPhase, avCorrelation, avFk]:
+    for view in [avSpectrogram, avEnvelope, avCorrelation, avFk]:
       window(view)
     step("five traces correlated", proc (f: FrameInfo) =
       let b = f.core.sessions[0].base

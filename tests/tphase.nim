@@ -1,4 +1,4 @@
-## Phase pictures (`core/phasepicture`, and the phase spectrum that draws
+## Phase pictures (`core/phasepicture`, and the FFT window that draws
 ## them): the unwrapped line by default, the absolute value, the signed
 ## value, and that line with its delay taken off.
 ##
@@ -7,7 +7,9 @@
 ##   from the last drawn value, and does not follow a jump that sits in the
 ##   gap;
 ## - magnitude stays in 0 to 180; signed is the wrapped value, with the
-##   gaps; the default picture is unwrapped (the spectrum's, and the analysis's);
+##   gaps; the default picture is unwrapped (the FFT window's);
+## - an impulse's unwrapped phase follows its arrival time and a long sweep keeps
+##   falling past half the FFT length. The FFT floor masks a band-limited pulse.
 ## - an impulse's delay-removed phase is flat, and the delay it reports is
 ##   the impulse's time;
 ## - the sample pilot (`samples/vib/vib_uncorrelated.sgd`, the source
@@ -19,9 +21,10 @@
 ## boxes still given the stored flag, the GUI test's "processed drawn
 ## ticked while no filter is on".
 
-import std/[math, os, strutils]
+import std/[assertions, math, os, strutils]
 import parseSEG
-import viewSEG/core/[analysis, phasepicture, spectra]
+import viewSEG/core/[phasepicture, spectra]
+import viewSEG/view/[spectrumview, theme]
 
 func near(a, b, tol: float64): bool = abs(a - b) <= tol
 
@@ -30,7 +33,15 @@ func wrap(p: float64): float64 =
   while result > 180: result -= 360
   while result <= -180: result += 360
 
+proc oneTrace(x: seq[float32]; dtMs: float64): SpectrumWindow =
+  var sum = initSpectrumSum(dtMs, x.len)
+  let fine = sum.phaseOf(x)
+  SpectrumWindow(id: 1, display: SpectrumDisplay(phase: true), spectrum: Spectrum(
+    binHz: sum.binHz, raw: fine.amp.atBins(sum.bins), rawPhase: fine.phase.atBins(sum.bins),
+    rawFine: fine, averaged: 1))
+
 proc main*() =
+  const DtMs = 2.0
 
   block unwrapKnown:
     # A line that crosses 180 once, and a parabola that crosses it many times.
@@ -81,20 +92,18 @@ proc main*() =
     doAssert PhasePicture(0) == ppUnwrapped, "the default is not unwrapped"
     doAssert SpectrumDisplay().phasePicture == ppUnwrapped,
       "the spectrum display does not default to unwrapped"
-    doAssert AnalysisParams().phasePicture == ppUnwrapped,
-      "the analysis does not default to unwrapped"
 
   block delayOfAnImpulse:
     let n = 512
     let m = 40
     var x = newSeq[float32](n)
     x[m] = 1
-    let r = phaseOf(x, "impulse", 2.0, AnalysisParams(phaseWithinDb: 40,
-      phasePicture: ppDelayRemoved))
-    doAssert r.problem == "", r.problem
-    let ph = r.plots[1].curves[0].ys
+    var fft = oneTrace(x, DtMs)
+    fft.display.phasePicture = ppDelayRemoved
+    let r = fft.phasePlot(EverforestDark)
+    let ph = r.curves[0].ys
     var nDrawn = 0
-    let hz = r.plots[1].xs
+    let hz = r.xs
     for k, y in ph:
       if not y.isNaN:
         inc nDrawn
@@ -102,13 +111,13 @@ proc main*() =
         let slack = 1.0 + 2 * 360 / (PI * PI * hz[k] * 1.024)
         doAssert abs(y) < slack, "residual " & $y & " after the delay was taken off"
     doAssert nDrawn > 10
-    doAssert r.note.find("delay 80.0 ms") >= 0, r.note
-    let mag = phaseOf(x, "impulse", 2.0, AnalysisParams(phasePicture: ppMagnitude))
-    doAssert abs(mag.plots[1].yLo - (-0.04 * 180)) < 1e-9 and mag.plots[1].yHi == 180,
-      "the default axis is not -7.2..180 (0 a little above the floor)"
-    for y in mag.plots[1].curves[0].ys:
+    doAssert "delay 80.0 ms" in r.aside, r.aside
+    fft.display.phasePicture = ppMagnitude
+    let mag = fft.phasePlot(EverforestDark)
+    doAssert mag.yFloor == 0 and mag.yCeil == 180, "FFT magnitude axis is not 0..180"
+    for y in mag.curves[0].ys:
       doAssert y.isNaN or (y >= -1e-6 and y <= 180 + 1e-4), $y
-    doAssert mag.note.len == 0, mag.note
+    doAssert mag.aside.len == 0, mag.aside
 
   block pilotOfTheSample:
     let path = currentSourcePath().parentDir.parentDir / "samples" / "vib" /
@@ -124,13 +133,10 @@ proc main*() =
     var x = newSeq[float32](samples.shape[1])
     for i in 0 ..< x.len: x[i] = samples[0, i]
     f.close()
-    # Wide enough that the sweep's band is drawn, tight enough that the noise
-    # outside it is not: the same -60 dB floor a spectrum window uses.
-    let r = phaseOf(x, "pilot", dtMs, AnalysisParams(phaseWithinDb: -PhaseFloorDb,
-      phasePicture: ppUnwrapped))
-    doAssert r.problem == "", r.problem
-    let hz = r.plots[1].xs
-    let ph = r.plots[1].curves[0].ys
+    var fft = oneTrace(x, dtMs)
+    let r = fft.phasePlot(EverforestDark)
+    let hz = r.xs
+    let ph = r.curves[0].ys
     var last = Inf
     var lastHz = 0.0
     var inside = 0
@@ -148,10 +154,98 @@ proc main*() =
       elif hz[k] > 100.0:
         doAssert ph[k].isNaN, "a phase at " & $hz[k] & " Hz, outside the sweep"
     doAssert inside > 50, "only " & $inside & " bins inside 8-80 Hz"
-    let mag = phaseOf(x, "pilot", dtMs, AnalysisParams(phaseWithinDb: -PhaseFloorDb,
-      phasePicture: ppMagnitude))
-    for y in mag.plots[1].curves[0].ys:
+    fft.display.phasePicture = ppMagnitude
+    let mag = fft.phasePlot(EverforestDark)
+    for y in mag.curves[0].ys:
       doAssert y.isNaN or (y >= -1e-6 and y <= 180 + 1e-4), $y
+
+  block phaseOfAnImpulse:
+    let n = 512
+    let m = 37
+    var x = newSeq[float32](n)
+    x[m] = 1
+    # The impulse's spectrum is flat away from DC, so its phase is a line.
+    var fft = oneTrace(x, DtMs)
+    let r = fft.phasePlot(EverforestDark)
+    let hz = r.xs
+    let ph = r.curves[0].ys
+    # The trace's mean is removed: that adds the boxcar's sinc, whose size against
+    # the impulse's flat amplitude is 1/(π·f·T) radians at most.
+    let span = float64(n) * DtMs / 1000
+    for k in 1 ..< hz.len - 1:
+      let want = -360 * hz[k] * float64(m) * DtMs / 1000
+      let slack = 1e-3 + 360 / (PI * PI * hz[k] * span)
+      doAssert abs(ph[k] - want) <= slack,
+        "phase at " & $hz[k] & " Hz: " & $ph[k] & ", want " & $want
+    fft.display.phasePicture = ppSigned
+    let wrapped = fft.phasePlot(EverforestDark)
+    var lo, hi = 0.0
+    for v in wrapped.curves[0].ys:
+      if not v.isNaN:
+        lo = min(lo, v)
+        hi = max(hi, v)
+    doAssert hi - lo <= 360 + 1e-3, "the signed picture spans a turn at most: " & $(lo, hi)
+    # A band-limited pulse has no phase below the FFT's floor.
+    var y = newSeq[float32](n)
+    for i in 0 ..< n:
+      let t = (float64(i - 200) * DtMs / 1000) * PI * 25
+      y[i] = float32((1 - 2 * t * t) * exp(-t * t)) # a 25 Hz Ricker
+    let ricker = oneTrace(y, DtMs)
+    let db = ricker.spectrumPlot(EverforestDark).curves[0].ys
+    let yp = ricker.phasePlot(EverforestDark).curves[0].ys
+    var shown, hidden = 0
+    for k in 0 ..< db.len:
+      if db[k] >= PhaseFloorDb:
+        doAssert not yp[k].isNaN
+        inc shown
+      else:
+        doAssert yp[k].isNaN, "a phase at " & $db[k] & " dB"
+        inc hidden
+    doAssert shown > 5 and hidden > 5, $(shown, hidden)
+    doAssert unwrapPhase([170.0, -170, -150, 170], [true, true, true, true]) ==
+      @[170.0, 190, 210, 170]
+
+  block phaseOfALongSweep:
+    # A linear up-sweep (8 to 110 Hz) over 12 s of a 12.5 s trace: frequency
+    # f arrives at t(f) = 12·(f - 8)/102 s, so the phase falls with
+    # frequency all the way (its slope is -360°·t(f)), steeper and steeper,
+    # past half the trace's length: the unwrap must not alias there.
+    let n = 6251
+    let (f0, f1, T) = (8.0, 110.0, 12.0)
+    var x = newSeq[float32](n)
+    for i in 0 ..< n:
+      let t = float64(i) * DtMs / 1000
+      if t <= T:
+        let taper = min(1.0, min(t, T - t) / 0.25) # 250 ms ramps
+        x[i] = float32(taper * sin(2 * PI * (f0 * t + (f1 - f0) / (2 * T) * t * t)))
+    let r = oneTrace(x, DtMs).phasePlot(EverforestDark)
+    let hz = r.xs
+    let ph = r.curves[0].ys
+    var last = NaN
+    var lastHz = NaN
+    var shown = 0
+    for k in 0 ..< hz.len:
+      if hz[k] >= 12 and hz[k] <= 100:
+        doAssert not ph[k].isNaN, "no FFT phase at " & $hz[k] & " Hz"
+        inc shown
+        if not last.isNaN:
+          doAssert ph[k] < last, "the phase rises from " & $last & " at " & $lastHz &
+            " Hz to " & $ph[k] & " at " & $hz[k] & " Hz"
+        (last, lastHz) = (ph[k], hz[k])
+    doAssert shown > 100, $shown & " bins shown"
+    # and it is the sweep's: from 12 to 100 Hz it falls by 360°·∫t(f)df,
+    # within 1 %
+    var at100 = -1
+    for k in 0 ..< hz.len:
+      if at100 < 0 and hz[k] >= 100: at100 = k
+    var firstK = -1
+    for k in 0 ..< hz.len:
+      if firstK < 0 and not ph[k].isNaN and hz[k] >= 12: firstK = k
+    proc integral(f: float64): float64 = T * (f - f0) * (f - f0) / (2 * (f1 - f0))
+    let want = -360 * (integral(hz[at100]) - integral(hz[firstK]))
+    let got = ph[at100] - ph[firstK]
+    doAssert abs(got - want) < 0.01 * abs(want), "the phase falls " & $got & "° from " &
+      $hz[firstK] & " to " & $hz[at100] & " Hz, the sweep's " & $want & "°"
 
   echo "tphase: ok"
 

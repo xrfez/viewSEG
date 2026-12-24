@@ -686,7 +686,7 @@ proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
 proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
   let open = markedMenu("Analysis", true)
   tip(if input.plotTraces > 0: "A window of the " & $input.plotTraces & " selected traces: " &
-        "a spectrogram, their envelope and instantaneous phase, the phase spectrum, a " &
+        "a spectrogram, their envelope and instantaneous phase, a " &
         "cross-correlation against the project's reference. The plot follows Seismic unless frozen"
       elif input.canPlot: "A window of the selected traces: it opens now and shows them " &
         "once you click a trace in the Seismic window"

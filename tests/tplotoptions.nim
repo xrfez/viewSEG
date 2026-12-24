@@ -1,6 +1,8 @@
 ## The options of the New plot windows are remembered per kind (`Settings.plotOptions`,
 ## `core/plotoptions`), without a window, on a record of nine traces:
 ##
+## With the retired options skip removed, "the retired Phase options were reported".
+##
 ## - a window of a kind that is changed (ckPlotDisplay) makes its options the
 ##   kind's; a new window of that kind opens with them, a window already open
 ##   keeps its own, and a window of another kind is not touched;
@@ -20,7 +22,7 @@
 ## with `applied` taking the f-k's time box too, "the f-k's box was remembered".
 
 import std/[math, os, strutils]
-import viewSEG/core/[analysis, colourmaps, log, persist, phasepicture, plotoptions, settingsnif, state]
+import viewSEG/core/[analysis, colourmaps, log, persist, plotoptions, settingsnif, state]
 import utils/[fixtures, waiting]
 
 proc lastText(log: MessageLog): string = log[log.len - 1].text
@@ -55,6 +57,14 @@ proc main*() =
       doAssert PlotOptions().applied(v, AnalysisParams()) == AnalysisParams(),
         "the built-in options agree: " & $v
       doAssert AnalysisParams().optionsOf(v) == PlotOptions(), "agree the other way: " & $v
+
+  block retiredOptions:
+    var problems: seq[string]
+    let settings = readSettings("(settings (version 1) (plotOptions (phase (phaseWithinDb 40.0)) " &
+      "(envelope (phaseAgainst trace))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "the retired Phase options were reported: " & $problems
+    doAssert settings.plotOptions.envelope.phaseAgainst == paSelf
+    doAssert "(phaseWithinDb" notin settingsDocument(settings)
 
   block documents:
     var problems: seq[string]
@@ -106,8 +116,8 @@ proc main*() =
     let third = st.open(avSpectrogram)
     doAssert st.paramsOf(third) == changed, "a new spectrogram did not open with 64 ms: " &
       $st.paramsOf(third)
-    let phase = st.open(avPhase)
-    doAssert st.paramsOf(phase) == AnalysisParams(), "another kind is not touched"
+    let envelope = st.open(avEnvelope)
+    doAssert st.paramsOf(envelope) == AnalysisParams(), "another kind is not touched"
     # not an option: the f-k's box
     var fk = AnalysisParams(floorDb: -90, fkRaw: true, fkFromMs: 10, fkToMs: 90)
     let k = st.open(avFk)
@@ -143,8 +153,7 @@ proc main*() =
     doAssert again.settings.plotOptions.spectrogram.windowMs == 64, "the restart forgot the options"
     doAssert again.settings.plotOptions.fk.raw and
       again.settings.plotOptions.vibrator.reactionMassKg == 3000 and
-      again.settings.plotOptions.vibrator.baseplateMassKg.isNaN and
-      again.settings.plotOptions.phase == PhaseOptions()
+      again.settings.plotOptions.vibrator.baseplateMassKg.isNaN
     again.apply Command(kind: ckOpen, paths: @[fx.spectrumSegy()])
     doAssert again.settle(again.sessions.len == 1)
     let after = again.open(avSpectrogram)

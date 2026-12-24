@@ -127,7 +127,6 @@ proc toolList*(): string =
         "the Spectrum controls (spectrumOptions, only when named), " &
         "the Spectrogram controls (spectrogramOptions, only when named), " &
         "the Envelope controls (envelopeOptions, only when named), " &
-        "the Phase controls (phaseOptions, only when named), " &
         "the Correlation controls (correlationOptions, only when named), " &
         "the F-K controls (fkOptions, only when named), " &
         "the Vibrator analysis controls (vibratorOptions, only when named), " &

@@ -1,7 +1,7 @@
 ## New plot windows in the running frontend, on samples/land/shots.sgy, then
 ## samples/vib/vib_uncorrelated.sgd in the same plot.
 ##
-## Spectrogram, envelope and phase, then an FFT window and the Spectrum panel:
+## A Spectrogram and two Envelope windows, then an FFT window and the Spectrum panel:
 ## a selection change is followed; Freeze keeps one on its traces; opening
 ## another file leaves the frozen one and moves the others; unfreezing
 ## follows; closing the file leaves a frozen window's numbers. The Headers
@@ -224,7 +224,7 @@ proc main*() =
     step("three plots", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avSpectrogram))
       f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope))
-      f.apply(Command(kind: ckOpenPlot, plotView: avPhase)),
+      f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope)),
       proc (f: FrameInfo): bool =
         result = f.core.plots.len == 3 and not f.core.plots[0].waiting and
           not f.core.plots[1].waiting and not f.core.plots[2].waiting
@@ -242,7 +242,7 @@ proc main*() =
         doAssert f.core.plots[1].traces == @[b + 4] and f.core.plots[2].traces == @[b + 4]
         true)
     click("new plot 3.freeze")
-    step("phase frozen", noop, proc (f: FrameInfo): bool =
+    step("second envelope frozen", noop, proc (f: FrameInfo): bool =
       result = f.core.plots[2].frozen
       if result:
         frozenTraces = f.core.plots[2].traces

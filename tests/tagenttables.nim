@@ -235,8 +235,6 @@
 
 ## Correlation options fail when the named part is absent, the overview includes it, or its
 ## lags are not read from the window.
-## Phase options fail when the named part is absent, the overview includes it, or the
-## picture's tip is not read from the window.
 ## Envelope options fail when the named part is absent, another window's rows are included,
 ## or the Phase row's value or availability is not read from the window.
 ## The reference rows' reasons (`referenceWhyNotIsTheHeldReason`), each seen to fail: with
@@ -307,7 +305,7 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, session, state, windowbook,
   viewport]
-import viewSEG/core/[foldjobs, mapdocs, optiondocs, phasepicture, phaseshow, plotdocs,
+import viewSEG/core/[foldjobs, mapdocs, optiondocs, phaseshow, plotdocs,
   references, seismicdocs, spectrumdocs, units, vibdocs]
 from viewSEG/core/analysis import PhaseAgainst
 from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
@@ -2824,7 +2822,7 @@ proc main*() =
 
       st.useLiveAgentLevel(alChange)
       var applied = false
-      for view in ["spectrogram", "phase spectrum", "spectrogram"]:
+      for view in ["spectrogram", "envelope", "spectrogram"]:
         let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
           "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
         doAssert applied and not opened.isError, opened
