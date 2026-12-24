@@ -677,8 +677,9 @@ checks cancellation before each page.
 The File and Folder tabs share their CSV export workflow with PDF. The window captures
 the rows, filter, figures and paper when the save dialog opens. The background job
 checks the protected paths, applies the filter, and streams through
-`core/app/missingpdfexport` to an exclusive sibling part file. It checks the flush and
-close before committing the job and renaming that file.
+`core/app/missingpdfexport` to an exclusive sibling part file, named
+`<destination>.<process id>.tmp`. A failed write, flush or close says "cannot write" with the
+destination's name. It checks the flush and close before committing the job and renaming that file.
 
 ## Job row reduction
 

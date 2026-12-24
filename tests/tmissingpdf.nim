@@ -9,6 +9,10 @@
 ## cancellation at close replaced the old destination.
 ## Without the initial cancellation check, a cancelled job opened a part file.
 ## Ignoring the writer's cancellation result prepared a cancelled PDF for publication.
+## A refused target, a failed write and a failed close name the destination the user typed;
+## naming the part file instead failed the message checks.
+## Not covered: the sync of the part file (`fs.syncChecked`). The file hook has no sync
+## operation, so removing that call still passes every check here.
 
 import std/[assertions, atomics, monotimes, options, os, strutils, tempfiles, times]
 import nimPDFio/[lexer, objects, parser]
@@ -196,8 +200,12 @@ var allowWrite: Gate
 var exportReady: Gate
 var openedPart: Atomic[bool]
 
+proc isPart(path: string): bool =
+  ## The temporary file `writePdfFile` makes beside a PDF: `<name>.pdf.<process id>.tmp`.
+  ".pdf." in path and path.endsWith(".tmp")
+
 proc pauseAfterClose(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  if op == foClose and ".pdf.part." in path:
+  if op == foClose and isPart(path):
     closedPart.store(true)
     if not waitUntil(allowRename.isOpen):
       raise newException(OSError, "the PDF close gate did not open")
@@ -226,13 +234,14 @@ proc checkFilePublication() =
 
   block diskFull:
     setFsHook(proc (op: FsOp; path: string) =
-      if op == foWrite and ".pdf.part." in path and diskFailureArmed.exchange(false):
+      if op == foWrite and isPart(path) and diskFailureArmed.exchange(false):
         raise newException(OSError, "disk full"))
     defer: setFsHook(nil)
     for path in [folder / "new.pdf", existing]:
       diskFailureArmed.store(true)
       let info = queue.finished(queue.submitPdf(path))
       doAssert info.state == jsFailed and "disk full" in info.error, info.error
+      doAssert info.error.startsWith("cannot write " & path & ": "), info.error
       doAssert readFile(existing) == kept, "a failed export replaced the old PDF"
       doAssert not fileExists(folder / "new.pdf"), "a failed export published a PDF"
       for file in walkFiles(folder / "*"):
@@ -244,6 +253,7 @@ proc checkFilePublication() =
     let dest = blocker / "new.pdf"
     let info = queue.finished(queue.submitPdf(dest))
     doAssert info.state == jsFailed
+    doAssert info.error.startsWith("cannot write " & dest & ": "), info.error
     doAssert not fileExists(dest) and readFile(blocker) == "ordinary file"
 
   block renameRefused:
@@ -254,7 +264,7 @@ proc checkFilePublication() =
     let info = queue.finished(queue.submitPdf(existing))
     doAssert info.state == jsFailed and "destination access denied" in info.error, info.error
     doAssert readFile(existing) == kept, "a refused rename replaced the old PDF"
-    for file in walkFiles(folder / "*.part.*"):
+    for file in walkFiles(folder / "*.pdf.*.tmp"):
       doAssert false, "a refused rename left a part file: " & file
 
   block cancelledBeforeOpen:
@@ -262,7 +272,7 @@ proc checkFilePublication() =
     allowWrite.close()
     openedPart.store(false)
     setFsHook(proc (op: FsOp; path: string) =
-      if op == foOpen and ".pdf.part." in path: openedPart.store(true))
+      if op == foOpen and isPart(path): openedPart.store(true))
     defer:
       allowWrite.open()
       setFsHook(nil)
@@ -283,7 +293,7 @@ proc checkFilePublication() =
     writingPart.store(false)
     closedPart.store(false)
     setFsHook(proc (op: FsOp; path: string) =
-      if ".pdf.part." in path:
+      if isPart(path):
         if op == foClose: closedPart.store(true)
         if op == foWrite and not writingPart.exchange(true):
           if not waitUntil(allowWrite.isOpen):
@@ -313,8 +323,20 @@ proc checkFilePublication() =
     let info = queue.finished(id)
     doAssert readFile(existing) == kept, "a cancelled export replaced the old PDF"
     doAssert info.state == jsCancelled
-    for file in walkFiles(folder / "*.part.*"):
+    for file in walkFiles(folder / "*.pdf.*.tmp"):
       doAssert false, "a cancelled export left a part file: " & file
+
+  block closeRefused:
+    setFsHook(proc (op: FsOp; path: string) =
+      if op == foClose and isPart(path): raise newException(OSError, "close refused"))
+    defer: setFsHook(nil)
+    let info = queue.finished(queue.submitPdf(existing))
+    doAssert info.state == jsFailed, info.error
+    doAssert info.error.startsWith("cannot write " & existing & ": "), info.error
+    doAssert "close refused" in info.error, info.error
+    doAssert readFile(existing) == kept, "a refused close replaced the old PDF"
+    for file in walkFiles(folder / "*.pdf.*.tmp"):
+      doAssert false, "a refused close left a part file: " & file
 
   block millionRows:
     let dest = folder / "million.pdf"

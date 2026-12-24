@@ -28,12 +28,14 @@ const
   tableFlags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_ScrollY.cint or
     ImGui_TableFlags_ScrollX.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_SizingFixedFit.cint
+  ExportBusyTip* = "An export is in progress." ## the tooltip of a dimmed export button
 
-proc tip(text: string) =
+proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   let flags = ImGui_HoveredFlags_ForTooltip.cint or ImGui_HoveredFlags_AllowWhenDisabled.cint
   if igIsItemHovered(flags) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    if marks != nil: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()
     igEndTooltip()
 
@@ -167,7 +169,8 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
     result = some(DatabaseExport(ask: ask, dbPath: st.recordsFile, head: head))
   marks.mark(prefix & ".export")
   igEndDisabled()
-  tip(if report == ctQuality: CountsExportTip else: moDbExport.missingTip)
+  tip(if not canExport: ExportBusyTip elif report == ctQuality: CountsExportTip
+    else: moDbExport.missingTip, addr marks, prefix & ".export")
   igSameLine(0, -1)
   let (number, shown) = (view.pageNumber, view.page.rows.len)
   var turn = 0

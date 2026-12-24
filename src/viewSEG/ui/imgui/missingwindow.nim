@@ -163,12 +163,13 @@ func placeOf[C](spec: SortSpec[C]; col: C): int =
   for i, s in spec:
     if s.column == col: return i + 1
 
-proc tip(text: string) =
+proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if text.len == 0: return
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
+    if marks != nil: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()
     igEndTooltip()
 
@@ -529,11 +530,17 @@ proc drawExports(ui: var MissingUi; st: AppState; report: StationReport; folder:
   let buttonSize = ImVec2_c(x: 0, y: 0)
   igBeginDisabled(ui.exportBusy)
   let csv = igButton(ExportButton.cstring, buttonSize)
-  tip(MissingExportTip)
+  tip(if ui.exportBusy: ExportBusyTip else: MissingExportTip, addr marks, "missing.export")
   marks.mark("missing.export")
+  igEndDisabled()
+  sameLineIfFits(checkWidth(WithStats))
+  discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
+  marks.mark("missing.statsbox")
+  tip(StatsTip)
   sameLineIfFits(buttonWidth(PdfButton))
+  igBeginDisabled(ui.exportBusy)
   let pdf = igButton(PdfButton.cstring, buttonSize)
-  tip(moExportPdf.missingTip)
+  tip(if ui.exportBusy: ExportBusyTip else: moExportPdf.missingTip, addr marks, "missing.pdf")
   marks.mark("missing.pdf")
   igEndDisabled()
   let paperWidth = textWidth(PdfPaperLabels[mppLetter]) +
@@ -551,10 +558,6 @@ proc drawExports(ui: var MissingUi; st: AppState; report: StationReport; folder:
   marks.mark("missing.paper")
   marks.mark("missing.paper.current " & PdfPaperLabels[paper])
   tip(moPdfPaper.missingTip)
-  sameLineIfFits(checkWidth(WithStats))
-  discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
-  marks.mark("missing.statsbox")
-  tip(StatsTip)
   if csv or pdf:
     let filter = filterText(ui.filter)
     let dir = if folder and st.settings.missing.folder.len > 0: st.settings.missing.folder

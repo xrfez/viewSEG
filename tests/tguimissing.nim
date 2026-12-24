@@ -21,6 +21,11 @@
 ## the kind set in the Files window ignored, `tmissingcases` rejects the receiver figures of
 ## a file set as a receiver gather (the steps here, on the window, were not run broken).
 ##
+## Seen to fail (export row): with the busy tooltip left off the File tab's CSV button, its PDF
+## button or the Database tab's export, "the busy ... button says why it is dim" did not happen;
+## with the statistics tick drawn after Export PDF, "the export row does not read ..." failed.
+## Under heavy machine load the File tab steps can time out before these checks (seen 2026-12-24).
+##
 ## The File tab is quiet and sparing: stepping through three files leaves no "is done" line and
 ## no toast for them and never more than one job; a vibrator signature file starts no job and the
 ## tab says why; a window behind another tab starts no job, and computes for the file shown when
@@ -177,7 +182,8 @@ var exportReached: Atomic[bool]
 var exportGate: Gate
 
 proc pauseExport(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  if op == foWrite and ("held-pdf.pdf.part." in path or "held-csv.csv." in path):
+  if op == foWrite and (("held-pdf.pdf." in path and path.endsWith(".tmp")) or
+      "held-csv.csv." in path):
     exportReached.store(true)
     if not waitUntil(exportGate.isOpen):
       raise newException(OSError, "the export gate did not open")
@@ -233,6 +239,15 @@ proc main*() =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
     proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
+    const ExportBusyText = "An export is in progress."
+    proc tipOf(f: FrameInfo; mark: string): string =
+      ## The words the tooltip of `mark` shows now; "" for none.
+      let prefix = mark & ".tip:"
+      for n in f.markNames(prefix): return n[prefix.len .. ^1]
+    proc readsBefore(a, b: Rect): bool =
+      ## `a` comes before `b` in reading order: left of it on one line, or on a line above.
+      let tol = max(a.size.y, b.size.y) / 2
+      if abs(a.pos.y - b.pos.y) <= tol: a.pos.x < b.pos.x else: a.pos.y < b.pos.y
     proc jobTitles(f: FrameInfo): seq[string] =
       for j in f.core.jobs.list(): result.add j.spec.title
 
@@ -323,6 +338,9 @@ proc main*() =
           doAssert t != "Missing traces in line",
             "the window computes the file only, a job for the folder: " & t
         doAssert f.has("missing.statsbox")
+        doAssert readsBefore(f.markOf("missing.export"), f.markOf("missing.statsbox")) and
+          readsBefore(f.markOf("missing.statsbox"), f.markOf("missing.pdf")),
+          "the export row does not read Export CSV, the statistics tick, Export PDF"
         doAssert f.has("missing.pdf"), "the File tab has no PDF export control"
         doAssert f.has("missing.paper.current Letter"), "the File tab did not default to Letter"
         if evidence.len > 0: doAssert f.savePng(evidence / "missing-1920x1080.png")
@@ -510,6 +528,12 @@ proc main*() =
     let busyPdf = fx.dir / "out" / "busy.pdf"
     let busyCsv = fx.dir / "out" / "busy.csv"
     step("the CSV job is writing", startHeld("missing.export", heldCsv), reachedDisk)
+    step("the busy CSV button says why it is dim", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("missing.export").centre),
+      proc (f: FrameInfo): bool = f.tipOf("missing.export") == ExportBusyText)
+    step("the busy PDF button says why it is dim", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("missing.pdf").centre),
+      proc (f: FrameInfo): bool = f.tipOf("missing.pdf") == ExportBusyText)
     step("PDF waits while the CSV job is writing", exportTo("missing.pdf", busyPdf),
       proc (f: FrameInfo): bool =
       exportGate.open()
@@ -536,7 +560,7 @@ proc main*() =
       result = f.has("missing.exported PDF export cancelled.")
       if result:
         doAssert not fileExists(heldPdf) and not fileExists(busyPdf) and not fileExists(busyCsv)
-        for part in walkFiles(fx.dir / "out" / "*.part.*"):
+        for part in walkFiles(fx.dir / "out" / "*.pdf.*.tmp"):
           doAssert false, "abandoned PDF part file: " & part)
 
     proc fileTab(f: FrameInfo) =
@@ -817,6 +841,9 @@ proc main*() =
         doAssert f.dbRows == @["missing.db.row|10|1|-|10|7 \xC2\xB10.5|3 \xC2\xB10.5",
           "missing.db.row|10|3|-|10|7|3"], $f.dbRows
         doAssert f.savePng(shots / "missing-database.png"))
+    step("the busy Database CSV button says why it is dim", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("missing.db.export").centre),
+      proc (f: FrameInfo): bool = f.tipOf("missing.db.export") == ExportBusyText)
     step("Database CSV waits while the PDF job is writing", exportTo("missing.db.export", busyCsv),
       proc (f: FrameInfo): bool =
       exportGate.open()
@@ -901,6 +928,9 @@ proc main*() =
             doAssert control.size.x > 0 and
               control.pos.x + control.size.x <= window.rect.pos.x + window.rect.size.x,
               "clipped export control: " & name
+          doAssert readsBefore(f.markOf("missing.export"), f.markOf("missing.statsbox")) and
+            readsBefore(f.markOf("missing.statsbox"), f.markOf("missing.pdf")),
+            "the narrow export row does not read Export CSV, the statistics tick, Export PDF"
           if evidence.len > 0: doAssert f.savePng(evidence / "missing-narrow.png"))
 
     let afterClose = fx.dir / "after-close"
