@@ -13,6 +13,8 @@
 ## Using the length read as the source length lost the cut count and the original span.
 ## Checking the first interval per file lost a matching trace. Ignoring the zero fallback for
 ## an unknown delay broke alignment. Without the per-row cancel check, writing continued.
+## Dropping the source's flag where a trace is taken, placed or handed to the session gave
+## "CMP gather count 0". Taking the rows by their file order named the wrong trace.
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
@@ -228,9 +230,9 @@ proc mixedIntervals(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   doAssert "mixed.sgy (1 trace" in got.said and "nothing is resampled" in got.said and
     "within the file" notin got.said, got.said
 
-proc unknownStart(jobs: Jobs; base: CmpGatherAsk; dir: string) =
-  # The layout gives byte 109 to another field, so the reader has no delay.
-  let raw = writeOne(dir / "raw.sgy", 2, @[0'f32, 0, 0, 9], startMs = 2)
+proc writeUnknown(path: string; channel: int; samples: seq[float32]): CmpGatherFile =
+  ## As `writeOne`, with a layout that gives byte 109 to another field: no delay is known.
+  let raw = writeOne(path & ".raw", channel, samples, startMs = 2)
   var data = readSegy(raw.path)
   var ext = initExtendedTextHeader()
   ext.addText("SEG", "Layout",
@@ -238,7 +240,6 @@ proc unknownStart(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   ext.addEndText()
   data.file.extended = ext
   data.file.binary.numExtTextHeaders = int16(ext.recordCount)
-  let path = dir / "unknown.sgy"
   let sink = openDiskSink(path)
   var writer = openSegyWriter(sink, data.file, initSegyWriteOptions(data.file))
   writer.writeTrace(data.traces[0])
@@ -247,12 +248,30 @@ proc unknownStart(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   var file = openSeismic(path, keys = true)
   doAssert file.traceKeys(0).t0Ms.isNaN, "the layout still has a delay"
   file.close()
+  result = CmpGatherFile(path: path, size: getFileSize(path))
+
+proc unknownStart(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   var ask = base
-  ask.files = @[CmpGatherFile(path: path, size: getFileSize(path)),
+  ask.files = @[writeUnknown(dir / "unknown.sgy", 2, @[0'f32, 0, 0, 9]),
     writeOne(dir / "known.sgy", 2, @[0'f32, 9, 0, 0], startMs = 4)]
   let s = jobs.collect(ask).answer.session
   doAssert s.file.traceKeys(0).t0Ms == 0 and s.line(0) == s.line(1),
     "unknown delay was not placed at zero"
+
+proc namesUnknownStarts(jobs: Jobs; base: CmpGatherAsk; dir: string) =
+  ## The unknown trace is read first and stands last, being the farther one.
+  let known = writeOne(dir / "near-known.sgy", 2, @[0'f32, 0, 0, 9])
+  var ask = base
+  ask.files = @[writeUnknown(dir / "far-unknown.sgy", 1, @[0'f32, 0, 0, 9]), known]
+  let s = jobs.collect(ask).answer.session
+  doAssert s.rows == @[("near-known.sgy", 0, 10.0), ("far-unknown.sgy", 0, 20.0)],
+    "the two traces did not change places"
+  doAssert s.unknownStartCount == 1, "CMP gather count " & $s.unknownStartCount
+  doAssert s.startUnknown(1) and not s.startUnknown(0), "CMP gather names the wrong trace"
+  ask.files = @[known]
+  let measured = jobs.collect(ask).answer.session
+  doAssert measured.rows.len == 1 and measured.unknownStartCount == 0,
+    "a known start of 0 is called unknown"
 
 proc joinedOffsets(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let spike = @[0'f32, 0, 0, 9]
@@ -417,6 +436,7 @@ proc main*() =
 
   startTimes(jobs, ask, dir)
   unknownStart(jobs, ask, dir)
+  namesUnknownStarts(jobs, ask, dir)
   sourceLengths(jobs, ask, dir)
   mixedIntervals(jobs, ask, dir)
   joinedOffsets(jobs, ask, dir)
