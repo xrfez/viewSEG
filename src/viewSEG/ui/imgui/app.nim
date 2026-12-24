@@ -567,8 +567,9 @@ proc fail(opts: RunOptions; step: StartupStep; reason: string; window: ptr SDL_W
   let dir = if opts.logDir.isSome: opts.logDir.get
             else: currentContext().logDir
   var f = StartupFailure(step: step, reason: reason)
-  f.logFile = writeFailureLog(dir, failureText(step, reason, dir / failureLogName))
-  f.text = failureText(step, reason, f.logFile)
+  let glLibrary = $SDL_GetHint(SDL_HINT_OPENGL_LIBRARY)
+  f.logFile = writeFailureLog(dir, failureText(step, reason, dir / failureLogName, glLibrary))
+  f.text = failureText(step, reason, f.logFile, glLibrary)
   writeDiagnostic(f.text.replace("\n\n", "\n  "))
   if window != nil and step == ssProject:
     f.text = wrapStartupDialog(f.text, window)
@@ -891,6 +892,21 @@ proc reveal(show: var StartShow; window: ptr SDL_Window) =
   show.opening = false
   show.warm = false
 
+type Drawing = object
+  # The panels with their GPU objects, made before the frontend's state is.
+  trace, auxTrace: TracePanelUi
+  map: MapUi
+  error: string # why the plot or the map cannot draw; "" when both can
+
+proc startDrawing(maxTexture: int): Drawing =
+  # Makes the renderers, with the GL context current. The map's is not tried
+  # after the plot's has failed.
+  result = Drawing(trace: TracePanelUi(), auxTrace: TracePanelUi(), map: MapUi())
+  result.error = result.trace.startGpu(glProc, maxTexture)
+  if result.error.len == 0:
+    discard result.auxTrace.startGpu(glProc, maxTexture)
+    result.error = result.map.startGpu(maxTexture)
+
 proc runWindow(opts: RunOptions; start: SessionStart): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
@@ -967,11 +983,18 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   if not tried(ssImguiGl, ImGui_Impl_opengl3_Init(glslVersion)):
     return opts.fail(ssImguiGl, "")
   defer: ImGui_Impl_OpenGL3_Shutdown()
+  # Before the first frame: Dear ImGui crashes drawing where its shaders are rejected.
+  if ssDrawing in opts.simulate: return opts.fail(ssDrawing, "")
+  var drawing = startDrawing(opts.maxTextureSize)
+  if drawing.error.len > 0: return opts.fail(ssDrawing, drawing.error)
   installDpiScaling(window)
   installFrames(window) # the OS frames of the viewport windows, in the theme's colours
 
   if ssProject in opts.simulate: return opts.fail(ssProject, "")
   var ui = initUi(window, opts, loaded, configDir, start.log)
+  ui.trace = move drawing.trace
+  ui.auxTrace = move drawing.auxTrace
+  ui.map = move drawing.map
   for n in start.notes: ui.core.report(n.severity, "viewSEG", n.text)
   ui.layout.noteStartReset(opts.resetWindows)
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
@@ -989,13 +1012,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       if stopAsked.exchange(true):
         discard removeTrayIcons()
         quit(130))
-  let gpuError = ui.trace.startGpu(glProc, opts.maxTextureSize)
-  if gpuError.len > 0:
-    ui.say("The plot cannot be drawn: " & gpuError, mlError)
-  discard ui.auxTrace.startGpu(glProc, opts.maxTextureSize)
-  let mapError = ui.map.startGpu(opts.maxTextureSize)
-  if mapError.len > 0:
-    ui.say("The map cannot be drawn: " & mapError, mlError)
   if opts.agent: ui.toggleAgent()
   ui.core.relaunchOnProjectChange(opts.relaunch)
   ui.core.askBeforeLeaving(true)

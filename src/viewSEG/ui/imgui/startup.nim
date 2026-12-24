@@ -27,6 +27,7 @@ type
     ssGlFunctions = "load the OpenGL functions"
     ssImguiSdl = "start Dear ImGui's SDL3 backend"
     ssImguiGl = "start Dear ImGui's OpenGL 3 backend"
+    ssDrawing = "prepare its OpenGL drawing"
     ssProject = "open a startup project"
 
   StartupFailure* = object
@@ -38,28 +39,42 @@ type
 
   FailureHook* = proc (failure: StartupFailure) {.closure.}
 
-func hint(step: StartupStep): string =
+const OpenGlHint =
+  "viewSEG needs OpenGL 3.3. The graphics driver may be missing or too old: " &
+  "update it, or use a computer whose graphics support OpenGL 3.3.\n\n" &
+  "On Windows without a graphics card, docs/QUICKSTART.md says how to add a software " &
+  "OpenGL: see \"No graphics card, or an old driver (Windows)\"."
+
+func namesOpenGl(reason, glLibrary: string): bool =
+  # Whether SDL's `reason` names OpenGL: GL, GLX, EGL, or the library it was to
+  # load (`glLibrary` when the user chose one, which need not have GL in its name).
+  "GL" in reason or "opengl" in reason.toLowerAscii or
+    (glLibrary.len > 0 and glLibrary in reason)
+
+func hint(step: StartupStep; reason, glLibrary: string): string =
   # The advice a failed step adds to its message; "" when there is none.
   case step
   of ssVideo:
     "No display was found, or SDL has no video driver for it."
   of ssWindow:
-    "The display did not accept a new window."
-  of ssGlContext, ssGlFunctions:
-    "viewSEG needs OpenGL 3.3. The graphics driver may be missing or too old: " &
-      "update it, or use a computer whose graphics support OpenGL 3.3."
+    if namesOpenGl(reason, glLibrary): OpenGlHint
+    else: "The display did not accept a new window."
+  of ssGlContext, ssGlFunctions, ssDrawing:
+    OpenGlHint
   of ssImguiSdl, ssImguiGl:
     "The graphics driver did not accept the display code."
   of ssProject:
     ""
 
-func failureText*(step: StartupStep; reason, logFile: string): string =
+func failureText*(step: StartupStep; reason, logFile: string; glLibrary = ""): string =
   ## The message a start-up failure shows: what failed, the library's words,
-  ## a hint, and where the details are kept.
+  ## a hint, and where the details are kept. `glLibrary` is the OpenGL library
+  ## SDL was told to load, "" for the system's: a window that failed with a
+  ## `reason` naming it, GL, GLX or EGL gets the hint about OpenGL.
   result = "viewSEG cannot start: it could not " & $step & "."
   if reason.len > 0:
     result.add "\n\n" & reason
-  let advice = hint(step)
+  let advice = hint(step, reason, glLibrary)
   if advice.len > 0:
     result.add "\n\n" & advice
   if logFile.len > 0:

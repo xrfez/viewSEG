@@ -10,7 +10,7 @@ proc startupModuleHidden*(): bool =
   not declared(startup) and not compiles(startup.writeFailureLog("d", "t")) and
     not compiles(startup.startSession) and
     not compiles(startup.wrapStartupDialog("t", nil)) and
-    not compiles(startup.hint(ssVideo))
+    not compiles(startup.hint(ssVideo, "", ""))
 
 proc startupHelpersHidden*(): bool =
   ## The start-up module's helpers the frontend calls stay unnamed.
@@ -22,6 +22,7 @@ proc startupNamesKept*(): bool =
   declared(failureLogName) and declared(StartupStep) and declared(ssVideo) and
     declared(ssWindow) and declared(ssGlContext) and declared(ssGlFunctions) and
     declared(ssImguiSdl) and declared(ssImguiGl) and declared(ssProject) and
+    declared(ssDrawing) and
     declared(StartupFailure) and declared(FailureHook) and declared(failureText) and
     declared(InstanceLockName) and declared(AlreadyRunningText) and
     declared(InstanceClaim) and declared(icStarted) and declared(icAlreadyRunning) and

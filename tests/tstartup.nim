@@ -62,6 +62,14 @@
 ## not hide it. Seen to fail on the base, which never asks the rule off Windows:
 ## `shown == 0 and body and held` Messages did not draw the warning.
 ##
+## A computer without OpenGL 3.3 is told so: real starts, each in a forked child
+## with the variables that take OpenGL away (Linux, Mesa), and the words for
+## SDL's reasons. Seen to fail: without the shader step the child with GLSL 1.40
+## died of a segmentation fault; with the window's hint not asking what SDL's
+## reason names, the missing-library child got "The display did not accept a new
+## window."; with the map started after the plot had failed, the reason named the
+## map's shader.
+##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -140,10 +148,73 @@ proc observedStart(config: string; cmd: CommandLine; expectFile = false): StartO
     onFrame: look, onFailure: failed))
   result = seen
 
+when defined(linux):
+  proc startWithout(name: string; env: openArray[(string, string)]; opts: RunOptions;
+      step: StartupStep; says: string) =
+    ## Starts the program in a forked child with `env` set, which the graphics
+    ## libraries read once in a process: so this runs before anything here has
+    ## started SDL or a thread. The start must fail at `step`, before a frame,
+    ## with `says` and what to do about OpenGL in the message.
+    let dir = tmp / name
+    createDir(dir)
+    let pid = fork()
+    if pid == 0:
+      var code = 9
+      try:
+        for (key, value) in env: putEnv(key, value)
+        var frames = 0
+        var got: seq[StartupFailure]
+        var asked = opts
+        asked.logDir = some(dir)
+        asked.userThemeDir = some(dir / "themes")
+        asked.agentSocket = dir / "agent.sock"
+        asked.maxFrames = 2
+        asked.onFrame = proc (f: FrameInfo) = inc frames
+        asked.onFailure = proc (f: StartupFailure) = got.add f
+        let exit = run(asked)
+        if exit != 1 or got.len != 1: code = 1
+        elif got[0].step != step: code = 2
+        elif says notin got[0].reason: code = 3
+        elif "viewSEG needs OpenGL 3.3" notin got[0].text or
+            "docs/QUICKSTART.md" notin got[0].text: code = 4
+        elif got[0].text notin readFile(dir / failureLogName): code = 5
+        elif frames != 0 or fileExists(asked.agentSocket): code = 6
+        else: code = 0
+        if code != 0: stderr.writeLine name & ": " & $got
+      except Exception:
+        stderr.writeLine name & ": " & getCurrentExceptionMsg()
+      exitnow(cint(code))
+    var status: cint
+    doAssert waitpid(pid, status, 0) == pid
+    doAssert WIFEXITED(status), name & ": the start died, signal " & $WTERMSIG(status)
+    doAssert WEXITSTATUS(status) == 0, name & ": " & $WEXITSTATUS(status) &
+      " (1 exit, 2 step, 3 reason, 4 words, 5 log, 6 ran on)"
+    echo "tstartup: ", name, ": told that OpenGL is wanting"
+
+  proc withoutOpenGl() =
+    # "the density " and no more: with the shader in Mesa's cache from an earlier
+    # start, the driver rejects it at the link, not at the compile.
+    let noShaders = {"MESA_GL_VERSION_OVERRIDE": "3.3FC", "MESA_GLSL_VERSION_OVERRIDE": "140"}
+    for (name, opts) in {"shaders": RunOptions(),
+        "shaders, a file": RunOptions(openPaths: @[record]),
+        "shaders, agent control": RunOptions(agent: true),
+        "shaders, kept settings": RunOptions(persist: true, openPaths: @[record],
+          configDir: some(tmp / "gl-config"), indexCacheDir: some(tmp / "gl-index"))}:
+      startWithout(name, noShaders, opts, ssDrawing, "the density ")
+    startWithout("no OpenGL library", {"SDL_OPENGL_LIBRARY": "/nonexistent"}, RunOptions(),
+      ssWindow, "/nonexistent")
+    startWithout("no EGL library",
+      {"SDL_VIDEO_FORCE_EGL": "1", "SDL_EGL_LIBRARY": "/nonexistent"}, RunOptions(),
+      ssWindow, "EGL")
+    startWithout("OpenGL 2.1", {"MESA_GL_VERSION_OVERRIDE": "2.1"}, RunOptions(),
+      ssGlContext, "")
+
 proc main*() =
 
   try:
     when defined(linux):
+      withoutOpenGl()
+
       block lockNotHeldDoesNotRefuse:
         # before any window work: a forked child, so no thread is running yet
         let folder = tmp / "enolck"
@@ -190,6 +261,18 @@ proc main*() =
       doAssert "GLX: no matching config" in t and "update it" in t
       doAssert t.endsWith("This message is saved in /x/startup-failure.log")
       doAssert "saved in" notin failureText(ssVideo, "", "") # no log file: not mentioned
+
+    block windowWordsByReason:
+      for reason in ["GLX is not supported", "Could not load EGL library",
+          "Failed loading libGL.so.1: cannot open shared object file",
+          "No matching GL pixel format available", "Failed loading opengl32.dll"]:
+        let t = failureText(ssWindow, reason, "")
+        doAssert "viewSEG needs OpenGL 3.3" in t and "new window" notin t, t
+      let named = failureText(ssWindow, "Failed loading /opt/x.so", "", "/opt/x.so")
+      doAssert "viewSEG needs OpenGL 3.3" in named, named
+      for reason in ["", "BadAlloc (insufficient resources)"]:
+        let t = failureText(ssWindow, reason, "")
+        doAssert "The display did not accept a new window." in t and "OpenGL" notin t, t
 
     block unwritableLogFolder:
       # A log folder that cannot be made still reports the failure, without a file.

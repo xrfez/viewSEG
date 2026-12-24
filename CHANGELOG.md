@@ -6,6 +6,11 @@
 editor with dev container support or for Docker alone. See its
 [README](contrib/devcontainer/README.md).
 
+A computer without OpenGL 3.3 is told so at the start, also when the window cannot be
+opened for want of it. A driver that reports OpenGL 3.3 and rejects the drawing code now
+ends the start with that message instead of crashing. The quick start says how to add a
+software OpenGL on Windows.
+
 Opening an older project restores the survey held in its database. An interrupted
 survey import is no longer resumed, and the next save drops its file list.
 

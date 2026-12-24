@@ -39,6 +39,26 @@ what it remembers (`viewSEG --paths` names it as config). A copy with another da
 such as one unpacked on a USB stick that can be written to, still starts. `--version`,
 `--paths`, `--help` and a call to a running copy still work while one is open.
 
+### No graphics card, or an old driver (Windows)
+
+A message that viewSEG needs OpenGL 3.3 means that Windows offered viewSEG no OpenGL, or one
+that is too old for it. Update the graphics driver first. On a computer without a graphics card,
+or with one whose driver cannot be updated, Mesa's software OpenGL makes viewSEG start: it draws
+on the processor, so it is slower.
+
+Mesa is another project's work, not part of viewSEG and not in its archive. Our automatic tests
+use it.
+
+1. Download the MinGW build, `mesa3d-<version>-release-mingw.7z`, from the releases of the
+   project [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) on GitHub. The
+   MSVC build holds no OpenGL.
+2. Unpack it, and from its `x64` folder copy these files beside `viewSEG.exe`: `opengl32.dll`,
+   `libgallium_wgl.dll`, and `libdlclose-skip.dll` and `dxil.dll` where the download has them.
+3. Start viewSEG. If it still does not start, set the environment variable `GALLIUM_DRIVER` to
+   `llvmpipe` (Mesa's processor renderer, which the tests name) and try again.
+
+To go back to the computer's own OpenGL, delete the copied files.
+
 ## Tooltips
 
 Hover over a control to see its help when available. Long tooltip text wraps at a shared

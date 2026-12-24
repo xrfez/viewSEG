@@ -204,7 +204,7 @@ See [agent control](docs/agent-control.md).
 
 Download the archive for Linux or Windows from the
 [releases page](https://github.com/xrfez/viewSEG/releases), unpack it and run `viewSEG`.
-It needs a 64-bit PC with AVX2 and OpenGL 3.3. Synthetic sample surveys are in [samples/](samples/), and the
+It needs a 64-bit PC with AVX2 and OpenGL 3.3 ([without a graphics card](docs/user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows)). Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
 
 When started from Windows Explorer without standard error, viewSEG saves fatal errors in a
