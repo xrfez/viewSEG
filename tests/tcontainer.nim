@@ -21,6 +21,8 @@
 ## `.devcontainer`, "an old .devcontainer is left in place". With x86-64 only left out, "the
 ## container is not named as x86-64 only". With "needs AVX2" left out, "the container does not
 ## say the program needs AVX2".
+## Without the Dockerfile's system Git setting, "the Dockerfile must trust mounted Git
+## repositories before USER".
 
 import std/[os, strutils]
 
@@ -139,6 +141,15 @@ proc main*() =
   let folder = root / "contrib" / "devcontainer"
   let dockerfile = readFile(folder / "Dockerfile")
   let ci = readFile(root / ".github" / "workflows" / "ci.yml")
+
+  block trusts_mounted_repositories:
+    var trusted = false
+    for line in dockerfile.splitLines:
+      if line.startsWith("USER "):
+        break
+      if line == "RUN git config --system --add safe.directory '*'":
+        trusted = true
+    doAssert trusted, "the Dockerfile must trust mounted Git repositories before USER"
 
   let nim = dockerfile.arg("NIM_VERSION")
   let sdl = dockerfile.arg("SDL_TAG")
