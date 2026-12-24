@@ -8,7 +8,8 @@
 ## a name, loads, exports and imports layouts, and says what failed. The arrangement
 ## is the open project's: `lastExit` runs in a project.
 ## A named layout moves the arrangement between projects while each project
-## keeps its own window book.
+## keeps its own window book. A project with a saved Phase spectrum placement restores
+## the window book and layout without opening a plot or rewriting the document.
 ##
 ## Seen to fail: with `layoutDocument` not writing `(name ...)`, `roundTrip`
 ## lost the name; with `added` keeping the entries of the new one's name,
@@ -109,6 +110,26 @@ proc main*() =
     st.shutdown()
     let got = loadLayoutFile(file)
     doAssert got.found and got.layout.imgui == ini
+
+  block retiredPlotPlacement:
+    let config = tmp / "retired-plot"
+    var initial = startInProject(config)
+    let file = initial.layoutFile
+    let project = initial.project.dir
+    initial.shutdown()
+    let oldIni = ini & "\n[Window][  Phase spectrum 1: trace 1###newplot-1]\nPos=20,50\n"
+    let book = WindowBook(files: FilesWindow(filter: "kept filter"))
+    let stored = layoutDocument(Layout(imgui: oldIni, windows: book))
+    writeFile(file, stored)
+    var st = appIn(config)
+    defer: st.shutdown()
+    st.apply Command(kind: ckOpenProject, projectPath: project)
+    doAssert st.settle(st.inProject and st.layoutLoads > 0), "the layout was not restored"
+    doAssert st.plots.len == 0, "opening a project reopened the retired analysis window"
+    doAssert st.windows == book and st.loadedLayout.imgui == oldIni,
+      "the retired placement lost the other window settings"
+    st.flushFiles()
+    doAssert readFile(file) == stored, "opening the project rewrote its saved layout"
 
   block acrossProjects:
     let configA = tmp / "layout-a"
