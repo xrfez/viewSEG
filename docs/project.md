@@ -499,10 +499,10 @@ Import survey, Import again, Update survey, Clear survey and direct loads onto t
 share one active operation. While an operation or Project > Database > Import runs, a
 second operation is refused with “Survey work is running: try again when it ends”. While a
 newly opened project checks what survey its database holds, the refusal says
-“The project's survey is being checked: try again in a moment”. For a direct load
-through a listing, Messages gives the refusal captured when the request was made. The load can
-also be refused if survey work starts while the file is being identified. Close project, quit
-and project switching wait for active survey work.
+“The project's survey is being checked: try again in a moment”. For files named together
+by an agent or at the start, Messages gives the refusal captured when the request was made.
+The load can also be refused if survey work starts while the file is being identified. Close
+project, quit and project switching wait for active survey work.
 A file labelled **SPS S** can hold both receivers and relations.
 A map-only load or a session-only join leaves the project
 tables as they were.
@@ -1348,10 +1348,10 @@ needed. Dropping a single `project.nif` checks its project even if the document'
 details cannot be read. If the check fails, the status line, Messages and Jobs give the reason,
 and you stay in the current project. A refused project drop leaves the Files listing
 in place. If a newer Files listing starts before the drop is classified, the new
-listing takes precedence and the drop is ignored. If an agent's Open request times out or
-you turn off agent control while it is checking, viewSEG cancels the check, keeps the current
-project open and allows another Open. After a successful check, the new copy checks
-the destination again and takes its lock.
+listing takes precedence and the drop is ignored. A dropped survey file still opens in
+Import survey. If an agent's Open request times out or you turn off agent control while it
+is checking, viewSEG cancels the check, keeps the current project open and allows another
+Open. After a successful check, the new copy checks the destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.
 

@@ -20,12 +20,17 @@
 ## Keeping the pending selection, show or drop at Open brought old files into
 ## the new project. Clearing them at first New lost them. Refresh as a new
 ## browse offered the selection again.
+## Declaring the named files as the probe's reads cancelled it when one of them was
+## closed or changed on disk, and kept that Close waiting while another file hung.
 
-import std/[assertions, options, os, sequtils, strutils]
+import std/[assertions, importutils, options, os, sequtils, strutils, times]
+import viewSEG/core/filesystem
 import viewSEG/core/state {.all.}
 import utils/[faultyfs, fixtures, waiting]
 
-const Busy = "Survey work is running: try again when it ends"
+const
+  Busy = "Survey work is running: try again when it ends"
+  ProbeTitle = "Check for survey files"
 
 var importGate, fileGate: Gate
 
@@ -89,20 +94,25 @@ proc begin(change: Switch; root: string): AppState =
     result.apply Command(kind: ckNewProject, projectPath: dir)
     result.settleProject(dir)
 
-proc make(st: var AppState; change: Switch; root, other: string) =
+proc make(st: var AppState; change: Switch; root, other: string; hold = NoJob) =
   ## Changes the project, and waits until the new one is in place. `other` is what an
-  ## Open opens.
-  let dir = root / ($change & " to")
+  ## Open opens. With `hold`, a job that holds the interactive lane, the project's job
+  ## takes its turn, ahead of what waits there.
+  var dir = ""
   case change
   of swFirstNew, swReplaceNew:
+    dir = root / ($change & " to")
     st.apply Command(kind: ckNewProject, projectPath: dir)
-    st.settleProject(dir)
   of swFirstOpen, swReplaceOpen:
-    st.apply Command(kind: ckOpenProject, projectPath: other)
-    st.settleProject(other)
+    dir = other
+    st.apply Command(kind: ckOpenProject, projectPath: dir)
   of swClose:
     st.apply Command(kind: ckCloseProject)
-    st.settleProject("")
+  if hold != NoJob:
+    privateAccess(ProjectState)
+    doAssert st.jobs.reorder(st.project.job, 0), "the project's job was not waiting"
+    doAssert st.jobs.cancel(hold)
+  st.settleProject(dir)
 
 proc holdFile(st: var AppState; path: string) =
   ## Keeps the open job of `path` queued until `fileGate` opens.
@@ -110,6 +120,21 @@ proc holdFile(st: var AppState; path: string) =
   let job = st.jobs.submit(JobSpec(title: "Hold the survey file", lane: jlBackground,
     exclusive: @[path]), proc (ctx: JobContext) {.gcsafe.} = fileGate.waitAt(ctx))
   doAssert waitUntil(st.jobs.info(job).get.state == jsRunning)
+
+proc holdInteractive(st: var AppState): JobId =
+  ## Holds the interactive lane, once its turn comes, until `fileGate` opens or the job is
+  ## cancelled. It keeps reporting: a silent job would lose the lane to a second runner.
+  fileGate.close()
+  st.jobs.submit(JobSpec(title: "Hold the interactive lane", lane: jlInteractive),
+    proc (ctx: JobContext) {.gcsafe.} =
+    while not fileGate.isOpen:
+      if not ctx.progress(0, 0): raise newException(JobCancelledError, "cancelled")
+      sleep 1)
+
+proc probeJob(st: AppState): JobId =
+  let probes = st.jobs.active.filterIt(it.spec.title == ProbeTitle)
+  doAssert probes.len == 1, "expected one probe, found " & $probes.len
+  result = probes[0].id
 
 proc settleInteractive(st: var AppState) =
   doAssert st.settle(st.jobs.active.allIt(it.spec.lane != jlInteractive) and
@@ -216,6 +241,79 @@ proc checkHeld(paths, surveys: seq[string]; listed, record: string) =
     doAssert st.surveyOffers.len == 0
 
 
+type OpenFileEnd = enum
+  feClosed = "a close"
+  feChanged = "a change on disk"
+  feCut = "a cut on disk"
+
+proc checkOpenFile(cmd: Command; how: OpenFileEnd; surveys: seq[string]; record: string) =
+  ## One seismic file of a selection is open and goes away while the probe waits.
+  let direct = cmd.atStart or cmd.origin == coAgent
+  let label = $how & (if direct: ", direct load" else: ", offer")
+  var st = initAppState()
+  defer: st.shutdown()
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+  doAssert st.settle(st.shownPath == record and st.jobs.active.len == 0)
+  let (file, size) = (st.sessions[0].id, st.sessions[0].size)
+  let modified = st.sessions[0].modified
+  discard st.holdInteractive()
+  defer: fileGate.open()
+  st.apply cmd
+  let probe = st.probeJob
+  # What the folder watch posts for a changed file is given here, so the test sets
+  # when it comes. A file cut short is let go of now and shown again once steady.
+  case how
+  of feClosed: st.apply Command(kind: ckClose, file: file)
+  of feChanged:
+    st.takeWatched(Msg(kind: mkWatched, watched: @[WatchedFile(path: record, exists: true,
+      kind: fkSegy, size: size, modified: modified + initDuration(seconds = 5))]))
+  of feCut:
+    st.takeWatched(Msg(kind: mkWatched, watched: @[WatchedFile(path: record, exists: true,
+      kind: fkSegy, size: size - 1, modified: modified, changing: true)]))
+    doAssert st.sessions.len == 0
+    st.takeWatched(Msg(kind: mkWatched, watched: @[WatchedFile(path: record, exists: true,
+      kind: fkSegy, size: size, modified: modified)]))
+  doAssert st.findSession(file) < 0, label & " left the file open"
+  doAssert st.jobs.info(probe).get.state == jsQueued, label & " ended the probe"
+  fileGate.open()
+  doAssert st.settle(st.jobs.active.len == 0)
+  if how != feClosed: doAssert st.shownPath == record, label & ": not shown again"
+  if direct:
+    doAssert st.surveyOffers.len == 0, label & " was offered"
+    for path in surveys:
+      doAssert st.survey.findFile(path) >= 0, label & " lost " & path.extractFilename
+  else:
+    doAssert st.surveyOffers == surveys, label & " lost an offer or the order"
+
+proc checkCloseBesideHang(survey, hanging, record: string) =
+  ## Closes one named file while the probe hangs on another.
+  privateAccess(AppState)
+  var st = initAppState()
+  defer: st.shutdown()
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+  doAssert st.settle(st.shownPath == record and st.jobs.active.len == 0)
+  st.holdFile(record & ".hold") # the listing would hang on the same file
+  defer: fileGate.open()
+  install()
+  defer:
+    releaseAll()
+    setFsHook(nil)
+    setIoHook(nil)
+  fault(hanging, fkHang, {foOpen})
+  st.apply Command(kind: ckBrowse, paths: @[hanging, record, survey])
+  doAssert waitUntil(hung() > 0), "the probe did not reach the file that hangs"
+  let probe = st.probeJob
+  st.apply Command(kind: ckClose, file: st.sessions[0].id)
+  doAssert st.closing.len == 1
+  # The lane gets a second runner once its job has been silent for `StallAfter`.
+  st.jobs.tend(fs.now() + StallAfter)
+  doAssert st.settle(st.closing.len == 0), "Close waited for the file that hangs"
+  doAssert hung() > 0 and st.jobs.info(probe).get.state == jsRunning, "Close ended the probe"
+  doAssert st.surveyOffers.len == 0
+  release(hanging)
+  st.settleInteractive()
+  doAssert st.surveyOffers == @[hanging, survey], "the end of the hang offered no survey files"
+
 proc checkProjectChange(root, record, listed, unlisted: string) =
   let folder = listed.parentDir
   let other = root / "other"
@@ -230,13 +328,14 @@ proc checkProjectChange(root, record, listed, unlisted: string) =
       var st = initAppState()
       defer: st.shutdown()
       st.holdFile(listed)
+      let first = st.holdInteractive()
+      discard st.holdInteractive()
       defer: fileGate.open()
       st.apply Command(kind: ckBrowse, paths: @[listed, record], showFirst: true)
-      let probes = st.jobs.active.filterIt(it.spec.title == "Check for survey files")
-      doAssert probes.len == 1, "missing selection probe"
-      st.make(change, root / "selection", other)
-      if change == swFirstOpen:
-        doAssert st.jobs.info(probes[0].id).get.state == jsCancelled, "Open left the probe queued"
+      let probe = st.probeJob
+      st.make(change, root / "selection", other, first)
+      doAssert st.jobs.info(probe).get.state == (if change == swFirstNew: jsQueued
+        else: jsCancelled), $change & " left the probe in the wrong state"
       fileGate.open()
       doAssert st.settle(st.jobs.active.len == 0)
       if change == swFirstNew:
@@ -250,9 +349,11 @@ proc checkProjectChange(root, record, listed, unlisted: string) =
       var st = initAppState()
       defer: st.shutdown()
       st.holdFile(listed)
+      let first = st.holdInteractive()
+      discard st.holdInteractive()
       defer: fileGate.open()
       st.apply Command(kind: ckBrowse, paths: @[listed], projectDrop: true)
-      st.make(change, root / "drop", other)
+      st.make(change, root / "drop", other, first)
       fileGate.open()
       doAssert st.settle(st.jobs.active.len == 0)
       if change == swFirstNew:
@@ -384,6 +485,12 @@ proc main*() =
       doAssert st.surveyOffers.len == 0, "Refresh offered the selection again"
 
     checkHeld(paths, surveyPaths, listed, record)
+    for cmd in [
+        Command(kind: ckBrowse, paths: paths),
+        Command(kind: ckBrowse, paths: paths, atStart: true),
+        Command(kind: ckBrowse, paths: paths, origin: coAgent)]:
+      for how in OpenFileEnd: checkOpenFile(cmd, how, surveyPaths, record)
+    checkCloseBesideHang(survey.s, listed, record)
     checkSelections(paths, surveyPaths, record)
     checkStartup(fx.dir / "startup", paths, surveyPaths)
 
@@ -492,11 +599,11 @@ proc main*() =
         doAssert st.importing
         st.apply Command(kind: ckBrowse, paths: @[listed], showFirst: true, projectDrop: true)
         doAssert st.settle(st.fileList.folder == folder and not st.fileList.scanning)
-        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == ProbeTitle) and
           not st.jobs.finishPending)
         doAssert st.takeSurveyOffers() == @[listed], "busy import refused a dropped survey"
         st.apply Command(kind: ckBrowse, paths: @[record], origin: coAgent)
-        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == ProbeTitle) and
           not st.jobs.finishPending)
         doAssert st.settle(not st.fileList.scanning)
         for entry in st.log.since(before):
@@ -504,7 +611,7 @@ proc main*() =
 
         let beforeBrowse = st.log.nextSerial
         st.apply Command(kind: ckBrowse, paths: @[listed, record], origin: coAgent)
-        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == ProbeTitle) and
           not st.jobs.finishPending and not st.fileList.scanning)
         doAssert st.log.since(beforeBrowse).toSeq.countIt(it.text == Busy) == 1,
           "busy survey browse was not refused once"

@@ -24,8 +24,9 @@ proc probeWork(paths: seq[string]; toWindow: bool; to: Poster): JobWork {.jobMak
 proc probe*(named: var NamedFiles; jobs: Jobs; to: Poster; paths: seq[string];
     toWindow: bool; refusal: SurveyRefusal) =
   ## Posts the survey files among the canonical paths in request order, with their destination.
-  let job = jobs.submit(JobSpec(title: "Check for survey files", lane: jlInteractive,
-    reads: paths, auto: true), probeWork(paths, toWindow, to))
+  # Declares no file, as the scan: closing or reopening one must neither cancel it nor wait for it.
+  let job = jobs.submit(JobSpec(title: "Check for survey files", lane: jlInteractive, auto: true),
+    probeWork(paths, toWindow, to))
   named.pending[job] = refusal
 
 proc take*(named: var NamedFiles; job: JobId; refusal: var SurveyRefusal): bool {.inline.} =
