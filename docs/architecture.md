@@ -2024,7 +2024,10 @@ an earlier folder is left out; parseSEG chooses among the rest by how much of th
 **Reopen with options** (`core/openchoice`, `ui/imgui/reopendialog`). `ckReopen` names a
 file and an `OpenChoice` (the standard, `vfFull`, two's-complement mantissas, the access,
 the demultiplexed copy's folder), kept per file for the run (`AppState.openChoices`) and
-given to every open job of that file (`openFileWork`, `openWork`: `openOptions`). The file
+given to every open job of that file (`openFileWork`, `openWork`: `openOptions`).
+`core/app/reopenchoices` retains choices for controls the dialog hides and omits those
+choices from the open request. The dialog and its option read use format facts from the
+open job. The file
 is opened again with the choice by an open job while the open one stays shown. Only when
 that open has traces does it take the open one's place (`adoptOpened`). The Seismic
 window returns to its previous record, and the Aux window follows it. The selection,

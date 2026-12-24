@@ -1,3 +1,5 @@
+## Drawing either format-specific row unconditionally fails the SEG-Y check.
+## Suppressing the folder on multiplexed SEG-D fails the SEG-D check.
 ## "Reopen with options" and Help > About in the running frontend, headless,
 ## with real clicks and keys.
 ##
@@ -30,6 +32,10 @@
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves reopen-*.png and about.png there.
 
 import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
+from parseSEG/seg2/headers import initSeg2File, Seg2Trace
+from parseSEG/seg2/writer import openSeg2Writer, writeTrace, close
+from parseSEG/segd/headers import SegdGeneralHeader1, SegdChannelSetDescriptor
+from parseSEG/segd/blocks import encoded
 import viewSEG/core/[geometry, properties, reopendocs, state]
 from viewSEG/remote/tools import stateReport
 import viewSEG/ui/imgui/app
@@ -44,6 +50,30 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
+proc writeMux(path: string) =
+  # Rev 0, four channels, eight 2 ms scans with 20-bit samples.
+  let gh = SegdGeneralHeader1(fileNumber: 12, formatCode: 15, year: 85, julianDay: 123,
+    baseScanInterval16: 32, unused20: [0'u8, 0, 0x18], recordType: 8, recordLength: 1,
+    scanTypesPerRecord: 1, channelSetsPerScanType: 1, skewBlocks: 1)
+  let cs = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1,
+    endTime: 8, channelCount: 4, channelType: 1, gainControl: 3)
+  var bytes = @(gh.encoded)
+  bytes.add cs.encoded
+  bytes.setLen(bytes.len + 32)
+  for scan in 0..<8:
+    bytes.add [0xFF'u8, 0xFF, 0xFF, 1, 0, byte(scan * 2), 0, 0]
+    bytes.add [0'u8, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0]
+  var data = newString(bytes.len)
+  for i, b in bytes: data[i] = char(b)
+  writeFile(path, data)
+
+proc writeSeg2(path: string; format: uint8) =
+  var header = initSeg2File()
+  header.traceCount = 1
+  var writer = openSeg2Writer(path, header)
+  writer.writeTrace(Seg2Trace(formatCode: format), [0.0, 0.125, -0.25, 0.5])
+  writer.close()
+
 proc main*() =
   block mappedTip:
     doAssert "on Windows viewSEG can close without a message" in
@@ -54,6 +84,14 @@ proc main*() =
     let name = path.extractFilename
     let dat = datFile(fx.dir, "sweep.dat")
     let vib = vibFile(fx.dir, "sweep.vib")
+    let mux = fx.dir / "multiplexed.sgd"
+    writeMux(mux)
+    let demux = fx.twoSetSegd()
+    let seg2Packed = fx.dir / "packed.seg2"
+    let seg2Float = fx.dir / "float.seg2"
+    writeSeg2(seg2Packed, 3)
+    writeSeg2(seg2Float, 4)
+    var rowFailures: seq[string]
     let before = (readFile(path), getLastModificationTime(path))
     var steps: seq[Step]
     var at = 0
@@ -124,10 +162,14 @@ proc main*() =
         doAssert verify["value"] == %"on" and verify["label"] == %"Check every trace header",
           "the named read missed the unapplied checkbox"
         doAssert verify["explain"] == %reopenWords(roVerify).explain
-        let demux = f.option("demux")
-        doAssert demux["available"] == %false and demux.hasKey("whyNot"),
-          "the named read missed the disabled folder"
-        f.shoot("reopen-dialog.png"))
+        let ids = f.options.elems.mapIt(it["id"].getStr)
+        for key in ["twos", "demux"]:
+          if f.markOf("reopen." & key).size.x > 0 or "reopen." & key in ids:
+            rowFailures.add("SEG-Y has the " & key & " row"))
+    step("capture SEG-Y Reopen", proc (f: FrameInfo) = f.moveMouse(vec2(2, 2)),
+      proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result: f.shoot("reopen-dialog.png"))
     clickOn("Reopen", "reopen.reopen", proc (f: FrameInfo): bool =
       f.markOf("reopen").size.x == 0 and f.shown != nil and
         f.shown.facts.opened.choice.verifyAll and f.shown.facts.opened.choice.standard == scSegy)
@@ -163,6 +205,66 @@ proc main*() =
       f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
       result = wait > 5 and f.markOf("reopen").size.x == 0
       if result: doAssert f.opens == opensBefore, "Escape opened the file again")
+    step("show multiplexed SEG-D", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: mux)),
+      proc (f: FrameInfo): bool = f.shown != nil and f.shown.path == mux and
+        f.shown.facts.opened.demuxed)
+    menu("Reopen multiplexed SEG-D", "File", "Reopen with options...", dialogOpen)
+    step("multiplexed SEG-D options", noop, proc (f: FrameInfo): bool =
+      let ids = f.options.elems.mapIt(it["id"].getStr)
+      for key in ["twos", "demux"]:
+        if f.markOf("reopen." & key).size.x <= 0 or "reopen." & key notin ids:
+          rowFailures.add("Multiplexed SEG-D is missing the " & key & " row")
+      f.shoot("reopen-segd.png")
+      true)
+    clickOn("tick SEG-D mantissas", "reopen.twos", proc (f: FrameInfo): bool =
+      wait > 3 and f.option("twos")["value"] == %"on")
+    clickOn("focus SEG-D folder", "reopen.demux", proc (f: FrameInfo): bool = wait > 3)
+    step("type SEG-D folder", proc (f: FrameInfo) = f.typeText(fx.dir), proc (f: FrameInfo): bool =
+      wait > 3 and f.option("demux")["value"] == %fx.dir)
+    clickOn("choose another standard", "reopen.standard SEG-Y", proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        let ids = f.options.elems.mapIt(it["id"].getStr)
+        for key in ["twos", "demux"]:
+          doAssert f.markOf("reopen." & key).size.x == 0 and "reopen." & key notin ids,
+            "changing the standard kept the " & key & " row")
+    clickOn("reset the visible options", "reopen.defaults", proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        doAssert f.option("twos")["value"] == %"on", "Defaults lost hidden mantissas"
+        doAssert f.option("demux")["value"] == %fx.dir, "Defaults lost the hidden folder")
+    clickOn("use the retained SEG-D options", "reopen.reopen", proc (f: FrameInfo): bool =
+      wait > 3 and f.shown != nil and f.shown.facts.opened.choice.twosComplement and
+        f.shown.facts.opened.choice.demuxDir == fx.dir)
+    menu("Reopen SEG-D again", "File", "Reopen with options...", dialogOpen)
+    clickOn("reset the visible SEG-D options", "reopen.defaults", proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        doAssert f.option("twos")["value"] == %"off", "Defaults kept visible mantissas"
+        doAssert f.option("demux")["value"] == %"", "Defaults kept the visible folder")
+    clickOn("Cancel defaults check", "reopen.cancel", proc (f: FrameInfo): bool =
+      f.markOf("reopen").size.x == 0)
+    proc checkFormat(file: string; showsTwos: bool) =
+      step("show " & file.extractFilename, proc (f: FrameInfo) =
+        f.apply(Command(kind: ckShowFile, panel: MainPanel, path: file)),
+        proc (f: FrameInfo): bool = f.shown != nil and f.shown.path == file)
+      menu("Reopen " & file.extractFilename, "File", "Reopen with options...", dialogOpen)
+      step("check the format controls", noop, proc (f: FrameInfo): bool =
+        let ids = f.options.elems.mapIt(it["id"].getStr)
+        doAssert ("reopen.twos" in ids) == showsTwos and
+          (f.markOf("reopen.twos").size.x > 0) == showsTwos,
+          file.extractFilename & ": wrong mantissa visibility"
+        doAssert "reopen.demux" notin ids and f.markOf("reopen.demux").size.x == 0,
+          file.extractFilename & ": unexpected folder"
+        true)
+      clickOn("Cancel format check", "reopen.cancel", proc (f: FrameInfo): bool =
+        f.markOf("reopen").size.x == 0)
+
+    checkFormat(demux, false)
+    checkFormat(seg2Packed, true)
+    checkFormat(seg2Float, false)
+
     proc checkSignature(path: string; kind: SignatureKind; key, mark: string) =
       step("show " & key, proc (f: FrameInfo) =
         f.apply(Command(kind: ckShowFile, panel: MainPanel, path: path)),
@@ -199,6 +301,12 @@ proc main*() =
             %reopenIntervalText(defaultIntervalUs(kind)), "closing kept the typed interval")
 
     checkSignature(dat, sgDat, "swap", "reopen.swap")
+    menu("Decode the signature", "File", "Reopen with options...", dialogOpen)
+    clickOn("change signature force wiring", "reopen.swap", proc (f: FrameInfo): bool =
+      wait > 3 and f.option("swap")["value"] == %"on")
+    clickOn("decode the signature again", "reopen.reopen", proc (f: FrameInfo): bool =
+      wait > 3 and f.markOf("reopen").size.x == 0 and f.shown != nil and
+        f.shown.signature.choice.swapForces)
     checkSignature(vib, sgVib, "first-frame", "reopen.firstframe")
     menu("Help > About viewSEG", "Help", "About viewSEG", proc (f: FrameInfo): bool =
       result = wait > 3 and f.markOf("about").size.x > 0 and
@@ -231,6 +339,7 @@ proc main*() =
       windowSize: (1600, 1000), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
+    doAssert rowFailures.len == 0, rowFailures.join("\n")
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
     doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"

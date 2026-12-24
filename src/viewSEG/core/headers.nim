@@ -21,7 +21,7 @@
 ## (`RawBlock`, at most `MaxRawBytes`). Text from the file is made valid
 ## UTF-8 (the headers are Latin-1), with control characters as dots.
 
-import std/[math, strutils]
+import std/[math, options, sequtils, strutils]
 import parseSEG
 import parseSEG/common/fieldlayout
 import parseSEG/private/fieldaccess
@@ -105,6 +105,7 @@ type
     stanzas*: seq[StanzaFact] ## SEG-Y: the extended textual headers' stanzas
     userData*: seq[UserDataFact] ## SEG-Y: their User Data attachments
     problems*: seq[string] ## what could not be read, in plain words
+    twosMantissas*: bool ## An indexed SEG-D 8015 or SEG-2 format 3 codec is present.
     opened*: OpenFacts ## how it was opened (`core/openchoice`)
 
   RecordHeaders* = object
@@ -300,6 +301,10 @@ proc fileFacts*(f: SeismicFile; headers = true): FileFacts =
       if f.rulesOf(f.index.segdRecords[i]).revision != rules.revision:
         result.summary.mixedRevisions = true
         break
+    case f.kind
+    of skSegd: result.twosMantissas = f.index.codecs.anyIt(it.segdFormat == some(sd8015))
+    of skSeg2: result.twosMantissas = f.index.codecs.anyIt(it.seg2Format == some(s2Float20))
+    else: discard
   except ValueError as e:
     result.problems.add "the summary cannot be read: " & e.msg
   try:

@@ -2,9 +2,8 @@
 ## button on the Headers window's Summary): the options a file is opened
 ## again with, for the cases detection gets wrong. Its standard (detected,
 ## or named: SEG-Y, SEG-D, SEG-2), every trace header checked at the open,
-## two's-complement mantissas (SEG-D format 8015, SEG-2 format 3), how its
-## bytes are reached (automatic, mapped, unmapped), and where a multiplexed
-## SEG-D file's demultiplexed copy goes. Each says what it is for when
+## how its bytes are reached, and format-specific options for two's-complement
+## mantissas and the folder of a demultiplexed SEG-D copy. Each says what it is for when
 ## pointed at; the dialog says what the file was opened with now. Reopen
 ## asks `core` for it (`ckReopen`): the file is read again, never written;
 ## its kills and polarity reversals stay (they are kept beside it).
@@ -18,6 +17,7 @@ from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/[optiondocs, reopendocs, state]
+from ../../core/app/reopenchoices import rfTwos, rfDemux
 import ../../view/theme
 import marks, placement, style
 
@@ -27,6 +27,7 @@ type
     ask: bool                 ## open the popup next frame
     path: string              ## the file it reopens
     choice: OpenChoice        ## the options as chosen so far
+    twosMantissas: bool       ## the last open indexed a format that offers the mantissa choice
     now: OpenFacts            ## how the file was opened last
     demux: array[1024, char]  ## the demultiplexed copy's folder, being typed
     kind: SignatureKind       ## a vibrator signature file's kind: it has options of its own
@@ -43,15 +44,16 @@ proc setInterval(ui: var ReopenUi; us: float64) =
     if i < ui.interval.high: ui.interval[i] = c
 
 proc open*(ui: var ReopenUi; path: string; current: OpenChoice; now: OpenFacts;
-    kind = sgNone) =
+    kind = sgNone; twosMantissas = false) =
   ## Shows the dialog for file `path`, with the options it opens with now
-  ## (`current`) and what its last open did (`now`). A vibrator signature file (`kind`) is
-  ## offered its own options instead: its sample interval, its force wiring (`.dat`) or its
+  ## (`current`) and the last open's facts (`now`, `twosMantissas`). A vibrator signature file
+  ## (`kind`) offers its sample interval, its force wiring (`.dat`) or its
   ## time zero (`.vib`), and whether they hold for every file of its kind in the listing.
   ui.ask = true
   ui.path = path
   ui.choice = current
   ui.now = now
+  ui.twosMantissas = twosMantissas
   ui.kind = kind
   ui.all = false
   ui.problem = ""
@@ -84,7 +86,8 @@ proc reopenOptions*(ui: ReopenUi; state: AppState): seq[OptionDoc] =
   ## The open dialog's option rows, including edits that have yet to be applied.
   ## While closed, gives the starting options for the file shown in Seismic.
   if ui.shown:
-    result = reopenDocs(ui.choice, ui.now, ui.kind, $cast[cstring](addr ui.interval[0]), ui.all)
+    result = reopenDocs(ui.choice, ui.now, ui.kind, $cast[cstring](addr ui.interval[0]), ui.all,
+      twosMantissas = ui.twosMantissas)
   else:
     result = state.reopenDocs
 
@@ -147,7 +150,7 @@ proc drawSignatureOptions(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Com
     else:
       ui.choice.signature.intervalUs = if us == defaultIntervalUs(ui.kind): 0.0 else: us
       result.add Command(kind: ckReopen, reopenPath: ui.path, openChoice: ui.choice,
-        reopenAll: ui.all)
+        reopenAll: ui.all, reopenHidden: {rfTwos, rfDemux})
       ui.path = ""
       igCloseCurrentPopup()
   marks.mark("reopen.reopen")
@@ -201,46 +204,48 @@ proc drawReopen*(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Command] =
   if igCheckbox(reopenWords(roVerify).label.cstring, addr verify): ui.choice.verifyAll = verify
   marks.mark("reopen.verify")
   tip(reopenWords(roVerify).explain)
-  var twos = ui.choice.twosComplement
-  if igCheckbox(reopenWords(roTwos).label.cstring, addr twos):
-    ui.choice.twosComplement = twos
-  marks.mark("reopen.twos")
-  tip(reopenWords(roTwos).explain)
+  let hidden = hiddenReopenFields(ui.choice.standard, ui.now, ui.twosMantissas)
+  if rfTwos notin hidden:
+    discard igCheckbox(reopenWords(roTwos).label.cstring, addr ui.choice.twosComplement)
+    marks.mark("reopen.twos")
+    tip(reopenWords(roTwos).explain)
   igSpacing()
   igAlignTextToFramePadding()
   igTextUnformatted(reopenWords(roReading).label.cstring, nil)
   for a in AccessChoice:
-    igSameLine(0, -1)
     let o = ReopenAccess[a]
     let label = reopenWords(o).label & "##access" & $ord(a)
     if igRadioButton_Bool(label.cstring, ui.choice.access == a): ui.choice.access = a
     marks.mark("reopen.access " & $a)
     tip(reopenWords(o).explain)
   dim(t, reopenReadingNow(ui.now))
-  igSpacing()
-  igBeginDisabled(not ui.choice.reopenDemuxAvailable)
-  igTextUnformatted(reopenWords(roDemux).label.cstring, nil)
-  igSetNextItemWidth(igGetFontSize() * 34)
-  discard igInputTextWithHint("##demux", ReopenDemuxHint,
-    cast[cstring](addr ui.demux[0]), csize_t(ui.demux.len), 0, nil, nil)
-  marks.mark("reopen.demux")
-  tip(reopenWords(roDemux).explain)
-  igEndDisabled()
-  ui.choice.demuxDir = $cast[cstring](addr ui.demux[0])
+  if rfDemux notin hidden:
+    igSpacing()
+    igTextUnformatted(reopenWords(roDemux).label.cstring, nil)
+    igSetNextItemWidth(igGetFontSize() * 34)
+    discard igInputTextWithHint("##demux", ReopenDemuxHint,
+      cast[cstring](addr ui.demux[0]), csize_t(ui.demux.len), 0, nil, nil)
+    ui.choice.demuxDir = $cast[cstring](addr ui.demux[0])
+    marks.mark("reopen.demux")
+    tip(reopenWords(roDemux).explain)
   igSpacing()
   igSeparator()
   let enter = igIsKeyPressed_Bool(ImGui_Key_Enter, false) and
     not igGetIO_Nil().WantTextInput
   if igButton(reopenWords(roReopen).label.cstring, ImVec2_c(x: 0, y: 0)) or enter:
-    result.add Command(kind: ckReopen, reopenPath: ui.path, openChoice: ui.choice)
+    result.add Command(kind: ckReopen, reopenPath: ui.path, openChoice: ui.choice,
+      reopenHidden: hidden)
     ui.path = ""
     igCloseCurrentPopup()
   marks.mark("reopen.reopen")
   tip(reopenWords(roReopen).explain)
   igSameLine(0, -1)
   if igButton(reopenWords(roDefaults).label.cstring, ImVec2_c(x: 0, y: 0)):
-    ui.choice = OpenChoice()
-    zeroMem(addr ui.demux[0], ui.demux.len)
+    var defaults = OpenChoice()
+    if rfTwos in hidden: defaults.twosComplement = ui.choice.twosComplement
+    if rfDemux in hidden: defaults.demuxDir = ui.choice.demuxDir
+    else: ui.demux[0] = '\0'
+    ui.choice = defaults
   marks.mark("reopen.defaults")
   tip(reopenWords(roDefaults).explain)
   igSameLine(0, -1)

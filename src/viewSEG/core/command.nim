@@ -7,6 +7,7 @@ import std/[options, strutils]
 from processSEG/qc/amplitude import AmplitudeParams
 from mapkinds import ColourBy, TemplateShape
 from records/pickstore import PickVerdict
+from app/reopenchoices import ReopenField
 import agentlevels, analysis, compare, components, crsdef, cutgather, displaypresets, edits,
   inspector, jobs,
   join, mapstate, mapview, noisearea, openchoice, outputbinary, outputnames, outputtext, panels,
@@ -478,6 +479,8 @@ type
     stopsWork*: bool
       ## A project change the user agreed to, knowing it stops writing work: it is
       ## not asked about again. No agent sets it.
+    reopenHidden*: set[ReopenField]
+      ## Reopen dialog metadata. Retains values for format-specific options absent from the UI.
     case kind*: CommandKind
     of ckOpen, ckBrowse, ckLoadSurvey:
       paths*: seq[string]

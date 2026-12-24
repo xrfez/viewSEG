@@ -358,7 +358,7 @@ size limit on an individual session log.
 With **Automatic**, viewSEG maps a file only on a fixed drive that reports a known bus
 and that neither the disk nor its media can be unplugged. It reads without mapping
 on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping
-for cloud placeholders or when a drive query fails. If you choose **Mapped** and the
+for cloud placeholders or when a drive query fails. If you choose **Through memory (fastest)** and the
 drive goes away, viewSEG can still close when a read needs the drive. On the next
 start, **Messages** quotes the fault's line if it was saved in a crash file. For an
 unmapped file, **Retry** reads again once the drive is back.
@@ -369,7 +369,7 @@ At start the program sets `SEM_FAILCRITICALERRORS` for the process (the other
 bits of the error mode stay). An open or a direct read that would have shown the
 dialog box ("There is no disk in the drive") then fails at once and is reported as
 any failed read is. A memory-mapped file whose disk goes away is not covered:
-viewSEG can still close there (see Mapped above).
+viewSEG can still close there (see **Through memory (fastest)** above).
 `tests/terrormode.nim` checks the mode under wine.
 
 ### The first window

@@ -218,7 +218,8 @@ proc openReopen*(ui: var Ui) =
   elif ui.core.sessions[i].gathered: ui.say("Reopen with options: " & GatherNoReopen, mlWarning)
   else:
     let s = ui.core.sessions[i]
-    ui.reopen.open(s.path, ui.core.openChoiceOf(s.path), s.facts.opened, s.signature.kind)
+    ui.reopen.open(s.path, ui.core.reopenChoiceOf(s.path), s.facts.opened, s.signature.kind,
+      s.facts.twosMantissas)
 
 proc askTraceEdits(ui: var Ui; action: MenuAction) =
   let i = ui.core.shownFile(ui.core.findPanel(MainPanel))

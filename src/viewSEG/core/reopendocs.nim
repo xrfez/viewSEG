@@ -1,10 +1,10 @@
 ## Labels, tooltips and values for Reopen with options. The dialog borrows the
 ## wording from this table. The named `reopenOptions` read adds the current values.
-## Signature Cancel has no tooltip. The disabled demultiplexed folder's reason
-## is given in the read, while the dialog keeps its existing tooltip.
+## The option list follows the selected standard and the file's indexed formats.
 
 from std/strutils import removeSuffix
 from parseSEG import faMapped, faUnmapped
+from app/reopenchoices import ReopenField, rfTwos, rfDemux
 import optiondocs, state
 from reads/survey import chosenSignature
 
@@ -79,21 +79,20 @@ const Words: array[ReopenOption, OptionDoc] = block:
       "Read every trace header at the open and report those " &
       "that disagree with the binary header. A fixed-length SEG-Y file is otherwise indexed " &
       "from its size and 64 of its headers. Slower on a large file"),
-    roTwos: row("twos", "Two's-complement mantissas (SEG-D format 8015, SEG-2 format 3)",
-      "Some recorders write the mantissas of these 20-bit formats as two's complement, " &
-      "not as the standard's sign and magnitude: tick this when such a file's traces look " &
-      "like noise with spikes"),
+    roTwos: row("twos", "Two's-complement mantissas",
+      "Tick this if a 20-bit SEG-D (0015 or 8015) or SEG-2 (format 3) file from a recorder " &
+      "that writes two's-complement mantissas shows noise with spikes"),
     roReading: row("reading", "Reading"),
     roAuto: row("access.auto", "Automatic",
-      "The default: a network share is read unmapped; on Windows so is a USB " &
-      "or other disk that can be unplugged or does not say (only an internal disk is mapped)"),
-    roMapped: row("access.mapped", "Mapped",
-      "Fastest on a local disk; on Windows viewSEG can close without a message " &
-      "when a read needs a drive that has gone; elsewhere the file stays unread until " &
-      "Retry opens it again"),
-    roUnmapped: row("access.unmapped", "Unmapped",
-      "Read into viewSEG's own cache: a drive that fails fails only that read; " &
-      "Retry, or moving the plot, reads again; slower on a local disk"),
+      "Choose this for everyday use. viewSEG uses reads for network shares and on " &
+      "Windows for drives that can be unplugged or whose type is unknown"),
+    roMapped: row("access.mapped", "Through memory (fastest)",
+      "Choose this for a local disk that stays connected and a file you will keep in place. " &
+      "If its disk goes away, on Windows viewSEG can close without a message when it " &
+      "next reads the file. On Linux and macOS, Retry opens the file again"),
+    roUnmapped: row("access.unmapped", "By reads (network or USB drive; the file can be replaced)",
+      "Choose this for a network share, a USB drive, or a file another program will replace. " &
+      "If a read fails, Retry or moving the plot reads again"),
     roDemux: row("demux", "Folder of a demultiplexed copy",
       "A multiplexed SEG-D file is read from a demultiplexed copy, written here and " &
       "deleted when the file is closed. Empty: " & ReopenDemuxHint),
@@ -109,8 +108,7 @@ const Words: array[ReopenOption, OptionDoc] = block:
     roVibAll: row("all", "Use these for every .vib file of this listing", allTip(".vib")),
     roReopen: row("reopen", "Reopen", "Close the file and open it again with these options"),
     roDefaults: row("defaults", "Defaults",
-      "Every option back to its default (detect the standard, a sample of the headers, " &
-      "automatic reading); Reopen then opens the file as at first"),
+      "Reset the choices shown for this file. Hidden format-specific choices are kept"),
     roCancel: row("cancel", "Cancel", "Close this box without reopening the file (Escape)"),
     roDecode: row("reopen", "Reopen", "Decode the file again with these options"),
     roSignatureDefaults: row("defaults", "Defaults", "Every option back to its default"),
@@ -128,13 +126,19 @@ func reopenStandardNow*(now: OpenFacts): string =
 func reopenReadingNow*(now: OpenFacts): string =
   ## The Reading section's line about the last open.
   case now.access
-  of faMapped: "Mapped now."
-  of faUnmapped: "Unmapped now."
+  of faMapped: "Reading through memory now."
+  of faUnmapped: "Using direct reads now."
   else: "Not read now."
 
-func reopenDemuxAvailable*(choice: OpenChoice): bool {.inline.} =
-  ## Whether the chosen standard allows a multiplexed SEG-D file.
-  choice.standard in {scDetect, scSegd}
+func hiddenReopenFields*(standard: StandardChoice; now: OpenFacts;
+    twosMantissas: bool): set[ReopenField] =
+  ## Hides options whose formats are absent from the file under the selected standard.
+  ## Format facts come from the last open and apply only to that open's standard.
+  let selected = if standard == scDetect: now.detected else: kindOf(standard)
+  result = {rfTwos, rfDemux}
+  if selected == now.kind:
+    if twosMantissas: result.excl rfTwos
+    if now.demuxed: result.excl rfDemux
 
 func reopenIntervalText*(us: float64): string =
   ## The initial text of the signature interval box, before any edits.
@@ -170,31 +174,32 @@ func reopenCommand(o: ReopenOption): (string, string) =
       "left out (every option at its default)", "")
 
 proc reopenDocs*(choice: OpenChoice; now: OpenFacts; kind: SignatureKind; interval: string;
-    all: bool; unavailable = ""): seq[OptionDoc] =
+    all: bool; unavailable = ""; twosMantissas = false): seq[OptionDoc] =
   ## Lists the file kind's controls in draw order. `interval` is the text in its input box.
-  ## An unavailable reason applies to the whole layout when there is no file to reopen.
+  ## `twosMantissas` describes the indexed formats. `unavailable` applies to the whole layout.
+  let hidden = hiddenReopenFields(choice.standard, now, twosMantissas)
   result = newSeqOfCap[OptionDoc](Layouts[kind].len)
   for o in Layouts[kind]:
-    var doc = reopenWords(o)
-    doc.whyNot = unavailable
-    if unavailable.len == 0 and o == roDemux and not choice.reopenDemuxAvailable:
-      doc.whyNot = "Choose Detect or SEG-D to set this folder"
-    doc.available = doc.whyNot.len == 0
-    (doc.change, doc.refused) = reopenCommand(o)
-    doc.value = case o
-      of roStandard: reopenStandardNow(now)
-      of roReading: reopenReadingNow(now)
-      of roDetect..roSeg2: onOff(ReopenStandards[choice.standard] == o)
-      of roAuto..roUnmapped: onOff(ReopenAccess[choice.access] == o)
-      of roVerify: onOff(choice.verifyAll)
-      of roTwos: onOff(choice.twosComplement)
-      of roDemux: choice.demuxDir
-      of roDatInterval, roVibInterval: interval
-      of roSwap: onOff(choice.signature.swapForces)
-      of roFirstFrame: onOff(choice.signature.fromFirstFrame)
-      of roDatAll, roVibAll: onOff(all)
-      else: ""
-    result.add doc
+    let hiddenRow = (o == roTwos and rfTwos in hidden) or (o == roDemux and rfDemux in hidden)
+    if not hiddenRow:
+      var doc = reopenWords(o)
+      doc.whyNot = unavailable
+      doc.available = doc.whyNot.len == 0
+      (doc.change, doc.refused) = reopenCommand(o)
+      doc.value = case o
+        of roStandard: reopenStandardNow(now)
+        of roReading: reopenReadingNow(now)
+        of roDetect..roSeg2: onOff(ReopenStandards[choice.standard] == o)
+        of roAuto..roUnmapped: onOff(ReopenAccess[choice.access] == o)
+        of roVerify: onOff(choice.verifyAll)
+        of roTwos: onOff(choice.twosComplement)
+        of roDemux: choice.demuxDir
+        of roDatInterval, roVibInterval: interval
+        of roSwap: onOff(choice.signature.swapForces)
+        of roFirstFrame: onOff(choice.signature.fromFirstFrame)
+        of roDatAll, roVibAll: onOff(all)
+        else: ""
+      result.add doc
 
 proc reopenDocs*(state: AppState): seq[OptionDoc] =
   ## The options the dialog would start with for the file shown in Seismic.
@@ -204,7 +209,8 @@ proc reopenDocs*(state: AppState): seq[OptionDoc] =
   let s = state.sessions[i]
   if s.gathered:
     return reopenDocs(OpenChoice(), OpenFacts(), sgNone, "", false, GatherNoReopen)
-  let choice = state.openChoiceOf(s.path)
+  let choice = state.reopenChoiceOf(s.path)
   let kind = s.signature.kind
   let interval = reopenIntervalText(choice.signature.chosenSignature(kind).intervalUs)
-  result = reopenDocs(choice, s.facts.opened, kind, interval, false)
+  result = reopenDocs(choice, s.facts.opened, kind, interval, false,
+    twosMantissas = s.facts.twosMantissas)

@@ -18,6 +18,7 @@ import records/[storeprotocol, storethread]
 import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
+from app/reopenchoices import ReopenChoice
 import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject, fftimagestate,
   gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
@@ -64,7 +65,7 @@ type
     reopened: bool
       ## an open "Reopen with options" made: its file takes the place of the open
       ## one only when it opened with traces, else the file stays as it was
-    tried: OpenChoice ## a reopen: the choice it asks for, written only once it is taken in
+    tried: ReopenChoice ## a reopen: its choices, kept only once it is taken in
     replacesOpen: bool
       ## a reopen of a file that was open: the new session is dropped when
       ## that session is gone before it arrives (the file was closed)
@@ -621,7 +622,7 @@ type
       ## looks at the listed folder and the open files; none until needed
     watchEvery: Duration ## the pause between its looks
     reopens: seq[Reopen] ## panels waiting for a changed file to stop changing
-    openChoices: Table[string, OpenChoice]
+    openChoices: Table[string, ReopenChoice]
       ## per file: the options "Reopen with options" gave it, used by every
       ## later open of it this run; a file not in it opens with the defaults
     sigChoices: array[2, SignatureChoice]

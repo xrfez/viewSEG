@@ -80,6 +80,7 @@
 ## Changing the shortcut filter hint fails the label check for shortcuts.filter.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
+from parseSEG import skSegd
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
   headersdocs, leapdocs,
   mapdocs, mapkinds, memorydocs, optiondocs, outputdocs,
@@ -622,22 +623,26 @@ proc main*() =
       for row in reopenDocs(OpenChoice(), OpenFacts(), kind, "", false):
         doAssert (row.change.len > 0) xor (row.refused.len > 0), "neither: " & row.id
         doAssert row.change.len == 0 or offeredKind(row.change), row.change
-    let rows = reopenDocs(OpenChoice(), OpenFacts(), sgNone, "", false)
-    doAssert "openChoice.verifyAll" in rows[ord(roVerify)].change
-    doAssert "openChoice.access" in rows[ord(roMapped)].change
-    doAssert rows[ord(roDemux)].refused.len > 0 and rows[ord(roDemux)].change.len == 0
+    let mux = OpenFacts(kind: skSegd, detected: skSegd, demuxed: true)
+    let rows = reopenDocs(OpenChoice(), mux, sgNone, "", false)
+    doAssert "openChoice.verifyAll" in rows.rowOf("reopen.verify").change
+    doAssert "openChoice.access" in rows.rowOf("reopen.access.mapped").change
+    let demux = rows.rowOf("reopen.demux")
+    doAssert demux.refused.len > 0 and demux.change.len == 0
     doAssert "reopenPath" in rows.rowOf("reopen.reopen").change
 
   block reopenDemuxAvailability:
+    let mux = OpenFacts(kind: skSegd, detected: skSegd, demuxed: true)
     for standard in StandardChoice:
       let expected = standard in {scDetect, scSegd}
       let choice = OpenChoice(standard: standard, demuxDir: "/copy")
-      let rows = reopenDocs(choice, OpenFacts(), sgNone, "", false)
-      let demux = rows[ord(roDemux)]
-      doAssert demux.value == "/copy" and demux.available == expected and
-        (demux.whyNot.len == 0) == expected and choice.reopenDemuxAvailable == expected,
-        "demultiplexed folder availability for " & $standard
-      doAssert rows[ord(roVerify)].available, "the chosen standard disables only the folder"
+      let rows = reopenDocs(choice, mux, sgNone, "", false)
+      let shown = rows.anyIt(it.id == "reopen.demux")
+      doAssert shown == expected, "demultiplexed folder visibility for " & $standard
+      if shown:
+        let demux = rows.rowOf("reopen.demux")
+        doAssert demux.value == "/copy" and demux.available
+      doAssert rows.rowOf("reopen.verify").available
 
   block everyFilterHasADoc:
     var st = initAppState()

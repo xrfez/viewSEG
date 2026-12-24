@@ -417,8 +417,8 @@ in the background, so the window stays responsive however slow the drive is.
   Files larger than 2 GiB are not prepared.
 - **The index cache** stays on your own disk (in the cache folder, `viewSEG --paths`),
   never beside the files, so a second visit to a file reads its index locally.
-- **On Windows, reopening a file as Mapped on a disk that can be unplugged:** if
-  the disk goes away, viewSEG can close without a message when a read needs the disk. On Linux
+- On Windows, choosing **Through memory (fastest)** for a disk that can be unplugged
+  can cause viewSEG to close without a message if the disk goes away and a read needs it. On Linux
   and macOS, a guard catches a failed mapped read so only that read fails. A hung
   read, as on a share that stops answering, holds only the thread that made it.
 - **On Windows, close a file before another program replaces it.** While viewSEG
@@ -428,8 +428,9 @@ in the background, so the window stays responsive however slow the drive is.
   Close, and the message is the sign; opened again before that, it is not free and no
   "Closed" comes for that Close). A file being opened or held by
   **File > Prepare the next file** counts as open, so "Closed" waits and may go unsaid.
-  Or reopen it unmapped with **Reopen with options...**,
-  which allows an overwrite but still not a rename over it.
+  To allow an overwrite while the file is open, choose **By reads (network or USB drive;
+  the file can be replaced)** in **Reopen with options...**. Close it before renaming
+  another file over it on Windows.
 
 ## Step through the records of a file
 
@@ -3064,17 +3065,20 @@ action).
 
 ### Reopen with options
 
-When a file is read wrongly (not recognised, or taken for another standard; a 20-bit SEG-D
-or SEG-2 file whose traces look like noise with spikes), **File > Reopen with options...**
-(or the button at the top of the Summary, which also says when a file is not recognised)
-opens it again with other options: its **Standard** (Detect, SEG-Y, SEG-D, SEG-2), **Check
-every trace header** (slower; reports headers that disagree with the binary header),
-**Two's-complement mantissas** (SEG-D format 8015, SEG-2 format 3), how it is **Read**
-(**Automatic**, **Mapped** or **Unmapped**) and the folder of a multiplexed SEG-D file's
-demultiplexed copy. **Automatic** reads files on network shares unmapped. On Linux and
-macOS it maps other files, except those on a FUSE mount (sshfs and the like). Windows checks
-whether the drive or its media can be unplugged before mapping a file. USB disks are read
-unmapped. Point at each option for what it does. **Reopen** reads the file again
+When a file shown in Seismic is read wrongly, choose **File > Reopen with options...**
+or use the button at the top of the Headers Summary. Messages reports a file that failed
+to open. The dialog opens the displayed file again with other options: its **Standard** (Detect, SEG-Y, SEG-D, SEG-2), **Check
+every trace header** (slower, and reports headers that disagree with the binary header),
+and how the file is read. Under **Reading**, choose **Automatic** for everyday use,
+**Through memory (fastest)** for a local disk that stays connected, or **By reads (network
+or USB drive; the file can be replaced)**. Automatic uses reads on network shares and FUSE
+mounts such as sshfs. On Windows it also uses reads for drives that can be unplugged or
+whose type is unknown.
+
+**Two's-complement mantissas** appears for SEG-D formats 0015 and 8015 and SEG-2 format 3.
+**Folder of a demultiplexed copy** appears for multiplexed SEG-D. The rows follow the
+selected standard and the file's known format. Hidden choices are kept for later use.
+Point at each option for what it does. **Reopen** reads the file again
 in the Seismic window at the same record, with the Aux window following it. Kills and polarity
 reversals stay, and so do the selection, the FFT and plot windows of its traces, and the
 survey join, when the file has as many traces as before (the join is matched again:
@@ -3084,7 +3088,7 @@ dropped). A frozen plot window keeps the picture it showed. The file is opened f
 and replaces the one shown only when it has traces: if
 the options read it as nothing (a SEG-Y file named SEG-D), the file stays as it was, one
 message says why, and the options are not kept. The options hold for that file until
-viewSEG quits. **Defaults** puts every option back. A file opened with options says so:
+viewSEG quits. **Defaults** resets the options shown. A file opened with options says so:
 its Seismic window's title and a line above the plot ("Opened as SEG-D · every header
 checked"; hover it for the full words), and its tooltip in the Files list. Its shots on
 the map are read with the same options. The file is only read, never changed.

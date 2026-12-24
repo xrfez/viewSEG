@@ -4,6 +4,7 @@
 ## Plans the map's spreads and reads the folder's shots, and runs these follow-ups in order.
 ## Handles commands for the vibrator QC profile, weights and project QC limits.
 
+from ../app/reopenchoices import applied
 import std/[importutils, monotimes, options, sequtils, sets, tables, times]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
@@ -848,7 +849,7 @@ proc followShots(state: var AppState) =
     x.jobPaths = x.pending[0 ..< n]
     x.pending.delete(0 ..< n)
     var choices: seq[OpenChoice]
-    for p in x.jobPaths: choices.add state.openChoices.getOrDefault(p)
+    for p in x.jobPaths: choices.add state.openChoices.getOrDefault(p).applied
     x.job = state.jobs.submit(JobSpec(title: "Find the shots in the folder's files",
       lane: jlBackground, auto: true, reads: x.jobPaths), shotsWork(x.gen, x.jobPaths,
       state.indexCache,

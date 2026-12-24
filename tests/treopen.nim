@@ -1,3 +1,5 @@
+## The old Reading labels fail the exact label assertion.
+## Passing through either hidden choice fails the assertion on the options used to open.
 ## "Reopen with options": a file opened again with other options goes
 ## through the same open job as any open, in the panel that shows it, at the
 ## record it showed, and every later open of it this run takes the options
@@ -73,8 +75,9 @@
 
 import std/[os, strutils, times]
 import parseSEG
-import viewSEG/core/[agentlevels, filejobs, openchoice]
+import viewSEG/core/[agentlevels, filejobs, openchoice, reopendocs]
 import viewSEG/core/state {.all.}
+from viewSEG/core/app/reopenchoices import rfTwos, rfDemux
 import viewSEG/core/watch
 import viewSEG/view/headerviews
 import utils/[faultyfs, fixtures, waiting]
@@ -169,6 +172,12 @@ proc delayHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: 
 
 proc main*() =
 
+  block readingLabels:
+    let labels = [reopenWords(roAuto).label, reopenWords(roMapped).label,
+      reopenWords(roUnmapped).label]
+    doAssert labels == ["Automatic", "Through memory (fastest)",
+      "By reads (network or USB drive; the file can be replaced)"], $labels
+
   block optionsForParseSEG:
     doAssert OpenChoice().isDefault and OpenChoice().usesCache
     let o = openOptions(OpenChoice(), "/c/x.pidx")
@@ -184,6 +193,54 @@ proc main*() =
     doAssert choiceText(OpenChoice()) == "the defaults"
     doAssert choiceWords(OpenChoice(standard: scSeg2, access: acMapped)) ==
       @["read as SEG-2, not detected", "mapped, wherever it lies"]
+
+  block formatSpecificRows:
+    let choice = OpenChoice()
+    let withoutFormats = reopenDocs(choice, OpenFacts(), sgNone, "", false)
+    for row in withoutFormats:
+      doAssert row.id notin ["reopen.twos", "reopen.demux"], "unknown format: " & row.id
+    let noFile = reopenDocs(choice, OpenFacts(), sgNone, "", false, "No file is shown")
+    for row in noFile:
+      doAssert not row.available and row.whyNot == "No file is shown", row.id
+    for kind in [skSegd, skSeg2]:
+      let facts = OpenFacts(kind: kind, detected: kind)
+      var on = false
+      for row in reopenDocs(choice, facts, sgNone, "", false, twosMantissas = true):
+        doAssert row.id != "reopen.demux", "non-multiplexed file has a folder row"
+        if row.id == "reopen.twos": on = true
+      doAssert on, "20-bit format is missing the mantissa row"
+      for row in reopenDocs(choice, facts, sgNone, "", false):
+        doAssert row.id != "reopen.twos", "a different format has the mantissa row"
+
+  block unknownFileHasNoFormatChoices:
+    withFixtures fx:
+      let path = fx.dir / "unknown.sgy"
+      writeFile(path, "Unrecognised test data")
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.log.has("so it was not opened")), "the unknown file was not refused"
+      doAssert st.shownSession.isNil, "the unknown file was shown"
+      for row in st.reopenDocs:
+        doAssert not row.available and row.id notin ["reopen.twos", "reopen.demux"], row.id
+      st.shutdown()
+
+  block hiddenChoicesAreRemembered:
+    withFixtures fx:
+      let path = fx.surveySegy()
+      let raw = OpenChoice(twosComplement: true, demuxDir: fx.dir)
+      var st = initAppState()
+      st.showIt(path)
+      let before = st.shownSession.id
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: raw,
+        reopenHidden: {rfTwos, rfDemux})
+      doAssert st.settle(not st.shownSession.isNil and st.shownSession.id != before),
+        "the file was not reopened"
+      let used = st.shownSession.facts.opened.choice
+      doAssert not used.twosComplement, "hidden mantissa choice was applied"
+      doAssert used.demuxDir.len == 0, "hidden folder was applied"
+      doAssert st.reopenChoiceOf(path) == raw, "hidden choices were lost"
+      doAssert st.openChoiceOf(path).isDefault, "a later open applies hidden choices"
+      st.shutdown()
 
   block everyHeaderChecked:
     withFixtures fx:

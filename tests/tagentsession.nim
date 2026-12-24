@@ -312,6 +312,13 @@ proc main*() =
     doAssert "phase spectrum" notin $commandSchema()["properties"]["plotView"],
       "the command schema still offers phase spectrum"
 
+  block reopenCommandFields:
+    doAssert "reopenHidden" notin takes(ckReopen), "the command schema offers dialog metadata"
+    var cmd = newCommand(ckReopen)
+    var problems: seq[string]
+    decodeFields(%*{"reopenHidden": ["rfTwos"]}, cmd, problems)
+    doAssert problems.len == 1, "the command accepts dialog metadata"
+
   block oneStopOnARefusal:
     var st = initAppState()
     defer: st.shutdown()

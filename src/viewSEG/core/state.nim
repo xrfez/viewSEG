@@ -135,8 +135,7 @@ import app/[browsedrop, namedfiles]
 import app/comparestate
 import app/leaveask
 import app/jobcountsstate
-import app/reportruns
-import app/shottable
+import app/[reopenchoices, reportruns, shottable]
 import app/defaultproject
 import app/messagefile
 import app/[cmpgathers, crsstate]
@@ -387,8 +386,8 @@ export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.
 import flows/files as flowFiles
-export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFiles.surveyInEffect,
-    flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
+export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.reopenChoiceOf, flowFiles.partnerOf,
+    flowFiles.surveyInEffect, flowFiles.indexCache, flowFiles.adoptDerived, flowFiles.watchRecording
 
 # Geometry workflows, by an alias apart from core/geometry's types.
 import flows/geometry as flowGeometry
@@ -2070,7 +2069,7 @@ proc dropKeys(state: var AppState; session: SessionId) =
       for j, x in state.sessions:
         if not x.derived and x.diskPath == s.diskPath: oi = j
       if oi >= 0: state.dropKeys(state.sessions[oi].id)
-    elif shown: state.reopenWith(s.diskPath, state.openChoiceOf(s.diskPath), coWindow)
+    elif shown: state.reopenWith(s.diskPath, state.storedReopenChoice(s.diskPath), coWindow)
     else: state.closeSession(i, quiet = true)
 
 proc clearSurvey(state: var AppState; cmd: Command) =
@@ -3480,7 +3479,8 @@ proc applyCmdReopen(state: var AppState; cmd: Command) =
   else:
     let path = canonical(cmd.reopenPath)
     let kind = state.signatureKindOfPath(path)
-    let c = cmd.openChoice
+    let requested = initReopenChoice(cmd.openChoice, cmd.reopenHidden)
+    let c = requested.applied
     if kind != sgNone and (c.standard != scDetect or c.verifyAll or c.twosComplement or
         c.access != acAuto or c.demuxDir.len > 0):
       state.ignore(cmd, "a vibrator signature file is decoded, not read as SEG-Y or SEG-D: " &
@@ -3504,7 +3504,7 @@ proc applyCmdReopen(state: var AppState; cmd: Command) =
         if not state.prepared.session.isNil:
           state.release(move state.prepared.session) # decoded as it was before
           state.prepared = (NoJob, nil)
-      state.reopenWith(path, c, cmd.origin)
+      state.reopenWith(path, requested, cmd.origin)
 
 proc applyCmdIdleDraw(state: var AppState; cmd: Command) =
   state.change(cmd.origin, s): s.idleDraw = cmd.idleDraw

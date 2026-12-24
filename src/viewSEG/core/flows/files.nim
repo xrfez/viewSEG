@@ -17,6 +17,7 @@ import ../[analysisreader, appstate, command, correlatejobs, correlateread, disk
   shots, signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs,
   vendormaps, watch]
 import ../app/[browsedrop, crsstate, gathersources, namedfiles, surveydoor, surveystate]
+import ../app/reopenchoices
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
 from ../settingsnif import MaxRecent
@@ -131,14 +132,26 @@ proc admitSurveyOpen*(state: var AppState; opening: ref SurveyOpen): bool =
 func sigIndex*(k: SignatureKind): int {.inline.} = (if k == sgVib: 1 else: 0)
   ## Index of the shared open options for this signature kind (one for .vib, zero otherwise).
 
-func openChoiceOf*(state: AppState; path: string): OpenChoice =
-  ## The options file `path` (canonical) opens with this run: those
-  ## "Reopen with options" gave it, else (for a signature file) those given for every file of
-  ## its kind in the listing, else the defaults.
-  if path in state.openChoices: return state.openChoices[path]
-  let e = state.files.find(path)
-  if e >= 0 and state.files.entries[e].kind in SignatureFileKinds:
-    result.signature = state.sigChoices[sigIndex(state.files.entries[e].kind.sweepKindOf)]
+func storedReopenChoice*(state: AppState; path: string): ReopenChoice =
+  ## The remembered choice for canonical `path`, including options hidden in the dialog.
+  ## Falls back to listing-wide options for a signature file, or the defaults.
+  if path in state.openChoices:
+    result = state.openChoices[path]
+  else:
+    var choice = OpenChoice()
+    let e = state.files.find(path)
+    if e >= 0:
+      if state.files.entries[e].kind in SignatureFileKinds:
+        choice.signature = state.sigChoices[sigIndex(state.files.entries[e].kind.sweepKindOf)]
+    result = initReopenChoice(choice)
+
+func reopenChoiceOf*(state: AppState; path: string): OpenChoice {.inline.} =
+  ## Returns the choice to display and edit for canonical `path`.
+  state.storedReopenChoice(path).remembered
+
+func openChoiceOf*(state: AppState; path: string): OpenChoice {.inline.} =
+  ## Returns the choice to apply when opening canonical `path` this run.
+  state.storedReopenChoice(path).applied
 
 func partnerOf*(state: AppState; path: string): string =
   ## The other file of the sweep of signature file `path`: the list's pair, else what a search
@@ -583,7 +596,7 @@ proc reopenFailed(state: var AppState; o: Pending; s: Session; why: string) =
       if first.len == 0: first = d.msg
     if d.severity >= sevWarning: inc problems
   let name = o.path.extractFilename
-  let text = "Reopening " & name & " with " & choiceText(o.tried) & " failed: " & why &
+  let text = "Reopening " & name & " with " & choiceText(o.tried.applied) & " failed: " & why &
     (if first.len > 0: " (" & first & (if problems > 1: "; and " & $(problems - 1) &
       " more problems" else: "") & ")" else: "") &
     (if o.revived: ". It is opened again as it was." else: ". It stays as it was.")
@@ -861,13 +874,13 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
       if panel == MainPanel: state.chooseShown()
       return
     # Opened: takes the open file's place, which lets go of its panels. The
-    # file's shots are read again, as the options say. The choice is in force
-    # only now.
+    # file's shots are read again. The choice is in force only now.
     state.opening[reopened].swapped = true
-    if o.tried.isDefault: state.openChoices.del o.path
+    if o.tried.remembered.isDefault: state.openChoices.del o.path
     else: state.openChoices[o.path] = o.tried
-    state.log.add(sevInfo, s.name, s.name & " is opened again" & (if o.tried.isDefault:
-      " with the defaults." else: ": " & choiceText(o.tried) & "."))
+    let applied = o.tried.applied
+    state.log.add(sevInfo, s.name, s.name & " is opened again" & (if applied.isDefault:
+      " with the defaults." else: ": " & choiceText(applied) & "."))
     state.shots.forget(state.survey.layers, @[s.path])
     state.shots.listedRev = -1
     if old >= 0:
@@ -1446,9 +1459,9 @@ proc reopen*(state: var AppState; i: int; now: bool) =
   state.closeSession(i, quiet = true, keepLayers = true)
   if now: state.showAgain(path)
 
-proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: CommandOrigin) =
-  ## "Reopen with options": `path` (canonical) opened anew with `choice`,
-  ## which its later opens this run take too. The Seismic window keeps its
+proc reopenWith*(state: var AppState; path: string; requested: ReopenChoice; by: CommandOrigin) =
+  ## Opens canonical `path` with the applicable options in `requested`.
+  ## Later opens take those options too. The Seismic window keeps its
   ## display, view and record when it already shows the file. The new open
   ## runs first in the background. It replaces the old file only when it has
   ## opened with traces (`adoptOpened`), keeping the selection, the geometry
@@ -1457,6 +1470,7 @@ proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: Comm
   ## the new open is taken in. A superseded or cancelled reopen leaves the
   ## choice in force. An open of the file under way is no longer wanted.
   let name = path.extractFilename
+  let choice = requested.applied
   for o in state.opening.mitems:
     if o.path == path and not o.unwanted: dropOpen(state.jobs, o)
   if not state.prepared.session.isNil and state.prepared.session.path == path:
@@ -1471,7 +1485,7 @@ proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: Comm
       state.showPath(k, path, by = by, asked = choice, forced = true)
       if state.opening.len > 0 and state.opening[^1].path == path:
         template o: untyped = state.opening[^1]
-        (o.reopened, o.tried) = (true, choice)
+        (o.reopened, o.tried) = (true, requested)
     return
   let id = state.sessions[i].id
   var panel = NoPanel
@@ -1484,7 +1498,7 @@ proc reopenWith*(state: var AppState; path: string; choice: OpenChoice; by: Comm
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
     whole = false, choice = choice, pair = state.pairArgOf(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
-    else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true,
+    else: panel, gather: gather, by: by, reopened: true, tried: requested, replacesOpen: true,
     surveyOpen: state.surveyOpen())
 
 proc askCorrelateAgain*(state: var AppState; path: string) =
