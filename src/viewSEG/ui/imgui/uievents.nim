@@ -9,8 +9,8 @@ import imguin/[cimgui, impl_sdl3, impl_opengl]
 import ../../core/state
 import ../../platform/paths
 import ../../remote/control
-import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cutgatherdialog, joindialog,
-  leapdialog, mapunderlays, memorywindow, menus, messages, missingwindow, outputwindow,
+import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cmpgatherui, cutgatherdialog,
+  joindialog, leapdialog, mapunderlays, memorywindow, menus, messages, missingwindow, outputwindow,
   projectdbswindow, projectwindow, qualitywindow, references, reopendialog, settingswindow, shell,
   shortcutswindow, shotlogwindow, vibfolderwindow, windows
 import layoutflow, lookstate, quitflow, trayflow
@@ -232,8 +232,7 @@ proc askTraceEdits(ui: var Ui; action: MenuAction) =
       ui.ask(dkExportEdits, path.parentDir / (path.splitFile.name & "-edits.csv"))
 
 proc onActions*(ui: var Ui; actions: set[MenuAction]) =
-  ## Carries out the menu actions chosen this frame, in order: a dialog asked for, a window
-  ## opened or brought forward, a command applied, a quit requested.
+  ## Carries out the menu actions chosen this frame in order.
   let recent = ui.core.settings.recentFolders
   let folder = if recent.len > 0: recent[0] & DirSep else: ""
   for a in actions:
@@ -249,6 +248,7 @@ proc onActions*(ui: var Ui; actions: set[MenuAction]) =
     of maClearSurvey: ui.clearSurvey.ask()
     of maClearJobCounts: ui.clearJobCounts.ask(ui.core)
     of maClearShotLog: ui.clearShotLog.ask()
+    of maCmpGather: ui.cmpGather.ask()
     of maReopen: ui.openReopen()
     of maOpenVib, maOpenDat: ui.core.apply Command(kind: ckOpenPair, panel: MainPanel)
     of maReloadVendors: ui.core.apply Command(kind: ckReloadVendors)

@@ -21,7 +21,8 @@ from ../filesystem import fs, now
 from ../inbox import UnreadCause
 from ../reader import silentFor
 from ../tiles import Tile
-import ../app/[comparestate, jobcountsstate, reportruns, shotimport, shottable, surveygrids,
+import ../app/[cmpgathers, comparestate, jobcountsstate, reportruns, shotimport, shottable,
+  surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
 import ../appstate
@@ -241,6 +242,24 @@ func projectSurveyLoading*(state: AppState): bool =
   ## Whether matching must wait for the project's survey to be restored.
   state.survey.askingHeld or state.project.survey == srLoading or
     (state.project.surveyHeld and state.project.survey != srFailed and state.project.geometry.isNil)
+
+func surveyWait*(state: AppState; gather: string): string =
+  ## Why the survey is not ready for a `gather` ("receiver gather", "CMP gather") to be asked
+  ## for: it loads, is restored, or is being imported or updated. "" when it is ready.
+  result = ""
+  if state.project.survey == srKeeping and not state.project.geometry.isNil:
+    # a first import, a new project made with the map's survey, or "Update survey" on one
+    # already loaded while an import is in progress
+    result = "the survey is being imported into the project: ask for the " & gather &
+      " again when it is done"
+  elif state.projectSurveyLoading or (state.survey.importing and not state.survey.joining.auto) or
+      state.project.survey == srKeeping or
+      state.survey.loading.anyIt(it.session == NoSession):
+    result = "the survey is still loading: ask for the " & gather & " again when it is on the map"
+
+func gatherRuns*(state: AppState): bool =
+  ## Whether a receiver or a CMP gather is being collected: one gather job runs at a time.
+  state.gatherJob != NoJob or state.cmpGathers.pending
 
 func surveyFilesAre*(s: Survey; ids: openArray[int]): bool =
   ## Whether the survey files' layers of `s` are those of `ids`, in order.
@@ -677,6 +696,28 @@ func surveyPositionUnit*(state: AppState; s: Session = nil): SurveyUnit =
   if s.gathered: s.gatherPositionUnit
   else: state.positionUnit({suMetres..suDms})
 
+
+func cmpUnit*(state: AppState): SurveyUnit =
+  ## The project's coordinate unit for CMP offsets.
+  result = if state.project.doc.crs.isSome: unitOfWord(state.project.doc.crs.get.unit)
+           else: suNotGiven
+  if result == suNotGiven: result = state.surveyPositionUnit
+
+func cmpGatherWait*(state: AppState): string =
+  ## Why an in-progress gather or survey load prevents a CMP request.
+  if state.gatherRuns: GatherRunning else: state.surveyWait("CMP gather")
+
+func cmpSurvey(state: AppState): CmpGatherSurvey =
+  result.unit = state.cmpUnit
+  result.refusal = state.cmpGatherWait
+  if result.refusal.len == 0:
+    result.refusal = cmpSurveyRefusal(state.inProject, state.survey.layers, result.unit)
+    template doc: untyped = state.project.doc
+    result.grid = state.cmpGathers.gridFor(state.survey.layers, doc.foldAlong, doc.foldAcross)
+
+func survey*(state: AppState; view: typedesc[CmpGatherSurvey]): CmpGatherSurvey {.inline.} =
+  ## Reads the CMP dialog's survey availability, offset unit and any grid already laid for it.
+  state.cmpSurvey
 
 func surveyLengthUnit*(state: AppState): SurveyUnit {.inline.} =
   ## First known length unit of a join, then of the survey layers, or `suNotGiven`.

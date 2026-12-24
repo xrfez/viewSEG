@@ -20,6 +20,8 @@
 ## Allow editing stays off.
 ##
 ## Seen to fail: with the row 0 time left unmarked, "row 0 time was @[]".
+## With the CMP dialog setting its window layout while closed, the
+## 100,000-row import failed with "the 100000-row log was not shown".
 ## With editing left on (no tick), "a double-click opened a box while editing
 ## was off". With Ctrl+Z still taken while the tick was off, "Ctrl+Z undid a
 ## shot edit while editing was off". With Allow editing kept through a new import, "import

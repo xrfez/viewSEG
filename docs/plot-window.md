@@ -683,6 +683,11 @@ or on another view of the trace. If a source has changed on disk since the gathe
 its marks are unknown. The key says "gather again" in the warning colour. Marks from other
 sources stay visible.
 
+A [CMP gather](user/QUICKSTART.md#cmp-gather-by-fold-map-bin) opened with
+**Process > CMP gather...** shows one bin as one record. Its traces can come from
+several shots and receivers. They are sorted by source-to-receiver distance in the
+project's length unit, with any trace whose offset is unknown last.
+
 A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
 this receiver's gather, and the same rule, with the traces beside a trace taken as the

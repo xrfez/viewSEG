@@ -2,7 +2,8 @@
 ## ways, and its shortcut is shown in the menu and in the toolbar's tooltips.
 ## Drawing returns what the user asked for; the caller acts on it.
 ##
-## The bar, left to right: File, Project, Edit, View, Tools, Window, Help.
+## The bar, left to right: File, Project, Edit, View, Process, Tools, Window, Help.
+## Process opens the CMP gather dialog.
 ## File opens, follows and closes files, and opens Output and Slice by shot log.
 ## Project holds the job's folder, Project settings, its vendor map and database,
 ## survey and shot-log controls, reference generation and Program settings.
@@ -74,7 +75,7 @@ type
     maMissingTraces = "Missing traces...",
     maTraceQuality = "Trace quality",
     maVibFolder = "Vibrator QC of a folder",
-    maOutput = "Output..."
+    maOutput = "Output...", maCmpGather = "CMP gather..."
 
   MenuInput* = object
     ## What the menus show besides their fixed items.
@@ -203,7 +204,7 @@ const
     maShowMessages: 0,
     maShortcuts: ImGui_Key_F1.cint, maAbout: 0, maGenerateReference: 0,
     maReferenceArchive: 0, maCompare: 0, maFirstBreaks: 0, maTemplateOnly: 0,
-    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0]
+    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0, maCmpGather: 0]
     ## ImGui shows Ctrl as Cmd on macOS and matches it there; 0 = none.
   menuIcons: array[MenuAction, string] = [maOpenFile: IconOpenFile,
     maOpenFiles: IconOpenFiles, maOpenFolder: IconOpenFolder, maClose: IconClose,
@@ -229,7 +230,7 @@ const
     maShortcuts: IconList, maAbout: IconInfo, maGenerateReference: IconVibrator,
     maReferenceArchive: IconReference, maCompare: IconPulse, maFirstBreaks: IconTarget,
     maTemplateOnly: IconTable, maMissingTraces: IconTable, maTraceQuality: IconTable,
-    maVibFolder: IconTable, maOutput: IconExport]
+    maVibFolder: IconTable, maOutput: IconExport, maCmpGather: IconPlot]
   windowIcons*: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,
     awRecords: IconRecords, awMap: IconMap, awHeaders: IconTable, awJobs: IconTasks,
     awMessages: IconLog, awSpectrum: IconPulse, awAux: IconLayers, awMissing: IconWarning,
@@ -757,7 +758,7 @@ proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
 proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   ## The menu bar over the main window, plus the shortcuts, which work whether
   ## or not a menu is open. Its menus are marked "menu.File", "menu.Project",
-  ## "menu.Edit", "menu.View", "menu.Tools", "menu.Window" and "menu.Help",
+  ## "menu.Edit", "menu.View", "menu.Process", "menu.Tools", "menu.Window" and "menu.Help",
   ## its items "menu." and their action names, the windows' entries
   ## "menu.window." and their IDs, the presets
   ## "menu.layout." and their names. The text passed to ImGui is marked separately
@@ -817,6 +818,10 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
         "the picks expects the first break and another where it was picked. The model needs " &
         "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
         "window's strip.")
+      igEndMenu()
+    let process = barMenu("Process")
+    if process:
+      item(maCmpGather, result)
       igEndMenu()
     let tools = barMenu("Tools")
     if tools:

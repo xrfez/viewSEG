@@ -132,7 +132,7 @@ Mouse gestures are listed after the keys of each group.
 | Ctrl+Shift+R | Put every window back as at a first start |
 | F1 | Open this list |
 | Escape | Close a dialog, or this list |
-| Enter | Confirm the dialog (Reopen, Save layout) |
+| Enter | Confirm the dialog (Reopen, Save layout, CMP gather) |
 | Drag a window's title bar | Dock it onto another window |
 | Right-click the status bar | Choose what the status bar reads out |
 | Click a notice | Show the Jobs window |

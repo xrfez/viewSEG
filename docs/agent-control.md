@@ -907,7 +907,8 @@ Messages gives the reason captured at the request once it identifies a survey fi
 
 ### CMP gathers
 
-At **change**, `cmp gather` opens an in-memory gather from the seismic files in the Files list.
+At **change**, `cmp gather` opens an in-memory gather from the seismic files in the Files list,
+as **Process > CMP gather...** does in the window.
 Use the inline and crossline labels from the fold map. Both start at 1, and the grid uses the
 project's fold bin sizes. For example, ask for the vertical traces of inline 12, crossline 4:
 

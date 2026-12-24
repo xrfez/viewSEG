@@ -72,6 +72,12 @@ func foldResult*(fu: FoldUi): ref FoldResult {.inline.} =
   ## The survey and file fold follower's result, or nil.
   fu.fold.shown
 
+func surveyFold*(fu: FoldUi; st: AppState): ref FoldResult =
+  ## The survey's known fold grid at the project's current bin sizes.
+  let along = if st.project.doc.foldAlong > 0: st.project.doc.foldAlong else: NaN
+  let across = if st.project.doc.foldAcross > 0: st.project.doc.foldAcross else: NaN
+  fu.fold.surveyFold(st.survey, along, across)
+
 func storedNote*(fu: FoldUi): string {.inline.} =
   ## Returns the note under the fold rows while Stored fold is on.
   fu.storedSaid

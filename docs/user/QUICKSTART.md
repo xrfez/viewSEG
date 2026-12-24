@@ -2529,6 +2529,24 @@ is never changed, and a file that exists is never overwritten.
 The details (each field, the size estimate, gaps and overlaps, the part file) are in
 [Slice by shot log](slice-by-shot-log.md).
 
+## CMP gather by fold-map bin
+
+With a project and survey open and the seismic files listed in Files, choose
+**Process > CMP gather...**. Enter the **Inline** and **Crossline** as numbered on the
+fold map. The dialog shows the range when the grid is known. You can gather before
+drawing the fold map. The gather job checks the bin and gives the valid range in
+Messages if the bin is outside it.
+
+Choose **All components**, **Hydrophone**, **Vertical**, **Inline** or **Crossline**
+and click **Gather** or press Enter. The Seismic window shows the traces whose midpoint
+falls in the bin, sorted by the distance between source and receiver in the project's
+length unit. A geographic survey needs a project coordinate system in length units
+before it can be gathered.
+
+If the survey is loading or a gather is already running, the dialog gives the reason
+and Gather is dimmed. **Cancel** or Escape closes it. The bin numbers are kept while
+viewSEG runs.
+
 ## Receiver gather across files
 
 A receiver's records are spread over many shot files. **Show this receiver across the listed

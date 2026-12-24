@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Process > CMP gather...** collects a fold-map bin from the listed seismic files,
+with all components or one sensor kind, and opens the traces in offset order.
+
 `contrib/devcontainer` holds a container for building and testing viewSEG, for an
 editor with dev container support or for Docker alone. See its
 [README](contrib/devcontainer/README.md).

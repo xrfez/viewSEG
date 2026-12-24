@@ -12,9 +12,15 @@ import processSEG/stack/binning
 import ../[cmpgather, command, components, inbox, jobs, joinedsurvey, log,
   receivergather, survey, surveyunit]
 
-const Source = "CMP gather" ## Of its lines in Messages.
+const
+  Source = "CMP gather"                                  ## Of its lines in Messages.
+  GatherRunning* = "a gather is already being collected" ## A gather of either kind runs.
 
 type
+  CmpGatherSurvey* = tuple[refusal: string, unit: SurveyUnit, grid: Option[Binning]]
+    ## Why the survey cannot supply a gather (empty if ready), the offset unit, and
+    ## the grid when a gather has already laid it.
+
   Basis = object
     ## What a grid is laid from.
     signature: string      ## Of the survey files (`surveySignature`).
@@ -93,12 +99,12 @@ proc cancel*(c: var CmpGathers; jobs: Jobs) =
   if c.pending: discard jobs.cancel(c.job)
   c = CmpGathers()
 
-proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit: SurveyUnit;
-    ask: var CmpGatherAsk): string =
-  ## Sets the sensor, title and unit, returning an empty string on success or the reason
-  ## for refusing the request. The caller checks `pending`, and only the job checks the bin
-  ## against the grid.
-  result = ""
+func gridFor*(c: CmpGathers; survey: Survey; along, across: float64): Option[Binning] =
+  ## The grid already laid by a gather for these survey files and bin sizes.
+  if c.basis == basisOf(survey, along, across): c.grid else: none(Binning)
+
+func cmpSurveyRefusal*(inProject: bool; survey: Survey; unit: SurveyUnit): string =
+  ## Why the survey cannot supply CMP bins, or an empty string when ready.
   let missing = foldReason(survey)
   if not inProject or surveySignature(survey).len == 0:
     result = "Open a project with a survey to gather a CMP bin."
@@ -106,21 +112,28 @@ proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit
     result = "CMP gathers need a project coordinate system in length units."
   elif missing == NoRelations:
     result = "Import the survey (relations) to lay the bins."
-  elif missing.len > 0:
-    result = missing
-  elif cmd.cmpComponent notin AnyComponent..255:
-    result = "A component is a number from 0 to 255, or -1 for any."
-  elif cmd.cmpComponent != AnyComponent and cmd.cmpFamily == sfNotGiven and
-      cmd.cmpKind == ckOther:
-    result = "A component number names no sensor without the trace it is from: name " &
-      "the sensor in cmpKind (hydrophone, vertical, inline or crossline), or ask for any " &
-      "component (-1)."
   else:
-    ask.title = "CMP gather " & $cmd.cmpInline & "/" & $cmd.cmpCrossline
-    ask.projectUnit = unit
-    if cmd.cmpKind != ckOther or cmd.cmpComponent != AnyComponent:
-      ask.component = some(TraceSensor(family: cmd.cmpFamily, kind: cmd.cmpKind,
-        component: cmd.cmpComponent))
+    result = missing
+
+proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit: SurveyUnit;
+    ask: var CmpGatherAsk): string =
+  ## Sets the sensor, title and unit, returning an empty string on success or the refusal.
+  ## The caller checks whether a gather is pending. The job checks the bin against the grid.
+  result = cmpSurveyRefusal(inProject, survey, unit)
+  if result.len == 0:
+    if cmd.cmpComponent notin AnyComponent..255:
+      result = "A component is a number from 0 to 255, or -1 for any."
+    elif cmd.cmpComponent != AnyComponent and cmd.cmpFamily == sfNotGiven and
+        cmd.cmpKind == ckOther:
+      result = "A component number names no sensor without the trace it is from: name " &
+        "the sensor in cmpKind (hydrophone, vertical, inline or crossline), or ask for any " &
+        "component (-1)."
+    else:
+      ask.title = "CMP gather " & $cmd.cmpInline & "/" & $cmd.cmpCrossline
+      ask.projectUnit = unit
+      if cmd.cmpKind != ckOther or cmd.cmpComponent != AnyComponent:
+        ask.component = some(TraceSensor(family: cmd.cmpFamily, kind: cmd.cmpKind,
+          component: cmd.cmpComponent))
 
 proc start*(c: var CmpGathers; jobs: Jobs; inbox: Inbox; cmd: Command;
     survey: Survey; along, across: float64; ask: sink CmpGatherAsk):

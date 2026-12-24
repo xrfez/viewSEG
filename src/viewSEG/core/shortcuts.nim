@@ -279,7 +279,7 @@ const
       what: "Close a dialog, or this list",
       covers: "Escape", chord: "Escape"),
     ShortcutRow(group: sgWindows, gesture: gsKey, id: "windows.confirm",
-      keys: "Enter", what: "Confirm the dialog (Reopen, Save layout)",
+      keys: "Enter", what: "Confirm the dialog (Reopen, Save layout, CMP gather)",
       covers: "Enter", chord: "Enter"),
     ShortcutRow(group: sgWindows, gesture: gsMouse, id: "windows.dock",
       keys: "Drag a window's title bar", what: "Dock it onto another window"),

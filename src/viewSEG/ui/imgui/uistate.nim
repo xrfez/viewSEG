@@ -7,7 +7,7 @@
 import sdl3_nim
 import ../../core/[state, watchdog]
 import ../../remote/control
-import aboutbox, chrome, clearjobcounts, clearshotlog, clearsurvey, dropzone, filelist,
+import aboutbox, chrome, cmpgatherui, clearjobcounts, clearshotlog, clearsurvey, dropzone, filelist,
   dbfinddialog, headerswindow, icons, importdb, joindialog, layoutflow, leapdialog, lookstate,
   mapwindow,
   memorywindow, messages, missingwindow, notices, outputwindow, plotwindows, projectdbswindow,
@@ -91,6 +91,7 @@ type
     shortcuts*: ShortcutsUi           ## Help > Keyboard shortcuts
     settingsWin*: SettingsUi          ## Project > Program settings
     leap*: LeapUi                     ## Tools > Leap seconds
+    cmpGather*: CmpGatherUi           ## Process > CMP gather...
     cut*: CutUi                       ## File > Slice by shot log
     spectra*: SpectraUi               ## the spectrum windows: the live panel, the FFT windows
     compare*: CompareUi               ## the compare window: two traces, A and B

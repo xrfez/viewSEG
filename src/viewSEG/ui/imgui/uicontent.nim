@@ -3,13 +3,13 @@
 ## status line. The frame loop calls `drawUi` and `mark`, and reads `stopAsked`
 ## when Ctrl+C was pressed in the console.
 
-import std/[atomics, math, os, sequtils, strutils]
+import std/[atomics, math, options, os, sequtils, strutils]
 import imguin/cimgui
 import ../../core/[agentask, filesystem, state, watchdog]
 from ../../core/editmarks import shiftWords
 import ../../remote/control
 import ../../view/[editwait, jobstatus, outputwords, vibfolderwords]
-import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey,
+import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey, cmpgatherui,
   comparewindow, cutgatherdialog, dbfinddialog, dropzone, filelist, headerswindow, icons,
   importdb,
   jobswindow, joindialog, layoutflow, leapdialog, leavedialog, lookstate, mapwindow,
@@ -448,6 +448,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):
     ui.core.apply c
+  let cmpRequest = ui.cmpGather.draw(ui.core, ui.map, ui.marks)
+  if cmpRequest.isSome: ui.core.apply cmpRequest.get
   ui.drawQuestion()
   if join.addFiles:
     let i = ui.core.shownFile(ui.core.findPanel(MainPanel))

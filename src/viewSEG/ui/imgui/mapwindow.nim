@@ -261,6 +261,10 @@ func foldStatus*(mu: MapUi): FoldStatus {.inline.} = mu.folds.foldStatus
 func foldResult*(mu: MapUi): ref FoldResult {.inline.} = mu.folds.foldResult
   ## The survey and file fold follower's result, or nil.
 
+func surveyFold*(mu: MapUi; st: AppState): ref FoldResult {.inline.} =
+  ## The fold at the project's current survey and bin sizes, when known.
+  mu.folds.surveyFold(st)
+
 func storedNote*(mu: MapUi): string {.inline.} = mu.folds.storedNote
   ## The line under the fold ticks while Stored fold is on (for tests).
 

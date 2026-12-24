@@ -33,6 +33,8 @@
 ## With sizes and azimuth reconstructed from bin centres, the one-row, one-column and
 ## one-bin descriptions differed from the binning on the turned survey.
 ## With the azimuth check removed from `sameGrid`, a half turn was accepted as the same grid.
+## Without the displayed-state or survey-scope checks, the CMP dialog could read a hidden
+## fold or a range from different bin sizes.
 ##
 ## "pruned" waits for the count to reach its hold at the first phase before checking "computing".
 ## With the hold left out, the count finished and "the held count" found no job active.
@@ -98,6 +100,11 @@ proc main*() =
     doAssert t.finish(st, true) and t.status == fmReady, t.reason
     let r = t.shown
     doAssert not r.isNil and r.ok and r.kind == fkPreplot
+    doAssert t.surveyFold(st.survey, NaN, NaN) == r, "the displayed survey grid is missing"
+    doAssert t.surveyFold(st.survey, 40, 30).isNil, "a fold from other bin sizes is shown"
+    t.status = fmOff
+    doAssert t.surveyFold(st.survey, NaN, NaN).isNil, "a hidden fold is shown"
+    t.status = fmReady
     var g = initSurveyGeometry()
     for ext in [".s", ".r", ".x"]: g.addSps(Land & ext)
     let grid = surveyGrid(g)

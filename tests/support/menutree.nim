@@ -14,6 +14,7 @@ const
       "Import trace edits...", "Export trace edits...",
       "Clear all edits for this file", "File memory..."]),
     ("View", @["Windows", "Grids", "Analysis", "Template only", "First-break overlay"]),
+    ("Process", @["CMP gather..."]),
     ("Tools", @["Reload vendor maps", "Leap seconds...", "Export messages...",
       "Agent control"]),
     ("Window", @["Reset the windows", "Bring all windows onto this screen",

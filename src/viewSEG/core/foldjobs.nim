@@ -65,7 +65,7 @@
 ## the parts it read as plain data in the sink; the follower wraps them in `ref`s on the UI
 ## thread once the job is done.
 
-import std/[algorithm, math, options, tables]
+import std/[algorithm, math, options, strutils, tables]
 import parseSEG
 import std/options
 import colourmaps, geometry
@@ -564,6 +564,10 @@ func foldScope(s: Survey; along, across: float64; folder: string): string =
   ## What a map is of apart from the layer and the files' state: the survey, the bin sizes
   ## and the folder listed.
   s.surveySignature & "#" & binText(along) & "x" & binText(across) & "#" & folder
+
+func surveyFold*(t: FoldTracker; s: Survey; along, across: float64): ref FoldResult =
+  ## The displayed fold when its survey and bin sizes match the current survey.
+  if t.showing and t.shownScope.startsWith(foldScope(s, along, across, "")): t.shown else: nil
 
 func bytes(p: ActualPart): int =
   (p.bins.len + p.counts.len + p.classStarts.len + p.classBins.len + p.classCounts.len) * 4 +

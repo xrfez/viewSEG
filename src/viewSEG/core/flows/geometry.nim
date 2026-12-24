@@ -25,11 +25,14 @@ import ../[cmpgather, command, crsdef, edits, filejobs, filesystem, inbox, jobs,
   underlaywork, viewport]
 import ../appstate
 import ../app/[cmpgathers, crsstate, gatheredits, gathersources, surveystate]
+export cmpgathers.GatherRunning
 from ../reads/helpers import plural
 from ../reads/files import editsAt, gatherOf, recordsAccess, shownTraces, surveyLoaded, traceRules
 from ../reads/linking import noPointNote, pointsOfTrace
-from ../reads/panels import fileList, joinedOf, layerUnit, projectSurveyLoading, surveyLoading,
-  surveyMatchable, surveyPositionUnit
+from ../reads/panels import cmpUnit, fileList, gatherRuns, joinedOf, layerUnit,
+    projectSurveyLoading,
+  surveyLoading, surveyWait,
+  cmpGatherWait, surveyMatchable, surveyPositionUnit
 from ../reads/settings import keeps, stores
 from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fileCrsLockedWords,
     gridFolders,
@@ -47,8 +50,6 @@ privateAccess(AppState)
 privateAccess(ProjectState)
 
 const
-  GatherRunning* = "a gather is already being collected"
-    ## A gather of either kind runs.
   GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
     "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
     "component (-1)" ## A numbered component requires a sensor family or kind.
@@ -684,24 +685,6 @@ proc takeGathered*(state: var AppState; m: sink Msg) =
   else:
     state.release(move m.gathered)
 
-func surveyWait(state: AppState; gather: string): string =
-  ## Why the survey is not ready for a `gather` ("receiver gather", "CMP gather") to be asked
-  ## for: it loads, is restored, or is being imported or updated. "" when it is ready.
-  result = ""
-  if state.project.survey == srKeeping and not state.project.geometry.isNil:
-    # a first import, a new project made with the map's survey, or "Update survey" on one
-    # already loaded while an import is in progress
-    result = "the survey is being imported into the project: ask for the " & gather &
-      " again when it is done"
-  elif state.projectSurveyLoading or (state.importing and not state.survey.joining.auto) or
-      state.project.survey == srKeeping or
-      state.survey.loading.anyIt(it.session == NoSession):
-    result = "the survey is still loading: ask for the " & gather & " again when it is on the map"
-
-func gatherRuns(state: AppState): bool =
-  ## Whether a receiver or a CMP gather is being collected: one gather job runs at a time.
-  state.gatherJob != NoJob or state.cmpGathers.pending
-
 proc startReceiverGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
   ## an in-memory session. The job reads the listed seismic files and skips signature files.
@@ -755,17 +738,12 @@ proc startReceiverGather*(state: var AppState; cmd: Command) =
   if not relations.isNil: # (the work reads them through a pointer)
     state.survey.batchSurvey.held.add (state.gatherJob, relations)
 
-proc cmpUnit(state: AppState): SurveyUnit =
-  result = if state.project.doc.crs.isSome: unitOfWord(state.project.doc.crs.get.unit)
-           else: suNotGiven
-  if result == suNotGiven: result = state.surveyPositionUnit
-
 proc startCmpGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckCmpGather` to collect the labelled bin from the current Files list.
   ## Refused while a gather of either kind runs, while the survey loads or updates, or for
   ## the reasons given by `prepare`. The job checks the bin even when it reuses a grid.
   var ask = CmpGatherAsk()
-  var why = if state.gatherRuns: GatherRunning else: state.surveyWait("CMP gather")
+  var why = state.cmpGatherWait
   if why.len == 0:
     why = state.cmpGathers.prepare(cmd, state.inProject, state.survey.layers, state.cmpUnit, ask)
   if why.len > 0:
