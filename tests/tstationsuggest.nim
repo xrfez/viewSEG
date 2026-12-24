@@ -4,6 +4,8 @@
 ## Starting from the previous coordinates admits traces acquired under the wrong position.
 ## Asking a given model for an empty pass note refuses a model the overlay shows.
 ## Leaving the positions out of the input key keeps an answer made from replaced coordinates.
+## A slope without its bearing reads the same for delays growing east and west, and an offset
+## clause without its condition says "beyond" of no picks.
 
 import std/[assertions, math, options, strutils]
 from parseSEG import TraceKeys, initTraceKeys, stationKey
@@ -116,6 +118,23 @@ proc main*() =
     let last = words.find(" ms per km", first)
     doAssert last > first and abs(parseFloat(words[first ..< last]) - 20) < 6,
       "the reported slope should explain the apparent displacement: " & words
+
+  block slopeBearing:
+    proc slopeWords(slopeX, slopeY: float64; jobs: Jobs): string =
+      var g = gather(dx = 0, dy = 0)
+      for i, t in g.breaks.pickMs.mpairs:
+        t += (slopeX * g.rows[i].srcX + slopeY * g.rows[i].srcY) / 1000
+      result = g.answer(jobs).suggestWords
+    for (slopeX, slopeY, bearing) in [(20.0, 0.0, 90.0), (-20.0, 0.0, 270.0),
+        (0.0, -20.0, 180.0)]:
+      let words = slopeWords(slopeX, slopeY, jobs)
+      const prefix = " ms per km, later toward bearing "
+      let at = words.find(prefix)
+      doAssert at >= 0, "the slope must name its bearing: " & words
+      let first = at + prefix.len
+      let last = words.find(" degrees", first)
+      doAssert last > first and abs(parseFloat(words[first ..< last]) - bearing) < 4,
+        "the slope's bearing is where the shots are late: " & words
 
   block oneSide:
     let a = gather(arc = PI / 3).answer(jobs)
@@ -308,7 +327,7 @@ proc main*() =
 
   block units:
     let angles = gather().answer(jobs, unit = suDegrees)
-    doAssert angles.suggestedPosition.isNone and "latitude and longitude" in angles.suggestWords,
+    doAssert angles.suggestedPosition.isNone and "angles, not lengths" in angles.suggestWords,
       "angular coordinates must be refused"
     let unknown = gather().answer(jobs, offsetUnit = suNotGiven)
     doAssert "known length unit" in unknown.suggestWords, "the offset unit must be known"
@@ -316,6 +335,35 @@ proc main*() =
     let p = feet.suggestedPosition.get
     doAssert abs(p.x * 0.3048 - 30) < 2 and abs(p.y * 0.3048 + 20) < 2 and
       "beyond 164.0 ft" in feet.suggestWords, "coordinates and lengths must use the project unit"
+
+    for unit in [suDegrees, suArcSeconds, suDms]:
+      doAssert "The positions are angles, not lengths." in
+        gather(n = 1).answer(jobs, unit = unit).suggestWords, "no angle is a length: " & $unit
+    doAssert "1 trace left out." in gather(n = 1).answer(jobs, unit = suDms).suggestWords,
+      "one trace is not a plural"
+
+  block noPicksUsed:
+    var g = gather()
+    for row in g.rows.mitems:
+      row.rcvX = -40
+    let elsewhere = g.answer(jobs).suggestWords
+    doAssert "beyond" notin elsewhere and "0 picks used. 160 traces left out." in elsewhere and
+      "160 under another receiver position" in elsewhere,
+      "no pick used is no pick beyond an offset: " & elsewhere
+    g = gather()
+    g.breaks.given = BreakModel(source: bmGiven, v1: 850, v2: 1800, crossover: 5000)
+    let near = g.answer(jobs).suggestWords
+    doAssert "beyond" notin near and "160 at or inside 5050.0 m offset" in near,
+      "the starting offset is still named when it leaves every pick out: " & near
+
+  block countOfOne:
+    var g = gather()
+    g.marks = @[PickMark(trace: int64(g.breaks.first), pickMs: some(999.0))]
+    let replaced = g.answer(jobs).suggestWords
+    doAssert "159 picks used, all beyond" in replaced and "1 trace left out." in replaced and
+      "Left out were 1 replaced pick." in replaced, "one is not a plural: " & replaced
+    doAssert "1 pick used, beyond 50.0 m offset. 0 traces left out." in
+      gather(n = 1).answer(jobs).suggestWords, "one pick is not a plural"
 
   block missingModelOrReceiver:
     var g = gather()

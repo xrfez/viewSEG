@@ -46,7 +46,7 @@ type
     excluded: array[Omission, int]
     problem: SuggestProblem
     offsetM: float64
-    slopeMsPerKm: float64 = NaN
+    slopeMsPerKm, slopeBearing: float64 = NaN # positive, toward the shots with later times
     capped, headerDiffers, refit: bool
 
   SuggestKey = object
@@ -240,6 +240,7 @@ func fitSuggestion(input: SuggestInput): StationSuggestion =
         result.fit.bearing = origin.bearing(final)
     if result.fit.why == sfSuggested:
       result.slopeMsPerKm = equivalentSlope(farX, farY, use, origin, result.fit)
+      result.slopeBearing = MapPoint(x: result.fit.x, y: result.fit.y).bearing(origin)
 
 func fit*(answer: StationSuggestion): StationFit {.inline.} =
   ## The fit in metres and milliseconds. A refusal may have no position or ellipse.
@@ -259,10 +260,11 @@ func suggestWords*(answer: StationSuggestion): string =
   let metres = answer.unit.metresPerUnit
   func number(x: float64): string = formatFloat(x, ffDecimal, 1)
   func length(x: float64): string = number(x / metres) & " " & unit
+  func counted(n: int; noun: string): string = $n & " " & noun & (if n == 1: "" else: "s")
 
   case answer.problem
   of spAngles:
-    result = "No suggestion. The survey's positions are latitude and longitude."
+    result = "No suggestion. The positions are angles, not lengths."
   of spUnits:
     result = "No suggestion. A known length unit is needed for the positions and model offsets."
   of spReceiver:
@@ -281,7 +283,8 @@ func suggestWords*(answer: StationSuggestion): string =
         " degrees clockwise from grid north."
       if answer.slopeMsPerKm.finite:
         result.add " A shot-delay slope of about " & number(answer.slopeMsPerKm) &
-          " ms per km across these shots would explain the same lean."
+          " ms per km, later toward bearing " & number(answer.slopeBearing) &
+          " degrees clockwise from grid north, across these shots would explain the same lean."
     of sfInPlace:
       result = "No resolved move. The position is within " &
         length(StationFitParams().minMoveM) & " of the fit or inside the picks' scatter ellipse."
@@ -307,10 +310,15 @@ func suggestWords*(answer: StationSuggestion): string =
       result.add " RMS residuals are " & number(f.sigmaBeforeMs) & " ms " &
         (if answer.refit: "at the first suggestion" else: "at the position in force") &
         " and " & number(f.sigmaAfterMs) & " ms at the fitted position."
-    result.add " " & $f.used & " picks used, all beyond " & length(answer.offsetM) &
-      " offset" & (if answer.refit: " from the first suggestion" else: "") &
-      ". " & $f.leftOut & " traces left out."
-    const reasons: array[Omission, string] = ["", "replaced picks", "marked bad",
+    let start = length(answer.offsetM) & " offset" &
+      (if answer.refit: " from the first suggestion" else: "")
+    result.add " " & counted(f.used, "pick") & " used"
+    case f.used
+    of 0: discard
+    of 1: result.add ", beyond " & start
+    else: result.add ", all beyond " & start
+    result.add ". " & counted(f.leftOut, "trace") & " left out."
+    const reasons: array[Omission, string] = ["", "replaced pick", "marked bad",
       "marked cannot judge",
       "under another receiver position", "with an offset in another unit", "with missing positions",
       "without a confident pick", "at or inside the starting offset"]
@@ -319,12 +327,14 @@ func suggestWords*(answer: StationSuggestion): string =
     for reason in soReplaced .. soNear:
       let count = answer.excluded[reason]
       if count > 0:
-        left.add $count & " " & reasons[reason]
+        left.add if reason == soReplaced: counted(count, reasons[reason])
+                 elif reason == soNear and f.used == 0: $count & " at or inside " & start
+                 else: $count & " " & reasons[reason]
         trimmed -= count
     if trimmed > 0: left.add $trimmed & " rejected by the fit"
     if left.len > 0: result.add " Left out were " & left.join(", ") & "."
   if answer.problem != spNone:
-    result.add " 0 picks used. " & $f.leftOut & " traces left out."
+    result.add " 0 picks used. " & counted(f.leftOut, "trace") & " left out."
   if answer.headerDiffers:
     result.add " The header offsets differ from the survey's positions."
   if answer.capped:

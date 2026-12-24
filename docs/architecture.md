@@ -426,9 +426,9 @@ replaced times and traces marked bad or cannot judge. It adapts projected coordi
 to metres for processSEG's `fitStation` and selects offsets greater than the shown
 model's crossover plus a 50 m margin. A move larger than the margin triggers a fit
 with the offsets measured again from the first suggestion. `suggestWords` gives the
-evidence, including the picks' scatter and the estimated shot-delay slope that would
-explain the lean. `suggestedPosition` supplies the proposed coordinates in the project's
-unit for a separate station-move decision.
+evidence, including the picks' scatter and the estimated shot-delay slope, with its
+bearing, that would explain the lean. `suggestedPosition` supplies the proposed
+coordinates in the project's unit for a separate station-move decision.
 
 When a move is in force its coordinates are the starting point. Traces still carrying
 the previous position are excluded until the gather's coordinates refresh.
