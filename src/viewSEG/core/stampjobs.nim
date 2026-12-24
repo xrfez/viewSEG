@@ -14,6 +14,10 @@ from ./outputnamevalues import textValuesOf
 from ./sigtypes import SignatureFacts
 from ./vendormaps import currentVendors
 
+const MixedHeader* = "holds part of this stamp's header and part of the one before it " &
+  "(an interrupted write or a newer stamp)"
+  ## In `JobInfo.error` when `undoWork` left such a header alone because `mixed` was false.
+
 proc stampSpec*(path: string): JobSpec =
   ## Reserves the whole file for the user-ordered write by `stampWork`.
   JobSpec(title: "Stamp " & extractFilename(path), lane: jlBackground, exclusive: @[path],
@@ -140,44 +144,40 @@ proc stamp(ctx: JobContext; f: File; path, recordPath: string; t: OutputText;
   if not ctx.commit():
     raise newException(JobCancelledError, "cancelled")
   r.save(recordPath)
-  # A slow sync leaves time for a replacement or edit after the first check.
-  f.checkSource(path, opened, r)
-  f.writeHeader(path, r.offset, r.updated, attempted)
   try:
-    r.setFinished(recordPath, true)
-  except IOError, OSError:
-    ctx.setDetail("Stamped " & path & ", but undo record " & recordPath &
-      " stayed unfinished (" & firstLine(getCurrentExceptionMsg()) & ").")
-    return
-  try:
-    fs.syncParent(recordPath)
-  except IOError, OSError:
-    ctx.setDetail("Stamped " & path & ", but the folder of finished undo record " &
-      recordPath & " could not be synced (" & firstLine(getCurrentExceptionMsg()) & ").")
+    # A slow sync leaves time for a replacement or edit after the first check.
+    f.checkSource(path, opened, r)
+    f.writeHeader(path, r.offset, r.updated, attempted)
+  finally:
+    # A record of a stamp that wrote nothing would list a file never stamped.
+    if not attempted:
+      discard fs.tryRemoveFile(recordPath)
 
-proc undo(ctx: JobContext; f: File; path, recordPath: string; r: StampRecord;
+proc undo(ctx: JobContext; f: File; path, recordPath: string; r: StampRecord; mixed: bool;
     attempted: var bool) =
   let opened = fs.getFileInfo(f, path)
   if opened.size != r.size or f.fileMark(path, r.size, r.offset) != r.mark:
     raise newException(ValueError, "This is not the file of undo record " & recordPath &
       ", or another program changed it outside the text header.")
   let header = readHeader(f, path, r.offset)
-  for i, c in header:
-    if c != r.updated[i] and (r.finished or c != r.original[i]):
-      raise newException(ValueError, "A newer stamp or another program changed the header " &
-        "since undo record " & recordPath & " was saved.")
   if header == r.original:
     ctx.setDetail("nothing to do")
   else:
+    if header != r.updated:
+      for i, c in header:
+        if c != r.original[i] and c != r.updated[i]:
+          raise newException(ValueError, "A newer stamp or another program changed the header " &
+            "since undo record " & recordPath & " was saved.")
+      # A torn write and a newer stamp can leave the same bytes. Only the user can tell.
+      if not mixed:
+        raise newException(ValueError, "Undo record " & recordPath &
+          " was not used because the file " & MixedHeader & ".")
     if not ctx.commit():
       raise newException(JobCancelledError, "cancelled")
-    if r.finished:
-      r.setFinished(recordPath, false)
-    fs.syncParent(recordPath)
     f.writeHeader(path, r.offset, r.original, attempted)
 
 proc change(ctx: JobContext; path, recordPath: string; openInProject: bool; t: OutputText;
-    saved: StampRecord; restoring: static[bool]) =
+    saved: StampRecord; mixed: bool; restoring: static[bool]) =
   var attempted = false
   try:
     if openInProject:
@@ -195,7 +195,7 @@ proc change(ctx: JobContext; path, recordPath: string; openInProject: bool; t: O
         raise
     try:
       when restoring:
-        undo(ctx, f, path, recordPath, saved, attempted)
+        undo(ctx, f, path, recordPath, saved, mixed, attempted)
       else:
         stamp(ctx, f, path, recordPath, t, attempted)
     finally:
@@ -216,11 +216,11 @@ proc stampWork*(path: string; t: OutputText; recordPath: string;
   ## Submit with `stampSpec(path)` after confirmation. `path` must be absolute, since the
   ## undo record keeps it as the place to look first. Supply a new undo record path for
   ## each file. Only tokens the file's own headers answer can be filled.
-  ## A stamp whose completion could not be recorded succeeds with a warning in the
-  ## progress phase. A failed write names the synced record to use with `undoWork`.
+  ## A stamp that fails before writing removes the record it made. A failed write keeps
+  ## the synced record and names it for `undoWork`.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      change(ctx, path, recordPath, openInProject, t, StampRecord(), false)
+      change(ctx, path, recordPath, openInProject, t, StampRecord(), false, false)
 
 proc undoSpec*(path: string): JobSpec =
   ## Reserves the closed file that `undoWork` will write exclusively for a confirmed undo:
@@ -228,13 +228,16 @@ proc undoSpec*(path: string): JobSpec =
   result = stampSpec(path)
   result.title = "Undo stamp " & extractFilename(path)
 
-proc undoWork*(recordPath: string; openInProject: bool; at = ""): JobWork {.jobMaker.} =
+proc undoWork*(recordPath: string; openInProject: bool; at = "";
+    mixed = false): JobWork {.jobMaker.} =
   ## Submit with `undoSpec`. Restores the text header of the record's file, looked for at
   ## `at` when given and otherwise where it was stamped. A file is the record's when its
   ## size and `fileMark` are the recorded ones, so a moved or copied file can be restored.
-  ## A finished stamp requires the exact updated header. An unfinished record admits
-  ## either saved byte at each position and reports "nothing to do" for the original.
-  ## Undo marks the record unfinished before writing so it can resume after interruption.
+  ## Restores the header the stamp wrote, and reports "nothing to do" in the progress
+  ## phase when the original is in place. When each byte is the original's or the stamp's
+  ## at its position, the job fails with `MixedHeader` in its error unless `mixed` is true:
+  ## pass that only after the user confirmed it for this file, since the header may be a
+  ## newer stamp's. Any other header is refused. The record itself is never changed.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if recordPath.len == 0:
       raise newException(ValueError, "The undo record needs a path.")
@@ -243,4 +246,4 @@ proc undoWork*(recordPath: string; openInProject: bool; at = ""): JobWork {.jobM
       except ValueError as e: raise newException(ValueError, e.msg & ".")
       except CatchableError as e: raise newException(IOError, firstLine(e.msg) & ".")
     change(ctx, if at.len > 0: at else: saved.path, recordPath, openInProject, OutputText(),
-      saved, true)
+      saved, mixed, true)

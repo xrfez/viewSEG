@@ -1472,10 +1472,10 @@ text header. Only cards 1–38 change. The tape label, raw bytes of cards 39–4
 (including NULs), binary header and traces stay intact.
 
 `core/stampundo` creates one new NIF file exclusively and syncs it before the header
-write. The `stamp` node holds version 2, the path, file size, tape label length in
-bytes, the file's mark, encoding, the original and updated headers in hex, and a
-finished flag. The final `checksum` node stores XXH64 in hex over all preceding bytes,
-including the directives and the newline after the stamp. Undo rejects a checksum
+write. No job changes the record afterwards. The `stamp` node holds version 3, the path,
+file size, tape label length in bytes, the file's mark, encoding, and the original and
+updated headers in hex. The final `checksum` node stores XXH64 in hex over all preceding
+bytes, including the directives and the newline after the stamp. Undo rejects a checksum
 mismatch, an empty stored path, a file size too small for the label and header, or
 any difference between the two images of cards 39 and 40. It reports “Invalid undo
 record” with the record path before opening the target. Read errors name the record
@@ -1483,25 +1483,25 @@ and give the cause.
 
 The mark (`fileMark`) is one hash of the first and last 64 KiB without the 3,200 header
 bytes, or of the whole file without them when it holds 128 KiB or less, so a stamp
-does not change it. A failed save names the record, which can be incomplete, and leaves
-the target alone. A write, sync or close error after writing starts names the record
-that can restore the header.
-
-The record starts unfinished. After writing and syncing all 3,200 bytes the job marks
-it finished. Each state change writes and syncs a complete new record beside the old
-one, then renames it over the old one and syncs the folder on POSIX. An interruption
-can leave either complete record at that name. If replacement fails, the stamp still
-succeeds and the job says the record stayed unfinished. A folder sync failure after
-replacement gets a separate warning because the new record is already in place.
+does not change it. A stamp that fails before it writes to the target leaves the target
+alone and removes the record it made. The record stays only when the disk refuses the
+removal or the program stops, and it can be incomplete then. A write, sync or close
+error after writing starts keeps the record and names it.
 
 Undo opens the recorded path or another place the caller gives for a moved or copied
-file. It checks the size and mark and reads and writes through one handle. A finished
-stamp requires the exact updated header, even when a newer stamp restored some of the
-original bytes. Undo stamps newest first. Only an unfinished record accepts a mix of
-the original and updated bytes at their respective positions. When the original is
-already in place this reports “nothing to do” and skips the write. Otherwise undo
-ensures the record is unfinished before writing and syncing the whole original header.
-This lets a second attempt recover an interrupted stamp or undo.
+file. It checks the size and mark and reads and writes through one handle. The 3,200
+header bytes say where the stamp stands:
+
+- The original header: undo reports “nothing to do” and writes nothing.
+- The updated header: undo writes and syncs the whole original header.
+- Each byte the original's or the updated's at its position: an interrupted stamp or
+  undo, or a newer stamp that shares cards with this one. The bytes cannot tell these
+  apart, so the job fails with `MixedHeader` and the record path in its error. It writes
+  the original only when the caller passes `mixed = true` after the user confirmed it.
+- Anything else: undo refuses, because a newer stamp or another program changed the header.
+
+An interrupted undo needs no repair of its record. Undoing stamps newest first returns
+each header in turn.
 
 A size, mark or header mismatch names both the file and the record. The mark cannot
 detect changes between the two ends of a longer file. Undo cannot tell apart files whose size,

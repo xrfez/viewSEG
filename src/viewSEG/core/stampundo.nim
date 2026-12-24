@@ -1,4 +1,4 @@
-## One versioned NIF record per stamp. Both complete headers are hex strings so that
+## One versioned NIF record per stamp, written once and never changed. Both complete headers are hex strings so that
 ## arbitrary bytes, including the two retained cards, round-trip without conversion.
 ## The record knows its file by size and `fileMark`. Its path is only where to look first.
 
@@ -17,7 +17,6 @@ type
     encoding*: TextEncoding ## Character encoding of both headers.
     original*: string       ## All 3,200 bytes before stamping, including cards 39 and 40.
     updated*: string        ## All 3,200 bytes the stamp intends to write.
-    finished*: bool         ## True after a synced stamp until undo starts restoring the header.
 
 const MaxRecord = 512 * 1024 # two hex headers and room for an escaped long path
 
@@ -49,10 +48,10 @@ proc fileMark*(f: File; path: string; size, offset: int64): uint64 =
 func checksumLine(body: string): string =
   "(checksum \"" & xxh64(body).hex & "\")\n"
 
-func document(r: StampRecord; finished: bool): string =
+func document(r: StampRecord): string =
   var w = initNifWriter()
   w.open("stamp")
-  w.add(2)
+  w.add(3)
   w.add(r.path)
   w.add(r.size)
   w.add(r.offset)
@@ -60,18 +59,20 @@ func document(r: StampRecord; finished: bool): string =
   w.ident($r.encoding)
   w.add(r.original.toHex)
   w.add(r.updated.toHex)
-  w.add(finished)
   w.close()
   result = w.finish()
   result.add checksumLine(result)
 
 proc save*(r: StampRecord; recordPath: string) =
   ## Exclusively creates and syncs the undo record before the first header write.
-  ## A failed save can leave an incomplete record at the named path.
-  let text = r.document(false)
+  ## A failed save removes the file it created, if the disk lets it, and leaves a file
+  ## that was already there alone.
+  let text = r.document
   var f: File
+  var created = false
   try:
-    if not fs.createNew(f, recordPath):
+    created = fs.createNew(f, recordPath)
+    if not created:
       raise newException(IOError, "the undo record already exists")
     try:
       fs.writeAll(f, recordPath, text)
@@ -80,16 +81,13 @@ proc save*(r: StampRecord; recordPath: string) =
       fs.closeChecked(f, recordPath)
     fs.syncParent(recordPath)
   except IOError, OSError:
-    raise newException(IOError, "cannot save undo record " & recordPath & ": " &
-      getCurrentExceptionMsg())
-
-proc setFinished*(r: StampRecord; recordPath: string; finished: bool) =
-  ## Replaces the record with a synced copy in the new state. The caller syncs the
-  ## directory separately so it can distinguish a failed rename from a failed sync.
-  fs.writeTextAtomic(recordPath, r.document(finished))
+    let why = getCurrentExceptionMsg()
+    if created:
+      discard fs.tryRemoveFile(recordPath)
+    raise newException(IOError, "cannot save undo record " & recordPath & ": " & why)
 
 proc loadRecord*(recordPath: string): StampRecord =
-  ## Checks the version 2 record's checksum and requires identical cards 39 and 40
+  ## Checks the version 3 record's checksum and requires identical cards 39 and 40
   ## in both headers, a nonempty path and room for the header at its recorded offset.
   ## Raises `IOError` naming the record on read failure and `ValueError` for invalid data.
   ## The caller checks the target against `size` and `mark`.
@@ -115,10 +113,10 @@ proc loadRecord*(recordPath: string): StampRecord =
     try: parseNif(text, recordPath, MaxRecord - stored.len, nodes = 16)
     except NifError as e: raise newException(ValueError, invalid, e)
   if doc.len != 3 or not doc[0].isTree(".nif27") or not doc[1].isTree(".vendor") or
-      not doc[2].isTree("stamp") or doc[2].kids.len != 9:
+      not doc[2].isTree("stamp") or doc[2].kids.len != 8:
     raise newException(ValueError, invalid)
   let fields = doc[2].kids
-  if fields[0].kind != nkInt or fields[0].intVal != 2 or
+  if fields[0].kind != nkInt or fields[0].intVal != 3 or
       fields[1].kind != nkString or fields[1].text.len == 0 or fields[2].kind != nkInt or
       fields[3].kind != nkInt or fields[3].intVal notin [0'i64, TapeLabelSize.int64] or
       fields[2].intVal < fields[3].intVal + TextHeaderSize or
@@ -126,14 +124,12 @@ proc loadRecord*(recordPath: string): StampRecord =
       fields[5].kind != nkIdent or fields[5].text notin [$teAscii, $teEbcdic] or
       fields[6].kind != nkString or fields[7].kind != nkString or
       fields[6].text.len != 2 * TextHeaderSize or fields[7].text.len != 2 * TextHeaderSize or
-      fields[8].kind != nkIdent or fields[8].text notin ["true", "false"] or
       not allCharsInSet(fields[4].text & fields[6].text & fields[7].text, HexDigits):
     raise newException(ValueError, invalid)
   result = StampRecord(path: fields[1].text, size: fields[2].intVal, offset: fields[3].intVal,
     mark: fromHex[uint64](fields[4].text),
     encoding: (if fields[5].text == $teAscii: teAscii else: teEbcdic),
-    original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text),
-    finished: fields[8].text == "true")
+    original: parseHexStr(fields[6].text), updated: parseHexStr(fields[7].text))
   const Retained = (CardCount - 2) * CardWidth
   if result.original.toOpenArray(Retained, TextHeaderSize - 1) !=
       result.updated.toOpenArray(Retained, TextHeaderSize - 1):

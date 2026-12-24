@@ -3,14 +3,15 @@
 ## swaps, resizes and edits, even during sync. Without exclusive creation or sync
 ## the old bytes can be lost. Skipping the size or byte check undoes a newer stamp.
 ## Skipping commit writes after cancellation. Ignoring write errors loses the undo path.
-## Accepting only an intact stamped header lost a torn write. Ignoring the format,
+## Refusing every mixed header left a torn write without a way back. Ignoring the format,
 ## record structure or read count admitted bad input. Reading keys before opening for
 ## update delayed a write refusal. Omitting the original check rewrote an unchanged file.
 ## Knowing the file by its path refused a renamed folder and a copy. Without the mark, or
 ## with a mark of the first bytes only, a file took its neighbour's old header.
-## Without the finished check, undo erased a later crew change. Skipping a state change
-## lost the distinction between a completed stamp and a torn stamp or undo. Failing the
-## replacement must leave the previous record readable and report the outcome.
+## Restoring a mixed header unasked erased a later crew change. Without the check for the
+## original first, a header already put back was written again or refused. Keeping the
+## record of a stamp that wrote nothing listed a file never stamped, and removing a record
+## the job had not made lost another file's.
 ## Without a checksum a valid hex edit changed the restored header. Without comparing
 ## retained cards even a checksummed record could overwrite cards 39 and 40.
 ## Excluding the checksum line from the size limit admitted a record one byte too long.
@@ -63,11 +64,12 @@ proc run(jobs: Jobs; path, record: string; t: OutputText; opened = false): JobIn
     "stamp needs an exclusive background write"
   result = jobs.finished(jobs.submit(spec, stampWork(path, t, record, opened)))
 
-proc restore(jobs: Jobs; path, record: string; opened = false; at = ""): JobInfo =
+proc restore(jobs: Jobs; path, record: string; opened = false; at = "";
+    mixed = false): JobInfo =
   ## Undoes at the record's own path, which is `path`, or at `at` when given.
   let spec = undoSpec(if at.len > 0: at else: path)
   doAssert spec.lane == jlBackground and spec.userWrite and spec.exclusive.len == 1
-  result = jobs.finished(jobs.submit(spec, undoWork(record, opened, at)))
+  result = jobs.finished(jobs.submit(spec, undoWork(record, opened, at, mixed)))
 
 proc checkStamp(jobs: Jobs; path: string; t: OutputText; expected: seq[string];
     encoding: TextEncoding; offset = 0) =
@@ -340,7 +342,7 @@ when defined(posix):
     doAssert readFile(path) == before, "write preceded record sync"
     doAssert info.state == jsFailed and path in info.error and "record" in info.error,
       "short record write reported success"
-    doAssert undo in info.error, "failed record path missing"
+    doAssert undo in info.error and not fileExists(undo), "short record left"
 
 func checksummed(body: string): string =
   body & "(checksum \"" & xxh64(body).hex & "\")\n"
@@ -370,7 +372,7 @@ proc recovery(jobs: Jobs; dir: string) =
   block history:
     t.lines[1] = "C 2 CREW 9"
     doAssert jobs.run(path, two, t).state == jsDone
-    jobs.refused("newer stamp or another program changed the header")
+    jobs.refused(MixedHeader)
     doAssert jobs.restore(path, two).state == jsDone and readFile(path) == stamped
     doAssert jobs.restore(path, one).state == jsDone and readFile(path) == original,
       "newest first"
@@ -411,7 +413,7 @@ proc recovery(jobs: Jobs; dir: string) =
     doAssert record == checksummed(body)
     let extra = 512 * 1024 + 1 - record.len
     jobs.invalid(checksummed(body & repeat(' ', extra - 1) & "\n"), "oversize record")
-    for bad in [body, record.replace(" true)", " false)"), record.replace("ascii", "ebcdic"),
+    for bad in [body, record.replace("ascii", "ebcdic"),
         record.replace("first", "other"), record.replace("viewSEG", "viewSEH"),
         record.replace(mark, '"' & (r.mark xor 1).hex & '"'),
         record.replace(" " & $r.size & " ", " " & $(r.size + 1) & " "),
@@ -420,8 +422,8 @@ proc recovery(jobs: Jobs; dir: string) =
         record.replace(xxh64(body).hex, (xxh64(body) xor 1).hex)]:
       jobs.invalid(bad, "checksum mismatch")
     for malformed in ["", body.replace(".nif27", ".nif28"), "(.nif27)", body.substr(0, 4000),
-        body.replace("(stamp 2 ", "(stamp 1 "), body.replace("(stamp 2 ", "(stamp 2 1 "),
-        body.replace(" true)", " other)"), body.replace(" true)", " \"true\")"),
+        body.replace("(stamp 3 ", "(stamp 2 "), body.replace("(stamp 3 ", "(stamp 3 1 "),
+        body.replace("(stamp 3 ", "(stamp 2 ").substr(0, body.rfind(')') - 1) & " true)\n",
         body.replace("ascii", "other"),
         body.substr(0, body.rfind(')') - 1) & " 5)\n", body.replace(mark, "\"12\""),
         body.replace(mark, "12"), body.replace(mark, '"' & 'g' & r.mark.hex.substr(1) & '"'),
@@ -441,50 +443,91 @@ proc recovery(jobs: Jobs; dir: string) =
     let missing = jobs.restore(path, dir / "absent.nif")
     doAssert missing.state == jsFailed and "cannot read undo record" in missing.error,
       "missing record"
-  block tears:
-    let full = dir / "full.nif"
-    t.lines = newSeqWith(38, repeat('X', 80))
-    writeFile(path, original)
+
+proc undoOnce(jobs: Jobs; dir: string) =
+  ## The header's bytes alone say where a stamp stands: its record is written once.
+  let path = dir / "once.sgy"
+  let folder = dir / "records"
+  createDir(folder)
+  let one = folder / "one.nif"
+  let two = folder / "two.nif"
+  writeSmall(path, teAscii, @["C 1 AREA 4", "C 2 CREW 9"])
+  let original = readFile(path)
+  proc crew(area, crew: int): OutputText =
+    result = survey("C 1 AREA " & $area)
+    result.lines.add "C 2 CREW " & $crew
+  proc refusedMix(jobs: Jobs; record, what: string) =
+    let before = readFile(path)
+    let info = jobs.restore(path, record)
+    doAssert readFile(path) == before, what & ": wrote over a mixed header unasked"
+    doAssert info.state == jsFailed and info.error == path & ": Undo record " & record &
+      " was not used because the file " & MixedHeader & ".", what & ": " & info.error
+  proc undone(jobs: Jobs; record, expected, what: string; mixed = false; already = false) =
+    let info = jobs.restore(path, record, mixed = mixed)
+    doAssert info.state == jsDone and readFile(path) == expected, what & ": " & info.error
+    doAssert (info.progress.phase == "nothing to do") == already, what & ": no-op"
+
+  block newerStampAfterUndo:
+    doAssert jobs.run(path, one, crew(5, 7)).state == jsDone
+    jobs.undone(one, original, "first undo")
+    doAssert jobs.run(path, two, crew(5, 9)).state == jsDone
+    let newer = readFile(path)
+    jobs.refusedMix(one, "a spent record")
+    jobs.undone(two, original, "the newer record")
+    writeFile(path, newer)
+    jobs.undone(one, original, "confirmed", mixed = true)
+    jobs.undone(two, original, "newer record after a confirmed undo", already = true)
+    removeFile(one)
+    removeFile(two)
+  block sameTemplateTwice:
+    doAssert jobs.run(path, one, crew(5, 7)).state == jsDone
+    jobs.undone(one, original, "undo")
+    doAssert jobs.run(path, two, crew(5, 7)).state == jsDone
+    jobs.undone(one, original, "an equal stamp's record")
+    jobs.undone(two, original, "its original is back", already = true)
+    jobs.undone(two, original, "asked again", already = true)
+    removeFile(one)
+    removeFile(two)
+
+  var t = survey("")
+  t.lines = newSeqWith(38, repeat('X', 80))
+  doAssert jobs.run(path, one, t).state == jsDone
+  let updated = readFile(path)
+  let record = readFile(one)
+  block torn:
+    let (o, u) = (original.substr(0, 3199), updated.substr(0, 3199))
+    for n in [0, 5, 512, 1024, 1536, 2048, 2560, 3072, 3199, 3200]:
+      for (what, first, second) in [("stamp", u, o), ("undo", o, u)]:
+        let torn = what & " torn at " & $n
+        let header = first.substr(0, n - 1) & second.substr(n)
+        writeFile(path, header & original.substr(3200))
+        # Cards 39 and 40 are the same in both: a write that got that far is complete.
+        if header != o and header != u:
+          jobs.refusedMix(one, torn)
+          jobs.undone(one, original, torn, mixed = true)
+        else:
+          jobs.undone(one, original, torn, already = header == o)
+        doAssert readFile(one) == record, torn & ": changed the record"
+  block unknownByte:
+    var other = updated
+    other[0] = '?'
+    writeFile(path, other)
+    let info = jobs.restore(path, one, mixed = true)
+    doAssert info.state == jsFailed and "another program changed the header" in info.error and
+      readFile(path) == other, "a yes to a mix admitted unknown bytes"
+  block recordFolderFull:
+    writeFile(path, updated)
     install()
     defer:
       releaseAll()
       setFsHook(nil)
       setIoHook(nil)
-    fault(path, fkHang, {foWrite})
-    let stamp = jobs.submit(stampSpec(path), stampWork(path, t, full, false))
-    doAssert waitUntil(hung() == 1)
-    let pending = readFile(full)
-    doAssert not loadRecord(full).finished, "finished before the write"
-    release(path)
-    doAssert jobs.finished(stamp).state == jsDone
-    let updated = readFile(path)
-    let complete = readFile(full)
-    doAssert loadRecord(full).finished, "stamp stayed unfinished"
-    fault(path, fkHang, {foWrite})
-    let undo = jobs.submit(undoSpec(path), undoWork(full, false))
-    doAssert waitUntil(hung() == 1)
-    let restoring = readFile(full)
-    doAssert not loadRecord(full).finished, "undo started with a finished record"
-    release(path)
-    doAssert jobs.finished(undo).state == jsDone and readFile(path) == original
-    for n in [0, 5, 512, 1024, 1536, 2048, 2560, 3072, 3199, 3200]:
-      let partial = updated.substr(0, n - 1) & original.substr(n)
-      writeFile(full, pending)
-      writeFile(path, partial)
-      let info = jobs.restore(path, full)
-      doAssert info.state == jsDone and readFile(path) == original, "stamp torn at " & $n
-      doAssert (info.progress.phase == "nothing to do") == (n == 0), "no-op"
-      writeFile(full, complete)
-      writeFile(path, partial)
-      let marked = jobs.restore(path, full)
-      if partial == updated:
-        doAssert marked.state == jsDone and readFile(path) == original, "finished stamp"
-      else:
-        doAssert marked.state == jsFailed and readFile(path) == partial, "finished mix at " & $n
-      writeFile(full, restoring)
-      writeFile(path, original.substr(0, n - 1) & updated.substr(n))
-      doAssert jobs.restore(path, full).state == jsDone and readFile(path) == original,
-        "undo torn at " & $n
+    resetCounts()
+    fault(folder, fkFail, {foWrite})
+    jobs.undone(one, original, "undo with a full record folder")
+    doAssert calls(foWrite, folder) == 0, "undo wrote beside the record"
+  doAssert readFile(one) == record, "undo changed the record"
+  doAssert toSeq(walkDir(folder)).mapIt(it.path) == @[one], "a file beside the record"
 
 proc markOf(path: string; offset = 0): uint64 =
   var f = open(path)
@@ -637,19 +680,6 @@ proc faults(jobs: Jobs; dir: string) =
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
-  block finishFailure:
-    fault(record & ".", fkFail, {foWrite})
-    let info = jobs.run(path, record, t)
-    releaseAll()
-    doAssert info.state == jsDone and "stayed unfinished" in info.progress.phase and
-      record in info.progress.phase, "missing completion warning"
-    let r = loadRecord(record)
-    doAssert not r.finished and readFile(path).startsWith(r.updated), "lost unfinished record"
-    fault(record & ".", fkFail, {foWrite})
-    let restored = jobs.restore(path, record)
-    releaseAll()
-    doAssert restored.state == jsDone and readFile(path) == before, "rewrote unfinished record"
-    removeFile(record)
   block undoFailure:
     doAssert jobs.run(path, record, t).state == jsDone
     let stamped = readFile(path)
@@ -661,30 +691,8 @@ proc faults(jobs: Jobs; dir: string) =
       doAssert failed.state == jsFailed and record in failed.error and
         "cannot read undo record" in failed.error and readFile(path) == stamped and
         readFile(record) == saved, "unnamed record " & $op & " " & failed.error
-    fault(record & ".", fkFail, {foWrite})
-    let info = jobs.restore(path, record)
-    releaseAll()
-    doAssert info.state == jsFailed and "unchanged" in info.error and
-      readFile(path) == stamped and readFile(record) == saved, "undo without a synced record"
     doAssert jobs.restore(path, record).state == jsDone and readFile(path) == before
     removeFile(record)
-  when defined(posix):
-    block finishSync:
-      fault(path, fkHang, {foWrite})
-      let id = jobs.submit(stampSpec(path), stampWork(path, t, record, false))
-      doAssert waitUntil(hung() == 1)
-      fault(dir, fkFail, {foWrite})
-      fault(record, fkNone, {foWrite})
-      fault(path, fkNone, {foWrite})
-      let info = jobs.finished(id)
-      doAssert info.state == jsDone and "could not be synced" in info.progress.phase and
-        loadRecord(record).finished, "lost folder sync warning"
-      let stamped = readFile(path)
-      let failed = jobs.restore(path, record)
-      doAssert failed.state == jsFailed and readFile(path) == stamped, "undo before folder sync"
-      releaseAll()
-      doAssert jobs.restore(path, record).state == jsDone and readFile(path) == before
-      removeFile(record)
   block writableFirst:
     resetCounts()
     fault(path, fkFail, {foOpen})
@@ -697,6 +705,8 @@ proc faults(jobs: Jobs; dir: string) =
     let info = jobs.run(path, record, t)
     doAssert info.state == jsFailed and "unchanged" in info.error and record in info.error and
       readFile(path) == before, "record failure " & $op & info.error
+    # The failing disk refuses the removal too when it refuses writes.
+    doAssert fileExists(record) == (op == foWrite), "record after a failed " & $op
     releaseAll()
     removeFile(record)
   when defined(posix):
@@ -706,8 +716,8 @@ proc faults(jobs: Jobs; dir: string) =
       fault(path, fkNone, {foWrite})
       let info = jobs.run(path, record, t)
       doAssert info.state == jsFailed and readFile(path) == before, "directory sync"
+      doAssert not fileExists(record), "record left after a failed directory sync"
       releaseAll()
-      removeFile(record)
   block shortRead:
     fault(path, fkHang, {foRead})
     let id = jobs.submit(stampSpec(path), stampWork(path, t, record, false))
@@ -725,15 +735,15 @@ proc faults(jobs: Jobs; dir: string) =
     release(record)
     let info = jobs.finished(id)
     doAssert info.state == jsFailed and readFile(path) == before & "x", "changed during sync"
+    doAssert not fileExists(record), "record left by a stamp that wrote nothing"
     writeFile(path, before)
-    removeFile(record)
   for op in [foWrite, foClose]:
     resetCounts()
     fault(path, fkFail, {op})
     let info = jobs.run(path, record, t)
     doAssert info.state == jsFailed and "may be partly changed" in info.error and
       record in info.error and '\n' notin info.error, "write failure " & $op & info.error
-    doAssert calls(foWrite, record) == (if op == foWrite: 2 else: 5), "record sync"
+    doAssert calls(foWrite, record) == 2, "record sync"
     doAssert (readFile(path) == before) == (op == foWrite), "write outcome"
     releaseAll()
     if op == foClose:
@@ -820,6 +830,7 @@ proc main*() =
     doAssert readFile(plain) == before and not fileExists(plain & ".edits.nif")
   jobs.cancelled(plain)
   jobs.recovery(dir)
+  jobs.undoOnce(dir)
   jobs.batch(dir)
   jobs.marks(dir)
   jobs.cutShort(dir)
