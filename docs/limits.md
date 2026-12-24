@@ -43,9 +43,10 @@
   an individual trace when you need a saved QC mark.
   [First-break overlay](plot-window.md#first-break-overlay) ·
   [Saved marks](agent-control.md#picks-and-geometry-as-numbers)
-- **Write SEG P1 or export arbitrary SPS revisions.** **Shot log > Export SPS...**
-  writes S records from the shot table in SPS Rev 1.0 or 2.1. Keep the original
-  relation file for X records. [Shot log](user/QUICKSTART.md#import-a-shot-log)
+- **Write SEG P1 or export arbitrary SPS revisions.** **Export SPS...** in the
+  Shot log window, opened from **View > Grids > Shot log**, writes S records
+  from the shot table in SPS Rev 1.0 or 2.1. Keep the original relation file
+  for X records. [Shot log](user/QUICKSTART.md#import-a-shot-log)
 - **Read or write tape directly.** Use a tape utility to transfer the records
   to files, then open those files in viewSEG.
 
@@ -58,8 +59,8 @@
 | “No seismic trace was matched to the survey.” | The survey join found no matching pair of stations. | Read the join details and check the source and receiver keys or the relation file's record and channel numbers. See [import a survey](user/QUICKSTART.md#import-a-survey). |
 | “Survey work is running: try again when it ends” | Survey work is still active. | Wait for it in [Jobs](user/QUICKSTART.md#jobs) and try again. |
 | “The reference sweep is sampled every … ms and the recording every … ms.” | Correlated slicing requires the same interval for the sweep and the recording. | Select a matching reference. See [correlated slicing](user/slice-by-shot-log.md#correlated). |
-| “the start of no shot's record is inside this recording” | None of the timed shots starts inside the recording. | Check the shot log's time column and compare it with the recording's span. See [where the recording does not fit the shots](user/slice-by-shot-log.md#where-the-recording-does-not-fit-the-shots). |
-| “The destination already exists.” | Output already has a file at the requested path. | Choose another output folder or filename. See [output file names](user/output-file-names.md). |
+| “The start of no shot's record is inside this recording.” | None of the timed shots starts inside the recording. | Check the shot log's time column and compare it with the recording's span. See [where the recording does not fit the shots](user/slice-by-shot-log.md#where-the-recording-does-not-fit-the-shots). |
+| “The destination already exists.” | Output or Slice already has a file at that path. | Choose another folder or filename. See [output file names](user/output-file-names.md). |
 | “No row could be written.” | The shot log exporter found no source row that fits the chosen SPS revision. | Read the details in **Messages** and check the coordinates, line and point values. See [shot log export](user/QUICKSTART.md#import-a-shot-log). |
 
 ## Common mistakes

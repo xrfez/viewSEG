@@ -20,8 +20,12 @@ where they were recorded.
   survey imports or output run in the background. Check their progress and
   messages in the [Jobs window](docs/user/QUICKSTART.md#jobs).
 - **Keep the evidence.** Save the survey, references and trace edits in a
-  project. Apply selected edits when writing a separate SEG-Y or SEG-D file.
+  project. What it finds it reports, and it never corrects your data by itself.
+  No window writes into a source file; selected edits go into a separate
+  SEG-Y or SEG-D copy.
   [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
+- An AI assistant can drive it through its own local interface, within the
+  level you set. [Agent control](docs/agent-control.md)
 
 ![Trace quality report beside the recorded fold map](docs/images/mapqc.png)
 
@@ -31,8 +35,10 @@ where they were recorded.
 
 ## Get it
 
-Download the Linux or Windows archive, unpack it, and run `viewSEG` on Linux
-or `viewSEG.exe` on Windows. You need a 64-bit PC with AVX2 and OpenGL 3.3.
+Download the Linux or Windows archive and unpack it: one folder, no installer.
+It is free and open source (MIT), with no licence server and no database
+server, and it works without a network. Run `viewSEG` on Linux or
+`viewSEG.exe` on Windows. You need a 64-bit PC with AVX2 and OpenGL 3.3.
 [Releases](https://github.com/xrfez/viewSEG/releases) ·
 [Help with OpenGL on Windows](docs/user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows)
 
@@ -51,5 +57,3 @@ Find the guide for the job you want to do or the code you want to change.
 [Documentation index](docs/index.md)
 
 For a container build, see [contrib/devcontainer](https://github.com/xrfez/viewSEG/tree/devel/contrib/devcontainer).
-
-viewSEG is available under the MIT licence.
