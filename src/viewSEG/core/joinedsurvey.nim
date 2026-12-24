@@ -5,7 +5,8 @@
 ## `surveyStations` copies the stations of the survey files on the UI thread and
 ## `geometryOf` makes them one geometry with the relations: what the recorded fold, a trace
 ## quality scan, a job-count Add and a shot's status change join (`applySurvey`).
-## `surveySignature` names the survey files as loaded.
+## `surveySignature` names the survey files as loaded, and `foldReason` says why they give no
+## fold grid.
 ##
 ## A `JoinedSurvey` holds those inputs for the jobs. It is made on the UI thread once for
 ## each key (`joinedSurveyFor`: asked for again with the same key it is the one made before,
@@ -14,15 +15,17 @@
 ## on the first job's thread that asks for it (`joinedGeometry`, `builtOnce`), and every
 ## later job of the same survey reads that one.
 
-import std/[atomics, options, os, times]
+import std/[atomics, os, strutils, times]
 import parseSEG
-import processSEG/[qc/fold, stack/binning]
 import jobs, join, stationmoves, survey
 
 const
   Unbuilt = 0
   Building = 1
   Built = 2
+  NoRelations* = "The survey has no relation (X) records: the pre-plot fold counts " &
+    "the source and receiver pairs they list."
+  NoStations* = "The survey files give no source or receiver with coordinates."
 
 type
   FoldStations* = object
@@ -71,6 +74,32 @@ func surveySignature*(s: Survey): string =
       result.add $int(l.id) & "|" & l.path & "|" & $l.size & "|" & $l.modified.toUnix & "|" &
           $l.xRuns & "|" &
         $l.points[prSource].len & "|" & $l.points[prReceiver].len & ";"
+
+func foldReason*(s: Survey): string =
+  ## Why the survey cannot give a pre-plot fold; "" when it can.
+  var (x, sources, receivers) = (false, false, false)
+  for i in 0 ..< s.layers.len:
+    template l: untyped = s.layers[i]
+    if l.origin == loSurveyFile:
+      x = x or l.xRuns > 0
+      sources = sources or l.points[prSource].len > 0
+      receivers = receivers or l.points[prReceiver].len > 0
+  if not x: NoRelations
+  elif not (sources and receivers): NoStations
+  else: ""
+
+func foldSentence*(msg: string): string =
+  ## A message of the library that lays the fold grid or counts over it, as a sentence for
+  ## the user.
+  var m = msg
+  if m.startsWith("surveyGrid: "): m = m["surveyGrid: ".len .. ^1]
+  if "maxBins" in m:
+    let cut = m.find(", more than maxBins")
+    let detail = if cut >= 0: m[0 ..< cut] else: m
+    "These bin sizes make too many bins for a map (the limit is " &
+      $(1 shl 26) & "): " & detail & ". Give larger bins."
+  else:
+    m.strip(chars = {' ', '.'}) & "."
 
 proc foldStations*(s: Survey): array[PointRole, FoldStations] =
   ## Copies the surveyed station coordinates and receiver codes in map layer order.
@@ -183,10 +212,3 @@ proc joinedGeometry*(j: ptr JoinedSurveyObj; ctx: JobContext): ptr SurveyGeometr
     {.cast(gcsafe).}:
       g = geometryOf(j.rel, j.stations)
       discard joinBuilds.fetchAdd(1))
-
-proc surveyFoldGrid*(geometry: SurveyGeometry; along, across: float64): Option[Binning] =
-  ## Lays out the map's pre-plot grid from its assembled geometry.
-  try:
-    result = some(surveyGrid(geometry, binInline = along, binCrossline = across))
-  except ValueError:
-    result = none(Binning)

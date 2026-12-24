@@ -394,8 +394,7 @@ export flowFiles.MaxNotices, flowFiles.openChoiceOf, flowFiles.partnerOf, flowFi
 import flows/geometry as flowGeometry
 export flowGeometry.unitSources, flowGeometry.unitsDisagree, flowGeometry.waitingForCrs,
   flowGeometry.chooseWaitingCrs, flowGeometry.needCrsCatalog, flowGeometry.GatherRunning,
-  flowGeometry.GatherNoSensor, flowGeometry.GatherSurveyLoading,
-  flowGeometry.GatherSurveyUpdating, flowGeometry.GatherNoFiles
+  flowGeometry.GatherNoSensor, flowGeometry.GatherNoFiles
 from flows/references import closeRefView, deleteReference, generateReference,
   pilotPreviewAsk, pilotReference, refreshPilotViews, renameReference, selectReference,
   storeReference, takeReferences, viewReference
@@ -1684,7 +1683,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
   # Messages were taken already. An underlay open that posted nothing is still opening
   # on this job: refuse it. A clean return after a cancel keeps `cancelRequested`.
-  state.cmpGathers.finish(state.log, job)
+  if state.cmpGathers.finish(state.log, job): return
   state.survey.surveyDbJobs.keepItIf(it != job.id)
   state.surveyPreview.finish(job)
   state.underlayJobEnded(job.id, job.state == jsCancelled or job.cancelRequested)
@@ -4276,7 +4275,7 @@ proc drainInbox*(state: var AppState): bool =
   state.prepareNext() # (once the main panel has its tile; or a prepare ended)
   if state.stoppedWaiting: state.followNewest() # (a stopped .dat's time may be up)
   state.followMap() # a layer came, or went with a file
-  state.followCmpGrid()
+  state.followCmpGather()
   state.relink()
   state.followHidden()
   state.followAux()

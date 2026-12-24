@@ -386,7 +386,7 @@ proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: strin
     ui.shownKey[tab] = next
   let n = ui.shown[tab].len
   if n == 0:
-    let empty = if report.stations.len == 0: NoStations else: NoRows
+    let empty = if report.stations.len == 0: qualitywords.NoStations else: NoRows
     igTextDisabled(empty.cstring)
     marks.mark("quality.norows")
     return

@@ -915,10 +915,18 @@ project's fold bin sizes. For example, ask for the vertical traces of inline 12,
 Leave the component fields out to gather every component. `cmpKind` accepts `hydrophone`,
 `vertical`, `inline` and `crossline`. A `cmpComponent` number from 0 to 255 needs a sensor kind
 or family, as for a receiver gather. `cmpFamily` names the source trace's format when it is
-known. Use `cmpComponent: -1` for any component. Messages gives
-the grid range if a bin is out of range and explains when a project with a survey, survey
-relations or a coordinate system in length units is needed. If the survey or its bin sizes
-just changed, wait for “Lay out the CMP bins” before asking for a gather.
+known. Use `cmpComponent: -1` for any component. The refusal says when a project with a survey,
+survey relations, stations with coordinates or a coordinate system in length units is needed.
+
+While the survey is loaded, or restored as the project opens, an ask is refused with “the survey
+is still loading: ask for the CMP gather again when it is on the map”. While a survey already
+loaded is updated or imported again, the refusal is “the survey is being imported into the
+project: ask for the CMP gather again when it is done”. Send the ask again after that.
+
+The first gather after the survey or its bin sizes changed also lays the grid. If its bin is
+outside the grid, the command is accepted and Messages then gives the grid's range. Once the grid
+is laid, such a bin is refused at once with the same sentence. When the survey or its bin sizes
+change while a gather is collected, that gather is cancelled and Messages says so.
 
 The gather uses station moves and trace rules in effect when requested. Killed traces stay in
 the gather and carry the K mark. Source edits and [pick verdicts](#verdicts-on-a-gather) work as

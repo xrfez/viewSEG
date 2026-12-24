@@ -201,8 +201,11 @@ proc closeIfUnused*(state: var AppState; id: SessionId) =
   if i >= 0:
     if state.sessions[i].gathered: # (temporary: nothing to save)
       let name = state.sessions[i].name
-      state.log.add(sevInfo, "receiver gather", "The " & name[0].toLowerAscii & name[1 .. ^1] &
-        " was closed.")
+      if state.sessions[i].isCmpGather:
+        state.log.add(sevInfo, "CMP gather", "The " & name & " was closed.")
+      else:
+        state.log.add(sevInfo, "receiver gather", "The " & name[0].toLowerAscii & name[1 .. ^1] &
+          " was closed.")
     state.closeSession(i, quiet = true)
 
 proc showReplacing*(state: var AppState; k: int; file: SessionId; gather: int) =

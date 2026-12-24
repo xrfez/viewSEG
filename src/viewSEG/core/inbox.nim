@@ -110,7 +110,7 @@ type
     mkVendorFields ## the vendor fields an open file has (`core/vendorfieldjobs`)
     mkGathered ## a receiver gather's session, or why there is none (`core/receivergather`)
     mkCmpGathered ## a CMP gather session and its source files
-    mkCmpGrid ## the prepared fold grid for CMP gathers
+    mkCmpGrid ## the fold grid a CMP gather job laid
     mkTreated ## which content of the records database keeps what the user forced for a file
                 ## (`treatWork`)
     mkGridCounts ## the counts and read failures from listing the grid folders
@@ -159,8 +159,7 @@ type
       gatherLooks*: seq[SourceLook]
         ## per source file of the gather (`gatherSources`), what is remembered of it
     of mkCmpGrid:
-      cmpGrid*: Option[Binning]        ## None when the grid could not be laid.
-      cmpGeometry*: ref SurveyGeometry ## Joined map stations and relations for its jobs.
+      cmpGrid*: Binning
     of mkLog: entry*: LogEntry
     of mkLayout:
       panel*: PanelId

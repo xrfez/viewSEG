@@ -65,7 +65,7 @@
 ## the parts it read as plain data in the sink; the follower wraps them in `ref`s on the UI
 ## thread once the job is done.
 
-import std/[algorithm, math, options, strutils, tables]
+import std/[algorithm, math, options, tables]
 import parseSEG
 import std/options
 import colourmaps, geometry
@@ -74,12 +74,10 @@ import processSEG/stack/binning
 import foldactual, jobs, joinedsurvey, survey
 
 export foldsplit
-export FoldStations, geometryOf, surveySignature, surveyStations
+export FoldStations, NoRelations, NoStations, foldReason, geometryOf, surveySignature,
+  surveyStations
 
 const
-  NoRelations* = "The survey has no relation (X) records: the pre-plot fold counts " &
-    "the source and receiver pairs they list."
-  NoStations* = "The survey files give no source or receiver with coordinates."
   CachedMaps = 3    ## results kept, by survey and bin size
   CellsCap* = 4096
     ## the most blocks a level has along either axis, whatever the GPU allows (the memory bound)
@@ -249,21 +247,6 @@ type
       ## a count waits: for the retired jobs' work to end, or for the running count of the same
       ## grid and join to end, whose parts it then takes
 
-func isSurveyFile(l: SurveyLayer): bool {.inline.} = l.origin == loSurveyFile
-
-func foldReason*(s: Survey): string =
-  ## Why the survey cannot give a pre-plot fold; "" when it can.
-  var (x, sources, receivers) = (false, false, false)
-  for i in 0 ..< s.layers.len:
-    template l: untyped = s.layers[i]
-    if l.isSurveyFile:
-      x = x or l.xRuns > 0
-      sources = sources or l.points[prSource].len > 0
-      receivers = receivers or l.points[prReceiver].len > 0
-  if not x: NoRelations
-  elif not (sources and receivers): NoStations
-  else: ""
-
 func binText(v: float64): string = (if v.isNaN: "natural" else: $v)
 
 func isActual(kind: FoldKind): bool {.inline.} = kind in {fkActual, fkDifference}
@@ -298,18 +281,6 @@ func foldSpec*(kind = fkPreplot): JobSpec =
   ## The job that counts the fold: background, started by the program.
   JobSpec(title: if kind.isActual: "Count the recorded fold for the map"
     else: "Count the pre-plot fold for the map", lane: jlBackground, auto: true)
-
-func sentence(msg: string): string =
-  ## A library message as a sentence for the user.
-  var m = msg
-  if m.startsWith("surveyGrid: "): m = m["surveyGrid: ".len .. ^1]
-  if "maxBins" in m:
-    let cut = m.find(", more than maxBins")
-    let detail = if cut >= 0: m[0 ..< cut] else: m
-    "These bin sizes make too many bins for a map (the limit is " &
-      $(1 shl 26) & "): " & detail & ". Give larger bins."
-  else:
-    m.strip(chars = {' ', '.'}) & "."
 
 func pack(c: Rgba): uint32 {.inline.} =
   uint32(c.r) or (uint32(c.g) shl 8) or (uint32(c.b) shl 16) or (uint32(c.a) shl 24)
@@ -420,7 +391,7 @@ proc surveyFoldGrid*(s: Survey; along, across: float64): Option[Binning] =
   if rel.isNil: return none(Binning)
   try:
     let g = geometryOf(addr rel[], stations)
-    surveyFoldGrid(g, along, across)
+    some(surveyGrid(g, binInline = along, binCrossline = across))
   except ValueError:
     none(Binning)
 
@@ -571,7 +542,7 @@ proc foldWork*(stations: array[PointRole, FoldStations]; binAlong, binAcross: fl
       except JobCancelledError:
         raise
       except ValueError as e:
-        res = FoldResult(kind: kind, reason: sentence(e.msg))
+        res = FoldResult(kind: kind, reason: foldSentence(e.msg))
         other = if kind.isActual: FoldResult(kind: if kind == fkActual: fkDifference else: fkActual,
           reason: res.reason) else: FoldResult()
     into.fresh = move fresh

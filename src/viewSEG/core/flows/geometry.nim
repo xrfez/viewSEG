@@ -12,7 +12,6 @@ import std/[importutils, intsets, options, os, sequtils, strutils, times]
 import parseSEG
 from ../agentlevels import knKeep
 from ../components import ckOther
-from ../joinedsurvey import surveySignature
 from ../filekinds import SeismicKinds, SignatureFileKinds
 from ../join import headerUnitOf
 from ../panels import MainPanel
@@ -52,10 +51,6 @@ const
   GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
     "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
     "component (-1)" ## A numbered component requires a sensor family or kind.
-  GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
-    "when it is on the map" ## A receiver gather must wait for the survey to finish loading.
-  GatherSurveyUpdating* = "the survey is being imported into the project: ask for the " &
-    "receiver gather again when it is done"                       ## The survey is being imported into the project.
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from" ## The Files window lists no seismic file to gather from.
 
@@ -687,6 +682,20 @@ proc takeGathered*(state: var AppState; m: sink Msg) =
   else:
     state.release(move m.gathered)
 
+func surveyWait(state: AppState; gather: string): string =
+  ## Why the survey is not ready for a `gather` ("receiver gather", "CMP gather") to be asked
+  ## for: it loads, is restored, or is being imported or updated. "" when it is ready.
+  result = ""
+  if state.project.survey == srKeeping and not state.project.geometry.isNil:
+    # a first import, a new project made with the map's survey, or "Update survey" on one
+    # already loaded while an import is in progress
+    result = "the survey is being imported into the project: ask for the " & gather &
+      " again when it is done"
+  elif (state.importing and not state.survey.joining.auto) or
+      state.project.survey in {srLoading, srKeeping} or
+      state.survey.loading.anyIt(it.session == NoSession):
+    result = "the survey is still loading: ask for the " & gather & " again when it is on the map"
+
 proc startReceiverGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
   ## an in-memory session. The job reads the listed seismic files and skips signature files.
@@ -702,15 +711,9 @@ proc startReceiverGather*(state: var AppState; cmd: Command) =
       cmd.gatherKind == ckOther:
     state.ignore(cmd, GatherNoSensor)
     return
-  if state.project.survey == srKeeping and not state.project.geometry.isNil:
-    # a first import, a new project made with the map's survey, or "Update survey" on one
-    # already loaded while an import is in progress
-    state.ignore(cmd, GatherSurveyUpdating)
-    return
-  if (state.importing and not state.survey.joining.auto) or
-      state.project.survey in {srLoading, srKeeping} or
-      state.survey.loading.anyIt(it.session == NoSession):
-    state.ignore(cmd, GatherSurveyLoading)
+  let wait = state.surveyWait("receiver gather")
+  if wait.len > 0:
+    state.ignore(cmd, wait)
     return
   # the survey that places the recorded fold's traces: the survey files loaded on the map
   var relations: ref SurveyGeometry = nil
@@ -750,24 +753,22 @@ proc cmpUnit(state: AppState): SurveyUnit =
            else: suNotGiven
   if result == suNotGiven: result = state.surveyPositionUnit
 
-proc followCmpGrid*(state: var AppState) =
-  ## Prepares the map's grid for the CMP command after the survey or bin sizes change.
-  if state.inProject:
-    if state.cmpUnit in {suDegrees, suArcSeconds, suDms}:
-      state.cmpGathers.cancel(state.jobs)
-    else:
-      template doc: untyped = state.project.doc
-      let pending = state.cmpGathers.follow(state.jobs, state.inbox, state.survey.layers,
-        doc.foldAlong, doc.foldAcross)
-      state.holdRef(pending.job, pending.source)
+proc followCmpGather*(state: var AppState) =
+  ## Drops the kept CMP grid, and the gather being collected, once the survey or the project's
+  ## bin sizes changed.
+  template doc: untyped = state.project.doc
+  state.cmpGathers.follow(state.jobs, state.log, state.survey.layers, doc.foldAlong,
+    doc.foldAcross)
 
 proc startCmpGather*(state: var AppState; cmd: Command) =
-  ## Collects the labelled bin from the current Files list on a background job.
-  let unit = state.cmpUnit
-  template doc: untyped = state.project.doc
+  ## Starts a job for `ckCmpGather` to collect the labelled bin from the current Files list.
+  ## Refused as a receiver gather is while the survey loads or updates, and for what
+  ## `prepare` checks.
+  state.followCmpGather()
   var ask = CmpGatherAsk()
-  let why = state.cmpGathers.prepare(cmd, state.inProject,
-    surveySignature(state.survey.layers), doc.foldAlong, doc.foldAcross, unit, ask)
+  var why = state.surveyWait("CMP gather")
+  if why.len == 0:
+    why = state.cmpGathers.prepare(cmd, state.inProject, state.survey.layers, state.cmpUnit, ask)
   if why.len > 0:
     state.ignore(cmd, why)
   else:
@@ -784,15 +785,18 @@ proc startCmpGather*(state: var AppState; cmd: Command) =
       ask.rules = state.traceRules
       ask.cacheDir = state.indexCache
       ask.access = state.recordsAccess
-      let job = state.cmpGathers.start(state.jobs, state.inbox, state.log, ask)
-      state.holdGeometry(job, state.cmpGathers.geometry)
+      template doc: untyped = state.project.doc
+      let started = state.cmpGathers.start(state.jobs, state.inbox, state.log, cmd,
+        state.survey.layers, doc.foldAlong, doc.foldAcross, ask)
+      state.holdRef(started.job, started.source)
 
 proc takeCmpMail*(state: var AppState; m: sink Msg) =
-  ## Takes a prepared grid or opens a gather through the common source-backed session path.
+  ## Keeps the grid a CMP gather job laid, or opens its gather through the common
+  ## source-backed session path.
   case m.kind
-  of mkCmpGrid: state.cmpGathers.takeGrid(move m)
+  of mkCmpGrid: state.cmpGathers.takeGrid(m)
   of mkCmpGathered:
-    state.followCmpGrid()
+    state.followCmpGather()
     if state.cmpGathers.current(m.job):
       state.showGathered(move m.gathered, move m.gatherLooks, "CMP gather", m.gatherSaid)
     else:

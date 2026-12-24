@@ -306,7 +306,7 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
   PinnedRefs = [
     ("core/flows/base.nim", "pin", ""), # the forwarder to the survey's `holdRef`
     ("core/flows/survey.nim", "calls.join", "JoinedSurvey"),
-    ("core/flows/geometry.nim", "pending.source", "FoldSurvey"),
+    ("core/flows/geometry.nim", "started.source", "FoldSurvey"),
     ("core/flows/records.nim", "held.pin",
       "ShotTableSink ShotEditSink StoreSink ShotLogSink ShotInput"),
     ("core/flows/shotlog.nim", "index", "ShotIndex"),

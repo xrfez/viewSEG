@@ -512,8 +512,8 @@ changed and to load or keep a file's system. The flow also refreshes plot and ma
 links (`relink`), shows the shot record for a map point (`showPoints`), and collects and shows
 receiver gathers (`startReceiverGather`, `takeGathered`). It uses `files` to show records,
 replace the main panel's file, word the gather, mirror its edits, note its source files and
-keep the index cache. `core/state` passes on the unit and CRS names and the five
-receiver-gather refusal messages.
+keep the index cache. `core/state` passes on the unit and CRS names and the
+receiver-gather refusal messages that name no survey state.
 The `core/noisearea.nim` module maps the noisy-trace test settings and findings from
 processSEG's exclusion rules into the viewer's words.
 
@@ -1090,12 +1090,16 @@ so the wait the user notices is never behind a long job.
   and the job's thread feeds them, in file order, to one `jobcountrows` build for the whole
   selection, fold included when a grid is given. A receiver split over several files is then one
   receiver. The report is the same with or without them; a mixed selection gives no rows.
-- `core/app/cmpgathers` prepares the fold map's grid and joined geometry on a background job
-  when the survey or project bin sizes change. The job borrows the loaded station tables until
-  its work ends. `cmp gather` checks the labelled bin against that grid before starting the
-  gather job. Leaving the project cancels both kinds of work, and only the current gather can
-  open in the panel. The receiver and CMP flows register their in-memory records and bind
-  source keys to edits and picks through the same code.
+- `core/app/cmpgathers` starts the CMP gather job and keeps the fold map's grid. The job
+  borrows the loaded station tables until its work ends, joins them with the relations on its
+  own thread, and frees that geometry when it returns. Nothing is made before the first `cmp
+  gather`. The first job after the survey or the project's bin sizes changed lays the grid,
+  posts it (`mkCmpGrid`) and checks the labelled bin. Later requests check their bin against
+  the kept grid before a job starts. A changed survey or bin size drops the grid and cancels
+  the gather being collected, with a line in Messages. Leaving the project cancels it too, and
+  only the current gather can open in the panel. Receiver and CMP gathers are refused while the
+  survey loads or updates by one check (`surveyWait` in `core/flows/geometry`). Their flows
+  register the in-memory records and bind source keys to edits and picks through the same code.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
   survey fold bin in memory, keeping source trace indices and kill marks. On a line or a grid
   it sorts by unsigned distance between the source and receiver after the join and any station

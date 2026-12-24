@@ -453,7 +453,7 @@ type
       ## the slice by shot log under way; `NoJob` for none
     gatherJob: JobId = NoJob
       ## the receiver gather being collected; `NoJob` for none
-    cmpGathers: CmpGathers
+    cmpGathers: CmpGathers ## the CMP gather being collected and the grid kept for the next
     gatherSources: GatherSources
       ## the source files of each receiver gather open, and what is remembered of each
     gatherEdits: GatherEdits ## the edits made on receiver gathers: history and the write

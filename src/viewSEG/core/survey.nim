@@ -177,7 +177,7 @@ type
   FoldSurvey* = ref FoldSurveyObj
     ## A pin that keeps the worker's borrowed fold survey alive.
   FoldSurveyObj* = object of RootObj
-    ## Holds the map's immutable survey-file positions for a grid job.
+    ## Holds the map's immutable survey-file positions for a CMP gather job.
     survey: Survey
     relations: ptr SurveyGeometry
 
