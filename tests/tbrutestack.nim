@@ -15,6 +15,9 @@
 ## stack counted a trace that never entered it. Omitting the exact start and position
 ## left an unrepresentable half millisecond and a bin at the origin unexplained.
 ## Bypassing the header read check published a section missing its first trace.
+## Refusing degrees alone stacked a survey in arc seconds or DMS. Without the station
+## lookup nothing said that traces lay where their headers put them. Reading the join's
+## change marks, or passing over the station moves, counted traces of known positions.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -250,6 +253,79 @@ proc main*() =
     doAssert d.file.len == 3 and d.file.traceKeys(1).ensemble == 6 and
       d.fold(1) == jobs.cmpCount(twoD, 0, 1), "wrong membership or numbering for the 2D line"
 
+  block writtenUnits:
+    for (unit, system) in [(suNotGiven, 0'i16), (suMetres, 1'i16), (suFeet, 2'i16),
+        (suUsFeet, 2'i16)]:
+      var measured = ask
+      measured.projectUnit = unit
+      let got = jobs.collect(measured)
+      doAssert got.info.state == jsDone, $unit & " " & got.info.error
+      doAssert got.answer.opened.file.index.segy.binary.measurementSystem == system,
+        "wrong measurement system for " & $unit
+
+  block countedWords:
+    var few = ask
+    few.files = @[write(dir / "single.sgy", @[
+      Input(record: 1, channel: 1, centre: 1000, north: 1000)])]
+    let one = jobs.collect(few).answer.said
+    doAssert "stacked 1 trace from 1 file into 1 bin with fold." in one, one
+    let several = jobs.collect(ask).answer.said
+    doAssert "stacked 4 traces from 2 files into 2 bins with fold." in several, several
+    for i in 0..5:
+      few.files.add BruteStackFile(path: dir / ("absent-" & $i & ".sgy"))
+    let six = jobs.collect(few).answer.said
+    doAssert "6 files gave no trace." in six and six.endsWith(", and 1 more file."), six
+
+  block headerPositions:
+    # Record 99 has both stations in the survey, 98 only the source, 97 only the receiver.
+    var partial = initSurveyGeometry()
+    partial.addSource(1, 1, 1, 1000, 1000)
+    partial.addReceiver(10, 1, 1, 1000, 1000)
+    var relations: seq[SpsRelation] = @[]
+    for (record, source, receiver) in [(99, 1.0, 1.0), (98, 1.0, 2.0), (97, 2.0, 1.0)]:
+      relations.add SpsRelation(recordType: 'X', fieldRecord: record, recordIncrement: 1,
+        srcLine: 1, srcPoint: source, srcIndex: 1, fromChannel: 1, toChannel: 1,
+        channelIncrement: 1, rcvLine: 10, fromReceiver: receiver, toReceiver: receiver,
+        rcvIndex: 1)
+    partial.addSps(SpsFile(relations: relations))
+    const words = "at the header's position (station not in the survey)"
+    proc said(name: string; records: seq[int]; moves = StationMoves(); shifted = -1): string =
+      var rows: seq[Input] = @[]
+      for record in records:
+        rows.add Input(record: record, channel: 1, centre: 1000, north: 1000)
+      var placed = ask
+      placed.survey = addr partial
+      placed.files = @[write(dir / name, rows)]
+      placed.moves = moves
+      if shifted >= 0:
+        discard placed.files[0].edits.setTimeShifts([shifted], 5000.0, 2.0)
+      let got = jobs.collect(placed)
+      doAssert got.info.state == jsDone, got.info.error
+      doAssert got.answer.tracesStacked == records.len - ord(shifted >= 0), got.answer.said
+      result = got.answer.said
+    let known = said("known.sgy", @[99, 99])
+    doAssert "Findings" notin known, "surveyed traces got findings " & known
+    let none = said("strangers.sgy", @[1, 2, 3])
+    doAssert "Findings: 3 traces " & words & "." in none, none
+    let some = said("some.sgy", @[99, 1, 99])
+    doAssert "Findings: 1 trace " & words & "." in some, some
+    let ends = said("ends.sgy", @[98, 97, 99])
+    doAssert "Findings: 2 traces " & words & "." in ends,
+      "a trace with one station missing was not counted " & ends
+    var moves: StationMoves
+    moves.add StationMove(station: stationKey(10, 2, 1), x: 1000, y: 1000)
+    let moved = said("moved.sgy", @[98, 97], moves)
+    doAssert "Findings: 1 trace " & words & "." in moved,
+      "a moved station still counted as the header's " & moved
+    let muted = said("shifted.sgy", @[99, 1, 2], shifted = 1)
+    doAssert "1 trace " & words in muted and "1 trace without live samples" in muted,
+      "a muted trace was counted at its header's position " & muted
+    var two = ask
+    two.survey = addr partial
+    let both = jobs.collect(two).answer
+    doAssert both.tracesStacked == 4 and "Findings: 4 traces " & words & "." in both.said,
+      "the files' counts were not summed " & both.said
+
   block corrections:
     var edited = ask
     edited.files[0].kills = @[1]
@@ -464,7 +540,6 @@ proc main*() =
     doAssert other.tracesStacked == 2 and
       "other.sgy (without a live trace of the component)" in other.said,
       "a file of another component was not named: " & other.said
-    doAssert "Findings" notin jobs.collect(ask).answer.said, "whole files got findings"
 
   block noFold:
     var noneLive = ask
@@ -526,9 +601,13 @@ proc main*() =
     invalid = ask
     invalid.grid = lineBinning(1000, 1000, 90, 200, 3)
     doAssert "of a 3D survey grid" in jobs.collect(invalid).info.error
-    invalid = ask
-    invalid.projectUnit = suDegrees
-    doAssert "units of distance" in jobs.collect(invalid).info.error
+    for unit in [suDegrees, suArcSeconds, suDms]:
+      invalid = ask
+      invalid.projectUnit = unit
+      invalid.folder = dir / "angles"
+      let got = jobs.collect(invalid)
+      doAssert "units of distance" in got.info.error and got.replies == 0 and
+        not dirExists(invalid.folder), "stacked a survey in " & $unit & " " & got.answer.said
     invalid = ask
     invalid.survey = nil
     doAssert "Import the survey" in jobs.collect(invalid).info.error

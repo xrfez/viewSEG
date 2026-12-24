@@ -35,7 +35,7 @@ type
     line*: StackLine                    ## The row, column or whole 2D line to stack.
     component*: Option[TraceSensor]     ## None selects all components.
     rules*: TraceRules                  ## Project kills, reversals and filters by station.
-    projectUnit*: SurveyUnit            ## Distance unit of coordinates and velocities.
+    projectUnit*: SurveyUnit            ## Unit of coordinates and velocities. Angles are refused.
     velocity*: seq[VelocityKnot]        ## Increasing positive times in ms, positive RMS velocities.
     stretchMute*: float64 = 0.3         ## Maximum fractional stretch. Inf disables the mute.
     folder*: string                     ## Output folder, created when a bin has fold.
@@ -73,6 +73,7 @@ type
     Filter = "with their own filter, stacked unfiltered"
     UnknownStart = "with an unknown start used as 0 ms"
     RoundedShift = "with a shift rounded to whole samples"
+    HeaderPosition = "at the header's position (station not in the survey)"
 
   Counts = array[Finding, int]
 
@@ -90,11 +91,15 @@ type
     traces: seq[int]
     corrections: seq[TraceCorrection]
 
+  Selections = array[bool, array[bool, Selection]]
+    ## By whether the traces have their own filter, then by `Pick.headerPosition`.
+
   Pick = object
     trace, bin, samples: int
     dt, start, offset: float64
     correction: TraceCorrection
     unknownStart, filtered, roundedShift: bool
+    headerPosition: bool ## The survey lacks one of its stations and no move places it.
 
   FileScan = object
     picked: seq[Pick]
@@ -192,6 +197,28 @@ proc velocityOf(pairs: seq[VelocityKnot]): VelocityFunction =
     previous = pair.tMs
   result = rmsVelocity(pairs)
 
+func measurementSystem(unit: SurveyUnit): int16 =
+  ## The SEG-Y code for `unit`. Raises `RefusedJobError` for an angle.
+  case unit
+  of suNotGiven: result = 0
+  of suMetres: result = 1
+  of suFeet, suUsFeet: result = 2
+  of suDegrees, suArcSeconds, suDms:
+    raise newException(RefusedJobError, "Brute stack needs a survey grid in units of distance.")
+
+proc atHeaderPosition(ask: BruteStackAsk; key: TraceKeys): bool =
+  ## Whether the survey lacks a station of the joined `key` and no move places it. The join's
+  ## change marks cannot tell: it leaves a position alone that the header already gives.
+  template stations: untyped = ask.survey[].table
+  var place: Coordinates
+  if not stations.sources.stationAt(key.srcLine, key.srcPoint, key.srcIndex, place):
+    result = true
+  elif not stations.receivers.stationAt(key.rcvLine, key.rcvPoint, key.rcvIndex, place):
+    let receiver = StationKey(line: key.rcvLine, point: key.rcvPoint, index: key.rcvIndex)
+    result = ask.moves.moveInForce(receiver, key.time).isNone
+  else:
+    result = false
+
 func sameStamp(a, b: FileInfo): bool {.inline.} =
   a.id == b.id and a.size == b.size and a.lastWriteTime == b.lastWriteTime
 
@@ -278,6 +305,7 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
                 shiftSamples: wholeSamples(-shiftMs, dtMs))
               pick.roundedShift = abs(shiftMs - snappedShiftMs(shiftMs, dtMs)) > 1e-6 * dtMs
               pick.filtered = input.edits.hasFilter(t) or ask.rules.ruleHolds(file[], t, rkFilter)
+              pick.headerPosition = ask[].atHeaderPosition(key)
             result.picked.add pick
     if not stamp.sameStamp(fs.getFileInfo(input.path)):
       raise newException(IOError, "the recording changed while its keys were read")
@@ -342,11 +370,7 @@ proc claimPart(base: string): string =
     if fs.createExclusive(path):
       return path
 
-proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit): string =
-  let system = case unit
-    of suMetres: 1'i16
-    of suFeet, suUsFeet: 2'i16
-    else: 0'i16
+proc writeSection(part: string; stack: StackResult[float32]; system: int16): string =
   let log = writeStack(part, stack, SegyOutputOptions(measurementSystem: system))
   checkFatal(log)
 
@@ -372,10 +396,8 @@ proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit): 
       break
 
 proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
-    headers: Binning; file: var SeismicFile; picked: var array[bool, Selection];
-    found: var Counts) =
-  ## Opens `path` for samples with the line's bins in its keys. `picked[true]` gets the traces
-  ## with their own filter.
+    headers: Binning; file: var SeismicFile; picked: var Selections; found: var Counts) =
+  ## Opens `path` for samples with the line's bins in its keys and sorts its traces into `picked`.
   fs.unmappedFail(path)
   fs.mappedRead(path, headers = true)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
@@ -396,20 +418,24 @@ proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis
         k.crossline = loc.crossline
         k.t0Ms = pick.start
         k.offset = pick.offset
-        picked[pick.filtered].traces.add t
-        picked[pick.filtered].corrections.add pick.correction
+        picked[pick.filtered][pick.headerPosition].traces.add t
+        picked[pick.filtered][pick.headerPosition].corrections.add pick.correction
         inc found[UnknownStart], ord(pick.unknownStart)
         inc found[RoundedShift], ord(pick.roundedShift)
+
+func plural(n: int; noun: string): string =
+  $n & " " & noun & (if n == 1: "" else: "s")
 
 func countWords(counts: Counts): seq[string] =
   for finding, n in counts:
     if n > 0:
-      result.add $n & (if n == 1: " trace " else: " traces ") & $finding
+      result.add n.plural("trace") & " " & $finding
 
 proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile];
     findings: seq[FileFindings]; intervalUs: float64): string =
-  result = title & " stacked " & $answer.tracesStacked & " traces from " &
-    $answer.filesStacked & " files into " & $answer.binsWithFold & " bins with fold."
+  result = title & " stacked " & answer.tracesStacked.plural("trace") & " from " &
+    answer.filesStacked.plural("file") & " into " & answer.binsWithFold.plural("bin") &
+    " with fold."
   var total: Counts
   var names: seq[string] = @[]
   var unreadable, empty, offLine = 0
@@ -432,9 +458,9 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
       names.add files[i].path.extractFilename & " (" & reasons.join(", ") & ")"
   var totals = countWords(total)
   if unreadable > 0:
-    totals.add $unreadable & (if unreadable == 1: " unreadable file" else: " unreadable files")
+    totals.add unreadable.plural("unreadable file")
   if empty > 0:
-    totals.add $empty & (if empty == 1: " file" else: " files") & " without a trace to stack"
+    totals.add empty.plural("file") & " without a trace to stack"
   if offLine > 0:
     result.add " " & $offLine & (if offLine == 1: " file has" else: " files have") &
       " no trace on the line."
@@ -443,15 +469,17 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
     if total[Interval] > 0: result.add " Stack interval " & $(intervalUs / 1000) & " ms."
   let missing = files.len - answer.filesStacked
   if missing > 0:
-    result.add " " & $missing & (if missing == 1: " file" else: " files") &
-      " gave no trace. " & names.join(", ")
-    if missing > names.len: result.add ", and " & $(missing - names.len) & " more files"
+    result.add " " & missing.plural("file") & " gave no trace. " & names.join(", ")
+    if missing > names.len: result.add ", and " & (missing - names.len).plural("more file")
     result.add "."
 
 proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     reply: BruteStackReply): JobWork {.jobMaker.} =
   ## Uses the first usable trace's interval and time grid. Compatible starts and lengths
   ## extend the window. The budget is checked from keys alone. Files stack in list order.
+  ## Refuses a survey in an angle unit before it reads a file.
+  ## Counts the stacked traces that lie where their headers put them, for want of a station
+  ## in the survey.
   ## Counts listed files that gave no trace and names up to five with their first read error.
   ## A recording that changes between passes or during accumulation fails the job.
   ## Reports a start rounded by SEG-Y and a bin centre read as unknown at (0, 0).
@@ -466,8 +494,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       raise newException(RefusedJobError, "Import the survey (relations) to lay the bins.")
     if mine.survey[].relationCount(rdSource) == 0 and mine.survey[].relationCount(rdReceiver) == 0:
       raise newException(RefusedJobError, "Import the survey (relations) to lay the bins.")
-    if mine.projectUnit == suDegrees:
-      raise newException(RefusedJobError, "Brute stack needs a survey grid in units of distance.")
+    let system = measurementSystem(mine.projectUnit)
     if mine.folder.len == 0 or mine.stem.extractFilename != mine.stem or
         not isValidFilename(mine.stem):
       raise newException(RefusedJobError, "Choose a folder and a file name for the stack.")
@@ -526,7 +553,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
         if outcome.ok:
           var file: SeismicFile
           defer: file.close()
-          var picked: array[bool, Selection]
+          var picked: Selections
           var counted: Counts
           try:
             ctx.setPhase "opening stack samples from " & path.extractFilename
@@ -549,24 +576,26 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               if done < total: ctx.setPhase("stacked a chunk")
             ctx.progress(done, total)
           var stacked = 0
-          # The accumulator only counts what a call left out, so the traces with their own
-          # filter go in by a call of their own.
-          for filtered, part in picked:
-            if part.traces.len > 0:
-              let (failed, skipped) = (acc.failed, acc.skipped)
-              try:
-                {.cast(gcsafe).}:
-                  acc.bruteStackInto(file, part.traces, line.headers, velocity, opts,
-                    part.corrections, progress)
-              except SegCancelledError:
-                raise newException(JobCancelledError, "cancelled")
-              ctx.checkCancelled()
-              let (undecoded, muted) = (acc.failed - failed, acc.skipped - skipped)
-              let added = part.traces.len - undecoded - muted
-              inc counted[Decode], undecoded
-              inc counted[Muted], muted
-              if filtered: counted[Filter] = added
-              inc stacked, added
+          # The accumulator only counts what a call left out, so the traces to be counted
+          # once added go in by calls of their own.
+          for filtered, byPosition in picked:
+            for headerPosition, part in byPosition:
+              if part.traces.len > 0:
+                let (failed, skipped) = (acc.failed, acc.skipped)
+                try:
+                  {.cast(gcsafe).}:
+                    acc.bruteStackInto(file, part.traces, line.headers, velocity, opts,
+                      part.corrections, progress)
+                except SegCancelledError:
+                  raise newException(JobCancelledError, "cancelled")
+                ctx.checkCancelled()
+                let (undecoded, muted) = (acc.failed - failed, acc.skipped - skipped)
+                let added = part.traces.len - undecoded - muted
+                inc counted[Decode], undecoded
+                inc counted[Muted], muted
+                if filtered: inc counted[Filter], added
+                if headerPosition: inc counted[HeaderPosition], added
+                inc stacked, added
           # A mapped read past a cut can give zeros. Neither those nor sums made
           # from a changed recording can be taken back out of the accumulator.
           let cut = cutWhy(file)
@@ -601,7 +630,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               fs.createDir(mine.folder)
               part = claimPart(base)
               ctx.setPhase "writing the stack"
-              precision = writeSection(part, stack, mine.projectUnit)
+              precision = writeSection(part, stack, system)
             except CatchableError as e:
               raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
     answer.said = summary(answer, title, mine.files, findings, axis.dt) & precision

@@ -1131,6 +1131,10 @@ so the wait the user notices is never behind a long job.
   before decoding samples. Aligned starts extend the window, and an unknown start counts as
   0 ms. The job reports traces with incompatible timing and files it cannot read, including
   multiplexed SEG-D that needs a demultiplexed copy.
+  A survey in degrees, arc seconds or DMS is refused before any file is read. Metres, feet
+  and a unit not given are written as the section's measurement system. A stacked trace
+  whose source or receiver station the survey does not have, and which no station move
+  places, lies at its header's position, and the summary counts it once it is added.
   The summary counts listed files that contributed no trace. It names up to five in list
   order, with the first error line from parseSEG when one is available. A recording that
   changes or is cut between the header pass and the end of its sum fails the job. The
@@ -1140,6 +1144,7 @@ so the wait the user notices is never behind a long job.
   The stack applies kills, reversals and whole-sample shifts, a positive shift moving the
   trace later as in the display. Traces with their own filter go into the stack unfiltered,
   after the other traces of their file, and are counted in the summary once they are added.
+  In each of these two groups the traces at their header's position go in last.
   When any bin has fold, processSEG's `writeStack` writes one SEG-Y trace per bin in order,
   with the bin numbers, positions and start time from the stack keys and the maximum sample
   fold. Empty bins have dead traces. When SEG-Y rounds the start, the summary gives both
