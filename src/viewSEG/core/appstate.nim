@@ -205,7 +205,8 @@ type
       ## maps' content changed. Comments, blanks and a new file name are no change
       ## unless the name or folder changes the order the maps load in, which decides
       ## between two that fit equally. Tools > Reload vendor maps always gives the
-      ## summary; the reload at a project's open or close is quiet when nothing changed.
+      ## summary, except that no map found anywhere is said once; the reload at a
+      ## project's open or close is quiet when nothing changed.
     mismatched: seq[string] ## the files the project's map was said not to apply to
 
   RecordState* = enum

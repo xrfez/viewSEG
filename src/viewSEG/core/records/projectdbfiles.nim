@@ -324,7 +324,7 @@ proc findGoneDb*(config, id, folder: string; limit = ReachLimit): FoundDb =
   ## The database under `config` of the project `id` that the project folder `folder` may
   ## take: one whose recorded folder (its meta's) is gone, `dpGone`. Of several, the last
   ## opened is offered and `gone` counts them; one it would not offer is not counted.
-  ## An existing destination and any earlier move's folder beside it (`.before-take`)
+  ## If the destination exists, it and any earlier move's folder beside it (`.before-take`)
   ## must contain only an empty working database and its optional WAL and SHM files.
   ## None is offered for an invalid project id or if no database of that id records a folder
   ## that is gone. A folder that does not answer in `limit` is not gone. A database that

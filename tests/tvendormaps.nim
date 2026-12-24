@@ -43,7 +43,7 @@
 ## Gating content changes on an open file hid the summary after closing the last file.
 ## Comparing fingerprints sorted, so load order was ignored, a quiet reload after renaming
 ## a.nif to z.nif said nothing and a loud one omitted the layout reminder; copying b.nif
-## into an earlier folder did the same.
+## into an earlier folder lost only the reminder in both modes.
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[receivergather, state, vendormaps]
@@ -356,7 +356,7 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 5)
       doAssert st.lines[afterEdit.len .. ^1] == @[Summary], "a loud reload lost its summary"
 
-    block mapOrderIsNoChange:
+    block mapOrderIsAChange:
       let a = fx.dir / "orderA"
       let b = fx.dir / "orderB"
       a.put "a.nif", map("orderA", "interval")
@@ -383,11 +383,14 @@ proc main*() =
         Reopen = "File > Reopen with options..."
         Summary = "2 vendor header maps loaded: 2 beside the program."
       proc tieMap(name: string; fieldAt, lineAt: int): string {.nimcall.} =
-        "(.nif27)\n(vendormap \"" & name & "\" (version 1) (match (format segy))\n" &
-          "  (doc \"a map for the test\")\n" &
-          "  (target (kind binaryHeaderBytes) (name binaryInfo)\n" &
-          "    (field " & name & "Mark (at " & $fieldAt & ") (enc u16) (unit \"us\")))\n" &
-          "  (layout (entry rec_line (at " & $lineAt & ") (type int4))))\n"
+        """
+(.nif27)
+(vendormap "$1" (version 1) (match (format segy))
+  (doc "a map for the test")
+  (target (kind binaryHeaderBytes) (name binaryInfo)
+    (field $1Mark (at $2) (enc u16) (unit "us")))
+  (layout (entry rec_line (at $3) (type int4))))
+""" % [name, $fieldAt, $lineAt]
       proc winner(st: AppState): (string, int) {.nimcall.} =
         let layout = st.vendorLoad.registry.vendorLayout(
           VendorContext(format: skSegy, manufacturer: -1, serial: -1))

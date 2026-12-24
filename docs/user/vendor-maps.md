@@ -66,9 +66,10 @@ viewSEG carries that block in memory too. These two maps are the library's as we
 Opening or closing a project loads the maps again, and so does **Tools > Reload vendor maps**:
 a map dropped in while viewSEG runs is used without a restart, and the files already open
 show the new decode (the Vendor tab of the Headers window, File headers). Reading the folders
-happens in the background. **Tools > Reload vendor maps** always gives the summary; the
-reload at a project's open or close is quiet when nothing changed. When a reload adds,
-removes or changes a map, Messages shows a summary even with no file open. If files are
+happens in the background. **Tools > Reload vendor maps** always gives the summary, except
+that no map found anywhere is said once; the reload at a project's open or close is quiet
+when nothing changed. When a reload adds, removes or changes a map, Messages shows a
+summary even with no file open. If files are
 open, Messages also reminds you that they keep the layout they were opened with. Comments,
 blanks and a new file name are no change unless the name or folder changes the order the
 maps load in, which decides between two that fit equally. When an open file can be
@@ -131,8 +132,9 @@ of a module elsewhere in the record (`when` and `group`), and fields can be read
 
 ## Messages
 
-Each load says one line in Messages: "3 vendor header maps loaded: 2 from the project, 1
-beside the program". When no map is found anywhere that is said once, as information.
+When a load is reported, Messages shows a summary: "3 vendor header maps loaded: 2 from
+the project, 1 beside the program". When no map is found anywhere that is said once, as
+information.
 
 A map that does not load gets one line naming its file and the reason, in parseSEG's words
 ("line 12: unknown encoding"); the other maps load all the same. "Loaded, with a note" means

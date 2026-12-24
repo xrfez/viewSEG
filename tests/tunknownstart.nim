@@ -24,7 +24,8 @@
 ## including after the leap-second reread. Treating a source-header copy as a
 ## conversion failed "source-header output count".
 ## With the log still saying how the start was written, the layout file's like-source
-## SEG-Y failed "layout output sentence" (its bytes 109-110 already held 700).
+## SEG-Y omitted "3 traces have an unknown start time (drawn from 0)." (its bytes
+## 109-110 already held 700).
 ## With the keys' 0 handed to referenceDelay, the shifted reference's bytes 109-110
 ## were -100 and RefDelayUnread was not said. With "as displayed" after the start
 ## note, the copied data header was "start time unknown (drawn from 0) as displayed".
