@@ -50,7 +50,6 @@ from viewSEG/core/headers import TraceDetail
 from viewSEG/view/headerviews import dataText, noIntervalText, tableText, traceLabel, traceTable
 from viewSEG/view/outputlog import logText, RunRecord
 import utils/[fixtures, waiting]
-from ../tools/coverage import codeNames, normName
 
 const
   Samples = 32
@@ -152,6 +151,72 @@ proc writeVibrator(path: string; unknown: openArray[int]) =
   var bytes = readFile(path)
   for i in unknown: bytes[int(entries[i].offset) + 3] = '\x02' # the set's number, BCD
   writeFile(path, bytes)
+
+func normName(s: string): string =
+  ## Nim's identifier equality: the first character as it is, the rest without
+  ## case and underscores. An operator is kept as it is.
+  if s.len == 0 or s[0] notin IdentStartChars: return s
+  result = $s[0]
+  for c in s.toOpenArray(1, s.high):
+    if c != '_': result.add c.toLowerAscii
+
+func codeNames(s: string): HashSet[string] =
+  ## The identifiers the Nim code `s` uses (comments, doc comments and string
+  ## and character literals left out), normalized.
+  result = initHashSet[string]()
+  var i = 0
+  while i < s.len:
+    let c = s[i]
+    if c == '#':
+      let (opener, closer) = if s.continuesWith("##[", i): ("##[", "]##") else: ("#[", "]#")
+      if s.continuesWith(opener, i):
+        var depth = 1
+        i += opener.len
+        while i < s.len:
+          if s.continuesWith(opener, i):
+            inc depth
+            i += opener.len
+          elif s.continuesWith(closer, i):
+            dec depth
+            i += closer.len
+            if depth == 0: break
+          else: inc i
+      else:
+        while i < s.len and s[i] != '\n': inc i
+    elif s.continuesWith("\"\"\"", i):
+      i += 3
+      while i < s.len and not s.continuesWith("\"\"\"", i): inc i
+      i += 3
+      while i < s.len and s[i] == '"': inc i
+    elif c == '"':
+      let raw = i > 0 and s[i - 1] in IdentChars
+      inc i
+      while i < s.len and s[i] != '"' and s[i] != '\n':
+        if s[i] == '\\' and not raw: inc i
+        inc i
+      inc i
+    elif c == '\'':
+      if i > 0 and s[i - 1] in IdentChars:
+        inc i # a literal's type suffix: 1'u8
+      else:
+        inc i
+        if i < s.len and s[i] == '\\': inc i
+        while i < s.len and s[i] != '\'' and s[i] != '\n': inc i
+        inc i
+    elif c == '`':
+      let e = s.find('`', i + 1)
+      if e < 0: i = s.len
+      else:
+        result.incl normName(s[i + 1 ..< e])
+        i = e + 1
+    elif c in IdentStartChars:
+      let start = i
+      while i < s.len and s[i] in IdentChars: inc i
+      result.incl normName(s[start ..< i])
+    elif c in Digits:
+      while i < s.len and s[i] in IdentChars: inc i
+    else:
+      inc i
 
 func rawReads(source: string): seq[string] =
   let names = codeNames(source)

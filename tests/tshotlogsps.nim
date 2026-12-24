@@ -10,8 +10,6 @@
 ## is written into the record and splits it.
 ## Seen to fail: with the rename ignoring `replace`, a write with replace false
 ## replaces the file.
-## Seen to fail: with the spsText coverage row still marked built, the page
-## says a user can reach a write that has no menu.
 ## Seen to fail: with a blank shot point counted in `skipped`, a row that
 ## has no shot point is not told apart from one that was refused.
 
@@ -516,17 +514,6 @@ proc main*() =
     discard tryRemoveFile(path)
     try: removeDir(dir)
     except OSError: discard
-
-  block coverageRow:
-    let page = readFile(currentSourcePath().parentDir.parentDir / "docs" / "coverage.md")
-    var found = false
-    for line in page.splitLines:
-      if "Shot log source points as an SPS file" in line:
-        found = true
-        doAssert "| internal |" in line, line
-        doAssert "core/shotlogsps.nim" in line, line
-        doAssert "| built |" notin line, line
-    doAssert found
 
   block noShotPoint:
     let roles = [crShotPoint, crSourceLine, crX, crY]

@@ -9,6 +9,8 @@
 ## arrows missed Export messages. Searching inside a path reported it twice.
 ## Restoring each old path failed its move check. The file walk missed
 ## tools/package.nim and the .nif vendor maps.
+## Keeping the old velocity entry in ShortForms accepted a menu item that is
+## absent.
 
 import std/[assertions, os, strutils]
 from std/sequtils import deduplicate
@@ -25,8 +27,7 @@ const
   Retired = ["Analysis", "Reports"]
   ShortForms = [
     "File > Open", "Project > Open, New and Close", "Project > Open, New or Close",
-    "Edit > Select all", "Edit > Clear all edits", "Help > About", "Window > a preset",
-    "File > Load velocities…"] # Listed as planned in the coverage table.
+    "Edit > Select all", "Edit > Clear all edits", "Help > About", "Window > a preset"]
 
   # Window sections, the project reference and the Windows settings page.
   Places = ["Project > Sensors", "Project > QC limits", "Project > References",
@@ -102,6 +103,8 @@ iterator files(): string =
 
 proc main*() =
   block wrapped:
+    doAssert unknown("File > Load velocities…") == @["File > Load velocities…"],
+      "accepted File > Load velocities…"
     doAssert unknown("Reports→Absent") == @["Reports > Absent"]
     doAssert unknown("View → Analysis > Absent") == @["View > Analysis > Absent"]
     doAssert unknown("File >\n## Absent") == @["File > Absent"], "missed wrapped File > Absent"
