@@ -105,7 +105,7 @@
     "parseSSVIB": {
       "dir": "$deps/parseSSVIB",
       "url": "https://github.com/xrfez/parseSSVIB",
-      "commit": "b5c8720bbbdaa4f97dbc0396be6d5e821b4b02da",
+      "commit": "0197d4d8f27b3717f71ed8a4953962190765699a",
       "version": ""
     },
     "nimJPEGio": {
