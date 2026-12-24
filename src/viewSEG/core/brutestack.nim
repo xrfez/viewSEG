@@ -4,9 +4,10 @@ import std/[math, options, os, strutils, times]
 import parseSEG
 import parseSEG/io/memsource
 import parseSEG/model/[indexwalk, traceindex]
-import processSEG/[batch, core/rows, stack/binning, stack/nmo, stack/stack, velocity/model]
-import cmpgather, edits, filejobs, filesystem, itempool, jobs, join, receivergather,
-  session, stationmoves, threads, tracerules, vendormaps
+import processSEG/[batch, core/rows, core/timeshift, stack/binning, stack/nmo, stack/stack,
+  velocity/model]
+import cmpgather, edits, filejobs, filesystem, itempool, jobs, join, processing,
+  receivergather, session, stationmoves, threads, tracerules, vendormaps
 
 type
   StackLineKind* {.pure.} = enum
@@ -241,11 +242,11 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
             if not preparing:
               let reversed = (input.edits.has(teReversed, t) or
                 ask.rules.ruleHolds(file[], t, rkReversed)) xor input.edits.allReversed
-              let shift = input.edits.shiftOf(t) * 1000 / pick.dt
-              let whole = round(shift)
+              let (shiftMs, dtMs) = (input.edits.shiftOf(t), pick.dt / 1000)
+              # A stored shift is positive later, processSEG's correction positive earlier.
               pick.correction = TraceCorrection(polarity: (if reversed: -1 else: 1),
-                shiftSamples: int(clamp(whole, -float64(samples), float64(samples))))
-              pick.roundedShift = abs(shift - whole) > 1e-6
+                shiftSamples: wholeSamples(-shiftMs, dtMs))
+              pick.roundedShift = abs(shiftMs - snappedShiftMs(shiftMs, dtMs)) > 1e-6 * dtMs
               pick.filtered = input.edits.hasFilter(t) or ask.rules.ruleHolds(file[], t, rkFilter)
             result.picked.add pick
     if not stamp.sameStamp(fs.getFileInfo(input.path)):

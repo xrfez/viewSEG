@@ -4,8 +4,9 @@
 ## the section. Ignoring timing let incompatible traces reach the stack, and removing
 ## the budget check let it run. Ignoring the chunk callback kept decoding after cancel.
 ## Bypassing the publication check sent a cancelled answer.
+## A shift passed on without its sign turned moved the event the other way.
 
-import std/[assertions, atomics, math, options, os, strutils, tempfiles]
+import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/[stack/binning, velocity/model]
@@ -198,12 +199,30 @@ proc main*() =
     edited.files[0].kills = @[1]
     discard edited.files[1].edits.change(teKilled, [1], true)
     discard edited.files[1].edits.change(teReversed, [0], true)
-    discard edited.files[1].edits.setTimeShifts([0], 20.0, 2.0)
     let got = jobs.collect(edited).answer
     doAssert got.session.file.len == 1 and got.tracesStacked == 2 and "2 traces killed" in got.said,
       "file kills did not remove the traces"
-    let x = got.session.samples(0)
-    doAssert x[290] < -0.45 and x[300] > 0.45, "reversal or whole-sample shift was lost"
+    doAssert abs(got.session.samples(0)[300]) < 0.1, "reversal was lost"
+
+    # At zero offset the correction leaves the trace as it is, so the stack of one trace is
+    # what the display draws for it.
+    var log: DiagLog
+    var recorded = openSeismic(second.path)
+    let source = recorded.readTraces([0], 0..<501, log).toFlatSeq
+    recorded.close()
+    for shiftMs in [20.0, -20.0]:
+      var shifted = ask
+      shifted.files = @[second]
+      shifted.files[0].kills = @[1]
+      discard shifted.files[0].edits.setTimeShifts([0], shiftMs, 2.0)
+      var wanted = source
+      wanted.applyStoredShift(shiftMs, 2.0)
+      doAssert wanted.maxIndex == 300 + int(shiftMs / 2)
+      let stacked = jobs.collect(shifted).answer.session.samples(0)
+      doAssert stacked.maxIndex == wanted.maxIndex, "a stored shift of " & $shiftMs &
+        " ms peaks at sample " & $stacked.maxIndex & ", not " & $wanted.maxIndex
+      for i, x in stacked:
+        doAssert abs(x - wanted[i]) < 1e-4, "sample " & $i & " differs at a shift of " & $shiftMs
 
   block surveyAndRules:
     let input = write(dir / "joined.sgy", @[
