@@ -39,10 +39,9 @@
 ## are meaningless for a 3D record, are not used); the stations are compared along their
 ## receiver lines by the rule.
 ##
-## **Offsets.** From the keys, as the file's index holds them: the survey's
-## when one is joined (the join derives each trace's `offset`), else the
-## header's own, else the one parseSEG derives from the file's own coordinates
-## when it reads the keys. Which of the two it was is `FirstBreaks.source`.
+## **Offsets.** Use the distance between two surveyed positions in a length unit.
+## Otherwise use the file's offset. A trace whose join derived an offset in angles
+## gets no pick. `FirstBreaks.source` says where the usable offsets came from.
 ##
 ## **A receiver gather** (`gather`, `core/receivergather`) is read as a record: its in-memory file
 ## is read a chunk at a time like any file (the samples are never copied whole), its traces are
@@ -68,7 +67,7 @@
 
 import std/[algorithm, cpuinfo, math, options, os, sequtils, tables]
 import parseSEG
-from surveyunit import suNotGiven
+from join import angularOffset, suNotGiven, suMetres, suFeet, suUsFeet
 import processSEG/core/[pool, rows, types, workspace]
 import processSEG/pipeline
 import processSEG/filter/[design, iir]
@@ -350,6 +349,9 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var fixT0 = false
   for i in 0 ..< n:
     let k = keys[i]
+    if k.angularOffset(f.index.joinedGroups(traces.a + i), positionUnit):
+      leave(i, srUnit)
+      keys[i].offset = NaN
     if k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf and
         abs(k.intervalUs - firstUs) > 1e-9 * firstUs:
       leave(i, srInterval)
@@ -501,14 +503,15 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.pickMs[i] = picks[i].timeMs
     result.confidence[i] = picks[i].confidence
     if not picks[i].timeMs.isNaN: inc result.picked
-  # The offsets: where a join set both ends of a trace, the distance between the survey's
+  # Where a join set both ends in a length unit, take the distance between the survey's
   # positions (a header offset the join kept is not trusted over them: it may be scaled);
   # else the keys': the headers' (as the layout the file was opened with reads them) or
   # derived from the file's coordinates. A header offset of exactly 0 is one left unset.
   var any = false
   var surveyed = false
   for i in 0 ..< n:
-    let ends = f.index.joinedGroups(traces.a + i)
+    let ends = if positionUnit in {suMetres, suFeet, suUsFeet}: f.index.joinedGroups(traces.a + i)
+      else: {}
     var positions = false
     if {jgSourceXy, jgReceiverXy} <= ends and keys[i].hasSourceXY and keys[i].hasReceiverXY:
       let header = keys[i].offset

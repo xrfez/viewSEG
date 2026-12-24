@@ -32,6 +32,7 @@
 import std/[atomics, math, os, strutils, times]
 import parseSEG
 import correlateview, filesystem, headers, records, sigtypes, stationmoves
+from surveyunit import SurveyUnit, suNotGiven
 
 export headers, records, sigtypes
 
@@ -123,6 +124,7 @@ type
     gatherTrace: seq[int32]
       ## Source trace number for each trace of a receiver or CMP gather.
     gatherSpans: seq[Slice[float64]] # original sample times in ms, in gather order
+    gatherPositions: SurveyUnit ## `gatherPositionUnit`
     gatherLeft: seq[int]
       ## Receiver traces excluded from picking by offset unit. Empty for CMP gathers.
     gatherBases: seq[ReceiverBase] ## `gatherMoved`
@@ -336,9 +338,10 @@ proc freshGatherKey*(title: string): string =
 
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
     traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]; moved: seq[ReceiverBase] = @[];
-    offsetScale: seq[float64] = @[]; spans: seq[Slice[float64]] = @[]) =
+    offsetScale: seq[float64] = @[]; spans: seq[Slice[float64]] = @[]; positionUnit = suNotGiven) =
   ## Marks `s`, made under `freshGatherKey(title)`, as a receiver or CMP gather.
   ## Its origin is its own key. It has no file on disk.
+  ## `positionUnit` keeps the receiver survey unit after the joined file closes.
   ## `sources` are the files its traces were read from and `fileOf` holds, per trace, the
   ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
   ## `spans` gives each source trace's first and last sample times in ms. Omit only
@@ -354,6 +357,7 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   s.gatherFile = fileOf
   s.gatherTrace = traceOf
   s.gatherSpans = spans
+  s.gatherPositions = positionUnit
   s.gatherLeft = unitOff
   s.gatherBases = moved
   s.gatherScale = offsetScale
@@ -495,6 +499,10 @@ func sourceSpan*(s: Session; trace: Natural): Slice[float64] =
   let key = s.file.index.keys[trace]
   let samples = int(s.file.index.entries[trace].numSamples)
   result = key.t0Ms .. key.t0Ms + float64(samples - 1) * (key.intervalUs / 1000)
+
+func gatherPositionUnit*(s: Session): SurveyUnit {.inline.} =
+  ## Unit of the survey positions when the receiver gather was made, including angles.
+  s.gatherPositions
 
 func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
   ## Receiver gather traces excluded from picking because their offsets are angular or

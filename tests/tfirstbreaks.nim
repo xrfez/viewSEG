@@ -26,6 +26,7 @@
 ## with the pick choice left out of the key, "0 jobs in 200 frames" for the choice (the picks
 ## were not made again on the samples as recorded); with the readout's signal-to-noise words left
 ## out, the planted trace's "SNR" check.
+## Omitting the joined positions' metre unit lost the survey as the model's source.
 ## The axis-only rule measured none of a joined record's nodes of three unnamed components.
 ## With the unnamed-node reason restricted to three rows, the last station with two components
 ## gave "its node is not three components, one on each axis".
@@ -551,7 +552,7 @@ proc main*() =
       doAssert f.applySurvey(survey) == f.len, "survey did not join all the traces"
       for i, k in f.index.keys:
         doAssert k.traceCode == 1 and k.sensorType == 0 and k.component == uint8(1 + i mod 3)
-      let b = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+      let b = breaksOfRecord(addr f, path, 0 ..< f.len, [], positionUnit = suMetres)
       doAssert b.hasModel and b.source == bsSurvey
       doAssert b.snr.measured == Traces - 3, "joined unnamed nodes measured " & $b.snr.measured
       for i in countup(0, Traces - 4, 3):

@@ -671,9 +671,11 @@ func positionUnit(state: AppState; allowed: set[SurveyUnit]): SurveyUnit =
   result = suNotGiven
 
 
-func surveyPositionUnit*(state: AppState): SurveyUnit {.inline.} =
+func surveyPositionUnit*(state: AppState; s: Session = nil): SurveyUnit =
   ## First known unit of a join, then of the survey layers, including angles.
-  state.positionUnit({suMetres..suDms})
+  ## A receiver gather keeps the unit it was made with when its source file closes.
+  if s.gathered: s.gatherPositionUnit
+  else: state.positionUnit({suMetres..suDms})
 
 
 func surveyLengthUnit*(state: AppState): SurveyUnit {.inline.} =
@@ -686,11 +688,14 @@ func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =
   ## was fitted on, as a label (nothing is converted): the survey's when the offsets are the
   ## distance between its positions, else the file's (the import's when the
   ## file is joined, else its header's measurement system, as an analysis reads them); when
-  ## the file names none, the project's survey's, if it names a length.
+  ## the file names none, the project's survey's, if it names a length. With positions in
+  ## angles and no usable offsets, the finished result has no length label.
   result = state.fileOffsetUnit(k)
   if result == suNotGiven: result = state.surveyLengthUnit
-  # offsets taken from the survey's positions are in the survey's unit
-  if shown.fromPositions > 0:
+  if shown.state == bkDone and shown.withOffset == 0 and
+      state.surveyPositionUnit in {suDegrees, suArcSeconds, suDms}:
+    result = suNotGiven
+  elif shown.fromPositions > 0:
     let src = state.panels[k].layers[0].source
     let joined = if src.kind == lsRecord: state.joinedOf(src.file) else: -1
     if joined >= 0 and state.survey.joins[joined].units.survey.lengthUnitKnown:

@@ -57,9 +57,9 @@
 ## the one most traces' files name, else none. Every trace whose file names a length unit is
 ## converted to it exactly; one whose file names none is taken as it is only when no other unit
 ## is named among the traces, else it gets no pick (`srUnit`); so does one whose offset is a
-## distance of the file's own coordinates in angles. Messages says so. Where the survey set both
-## ends of a trace, its offset is the distance between them in the project's unit, never
-## converted, and the header's is not used. One parseSEG derived from the file's own
+## distance in angles, whether derived by the join or from the file. Messages says so.
+## Where the survey set both ends in a length unit, its distance replaces the header
+## offset and needs no conversion. One parseSEG derived from the file's own
 ## coordinates is in the coordinates' unit (`offsetUnitOfTrace`). The
 ## gather's header says the unit (1 metres, 2 feet: US survey feet are written as feet, and the
 ## sentence says so).
@@ -367,14 +367,15 @@ func gatherTrace*(file: SeismicFile; key: TraceKeys; trace: int;
   if b >= 0: result.moved = some(bases[b])
 
 func stationTrace(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
-    bases: openArray[ReceiverBase]): GatherTrace =
-  ## `gatherTrace` with what `settleUnits` needs. Where the survey set both ends, the offset is
-  ## the distance between them, whatever the header says; so is the one a station move saved.
+    bases: openArray[ReceiverBase]; project: SurveyUnit): GatherTrace =
+  ## Use surveyed lengths for the current offset and the one a station move saved.
+  func surveyed(groups: set[JoinGroup]): bool =
+    project in {suMetres, suFeet, suUsFeet} and {jgSourceXy, jgReceiverXy} <= groups
   result = gatherTrace(file, key, trace, bases)
   let unit = offsetUnitOfTrace(crs, key)
   result.unit = unit.unit
-  result.survey = {jgSourceXy, jgReceiverXy} <= result.groups
-  result.angular = unit.angular and not result.survey
+  result.survey = surveyed(result.groups)
+  result.angular = not result.survey and (unit.angular or key.angularOffset(result.groups, project))
   if result.survey: result.keys.offset = hypot(key.rcvX - key.srcX, key.rcvY - key.srcY)
   result.coordUnit = coordinateUnitOf(crs).unit
   if result.moved.isSome:
@@ -382,7 +383,7 @@ func stationTrace(file: SeismicFile; crs: FileCrs; key: TraceKeys; trace: int;
     var before = key
     (before.rcvX, before.rcvY, before.offset) = (b.rcvX, b.rcvY, b.offset)
     result.movedUnit = offsetUnitOfTrace(crs, before).unit
-    result.movedSurvey = {jgSourceXy, jgReceiverXy} <= b.joined
+    result.movedSurvey = surveyed(b.joined)
     if result.movedSurvey:
       result.moved.get.offset = hypot(b.rcvX - key.srcX, b.rcvY - key.srcY)
 
@@ -442,7 +443,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
                 unmatched.note(own, ask.sensor)
               else:
                 at.add t + j
-                var trace = stationTrace(file[], s.crs, key, t + j, bases)
+                var trace = stationTrace(file[], s.crs, key, t + j, bases, ask.projectUnit)
                 trace.renamed = component != AnyComponent and own.component != component
                 trace.byNumber = component != AnyComponent and own.family == sfSegd and
                   own.kind == ckOther and own.component != 0
@@ -700,7 +701,10 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
       (if c.byNumber == 1: " was taken by number, its" else: " were taken by number, their") &
       " sensor not stated."
   result.add c.axis.lengthWords
-  result.add c.units.unitWords(kept > 0)
+  if c.units.left > 0 and c.units.left == kept and c.units.unit == suNotGiven:
+    result.add " All traces have offsets in angles and get no pick."
+  else:
+    result.add c.units.unitWords(kept > 0)
   result.add c.axis.shiftWords
   if c.capped.len > 0:
     result.add " Stopped at " & c.capped & ": the traces of " &
@@ -798,9 +802,10 @@ func compareRows(a, b: GatherRow): int =
   if result == 0: result = cmp(a.order, b.order)
 
 proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
-    paths: seq[string]; unit: SurveyUnit; sorting: int16): Session =
+    paths: seq[string]; unit: SurveyUnit; sorting: int16; positionUnit = suNotGiven): Session =
   ## `rows`, in the order given, as an in-memory SEG-Y file, opened and marked as a gather
-  ## titled `title` of the files `paths`. `unit` is the unit of the offsets, `sorting` the
+  ## titled `title` of the files `paths`. `positionUnit` is the receiver survey unit.
+  ## `unit` is the unit of the offsets, `sorting` the
   ## binary header's trace sorting code. The keys are the rows' own, so one ensemble needs one
   ## ensemble number there. Gives the rows' samples back as they are written. A cancel raises
   ## `JobCancelledError`.
@@ -836,14 +841,14 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
       moved.add r.moved.get
       moved[^1].index = i
   result = newSession(key, opened, size, getTime())
-  result.asGathered(title, paths, fileOf, traceOf, left, moved, scale, spans)
+  result.asGathered(title, paths, fileOf, traceOf, left, moved, scale, spans, positionUnit)
 
 proc buildSession(ctx: JobContext; c: var Collected; ask: GatherAsk): Session =
   ## The gather's traces by record time, one ensemble: the receiver's.
   c.rows.sort(compareRows)
   for r in c.rows.mitems: r.keys.ensemble = ask.point
   result = gatherSession(ctx, gatherTitle(ask.line, ask.point), c.rows, c.paths, c.units.unit,
-    6)
+    6, ask.projectUnit)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =

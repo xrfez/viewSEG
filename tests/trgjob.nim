@@ -8,7 +8,9 @@
 ##   one 20 ms later on the gather's axis; the offsets are the survey's positions (`bsSurvey`,
 ##   every trace's from them), as the join marked them on the gather's traces.
 ## - The gather's offsets are the survey's: its header names the survey's unit when the project
-##   has one (none here), so the overlay and the geometry table name the same unit.
+##   has one (metres here), so the overlay and the geometry table name the same unit.
+##   After the joined file closed, reading only the current survey lost all eight offsets'
+##   attribution to the survey.
 ##
 ## Seen to fail: with the join's marks not carried to the gather, "the offsets are not the
 ## survey's"; with the gather's measurement system left at 0, "the units differ".
@@ -56,19 +58,19 @@ proc main*() =
     let before = st.joinReport.serial
     st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
       JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
-      JoinFile(path: xps, kind: jkSps)])
+      JoinFile(path: xps, kind: jkSps)], joinUnits: JoinUnits(surveyFromHeaders: true))
     doAssert st.settle(st.joinReport.serial > before and not st.importing)
     st.apply Command(kind: ckBrowse, paths: @[dir])
     doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
+    doAssert st.surveyLengthUnit == suMetres, "join unit " & $st.surveyLengthUnit
     st.apply Command(kind: ckReceiverGather, gatherLine: 100.0, gatherPoint: 105.0,
       gatherComponent: 0, gatherFamily: sfSegy)
     doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
       st.sessions[0].gathered), "no gather came"
     let s = st.sessions[0]
     doAssert s.len == Shots, $s.len
-    # every offset is the survey's positions' distance, and the survey names no unit here:
-    # the gather names none either (it never says the files' metres of an offset they did not give)
-    doAssert offsetUnitOf(s.crs) == st.surveyLengthUnit
+    doAssert offsetUnitOf(s.crs) == suMetres, "gather unit " & $offsetUnitOf(s.crs)
+    doAssert st.surveyLengthUnit == suNotGiven
     var d = st.panel(MainPanel).layers[0].display
     d.firstBreaks = true
     st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)

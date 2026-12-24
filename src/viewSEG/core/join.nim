@@ -229,6 +229,12 @@ func unitOf*(c: CoordinateUnits): SurveyUnit =
   of cuDms: suDms
   of cuUnknown, cuLength: suNotGiven
 
+func angularOffset*(k: TraceKeys; groups: set[JoinGroup]; unit: SurveyUnit): bool {.inline.} =
+  ## Whether the join derived the offset in angles. A midpoint alone can set `jgDerived`
+  ## under Fill, so check the offset against the value `deriveGeometry` writes.
+  unit in {suDegrees, suArcSeconds, suDms} and jgDerived in groups and
+    k.offset == hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
+
 func describe*(g: GridUnit): string =
   ## What an SPS header says of its grid units, in words; "" when nothing.
   var parts: seq[string]

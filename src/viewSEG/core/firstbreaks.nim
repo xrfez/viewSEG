@@ -13,8 +13,8 @@
 ##
 ## - A trace with no pick has only the model time; a trace the model cannot
 ##   place (no offset, or too few confident picks to fit) only the pick.
-## - The offsets are the trace keys': the survey's when one is joined to
-##   the file (`bsSurvey`), else the headers' own, or derived from the
+## - The offsets are surveyed distances in a length unit (`bsSurvey`),
+##   else the headers' own, or derived from the
 ##   file's own coordinates (`bsFile`); with neither (`bsNone`) there is no
 ##   model and `modelNote` says what is missing.
 ## - What the model is, in words (`modelWords`, for the key's tooltip) and as
@@ -57,7 +57,7 @@ type
     srInterval = "other sample interval" ## its interval is not the record's
     srUnreadable = "unreadable"          ## its samples could not be decoded or read
     srUnit = "offset in another unit"
-      ## a receiver gather's trace whose offset is in another unit than the rest's, which could
+      ## an offset in angles or a receiver gather's offset in another unit that could
       ## not be converted
 
   GuideState* = enum

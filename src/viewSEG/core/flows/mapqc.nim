@@ -184,7 +184,7 @@ proc followFirstBreaks(state: var AppState) =
       b.job = state.jobs.submit(JobSpec(title: "Find the first breaks of the record shown",
         lane: jlBackground, auto: true, reads: @[s.path]), firstBreaksWork(s.filePtr, s.path,
         key, traces, state.inbox.poster, s.gathered, s.gatherUnitOff, s.correlatedView,
-        state.surveyPositionUnit))
+        state.surveyPositionUnit(s)))
       state.breaks.add b
   # what each panel's overlay shows, made again only when its result or model changed
   var views: seq[BreakView]
@@ -590,7 +590,7 @@ proc followRecordQc(state: var AppState) =
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
   let minSnrDb = if mfLowSnr in filters: snr else: none(float64)
   var work = NoiseWork(on: samples and filters * NoiseFilters != {},
-    gather: s.gathered, unitOff: s.gatherUnitOff, positionUnit: state.surveyPositionUnit)
+    gather: s.gathered, unitOff: s.gatherUnitOff, positionUnit: state.surveyPositionUnit(s))
   var share = 0
   if work.on:
     work.settings = state.noiseInEffect.bounded

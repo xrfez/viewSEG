@@ -33,7 +33,7 @@
 ##   back, also for a gather made with the move in effect; a move made while a gather is read
 ##   reaches it; an offset worked out anew stays in the gather's unit. A header offset the
 ##   gather already converted, with no source coordinates, is not scaled again.
-## - Where the survey set both ends of a trace, its offset is the distance between them, not the
+## - Where the survey set both ends in a length unit, the offset is their distance, not the
 ##   header's (another unit, a stale or a signed number), nor a distance of angles; the same
 ##   under both joins, and after a move and its removal as in a gather made anew. A file with
 ##   coordinates of its own, or whose source the survey lacks, keeps its offset, converted, and
@@ -106,12 +106,18 @@
 ## With only length units passed through, a survey placed in degrees still said metres.
 ## Ignoring placement lost the unit on the join and on its layer after closing the file.
 ## Omitting either length filter admitted degrees as a length.
+## Without the length checks, Fill used 0.000488 degrees for 100 ft in both the gather
+## and the record. Without the angle exclusions, Replace picked all three traces.
+## Treating a derived midpoint as a derived offset discarded the feet header. Dropping
+## the unit or join check rejected a length or an unjoined header. Omitting the label
+## or message check showed metres or left the missing picks unexplained.
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import processSEG/synth
 import viewSEG/core/[components, crsdef, cutfile, edits, filesystem, firstbreaks, jobs, join,
   receivergather, session, state, stationmoves, tracerules]
+from viewSEG/core/mapkinds import mfNoisy
 from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
@@ -385,7 +391,8 @@ proc angularOffsets(fx: Fixtures; target: bool; join: HeaderCoordinates) =
   var st = initAppState()
   defer: st.shutdown()
   st.rememberFilesIn(fx.dir / ("config-" & name))
-  st.apply Command(kind: ckShowFile, panel: MainPanel, path: feet)
+  let shown = if join == hcFill: feet else: dir / "2-metres.sgy"
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
   doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
   st.apply Command(kind: ckNewProject, projectPath: fx.dir / ("project-" & name),
     dataFolders: @[dir])
@@ -409,7 +416,39 @@ proc angularOffsets(fx: Fixtures; target: bool; join: HeaderCoordinates) =
   doAssert st.joins[0].units.survey == suDegrees, "join unit was " & $st.joins[0].units.survey
   doAssert unit == suDegrees, "position unit was " & $unit
   doAssert st.surveyLengthUnit == suNotGiven, "join angle accepted as length"
-  st.apply Command(kind: ckClose, file: st.sessions[0].id)
+  let k = st.findPanel(MainPanel)
+  if target:
+    discard st.breaksKilled()
+  else:
+    var settings = st.settings
+    settings.map.filters = {mfNoisy}
+    st.apply Command(kind: ckSettings, settings: settings)
+  doAssert st.settle(st.firstBreaks.len == 1 and st.firstBreaks[0].state == bkDone and
+    st.jobs.active.len == 0), "no record picks"
+  let record = st.firstBreaks[0]
+  let label = st.breakOffsetUnit(k, record)
+  st.apply Command(kind: ckBrowse, paths: @[dir])
+  doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
+  st.ask()
+  doAssert st.settle(st.jobs.active.len == 0 and st.gatherAt == 0), st.lastSaid
+  let s = st.sessions[0]
+  doAssert s.len == 3, st.lastSaid
+  discard st.breaksKilled()
+  let picks = st.shownBreaks(k)
+  if join == hcFill:
+    doAssert abs(s.receivers[0][2] - 30.48) < 1e-9, "100 ft became " & $s.receivers[0][2]
+    doAssert s.receivers[1][2] == 500 and s.receivers[2][2] == -20
+    doAssert offsetUnitOf(s.crs) == suMetres and picks.picked == 3, st.lastSaid
+    doAssert abs(picks.offsetAbs[0] - 30.48) < 1e-9, "gather fit used " & $picks.offsetAbs
+    doAssert record.offsetAbs == @[100.0], "record fit used " & $record.offsetAbs
+    doAssert label == suFeet and record.source == bsFile, "header labelled " & $label
+  else:
+    doAssert s.gatherUnitOff == @[0, 1, 2], "angular offsets kept " & $s.gatherUnitOff
+    doAssert picks.picked == 0 and picks.skipped == @[srUnit, srUnit, srUnit]
+    doAssert "offsets in angles" in st.lastSaid, "no explanation for angles"
+    doAssert record.offsetAbs[0].isNaN and record.skipped == @[srUnit], "picked an angle"
+    doAssert record.picked == 0 and record.source == bsNone and label == suNotGiven, $label
+  doAssert record.fromPositions == 0 and picks.fromPositions == 0, "counted degree distances"
   doAssert st.settle(st.joins.len == 0)
   doAssert st.surveyPositionUnit == suDegrees, "layer unit was " & $st.surveyPositionUnit
   doAssert st.surveyLengthUnit == suNotGiven, "layer angle accepted as length"
@@ -420,8 +459,12 @@ proc main*() =
   initLock touchLock
   withFixtures fx:
     block angularSurvey:
-      for target in [false, true]:
-        angularOffsets(fx, target, hcFill)
+      let header = TraceKeys(srcX: 1, srcY: 1, rcvX: 4, rcvY: 5, offset: 5)
+      doAssert not header.angularOffset({}, suDegrees), "rejected an unjoined header"
+      doAssert not header.angularOffset({jgDerived}, suFeet), "rejected a length"
+      for target in [true, false]:
+        for join in [hcFill, hcReplace]:
+          angularOffsets(fx, target, join)
     let (sps, _) = (fx.mapSps, 0)
     let xps = fx.mapXps
     let dir = fx.dir / "shots"

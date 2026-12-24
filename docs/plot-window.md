@@ -831,11 +831,13 @@ is stopped (in Jobs) or fails, the picks guided by the other model stay drawn an
 the tooltip say whose they are; giving the model again picks again. Its boxes take a number
 when Enter is pressed or the box loses focus; Escape puts the old number back.
 
-The offsets are the trace keys': where a join set both ends of a trace, the distance between
-the survey's positions (a header offset the join left is not trusted over them), else the
-header's as the layout the file was opened with reads it (a vendor map's divisor included),
-else derived from the file's own coordinates with the coordinate scalar applied (a negative
-scalar divides, a positive one multiplies, 0 is none). With none the picks are drawn alone and
+When the survey sets both ends of a trace in a length unit, the model uses the distance
+between them. Otherwise it uses the file's offset as read through the chosen layout (including
+any vendor map divisor), or the distance derived from the file's coordinates with the scalar
+applied (a negative scalar divides, a positive one multiplies, 0 is none). For positions in
+latitude and longitude, **Fill** keeps a supplied header offset. If the join derives the
+offset in angles, as **Replace** does, the trace gets no pick and stays out of the fit.
+With no offsets the remaining picks are drawn alone and
 the key says so. A join that arrives (or changes) after the overlay was made makes it again.
 The overlay never corrects an offset: when the fitted velocity is no first-break velocity for
 the offsets' unit (under 300 or over 30 000 m/s, in feet likewise), the key says the offsets

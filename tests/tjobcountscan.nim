@@ -9,6 +9,8 @@
 ## counted as holding the survey's), and with the receiver row found by walking the whole
 ## receiver list for each trace (5000 lookups against 200 000 receivers took 18 s, not
 ## milliseconds).
+## With the unit omitted from the first-break call, the scan measured traces whose
+## offsets the join had written in degrees.
 ## Each trace the record's first breaks measured adds its SNR to its receiver and its shot in
 ## the rows the preview drops (read through `jobRowsTap`); seen to fail with the first breaks
 ## left out of the job feed.
@@ -23,7 +25,7 @@ import parseSEG
 import processSEG/stack/binning
 import processSEG/synth
 import viewSEG/core/[components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks,
-  foldjobs, jobs, missingjobs, noisearea, qualityjobs, recordingkind,
+  foldjobs, jobs, join, missingjobs, noisearea, qualityjobs, recordingkind,
   session, shotfollowtarget, shotlog, survey, surveyjobs]
 import viewSEG/core/records/jobcountrows
 import utils/[fixtures, qualityfolders, shotinputs, waiting]
@@ -321,7 +323,7 @@ proc main*() =
         stations[prReceiver].ys.add 0.0
         snrRoster.add stationKey(10, float64(p), 0)
       let sx = surveyOf(xRec(7, "1.00", "99.00", 1, SnrTraces, 10, 1, SnrTraces))
-      let sjoined = newJoinedSurvey(sx, move stations)
+      let sjoined = newJoinedSurvey(sx, stations)
       let inputs = tableInputs(ShotView(rows: @[Shot(timeUtcUs: some(shotTime(path)),
         sourceLine: 1, shotPoint: 99)]), snrRoster, sx, nil, scratchDir = scratch)
       tappedRows = default(typeof(tappedRows))
@@ -340,6 +342,17 @@ proc main*() =
         if not db.isNaN: (sum, count) = (sum + db, count + 1)
       doAssert tappedRows[0].all == (sum, count),
         "the shot: " & $tappedRows[0].all & " not " & $(sum, count)
+
+      for x in stations[prReceiver].xs.mitems: x /= 100000
+      let angular = newJoinedSurvey(sx, move stations, JoinOptions(coordinates: hcReplace))
+      jobRowsTap = tapSnr
+      let geographic = scan(@[path], rkShotGather, sx, nil, inputs,
+        QualityJoin(survey: addr angular[], positionUnit: suDegrees))
+      jobRowsTap = nil
+      doAssert geographic.jobCountsWhy.len == 0 and geographic.jobCounts.traces == SnrTraces,
+        "the angular survey lost traces"
+      doAssert tappedRows[0].all == (0.0, 0'i64),
+        "measured angular offsets: " & $tappedRows[0].all
 
     block a_receiver_split_over_two_files_is_one_receiver:
       # receiver 20/90 recording shots 5/1 (one file) and 5/2 (another); 5/3 is not in either

@@ -108,11 +108,11 @@ The Edit menu [transfers a source file's trace edits](docs/plot-window.md#handin
 as CSV or NIF.
 
 **First breaks.** The [first-break overlay](docs/plot-window.md#first-break-overlay) draws
-each picked break against a refraction model. The overlay and receiver gathers share the
-unit of the survey positions, including degrees. It uses processSEG's rule to flag traces off
-the model or off their neighbours, on shot records and receiver gathers. It shows
-signal-to-noise ratios for traces and complete unrotated nodes, including nodes with unnamed
-axes, and measures correlated views too.
+each picked break against a refraction model. With survey positions in degrees, the overlay
+and receiver gathers use the file's own offsets where available. The overlay uses processSEG's
+rule to flag traces off the model or off their neighbours on shot records and receiver gathers.
+It shows signal-to-noise ratios for traces and complete unrotated nodes, including nodes
+with unnamed axes, and measures correlated views too.
 The map can flag traces below the [project's minimum SNR](docs/project.md#the-projects-qc-limits).
 [Trace quality](docs/user/QUICKSTART.md#trace-quality) shows counts by station and for the whole
 scan, with the minimum the scan used, while the scan inputs still match.

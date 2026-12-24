@@ -1,3 +1,4 @@
+## Without the survey unit the overlay kept the scaled header offset after the join.
 ## Where the first-break overlay's offsets come from, on a synthetic Rev 0 SEG-Y shot (2500 m/s
 ## half space, offsets 100 to 2550 m) that a recording system writes with its numbers times 100:
 ##
@@ -9,7 +10,7 @@
 ##   scaled (about 100 times too large) while the model is shown as fitted;
 ## - the coordinate scalar (bytes 71-72) is applied on the file path: a negative, a positive and
 ##   a zero scalar all give the true offsets and velocity;
-## - a record joined to a survey (both ends set by the join) takes its offsets from the
+## - a record joined to a survey in metres (both ends set by the join) takes its offsets from the
 ##   survey's positions, not from a header offset that is wrongly scaled: the source is "survey"
 ##   and the velocity right; a join that arrives later makes the overlay again, once (at most two
 ##   overlay jobs for the join), and the first answer said the offsets looked wrongly scaled;
@@ -269,7 +270,8 @@ proc main*() =
         "the velocity is " & $early.fit.v1
       doAssert "look wrongly scaled" in early.modelWords(suMetres), early.modelWords(suMetres)
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
-        JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps)])
+        JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps)],
+        joinUnits: JoinUnits(survey: suMetres))
       var jobs: seq[JobId]
       proc seen(st: AppState; jobs: var seq[JobId]) =
         for b in st.firstBreaks:

@@ -1420,9 +1420,10 @@ few hundred metres wrong) is **far off the model** and flagged; a pick farther o
 any break can arrive, is noise. The record's words add when the picks lean to one side of the
 source, or are all early or late by the same amount: the source may be placed or named wrongly.
 When a model you gave does not match the record at all (too slow, too fast, too late), the
-words say so and give the record's own fit instead, and say nothing of the source. The model needs source-receiver offsets: the imported survey's,
-or the file's own coordinates; without them only the picks are drawn and the key at the plot's
-corner says so. Point at the key ("model", "pick") and it says what the model is: a
+words say so and give the record's own fit instead, and say nothing of the source. The model
+uses the distance between two positions supplied by the survey in a length unit. Otherwise it
+uses the file's own offset. A trace whose join calculated the offset in angles gets no pick.
+Without usable offsets only the remaining picks are drawn and the key at the plot's corner says so. Point at the key ("model", "pick") and it says what the model is: a
 straight-line refraction fit to this record's own picks against offset, with no velocity
 typed in, the fitted velocity (or two, with the offset where they change) in the offsets'
 unit per second, the intercept in ms, how many picks it was fitted to (picks far from the
@@ -2586,10 +2587,13 @@ arrival moves out with the source-receiver offset the same way. The picker, the 
 (fitted to this receiver's gather) and the rule are the shot record's; where a shot record's
 neighbours are the receivers along its line, a gather's are the adjacent shots along each
 source line (a trace with no source station is beside the traces on its side of the receiver,
-by offset), whatever order the gather is shown in. Where the survey gave both the source's and
-the receiver's position, the offset is the distance between them, and the header's offset is not
-used; else it is the file's own, in the project's unit: a file whose
-header names another length unit is converted to it exactly; a file that names none is taken
+by offset), whatever order the gather is shown in. When the survey sets both positions in a
+length unit, the offset is the distance between them. Otherwise the gather uses the file's own
+offset. With latitude and longitude, **Fill** keeps a supplied header offset. If the join
+calculates an offset in angles, as **Replace** does, that trace gets no pick and Messages says
+why. The gather converts lengths to the survey's length unit or, if it has none, the unit
+named by the most traces. The gather keeps the survey unit even after the joined file closes.
+A file that names none is taken
 as it is only when no other unit is named among the traces, otherwise no pick is made for its
 traces and Messages says so (units are never mixed; US survey feet are written in the gather's
 header as feet). A trace of another
