@@ -111,7 +111,7 @@
     "nimJPEGio": {
       "dir": "$deps/nimjpegio",
       "url": "https://github.com/xrfez/nimJPEGio",
-      "commit": "fd4d24fb7acde33452ab25ecf1468d789d770715",
+      "commit": "1c55c16ef3c7672b85cc026e96b2a93d724c1327",
       "version": ""
     },
     "nimDeflate": {
