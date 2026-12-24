@@ -17,43 +17,52 @@ func codeText*(number, meaning: string): string =
   if meaning.len == 0: number
   else: number & " (" & meaning & ")"
 
-func segyFormatName(code: int64; major: int): string =
-  # SEG-Y Rev 0 §4.1, Rev 1 C1 and Rev 2 §4.1. The reader also accepts
-  # some later formats in older files for interoperability.
-  result = UnlistedCode
-  if code in 1..16:
-    let format = toSampleFormat(int(code))
-    if format.isSome:
-      let f = format.get
-      if major >= 2 or (not f.isRev2Format and (major >= 1 or code <= 4)):
-        let width = $f.sampleSize & "-byte "
-        result = case f
-          of sfIbm32: width & "IBM float"
-          of sfFloat32, sfFloat64: width & "IEEE float"
-          of sfFixedGain: width & "fixed point with gain"
-          of sfInt8, sfInt16, sfInt24, sfInt32, sfInt64: width & "signed integer"
-          of sfUInt8, sfUInt16, sfUInt24, sfUInt32, sfUInt64: width & "unsigned integer"
+func unlistedFormat(name: string; revision: StandardRevision): string =
+  # The words of a sample format that is read although the file's revision does not
+  # list it.
+  let number = if revision.major <= 1 and revision.minor == 0: $revision.major else: $revision
+  name & ", not in Rev " & number
+
+func segyFormatName(code: int64; revision: StandardRevision): string =
+  # SEG-Y Rev 0 §4.1, Rev 1 C1 and Rev 2 §4.1. The reader decodes every one of them
+  # whatever the file's revision.
+  let format = if code in 1..16: toSampleFormat(int(code)) else: none(SampleFormat)
+  if format.isNone:
+    result = UnlistedCode
+  else:
+    let f = format.get
+    result = $f.sampleSize & "-byte " & (case f
+      of sfIbm32: "IBM float"
+      of sfFloat32, sfFloat64: "IEEE float"
+      of sfFixedGain: "fixed point with gain"
+      of sfInt8, sfInt16, sfInt24, sfInt32, sfInt64: "signed integer"
+      of sfUInt8, sfUInt16, sfUInt24, sfUInt32, sfUInt64: "unsigned integer")
+    if (revision.major < 2 and f.isRev2Format) or (revision.major == 0 and code > 4):
+      result = unlistedFormat(result, revision)
 
 func segdFormatName(code: int64; revision: StandardRevision): string =
-  # SEG-D Rev 2.1 §4.1 and Rev 3 §4.2.
+  # SEG-D Rev 2.1 §4.1, Rev 3 §4.2 and Rev 3.1 §4.1. The reader decodes every one of
+  # them whatever the record's revision.
   result = case code
     of ord(sd8015): "20-bit binary, demultiplexed"
     of ord(sd8022): "8-bit quaternary, demultiplexed"
     of ord(sd8024): "16-bit quaternary, demultiplexed"
-    of ord(sd8036): "24-bit integer, demultiplexed"
-    of ord(sd8038): "32-bit integer, demultiplexed"
+    of ord(sd8036), ord(sd9036): "24-bit integer, demultiplexed"
+    of ord(sd8038), ord(sd9038): "32-bit integer, demultiplexed"
     of ord(sd8042): "8-bit hexadecimal, demultiplexed"
     of ord(sd8044): "16-bit hexadecimal, demultiplexed"
     of ord(sd8048): "32-bit hexadecimal, demultiplexed"
-    of ord(sd8058): "32-bit IEEE float, demultiplexed"
-    of ord(sd8080): (if revision.major >= 3: "64-bit IEEE float, demultiplexed" else: UnlistedCode)
-    of ord(sd9036), ord(sd9038), ord(sd9058), ord(sd9080):
-      # SEG-D Rev 3.1 §4.1 adds the little-endian formats.
-      if revision.major == 3 and revision.minor >= 1:
-        segdFormatName(code - 1000, revision) & ", little-endian"
-      else:
-        UnlistedCode
+    of ord(sd8058), ord(sd9058): "32-bit IEEE float, demultiplexed"
+    of ord(sd8080), ord(sd9080): "64-bit IEEE float, demultiplexed"
     else: UnlistedCode
+  let littleEndian = code in [int64(ord(sd9036)), ord(sd9038), ord(sd9058), ord(sd9080)]
+  if littleEndian: result.add ", little-endian"
+  let since = # the revision that added the code
+    if littleEndian: (3, 1)
+    elif code == ord(sd8080): (3, 0)
+    else: (0, 0)
+  if (revision.major, revision.minor) < since:
+    result = unlistedFormat(result, revision)
 
 func segdChannelName*(code: int64; rev3: bool): string =
   ## Name a channel type in SEG-D Rev 2.1 §4.3 or Rev 3 §4.12.
@@ -116,13 +125,15 @@ func physicalUnitName(code: int64): string =
 
 func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
     revision: StandardRevision): string =
-  ## The revision's meaning of a stored code. Empty for a non-code field.
+  ## The revision's meaning of a stored code. Empty for a non-code field. A code the
+  ## revision does not list is `UnlistedCode`, except 0, which is "not set", and a sample
+  ## format, which is read all the same: "4-byte IEEE float, not in Rev 0".
   let major = revision.major
   case kind
   of hbSegyBinary, hbSegyTrace:
     # SEG-Y Rev 0 §4.3, Rev 1 C2–C13 and Rev 2 §4.
     case field
-    of "formatCode": result = segyFormatName(code, major)
+    of "formatCode": result = segyFormatName(code, revision)
     of "traceSorting":
       if major == 0:
         result = nameAt(code, ["as recorded", "CDP ensemble", "single fold continuous profile",
@@ -336,3 +347,5 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
       let id = uint8(code)
       if isDefinedBlock(id):
         result = wordsOf(blockTypeName(id)).toLowerAscii
+  if code == 0 and result == UnlistedCode:
+    result = "not set"

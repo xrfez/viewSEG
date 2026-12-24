@@ -34,12 +34,15 @@
 ## AGC window". With code meanings absent from field rows, the sample format
 ## was bare 5 instead of "5 (4-byte IEEE float)".
 ## Without the unlisted fallback, sweep code 7 had an empty meaning.
+## With an unlisted 0 not told apart, the taper type read "0 (not in the standard)"; with
+## `unlistedFormat` left out of the SEG-Y formats, format 5 of Rev 0 read "4-byte IEEE
+## float", and left out of the SEG-D ones, 8080 of Rev 2.1 "64-bit IEEE float, demultiplexed".
 ## With the Rev 2 names enabled for Rev 1, code 29 became "electric field, in-line".
 
 import std/[intsets, monotimes, os, strutils, times]
 import parseSEG
 import processSEG/pipeline
-import viewSEG/core/[fielddocs, inspector, properties, state]
+import viewSEG/core/[fielddocs, headercodes, inspector, properties, state]
 import viewSEG/view/[byteview, headerviews]
 import utils/[fixtures, waiting]
 
@@ -82,6 +85,8 @@ proc main*() =
         doAssert rowOf(facts.rows, "binary", "measurementSystem").value == "2 (feet)"
         let sweep = rowOf(facts.rows, "binary", "sweepType")
         doAssert sweep.value == "7 (not in the standard)", "undefined sweep: " & sweep.value
+        let taper = rowOf(f.traceRows(0), "trace", "taperType")
+        doAssert taper.value == "0 (not set)", "taper type 0: " & taper.value
         let first = rowOf(f.traceRows(0), "trace", "traceIdCode")
         let expectedId = if major >= 2: "29 (electric field, in-line)"
                          else: "29 (optional use)"
@@ -91,11 +96,49 @@ proc main*() =
         doAssert rowOf(second, "trace", "dataUse").value == "1 (production)"
         doAssert rowOf(second, "trace", "sweepType").value == "1 (linear)"
         let zero = rowOf(f.traceRows(2), "trace", "traceIdCode")
-        let expectedZero = if major == 0: "0 (not in the standard)" else: "0 (unknown)"
+        let expectedZero = if major == 0: "0 (not set)" else: "0 (unknown)"
         doAssert zero.value == expectedZero, "zero trace code by revision: " & zero.value
         let table = fieldTable([facts.rows], ["Value"], skSegy)
         doAssert "Data sample format code\t" & expectedFormat & "\n" in tableText(table)
         f.close()
+
+  block formatsReadWhateverTheRevision:
+    # a sample format the revision does not list and that is read says both; one that no
+    # revision lists is not in the standard
+    func said(kind: HeaderBlock; code: int; major, minor: int): string =
+      headerCodeName(kind, "formatCode", code, StandardRevision(major: major, minor: minor))
+    for (kind, code, major, minor, want) in [
+        (hbSegyBinary, 4, 0, 0, "4-byte fixed point with gain"),
+        (hbSegyBinary, 5, 0, 0, "4-byte IEEE float, not in Rev 0"),
+        (hbSegyBinary, 8, 0, 0, "1-byte signed integer, not in Rev 0"),
+        (hbSegyBinary, 6, 0, 0, "8-byte IEEE float, not in Rev 0"),
+        (hbSegyBinary, 8, 1, 0, "1-byte signed integer"),
+        (hbSegyBinary, 6, 1, 0, "8-byte IEEE float, not in Rev 1"),
+        (hbSegyBinary, 6, 2, 0, "8-byte IEEE float"),
+        (hbSegyBinary, 13, 2, 1, "not in the standard"),
+        (hbSegyBinary, 0, 0, 0, "not set"),
+        (hbSegdGh1, 8080, 2, 1, "64-bit IEEE float, demultiplexed, not in Rev 2.1"),
+        (hbSegdGh1, 8080, 3, 0, "64-bit IEEE float, demultiplexed"),
+        (hbSegdGh1, 9036, 3, 0, "24-bit integer, demultiplexed, little-endian, not in Rev 3.0"),
+        (hbSegdGh1, 9036, 3, 1, "24-bit integer, demultiplexed, little-endian"),
+        (hbSegdGh1, 8099, 3, 1, "not in the standard")]:
+      let got = said(kind, code, major, minor)
+      doAssert got == want, "format " & $code & " of Rev " & $major & "." & $minor & ": " & got
+    withFixtures fx:
+      # Rev 0, format 5: the binary header, the Summary and Copy
+      let path = fx.codedSegy(0, 0)
+      var bytes = readFile(path)
+      bytes[3225] = char(5) # binary.formatCode, big-endian
+      writeFile(path, bytes)
+      var st = initAppState()
+      let s = st.shown(path)
+      const want = "5 (4-byte IEEE float, not in Rev 0)"
+      doAssert rowOf(s.facts.rows, "binary", "formatCode").value == want
+      let summary = summaryLines(s, 0).valueOf("Sample format")
+      doAssert summary == want, summary
+      doAssert "Data sample format code\t" & want & "\n" in
+        tableText(fieldTable([s.facts.rows], ["Value"], skSegy))
+      st.shutdown()
 
   block summaryOfASegyFile:
     withFixtures fx:

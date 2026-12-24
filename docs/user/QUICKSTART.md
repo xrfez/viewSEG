@@ -2990,8 +2990,11 @@ holds, read-only, in four tabs:
   million traces scroll at frame rate).
 
 Standard header codes show their stored number with its meaning for the file or record's
-revision, for example `5 (4-byte IEEE float)`. Unlisted codes show `not in the standard`.
-A zero defined as unknown shows `0 (unknown)`. Point at a value that is clipped to read it
+revision, for example `5 (4-byte IEEE float)`. A code the revision does not list shows
+`7 (not in the standard)`, one it leaves to the user `optional use`. A zero the revision
+defines as unknown shows `0 (unknown)`, one it does not list `0 (not set)`. A sample format
+viewSEG reads although the file's revision does not list it says both:
+`5 (4-byte IEEE float, not in Rev 0)`. Point at a value that is clipped to read it
 in full. Copy includes the full value. Find, sort and graph in the Trace table work on the
 stored number.
 
