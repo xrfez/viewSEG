@@ -24,6 +24,8 @@
 ## Without the sweep name passed to the default slice header, the one-step SEG-Y
 ## header lost its correlation line with the sweep name and listen length.
 ## Without the template check, the correlated slice added survey provenance to a template.
+## The byte comparison failed with the old GH#3 size-byte offsets after the writer
+## stopped emitting the redundant Timestamp extensions.
 
 import std/[assertions, math, options, os, sequtils, strutils, sets]
 import parseSEG
@@ -181,8 +183,9 @@ proc same(one, two: string; segy: bool; traces, listen: int; what: string) =
       doAssert fa.kind == fvInt and fa.intVal == 2, what & " correlated flag of trace " & $t
   block fileLevel:
     # SEG-Y has different text for the slice and for the file Output writes from it.
-    # SEG-D's external header is three 32-byte blocks longer in each one-step record,
-    # as indicated by the general headers at bytes 31, 79, 87, 90 and 91.
+    # SEG-D's external header is three 32-byte blocks longer in each one-step record.
+    # GH#1 byte 32 gives its block count. In GH#3 the header size differs, and with
+    # the trace Timestamps omitted both low bytes of record size and data size differ.
     let ba = readFile(one)
     let bb = readFile(two)
     let first = int(a.traceEntry(0).offset)
@@ -198,7 +201,7 @@ proc same(one, two: string; segy: bool; traces, listen: int; what: string) =
       doAssert b.textHeader.startsWith("C 1 SOURCE: ") and
         "REFERENCE: loaded sweep" in b.textHeader, what & " Output provenance"
     else:
-      doAssert d == @[31, 79, 87, 90, 91], what & " general header bytes " & $d
+      doAssert d == @[31, 78, 79, 86, 87, 90, 91], what & " general header bytes " & $d
       doAssert first - firstTwo == 96 and ba.len - bb.len == 96 * 5, what & " sizes " &
         $(first - firstTwo) & " " & $(ba.len - bb.len)
   let ha = traceHeaders(one)
@@ -282,6 +285,8 @@ proc main*() =
         format: (if segy: ofSegy else: ofSegd), correlation: some(corr)))
       doAssert wrote.st == jsDone, wrote.error & " / " & wrote.wrote.reason
       same(one, two, segy, 15, Listen, tag)
+      doAssert got.res.expectedBytes == got.res.bytesWritten,
+        tag & " estimate " & $got.res.expectedBytes & ", written " & $got.res.bytesWritten
 
       # the result is right, not only equal: the peak of each component sits at its arrival
       var f = openSeismic(one, keys = true)

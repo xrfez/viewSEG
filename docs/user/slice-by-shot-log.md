@@ -151,7 +151,9 @@ number of shots whose record starts inside the recording (the ones the slice wri
 shots start outside the file and are left out, the number of components, and about how much
 disk those shots will take ("5 shots (3 shots start outside the file and are left out), 3
 components, about 1.2 MB to write."). The size is an estimate, in decimal units,
-for the shots that will be written. The count is made in the background when the shot log,
+for the shots that will be written. For SEG-D headers built from trace keys, the estimate
+uses the channel-set delay for the shared trace start and counts no separate Timestamp for
+those traces. The count is made in the background when the shot log,
 the record length or the alignment changes, and again when the recording's headers are read
 again; the window does not recompute it every frame. A second line says how the records will
 be numbered when it is not by the log's file numbers.

@@ -24,6 +24,7 @@
 ## later batch checked for a cancel"). With a wide-gap file read as continuous,
 ## the job wrote it ("tcutgatherjob ok" and the file existed). With `overSpace`
 ## returning "", a drive of one free byte still finished the slice (`done`).
+## Counting a Timestamp on each trace gave "written 59640, estimated 60088".
 
 import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
@@ -446,14 +447,13 @@ proc main*() =
     doAssert got.res.samplesRead <= 2 * 4 * SegLen,
       "read " & $got.res.samplesRead & " of " & $(2 * 4 * SegLen)
 
-  block size_within_estimate:
-    # Fails when a record's headers are counted short (the estimate was 0.8% low).
+  block segd_size_equals_estimate:
+    # The shared start delay is stored in the channel set, saving 32 bytes per trace.
     let dest = outDir / "size.sgd"
     let got = runCut(jobs, srcSame, same.path, dest, shots, opts)
     doAssert got.st == jsDone, got.error
     doAssert got.res.expectedBytes > 0 and got.res.bytesWritten == getFileSize(dest)
-    let off = abs(got.res.bytesWritten - got.res.expectedBytes)
-    doAssert off * 1000 <= got.res.expectedBytes, # within 0.1%
+    doAssert got.res.bytesWritten == got.res.expectedBytes,
       "written " & $got.res.bytesWritten & ", estimated " & $got.res.expectedBytes
 
   block segy_size_equals_estimate:

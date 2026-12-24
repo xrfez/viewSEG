@@ -4,6 +4,7 @@
 ## from the wrong field, the NaN replaced by 0, untimed rows kept, an
 ## unstable sort, `increasing` always true, a size term left out, and the
 ## checks removed.
+## The SEG-D estimate was also seen overcounting a 32-byte Timestamp per trace.
 ##
 ## The sliding buffer and `cutOne` were seen to fail with: a piece's samples
 ## taken from the wrong buffer index (the equality test), an eviction that
@@ -144,11 +145,11 @@ proc main*() =
 
   block size_formulas:
     var o = initCutOptions(1000.0)
-    # 2 shots, 3 traces, 250 samples: record 256; trace 20 + 64 + 1000 = 1084
-    doAssert estimateBytes(o, 2, 3, 250, false, false, false) == 2 * 256 + 6 * 1084
-    # source station +32, source XY +96 per record; receiver XY: 5 extensions
+    # Each trace has THE#1. The channel set already records its delay from the shot.
+    doAssert estimateBytes(o, 2, 3, 250, false, false, false) == 2 * 256 + 6 * 1052
+    # Source station +32, source XY +96 per record. Receiver XY adds three extensions.
     doAssert estimateBytes(o, 2, 3, 250, true, true, true) ==
-      2 * (256 + 32 + 96) + 6 * (20 + 160 + 1000)
+      2 * (256 + 32 + 96) + 6 * (20 + 128 + 1000)
     o.standard = csSegy
     doAssert estimateBytes(o, 2, 3, 250, true, true, true) == 3600 + 3200 + 6 * (480 + 1000)
     doAssert estimateBytes(o, 3_000_000, 4, 500_000, false, false, false) >
@@ -506,6 +507,7 @@ proc main*() =
       "(1 shot starts outside the file and is left out), 2 components, about "), some
     let none = summaryWords(someHeld, 2, 500, opts)
     doAssert none.startsWith("2 shots (1 row has no time and is left out), 2 components, "), none
+    doAssert none.endsWith("about 8.7 kB to write."), none
     doAssert "outside the file" notin none, none
     let all = noShotInsideWords()
     doAssert all == "The start of no shot's record is inside this recording.", all

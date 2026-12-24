@@ -15,6 +15,7 @@
 ## bytes after the text header differ from the code before the change (`NoFactsHash`).
 ## Seen failing: a start three days before the file still written as a dead trace
 ## ("gap.len == 4"); a start in a gap between segments counted outside ("shotsWritten 1").
+## Counting a Timestamp on each trace gave "estimate 1648, written 1520".
 
 import std/[assertions, os, strutils, hashes]
 import parseSEG
@@ -285,7 +286,8 @@ proc check(dir: string; jobs: Jobs) =
   doAssert "Not written in the output: high-cut filter frequency, high-cut filter slope, " in
     said2 and "(no field for them in SEG-D)" in said2, said2
   doAssert "external header says" in said2, said2
-  doAssert abs(toD.res.expectedBytes - toD.res.bytesWritten) * 1000 <= toD.res.expectedBytes,
+  # Each record stores the provenance and its channel-set delay, with no trace Timestamp.
+  doAssert toD.res.expectedBytes == toD.res.bytesWritten,
     "estimate " & $toD.res.expectedBytes & ", written " & $toD.res.bytesWritten
 
   # --- a start of 0: the records start at the shot time; after it, the first sample is after

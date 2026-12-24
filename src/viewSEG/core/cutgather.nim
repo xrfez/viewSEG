@@ -248,9 +248,11 @@ func estimateBytes*(opts: CutOptions, shots, components, samplesPerTrace: int,
   ## SEG-D Rev 3: per record 96 bytes of general headers, 96 of channel-set
   ## descriptor, 64 for the coordinate reference block the writer always adds,
   ## 32 for a source station and 96 for a source position; per trace 20 bytes,
-  ## 32 per header extension (2, or 5 with a receiver position) and 4 per
-  ## sample. SEG-Y: 3600 bytes of file headers and 3200 of extended text,
-  ## then per trace 240 of header, 240 of header extension and 4 per sample.
+  ## 32 per header extension (1, or 4 with a receiver position) and 4 per
+  ## sample. The estimate uses the channel-set delay to give the slice's first
+  ## sample relative to the shot time, with no per-trace Timestamp. SEG-Y:
+  ## 3600 bytes of file headers and 3200 of extended text, then per trace
+  ## 240 of header, 240 of header extension and 4 per sample.
   let traces = int64(shots) * int64(components)
   let samples = int64(samplesPerTrace)
   case opts.standard
@@ -260,7 +262,7 @@ func estimateBytes*(opts: CutOptions, shots, components, samplesPerTrace: int,
     var record = 96'i64 + 96 + 64
     if withSourceStation: record += 32
     if withSourceXY: record += 96
-    let exts = if withReceiverXY: 5'i64 else: 2'i64
+    let exts = if withReceiverXY: 4'i64 else: 1'i64
     result = int64(shots) * record + traces * (20'i64 + exts * 32 + samples * 4)
 
 func orderRank(k: TraceKeys): float64 =
