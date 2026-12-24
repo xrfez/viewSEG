@@ -10,8 +10,10 @@
 ## Clearing it only for an answer that names a reference kept it over a record pilot's and the
 ## recorded reference's; clearing it for any answer lost it to one asked before the deletion.
 ## Following a new choice after close used to name it on an empty correlation.
-## With a file closed, a rename or an unrelated deletion used to blank every window, a choice
-## blanked those that do not use it, and a deletion left its name on the correlation.
+## Following the project's choice after close erased its plots, including an Envelope whose
+## reference was refused or whose Phase setting changed after close.
+## With no plots condition, a choice erased the curves. With no choice change condition,
+## a rename changed an empty window's refusal even though the choice stayed the same.
 ##
 ## - correlation on the baseplate trace: no reference chosen at first; with
 ##   `fileReference` it draws, against "This record's recorded reference (FFID 1,
@@ -76,13 +78,14 @@ proc agentReference(st: AppState; w: int): string =
     """{"parts":["plots"]}"""))["content"][0]["text"].getStr)
   result = read["plots"][w]["reference"].getStr
 
-proc shown(st: AppState; w: int): tuple[plots: int; name, agent, problem, note, gone,
-    explained: string] =
-  ## What window `w` shows and says: its count of plots, and its words on the bar, for the
-  ## agent and in Explain.
+proc shown(st: AppState; w: int): tuple[plots: int; gen: uint64; name, bar, agent, problem,
+    notUsed, note, gone, explained: string] =
+  ## What window `w` shows from the same result, including the bar, agent and Explain.
   let window = st.plots[w]
-  (window.result.plots.len, window.reference, st.agentReference(w), window.result.problem,
-    window.result.note, window.goneNote, st.explainWindow(window))
+  let bar = if window.view == avVibrator: window.reference else: st.shownReference(w)
+  result = (window.result.plots.len, window.result.gen, window.reference, bar,
+    st.agentReference(w), window.result.problem, window.result.notUsed, window.result.note,
+    window.goneNote, st.explainWindow(window))
 
 proc expectNoReference(st: AppState; w: int; whyNot: string) =
   ## The bar, the agent's rows and Explain name no reference and do not say that none is
@@ -140,140 +143,107 @@ proc openReferences(st: var AppState; base: int; own: bool) =
   doAssert st.settle((0..st.plots.high).allIt(st.answered(it)))
 
 proc main*() =
-  block closed_file_cannot_use_a_new_choice:
-    withFixtures fx:
-      var st = initAppState()
-      let base = st.openArchived(fx, fx.vibFourSegy())
-      let sweepA = st.generate("sweep A")
-      let sweepB = st.generate("sweep B")
-      st.apply Command(kind: ckSelectReference, refId: sweepA)
-      st.openReferences(base, false)
-      st.openReferences(base, true)
-      for w in 0..5:
-        doAssert st.plots[w].result.plots.len > 0
-      st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0)
-      let recorded = st.shown(5)
-      doAssert recorded.plots > 0
-      st.apply Command(kind: ckSelectReference, refId: sweepB)
-      for w in 0..4:
-        let window = st.plots[w]
-        doAssert window.reference == "", "closed plot named " & window.reference
-        doAssert window.result.problem == NoFilePilot, "missing closed-file reason"
-        doAssert window.result.view == window.view
-        doAssert window.result.plots.len == 0
-        if window.view == avVibrator:
-          doAssert st.agentReference(w) == ""
-          doAssert "sweep A" notin st.explainWindow(window)
-          doAssert "sweep B" notin st.explainWindow(window)
-        else:
-          st.expectNoReference(w, NoFilePilot)
-      doAssert st.shown(5) == recorded, "a choice it does not use changed a recorded reference"
-      st.apply Command(kind: ckSelectReference, refId: "")
-      st.expectNoneChosen(0)
-      for w in 1..4:
-        doAssert st.plots[w].result.problem == NoFilePilot, $w & " " & st.plots[w].result.problem
-      doAssert st.shown(5) == recorded, "None changed a recorded reference"
-      discard st.shutdown()
+  block a_closed_file_keeps_its_plots:
+    type Event {.pure.} = enum
+      ChooseB, ChooseNone, DeleteA, RenameA, DeleteB, ChangePhaseThenChooseB
 
-  block a_closed_file_follows_only_the_choice:
-    type Event = enum
-      renamed = "sweep A renamed", otherDeleted = "sweep B deleted", noneChosen = "None chosen",
-      deleted = "sweep A deleted"
+    var changed: seq[string] = @[]
     for event in Event:
       withFixtures fx:
         var st = initAppState()
-        let base = st.openArchived(fx, fx.vibFourSegy())
+        let path = fx.vibFourSegy()
+        let base = st.openArchived(fx, path)
         let sweepA = st.generate("sweep A")
         let sweepB = st.generate("sweep B")
         st.apply Command(kind: ckSelectReference, refId: sweepA)
-        # 0 to 2 use the project's reference, 3 to 5 the record's own, 6 none; 7 is frozen,
-        # 8 and 9 (the record's own) only until the file is closed, so they keep their plots
         st.openReferences(base, false)
         st.openReferences(base, true)
+        # The self-phase and refused Envelope windows each draw the trace's phase.
         st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
-        var itself = st.plots[6].params
-        itself.phaseAgainst = paSelf
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[6].id, plotParams: itself)
-        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
-          plotTraces: @[base, base + 1, base + 2, base + 3])
-        var project = st.plots[7].params # a new window opens with the last one's options
-        project.projectReference = true
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[7].id, plotParams: project)
-        for view in [avCorrelation, avEnvelope]:
-          st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: @[base + 1])
-          var own = st.plots[st.plots.high].params
-          (own.fileReference, own.phaseAgainst) = (true, paReference)
-          st.apply Command(kind: ckPlotDisplay, plot: st.plots[st.plots.high].id, plotParams: own)
-        doAssert st.settle((0..9).allIt(st.answered(it)))
-        doAssert "sweep A" in st.plots[7].reference, st.plots[7].reference
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[7].id, plotParams: project,
-          plotFrozen: true)
-        for frozen in [true, false]:
-          for w in 8..9:
-            st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
-              plotParams: st.plots[w].params, plotFrozen: frozen)
-          if frozen:
-            st.apply Command(kind: ckClose, file: st.sessions[0].id)
-            doAssert st.settle(st.sessions.len == 0)
-        doAssert not st.plots[8].frozen and not st.plots[9].frozen
-        for w in [0, 1, 2, 5, 6, 7, 8, 9]:
-          doAssert st.plots[w].result.plots.len > 0, $w & " lost its plots with the file"
-        doAssert st.plots[3].result.problem == NoFilePilot and
-          st.plots[4].result.problem == NoFilePilot
-        let before = (0..9).mapIt(st.shown(it))
+        let selfPhase = st.plots.high
+        var params = st.plots[selfPhase].params
+        params.fileReference = false
+        params.phaseAgainst = paSelf
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[selfPhase].id, plotParams: params)
+        doAssert st.settle(st.answered(selfPhase))
+
+        let entry = st.references.entries[st.references.findId(sweepA)]
+        let sweepPath = st.referencesHome / entry.file
+        moveFile(sweepPath, fx.dir / "held-sweep.segy")
+        st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
+        let refused = st.plots.high
+        params.phaseAgainst = paReference
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[refused].id, plotParams: params)
+        doAssert st.settle(st.answered(refused))
+        doAssert "no longer in the archive" in st.plots[refused].result.notUsed
+        moveFile(fx.dir / "held-sweep.segy", sweepPath)
+
+        # Keep the two file-bound references through the close, then unfreeze them.
+        # Also leave a frozen window of each kind, with the vibrator on its recorded trace.
+        st.openReferences(base, true)
+        for w in [3, 4, 8, 9, 10]:
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
+            plotParams: st.plots[w].params, plotFrozen: true)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.sessions.len == 0
+        for w in [3, 4]:
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
+            plotParams: st.plots[w].params)
+        doAssert st.plots.allIt(it.result.plots.len > 0), "the close lost a window's plots"
+        let before = (0..st.plots.high).mapIt(st.shown(it))
+
         case event
-        of renamed:
-          st.apply Command(kind: ckRenameReference, refId: sweepA, refNewName: "sweep C")
-          doAssert st.settle(st.references.entries.anyIt(it.name == "sweep C"))
-        of otherDeleted:
-          st.apply Command(kind: ckDeleteReference, refId: sweepB)
-          doAssert st.settle(st.references.entries.len == 1)
-        of noneChosen: st.apply Command(kind: ckSelectReference, refId: "")
-        of deleted:
+        of ChooseB:
+          st.apply Command(kind: ckSelectReference, refId: sweepB)
+        of ChooseNone:
+          st.apply Command(kind: ckSelectReference, refId: "")
+        of DeleteA:
           st.apply Command(kind: ckDeleteReference, refId: sweepA)
           doAssert st.settle(st.chosenReference == "")
-        for w in [3, 4, 5, 6, 8, 9]:
-          doAssert st.shown(w) == before[w], $event & ": window " & $w & " shows " & $st.shown(w)
-        if event in {renamed, otherDeleted}:
-          for w in 0..2:
-            doAssert st.shown(w) == before[w], $event & ": window " & $w & " shows " &
-              $st.shown(w)
-        else:
-          for w in 0..2:
-            doAssert st.plots[w].result.plots.len == 0, $event & ": old curves in window " & $w
-            doAssert st.plots[w].reference == "", $event & ": window " & $w & " names " &
-              st.plots[w].reference
-            doAssert st.plots[w].goneNote == "", $event & ": " & st.plots[w].goneNote
-          st.expectNoneChosen(0)
-          st.expectNoReference(1, NoFilePilot)
-          doAssert st.plots[2].result.problem == NoFilePilot, st.plots[2].result.problem
-        doAssert st.plots[7].result.plots.len == before[7].plots
-        doAssert ("sweep A" in st.plots[7].goneNote) == (event == deleted),
-          $event & ": the frozen window says " & st.plots[7].goneNote
-        discard st.shutdown()
+        of RenameA:
+          st.apply Command(kind: ckRenameReference, refId: sweepA, refNewName: "sweep C")
+          doAssert st.settle(st.references.entries.anyIt(it.name == "sweep C"))
+        of DeleteB:
+          st.apply Command(kind: ckDeleteReference, refId: sweepB)
+          doAssert st.settle(st.references.entries.len == 1)
+        of ChangePhaseThenChooseB:
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[selfPhase].id, plotParams: params)
+          doAssert st.plots[selfPhase].params.phaseAgainst == paReference
+          st.apply Command(kind: ckSelectReference, refId: sweepB)
+        for w, old in before:
+          if st.shown(w) != old:
+            changed.add $event & " changed " & $st.plots[w].view & " window " & $w
 
-  block a_closed_plot_made_without_the_choice_stays:
-    # The windows are set to the project's reference, and none was chosen: the envelope is
-    # the trace's own, the vibrator signature is against its recorded trace.
+        if event == ChooseB:
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+          doAssert st.settle((0..2).allIt(st.answered(it) and
+            st.plots[it].result.plots.len > 0 and "sweep B" in st.plots[it].reference)),
+            "showing the file again did not draw with sweep B"
+        discard st.shutdown()
+    doAssert changed.len == 0, changed.join("\n")
+
+  block an_empty_closed_file_explains_the_missing_file_on_a_new_choice:
     withFixtures fx:
       var st = initAppState()
       let base = st.openArchived(fx, fx.vibFourSegy())
       let sweepA = st.generate("sweep A")
       st.openReferences(base, false)
+      st.expectNoneChosen(0)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.sessions.len == 0
       let before = (0..2).mapIt(st.shown(it))
-      doAssert before[1].plots > 0 and before[2].plots > 0
+      doAssert before[0].plots == 0 and before[1].plots > 0 and before[2].plots > 0
+      st.apply Command(kind: ckRenameReference, refId: sweepA, refNewName: "sweep C")
+      doAssert st.settle(st.references.entries.anyIt(it.name == "sweep C"))
+      doAssert st.shown(0) == before[0], "a rename changed the empty closed correlation"
       st.apply Command(kind: ckSelectReference, refId: sweepA)
       st.expectNoReference(0, NoFilePilot)
       for w in 1..2:
-        doAssert st.shown(w) == before[w], "window " & $w & " shows " & $st.shown(w)
+        doAssert st.shown(w) == before[w], "a choice changed window " & $w
       discard st.shutdown()
 
   block a_file_closed_before_the_first_answer:
-    # A window that uses the project's reference follows a later choice; one that uses the
-    # recorded reference keeps its reason.
+    # A later choice gives both empty windows the missing-file reason.
     withFixtures fx:
       privateAccess(AppState)
       var st = initAppState()
@@ -295,8 +265,8 @@ proc main*() =
       const closed = "its file was closed"
       for w in 0..1: doAssert st.plots[w].result.problem == closed, st.plots[w].result.problem
       st.apply Command(kind: ckSelectReference, refId: sweepA)
-      doAssert st.plots[0].result.problem == NoFilePilot, st.plots[0].result.problem
-      doAssert st.plots[1].result.problem == closed, st.plots[1].result.problem
+      for w in 0..1:
+        doAssert st.plots[w].result.problem == NoFilePilot, st.plots[w].result.problem
       discard st.shutdown()
 
   block replacement_retires_deletion_notice:

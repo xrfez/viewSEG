@@ -25,12 +25,10 @@
 ## `no_pilot_for_a_reference_in_what_is_read` failed with
 ## "core/analysis/plotmodel.nim says pilot in \"the pilot\"".
 ##
-## With the new choice copied into the closed window, its empty plot named "other pilot".
+## Following another reference or None after close erased the correlation with "the pilot".
 ## Seen to fail: with no refusal when none is chosen (`correlationBlock`
 ## returned no problem), `askPlot` indexed the archive at -1
-## ("index -1 not in 0 .. 0"). With `followPlots` discarding a failed
-## `askPlot` after the file was closed, "old curves remained after another
-## reference". With the interval gate reading `traces[0]` though it was
+## ("index -1 not in 0 .. 0"). With the interval gate reading `traces[0]` though it was
 ## killed or dead, "a killed first trace was refused" and "a dead first
 ## trace was refused". With the deletion log saying the choice is the
 ## recorded reference, "the deletion log still claims the recorded reference". With
@@ -340,10 +338,9 @@ proc main*() =
       doAssert "reference" notin params, $params
     discard st.shutdown()
 
-  block closed_file_drops_the_old_curves:
-    # Correlate, close the file, choose another reference or none: the old
-    # curves and the old reference name must not remain. A frozen window
-    # keeps its picture. Showing the file again draws with the choice.
+  block closed_file_keeps_the_old_curves:
+    # A closed file's correlation keeps its result through another reference and None.
+    # Showing the file again draws with the new choice in the unfrozen window.
     withFixtures fx:
       var st = initAppState()
       let path = fx.delayed()
@@ -365,31 +362,24 @@ proc main*() =
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[held].id,
         plotParams: st.plots[held].params, plotFrozen: true)
       doAssert st.settle(not st.plots[held].waiting and st.plots[free].result.plots.len > 0)
+      let freeCurve = st.plots[free].result.plots[0].curves[0].ys
       let heldCurve = st.plots[held].result.plots[0].curves[0].ys
       let heldAsks = st.plots[held].asks
-      let heldName = st.plots[held].reference
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0), "the file did not close"
-      doAssert st.plots[free].result.plots.len > 0, "close already cleared the curves"
+      doAssert st.sessions.len == 0, "the file did not close"
+      for choice in [other, ""]:
+        st.apply Command(kind: ckSelectReference, refId: choice)
+        doAssert st.plots[free].result.plots.len > 0, "a choice erased the closed correlation"
+        doAssert st.plots[free].result.plots[0].curves[0].ys == freeCurve
+        doAssert st.plots[free].reference == "the pilot", st.plots[free].reference
+        doAssert st.plots[held].asks == heldAsks, "a frozen window followed a closed file"
+        doAssert st.plots[held].result.plots[0].curves[0].ys == heldCurve
+        doAssert st.plots[held].reference == "the pilot", st.plots[held].reference
       st.apply Command(kind: ckSelectReference, refId: other)
-      doAssert st.plots[free].result.plots.len == 0,
-        "old curves remained after another reference"
-      doAssert st.plots[free].reference == "", st.plots[free].reference
-      doAssert st.plots[held].asks == heldAsks, "a frozen window followed a closed file"
-      doAssert st.plots[held].result.plots[0].curves[0].ys == heldCurve
-      doAssert st.plots[held].reference == heldName, st.plots[held].reference
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.sessions.len == 1 and not st.plots[free].waiting and
-        st.plots[free].result.plots.len > 0), "showing the file again did not draw: " &
-        st.plots[free].result.problem
-      st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 0)
-      st.apply Command(kind: ckSelectReference, refId: "")
-      doAssert st.plots[free].result.problem == NoReferenceChosen, st.plots[free].result.problem
-      doAssert st.plots[free].result.plots.len == 0, "none chosen left the old curves"
-      doAssert st.plots[free].reference.len == 0, st.plots[free].reference
-      doAssert st.plots[held].result.plots[0].curves[0].ys == heldCurve,
-        "a frozen window changed after the file was closed"
+      doAssert st.settle(st.sessions.len == 1 and st.answered(free) and
+        st.plots[free].result.plots.len > 0 and st.plots[free].reference == "other pilot"),
+        "showing the file again did not draw with the new choice"
       discard st.shutdown()
 
   block first_kept_trace_sets_the_interval:

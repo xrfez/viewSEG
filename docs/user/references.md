@@ -255,11 +255,11 @@ zero-padded, as for the correlation.
 One reference at most is selected.
 The project remembers your choice across restarts.
 Renaming a reference keeps it selected. Deleting it clears its selection in the project,
-even while an agent has temporarily selected a different reference. A plot whose reference
-was deleted says the reference's name, and the choice goes back to None. The log says
-"No reference is chosen. Choose one in References." An
-open cross-correlation using that choice says its name and stops drawing unless frozen; once
-its file is closed it names no reference and says only that none is chosen.
+even while an agent has temporarily selected a different reference. When the chosen reference
+is deleted, the log says "No reference is chosen. Choose one in References."
+A Cross-correlation using that choice with its file open names the deleted reference and stops
+drawing unless frozen, and a plot window whose file is closed keeps its curves and reference name
+until the file is shown again.
 Cross-correlation, Envelope and Vibrator signature windows using the record's own
 reference keep their plots. A deletion notice in Cross-correlation or Vibrator signature
 goes away with the first result worked out after the deletion, whichever reference it uses. A
