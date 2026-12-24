@@ -41,11 +41,11 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.27.0: capabilities | names | processSEG 0.20.0: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 74 (30 in part) | 263 | 63 (34 in part) | 356 |
+| `built` | 74 (30 in part) | 263 | 62 (34 in part) | 355 |
 | `internal` | 25 | 82 | 10 | 94 |
 | `planned` | 31 | 200 | 34 | 312 |
 | `to plan` | 2 | 8 | 1 | 5 |
-| `not applicable` | 24 | 338 | 7 | 80 |
+| `not applicable` | 24 | 338 | 8 | 81 |
 | all | 156 | 891 | 115 | 847 |
 
 **Still to plan, most useful to field QC first** (the rows whose status says `to plan`, by their priority):
@@ -310,11 +310,11 @@ name, so these are building blocks for code that works on raw headers.
 | Pieces the batched and pooled transforms are built from | `lanesFor`, `fkTimeRun`, `fkFreqRun`, `fkPoolScratch`, `fkLeavesRange`, `averagedRow`, `amplitudesFinite`, `addPowerRows`, `sides` | Inside the spectra, the spectrogram and the f-k: the lane width of a long transform, the two passes of the f-k, and the rule for which rows an average takes | not applicable (the spectrum, spectrogram and f-k plans and the pool call them) |
 | One real FFT: the f-k of a box | `initFftPlan`, `forward`, `FftPlan` (`len`, `bins`, `workspaceSize`) | New plot > f-k no longer composes the transform itself: `fkAmplitudeInto` does, and a cancel stops inside that call | not applicable (inside `fkAmplitudeInto`) |
 | f-k amplitude of a gather | `FkPlan`, `FkAxes`, `initFkPlan`, `fkAmplitudeInto`, `fkRows`, `axes`, `nFreq`, `nK`, `dfHz`, `dkPerTrace`, `traces` | New plot > f-k: the amplitude of a box of traces against frequency and wavenumber, each trace's mean removed first, tapered both ways, in dB; a cancel stops between traces and between frequencies | built (New plot > f-k); not applicable (`FkAxes`, `fkRows`, `axes`: the drawn axes are `nK`, `nFreq`, `dfHz` and `dkPerTrace`) |
-| Phase unwrapped along frequency, delay removed | `unwrapPhaseInto`, `removeDelayInto` | New plot > Phase spectrum, New plot > FFT (`F`) and Compare two traces: the phase unwrapped along the drawn bins, and with its best straight line (a pure time delay, in ms) taken off | built |
+| Phase unwrapped along frequency, delay removed | `unwrapPhaseInto`, `removeDelayInto` | New plot > FFT (`F`) and Compare two traces: the phase unwrapped along the drawn bins, and with its best straight line (a pure time delay, in ms) taken off | built |
 | Power sum of spectra, block by block | `SpectrumAccumulator`, `initSpectrumAccumulator`, `used`, `clear`, `amplitudesInto` | New plot > FFT (`F`) and the live Spectrum panel: the power average of the chosen traces' spectra, read in blocks | built (`SpectrumAccumulator`, `initSpectrumAccumulator`, `used`, `amplitudesInto`); not applicable (`clear`: a new sum is made each time) |
-| A fast FFT length | `nextFastLen` | The phase spectrum (New plot) zero-pads its trace to 4 times its length, rounded up to a fast length | built |
+| A fast FFT length | `nextFastLen` | processSEG chooses the fast lengths internally for transforms such as f-k | not applicable |
 | Averaged amplitude spectrum of a selection | `initSpectrumPlan`, `averageAmplitudeInto`, `toDbInto`, `binHz`, `SpectrumPlan` (`bins`, `windowLen`, `nfft`, `dtMs`, `workspaceSize`), `DbReference` | From the plot's menu, New plot > FFT (`F`): the spectrum of the trace under the pointer or of the selection (averaged), each in a window of its own; and the live Spectrum panel (the traces in view or selected), raw and through the plot's filters, in dB (`toDbInto` against the larger peak, `refAmplitude`, so the curves compare) or linear; killed traces left out | built; not applicable (`averageAmplitudeInto`: the power sum, `SpectrumAccumulator`, calls it) |
-| Amplitude and phase of one trace | `amplitudeInto`, `amplitudePhaseInto` | The spectrum of one trace: its phase under its amplitude (Phase, `amplitudeInto`); compare pilots: phase difference | built (`amplitudeInto`: a one-trace spectrum's phase); planned (`amplitudePhaseInto`, the pilots' comparison) |
+| Amplitude and phase of one trace | `amplitudeInto`, `amplitudePhaseInto` | New plot > FFT (`F`): a single trace's phase under its amplitude with Phase on (`amplitudeInto`); compare pilots: phase difference | built (`amplitudeInto`: a one-trace FFT's phase); planned (`amplitudePhaseInto`, the pilots' comparison) |
 
 ### Filters
 
