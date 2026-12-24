@@ -164,6 +164,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false # .git is copied into the container
 
       - name: Build the image
         run: docker build -t viewseg-dev contrib/devcontainer

@@ -39,10 +39,11 @@ RUN arch=$(dpkg --print-architecture) \
  && mkdir -p /opt/nim && tar -xJf /tmp/nim.tar.xz -C /opt/nim --strip-components=1 && rm /tmp/nim.tar.xz
 ENV PATH=/opt/nim/bin:$PATH
 
-# A user of its own (Ubuntu 24.04's image has `ubuntu` at 1000: replaced).
+# A user of its own (Ubuntu 24.04's image has `ubuntu` at 1000: replaced). `-o` accepts ids
+# that the image already has (macOS's group 20).
 RUN (userdel -r ubuntu 2>/dev/null || true) \
- && groupadd --gid "${USER_GID}" "${USERNAME}" \
- && useradd --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}"
+ && groupadd -o --gid "${USER_GID}" "${USERNAME}" \
+ && useradd -o --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}"
 USER ${USERNAME}
 
 RUN nim --version && atlas --version && nimpretty --version && pkg-config --modversion sdl3

@@ -1,6 +1,7 @@
 ## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up with
 ## CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, or its SDL tag from
-## the branch ci.yml builds; when ci.yml installs a system package the Dockerfile lacks; when a README
+## the branch ci.yml builds; when ci.yml installs a system package the Dockerfile lacks (a line that
+## holds `# container: not needed` is left out); when a README
 ## no longer names what is there; or when ci.yml no longer builds the image (a comment that tells of
 ## it does not count). CI's job `container`
 ## builds it and runs the suite in it.
@@ -11,22 +12,68 @@
 ## "CI installs cmake, the Dockerfile does not"; with "Nim 2.4.2" out of the folder's README,
 ## "contrib/devcontainer/README.md does not name Nim 2.4.2"; with the folder out of README.md,
 ## "README.md does not tell of contrib/devcontainer"; with the `docker build` step out of ci.yml,
-## "CI does not build contrib/devcontainer".
+## "CI does not build contrib/devcontainer". The readers have their own cases below: before
+## `installed` read options and `apt`, `sudo apt-get -y install libfoo-dev` failed it.
+## Each reader's check, removed alone, fails one of them: the comment stop, "an install in a comment
+## counts"; the whole-path comparison, "a longer path counts as the folder".
 
 import std/[os, strutils]
 
 const root = currentSourcePath().parentDir.parentDir
 
 proc installed(text: string): seq[string] =
-  ## The packages of every `apt-get install` in `text`, continuation lines included.
+  ## The packages of every `apt-get install` and `apt install` in `text`, with options before or
+  ## after `install`, continuation lines included and comments left out.
   result = @[]
   for line in text.replace("\\\n", " ").splitLines:
-    for command in line.split("&&"):
-      let at = command.find("apt-get install")
-      if at >= 0:
-        for word in command[at + "apt-get install".len .. ^1].splitWhitespace:
-          if not word.startsWith("-"):
-            result.add word
+    if "# container: not needed" in line:
+      continue
+    for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
+      var manager, install = false
+      for word in command.splitWhitespace:
+        if word.startsWith("#"):
+          break
+        elif install and not word.startsWith("-"):
+          result.add word
+        elif word in ["apt", "apt-get"]:
+          manager = true
+        elif manager and word == "install":
+          install = true
+
+proc builds(ci, folder: string): bool =
+  ## Whether a line of `ci`, continuation lines joined and comments left out, runs `docker build`
+  ## with exactly `folder` among its words.
+  result = false
+  for line in ci.replace("\\\n", " ").splitLines:
+    for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
+      var docker, build = false
+      for word in command.splitWhitespace:
+        if word.startsWith("#"):
+          break
+        elif build:
+          if word.strip(chars = {'\'', '"'}) == folder:
+            result = true
+        elif word == "docker":
+          docker = true
+        elif docker and word == "build":
+          build = true
+
+proc names(text, name: string): bool =
+  ## Whether `text` holds `name` whole: not as a part of a longer word, version or folder name.
+  const Word = Letters + Digits + {'_', '-'}
+  result = false
+  var at = text.find(name)
+  while at >= 0 and not result:
+    let after = at + name.len
+    var longer = at > 0 and text[at - 1] in Word
+    if after < text.len:
+      if text[after] in Word:
+        longer = true
+      elif text[after] == '.' and after + 1 < text.len:
+        if text[after + 1] in Word:
+          longer = true
+    result = not longer
+    at = text.find(name, at + 1)
 
 proc arg(dockerfile, name: string): string =
   ## The default of the Dockerfile's `ARG name=`, or "" without one.
@@ -46,6 +93,45 @@ proc following(line, key: string): string =
       result = words[0].strip(chars = {'\'', '"', '}', ','})
 
 proc main*() =
+  block reads_apt_and_options:
+    doAssert installed("sudo apt-get -y install libfoo-dev") == @["libfoo-dev"],
+      "options before install are not read"
+    doAssert installed("sudo apt install -y libfoo-dev") == @["libfoo-dev"], "apt is not read"
+    doAssert installed("apt-get install -y a \\\n  b && apt-get install c") == @["a", "b", "c"],
+      "continued lines and second commands are not read"
+
+  block comments:
+    doAssert installed("apt-get install a # for b") == @["a"],
+      "a comment behind an install names a package"
+    doAssert installed("# apt-get install a") == newSeq[string](),
+      "an install in a comment counts"
+  block line_ends:
+    doAssert installed("apt-get install a; echo b | cat") == @["a"],
+      "the next command's words are packages"
+    doAssert installed("apt-get install a # container: not needed") == newSeq[string](),
+      "a line marked as not needed counts"
+
+  block builds_the_folder:
+    doAssert builds("run: docker build -t x \\\n  contrib/devcontainer", "contrib/devcontainer"),
+      "a continued docker build is not read"
+    doAssert not builds("run: docker build contrib/devcontainer-old", "contrib/devcontainer"),
+      "a longer path counts as the folder"
+    doAssert not builds("run: true # docker build contrib/devcontainer", "contrib/devcontainer"),
+      "a docker build in a comment counts"
+    doAssert not builds("run: docker build . && ls contrib/devcontainer", "contrib/devcontainer"),
+      "another command's words count"
+    doAssert not builds("run: docker run contrib/devcontainer", "contrib/devcontainer"),
+      "docker without build counts"
+
+  block whole_names:
+    doAssert names("with Nim 2.4.2.", "Nim 2.4.2"), "a version before a full stop is not read"
+    doAssert not names("with Nim 2.4.20", "Nim 2.4.2"), "a longer version counts"
+    doAssert not names("with Nim 2.4.2.1", "Nim 2.4.2"), "a longer dotted version counts"
+    doAssert not names("in contrib/devcontainer-old", "contrib/devcontainer"),
+      "a longer folder name counts"
+    doAssert not names("in oldcontrib/devcontainer", "contrib/devcontainer"),
+      "a longer first folder name counts"
+
   let folder = root / "contrib" / "devcontainer"
   let dockerfile = readFile(folder / "Dockerfile")
   let ci = readFile(root / ".github" / "workflows" / "ci.yml")
@@ -56,7 +142,6 @@ proc main*() =
   doAssert sdl.len > 0, "the Dockerfile has no ARG SDL_TAG"
 
   var nims, sdls = 0
-  var built = false
   for line in ci.splitLines:
     let version = line.following("nim-version:")
     if version.len > 0:
@@ -66,9 +151,6 @@ proc main*() =
     if tag.startsWith("release-"):
       doAssert tag == sdl, "ci.yml builds SDL " & tag & ", the Dockerfile " & sdl
       inc sdls
-    if not line.strip.startsWith("#") and "docker build" in line and
-        "contrib/devcontainer" in line:
-      built = true
   doAssert nims > 0, "ci.yml names no nim-version"
   doAssert sdls > 0, "ci.yml builds no SDL release"
 
@@ -76,11 +158,11 @@ proc main*() =
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
-  doAssert "Nim " & nim in readFile(folder / "README.md"),
+  doAssert readFile(folder / "README.md").names("Nim " & nim),
     "contrib/devcontainer/README.md does not name Nim " & nim
-  doAssert "contrib/devcontainer" in readFile(root / "README.md"),
+  doAssert readFile(root / "README.md").names("contrib/devcontainer"),
     "README.md does not tell of contrib/devcontainer"
-  doAssert built, "CI does not build contrib/devcontainer"
+  doAssert ci.builds("contrib/devcontainer"), "CI does not build contrib/devcontainer"
 
 when isMainModule:
   main()

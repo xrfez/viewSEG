@@ -18,12 +18,14 @@ it from here and runs the test suite in it.
 
 ## With Docker alone
 
-    docker build -t viewseg-dev contrib/devcontainer
+The commands are for a Unix shell (on Windows, use WSL).
+
+    docker build -t viewseg-dev --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) contrib/devcontainer
     docker run --rm -it -v "$PWD":/src -w /src viewseg-dev bash
     atlas rep atlas.lock        # the dependencies, at the commits atlas.lock names
 
-The container's user has user and group id 1000. If yours differ, build with
-`--build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)"`, so it can write to your clone.
+The two `--build-arg` give the container's user your user and group id, so it can write to your
+clone.
 
 ## Inside the container
 
