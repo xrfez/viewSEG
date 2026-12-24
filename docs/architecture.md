@@ -1946,9 +1946,14 @@ plot (a new request each frame) never starts it again; the order (`orderOf`) is 
 The answer carries the rows read, the count, the graph as at most 2048 buckets of least and
 most (never
 a whole column), and the fields of the scope's first trace for the column chooser. The
-window keeps no copy of any of it. For code columns, the reader supplies the meaning for
-each returned row using the trace header's revision. Find, sort and graph use the numeric
-columns.
+window keeps no copy of any of it. Cells, Copy, Find, sort and graph use the numeric values.
+
+`core/headercodes` derives the rules for a header from its SEG-Y file or SEG-D record.
+Summary, File headers, Trace and the `headers` tool use those rules for code meanings.
+Summary uses the first SEG-D record for the file's revision and the selected record for
+its channel sets. A SEG-D General Header 2 with revision bytes `00 00` or `00 01`
+uses Rev 1.0 rules. The header rows still carry the stored bytes. The status bar and plot
+labels name trace keys by the revision carried with the key, including in a gather.
 
 The codes in the type-specific bytes of a SEG-D Rev 3 source description block (phase control,
 vibrator, soil and electromagnetic source type), which parseSEG gives no field, are added as

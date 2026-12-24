@@ -92,7 +92,7 @@ type
   FileFacts* = object
     ## What the Summary and File headers tabs show of a file, read when it
     ## is opened.
-    summary*: FileSummary
+    summary*: FileSummary ## metadata with the revision applied to the headers
     channelSets*: seq[ChannelSetSummary] ## SEG-D: every record's
     textEncoding*: string ## SEG-Y: "EBCDIC" or "ASCII"; "" otherwise
     text*: seq[string] ## SEG-Y: the textual header's 40 lines
@@ -202,7 +202,7 @@ proc nibbleSpan(kind: HeaderBlock; field: string): (int, int) =
     for s in table:
       if s.name == field: return (s.firstNibble - 2 * (firstByte - 1), s.nibbles)
 
-proc fieldRow(r: HeaderRow; revision: StandardRevision): FieldRow =
+proc fieldRow(r: HeaderRow; rules: HeaderRules): FieldRow =
   let first = int(r.offset - r.blockOffset) + 1
   result = FieldRow(blockName: r.blockName, kind: r.kind, field: r.field, value: valueText(r.value),
     number: valueNumber(r.value), first: first, last: first + max(r.size, 1) - 1,
@@ -211,25 +211,11 @@ proc fieldRow(r: HeaderRow; revision: StandardRevision): FieldRow =
   result.description = if r.field.len > 0: fieldDescription(r.kind, r.field)
                        else: wordsOf(result.value)
   if r.value.kind == fvInt:
-    result.value = codeText(result.value, headerCodeName(r.kind, r.field, r.value.intVal, revision))
+    result.value = codeText(result.value, headerCodeName(r.kind, r.field, r.value.intVal, rules))
 
-func fieldRows(rows: openArray[HeaderRow]; revision: StandardRevision): seq[FieldRow] =
+func fieldRows(rows: openArray[HeaderRow]; rules: HeaderRules): seq[FieldRow] =
   result = newSeqOfCap[FieldRow](rows.len)
-  for r in rows: result.add fieldRow(r, revision)
-
-func recordRevision*(f: SeismicFile; record: int): StandardRevision =
-  ## The revision of SEG-D record `record`, from the in-memory index.
-  let rev = f.index.segdRecords[record].revision
-  StandardRevision(major: int(rev.major), minor: int(rev.minor))
-
-func traceHeaderRevision*(f: SeismicFile; trace: int): StandardRevision =
-  ## The revision governing a valid trace's headers, from the in-memory index.
-  case f.kind
-  of skSegy:
-    let rev = f.index.segy.revision
-    result = StandardRevision(major: int(rev.major), minor: int(rev.minor))
-  of skSegd: result = f.recordRevision(int(f.index.entries[trace].record))
-  else: discard
+  for r in rows: result.add fieldRow(r, rules)
 
 const MaxStanzaBytes* = 256 * 1024
   ## the bytes of a stanza or an attachment kept to show, at most
@@ -309,8 +295,15 @@ proc fileFacts*(f: SeismicFile; headers = true): FileFacts =
   ## thread that holds the file, before it is handed to another. What cannot
   ## be read is said in `problems`; nothing raises.
   result = FileFacts()
+  let rules = f.rulesOf()
   try:
     result.summary = f.summary
+    result.summary.revision = rules.revision
+    result.summary.mixedRevisions = false
+    for i in 0..<f.index.segdRecords.len:
+      if f.rulesOf(f.index.segdRecords[i]).revision != rules.revision:
+        result.summary.mixedRevisions = true
+        break
   except ValueError as e:
     result.problems.add "the summary cannot be read: " & e.msg
   try:
@@ -328,7 +321,7 @@ proc fileFacts*(f: SeismicFile; headers = true): FileFacts =
       result.problems.add "the textual headers cannot be read: " & e.msg
   if f.kind != skUnknown:
     try:
-      result.rows = fieldRows(f.fileHeaders, result.summary.revision)
+      result.rows = fieldRows(f.fileHeaders, rules)
       result.raw = rawBlocks(f, result.rows, result.problems)
       result.blocks = namedBlocks(f, result.rows)
     except ValueError as e:
@@ -364,7 +357,8 @@ proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
   result = RecordHeaders(record: record)
   if f.kind != skSegd: return
   try:
-    result.rows = fieldRows(withSourceCodes(f, f.recordHeaders(record)), f.recordRevision(record))
+    let rows = withSourceCodes(f, f.recordHeaders(record))
+    result.rows = fieldRows(rows, f.rulesOf(f.index.segdRecords[record]))
     var problems: seq[string]
     result.raw = rawBlocks(f, result.rows, problems)
     result.blocks = namedBlocks(f, result.rows)
@@ -379,9 +373,10 @@ proc traceHeaderRows*(f: SeismicFile; trace: int): seq[HeaderRow] =
   withSourceCodes(f, f.traceHeaders(trace))
 
 proc traceRows*(f: SeismicFile; trace: int): seq[FieldRow] =
-  ## Every header field of trace `trace` of `f`, its extensions included.
+  ## Every header field of trace `trace` of `f`, with code meanings from its header rules.
   ## Raises `ValueError` for a trace out of range or a closed file.
-  result = fieldRows(traceHeaderRows(f, trace), traceHeaderRevision(f, trace))
+  let rows = traceHeaderRows(f, trace)
+  result = fieldRows(rows, f.rulesOf(trace))
 
 func segdRecordOf*(f: SeismicFile; trace: int): int =
   ## The index of the SEG-D record trace `trace` is in (the index in memory);
@@ -418,23 +413,3 @@ func blockTitle*(name: string; standard: SeismicKind): string =
       of "external": "External header"
       of "trailer": (if standard == skSegy: "Data trailer" else: "General trailer")
       else: wordsOf(name)
-
-func formatName*(standard: SeismicKind; code: int; revision: StandardRevision): string =
-  ## The sample format's name in the file's revision, if the file names a format.
-  case standard
-  of skSegy: result = headerCodeName(hbSegyBinary, "formatCode", code, revision)
-  of skSegd: result = headerCodeName(hbSegdGh1, "formatCode", code, revision)
-  of skSeg2:
-    result = case code
-      of 1: "integer, 2 bytes"
-      of 2: "integer, 4 bytes"
-      of 3: "20-bit float"
-      of 4: "IEEE float, 4 bytes"
-      of 5: "IEEE float, 8 bytes"
-      else: ""
-  of skUnknown: discard
-
-func channelTypeName*(revision: StandardRevision; code: int): string =
-  ## A SEG-D channel set's type in the words of its record's revision ("seismic", "time
-  ## break"); "not in the standard" for one it does not list: show the number beside it.
-  segdChannelName(code, revision)

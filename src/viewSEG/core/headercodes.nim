@@ -5,6 +5,41 @@ import parseSEG
 from fielddocs import wordsOf
 from traceids import OptionalUse, UnlistedCode, traceIdMeaning
 
+type
+  HeaderRules* = object
+    ## The standard and applied revision for naming codes in a file or record's headers.
+    standard: SeismicKind
+    revision: StandardRevision
+
+func rulesOf*(f: SeismicFile; record: SegdRecord): HeaderRules =
+  ## The rules for a SEG-D record of `f`, from its indexed general headers.
+  ## A record with General Header 2 uses at least Rev 1.0.
+  let rev = record.revision
+  result = HeaderRules(standard: f.kind,
+    revision: StandardRevision(major: int(rev.major), minor: int(rev.minor)))
+  if rev.major == 0 and record.gh1.generalHeaderCount >= 2:
+    result.revision = StandardRevision(major: 1)
+
+func rulesOf*(f: SeismicFile; trace = -1): HeaderRules =
+  ## The rules for a valid trace's headers, from the index. Omit `trace` for file-level
+  ## headers and the summary, which use the first record's revision for SEG-D.
+  result = HeaderRules(standard: f.kind)
+  case f.kind
+  of skSegy:
+    let rev = f.index.segy.revision
+    result.revision = StandardRevision(major: int(rev.major), minor: int(rev.minor))
+  of skSegd:
+    let record = if trace >= 0: int(f.index.entries[trace].record) else: 0
+    if record < f.index.segdRecords.len:
+      result = rulesOf(f, f.index.segdRecords[record])
+  of skSeg2:
+    result.revision = StandardRevision(major: int(f.index.seg2.revision))
+  of skUnknown: discard
+
+func revision*(rules: HeaderRules): StandardRevision {.inline.} =
+  ## The revision applied when naming the header's codes.
+  rules.revision
+
 func nameAt(code: int64; names: openArray[string]; first = 0): string =
   result = UnlistedCode
   if code in int64(first)..int64(first + names.high):
@@ -17,13 +52,14 @@ func codeText*(number, meaning: string): string =
   if meaning.len == 0: number
   else: number & " (" & meaning & ")"
 
-func unlistedFormat(name: string; revision: StandardRevision): string =
+func unlistedFormat(name: string; rules: HeaderRules): string =
   # The words of a sample format that is read although the file's revision does not
   # list it.
-  let number = if revision.major <= 1 and revision.minor == 0: $revision.major else: $revision
+  let rev = rules.revision
+  let number = if rev.major <= 1 and rev.minor == 0: $rev.major else: $rev
   name & ", not in Rev " & number
 
-func segyFormatName(code: int64; revision: StandardRevision): string =
+func segyFormatName(code: int64; rules: HeaderRules): string =
   # SEG-Y Rev 0 §4.1, Rev 1 C1 and Rev 2 §4.1. The reader decodes every one of them
   # whatever the file's revision.
   let format = if code in 1..16: toSampleFormat(int(code)) else: none(SampleFormat)
@@ -37,10 +73,11 @@ func segyFormatName(code: int64; revision: StandardRevision): string =
       of sfFixedGain: "fixed point with gain"
       of sfInt8, sfInt16, sfInt24, sfInt32, sfInt64: "signed integer"
       of sfUInt8, sfUInt16, sfUInt24, sfUInt32, sfUInt64: "unsigned integer")
-    if (revision.major < 2 and f.isRev2Format) or (revision.major == 0 and code > 4):
-      result = unlistedFormat(result, revision)
+    let major = rules.revision.major
+    if (major < 2 and f.isRev2Format) or (major == 0 and code > 4):
+      result = unlistedFormat(result, rules)
 
-func segdFormatName(code: int64; revision: StandardRevision): string =
+func segdFormatName(code: int64; rules: HeaderRules): string =
   # SEG-D Rev 0 §4.1, Rev 2.1 §4.1, Rev 3 §4.2 and Rev 3.1 §4.1. The reader decodes
   # every one of them whatever the record's revision.
   result = case code
@@ -62,13 +99,15 @@ func segdFormatName(code: int64; revision: StandardRevision): string =
     elif code == ord(sd8080): (3, 0)
     elif code in [int64(ord(sd8036)), ord(sd8038), ord(sd8058)]: (1, 0)
     else: (0, 0)
-  if (revision.major, revision.minor) < since:
-    result = unlistedFormat(result, revision)
+  let rev = rules.revision
+  if (rev.major, rev.minor) < since:
+    result = unlistedFormat(result, rules)
 
-func segdChannelName*(code: int64; revision: StandardRevision): string =
+func channelTypeName*(rules: HeaderRules; code: int64): string =
   ## The name of a channel type in SEG-D Rev 0 §4.2, Rev 2.1 §4.3 or Rev 3 §4.12;
   ## `UnlistedCode` for one the revision does not list.
-  if revision.major >= 3:
+  let major = rules.revision.major
+  if major >= 3:
     result = case code
       of ord(sctUnused): "unused"
       of ord(sctSeismic): "seismic"
@@ -115,7 +154,7 @@ func segdChannelName*(code: int64; revision: StandardRevision): string =
       of ord(sctAngle): "angle measurement"
       of ord(sctCalibration): "calibration trace"
       else: UnlistedCode
-  elif revision.major == 0 and code in [5'i64, 12]:
+  elif major == 0 and code in [5'i64, 12]:
     result = UnlistedCode # Rev 0 forbids a time counter and has no trailer
   else:
     result = nameAt(code, ["unused", "seismic", "time break", "up hole", "water break",
@@ -127,17 +166,16 @@ func physicalUnitName(code: int64): string =
     "newton", "kelvin", "hertz", "second", "tesla", "V/m", "V·m", "A/m", "volt",
     "ampere", "radians", "pascal", "micropascal", "millimetre", "metre"])
 
-func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
-    revision: StandardRevision): string =
+func headerCodeName*(kind: HeaderBlock; field: string; code: int64; rules: HeaderRules): string =
   ## The revision's meaning of a stored code. Empty for a non-code field. A code the
   ## revision does not list is `UnlistedCode`, except 0, which is "not set", and a sample
   ## format, which is read all the same: "4-byte IEEE float, not in Rev 0".
-  let major = revision.major
+  let major = rules.revision.major
   case kind
   of hbSegyBinary, hbSegyTrace:
     # SEG-Y Rev 0 §4.3, Rev 1 C2–C13 and Rev 2 §4.
     case field
-    of "formatCode": result = segyFormatName(code, revision)
+    of "formatCode": result = segyFormatName(code, rules)
     of "traceSorting":
       if major == 0:
         result = nameAt(code, ["as recorded", "CDP ensemble", "single fold continuous profile",
@@ -211,7 +249,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
   of hbSegdGh1:
     # SEG-D Rev 2.1 §4.1, §4.5–4.6 and Rev 3 §4.2–4.4.
     case field
-    of "formatCode": result = segdFormatName(code, revision)
+    of "formatCode": result = segdFormatName(code, rules)
     of "recordType":
       result = nameAt(code, ["other", "test record", "", "parallel channel test",
         "", "direct channel test", "", "normal record"], 1)
@@ -244,17 +282,19 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
   of hbSegdChannelSet, hbSegdChannelSetRev3:
     # SEG-D Rev 2.1 §4.3–4.4, §4.11 and Rev 3 §4.12–4.16.
     case field
-    of "channelType": result = segdChannelName(code, revision)
+    of "channelType": result = channelTypeName(rules, code)
     of "gainControl", "channelGainControl":
       result = nameAt(code, ["individual AGC", "ganged AGC", "fixed gain", "programmed gain",
         "", "", "", "binary gain control", "IFP gain control"], 1)
     of "arrayForming":
-      result = case code
-        of 1: "no array forming"
-        of 2..15: $code & " groups summed, no weighting"
-        of 17: "1 group weighted, overlapping summation"
-        of 18..31: $(code - 16) & " groups weighted, overlapping summation"
-        else: UnlistedCode
+      result = UnlistedCode
+      if major >= 1:
+        result = case code
+          of 1: "no array forming"
+          of 2..15: $code & " groups summed, no weighting"
+          of 17: "1 group weighted, overlapping summation"
+          of 18..31: $(code - 16) & " groups weighted, overlapping summation"
+          else: UnlistedCode
     of "extendedHeaderFlag":
       result = nameAt(code, ["no extra channel set information", "see extended header"])
     of "filterPhase":
@@ -283,7 +323,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
   of hbSegdTrace:
     # SEG-D Rev 2.0 §4.7 (which added code 3) and Rev 3 §4.17.
     if field == "traceEdit":
-      result = if major < 2 and code == 3: UnlistedCode
+      result = if (major == 0 and code != 0) or (major < 2 and code == 3): UnlistedCode
         else: nameAt(code, ["no edit", "dead channel, intentionally zeroed",
           "intentionally zeroed", "edited by acquisition system"])
   of hbSegdAdditionalSourceInfo:
@@ -356,3 +396,18 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
         result = wordsOf(blockTypeName(id)).toLowerAscii
   if code == 0 and result == UnlistedCode:
     result = "not set"
+
+func formatName*(rules: HeaderRules; code: int): string =
+  ## The stored sample format's name under the file's header rules.
+  case rules.standard
+  of skSegy: result = headerCodeName(hbSegyBinary, "formatCode", code, rules)
+  of skSegd: result = headerCodeName(hbSegdGh1, "formatCode", code, rules)
+  of skSeg2:
+    result = case code
+      of 1: "integer, 2 bytes"
+      of 2: "integer, 4 bytes"
+      of 3: "20-bit float"
+      of 4: "IEEE float, 4 bytes"
+      of 5: "IEEE float, 8 bytes"
+      else: ""
+  of skUnknown: discard

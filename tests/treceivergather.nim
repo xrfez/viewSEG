@@ -113,17 +113,20 @@
 ## Treating a derived midpoint as a derived offset discarded the feet header. Dropping
 ## the unit or join check rejected a length or an unjoined header. Omitting the label
 ## or message check showed metres or left the missing picks unexplained.
+## With the gather's revision naming a Trace table key, "29 (electric field, in-line)"
+## appeared in the Rev 1 trace's numeric cell.
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import processSEG/synth
 import viewSEG/core/[components, crsdef, cutfile, edits, filesystem, firstbreaks, jobs, join,
-  receivergather, session, state, stationmoves, tracerules]
+  readout, receivergather, session, state, stationmoves, tracerules]
 from viewSEG/core/mapkinds import mfNoisy
 from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
+import viewSEG/view/[displayheader, headerviews]
 import utils/[fixtures, steps, waiting]
 
 const
@@ -786,6 +789,42 @@ proc main*() =
       said = st.gatherOf(d6, four, inline.component, inline)
       doAssert st.sessions[0].gathered and st.sessions[0].len == 1, said
       doAssert gatherSamples(st.sessions[0], 0)[0] == 9200'f32, "another component came"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+      doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
+
+    block traceCodesFromDifferentRevisions:
+      let folder = fx.dir / "code-shots"
+      createDir(folder)
+      let old = folder / "a-revision1.sgy"
+      let new = folder / "b-revision21.sgy"
+      shotFile(old, 1, Time0 + 100, rev1 = true)
+      shotFile(new, 2, Time0 + 200)
+      for path in [old, new]:
+        var f = openSeismic(path)
+        let trace = int(f.index.entries[4].offset)
+        f.close()
+        var bytes = readFile(path)
+        bytes[trace + 29] = char(29)
+        writeFile(path, bytes)
+      let said = st.gatherOf(folder, old, AnyComponent, sensorAt(old, 4))
+      let s = st.sessions[0]
+      doAssert s.gathered and s.len == 2, said
+      for i, (path, wording) in [(old, "code 29 (optional use)"),
+          (new, "electric field, in-line (29)")]:
+        let keys = s.file.index.keys[i]
+        doAssert s.gatherSource(i) == path
+        let status = Pick(inside: true, found: true, keys: keys).text(rfTraceId)
+        doAssert status == wording, path & ": " & status
+        doAssert headerLabel(hfTraceId, float64(keys.traceCode), "", keys.traceCodeRev) == wording
+      st.apply Command(kind: ckSelect, traces: @[s.base], mode: smReplace)
+      let view = TableView(fields: @["keys.traceCode", "trace.traceIdCode"], rows: 0..1)
+      st.apply Command(kind: ckInspect, inspect: {ipTraceHeaders, ipTable}, table: view)
+      doAssert st.settle(not st.inspection.waiting and st.inspection.answer.table.view == view)
+      let answer = st.inspection.answer
+      doAssert "Trace identification code\t0 (unknown)\n" in tableText(traceTable(answer.traces))
+      doAssert answer.table.traceCellText(0, 0) == "29", answer.table.traceCellText(0, 0)
+      doAssert traceTableText(["Key", "Header"], answer.table) ==
+        "Trace\tKey\tHeader\n1\t29\t0\n2\t29\t29\n"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
 

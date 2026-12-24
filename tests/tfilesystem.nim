@@ -26,7 +26,8 @@
 ## to `core/flows/base.nim` and `core/flows/` left off. The scan is written by
 ## hand, not with `std/re` (which needs libpcre at run time); with its look
 ## back for a qualifier left out, `theScanSeesEveryForm` says "not seen: if
-## p.fileExists". With every `flock` failure returned not locked and
+## p.fileExists". Removing `traceHeaderRows` from the scan missed
+## `s.file.traceHeaderRows(i)`. With every `flock` failure returned not locked and
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure"). With `ui/imgui/lookstate.nim`
 ## off `PastTheSeam`, the scan names its `fileExists` (the theme chosen).
@@ -400,7 +401,8 @@ proc main*() =
   block theScanSeesEveryForm:
     for form in ["if fileExists(p): discard", "if p.fileExists: discard", "discard os.dirExists(p)",
         "discard fileExists p", "for k, f in walkDir(d): discard", "let h = s.file.traceHeaders(i)",
-        "let s = newFileStream(p)", "discard f.sampleIntervalUs(i)", "discard f.traceKeys([0])"]:
+        "let h = s.file.traceHeaderRows(i)", "let s = newFileStream(p)",
+        "discard f.sampleIntervalUs(i)", "discard f.traceKeys([0])"]:
       doAssert callsIn(form, @FsCalls & @MapReaders).len == 1, "not seen: " & form
     for fine in ["if fs.fileExists(p): discard", "## fileExists(p) in a doc comment",
         "proc fileExists*(_: FileSystem; path: string): bool =", "say \"fileExists(p)\"",

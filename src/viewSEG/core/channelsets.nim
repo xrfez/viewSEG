@@ -4,7 +4,7 @@
 ## SEG-Y and SEG-2 traces have no channel set.
 
 import parseSEG
-import headers
+from headercodes import channelTypeName, rulesOf
 from traceids import UnlistedCode
 
 func channelSetIndexOf*(f: SeismicFile; trace: int): int =
@@ -46,6 +46,6 @@ func channelSetText*(f: SeismicFile; trace: int): string =
   let at = f.channelSetIndexOf(trace)
   if at >= 0:
     let e = f.index.entries[trace]
-    let name = channelTypeName(f.recordRevision(int(e.record)), int(e.channelType))
+    let name = channelTypeName(f.rulesOf(trace), int64(e.channelType))
     result = $f.channelSetNumberOf(trace) & " · " &
       (if name == UnlistedCode: "type " & $e.channelType & " (" & name & ")" else: name)

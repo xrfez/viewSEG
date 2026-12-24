@@ -31,6 +31,8 @@
 ## can be read from.
 ## Comparing the codes as strings instead of numbers sorted 29 before 8,
 ## and applying the range to strings excluded 29 from 8..29.
+## With meanings appended to code cells, Trace table Copy included
+## "29 (electric field, in-line)" instead of the number alone.
 ##
 ## Runs alone: it bounds the time a million rows take to sort (5 s).
 
@@ -242,8 +244,9 @@ proc main*() =
       let found = st.table(view)
       doAssert found.rowTraces == @[1, 0], "Find did not match numeric trace codes"
       doAssert found.values == @[@[8.0, 8.0], @[29.0, 29.0]]
+      doAssert found.traceCellText(1, 0) == "29", found.traceCellText(1, 0)
       let copied = traceTableText(["Trace ID", "Key"], found)
-      doAssert "1\t29 (electric field, in-line)\t29 (electric field, in-line)\n" in copied, copied
+      doAssert copied == "Trace\tTrace ID\tKey\n2\t8\t8\n1\t29\t29\n", copied
       st.shutdown()
 
   block columnsOfTheSameRequest:

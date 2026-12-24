@@ -41,11 +41,11 @@
   ## a trace cut so is filtered, shifted and processed whole first (up to
   ## `MaxProcessedValues`), so the samples kept are the plot's.
 
-import std/[heapqueue, intsets, locks, monotimes, os, strutils, times]
+import std/[heapqueue, intsets, locks, monotimes, os, times]
 import parseSEG
 import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
-import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, headercodes, headers,
+import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, headers,
   inbox, jobs, log, processing, selection, session, threads, tracetable, vendormaps
 from fielddocs import fieldDescription
 
@@ -527,30 +527,6 @@ proc serveTable(p: ptr InspectorObj; f: InspectFile; ask: TableAsk; why: string;
       except CatchableError as e:
         answer.problems.add name & ": " & readProblem(e)
         for k in 0 ..< buf.len: answer.values[k][c] = NaN
-    let dot = name.find('.')
-    if dot > 0:
-      let blockName = name.substr(0, dot - 1)
-      let field = if name == "keys.traceCode": "traceIdCode" else: name.substr(dot + 1)
-      let kind = case f.file[].kind
-        of skSegy:
-          if blockName == "trace" or name == "keys.traceCode": hbSegyTrace else: hbRaw
-        of skSegd:
-          case blockName
-          of "trace": hbSegdTrace
-          of "ext1": hbSegdExt1Rev3
-          else: hbRaw
-        else: hbRaw
-      if headerCodeName(kind, field, 0, StandardRevision(major: 3)).len > 0:
-        if answer.meanings.len == 0:
-          answer.meanings = newSeq[seq[string]](view.fields.len)
-        answer.meanings[c] = newSeq[string](answer.rowTraces.len)
-        for r, trace in answer.rowTraces:
-          let number = answer.values[r][c]
-          if abs(number) < Inf:
-            let revision = traceHeaderRevision(f.file[], trace)
-            let blockKind = if kind == hbSegdExt1Rev3 and revision.major < 3: hbSegdExt1
-                            else: kind
-            answer.meanings[c][r] = headerCodeName(blockKind, field, int64(number), revision)
   let g = if view.graph.len > 0: whole.column(view.graph) else: ""
   if g.len > 0:
     bucketsOf(cache.columns[cache.indexOf(g)].values, cache.order, ordered,

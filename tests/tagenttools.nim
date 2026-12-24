@@ -2401,6 +2401,21 @@ proc main*() =
         "descending": true}]}).isError # as it was
       doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
 
+    block headersByFileRevision:
+      for (major, minor, meaning) in [(1'u8, 0'u8, "optional use"),
+          (2'u8, 1'u8, "electric field, in-line")]:
+        var own = initAppState()
+        defer: own.shutdown()
+        own.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.codedSegy(major, minor))
+        doAssert own.settle(own.sessions.len == 1 and own.panel(MainPanel).laidOut)
+        let reply = own.headers("""{"file":1,"index":0}""").body
+        var seen = false
+        for row in reply["headers"]:
+          if row["field"].getStr == "traceIdCode":
+            doAssert row["value"].getStr == "29" and row["meaning"].getStr == meaning, $row
+            seen = true
+        doAssert seen, "no trace identification code"
+
     block headersOfASourceBlock:
       var own = initAppState()
       own.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.sourceExtensionSegd())

@@ -2989,14 +2989,18 @@ holds, read-only, in four tabs:
   read; a column you sort, find or graph by is read whole once, in the background (a
   million traces scroll at frame rate).
 
-Standard header codes show their stored number with its meaning for the file or record's
-revision, for example `5 (4-byte IEEE float)`. A code the revision does not list shows
-`7 (not in the standard)`, one it leaves to the user `optional use`. A zero the revision
+**Summary**, **File headers**, and **Trace > Header** show standard header codes with their
+meaning for the file or record's revision, for example `5 (4-byte IEEE float)`. A code the
+revision does not list shows `7 (not in the standard)`, one it leaves to the user
+`optional use`. A zero the revision
 defines as unknown shows `0 (unknown)`, one it does not list `0 (not set)`. A sample format
-viewSEG reads although the file's revision does not list it says both:
-`5 (4-byte IEEE float, not in Rev 0)`. Point at a value that is clipped to read it
-in full. Copy includes the full value. Find, sort and graph in the Trace table work on the
-stored number.
+viewSEG reads although the file's revision does not list it shows both the format and its
+revision restriction, as in `5 (4-byte IEEE float, not in Rev 0)`. Point at a clipped value
+to read it in full. Copy includes the full value. The **Trace table** displays and copies
+numeric values and uses them for Find, sort and graph. Select a row and open
+**Trace > Header** to read the meaning of that trace's header codes.
+For SEG-D, **Summary** shows Rev 1.0 when General Header 2 stores revision bytes
+`00 00` or `00 01`.
 
 When a trace's start time is unknown, **Trace > Header** and **Trace > Data** label
 its column **unknown (drawn from 0)**. The label stays with copied columns and tables,

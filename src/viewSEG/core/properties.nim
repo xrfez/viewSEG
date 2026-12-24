@@ -14,7 +14,7 @@
 
 import std/[math, os, strutils, times]
 import parseSEG
-from headercodes import codeText
+from headercodes import HeaderRules, channelTypeName, codeText, formatName, revision, rulesOf
 import sigtypes, state
 
 type
@@ -102,11 +102,11 @@ func gatherWord(k: GatherKind): string =
   of gkOffset: "common-offset gather"
   of gkUnknown, gkOther: "record"
 
-func storedFormat(sm: FileSummary): string =
+func storedFormat(sm: FileSummary; rules: HeaderRules): string =
   ## The sample format the file stored, in the summary's words; "" when it
   ## has none to name.
   if sm.formatCode >= 0:
-    let name = formatName(sm.standard, sm.formatCode, sm.revision)
+    let name = formatName(rules, sm.formatCode)
     result = if sm.standard == skSeg2 and name.len > 0: $sm.formatCode & ": " & name
              else: codeText($sm.formatCode, name)
   elif sm.standard == skSegd:
@@ -333,7 +333,7 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
   if facts.textEncoding.len > 0: result.add "Textual header", facts.textEncoding
   if facts.extendedText.len > 0:
     result.add "Extended textual headers", $facts.extendedText.len
-  let stored = storedFormat(sm)
+  let stored = storedFormat(sm, s.file.rulesOf())
   if s.isCorrelatedView:
     result.add "Sample format", "IEEE float32 (correlated)"
     if stored.len > 0: result.add "Sample format (stored)", stored
@@ -433,10 +433,10 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
         if c.record == rec: inc sets
       if sets > 0:
         result.heading "Channel sets of the record shown (SEG-D record " & $(rec + 1) & ")"
-        let revision = s.file.recordRevision(rec)
+        let rules = s.file.rulesOf(s.file.index.segdRecords[rec])
         for c in facts.channelSets:
           if c.record == rec:
-            let channelType = codeText($c.channelType, channelTypeName(revision, c.channelType))
+            let channelType = codeText($c.channelType, channelTypeName(rules, c.channelType))
             result.add "Set " & $c.number & (if c.scanType > 0: " (scan type " &
               $(c.scanType + 1) & ")" else: ""),
               channelType & ", " & $c.traceCount &
@@ -444,7 +444,7 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
               (if correlated: " (correlated)" else: "") &
               " samples at " & msText(c.sampleIntervalUs / 1000) & ", " &
               endTimeText(c.startTimeMs, c.endTimeMs, c.samplesPerTrace, c.sampleIntervalUs,
-                rev3 = revision.major >= 3)
+                rev3 = rules.revision.major >= 3)
   for p in facts.problems:
     result.add "Not read", p
 

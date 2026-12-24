@@ -41,11 +41,17 @@
 ## ext2.phaseControl. With each revision gate of the SEG-D codes removed, `segdRevisionGates`
 ## named the code it let through.
 ## With the Rev 2 names enabled for Rev 1, code 29 became "electric field, in-line".
+## With raw GH2 revision bytes, 00 01 and 00 00 gave the wrong Standard, sample
+## format and channel type in the Summary and File headers.
+## With the Rev 1 limits removed, trace edit 2 and array forming 17 gained
+## names in Rev 0. Without testing for GH2, Rev 0 became Rev 1.
+## Using record zero's rules for every trace gave the Rev 3.0 trace Rev 2.1 rules.
 
-import std/[intsets, monotimes, os, strutils, times]
+import std/[assertions, intsets, monotimes, os, strutils, times]
 import parseSEG
+from parseSEG/model/traceindex import mindex
 import processSEG/pipeline
-import viewSEG/core/[fielddocs, headercodes, inspector, properties, state]
+import viewSEG/core/[channelsets, fielddocs, headercodes, inspector, properties, state]
 import viewSEG/view/[byteview, headerviews]
 import utils/[fixtures, waiting]
 
@@ -74,6 +80,26 @@ func rowOf(rows: openArray[FieldRow]; blockName, field: string): FieldRow =
   for r in rows:
     if r.blockName == blockName and r.field == field: return r
   raise newException(KeyError, "no " & blockName & "." & field)
+
+proc indexedFile(kind: SeismicKind): SeismicFile =
+  result.mindex.kind = kind
+  result.mindex.detected = true
+
+proc rulesFor(kind: HeaderBlock; major, minor: int): HeaderRules =
+  ## Rules from a minimal index for the code tables' boundary values.
+  var f = indexedFile(if kind == hbSegyBinary: skSegy else: skSegd)
+  case f.kind
+  of skSegy:
+    f.mindex.segy.revision = SegyRevision(major: uint8(major), minor: uint8(minor))
+  of skSegd:
+    let rev = SegdRevision(major: uint8(major), minor: uint8(minor))
+    if major < 3:
+      let gh1 = SegdGeneralHeader1(additionalGhBlocks: uint8(ord(major > 0)))
+      f.mindex.segdRecords = @[SegdRecord(layout: slRev2, gh1: gh1, revision: rev)]
+    else:
+      f.mindex.segdRecords = @[SegdRecord(layout: slRev3, revision: rev)]
+  else: discard
+  result = f.rulesOf()
 
 proc main*() =
 
@@ -108,8 +134,6 @@ proc main*() =
   block formatsReadWhateverTheRevision:
     # a sample format the revision does not list and that is read says both; one that no
     # revision lists is not in the standard
-    func said(kind: HeaderBlock; code: int; major, minor: int): string =
-      headerCodeName(kind, "formatCode", code, StandardRevision(major: major, minor: minor))
     for (kind, code, major, minor, want) in [
         (hbSegyBinary, 4, 0, 0, "4-byte fixed point with gain"),
         (hbSegyBinary, 5, 0, 0, "4-byte IEEE float, not in Rev 0"),
@@ -130,7 +154,7 @@ proc main*() =
         (hbSegdGh1, 9036, 3, 0, "24-bit integer, demultiplexed, little-endian, not in Rev 3.0"),
         (hbSegdGh1, 9036, 3, 1, "24-bit integer, demultiplexed, little-endian"),
         (hbSegdGh1, 8099, 3, 1, "not in the standard")]:
-      let got = said(kind, code, major, minor)
+      let got = headerCodeName(kind, "formatCode", code, rulesFor(kind, major, minor))
       doAssert got == want, "format " & $code & " of Rev " & $major & "." & $minor & ": " & got
     withFixtures fx:
       # Rev 0, format 5: the binary header, the Summary and Copy
@@ -373,6 +397,86 @@ proc main*() =
       doAssert "Data sample format code\t5 (4-byte IEEE float)\n" in tableText(table)
       st.shutdown()
 
+  block segdRevisionSpellings:
+    withFixtures fx:
+      let rev2 = readFile(fx.demoFile("record.sgd"))
+      let rev3 = readFile(fx.areasSegd())
+      var failures: seq[string]
+      for (major, minor, revision) in [(1, 0, "1.0"), (0, 1, "1.0"), (0, 0, "1.0"),
+          (2, 0, "2.0"), (2, 1, "2.1"), (3, 0, "3.0"), (3, 1, "3.1")]:
+        let path = fx.dir / ("revision-" & $major & "-" & $minor & ".sgd")
+        var bytes = if major == 3: rev3 else: rev2
+        bytes[SegdBlockSize + 10] = char(major)
+        bytes[SegdBlockSize + 11] = char(minor)
+        if major < 3:
+          let firstSet = (1 + (ord(bytes[11]) shr 4)) * SegdBlockSize
+          bytes[firstSet + 10] = char(0x50) # channel type 5
+        writeFile(path, bytes)
+        var st = initAppState()
+        defer: st.shutdown()
+        let s = st.shown(path)
+        let lines = summaryLines(s, 0)
+        let record = readRecordHeaders(s.file, 0)
+        const format = "8058 (32-bit IEEE float, demultiplexed)"
+        var wrong: seq[string]
+        let standard = lines.valueOf("Standard")
+        if standard != "SEG-D revision " & revision: wrong.add "Standard " & standard
+        let summaryFormat = lines.valueOf("Sample format")
+        if summaryFormat != format: wrong.add "Summary format " & summaryFormat
+        let recordFormat = rowOf(record.rows, "gh1", "formatCode").value
+        if recordFormat != format: wrong.add "File headers format " & recordFormat
+        if major < 3:
+          let summaryType = lines.valueOf("Set 1")
+          if not summaryType.startsWith("5 (time counter),"): wrong.add "Summary set " & summaryType
+          let recordType = rowOf(record.rows, "st1cs1", "channelType").value
+          if recordType != "5 (time counter)": wrong.add "File headers channel type " & recordType
+          let channel = channelSetText(s.file, 0)
+          if channel != "1 · time counter": wrong.add "Trace channel set " & channel
+        if wrong.len > 0:
+          failures.add "GH2 " & $major & " " & $minor & ": " & wrong.join(", ")
+      doAssert failures.len == 0, failures.join("\n")
+
+  block segdFileWithoutRecords:
+    let f = indexedFile(skSegd)
+    doAssert f.rulesOf().revision == StandardRevision(), "empty SEG-D index"
+
+  block segdRecordsOfDifferentRevisions:
+    withFixtures fx:
+      var legacy = readFile(fx.demoFile("record.sgd"))
+      legacy[SegdBlockSize + 11] = char(1) # Rev 2.1
+      let modern = readFile(fx.areasSegd())
+      let path = fx.dir / "mixed.sgd"
+      writeFile(path, legacy & modern)
+      var f = openSeismic(path)
+      doAssert f.index.segdRecords.len == 2
+      let firstModern = f.index.segdRecords[0].traceCount
+      doAssert f.rulesOf(0).revision == StandardRevision(major: 2, minor: 1)
+      doAssert f.rulesOf(firstModern).revision == StandardRevision(major: 3),
+        "the second record's trace needs Rev 3.0"
+      let summary = f.fileFacts.summary
+      doAssert summary.revision == StandardRevision(major: 2, minor: 1)
+      doAssert summary.mixedRevisions, "Rev 2.1 and 3.0 are different revisions"
+      doAssert rowOf(readRecordHeaders(f, 0).rows, "st1cs1", "channelType").value == "1 (seismic)"
+      doAssert rowOf(readRecordHeaders(f, 1).rows, "st1cs1", "channelType").value == "32 (time break)"
+      f.close()
+
+  block segdRecordsOfTheSameRevision:
+    withFixtures fx:
+      var legacy = readFile(fx.demoFile("record.sgd"))
+      legacy[SegdBlockSize + 10] = char(0)
+      legacy[SegdBlockSize + 11] = char(1) # Alternate Rev 1.0
+      var current = legacy
+      current[SegdBlockSize + 10] = char(1)
+      current[SegdBlockSize + 11] = char(0)
+      let path = fx.dir / "two-spellings.sgd"
+      writeFile(path, legacy & current)
+      var f = openSeismic(path)
+      doAssert f.index.segdRecords.len == 2
+      let summary = f.fileFacts.summary
+      doAssert summary.revision == StandardRevision(major: 1)
+      doAssert not summary.mixedRevisions, "two spellings of Rev 1.0"
+      f.close()
+
   block vibratorCodesOfBothSegdLayouts:
     withFixtures fx:
       for major in [2, 3]:
@@ -409,14 +513,17 @@ proc main*() =
         (hbSegdChannelSet, "channelType", 9, 0, "signature, filtered"),
         (hbSegdTrace, "traceEdit", 3, 1, "not in the standard"),
         (hbSegdTrace, "traceEdit", 3, 2, "edited by acquisition system"),
-        (hbSegdTrace, "traceEdit", 2, 0, "intentionally zeroed"),
+        (hbSegdTrace, "traceEdit", 0, 0, "no edit"),
+        (hbSegdTrace, "traceEdit", 2, 0, "not in the standard"),
+        (hbSegdTrace, "traceEdit", 2, 1, "intentionally zeroed"),
         (hbSegdGh1, "polarity", 9, 0, "unassigned"),
         (hbSegdGh1, "polarity", 15, 0, "unassigned"),
         (hbSegdGh1, "polarity", 9, 2, "not in the standard"),
         (hbSegdGh1, "polarity", 12, 2, "unassigned"),
-        (hbSegdChannelSet, "arrayForming", 17, 2, "1 group weighted, overlapping summation"),
+        (hbSegdChannelSet, "arrayForming", 17, 0, "not in the standard"),
+        (hbSegdChannelSet, "arrayForming", 17, 1, "1 group weighted, overlapping summation"),
         (hbSegdChannelSet, "arrayForming", 18, 2, "2 groups weighted, overlapping summation")]:
-      let got = headerCodeName(kind, field, code, StandardRevision(major: major))
+      let got = headerCodeName(kind, field, code, rulesFor(kind, major, 0))
       doAssert got == want, field & " " & $code & " of Rev " & $major & ": " & got
 
   block sourceBlockOfATraceExtension:

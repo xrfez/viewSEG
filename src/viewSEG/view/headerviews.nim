@@ -8,7 +8,6 @@
 
 import std/[math, strutils, tables]
 import parseSEG
-from ../core/headercodes import codeText
 import ../core/[components, headers, properties, state]
 
 export MaxSideBySide, properties
@@ -344,13 +343,10 @@ func dataText*(traces: openArray[TraceDetail]; column = -1): string =
     result.add '\n'
 
 func traceCellText*(t: TableAnswer; row, column: int): string =
-  ## The visible text of one table cell, with the meaning of a standard code.
+  ## The number shown and copied for a trace-table cell, or "" for a missing value.
   let number = t.values[row][column]
   if not number.isNaN:
     result = exactText(number)
-    if column < t.meanings.len:
-      if row < t.meanings[column].len:
-        result = codeText(result, t.meanings[column][row])
 
 func traceTableText*(labels: openArray[string]; t: TableAnswer; rows = 0 .. int.high): string =
   ## The trace table's rows read (those of `rows`, indices into them), as

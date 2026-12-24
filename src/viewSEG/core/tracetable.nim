@@ -56,10 +56,7 @@ type
     count*: int                     ## the rows: the scope's traces Find keeps
     first*: int                     ## the row of `rowTraces[0]` and `values[0]`
     rowTraces*: seq[int]            ## each row read: its trace's index in the file
-    values*: seq[seq[float64]]      ## each row read: a value per field (NaN for none)
-    meanings*: seq[seq[string]]
-      ## A meaning per row for each coded column, indexed by column then row.
-      ## A non-code column has no meanings.
+    values*: seq[seq[float64]]      ## each row read: a number per field (NaN for none)
     graphMin*, graphMax*: seq[float64]
       ## the graph's buckets along the rows: each the least and the most of
       ## its rows; empty for no graph
