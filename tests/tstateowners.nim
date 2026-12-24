@@ -257,12 +257,12 @@ const
   LongRoutines = [
     ("shutdown", 109),
     ("followInspect", 186),
-    ("onFinished", 188),
+    ("onFinished", 189),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78),
-    ("applyCommand", 283),
-    ("drainInbox", 248)]
+    ("applyCommand", 284),
+    ("drainInbox", 250)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).

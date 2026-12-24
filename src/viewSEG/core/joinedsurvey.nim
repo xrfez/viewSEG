@@ -14,8 +14,9 @@
 ## on the first job's thread that asks for it (`joinedGeometry`, `builtOnce`), and every
 ## later job of the same survey reads that one.
 
-import std/[atomics, os, times]
+import std/[atomics, options, os, times]
 import parseSEG
+import processSEG/[qc/fold, stack/binning]
 import jobs, join, stationmoves, survey
 
 const
@@ -71,22 +72,18 @@ func surveySignature*(s: Survey): string =
           $l.xRuns & "|" &
         $l.points[prSource].len & "|" & $l.points[prReceiver].len & ";"
 
-proc surveyStations*(s: Survey):
-    tuple[relations: ref SurveyGeometry; stations: array[PointRole, FoldStations]] =
-  ## The survey files' X records (the first file's that has some; nil for none) and their
-  ## known stations with coordinates, copied: what a count, or a trace quality scan, joins
-  ## to the files' keys (`geometryOf`).
+proc foldStations*(s: Survey): array[PointRole, FoldStations] =
+  ## Copies the surveyed station coordinates and receiver codes in map layer order.
   for i in 0 ..< s.layers.len:
     template l: untyped = s.layers[i]
     if l.origin == loSurveyFile:
-      if result.relations.isNil and l.xRuns > 0: result.relations = l.relations
       template sources: untyped = l.points[prSource]
       for k in 0 ..< sources.len:
         if sources.station[k].known:
-          result.stations[prSource].stations.add sources.station[k]
-          result.stations[prSource].xs.add sources.index.x(k)
-          result.stations[prSource].ys.add sources.index.y(k)
-      template receivers: untyped = result.stations[prReceiver]
+          result[prSource].stations.add sources.station[k]
+          result[prSource].xs.add sources.index.x(k)
+          result[prSource].ys.add sources.index.y(k)
+      template receivers: untyped = result[prReceiver]
       var ids = newSeq[uint16](l.pointCodes.len + 1) # the layer's code ids → these
       for i, code in l.pointCodes:
         let at = receivers.codeNames.find(code)
@@ -105,6 +102,18 @@ proc surveyStations*(s: Survey):
         receivers.xs.add row.x
         receivers.ys.add row.y
         receivers.codes.add ids[row.code]
+
+proc surveyStations*(s: Survey):
+    tuple[relations: ref SurveyGeometry; stations: array[PointRole, FoldStations]] =
+  ## The survey files' X records (the first file's that has some; nil for none) and their
+  ## known stations with coordinates, copied: what a count, or a trace quality scan, joins
+  ## to the files' keys (`geometryOf`).
+  for i in 0..<s.layers.len:
+    template layer: untyped = s.layers[i]
+    if layer.origin == loSurveyFile and layer.xRuns > 0:
+      result.relations = layer.relations
+      break
+  result.stations = foldStations(s)
 
 proc geometryOf*(rel: ptr SurveyGeometry; stations: array[PointRole, FoldStations]):
     SurveyGeometry =
@@ -174,3 +183,10 @@ proc joinedGeometry*(j: ptr JoinedSurveyObj; ctx: JobContext): ptr SurveyGeometr
     {.cast(gcsafe).}:
       g = geometryOf(j.rel, j.stations)
       discard joinBuilds.fetchAdd(1))
+
+proc surveyFoldGrid*(geometry: SurveyGeometry; along, across: float64): Option[Binning] =
+  ## Lays out the map's pre-plot grid from its assembled geometry.
+  try:
+    result = some(surveyGrid(geometry, binInline = along, binCrossline = across))
+  except ValueError:
+    result = none(Binning)

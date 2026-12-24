@@ -57,7 +57,8 @@ const
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
-    ckOwnPosition, ckPickVerdict, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey,
+    ckOwnPosition, ckPickVerdict, ckReceiverGather, ckCmpGather, ckUnderlay, ckWindows,
+    ckUpdateSurvey,
     ckImportAgain, ckImportShotLog,
     ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
     ckRenameReference, ckAddJobCounts, ckClearJobCounts,
@@ -162,7 +163,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
-      counts[nNever] == 20 and counts[nChange] == 75, $counts
+      counts[nNever] == 20 and counts[nChange] == 76, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

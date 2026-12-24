@@ -11,6 +11,7 @@
 
 import std/[locks, options, times]
 import parseSEG
+import processSEG/stack/binning
 import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbreaks, geometryqc,
   gridfolders, identity, join, jobs, layouts, log, mapkinds, nif, noisearea, panels, project,
   references, session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, underlayjobs,
@@ -108,6 +109,8 @@ type
     mkVendor ## the vendor header maps a load read (`core/vendorjobs`)
     mkVendorFields ## the vendor fields an open file has (`core/vendorfieldjobs`)
     mkGathered ## a receiver gather's session, or why there is none (`core/receivergather`)
+    mkCmpGathered ## a CMP gather session and its source files
+    mkCmpGrid ## the prepared fold grid for CMP gathers
     mkTreated ## which content of the records database keeps what the user forced for a file
                 ## (`treatWork`)
     mkGridCounts ## the counts and read failures from listing the grid folders
@@ -150,11 +153,14 @@ type
     job*: JobId = NoJob                ## the job that sent it; `NoJob` for none
     case kind*: MsgKind
     of mkOpened: session*: Session
-    of mkGathered:
-      gathered*: Session               ## nil when no listed file holds the station
+    of mkGathered, mkCmpGathered:
+      gathered*: Session               ## nil when no listed file supplied a trace
       gatherSaid*: string              ## what the gather came to, in plain words
       gatherLooks*: seq[SourceLook]
         ## per source file of the gather (`gatherSources`), what is remembered of it
+    of mkCmpGrid:
+      cmpGrid*: Option[Binning]        ## None when the grid could not be laid.
+      cmpGeometry*: ref SurveyGeometry ## Joined map stations and relations for its jobs.
     of mkLog: entry*: LogEntry
     of mkLayout:
       panel*: PanelId

@@ -383,6 +383,8 @@ type
     ckReceiverGather = "receiver gather"
       ## collect one receiver station's trace from every listed seismic file into one record
       ## held in memory, for looking at; read-only, nothing is written, on a job
+    ckCmpGather = "cmp gather"
+      ## Collect a fold-map bin into one record in memory, ordered by offset, on a job.
     ckImportShotLog = "import shot log"
       ## read a shot log and keep it; merged by time into the shot table when the project is
       ## open and writable: shots of the table the file lacks wait for the user's Remove or Keep,
@@ -923,6 +925,13 @@ type
         ## ckReceiverGather: the format of the asked trace's file, "SEG-Y", "SEG-D" or "other"
         ## (the trace menu gives it); "not given" (the default) for an ask that names no
         ## trace: then only traces of the kind `gatherKind` names are taken
+    of ckCmpGather:
+      cmpInline*: int ## ckCmpGather: the required inline bin number as labelled on the fold map
+      cmpCrossline*: int ## ckCmpGather: the required crossline bin number as labelled on the fold map
+      cmpComponent*: int = -1 ## ckCmpGather: -1 for all components, or 0 to 255 with a sensor
+      cmpKind*: ComponentKind ## ckCmpGather: the sensor kind (hydrophone, vertical, inline or crossline)
+      cmpFamily*: SensorFamily
+        ## ckCmpGather: the source trace's format when known by the window. Omit for a sensor by kind.
     of ckOwnPosition:
       ownTrace*: int
         ## ckOwnPosition: the survey-wide id of the trace whose own header position is read

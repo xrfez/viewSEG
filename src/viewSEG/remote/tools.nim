@@ -434,6 +434,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   var kind: CommandKind
   why = kindOf(n, kind)
   if why.len > 0: return refused([why])
+  if kind == ckCmpGather and not (n.hasKey("cmpInline") and n.hasKey("cmpCrossline")):
+    return refused(["cmpInline and cmpCrossline are required for cmp gather"])
   if kind == ckPickVerdict and not n.hasKey("trace"):
     return refused(["trace is required for pick verdict"])
   if kind == ckReportOptions and not n.hasKey("reportWindow"):

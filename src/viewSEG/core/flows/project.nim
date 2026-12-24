@@ -8,7 +8,8 @@
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
-import ../app/[browsedrop, crsstate, dbfind, jobcountsstate, lifecycle, listsync, namedfiles,
+import ../app/[browsedrop, cmpgathers, crsstate, dbfind, jobcountsstate, lifecycle, listsync,
+  namedfiles,
   shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
 from ../panels import NoPanel
@@ -421,6 +422,7 @@ proc cancelShotStores(state: var AppState) =
   state.shotStoreJobs.setLen(0)
 
 proc cancelSessionWork(state: var AppState) =
+  state.cmpGathers.cancel(state.jobs)
   if state.survey.joining.job != NoJob:
     discard state.jobs.cancel(state.survey.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)

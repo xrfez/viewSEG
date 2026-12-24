@@ -36,6 +36,7 @@ type
     moves*: StationMoves
     grid*: Binning
     inline*, crossline*: Natural    ## Zero-based indices within the grid.
+    title*: string                  ## The labelled bin when requested from the fold grid.
     component*: Option[TraceSensor] ## None selects all components.
     rules*: TraceRules
     projectUnit*: SurveyUnit        ## Of the project's survey, `suNotGiven` for none.
@@ -86,7 +87,9 @@ const CancelEvery = 4096
 
 func cmpGatherSpec*(ask: CmpGatherAsk): JobSpec =
   ## The background job opens its own files, independently of open sessions.
-  JobSpec(title: "CMP gather " & $ask.inline & "/" & $ask.crossline, lane: jlBackground)
+  let title = if ask.title.len > 0: ask.title else: "CMP gather " & $ask.inline & "/" &
+    $ask.crossline
+  JobSpec(title: title, lane: jlBackground)
 
 func finite(x: float64): bool {.inline.} = x.classify notin {fcNan, fcInf, fcNegInf}
 
@@ -218,7 +221,8 @@ proc build(ctx: JobContext; title: string; bin: int; rows: var seq[GatherRow];
     row.keys.record = row.keys.ensemble
     if killedAt[row.order]: killed.add i
     if row.keys.offset.isNaN: inc missing
-  result = gatherSession(ctx, title, rows, paths, unit, 2)
+  result = gatherSession(ctx, title, rows, paths, unit, 2, unit)
+  result.markCmpGather()
 
 func traces(n: int): string = $n & (if n == 1: " trace" else: " traces")
 

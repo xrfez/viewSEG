@@ -139,7 +139,7 @@ import app/reportruns
 import app/shottable
 import app/defaultproject
 import app/messagefile
-import app/crsstate
+import app/[cmpgathers, crsstate]
 import app/jobcountpoll
 import app/jobcounttabs
 import app/mapcounts
@@ -1684,6 +1684,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
   # Messages were taken already. An underlay open that posted nothing is still opening
   # on this job: refuse it. A clean return after a cancel keeps `cancelRequested`.
+  state.cmpGathers.finish(state.log, job)
   state.survey.surveyDbJobs.keepItIf(it != job.id)
   state.surveyPreview.finish(job)
   state.underlayJobEnded(job.id, job.state == jsCancelled or job.cancelRequested)
@@ -3910,6 +3911,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     state.compare.setCompareWindow(state.jobs, state.inbox, state.log, cmd)
   of ckCorrelate: state.setCorrelate(cmd)
   of ckReceiverGather: state.startReceiverGather(cmd)
+  of ckCmpGather: state.startCmpGather(cmd)
   of ckSubfolders: state.setSubfolders(cmd)
   of ckTreatAs: flowRecords.treatAs(state, cmd)
   of ckFileAuxMark: state.fileAuxMark(cmd)
@@ -4086,6 +4088,7 @@ proc drainInbox*(state: var AppState): bool =
         state.log.add(move m.entry)
         if backed: state.askFolderCopy()
     of mkGathered: state.takeGathered(move m)
+    of mkCmpGathered, mkCmpGrid: state.takeCmpMail(move m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)
     of mkNamedSurvey: state.takeNamedSurvey(m)
@@ -4273,6 +4276,7 @@ proc drainInbox*(state: var AppState): bool =
   state.prepareNext() # (once the main panel has its tile; or a prepare ended)
   if state.stoppedWaiting: state.followNewest() # (a stopped .dat's time may be up)
   state.followMap() # a layer came, or went with a file
+  state.followCmpGrid()
   state.relink()
   state.followHidden()
   state.followAux()

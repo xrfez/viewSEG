@@ -110,6 +110,12 @@ type
     ids: IdTable
     traceStart, traceList: seq[int32]
 
+  SurveyPoints = ref object
+    points: array[PointRole, PointSet]
+    pointCodes: seq[string]
+    receiverCode: seq[uint16]
+    codedRows: seq[CodedRow]
+
   SurveyLayer* = object
     ## Where the sources and receivers of one file are.
     id*: SurveyLayerId
@@ -127,18 +133,8 @@ type
     auxiliary*: int       ## traces: of those, not seismic (no position taken)
     auxLocated*: int      ## traces: of those, with a source or receiver coordinate in the headers
     projectHeld: bool     ## rebuilt from the project's held records
-    points*: array[PointRole, PointSet]
+    positions: SurveyPoints = SurveyPoints()
     counts*: array[PointRole, Positions]
-    pointCodes*: seq[string]
-      ## survey files: the distinct receiver point codes; code id k names `pointCodes[k - 1]`,
-      ## 0 is a record without one
-    receiverCode*: seq[uint16]
-      ## survey files: each receiver point's code id, in the order of `points[prReceiver]`
-      ## (`SeveralCodes`: its records are in `codedRows`); empty when no record has a code
-    codedRows*: seq[CodedRow]
-      ## survey files: the records of the receiver stations given with more than one point
-      ## code, a station's together and in the file's order (its records before the second
-      ## code as their last one): what parseSEG's join keeps beside each other (D89)
     relations*: ref SurveyGeometry
       ## survey files: the SPS relation records (X, O) as parseSEG's join reads
       ## them, empty for none; nil for a traces layer. On the heap, and never
@@ -178,6 +174,13 @@ type
     nextId: int
     revision*: int ## bumped when layers are added, replaced or removed
 
+  FoldSurvey* = ref FoldSurveyObj
+    ## A pin that keeps the worker's borrowed fold survey alive.
+  FoldSurveyObj* = object of RootObj
+    ## Holds the map's immutable survey-file positions for a grid job.
+    survey: Survey
+    relations: ptr SurveyGeometry
+
   PointRef* = object
     ## A point of a layer.
     layer*: SurveyLayerId
@@ -187,6 +190,22 @@ type
 const NoSurveyLayer* = SurveyLayerId(0)
 
 func `==`*(a, b: SurveyLayerId): bool {.borrow.}
+
+func points*(l: SurveyLayer): lent array[PointRole, PointSet] {.inline.} =
+  ## Indexed points, by role, kept by the layer.
+  l.positions.points
+
+func pointCodes*(l: SurveyLayer): lent seq[string] {.inline.} =
+  ## The receiver codes, where code id k names entry k - 1, and 0 names no code.
+  l.positions.pointCodes
+
+func receiverCode*(l: SurveyLayer): lent seq[uint16] {.inline.} =
+  ## Code ids in receiver point order, or empty when no receiver has a code.
+  l.positions.receiverCode
+
+func codedRows*(l: SurveyLayer): lent seq[CodedRow] {.inline.} =
+  ## All code records of each receiver with several codes, together in file order.
+  l.positions.codedRows
 
 func key*(p: PointRef): int {.inline.} =
   ## A number that names `p` alone (for sets of points).
@@ -422,7 +441,7 @@ proc finish*(b: var TraceLayerBuilder): SurveyLayer =
     groups(result.pointOf[r], points.len, points.traceStart, points.traceList)
     result.counts[r].merged = result.counts[r].placed - points.len
     result.bounds.incl points.index.bounds
-    result.points[r] = move points
+    result.positions.points[r] = move points
     var ss = StationSet(keys: move p.stations, ids: move p.stationIds)
     groups(result.stationOf[r], ss.keys.len, ss.traceStart, ss.traceList)
     result.stations[r] = move ss
@@ -488,7 +507,7 @@ proc codeIdOf(b: var SurveyFileBuilder; code: string): uint16 =
   if code.len == 0: return 0
   result = b.codeIds.getOrDefault(code)
   if result == 0 and b.layer.pointCodes.len < int(SeveralCodes) - 1:
-    b.layer.pointCodes.add code
+    b.layer.positions.pointCodes.add code
     result = uint16(b.layer.pointCodes.len)
     b.codeIds[code] = result
 
@@ -569,19 +588,19 @@ proc finish*(b: var SurveyFileBuilder): SurveyLayer =
     template p: untyped = b.pending[r]
     var (points, rank) = indexed(p.xs, p.ys, p.zs, p.stations)
     if r == prReceiver and result.pointCodes.len > 0:
-      result.receiverCode = newSeq[uint16](rank.len)
-      for i, at in rank: result.receiverCode[at] = p.codes[i]
+      result.positions.receiverCode = newSeq[uint16](rank.len)
+      for i, at in rank: result.positions.receiverCode[at] = p.codes[i]
       var several = newSeqOfCap[int](p.coded.len)
       for at in p.coded.keys: several.add at
       several.sort # (the file's order of their stations, whatever the table's)
-      for at in several: result.codedRows.add move p.coded[at]
+      for at in several: result.positions.codedRows.add move p.coded[at]
     var hashes = newSeq[uint64](points.len)
     for i, s in points.station:
       hashes[i] = if s.known: stationHash(stationKey(s.line, s.point, s.index))
                   else: mix(uint64(i) + 0x9E3779B97F4A7C15'u64)
     points.ids = fitted(hashes)
     result.bounds.incl points.index.bounds
-    result.points[r] = move points
+    result.positions.points[r] = move points
   result.xRuns = result.relations[].relationCount(rdSource) # (a count walks them all)
   result.relationRuns = result.xRuns + result.relations[].relationCount(rdReceiver)
   var records = 0
@@ -639,7 +658,7 @@ proc finish*(b: var ShotLayerBuilder): SurveyLayer =
   for i, row in b.rowOf: result.pointOf[prSource][row] = rank[i]
   groups(result.pointOf[prSource], points.len, points.traceStart, points.traceList)
   result.bounds.incl points.index.bounds
-  result.points[prSource] = move points
+  result.positions.points[prSource] = move points
 
 iterator shotRows*(l: SurveyLayer; point: int): int =
   ## Shot log layer `l`: the rows of its log at source point `point`.
@@ -721,9 +740,29 @@ iterator stationTraces*(l: SurveyLayer; r: PointRole; s: Station): int =
 
 # --------------------------------------------------------------- survey --
 
-func layers*(s: Survey): lent seq[SurveyLayer] {.inline.} = s.layers
-  ## Every layer: survey files in the order they were loaded, and open
-  ## files' traces.
+func layers*(s: Survey): lent seq[SurveyLayer] {.inline.} =
+  ## Every layer: survey files in the order they were loaded, and open files' traces.
+  s.layers
+
+proc foldSurvey*(s: Survey): FoldSurvey =
+  ## Pins the positions and first relation set used by the map fold for a worker.
+  ## Survey file positions are immutable once the layer has been built.
+  result = FoldSurvey()
+  for i in 0..<s.layers.len:
+    template layer: untyped = s.layers[i]
+    if layer.origin == loSurveyFile:
+      result.survey.layers.add SurveyLayer(origin: loSurveyFile, positions: layer.positions,
+        relations: layer.relations)
+      if result.relations == nil and layer.xRuns > 0:
+        result.relations = addr layer.relations[]
+
+func foldLayers*(s: FoldSurveyObj): lent Survey {.inline.} =
+  ## View the survey-file positions without copying them.
+  s.survey
+
+func foldRelations*(s: FoldSurveyObj): ptr SurveyGeometry {.inline.} =
+  ## The pinned X relations, or nil when the survey has none.
+  s.relations
 
 func latestGridWays*(layer: SurveyLayer): lent seq[BetterWay] =
   ## The more accurate operations the newest read found to require missing grid files.

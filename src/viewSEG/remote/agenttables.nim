@@ -90,9 +90,10 @@ type
     ## Which file the rows are of.
     id*, firstTrace*, record*: int
     derived*: bool          ## a derived file (a receiver gather, a correlated view): ids are its own
-    gathered*: bool         ## a receiver gather: `sources` and `sourceTraces` say where each trace is from
+    gathered*: bool         ## a gather: `sources` and `sourceTraces` say where each trace is from
+    cmpGather*: bool        ## a gather of a single fold-map bin
     sources*: seq[string]
-      ## a receiver gather: per trace of the file, the name of the file it was read from
+      ## a gather: per trace of the file, the name of the file it was read from
     sourceTraces*: seq[int] ## and its trace number there (-1: not known)
 
 const
@@ -104,7 +105,17 @@ const
   GatherPositionWhy = "the position check does not run on a receiver gather: it compares a " &
     "file's header positions with the survey imported for that file, and a gather's traces " &
     "are placed by the shot files they were read from (the rows hold the positions they gave)"
+  CmpNote = "this is a CMP gather: one fold-map bin ordered by offset. Its trace ids are its " &
+    "own; `sourceFile` and `sourceTrace` say which file and trace a row was read from. " &
+    "Each row gives its own source and receiver positions. Shot statics are not removed"
+  CmpPositionWhy = "the position check does not run on a CMP gather: the rows give the " &
+    "positions of the source traces"
   DerivedNote = "this is a derived file (a correlated view): its trace ids are its own"
+
+func fileJson(f: RecordFile): JsonNode =
+  result = %*{"id": f.id, "firstTrace": f.firstTrace, "derived": f.derived,
+    "receiverGather": f.gathered and not f.cmpGather}
+  if f.cmpGather: result["cmpGather"] = %true
 
 func finite(x: float64): bool {.inline.} = x.classify notin {fcNan, fcInf, fcNegInf}
 
@@ -324,7 +335,7 @@ func skipWords(s: Skip): string =
     "no pick is made"
 
 func sourceCells(f: RecordFile; t: int; k: TraceKeys): array[3, JsonNode] =
-  ## `sourceFile`, `sourceTrace` and `shotTime` of file trace `t`: the first two for a receiver
+  ## `sourceFile`, `sourceTrace` and `shotTime` of file trace `t`: the first two for a
   ## gather only, the time wherever the headers give one.
   let there = f.gathered and t in 0 ..< f.sources.len
   [if there: %f.sources[t] else: newJNull(),
@@ -535,11 +546,11 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
     $kept.len & " rows)"
   if ctx.marks.note.len > 0: notes.add ctx.marks.note
   if not b.hasModel: notes.add b.modelNote
-  if ctx.file.gathered: notes.add GatherNote
+  if ctx.file.cmpGather: notes.add CmpNote
+  elif ctx.file.gathered: notes.add GatherNote
   elif ctx.file.derived: notes.add DerivedNote
   if b.guided != gdOwn: notes.add b.guideNote
-  result = %*{"available": true, "file": {"id": ctx.file.id, "firstTrace": ctx.file.firstTrace,
-    "derived": ctx.file.derived, "receiverGather": ctx.file.gathered},
+  result = %*{"available": true, "file": fileJson(ctx.file),
     "record": ctx.file.record, "unit": {"time": "ms", "offset": ctx.offsetUnit},
     "timeBase": "pickMs, modelMs and residualMs are the record's file time; the plot draws a " &
       "pick at drawnPickMs = pickMs + alignMs + editShiftMs and the model at drawnModelMs = " &
@@ -572,7 +583,7 @@ func positionsOf(shown: openArray[int]; first, count: int): seq[int] =
 proc fileFacts(state: AppState; i, record: int): RecordFile =
   let s = state.sessions[i]
   result = RecordFile(id: int(s.id), firstTrace: s.base, record: record, derived: s.derived,
-    gathered: s.gathered)
+    gathered: s.gathered, cmpGather: s.isCmpGather)
   if s.gathered:
     result.sources = newSeq[string](s.len)
     result.sourceTraces = newSeq[int](s.len)
@@ -718,13 +729,13 @@ func geometryTable*(keys: openArray[TraceKeys]; traces: Slice[int]; ctx: Geometr
   elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
   elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
     $kept.len & " rows)"
-  if ctx.file.gathered:
+  if ctx.file.cmpGather: notes.add CmpNote
+  elif ctx.file.gathered:
     notes.add GatherNote
     notes.add "the geometry is the source's position on each row and the receiver's, the same " &
       "on every row"
   elif ctx.file.derived: notes.add DerivedNote
-  result = %*{"available": true, "file": {"id": ctx.file.id, "firstTrace": ctx.file.firstTrace,
-    "derived": ctx.file.derived, "receiverGather": ctx.file.gathered}, "record": ctx.file.record,
+  result = %*{"available": true, "file": fileJson(ctx.file), "record": ctx.file.record,
     "unit": {"coordinates": ctx.coordinateUnit, "offset": ctx.offsetUnit,
     "positionError": facts.unit}, "only": (if only.len == 0: "all" else: only),
     "columns": GeometryColumns, "rows": list, "summary": geometrySummary(keys, traces, facts),
@@ -762,7 +773,8 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
   let positionOn = mfPositionOff in state.settings.map.filters
   let judged = positionOn and q.key.file == state.sessions[i].id and q.key.gather == g and
     q.geometry.ready
-  if state.sessions[i].gathered: facts.why = GatherPositionWhy
+  if state.sessions[i].isCmpGather: facts.why = CmpPositionWhy
+  elif state.sessions[i].gathered: facts.why = GatherPositionWhy
   elif not judged:
     facts.why = "the position check has not run for this record: it runs while the map shows " &
       "its filter \"" & $mfPositionOff & "\" (`state`'s map options name the command)"

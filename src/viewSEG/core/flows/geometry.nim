@@ -12,29 +12,32 @@ import std/[importutils, intsets, options, os, sequtils, strutils, times]
 import parseSEG
 from ../agentlevels import knKeep
 from ../components import ckOther
+from ../joinedsurvey import surveySignature
 from ../filekinds import SeismicKinds, SignatureFileKinds
 from ../join import headerUnitOf
 from ../panels import MainPanel
 from ../selection import forgetGoneLayers, setHoverAt, setHoverPoints
 from ../spatial import x, y
-from ../survey import PointRef, PointRole, find, known, layers, len, loSurveyFile, loTraces,
+from ../survey import PointRef, PointRole, find, known, layers, len, loSurveyFile, loTraces, points,
   stationCount, tracesAt
 from ../surveyunit import SurveyUnit, suNotGiven, unitOfWord
-import ../[command, crsdef, filejobs, filesystem, inbox, jobs, log, project, reader,
+import ../[cmpgather, command, crsdef, edits, filejobs, filesystem, inbox, jobs, log, project, reader,
   receivergather, session, stationmoves, surveyjobs, underlays, underlaystate,
   underlaywork, viewport]
 import ../appstate
-import ../app/[crsstate, gatheredits, gathersources, surveystate]
+import ../app/[cmpgathers, crsstate, gatheredits, gathersources, surveystate]
 from ../reads/helpers import plural
-from ../reads/files import gatherOf, recordsAccess, shownTraces, surveyLoaded
+from ../reads/files import editsAt, gatherOf, recordsAccess, shownTraces, surveyLoaded, traceRules
 from ../reads/linking import noPointNote, pointsOfTrace
 from ../reads/panels import fileList, joinedOf, layerUnit, surveyPositionUnit, surveyLoading,
   surveyMatchable
 from ../reads/settings import keeps, stores
-from ../reads/survey import copyKept, crsLocked, differingUnits, fileCrsLockedWords, gridFolders,
+from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fileCrsLockedWords,
+    gridFolders,
   importing, keptPatched, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
-from base import enqueueMoves, followMap, ignore, newSource, putMoveBases, refuseBelowKeep,
+from base import enqueueMoves, followMap, holdGeometry, holdRef, ignore, newSource, putMoveBases,
+    refuseBelowKeep,
   release, show, watchOpen
 from files import gatherWords, indexCache, mirrorGather, noteSessionFiles, refuseSurveyWork,
   showListedShot, showReplacing
@@ -655,34 +658,34 @@ proc showPoints*(state: var AppState; cmd: Command) =
   if state.shownFile(k) != i: state.showReplacing(k, s.id, g)
   else: state.show(MainPanel, s.id, g)
 
-proc takeGathered*(state: var AppState; m: sink Msg) =
-  ## Takes the current gather job's answer and logs its message. It registers the gather
-  ## with its source files and, when there is a main panel, shows it there in place of what
-  ## that panel showed. Drops stale answers.
-  var s = move m.gathered
-  if m.job != state.gatherJob:
-    state.release(s)
-    return
+proc showGathered(state: var AppState; s: sink Session; looks: sink seq[SourceLook];
+    source, said: string) =
   if s.isNil:
-    state.log.add(sevWarning, "receiver gather", m.gatherSaid)
-    return
-  let id = SessionId(state.nextFile)
-  inc state.nextFile
-  s.register(id, state.nextBase)
-  state.nextBase += s.len
-  state.sessions.add s # (no identity, recent file or map position: it is no file)
-  let i = state.sessions.high
-  var looks = move m.gatherLooks
-  state.noteSessionFiles(looks)
-  state.gatherEdits.seen(looks, state.edits, state.parked) # (a source rewritten leaves the old)
-  state.gatherSources.bindGather(state.sessions[i].path, move looks)
-  state.mirrorGather(i) # (its edits are its files')
-  state.putMoveBases(id, state.sessions[i].gatherMoved)
-  state.enqueueMoves(id) # (a move may have changed while it was gathered)
-  state.log.add(sevInfo, "receiver gather", m.gatherSaid & state.gatherWords(i))
-  state.watchOpen()
-  let k = state.findPanel(MainPanel)
-  if k >= 0: state.showReplacing(k, id, 0)
+    state.log.add(sevWarning, source, said)
+  else:
+    let id = SessionId(state.nextFile)
+    inc state.nextFile
+    s.register(id, state.nextBase)
+    state.nextBase += s.len
+    state.sessions.add s # (no identity, recent file or map position: it is no file)
+    let i = state.sessions.high
+    state.noteSessionFiles(looks)
+    state.gatherEdits.seen(looks, state.edits, state.parked) # (a source rewritten leaves the old)
+    state.gatherSources.bindGather(state.sessions[i].path, move looks)
+    state.mirrorGather(i) # (its edits are its files')
+    state.putMoveBases(id, state.sessions[i].gatherMoved)
+    state.enqueueMoves(id) # (a move may have changed while it was gathered)
+    state.log.add(sevInfo, source, said & state.gatherWords(i))
+    state.watchOpen()
+    let k = state.findPanel(MainPanel)
+    if k >= 0: state.showReplacing(k, id, 0)
+
+proc takeGathered*(state: var AppState; m: sink Msg) =
+  ## Opens the current receiver gather's answer and releases any stale session.
+  if m.job == state.gatherJob:
+    state.showGathered(move m.gathered, move m.gatherLooks, "receiver gather", m.gatherSaid)
+  else:
+    state.release(move m.gathered)
 
 proc startReceiverGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
@@ -741,3 +744,57 @@ proc startReceiverGather*(state: var AppState; cmd: Command) =
   state.gatherJob = state.jobs.submit(gatherSpec(ask), gatherWork(ask, state.inbox.poster))
   if not relations.isNil: # (the work reads them through a pointer)
     state.survey.batchSurvey.held.add (state.gatherJob, relations)
+
+proc cmpUnit(state: AppState): SurveyUnit =
+  result = if state.project.doc.crs.isSome: unitOfWord(state.project.doc.crs.get.unit)
+           else: suNotGiven
+  if result == suNotGiven: result = state.surveyPositionUnit
+
+proc followCmpGrid*(state: var AppState) =
+  ## Prepares the map's grid for the CMP command after the survey or bin sizes change.
+  if state.inProject:
+    if state.cmpUnit in {suDegrees, suArcSeconds, suDms}:
+      state.cmpGathers.cancel(state.jobs)
+    else:
+      template doc: untyped = state.project.doc
+      let pending = state.cmpGathers.follow(state.jobs, state.inbox, state.survey.layers,
+        doc.foldAlong, doc.foldAcross)
+      state.holdRef(pending.job, pending.source)
+
+proc startCmpGather*(state: var AppState; cmd: Command) =
+  ## Collects the labelled bin from the current Files list on a background job.
+  let unit = state.cmpUnit
+  template doc: untyped = state.project.doc
+  var ask = CmpGatherAsk()
+  let why = state.cmpGathers.prepare(cmd, state.inProject,
+    surveySignature(state.survey.layers), doc.foldAlong, doc.foldAcross, unit, ask)
+  if why.len > 0:
+    state.ignore(cmd, why)
+  else:
+    for i in 0..<state.fileList.entries.len:
+      template file: untyped = state.fileList.entries[i]
+      if file.kind in SeismicKinds - SignatureFileKinds:
+        ask.files.add CmpGatherFile(path: file.path, size: file.size,
+          kills: state.editsAt(file.path).shown.lists[teKilled])
+    if ask.files.len == 0:
+      state.ignore(cmd, GatherNoFiles)
+    else:
+      ask.options = state.joinOptions
+      ask.moves = state.stationMoves
+      ask.rules = state.traceRules
+      ask.cacheDir = state.indexCache
+      ask.access = state.recordsAccess
+      let job = state.cmpGathers.start(state.jobs, state.inbox, state.log, ask)
+      state.holdGeometry(job, state.cmpGathers.geometry)
+
+proc takeCmpMail*(state: var AppState; m: sink Msg) =
+  ## Takes a prepared grid or opens a gather through the common source-backed session path.
+  case m.kind
+  of mkCmpGrid: state.cmpGathers.takeGrid(move m)
+  of mkCmpGathered:
+    state.followCmpGrid()
+    if state.cmpGathers.current(m.job):
+      state.showGathered(move m.gathered, move m.gatherLooks, "CMP gather", m.gatherSaid)
+    else:
+      state.release(move m.gathered)
+  else: discard

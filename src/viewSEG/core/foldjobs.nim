@@ -420,7 +420,7 @@ proc surveyFoldGrid*(s: Survey; along, across: float64): Option[Binning] =
   if rel.isNil: return none(Binning)
   try:
     let g = geometryOf(addr rel[], stations)
-    some(surveyGrid(g, binInline = along, binCrossline = across))
+    surveyFoldGrid(g, along, across)
   except ValueError:
     none(Binning)
 

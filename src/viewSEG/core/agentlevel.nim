@@ -164,6 +164,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOwnPosition: nLook,
     ckPickVerdict: nKeep,
     ckReceiverGather: nChange,
+    ckCmpGather: nChange,
     ckImportShotLog: nKeep,
     ckAnswerShotImport: nNever,
     ckClearShotLog: nKeep,

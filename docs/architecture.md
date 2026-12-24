@@ -467,9 +467,9 @@ a file is being checked (`refusesEdits`), and handles completion of file-memory,
 and edit-export jobs (`endMemoryWork`). It lists remembered files on a job (`listMemory`,
 `takeMemoryList`) and checks their locations by folder (`takeLooked`, `followMemoryLook`).
 The records flow handles edits to the traces shown in a panel (`editTraces`). For a
-receiver gather, it applies edits to the source files and queues kept edits together
+receiver or CMP gather, it applies edits to the source files and queues kept edits together
 (`editGather`). During each inbox drain, it checks for changes to source edits and
-refreshes open receiver gathers (`followGatherSources`).
+refreshes open gathers (`followGatherSources`).
 The records flow exports kept edits to a file (`exportEdits`, `takeEditsList`) and applies
 imported lists or earlier offers to the open file in one undo step (`importEdits`,
 `takeImported`).
@@ -1090,6 +1090,12 @@ so the wait the user notices is never behind a long job.
   and the job's thread feeds them, in file order, to one `jobcountrows` build for the whole
   selection, fold included when a grid is given. A receiver split over several files is then one
   receiver. The report is the same with or without them; a mixed selection gives no rows.
+- `core/app/cmpgathers` prepares the fold map's grid and joined geometry on a background job
+  when the survey or project bin sizes change. The job borrows the loaded station tables until
+  its work ends. `cmp gather` checks the labelled bin against that grid before starting the
+  gather job. Leaving the project cancels both kinds of work, and only the current gather can
+  open in the panel. The receiver and CMP flows register their in-memory records and bind
+  source keys to edits and picks through the same code.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
   survey fold bin in memory, keeping source trace indices and kill marks. On a line or a grid
   it sorts by unsigned distance between the source and receiver after the join and any station
@@ -2216,7 +2222,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   left out of a read and logged, including a source or verdict with a noncanonical
   spelling. The content's other marks are still read.
   An agent keeps a mark with the `pick verdict` command (`core/app/pickstate`, at keep):
-  one trace of the record a panel shows. For a receiver gather, `core/flows/records`
+  one trace of the record a panel shows. For a receiver or CMP gather, `core/flows/records`
   resolves the source file trace and content from the matching open file or the gather's
   edits and source lookup. If an open file has no content yet, the verdict waits
   by path for `makeContent` and is handed on only when that request can bind the file
@@ -2226,14 +2232,14 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   Outstanding writes are matched to the previous mark by content and file trace
   across panels. The picks table keeps its last completed marks snapshot while the
   same content refreshes. Replacement answers need a current read of that content.
-  With a receiver gather on display, the frame loop reuses the contents in the
+  With a receiver or CMP gather on display, the frame loop reuses the contents in the
   marks read table while the database, visible gather sessions and shot contents,
   and the source binding, gather edit content and remembered-file revisions match.
   The frame compares the remembered-file revision without visiting the entries,
   and compares the visible keys in place. A refresh or retry can still send a
   read on that frame. Answers find their content by request id.
   An override must lie within the source trace's sample times. A shot record uses
-  its in-memory index. A receiver gather keeps each trace's original span alongside
+  its in-memory index. A receiver or CMP gather keeps each trace's original span alongside
   the source file trace number before padding, cutting or shifting the samples.
   `state` supplies the project's own store id only when that database is active.
   Picks left visible while a new guide runs or after it fails cannot be judged.

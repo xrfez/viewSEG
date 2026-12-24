@@ -912,6 +912,7 @@ proc main*() =
       # (no seismic file is listed here: ignored, in words)
       st.agent(%*{"kind": "receiver gather", "gatherLine": 100, "gatherPoint": 105,
         "gatherComponent": 1, "gatherKind": "hydrophone"})
+      st.agent(%*{"kind": "cmp gather", "cmpInline": 1, "cmpCrossline": 1})
       st.agent(%*{"kind": "trace rule", "ruleLine": 1001, "rulePoint": 101, "ruleIndex": 1,
         "ruleComponent": 12, "ruleKind": "killed", "ruleOn": true, "ruleFrom": 1772323230})
       st.agent(%*{"kind": "trace rule", "ruleLine": 1001, "rulePoint": 101, "ruleIndex": 1,

@@ -72,8 +72,8 @@ const
     ## a sensor (`ckSensor`) is kept in the same way and only changes the readout;
     ## an agent's pick verdict (`ckPickVerdict`) is kept in the project's records database,
     ## never in a seismic file, and changes nothing shown;
-    ## `ckOwnPosition` only reads. A receiver gather (`ckReceiverGather`) is made in memory
-    ## from the listed files, read-only, and writes nothing. An underlay (`ckUnderlay`): below
+    ## `ckOwnPosition` only reads. Receiver and CMP gathers are made in memory from the
+    ## listed files and write nothing. An underlay (`ckUnderlay`): below
     ## keep an agent cannot change an underlay the project keeps and its own underlays last the
     ## session; at keep an agent's fade or hide lasts the session, its add, move, remove and
     ## Find are kept. With no project, an agent changes only the show and the opacity of one

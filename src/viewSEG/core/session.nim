@@ -120,6 +120,7 @@ type
       ## this view's count in the raw session's `openViews`
     gatherTitle: string
       ## Title of a receiver or CMP gather (`asGathered`), empty otherwise.
+    cmpGather: bool
     gatherPaths: seq[string]
       ## Source files of a receiver or CMP gather, each once.
     gatherFile: seq[int32]
@@ -368,6 +369,10 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   s.gatherBases = moved
   s.gatherScale = offsetScale
 
+proc markCmpGather*(s: Session) =
+  ## Identifies an assembled gather session as a CMP bin.
+  s.cmpGather = true
+
 proc markStoredHeaders(facts: var FileFacts) =
   ## Binary and general-header rows are the raw file's. `facts.rows` groups
   ## them by `blockName` (`binary`, `gh1`, ...). Their descriptions say stored,
@@ -484,6 +489,10 @@ func diskPath*(s: Session): string {.inline.} =
   if s.origin.len > 0: s.origin else: s.path
 func gathered*(s: Session): bool {.inline.} = not s.isNil and s.gatherTitle.len > 0
   ## Whether `s` is a receiver or CMP gather made in memory from source files' traces.
+func isCmpGather*(s: Session): bool {.inline.} =
+  ## Whether the open session `s` is a CMP gather.
+  s.cmpGather
+
 func gatherSource*(s: Session; trace: int): string =
   ## Source file path for trace `trace` of a receiver or CMP gather.
   ## Empty for another session or an out-of-range trace.

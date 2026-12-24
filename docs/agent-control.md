@@ -902,6 +902,29 @@ During a project's opening check, the refusal says “The project's survey is be
 try again in a moment”. If Open, Browse or a drop needs to identify the file first,
 Messages gives the reason captured at the request once it identifies a survey file.
 
+### CMP gathers
+
+At **change**, `cmp gather` opens an in-memory gather from the seismic files in the Files list.
+Use the inline and crossline labels from the fold map. Both start at 1, and the grid uses the
+project's fold bin sizes. For example, ask for the vertical traces of inline 12, crossline 4:
+
+```json
+{"kind":"cmp gather","cmpInline":12,"cmpCrossline":4,"cmpKind":"vertical"}
+```
+
+Leave the component fields out to gather every component. `cmpKind` accepts `hydrophone`,
+`vertical`, `inline` and `crossline`. A `cmpComponent` number from 0 to 255 needs a sensor kind
+or family, as for a receiver gather. `cmpFamily` names the source trace's format when it is
+known. Use `cmpComponent: -1` for any component. Messages gives
+the grid range if a bin is out of range and explains when a project with a survey, survey
+relations or a coordinate system in length units is needed. If the survey or its bin sizes
+just changed, wait for “Lay out the CMP bins” before asking for a gather.
+
+The gather uses station moves and trace rules in effect when requested. Killed traces stay in
+the gather and carry the K mark. Source edits and [pick verdicts](#verdicts-on-a-gather) work as
+on a receiver gather, including the check for a source that has changed on disk. A new request
+replaces a pending CMP gather. Leaving the project cancels its pending gather.
+
 ### Paths
 
 The paths in commands are the program's, on the computer it runs on, which is not always
@@ -973,17 +996,18 @@ without `parts`, and when `picks` or `geometry` is named and the choice is not o
   is false and `positionError` is null) and `exceedsTolerance`. The
   offset's unit is the file's, or the survey's when a join replaced the offsets.
 
-Both tables also work on a receiver gather (the overlay on, as for any record) and every row
-then says where its trace came from: `sourceFile` (the shot file's path as the program holds it,
+Both tables also work on receiver and CMP gathers (the overlay on, as for any record). Every
+row gives the trace's `sourceFile` (the shot file's path as the program holds it,
 so two files of one name in different folders differ), `sourceTrace` (its 0-based index in that
 file; the shot files are not open, so it is not a survey-wide id) and `shotTime` (UTC seconds from the headers; any file's rows have this column),
 beside `srcLine` and `srcPoint`, the shot's source station, so a flagged row reads "this
-receiver is bad on shot A". The answer's `file` has `receiverGather` true and its note says the
-traces are picked as one record by offset, with shot statics not removed. In `geometry` the
-source's position changes from row to row and the receiver's is the same on every row;
-`positionsFrom` says the positions are the shot files' (the survey's where they were joined to
-it). The position check of the map's filter does not run on a gather: `positionError` is null
-and `positionCheck` says why. A correlated view gives picks on its listen-time samples.
+receiver is bad on shot A". The answer's `file` has `receiverGather` true for a receiver gather
+or `cmpGather` true for a CMP gather. The traces are picked as one record by offset, with shot
+statics still in the samples. In `geometry`, the receiver position is shared across the rows
+of a receiver gather. A CMP gather reports both positions for each row. `positionsFrom` names
+the shot files as the origin of the positions, including positions brought in by the survey
+join. The position check of the map's filter does not run on a gather. `positionError` is null
+and `positionCheck` gives the reason. A correlated view gives picks on its listen-time samples.
 
 Each trace's `marks` cell is an array of stored first-break judgments and overrides from
 the project's records database. It has at most one object per `source` (`user` or `agent`).
@@ -1000,7 +1024,7 @@ first read is due or in flight, or `whyNot` with the reason in `marks.whyNot`. A
 the same content keeps the last completed read visible until the refresh answers. If the
 marks are unchanged, the rows and revision stay the same. An empty cell in a ready table
 means the read found no marks for that trace. Only confirmed content is read, so a changed
-file has no marks from the previous content. Receiver gathers read stored marks from their
+file has no marks from the previous content. Receiver and CMP gathers read stored marks from their
 source files.
 
 #### Verdicts on a gather
@@ -1115,7 +1139,8 @@ keeps rows with at least one stored mark, including stale ones. With no row to g
 answer says why in `why` (`available` false): no record shown, the overlay off, the first
 breaks being made or failed, no model for a judgement, a position check that did not run, a job
 that has the file to itself (a join changes its keys on a job: call `wait`). Trace ids are the
-shown file's own: a derived file (a receiver gather, a correlated view) has ids of its own, and
+shown file's own: a derived file (a receiver gather, a CMP gather, or a correlated view) has
+ids of its own, and
 `file` says so. A 10 000-trace record is answered on the UI thread in about 10 ms with a page of 200 rows and 20 ms with 2000.
 
 Check the picks of this record (the numbers below are illustrative, not real output):
@@ -1539,6 +1564,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `own position` | look | yes |
 | `pick verdict` | keep | yes |
 | `receiver gather` | change | yes |
+| `cmp gather` | change | yes |
 | `import shot log` | keep | yes |
 | `answer shot import` | never | no |
 | `clear shot log` | keep | yes |

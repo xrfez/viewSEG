@@ -18,7 +18,7 @@ import records/[storeprotocol, storethread]
 import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
-import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits,
+import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject, gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
   messagefile, namedfiles, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
@@ -453,6 +453,7 @@ type
       ## the slice by shot log under way; `NoJob` for none
     gatherJob: JobId = NoJob
       ## the receiver gather being collected; `NoJob` for none
+    cmpGathers: CmpGathers
     gatherSources: GatherSources
       ## the source files of each receiver gather open, and what is remembered of each
     gatherEdits: GatherEdits ## the edits made on receiver gathers: history and the write

@@ -153,7 +153,7 @@ including [SNR figures for each receiver and shot](docs/project.md#the-projects-
 [File memory](docs/project.md)
 shows how many pick marks each file keeps before you remove records. The
 [agent's picks table](docs/agent-control.md#picks-and-geometry-as-numbers) shows the stored
-marks on the displayed record or receiver gather.
+marks on the displayed record, receiver gather or CMP gather.
 Reopening restores the survey from that database. After a project folder
 moves on the same computer, viewSEG offers to reuse its database only if it can be moved
 into place. You confirm the move, and Messages explains any failure.
@@ -233,7 +233,8 @@ viewSEG is released often. Later:
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant work the running program while
-  you watch. Agent control is off by default and local only.
+  you watch. Agent control is off by default and local only. It can open a
+  [CMP gather by fold-map bin](docs/agent-control.md#cmp-gathers).
   [MCP prompts](docs/agent-control.md#shipped-prompts) offer guides to first-break QC,
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.
