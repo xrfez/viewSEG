@@ -1141,13 +1141,16 @@ so the wait the user notices is never behind a long job.
   trace later as in the display. Traces with their own filter go into the stack unfiltered,
   after the other traces of their file, and are counted in the summary once they are added.
   When any bin has fold, processSEG's `writeStack` writes one SEG-Y trace per bin in order,
-  with survey coordinates and maximum sample fold. Empty bins have dead traces. The caller
-  supplies the output folder and a file name stem giving the line and velocity. The job
-  creates the folder, writes a private part beside the destination, then moves it to the
-  first free name (`stem.sgy`, `stem 2.sgy`, …) without overwriting another file. A cancel
-  during the write takes effect before publication. A failure or cancellation removes the
-  part. The reply gives the summary and a path to open as an ordinary file. With no fold
-  the path is empty and no file is written.
+  with the bin numbers, positions and start time from the stack keys and the maximum sample
+  fold. Empty bins have dead traces. When SEG-Y rounds the start, the summary gives both
+  the exact and written times. It identifies a centre at (0, 0), which the reader treats
+  as an unknown position. The caller supplies the output folder and a file name stem
+  giving the line and velocity. The job creates the folder, writes a private part beside
+  the destination, then moves it to the first free name (`stem.sgy`, `stem 2.sgy`, …)
+  without overwriting another file. A cancel during the write takes effect before
+  publication. A failure or cancellation removes the part. The reply gives the summary
+  and a path to open as an ordinary file. With no fold the path is empty and no file is
+  written.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued

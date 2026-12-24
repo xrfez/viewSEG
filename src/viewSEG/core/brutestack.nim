@@ -21,7 +21,7 @@ type
 
   BruteStackFile* = object
     ## One recording and its own edits.
-    path*: string     ## Opened read-only. Its file name stands in the summary.
+    path*: string     ## Opened read-only. The summary names up to five skipped files.
     kills*: seq[int]  ## Ascending source trace indices.
     edits*: FileEdits ## Additional kills, reversals, time shifts and own filters.
 
@@ -29,25 +29,25 @@ type
     ## Inputs for one line of the survey fold grid.
     files*: seq[BruteStackFile]         ## Files in accumulation order.
     survey*: ptr SurveyGeometry         ## Read-only. The caller holds it until work returns.
-    options*: JoinOptions
-    moves*: StationMoves
-    grid*: Binning
-    line*: StackLine
+    options*: JoinOptions               ## How to join survey positions to the recording's keys.
+    moves*: StationMoves                ## Station positions applied after the survey join.
+    grid*: Binning                      ## The project's survey fold grid.
+    line*: StackLine                    ## The row, column or whole 2D line to stack.
     component*: Option[TraceSensor]     ## None selects all components.
-    rules*: TraceRules
+    rules*: TraceRules                  ## Project kills, reversals and filters by station.
     projectUnit*: SurveyUnit            ## Distance unit of coordinates and velocities.
     velocity*: seq[VelocityKnot]        ## Increasing positive times in ms, positive RMS velocities.
     stretchMute*: float64 = 0.3         ## Maximum fractional stretch. Inf disables the mute.
     folder*: string                     ## Output folder, created when a bin has fold.
     stem*: string                       ## File name with line and velocity, without .sgy.
-    cacheDir*: string
+    cacheDir*: string                   ## Recording index folder. Empty disables caching.
     memoryBudget*: int64 = 1'i64 shl 30 ## Bytes.
     workers*: Positive = 1              ## Sample prefetch and correction workers.
 
   BruteStackResult* = object
     ## The completed stack and its findings.
     path*: string       ## New SEG-Y file, empty when no bin has fold.
-    said*: string       ## What was stacked, then what was left out and from which files.
+    said*: string       ## Trace counts, omitted recordings and limits of the written headers.
     filesStacked*: int  ## Files that gave at least one trace to the stack.
     tracesStacked*: int ## Traces added over all bins.
     binsWithFold*: int  ## Live bins. The file also has a dead trace for each empty bin.
@@ -342,13 +342,34 @@ proc claimPart(base: string): string =
     if fs.createExclusive(path):
       return path
 
-proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit) =
+proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit): string =
   let system = case unit
     of suMetres: 1'i16
     of suFeet, suUsFeet: 2'i16
     else: 0'i16
   let log = writeStack(part, stack, SegyOutputOptions(measurementSystem: system))
   checkFatal(log)
+
+  # All bins share one delay. Read its representation once, without duplicating the
+  # writer's choice of SEG-Y time scalar or building an index for the section.
+  fs.mappedRead(part, headers = true)
+  let src = openMemFileSource(part)
+  defer: src.close()
+  var reader = openSegy(src, headersOnly = true)
+  var trace: SegyTrace
+  if not reader.readTrace(trace):
+    raise newException(IOError, "Cannot read the first trace of the written stack.")
+  let delay = reader.file.traceKeys(trace).t0Ms
+  result = ""
+  if abs(delay - stack.startMs) > 1e-6:
+    result.add " The stack starts at " & $round(stack.startMs, 6) & " ms. SEG-Y stores " &
+      $delay & " ms."
+  for i in 0..<stack.binning.len:
+    let loc = stack.binning.location(i)
+    if loc.x == 0 and loc.y == 0:
+      result.add " The centre of trace " & $(i + 1) &
+        " is (0, 0). The reader treats that position as unknown."
+      break
 
 proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
     headers: Binning; file: var SeismicFile; picked: var array[bool, Selection];
@@ -433,6 +454,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
   ## extend the window. The budget is checked from keys alone. Files stack in list order.
   ## Counts listed files that gave no trace and names up to five with their first read error.
   ## A recording that changes between passes or during accumulation fails the job.
+  ## Reports a start rounded by SEG-Y and a bin centre read as unknown at (0, 0).
   ## Writes all bins to the first free `stem.sgy`, `stem 2.sgy`, ... in `folder` when any
   ## bin has fold. The caller keeps target alive until work returns. A failed or cancelled
   ## job gives no reply.
@@ -491,7 +513,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       raise newException(JobCancelledError, "cancelled")
     var answer = BruteStackResult()
     let base = mine.folder / mine.stem
-    var part = ""
+    var part, precision = ""
     defer:
       if part.len > 0: fs.removeFile(part)
     if ready.len > 0:
@@ -579,10 +601,10 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               fs.createDir(mine.folder)
               part = claimPart(base)
               ctx.setPhase "writing the stack"
-              writeSection(part, stack, mine.projectUnit)
+              precision = writeSection(part, stack, mine.projectUnit)
             except CatchableError as e:
               raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
-    answer.said = summary(answer, title, mine.files, findings, axis.dt)
+    answer.said = summary(answer, title, mine.files, findings, axis.dt) & precision
     clearCycleRoots()
     ctx.setPhase "publishing the stack"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")

@@ -12,7 +12,9 @@
 ## the first error lost the reader's reason. Counting files with contributions hid names.
 ## Skipping a changed input between passes published a partial sum. Without the final
 ## stamp or cut check the job missed a change or lost the reason. Counting filters before the
-## stack counted a trace that never entered it.
+## stack counted a trace that never entered it. Omitting the exact start and position
+## left an unrepresentable half millisecond and a bin at the origin unexplained.
+## Bypassing the header read check published a section missing its first trace.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -350,6 +352,32 @@ proc main*() =
     doAssert got.tracesStacked == 1 and got.opened.file.traceKeys(0).t0Ms == 0 and
       "unknown start used as 0 ms" in got.said, "the unknown start was not used as zero"
 
+  block headerPrecision:
+    let path = dir / "late.sg2"
+    var header = initSeg2File()
+    header.traceCount = 1
+    var writer = openSeg2Writer(path, header)
+    var trace = Seg2Trace(formatCode: 4)
+    trace["DELAY"] = "4.0005"
+    trace["SAMPLE_INTERVAL"] = "0.0005"
+    trace["SOURCE_LOCATION"] = "-1 0 0"
+    trace["RECEIVER_LOCATION"] = "1 0 0"
+    writer.writeTrace(trace, newSeqWith(501, 1'f32))
+    writer.close()
+    var late = ask
+    late.files = @[BruteStackFile(path: path)]
+    late.grid = gridBinning(0, 0, 90, 200, 200, 1, 1, firstInline = 11, firstCrossline = 21)
+    let got = jobs.collect(late)
+    doAssert got.info.state == jsDone and got.answer.binsWithFold == 1,
+      got.info.error & got.answer.said
+    let section = got.answer.opened
+    let k = section.file.traceKeys(0)
+    doAssert k.inline == 11 and k.crossline == 21 and k.intervalUs == 500
+    doAssert "4000.5 ms" in got.answer.said and $k.t0Ms & " ms" in got.answer.said,
+      "the exact and written starts were lost " & got.answer.said
+    doAssert "trace 1" in got.answer.said and "(0, 0)" in got.answer.said,
+      "the origin was lost " & got.answer.said
+
   block timingAndUnreadable:
     var mixed = ask
     let source = Input(record: 3, channel: 1, centre: 1000, north: 1000)
@@ -615,6 +643,21 @@ proc main*() =
       let got = jobs.collect(limited)
       doAssert got.info.state == jsFailed and got.replies == 0 and empty(limited.folder),
         "a short write left output or sent an answer " & got.info.error
+
+  block incompleteSection:
+    var incomplete = ask
+    incomplete.folder = dir / "incomplete"
+    let part = incomplete.folder / (incomplete.stem & ".part")
+    fault(part, fkHang, {foHeaders})
+    defer: release(part)
+    var got: Run
+    let id = jobs.submit(bruteStackSpec(incomplete), bruteStackWork(incomplete, addr got, receive))
+    doAssert waitUntil(hung() > 0), "stack did not check its header"
+    writeFile(part, readFile(part).substr(0, 3599))
+    release(part)
+    let info = jobs.done(id)
+    doAssert info.state == jsFailed and "first trace" in info.error and got.replies == 0 and
+      empty(incomplete.folder), "a section without a first trace was published"
 
   block cancelledPublication:
     for phase in ["writing the stack", "publishing the stack"]:
