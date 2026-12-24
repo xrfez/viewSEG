@@ -262,9 +262,10 @@ drawing unless frozen, and a plot window whose file is closed keeps its curves a
 until the file is shown again.
 Cross-correlation, Envelope and Vibrator signature windows using the record's own
 reference keep their plots. A deletion notice in Cross-correlation or Vibrator signature
-goes away with the first result worked out after the deletion, whichever reference it uses. A
-Vibrator signature that is not frozen is worked out again at once, against the recorded
-reference, or the aux reference.
+goes away with the first result worked out after the deletion, whichever reference it uses.
+When the chosen reference is deleted, a frozen Vibrator signature shows the notice if its
+result names that reference. An unfrozen Vibrator signature with its file open is worked out
+again at once against the recorded reference or the aux reference.
 
 ## Store a trace
 

@@ -47,7 +47,9 @@ type
     goneNote*: string
       ## set when the window's reference was deleted: one sentence, the name; "" once an
       ## answer asked for after the deletion is taken
-    goneGen*: uint64 ## the newest request's gen when `goneNote` was set by a deletion
+    goneGen*: uint64
+      ## The newest Vibrator signature request's gen when deletion set `goneNote`.
+      ## Cross-correlation rejects older answers through `since`.
     result*: AnalysisResult ## the newest answer taken in
     asked*: uint64 ## the newest request's gen
     since*: uint64 ## answers to requests from before this are not its

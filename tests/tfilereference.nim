@@ -12,6 +12,9 @@
 ## Following a new choice after close used to name it on an empty correlation.
 ## Following the project's choice after close erased its plots, including an Envelope whose
 ## reference was refused or whose Phase setting changed after close.
+## Sending a deletion notice to every frozen Vibrator signature set to the project's
+## reference marked a result made with a different sweep.
+## Draining a late analysis answer before checking the close replaced the close reason.
 ## With no plots condition, a choice erased the curves. With no choice change condition,
 ## a rename changed an empty window's refusal even though the choice stayed the same.
 ##
@@ -245,7 +248,6 @@ proc main*() =
   block a_file_closed_before_the_first_answer:
     # A later choice gives both empty windows the missing-file reason.
     withFixtures fx:
-      privateAccess(AppState)
       var st = initAppState()
       let base = st.openArchived(fx, fx.vibFourSegy())
       let sweepA = st.generate("sweep A")
@@ -257,13 +259,10 @@ proc main*() =
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[st.plots.high].id,
           plotParams: params)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      var mail: seq[Msg] = @[]
-      st.inbox.drainInto(mail) # an answer may have been posted already: it is lost here
-      for m in mail.mitems:
-        if m.kind != mkAnalysis: st.inbox.poster.post move m
-      doAssert st.settle(st.sessions.len == 0)
+      doAssert st.sessions.len == 0
       const closed = "its file was closed"
-      for w in 0..1: doAssert st.plots[w].result.problem == closed, st.plots[w].result.problem
+      for w in 0..1:
+        doAssert st.plots[w].result.problem == closed, "the close reason changed for window " & $w
       st.apply Command(kind: ckSelectReference, refId: sweepA)
       for w in 0..1:
         doAssert st.plots[w].result.problem == NoFilePilot, st.plots[w].result.problem
@@ -456,6 +455,36 @@ proc main*() =
       for w in 0..1:
         doAssert st.referenceRow(w).value == ProjectReferencePrefix & "sweep A"
         doAssert st.referenceRow(w).available
+      discard st.shutdown()
+
+  block a_frozen_vibrator_notices_only_the_deletion_of_its_reference:
+    withFixtures fx:
+      var st = initAppState()
+      let base = st.openArchived(fx, fx.vibFourSegy())
+      let sweepA = st.generate("sweep A")
+      let sweepB = st.generate("sweep B")
+      const names = ["sweep A (archive)", "", "sweep B (archive)"]
+      for w, choice in [sweepA, "", sweepB]:
+        st.apply Command(kind: ckSelectReference, refId: choice)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[base, base + 1, base + 2, base + 3])
+        doAssert st.settle(st.answered(w) and st.plots[w].result.plots.len > 0)
+        doAssert st.plots[w].reference == names[w], st.plots[w].reference
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id,
+          plotParams: st.plots[w].params, plotFrozen: true)
+
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.sessions.len == 0
+      let before = (0..2).mapIt(st.shown(it))
+      st.apply Command(kind: ckDeleteReference, refId: sweepB)
+      doAssert st.settle(st.chosenReference == "")
+      for w in 0..1:
+        doAssert st.shown(w) == before[w],
+          "deleting sweep B changed frozen Vibrator signature window " & $w
+      doAssert st.plots[2].goneNote == referenceGone("sweep B") &
+        " The choice is the recorded reference, or the aux reference.", st.plots[2].goneNote
+      doAssert st.plots[2].reference == names[2] and
+        st.plots[2].result.plots.len == before[2].plots
       discard st.shutdown()
 
   block a_deleted_reference_leaves_with_its_result:

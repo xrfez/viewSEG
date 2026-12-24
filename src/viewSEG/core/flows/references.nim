@@ -177,7 +177,8 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
     elif state.plots[w].view == avCorrelation and not state.plots[w].frozen and
         not state.plots[w].params.fileReference:
       state.showCorrelationProblem(w, sentence, name)
-    elif state.plots[w].view == avVibrator and state.plots[w].params.projectReference:
+    elif state.plots[w].view == avVibrator and state.plots[w].params.projectReference and
+        (not state.plots[w].frozen or state.plots[w].reference == name & " (archive)"):
       state.plots[w].goneNote = sentence &
         " The choice is the recorded reference, or the aux reference."
       state.plots[w].goneGen = state.plots[w].asked
