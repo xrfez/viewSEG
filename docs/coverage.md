@@ -39,7 +39,7 @@ next part's.
 
 Capabilities are the rows below, each counted by the first part of its status ("in part": built, with a part still planned or to plan). Names are the names each library exports, enum values not counted, each at the most advanced status of the rows that name it.
 
-| Status | parseSEG 0.27.0: capabilities | names | processSEG 0.20.0: capabilities | names |
+| Status | parseSEG 0.28.0: capabilities | names | processSEG 0.20.0: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 74 (30 in part) | 263 | 62 (34 in part) | 355 |
 | `internal` | 25 | 82 | 10 | 94 |

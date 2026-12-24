@@ -3,7 +3,7 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "b0c84c20f3b43d1f3a874a80d9dde2fe08c439d7",
+      "commit": "ccfea65c06abd678066bdfd6d5c5209c4cf7ac02",
       "version": ""
     },
     "processSEG": {
@@ -111,13 +111,13 @@
     "nimJPEGio": {
       "dir": "$deps/nimjpegio",
       "url": "https://github.com/xrfez/nimJPEGio",
-      "commit": "97f0c07e5b7a9ffd233374032d6cf3f5a2e5fb05",
+      "commit": "fd4d24fb7acde33452ab25ecf1468d789d770715",
       "version": ""
     },
     "nimDeflate": {
       "dir": "$deps/nimdeflate",
       "url": "https://github.com/xrfez/nimDeflate",
-      "commit": "d774a6f09d045bb466755201744dbc1f84cd6a9b",
+      "commit": "a30dad8124aeddbb8b964ec095fcc29e2d561b9a",
       "version": ""
     }
   },
