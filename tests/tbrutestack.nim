@@ -4,13 +4,15 @@
 ## the section. Ignoring timing let incompatible traces reach the stack, and removing
 ## the budget check let it run. Ignoring the chunk callback kept decoding after cancel.
 ## Bypassing the publication check sent a cancelled answer.
-## A shift passed on without its sign turned moved the event the other way.
+## A shift passed on without its sign turned moved the event the other way. Without the
+## cut, empty and off-line findings a listed file was missing from the summary. Without the
+## check after the read, a file cut meanwhile was not named.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/[stack/binning, velocity/model]
-import viewSEG/core/[brutestack, cmpgather, components, edits, jobs, join, processing,
+import viewSEG/core/[brutestack, cmpgather, components, cutfile, edits, jobs, join, processing,
   receivergather, session, stationmoves, tracerules]
 import utils/[faultyfs, steps, waiting]
 
@@ -314,6 +316,57 @@ proc main*() =
     doAssert "without a position or offset" in part.answer.said,
       "a trace with only a midpoint lost its missing-offset count"
 
+  block everyFileAccountedFor:
+    let row = Input(record: 3, channel: 1, centre: 1000, north: 1000)
+    let whole = readFile(write(dir / "whole.sgy", @[row, row]).path)
+    let one = readFile(write(dir / "one.sgy", @[row]).path)
+    let traceBytes = whole.len - one.len
+    proc cutTo(name: string; bytes: string; size: int): BruteStackFile =
+      writeFile(dir / name, bytes[0..<size])
+      result = BruteStackFile(path: dir / name)
+    proc alone(f: BruteStackFile; component = none(TraceSensor)): BruteStackResult =
+      var pair = ask
+      pair.files = @[second, f]
+      pair.component = component
+      pair.cacheDir = dir / "indexes"
+      discard jobs.collect(pair)
+      result = jobs.collect(pair).answer # with the saved index, as a second stack reads it
+    let short = alone(cutTo("cut-second.sgy", whole, whole.len - traceBytes div 2))
+    doAssert short.tracesStacked == 3 and short.filesStacked == 2 and
+      "1 file cut short" in short.said and "cut-second.sgy (the file was cut short" in short.said,
+      "a file that lost its last trace was not named: " & short.said
+    for (name, size) in [("cut-samples.sgy", one.len - traceBytes div 2),
+        ("cut-header.sgy", one.len - traceBytes + 100)]:
+      let got = alone(cutTo(name, one, size))
+      doAssert got.tracesStacked == 2 and name & " (the file was cut short" in got.said,
+        "a file cut inside its only trace was not named: " & got.said
+    # Revision 2 with one trailer record declared and none there: every trace is whole.
+    var noTrailer = whole
+    noTrailer[3500] = '\2'
+    noTrailer[3531] = '\1'
+    let untailed = alone(cutTo("no-trailer.sgy", noTrailer, noTrailer.len))
+    doAssert untailed.tracesStacked == 4 and "no-trailer.sgy" notin untailed.said,
+      "a file without its trailer was said to be cut: " & untailed.said
+    let bare = alone(cutTo("bare.sgy", one, one.len - traceBytes))
+    doAssert "bare.sgy (without traces)" in bare.said, "an empty file was not named: " & bare.said
+    let elsewhere = alone(write(dir / "elsewhere.sgy", @[
+      Input(record: 3, channel: 1, centre: 1000, north: 800)]))
+    doAssert "1 file has no trace on the line." in elsewhere.said and
+      "elsewhere.sgy" notin elsewhere.said,
+      "a file off the line was not counted, or was named: " & elsewhere.said
+    let unplaced = alone(write(dir / "nowhere.sgy", @[
+      Input(record: 3, channel: 1, unplaced: true)]))
+    doAssert "nowhere.sgy (1 trace without a position" in unplaced.said and
+      "no trace on the line" notin unplaced.said,
+      "a file without positions was not named, or was also counted: " & unplaced.said
+    let other = alone(write(dir / "other.sgy", @[
+      Input(record: 3, channel: 1, centre: 1000, north: 1000, code: 13)]),
+      some(TraceSensor(kind: ckVertical)))
+    doAssert other.tracesStacked == 2 and
+      "other.sgy (without a live trace of the component)" in other.said,
+      "a file of another component was not named: " & other.said
+    doAssert "Findings" notin jobs.collect(ask).answer.said, "whole files got findings"
+
   block budgetBeforeSamples:
     var tight = ask
     tight.memoryBudget = 1
@@ -455,6 +508,31 @@ proc main*() =
       "cancelled stack sent an answer"
     doAssert chunks.load == 1, "stack kept decoding chunks after cancellation"
     moveFile(record.path, dir / "closed.sgy")
+
+  # Windows does not shrink a mapped file.
+  when not defined(windows):
+    block cutWhileStacking:
+      chunks.store(0)
+      releaseChunk.close()
+      setJobHook(countChunks)
+      defer:
+        releaseChunk.open()
+        setJobHook(nil)
+      var inputs: seq[Input] = @[]
+      for i in 0..600:
+        inputs.add Input(record: 1, channel: i + 1, centre: 1000, north: 1000)
+      let record = write(dir / "cut-later.sgy", inputs)
+      var pending = ask
+      pending.files = @[record, second]
+      var got: Run
+      let id = jobs.submit(bruteStackSpec(pending), bruteStackWork(pending, addr got, receive))
+      doAssert waitUntil(chunks.load > 0), "stack did not reach a sample chunk"
+      let bytes = readFile(record.path)
+      writeFile(record.path, bytes[0 ..< bytes.len * 3 div 5])
+      releaseChunk.open()
+      doAssert jobs.done(id).state == jsDone and
+        "cut-later.sgy" in got.answer.said and cutWords(false) in got.answer.said,
+        "a file cut while it was stacked was not named: " & got.answer.said
 
 when isMainModule:
   main()

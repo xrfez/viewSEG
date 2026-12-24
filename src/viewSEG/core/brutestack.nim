@@ -6,7 +6,7 @@ import parseSEG/io/memsource
 import parseSEG/model/[indexwalk, traceindex]
 import processSEG/[batch, core/rows, core/timeshift, stack/binning, stack/nmo, stack/stack,
   velocity/model]
-import cmpgather, edits, filejobs, filesystem, itempool, jobs, join, processing,
+import cmpgather, cutfile, edits, filejobs, filesystem, itempool, jobs, join, processing,
   receivergather, session, stationmoves, threads, tracerules, vendormaps
 
 type
@@ -75,6 +75,9 @@ type
   FileFindings = object
     counts: Counts
     unreadable: string
+    cut: string   ## Why the file's end is missing, "" for a whole file.
+    empty: string ## Why the file has no trace to look for on the line.
+    offLine: bool ## It has such traces and all are placed elsewhere.
     otherInterval: float64
 
   Pick = object
@@ -87,6 +90,9 @@ type
     picked: seq[Pick]
     stamp: FileInfo
     counts: Counts
+    cut: string
+    traces: int           ## In the file, of any kind.
+    selected, onLine: int ## Live traces of the component, and those of them in a bin of the line.
 
   ReadyFile = object
     index: int
@@ -219,13 +225,17 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
       clearCycleRoots()
     let file = s.filePtr
     discard it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
+    result.cut = cutTraceWhy(file[])
+    result.traces = file[].len
     let rulesKill = ask.rules.anyKill
     for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
+      inc result.selected
       if bin == cmpUnplaced:
         inc result.counts[NoPosition]
       else:
         let local = args.line.indexOnLine(bin)
         if local >= 0:
+          inc result.onLine
           let offset = key.cmpOffset
           let samples = int(file[].index.entries[t].numSamples)
           if cmpKilled(file[], t, input.kills, ask.rules, rulesKill) or
@@ -366,22 +376,36 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
     $answer.filesStacked & " files into " & $answer.binsWithFold & " bins with fold."
   var total: Counts
   var names: seq[string] = @[]
-  var unreadable, affected = 0
+  var unreadable, cut, empty, offLine, affected = 0
   for i, found in findings:
     let words = countWords(found.counts)
     for kind, n in found.counts: inc total[kind], n
     if found.unreadable.len > 0: inc unreadable
-    if words.len > 0 or found.unreadable.len > 0:
+    if found.cut.len > 0: inc cut
+    if found.empty.len > 0: inc empty
+    let named = words.len > 0 or found.unreadable.len > 0 or found.cut.len > 0 or
+      found.empty.len > 0
+    if not named and found.offLine: inc offLine
+    if named:
       inc affected
       if names.len < 5:
         var reasons = words
+        if found.empty.len > 0: reasons.add found.empty
+        if found.cut.len > 0: reasons.add found.cut
         if found.otherInterval > 0:
           reasons.add "other interval " & $(found.otherInterval / 1000) & " ms"
         if found.unreadable.len > 0:
           reasons.add "unreadable (" & found.unreadable & ")"
         names.add files[i].path.extractFilename & " (" & reasons.join(", ") & ")"
   var totals = countWords(total)
-  if unreadable > 0: totals.add $unreadable & " unreadable files"
+  if unreadable > 0:
+    totals.add $unreadable & (if unreadable == 1: " unreadable file" else: " unreadable files")
+  if cut > 0: totals.add $cut & (if cut == 1: " file cut short" else: " files cut short")
+  if empty > 0:
+    totals.add $empty & (if empty == 1: " file" else: " files") & " without a trace to stack"
+  if offLine > 0:
+    result.add " " & $offLine & (if offLine == 1: " file has" else: " files have") &
+      " no trace on the line."
   if totals.len > 0:
     result.add " Findings: " & totals.join(", ") & "."
     if total[Interval] > 0: result.add " Stack interval " & $(intervalUs / 1000) & " ms."
@@ -425,7 +449,16 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     ctx.setPhase "checking stack headers"
     proc prepare(i: int; outcome: sink ItemOutcome[FileScan]) {.gcsafe.} =
       if outcome.ok:
-        findings[i].counts = outcome.value.counts
+        template read: untyped = outcome.value
+        findings[i].counts = read.counts
+        findings[i].cut = read.cut
+        findings[i].offLine = read.onLine == 0
+        if read.traces == 0:
+          if read.cut.len == 0: findings[i].empty = "without traces"
+        elif read.selected == 0:
+          findings[i].empty =
+            if mine.component.isSome: "without a live trace of the component"
+            else: "without a live trace"
         if axis.planAxis(outcome.value.picked, findings[i]):
           ready.add ReadyFile(index: i, stamp: outcome.value.stamp)
       elif outcome.failure.cancelled:
@@ -481,6 +514,9 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
           counted[Decode] = acc.failed - failed
           counted[Muted] = acc.skipped - skipped
           if traces.len > counted[Decode] + counted[Muted]: inc answer.filesStacked
+          # A cut found during the read gives zeros past it, so what was added may be incomplete.
+          let cut = cutWhy(file)
+          if cut.len > 0: findings[j].cut = cut
           for kind, n in counted: inc findings[j].counts[kind], n
         elif outcome.failure.cancelled:
           raise newException(JobCancelledError, "cancelled")

@@ -1,9 +1,10 @@
-## What the viewer says of an open file that was cut short, or whose drive
-## failed, in plain words. The finding is parseSEG's own guard (`cutShort`,
+## What the viewer says of a file that was cut short, before or while it was open, or whose
+## drive failed, in plain words. The finding is parseSEG's own guard (`cutShort`,
 ## `readFailed`, `SegTruncatedError`, the decode log's `dcTruncated` and
-## `dcIo`; the file's source says where its bytes end with `readable`): a read past a cut gives zeros and a failed row, never a fault
-## that ends the program, so the viewer checks nothing before a read; it
-## says afterwards what the guard found.
+## `dcIo`; the file's source says where its bytes end with `readable`): a read
+## past a cut gives zeros and a failed row, never a fault that ends the program,
+## so the viewer checks nothing before a read; it says afterwards what the guard
+## found.
 
 import std/strutils
 import parseSEG
@@ -36,6 +37,16 @@ proc cutWhy*(f: SeismicFile): string =
   ## short or its read failed (`cutShort`: one `fstat` of a mapped file);
   ## "" when it can be read.
   if f.cutShort: cutWords(f.readFailed) else: ""
+
+func cutTraceWhy*(f: SeismicFile): string =
+  ## Why `f` lacks a trace, when its open found the file cut short inside one (a file still
+  ## being written, or cut before), "" when every trace it starts is whole. A missing SEG-Y
+  ## trailer is only a warning in the log and cuts no trace. A file cut between two traces
+  ## cannot be told from a whole one.
+  result = ""
+  for d in f.log:
+    if d.code == dcTruncated and d.severity in {sevError, sevFatal}:
+      return "the file was cut short, its last trace is not whole"
 
 proc readProblem*(e: ref CatchableError): string =
   ## What a part says of a read that raised `e`: a file cut short, a drive,
