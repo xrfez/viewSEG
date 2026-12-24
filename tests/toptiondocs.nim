@@ -24,6 +24,7 @@
 ##
 ## The Files window's option IDs follow draw order, and the rows report the saved values
 ## and any reason a control is unavailable.
+## Missing traces now has 33 options; export.pdf and pdf.paper are the two additions.
 ## Seen to fail with the original filter text ("the name filter describes its saved value and
 ## byte limit") and with the signature checkbox visibility ignored ("Signature files visibility
 ## for none(FileKind) with tick true").
@@ -254,7 +255,9 @@ proc main*() =
       if row.id.startsWith("quality.sort."):
         doAssert row.explain == headerTip(row.label) and row.value == "" and
           "user's choice" in row.whyNot, $row
-    doAssert st.missingDocs.len == 31
+    doAssert st.missingDocs.len == 33
+    doAssert st.missingDocs.rowOf("missing.export.pdf").id == "missing.export.pdf"
+    doAssert st.missingDocs.rowOf("missing.pdf.paper").id == "missing.pdf.paper"
     doAssert st.missingDocs(overview = true).len == 9
     for row in st.missingDocs:
       doAssert row.id.startsWith("missing.") and row.id != "missing.side", $row
