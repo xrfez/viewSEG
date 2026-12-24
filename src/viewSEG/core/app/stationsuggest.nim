@@ -1,6 +1,6 @@
 ## Fits a suggested receiver position from the first breaks of a shown receiver gather.
 
-import std/[math, options, strutils, tables]
+import std/[hashes, math, options, strutils, tables]
 from parseSEG import StationKey, TraceKeys, `==`, stationKey
 from processSEG/qc/breakfit import lineFit
 import processSEG/qc/stationfit
@@ -51,6 +51,7 @@ type
 
   SuggestKey = object
     file, gather, breaks, keys, marks, moves: int
+    positions: Hash
     model: BreakModel
     positionUnit, offsetUnit: SurveyUnit
     receiver: Option[MapPoint]
@@ -99,6 +100,14 @@ func shownModel(b: FirstBreaks): BreakModel =
   if b.isGiven: b.given
   elif b.hasFit: b.fit.fitModel
   else: BreakModel()
+
+func positionsHash(positions: openArray[TraceKeys]): Hash =
+  # What `snapshot` reads of each trace. An unknown position (NaN) hashes the same each time.
+  result = 0
+  for k in positions:
+    result = result !& hash(k.srcX) !& hash(k.srcY) !& hash(k.rcvX) !& hash(k.rcvY) !&
+      hash(k.rcvLine) !& hash(k.rcvPoint) !& hash(k.rcvIndex) !& hash(k.time)
+  result = !$result
 
 func snapshot(b: FirstBreaks; positions: openArray[TraceKeys]; marks: openArray[PickMark];
     moves: StationMoves; site: SuggestSite; model: BreakModel; recorded: MapPoint;
@@ -344,8 +353,10 @@ proc followSuggestion*(state: var SuggestState; jobs: Jobs; panel: PanelId; b: F
   ## Queues a fit when the shown receiver gather's inputs change. Pass positions in the
   ## project's grid in pick-array order, with unknown or incompatible positions set to NaN.
   ## Marks contain the gather's file-trace ordinals in order, including both sources' marks.
-  ## Advance the supplied revisions when marks or moves change. Hold the returned pin using
-  ## the runner's normal pin lifetime, then pass job ends to `finishSuggestion`.
+  ## Advance the supplied revisions when marks or moves change. Changed positions need no
+  ## revision: every call reads them all, so call it when an input may have changed, not on
+  ## every frame. Hold the returned pin using the runner's normal pin lifetime, then pass
+  ## job ends to `finishSuggestion`.
   if b.receiverGather and b.state == bkDone and b.guided == gdOwn:
     let model = b.shownModel
     let k = site.current.station
@@ -356,7 +367,8 @@ proc followSuggestion*(state: var SuggestState; jobs: Jobs; panel: PanelId; b: F
     else:
       site.current.receiver
     let key = SuggestKey(file: int(b.key.file), gather: b.key.gather, breaks: b.revision,
-      keys: b.key.keys, marks: marksRevision, moves: movesRevision, model: model,
+      keys: b.key.keys, marks: marksRevision, moves: movesRevision,
+      positions: positionsHash(positions), model: model,
       receiver: (if recorded.finite: some(recorded) else: none(MapPoint)),
       station: k, fromTime: active.fromTime,
       positionUnit: site.positionUnit, offsetUnit: site.offsetUnit, capped: site.capped)

@@ -414,7 +414,8 @@ It ends the map's jobs (record checks, the folder's shots and the planned spread
 `core/app/stationsuggest` owns receiver-position suggestions and their input keys per
 shown panel. `followSuggestion` takes the shown first breaks, gather-order positions
 and stored pick marks, the station moves in effect and the project and offset units.
-Call it after any of those inputs changes, with updated mark and move revisions.
+Call it after any of those inputs changes, with updated mark and move revisions; it
+compares the positions themselves, so coordinates that refresh later ask again.
 It queues a background fit on a snapshot and returns the result slot to pin with
 `holdRef`. Pass job ends to `finishSuggestion` while the slot is pinned. The current
 job alone can publish a result. Read it with `suggestion` and clear the panel's entry

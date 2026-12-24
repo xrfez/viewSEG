@@ -3,6 +3,7 @@
 ## current-job checks admits excluded picks and lets an older job publish into a newer view.
 ## Starting from the previous coordinates admits traces acquired under the wrong position.
 ## Asking a given model for an empty pass note refuses a model the overlay shows.
+## Leaving the positions out of the input key keeps an answer made from replaced coordinates.
 
 import std/[assertions, math, options, strutils]
 from parseSEG import TraceKeys, initTraceKeys, stationKey
@@ -266,6 +267,44 @@ proc main*() =
     let refreshed = g.answer(jobs)
     doAssert refreshed.fit.why == sfSuggested and abs(refreshed.fit.moveBy - 25.0) < 2,
       "the displacement must be measured from the position in force"
+
+  block refreshedPositions:
+    var state: SuggestState
+    var g = gather()
+    g.moves.add StationMove(station: stationKey(10, 40, 1), x: 15, y: 0, fromTime: some(50.0))
+    let stale = g.submit(state, jobs)
+    state.finishSuggestion(jobs.finished(stale.job))
+    doAssert stale.pin != nil and state.suggestion(Panel).get.fit.why == sfTooFew,
+      "the gather still carries the previous coordinates"
+    for row in g.rows.mitems:
+      row.rcvX = 15
+    let refreshed = g.submit(state, jobs)
+    doAssert refreshed.job != NoJob, "refreshed coordinates must ask again"
+    doAssert state.suggestion(Panel).isNone, "the previous coordinates' answer must not stay"
+    state.finishSuggestion(jobs.finished(refreshed.job))
+    doAssert refreshed.pin != nil and state.suggestion(Panel).get.fit.why == sfSuggested,
+      "the refreshed coordinates must be fitted"
+
+  block positionFields:
+    var state: SuggestState
+    var g = gather(n = 30)
+    g.rows[7].srcX = NaN
+    var held = g.submit(state, jobs)
+    state.finishSuggestion(jobs.finished(held.job))
+    doAssert g.submit(state, jobs).job == NoJob, "an unknown position is not a changed one"
+    template changed(field: untyped; value: untyped) =
+      g.rows[20].field = value
+      held = g.submit(state, jobs)
+      doAssert held.job != NoJob, "a trace's changed " & astToStr(field) & " must ask again"
+      state.finishSuggestion(jobs.finished(held.job))
+    changed(srcX, 1.0)
+    changed(srcY, 1.0)
+    changed(rcvX, 1.0)
+    changed(rcvY, 1.0)
+    changed(rcvLine, 11.0)
+    changed(rcvPoint, 41.0)
+    changed(rcvIndex, 2'i16)
+    changed(time, 101.0)
 
   block units:
     let angles = gather().answer(jobs, unit = suDegrees)
