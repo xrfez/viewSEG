@@ -22,7 +22,8 @@ import ../../core/[colourmaps, explain, geometry, optiondocs, plotcursor, plotop
   plotdocs, spectrogramdocs, spectrumdocs, state, units,
   vibdocs, vibprofile]
 import ../../view/[analysisview, axisfit, curveplot, theme]
-import chrome, curveplot as curves, explainmenu, fittext, overflow, icons, marks, placement,
+import chrome, curveplot as curves, explainmenu, fittext, heatplot, overflow, icons, marks,
+    placement,
     spectrumwindow,
   style
 import plotoutput
@@ -37,14 +38,6 @@ const
     ## nothing to scroll for one unit
 
 type
-  HeatCache = object
-    ## An image cut down to the plot's pixels (`reduceImage`), kept while what it
-    ## was made from (the answer, the view, the plot's size) is the same.
-    gen: uint64
-    view: array[4, float64]
-    pixels: array[2, int]
-    cells: ImageReduction
-
   PlotWindowsUi* = object
     ## The analysis windows' state between frames.
     curves: Table[int, seq[CurvePlotUi]] ## per window id, per plot
@@ -57,7 +50,7 @@ type
     toFront: HashSet[int] ## windows to bring forward when next drawn
     heat: Table[int, HeatCache] ## per window id: the image as drawn, cut to the pixels
     imageAxes: Table[int, AxisFit] ## per window id: what its image's axes were fitted to
-    maps: array[ColourMap, int] ## ImPlot's index of each density colour map + 1; 0: not added
+    maps: HeatMaps
     vib: VibSettingsUi # vibrator settings, roles and the wheel, kept between frames
 
 
@@ -260,19 +253,6 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
     res.commands.add Command(kind: ckPlotDisplay, plot: w.id, plotParams: p,
       plotFrozen: frozen)
 
-proc colourMapOf(ui: var PlotWindowsUi; m: ColourMap): int =
-  ## ImPlot's index of density colour map `m`, added once.
-  if ui.maps[m] == 0:
-    let name = "viewSEG " & $m
-    var index = int(ImPlot_GetColormapIndex(name.cstring))
-    if index < 0:
-      let lut = lutOf(m)
-      var cols = newSeq[ImU32](lut.len)
-      for i, c in lut: cols[i] = u32(c)
-      index = int(ImPlot_AddColormap_U32Ptr(name.cstring, addr cols[0], cint(cols.len), false))
-    ui.maps[m] = index + 1
-  ui.maps[m] - 1
-
 proc axisBox(dl: ptr ImDrawList; text: string; across: bool; at: float32; pos,
     area: ImVec2_c; t: Theme): tuple[lo, hi: ImVec2_c] =
   ## `text` in a box on the plot's bottom axis (`across`: centred at x `at`)
@@ -305,7 +285,7 @@ proc drawImage(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: str
   let img = w.result.image
   if img.isEmpty: return
   let scaleW = round(igGetFontSize() * 4.5)
-  let cmap = ui.colourMapOf(w.params.colourMap)
+  let cmap = ui.maps.colourMapOf(w.params.colourMap)
   ImPlot_PushColormap_PlotColormap(ImPlotColormap(cmap))
   let x0 = img.x0 - img.dx / 2
   let x1 = img.xOf(img.cols - 1) + img.dx / 2
@@ -332,21 +312,7 @@ proc drawImage(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: str
     let pos = ImPlot_GetPlotPos()
     let area = ImPlot_GetPlotSize()
     notePlot(pos, area)
-    # only what is in view, cut to the pixels (the largest value of each bin),
-    # redone when the answer, the view or the size changes: never a copy of
-    # every cell a frame
-    let lim = ImPlot_GetPlotLimits(ImAxis_X1.cint, ImAxis_Y1.cint)
-    let view = [lim.X.Min, lim.X.Max, lim.Y.Min, lim.Y.Max]
-    let pixels = [max(1, int(area.x)), max(1, int(area.y))]
-    if w.id notin ui.heat or ui.heat[w.id].gen != w.result.gen or ui.heat[w.id].view != view or
-        ui.heat[w.id].pixels != pixels:
-      ui.heat[w.id] = HeatCache(gen: w.result.gen, view: view, pixels: pixels,
-        cells: img.reduceImage(view[0], view[1], view[2], view[3], pixels[0], pixels[1]))
-    template cut: untyped = ui.heat[w.id].cells
-    if cut.cols > 0:
-      ImPlot_PlotHeatmap_FloatPtr("##image", addr cut.values[0], cint(cut.rows), cint(cut.cols),
-        cdouble(img.lo), cdouble(img.hi), nil, ImPlotPoint_c(x: cut.xMin, y: cut.yMin),
-        ImPlotPoint_c(x: cut.xMax, y: cut.yMax), 0)
+    ui.heat.mgetOrPut(w.id, HeatCache()).drawHeat(img, w.result.gen, area)
     marks.markRect(name & ".image", pos, ImVec2_c(x: pos.x + area.x, y: pos.y + area.y))
     if ImPlot_IsPlotHovered():
       let m = ImPlot_GetPlotMousePos(ImAxis_X1.cint, ImAxis_Y1.cint)

@@ -32,6 +32,7 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
+from ../app/fftimagestate import dropImage
 from plots import askAgain, askReopenedPlot, findPlot, plotsUse, resample
 from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
@@ -551,6 +552,7 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
         let w = state.findSpectrum(id)
         if w >= 0:
           if not state.spectrumReader.isNil: state.spectrumReader.cancel(id)
+          state.fftImages.dropImage(state.analysisReader, id)
           state.spectra.delete w
       if windows > 0: dropped.add wordsOf
   if kept.len > 0 or dropped.len > 0:

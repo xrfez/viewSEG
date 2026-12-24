@@ -37,6 +37,8 @@
 ##   notch's finer bins come and curves appear or go;
 ## - several windows at once, each its own; one closed while it computes
 ##   takes no answer; another of the same traces reads nothing again;
+## - a hidden FFT drops its unfinished Spectrogram request, keeps a finished
+##   one, and ignores answers from a request it replaced or a window it closed;
 ## - the live panel works only while on screen and not frozen; follows the
 ##   view (a request each time it shows other traces, the traces it brings
 ##   in read, the others not) and the selection; a change of the filters
@@ -97,12 +99,20 @@
 ## band is the design's zero". With a request given up for a newer one
 ## however long it was served (as before), "the request served 200 ms was
 ## given up for the newer one (1 answer taken)".
+## With the FFT image guards removed one at a time, a Phase click and an empty FFT requested
+## images, a new spectrum or new Spectrogram options missed their request, and a queued close
+## let the image reader in. Without the visibility check, an in-flight visible request was dropped.
+## Without the completion check, a finished hidden image was lost. Without the answer checks, a
+## replaced answer was taken, a late answer to a closed window raised KeyError, and a new spectrum
+## showed an older image.
 
 import std/[math, os, sequtils, strutils, times]
 import parseSEG
 import processSEG/core/[rows, types]
 import processSEG/filter/design
-import viewSEG/core/[settingsnif, spectrumreader, state]
+import viewSEG/core/[analysisreader, settingsnif, spectrumreader, state]
+import viewSEG/core/app/fftimagestate
+from viewSEG/core/flows/plots import takeAnalysis
 import viewSEG/view/[curveplot, spectrumview, theme]
 import utils/[faultyfs, fixtures, records, waiting]
 
@@ -365,6 +375,60 @@ proc main*() =
         plot.curves[0].ys[SpectrumSineBin] == 0, "0 dB at the peak"
       doAssert sw.summaryText.startsWith("1 trace · 0 to 4094 ms · 2 ms, Nyquist 250 Hz"),
         sw.summaryText
+
+    block fftImages:
+      let inbox = initInbox()
+      var jobs = initJobs()
+      var reader = newAnalysisReader(inbox.poster, jobs.holdRelease)
+      defer:
+        doAssert reader.stop()
+        doAssert jobs.stop()
+      var images: FftImageState
+      let sp = st.spectra[1].spectrum
+      let params = AnalysisParams()
+      let session = st.sessions[0]
+      doAssert not images.needsImage(Spectrum(), params), "an empty FFT requested an image"
+      block exclusiveFile:
+        doAssert jobs.hold(session.path)
+        let exclusive = jobs.submit(JobSpec(title: "Close file", exclusive: @[session.path]),
+          proc (ctx: JobContext) {.gcsafe.} = discard)
+        defer:
+          discard jobs.cancel(exclusive)
+          doAssert jobs.release(session.path)
+        images.askImage(reader, jobs, session, sp, params)
+        doAssert images.needsImage(sp, params), "an image was asked for while a close waited"
+      images.askImage(reader, jobs, session, sp, params)
+      doAssert not images.needsImage(sp, params), "a pending image is requested again"
+      var later = sp
+      inc later.gen
+      doAssert images.needsImage(later, params), "the new spectrum did not request an image"
+      var other = params
+      other.windowMs = 96
+      doAssert images.needsImage(sp, other), "new Spectrogram options did not request an image"
+      images.hideImages(reader, [sp.id])
+      doAssert not images.needsImage(sp, params), "a visible image request was dropped"
+      images.hideImages(reader, [])
+      doAssert images.needsImage(sp, params), "a hidden image is still marked pending"
+      images.askImage(reader, jobs, session, sp, params)
+      images.takeImage(AnalysisResult(id: -2, gen: 1))
+      doAssert images.imageFor(sp).gen == 0, "a replaced image was accepted"
+      images.takeImage(AnalysisResult(id: -2, gen: 2))
+      images.hideImages(reader, [])
+      doAssert images.imageFor(sp).gen == 2, "a completed image was lost when hidden"
+      doAssert images.imageFor(later).gen == 0, "the new spectrum showed an older image"
+      images.dropImage(reader, sp.id)
+      images.takeImage(AnalysisResult(id: -2, gen: 2))
+      doAssert images.imageFor(sp).gen == 0, "a closed FFT still has an image"
+      let original = st.spectra[1].display
+      var phase = original
+      phase.phase = true
+      st.apply Command(kind: ckSpectrumDisplay, spectrum: sp.id, spectrumShow: phase)
+      doAssert st.spectra[1].hasPhase
+      # Phase may be ticked in the frame that last drew the image strip.
+      st.syncFftImages([sp.id])
+      st.takeAnalysis(Msg(kind: mkAnalysis, analysis: AnalysisResult(id: -2, gen: 1)))
+      doAssert st.fftImage(st.spectra[1]).gen == 0, "the Phase click requested an image"
+      st.apply Command(kind: ckSpectrumDisplay, spectrum: sp.id, spectrumShow: original)
 
     var eight: Spectrum
     block selection:

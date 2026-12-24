@@ -382,7 +382,7 @@ export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
   flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed,
-  flowPlots.FloatValues
+  flowPlots.FloatValues, flowPlots.fftImage, flowPlots.syncFftImages
 
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.

@@ -17,12 +17,12 @@
 ## Seen to fail: with the disabled box still given the stored flag (`shown =
 ## stored` instead of `enabled and stored`), "processed drawn ticked while
 ## no filter is on".
+## Reading the displayed check value avoids counting accents outside the checkbox.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, processing, state]
-import viewSEG/view/theme
 import viewSEG/ui/imgui/[app, spectrumwindow]
 import utils/[fixtures, waiting]
 
@@ -34,25 +34,8 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
-func boxOf(r: Rect): Rect =
-  ## A checkbox's box: the square at the left of its item, as high as the line.
-  Rect(pos: r.pos, size: vec2(r.size.y, r.size.y))
-
-proc accentIn(f: FrameInfo; r: Rect): int =
-  ## Pixels of the accent (a checkbox's tick) inside `r`.
-  if r.size.x <= 0: return 0
-  let pixels = f.readFrame()
-  let accent = f.theme.roles[rlAccent]
-  let x0 = max(0, int(r.pos.x))
-  let y0 = max(0, int(r.pos.y))
-  let x1 = min(f.width, int(ceil(r.pos.x + r.size.x)))
-  let y1 = min(f.height, int(ceil(r.pos.y + r.size.y)))
-  for y in y0 ..< y1:
-    for x in x0 ..< x1:
-      if distance(pixels[y * f.width + x], accent) <= 48: inc result
-
 proc ticked(f: FrameInfo; mark: string): bool =
-  f.accentIn(f.markOf(mark).boxOf) > 4
+  f.markOf(mark & ".checked").size.x > 0
 
 proc main*() =
 
@@ -173,7 +156,9 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     proc onFrame(f: FrameInfo) =
-      if f.index == 0: f.moveMouse(vec2(4, 4))
+      if f.index == 0:
+        f.keepInMainWindow()
+        f.moveMouse(vec2(4, 4))
       if at >= steps.len or failed.len > 0:
         f.stop()
         return

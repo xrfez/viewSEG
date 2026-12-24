@@ -20,7 +20,7 @@
 ## Editing the Phase choices and sort headers in refdocs while the UI drew literals
 ## failed the checks for both Phase previews, both combo entries and all five headers.
 ## The Explain icon of every plot in the running frontend, headless, on files
-## of samples/: the Seismic plot, the map, an FFT window's two plots and the
+## of samples/: the Seismic plot, the map, an FFT window's strips and the
 ## live Spectrum panel, each analysis window (spectrogram, envelope, phase
 ## spectrum, cross-correlation, f-k, vibrator signature: every pane), the
 ## Compare window's four plots, a reference's window, the Generate dialog and
@@ -725,6 +725,11 @@ proc main*() =
         (if w.filterText.len > 0: " · " & w.filterText else: ""),
         [f.core.explainSpectrum(w, false)])
       f.core.explainSpectrum(f.core.spectra[1], false), "explain-spectrum.png")
+    hover("fft 1.trace.explain", proc (f: FrameInfo): string =
+      explainFftTrace(f.core.spectra[1]))
+    step("the FFT spectrogram", noop, proc (f: FrameInfo): bool =
+      f.markOf("fft 1.image.explain").size.x > 0)
+    hoverHas("fft 1.image.explain", ["trace 1", "Reading it: "])
     step("its phase", proc (f: FrameInfo) =
       var d = f.core.spectra[1].display
       d.phase = true

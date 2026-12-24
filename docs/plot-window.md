@@ -1436,7 +1436,8 @@ right of that line's first row. A change works it out again.
   - **Fitting.** At its default size one unit shows its verdict, its limits table and its
     four plots with nothing to scroll; the settings are behind a strip of icon buttons (Roles,
     Limits..., Details, the settings wheel, Freeze), with the note in the Roles tooltip. The plots share
-    one time axis, labelled on the last. Hover over a shortened axis label to read it in full.
+    one sweep-time range, with tick values on each plot as space permits and the title on the last.
+    Hover over a shortened axis label to read it in full.
     In a short window the plots can scroll together. Stepping to the next record keeps the
     window's size and place and only updates it.
   - **Set from this sweep** (beside **100 % force =**) sets the judged signal's 100 % force to
@@ -2317,6 +2318,13 @@ window's number is the lowest free one, so a window opened again takes the place
 layout kept for that number; a layout that names FFT windows not open loads without a
 word.
 
+The top strip shows the recorded waveform with the FFT analysis span shaded. The bottom strip
+shows the Spectrogram of the first trace used in the spectrum and names that trace when several
+are averaged. The waveform and Spectrogram share a time axis for the full trace and pan and zoom
+together. The image uses the Seismic plot's filters and the last-used Spectrogram options, and is
+computed in the background when its strip is visible. Tick **Phase** to replace the image with
+the phase plot for a single trace. For a short window, scroll to bring the lower strip into view.
+
 **The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the
 record on show when there are some, else the traces in view, over the visible time (or
@@ -2427,7 +2435,7 @@ cannot run at its interval
 (every notch past Nyquist, say). The words are the answer's own: they name what its
 processed curve went through, never only what the plot has set now.
 
-**Time.** An FFT window is over the whole trace by default; "Visible time" takes the
+**Time.** The FFT spectrum uses the whole trace by default. "Visible time" takes the
 time the Seismic window showed when it was opened (and the whole trace again when
 unticked). That time is read on the Seismic window's time axis, which starts at one time
 for every trace (the first seismic trace's start time, as the plot draws them), so a trace

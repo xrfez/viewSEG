@@ -89,6 +89,7 @@ type
     allReversed*: bool
     # a spectrum
     db*: bool = true
+    fftWindow*: bool ## the F-key window, with the trace and time-frequency image
     logFrequency*: bool
     curves*: set[SpectrumCurve] = {scRaw, scProcessed}
     wholeTrace*: bool = true
@@ -251,9 +252,14 @@ func spectrumText(f: ExplainFacts): string =
                elif f.averaged > 1: "The power average of " & $f.averaged &
                  " traces (RMS amplitude)"
                else: "One trace, or the power average of several"
+  let strips = if f.fftWindow or not f.live:
+    "In an FFT window, the band on the recorded trace marks the analysis span. The " &
+      "Spectrogram shows the full first trace used, on the same time axis. Tick Phase " &
+      "to see phase instead of the image."
+  else: ""
   join4(part("Shows", "Frequency (Hz) across, from 0 Hz to Nyquist" &
       (if known(f.nyquistHz): " (" & num(f.nyquistHz) & " Hz)" else: "") & ", and " & scale &
-      " up.", (if drawn.len > 0: "Curves: " & drawn.join("; ") & "." else: ""), axisNote),
+      " up.", (if drawn.len > 0: "Curves: " & drawn.join("; ") & "." else: ""), axisNote, strips),
     part("Computed from", traces & (if f.live and f.label.len > 0: ", of " & f.label else: "") &
         ".",
       "When the trace limit is reached, the traces are spread evenly over the selection or view.",
@@ -811,7 +817,8 @@ func factsOf*(w: SpectrumWindow; units: UnitSystem): ExplainFacts =
     filters: (if sp.processed.len > 0: sp.filters else: ""), own: sp.ownNote,
     reversal: sp.reverseNote, shift: sp.shiftNote, db: w.display.scale == ssDb,
     logFrequency: w.display.logFrequency, wholeTrace: w.display.time == stWhole,
-    picture: w.display.phasePicture, averaged: sp.averaged, binHz: sp.binHz,
+    fftWindow: w.id != LiveSpectrum, picture: w.display.phasePicture,
+    averaged: sp.averaged, binHz: sp.binHz,
     nyquistHz: (if sp.dtMs > 0: 500.0 / sp.dtMs else: NaN))
   for c in w.drawnCurves: result.curves.incl c
   if w.display.time == stVisible and not w.visibleMs.lo.isNaN:
@@ -825,6 +832,20 @@ func factsOf*(w: SpectrumWindow; units: UnitSystem): ExplainFacts =
 func explainSpectrum*(w: SpectrumWindow; units: UnitSystem; phase: bool): string =
   ## What the amplitude plot of `w` (or its phase plot) tells you.
   explain(if phase: pkSpectrumPhase else: pkSpectrum, w.factsOf(units))
+
+func explainFftTrace*(w: SpectrumWindow): string =
+  ## What the waveform at the top of an FFT window shows.
+  let trace = "Trace " & $(w.spectrum.trace.index + 1)
+  join4(part("Shows", trace & " as recorded, with time in ms across and amplitude up."),
+    part("Computed from", "The first trace used in the spectrum."),
+    part("Reading it", "The shaded band marks the samples used in the spectrum."),
+    part("Careful", "The spectrum can average several traces. The waveform shows one."))
+
+func explainFftImage*(sp: Spectrum; params: AnalysisParams): string =
+  ## What the time-frequency strip shows, in its current Spectrogram settings.
+  explain(pkSpectrogram, ExplainFacts(live: true, count: 1,
+    label: "trace " & $(sp.trace.index + 1), windowMs: params.windowMs, overlap: params.overlap,
+    floorDb: params.floorDb, filters: sp.filters))
 
 func explainSpectrumWindow*(w: SpectrumWindow; units: UnitSystem): string =
   ## What every plot `w` draws tells you, each under its name: the agents'

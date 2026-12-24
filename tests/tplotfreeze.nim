@@ -19,6 +19,7 @@
 ##
 ## Seen to fail: with the windows locked to the traces that opened them,
 ## "the spectrogram did not follow the selection".
+## Without the open-file check, a frozen FFT tried to read the closed file and raised IndexDefect.
 ##
 ## Break to see it fail: in `followSpectra`, skip the repick (an FFT window
 ## keeps the traces it was opened on: "the FFT window did not follow the
@@ -295,6 +296,9 @@ proc main*() =
       doAssert sw >= 0, "the frozen spectrum window was closed"
       doAssert not st.spectra[sw].waiting, "a frozen spectrum window still waits"
       doAssert st.spectra[sw].spectrum.raw.len > 0, "a frozen spectrum window lost its numbers"
+      doAssert st.spectra[sw].spectrum.trace.samples.len > 0, "the recorded trace was lost"
+      st.syncFftImages([specId])
+      doAssert st.fftImage(st.spectra[sw]).gen == 0, "a closed file was asked for an image"
       doAssert st.findPlot(st.plots[pw].id) >= 0
       doAssert not st.plots[pw].waiting, "a frozen analysis window still waits"
       doAssert st.plots[pw].result.gen == had and st.plots[pw].result.plots.len > 0,

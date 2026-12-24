@@ -56,7 +56,7 @@ import processSEG/pipeline
 import processSEG/fft/spectrum
 import processSEG/filter/[design, edges]
 import processSEG/core/[rows, types, workspace]
-import panels, phasepicture, plotcursor, processing, viewport
+import edits, panels, phasepicture, plotcursor, processing, viewport
 
 export phasepicture
 
@@ -105,10 +105,24 @@ type
     ## the spectrum's bins.
     amp*, phase*: seq[float64]
 
+  FftTrace* = object
+    ## The first trace used by an FFT window, with its recorded samples and the edits
+    ## needed to show its Spectrogram from the same request.
+    session*: int
+    index*: int ## file-local trace index
+    firstMs*, lastMs*: float64 ## full trace on the FFT analysis time axis
+    fileStartMs*: float64 ## the trace's own start time on the Spectrogram's axis
+    times*, samples*: seq[float64] ## bounded to the recorded samples needed for drawing
+    processing*: Processing
+    own*: seq[FilterEntry]
+    reversed*: bool
+    shiftMs*: float64
+
   Spectrum* = object
     ## An answer: the averaged amplitude spectra of the traces asked about.
     gen*: uint64            ## the request's
     id*: int                ## the window's
+    trace*: FftTrace        ## FFT window only; empty when no trace went into its spectrum
     binHz*: float64         ## the bins' spacing; bin k is at k·binHz, the last at Nyquist
     raw*: seq[float64]
       ## per bin, the RMS amplitude of the trace with its own filter, before

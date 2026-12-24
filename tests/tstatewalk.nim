@@ -18,6 +18,7 @@
 ## `fieldPairs(state.moveOverlay)` compiled. Without the bracket line of `parts`, the check
 ## of `Holder` no longer listed Gen[int].
 ## Without `refuseWalk(SurveyPreviewState)`, the test named SurveyPreviewState.
+## Without `refuseWalk(FftImageState)`, the test named FftImageState.
 
 import std/[importutils, macros, strutils]
 import viewSEG/core/state

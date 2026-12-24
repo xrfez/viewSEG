@@ -306,7 +306,7 @@ func decimatePeakInto*(src: openArray[float32]; n: int; dst: var openArray[float
     i += n
   for m in k ..< dst.len: dst[m] = 0
 
-func extremeBins*(src: openArray[float64]; n: int): seq[(int, int)] =
+func extremeBins*[T: SomeFloat](src: openArray[T]; n: int): seq[(int, int)] =
   ## One pair of indices into `src` per bin of `n` samples: the finite
   ## minimum and the finite maximum, `a <= b` (the first of equal values, so
   ## they come in sample order; `a == b` when the bin has one extreme). Peaks

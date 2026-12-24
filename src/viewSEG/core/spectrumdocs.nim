@@ -89,7 +89,10 @@ func responseTip*(w: SpectrumWindow): string =
 
 func phaseTip(w: SpectrumWindow): string =
   # The Phase box's tooltip.
-  if w.hasPhase: "The phase of this trace, under its amplitude. " & PhaseHelp
+  if w.hasPhase:
+    let place = if w.id == LiveSpectrum: "under its amplitude"
+      else: "in place of the Spectrogram"
+    "The phase of this trace, " & place & ". " & PhaseHelp
   else: "The phase is drawn for the spectrum of one trace"
 
 func timeTip(w: SpectrumWindow): string =

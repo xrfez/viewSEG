@@ -385,6 +385,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   if spectra.bringForward: ui.windows.bringForward(awSpectrum)
   for c in spectra.commands.mitems:
     ui.core.apply move c
+  ui.core.syncFftImages(spectra.images)
   var join = ui.join.drawJoin(joinTitle, ui.core, ui.look.theme, ui.marks, ui.look.fonts)
   if join.stopImport: discard ui.core.jobs.cancel(ui.core.joinUnderWay.job)
   for c in join.commands.mitems:

@@ -52,6 +52,7 @@ import processSEG/core/[rows, types, workspace]
 import processSEG/filter/design
 import correlateread, cutfile, edits, filesystem, inbox, jobs, log, processing, spectra, threads
 from editmarks import shiftNote
+from viewport import extremeBins
 
 const
   ReadTraces = 64   ## traces per prefetch chunk
@@ -268,6 +269,47 @@ proc applyBlockOwn(b: RowBlock[float32]; live: TraceRows; dtMs: float64;
         let meta = initChunkMeta(live, dtMs, 0, skip)
         plan.apply(b, meta, ws)
 
+func firstFftTrace(a: SpectrumAsk; part: openArray[int]; cache: Cache;
+    b: RowBlock[float32]; meta: ChunkMeta; window: Slice[int]; origin, dtMs: float64): FftTrace =
+  ## Capture the first row that entered the raw spectrum. Use the work row to check
+  ## the analysis span and the cached row to draw the recorded waveform.
+  for k, t in part:
+    if meta.isLive(k):
+      let stop = min(meta.liveSamples(k, b.cols), window.b + 1)
+      if stop > window.a:
+        let row = b.rowPtr(k)
+        var finite = true
+        for j in window.a..<stop:
+          if not (abs(row[j]) < Inf):
+            finite = false
+            break
+        if finite:
+          let h = cache.traces[t]
+          let start = a.file[].traceKeys(t).t0Ms
+          result = FftTrace(session: a.session, index: t, firstMs: origin,
+            lastMs: origin + float64(h.samples.high) * dtMs,
+            fileStartMs: (if abs(start) < Inf: start else: 0.0),
+            processing: a.processing, reversed: a.reversed.binarySearch(t) >= 0,
+            shiftMs: shiftAt(a.shifts, t))
+          for f in a.own:
+            if f.trace == t: result.own.add f
+          template addSample(j: int) =
+            result.times.add origin + float64(j) * dtMs
+            result.samples.add (if abs(h.samples[j]) < Inf: float64(h.samples[j]) else: NaN)
+          const TraceBins = 2048
+          if h.samples.len <= TraceBins:
+            for j in 0..<h.samples.len: addSample(j)
+          else:
+            let stride = 1 + h.samples.high div TraceBins
+            for i, (lo, hi) in extremeBins(h.samples, stride):
+              if lo < 0:
+                result.times.add origin + float64(i * stride) * dtMs
+                result.samples.add NaN
+              else:
+                addSample(lo)
+                if hi != lo: addSample(hi)
+          break
+
 proc compute(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; dtMs: float64;
     cache: var Cache; answer: var Spectrum): bool =
   ## The raw and processed spectra of `list` (traces at hand, live, of one
@@ -410,7 +452,10 @@ proc compute(p: ptr ReaderObj; a: SpectrumAsk; list: seq[int]; dtMs: float64;
     var filed: seq[float32] = @[]
     if filtering: filed = work
     applyBlockOwn(b, live, dtMs, ownHere, failed, ws)
-    discard raw.add(b, initChunkMeta(live, dtMs, 0, failed), window.a)
+    let meta = initChunkMeta(live, dtMs, 0, failed)
+    let used = raw.add(b, meta, window.a)
+    if a.id != LiveSpectrum and answer.trace.samples.len == 0 and used > 0:
+      answer.trace = firstFftTrace(a, part, cache, b, meta, window, origin, dtMs)
     answer.rawFine = raw.phaseOf()
     answer.rawPhase = answer.rawFine.phase.atBins(raw.bins)
     if filtering:

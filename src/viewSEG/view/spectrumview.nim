@@ -83,6 +83,16 @@ func spectrumPlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
       add(called, sp.processed, colours[1])
   if result.curves.len == 0: result.note = "The curves are hidden: tick Raw, Processed or Response."
 
+func fftTracePlot*(sp: Spectrum; t: Theme): CurvePlot =
+  ## The recorded waveform, with the full trace fitted on the FFT's time axis.
+  template trace: untyped = sp.trace
+  result = CurvePlot(xLabel: "Time (ms)", xUnit: "ms", yLabel: "Amplitude",
+    legend: false, xFloor: trace.firstMs - sp.dtMs / 2, xCeil: trace.lastMs + sp.dtMs / 2)
+  if trace.samples.len > 0:
+    result.xs = trace.times
+    result.curves = @[Curve(name: "Trace " & $(trace.index + 1), colour: t.roles[rlAccent],
+      ys: trace.samples)]
+
 func phasePlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
   ## A one-trace window's phase, in degrees against frequency, its raw and
   ## processed curves as its amplitude plot draws them, in the picture the
